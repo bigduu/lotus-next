@@ -196,6 +196,23 @@ test("queued guidance appears immediately and the live transcript hands off each
   await expect(transcript.locator("[data-process-toggle]")).toHaveCount(1)
   await expect(rows).toHaveText([...initialRows, previousReply])
 
+  const progressCounts = await observeMessageCount("assistant", previousReply)
+  emit({ type: "tool_complete", tool_call_id: "lookup", result: { success: true, result: "Found it" } })
+  history = [...history, previousTool, {
+    id: "lookup-result", role: "tool", tool_call_id: "lookup",
+    content: "Found it", created_at: "2026-09-21T00:00:03Z",
+  }]
+  emit({ type: "session_history_committed", session_id: session.id })
+  await expect(transcript.locator('[data-virtual-history] [data-message-row="assistant-tool_text"]')).toBeVisible()
+  await expect(rows).toHaveText([...initialRows, previousReply])
+  await expect(transcript.locator("[data-process-toggle]")).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()
+  expect(await progressCounts()).toEqual([1])
+  await testInfo.attach("saved-progress-during-active-run", {
+    body: await page.screenshot(),
+    contentType: "image/png",
+  })
+
   const composer = page.getByRole("textbox", { name: "消息", exact: true })
   const timing = page.getByRole("combobox", { name: "发送时机" })
   const enqueue = page.getByRole("button", { name: "加入队列", exact: true })
@@ -232,21 +249,12 @@ test("queued guidance appears immediately and the live transcript hands off each
   await expect(withdrawInterjection).toBeEnabled()
   await expect(queue).toHaveCount(0)
 
-  emit({ type: "tool_complete", tool_call_id: "lookup", result: { success: true, result: "Found it" } })
   const user = {
     id: queued!.id, role: "user", content: guidanceText,
     correlation_id: "session-guidance", created_at: "2026-09-21T00:00:02Z",
   }
 
-  history = [
-    ...history,
-    previousTool,
-    {
-      id: "lookup-result", role: "tool", tool_call_id: "lookup",
-      content: "Found it", created_at: "2026-09-21T00:00:03Z",
-    },
-    user,
-  ]
+  history = [...history, user]
   admitted = true
   // The server may remove the queue entry before the live event or the history
   // request reaches the browser. The acknowledged row should stay visible.

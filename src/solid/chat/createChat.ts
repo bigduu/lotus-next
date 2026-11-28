@@ -50,6 +50,7 @@ import {
 } from "@/lib/rootModeTransitionState"
 import type { Message, MessageImage } from "@shared/types/chat"
 import { isStreamedAnswerPrefix, matchesCompletedAnswer, projectCompletedAnswers, readAnswerTurn, type CompletedAnswerHandoff } from "@/lib/completedAnswerHandoff"
+import { indexCommittedProgress, projectUncommittedProgress } from "./history/liveProgress"
 import {
   acquireCompletedAnswerLease, getCompletedAnswerHandoffs, invalidateCompletedAnswerForDeletedMessage, invalidateCompletedAnswers,
   newCompletedAnswerHandoffId, reconcileCompletedAnswers, releaseCompletedAnswerLease,
@@ -460,6 +461,7 @@ export function createChat(
   const streamOperationRef = cell<number | null>(null)
   const streamBaselineMessageIdRef = cell<string | null>(null)
   const streamBaselineToolResultIdsRef = createObservableCell<ReadonlySet<string>>(new Set())
+  const streamInputMessageIdRef = createObservableCell<string | null>(null)
   const streamUserMessageIdRef = createObservableCell<string | null>(null)
   const subscriptionRef = cell<{ operationId: number; sessionId: string } | null>(null)
   let navigation = { sessionId: untrack(readSessionId), epoch: 0 }
@@ -601,19 +603,22 @@ export function createChat(
   const cachedSameRun = createMemo(() => !retainedTerminal() && streamSid() === sid() && knownRun() && completedHandoffs().some((entry) =>
     entry.sessionId === sid() && entry.runId === knownRun() && entry.text.startsWith(streamingText() ?? "")))
   const answerLeaseValid = createMemo(() => (completedHandoffs(), answerLeaseRef.current?.valid !== false))
-  // Account history can arrive before the agent channel's Complete frame.
-  // Resolve the candidate rows only on history or turn-identity changes.
-  const recordedLiveAnswers = createMemo(() => {
+  const readLiveTurn = (acknowledgedMessageId: string | null) => {
     completedHandoffs()
     const lease = answerLeaseRef.current
     if (!lease || lease.sessionId !== sid() || streamSid() !== sid() || !answerLeaseValid()) return null
-    const turn = readAnswerTurn(canonicalMessages(), {
-      acknowledgedMessageId: streamUserMessageIdRef.current,
+    return readAnswerTurn(canonicalMessages(), {
+      acknowledgedMessageId,
       baselineMessageId: streamBaselineMessageIdRef.current,
       baselineMessageIds: streamAnswerBaselineIdsRef.current,
       excludedCanonicalIds: lease.excludedCanonicalIds,
       anchorSeen: false,
     })
+  }
+  // Account history can arrive before the agent channel's Complete frame.
+  // Resolve the candidate rows only on history or turn-identity changes.
+  const recordedLiveAnswers = createMemo(() => {
+    const turn = readLiveTurn(streamUserMessageIdRef.current)
     return turn && turn.anchor >= 0 ? turn : null
   })
   const canonicalOwnsLiveAnswer = createMemo(() => {
@@ -638,13 +643,32 @@ export function createChat(
   const canonicalUserIds = createMemo(() => new Set(
     canonicalMessages().flatMap((message) => message.role === "user" ? [message.id] : []),
   ))
+  const committedInterjection = createMemo(() => liveSegmentsState().findLast((segment) =>
+    segment.kind === "interjection" && canonicalUserIds().has(segment.messageId)))
+  const committedProgress = createMemo(() => {
+    // A still-hydrating interjection leaves the previous user window in view.
+    const interjection = committedInterjection()
+    const inputId = interjection?.kind === "interjection" ? interjection.messageId : streamInputMessageIdRef.current
+    const canonical = canonicalMessages()
+    // A pane can subscribe to a running session before its first history page
+    // arrives. With no baseline, restrict matching to the current user turn.
+    const currentInputId = inputId === null && streamBaselineMessageIdRef.current === null
+      ? canonical.findLast((message) => message.role === "user")?.id ?? null
+      : inputId
+    const turn = readLiveTurn(currentInputId)
+    if (!turn || turn.start < 0) return null
+    const baselineIds = streamAnswerBaselineIdsRef.current
+    const excludedIds = answerLeaseRef.current?.excludedCanonicalIds
+    const recent = canonical.slice(turn.start + 1, turn.end)
+    return indexCommittedProgress(recent.filter((message) => !baselineIds.has(message.id) && !excludedIds?.has(message.id)))
+  })
   const uncommittedSegments = createMemo(() => {
     if (streamSid() !== sid() || !answerLeaseValid()) return EMPTY_SEGMENTS
     // The admitted user message confirms the transcript prefix through the
     // interjection. The next round can already be streaming when history lands.
-    const checkpoint = liveSegmentsState().findLastIndex((segment) => segment.kind === "interjection"
-      && canonicalUserIds().has(segment.messageId))
-    const segments = checkpoint < 0 ? liveSegmentsState() : liveSegmentsState().slice(checkpoint + 1)
+    const buffered = liveSegmentsState()
+    const interjection = committedInterjection()
+    const segments = interjection ? buffered.slice(buffered.lastIndexOf(interjection) + 1) : buffered
     if (canonicalOwnsCommittedLiveSegments()) return segments.filter((segment) => segment.kind === "interjection")
     if (streamPhaseState() !== null) return segments
     // Failed history reads retain terminal tool evidence without keeping a run
@@ -671,6 +695,12 @@ export function createChat(
     return hydrated ? remaining : segments
   })
   const liveSegments = createMemo(() => uncommittedSegments().length ? uncommittedSegments() : EMPTY_SEGMENTS)
+  const transcriptLiveSegments = createMemo(() => {
+    const segments = liveSegments()
+    if (streamPhaseState() === null || !segments.length) return segments
+    const saved = committedProgress()
+    return saved ? projectUncommittedProgress(segments, saved) : segments
+  })
   const streamStatus = createMemo(() => streamSid() === sid() && answerLeaseValid() ? streamStatusState() : null)
   const contextCompression = createMemo(() => {
     const current = compressionState()
@@ -1255,7 +1285,8 @@ export function createChat(
       streamAnswerBaselineIdsRef.current = baselineMessageIds
       streamBaselineToolResultIdsRef.current = new Set(baselineMessages.flatMap((message) =>
         "type" in message && message.type === "tool_result" ? [message.id] : []))
-      streamUserMessageIdRef.current = opts?.acknowledgedMessageId ?? null
+      streamInputMessageIdRef.current = opts?.acknowledgedMessageId ?? null
+      streamUserMessageIdRef.current = streamInputMessageIdRef.current
       const interjections = new Set<string>()
       const ownsStream = () => streamOperationRef.current === operationId && answerLease.valid
       const terminal = { settlement: null as Promise<void> | null, pendingRead: null as Promise<void> | null }
@@ -3029,6 +3060,7 @@ export function createChat(
     get streamPhase() { return streamPhase() },
     get streamingReasoning() { return streamingReasoning() },
     get liveSegments() { return liveSegments() },
+    get transcriptLiveSegments() { return transcriptLiveSegments() },
     get streamStatus() { return streamStatus() },
     get upstreamRetryNotice() { return streamSid() === sid() ? upstreamRetryNotice() : null },
     get contextCompression() { return contextCompression() },

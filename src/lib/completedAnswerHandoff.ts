@@ -63,7 +63,7 @@ export function readAnswerTurn(canonical: readonly Message[], entry: AnswerTurnI
   const tail = canonical[tailIndex]
   const freshUnphasedTail = tailIndex > start && tail?.role === "assistant" && tail.type === "text" && !tail.phase
     && !entry.baselineMessageIds.has(tail.id) && !entry.excludedCanonicalIds?.has(tail.id) ? tail : null
-  return { anchor, end, recordedFinals, tailIndex, freshUnphasedTail }
+  return { anchor, start, end, recordedFinals, tailIndex, freshUnphasedTail }
 }
 
 export function projectCompletedAnswers(canonical: Message[], entries: readonly CompletedAnswerHandoff[],
