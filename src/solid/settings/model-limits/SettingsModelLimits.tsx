@@ -1,10 +1,12 @@
-import { createMemo, createSignal, For, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { Plus } from "@lucide/solid"
 import { apiClient, getErrorMessage } from "@services/api"
-import { serviceFactory, type ModelLimitDefault } from "@services/common/ServiceFactory"
+import {
+  serviceFactory, type EffectiveModelWindow, type ModelLimitDefault, type ModelLimitTarget,
+} from "@services/common/ServiceFactory"
 import { appStore } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
-import { getUsedModels, removeUsedModel } from "@shared/utils/usedModels"
+import { getUsedModelRoutes, removeUsedModel } from "@shared/utils/usedModels"
 import {
   buildLimitRows, DEFAULT_CONTEXT_WINDOW_TOKENS, formatTokenCount,
   nextModelLimitRowId, UNLIMITED_OUTPUT, validateLimitRows, type LimitRowDraft,
@@ -70,9 +72,13 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const availableModels = createStoreSelector(appStore, (state) => state.models)
   const providerSnapshot = createStoreSelector(providerStore, (state) => state.providerSnapshot ?? state.providerRepairSnapshot)
   const catalogModels = createStoreSelector(providerStore, (state) => state.catalog?.models)
-  const [usedModels, setUsedModels] = createSignal(getUsedModels())
-  const [rows, setRows] = createSignal(buildLimitRows(props.initial, usedModels()))
+  const [usedRoutes, setUsedRoutes] = createSignal(getUsedModelRoutes())
+  const [savedOverrides, setSavedOverrides] = createSignal(props.initial)
+  const [rows, setRows] = createSignal(buildLimitRows(props.initial, usedRoutes().map(({ model }) => model)))
   const [fallback, setFallback] = createSignal<ModelLimitDefault>()
+  const [effectiveWindows, setEffectiveWindows] = createSignal(new Map<string, EffectiveModelWindow>())
+  const [windowLookupFailed, setWindowLookupFailed] = createSignal(false)
+  const [windowLookupAttempt, setWindowLookupAttempt] = createSignal(0)
   const [unlimited, setUnlimited] = createSignal(props.initial.some((row) => row.unlimited_output === true))
   const [busy, setBusy] = createSignal(false)
   const [message, setMessage] = createSignal<SectionMessage>(null)
@@ -93,9 +99,42 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
     return () => { active = false }
   })
 
+  createEffect(() => [savedOverrides(), usedRoutes(), windowLookupAttempt()] as const, ([saved, used]) => {
+    // Query persisted settings. Editing a draft should not change the window
+    // displayed as effective until Bamboo acknowledges the save.
+    const targets = new Map<string, ModelLimitTarget>(used.map((entry) => [entry.model, entry]))
+    for (const { model_pattern } of saved) {
+      const model = model_pattern.trim()
+      if (model && !targets.has(model)) targets.set(model, { model })
+    }
+    setEffectiveWindows(new Map())
+    setWindowLookupFailed(false)
+    if (!targets.size) return
+
+    const models = [...targets.values()]
+    const controller = new AbortController()
+    void serviceFactory.resolveModelLimitWindows(models, controller.signal).then(({ model_windows }) => {
+      if (controller.signal.aborted) return
+      if (model_windows.length !== models.length) {
+        setWindowLookupFailed(true)
+        return
+      }
+      const windows = new Map<string, EffectiveModelWindow>()
+      for (const [index, model] of models.entries()) {
+        const resolved = model_windows[index]
+        if (resolved && Number.isSafeInteger(resolved.max_context_tokens) && resolved.max_context_tokens > 0) {
+          windows.set(model.model, resolved)
+        }
+      }
+      setEffectiveWindows(windows)
+    }).catch(() => {
+      if (!controller.signal.aborted) setWindowLookupFailed(true)
+    })
+    return () => { controller.abort() }
+  })
+
   const automatic = () => text("automatic_model_limit")
   const contextDefault = () => formatTokenCount(fallback()?.max_context_tokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS)
-  const inheritedContext = () => fallback() ? text("model_limits_context_fallback", { tokens: contextDefault() }) : "—"
   const outputPresets = createMemo(() => unlimited() ? [
     { value: UNLIMITED_OUTPUT, label: text("unlimited_model_output"), description: text("unlimited_model_output_description") },
     ...OUTPUT_PRESETS,
@@ -103,7 +142,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const modelOptions = createMemo(() => {
     const preferences = providerSnapshot()?.defaults
     const options = [
-      ...usedModels(), ...rows().map((row) => row.model_pattern), ...availableModels(),
+      ...usedRoutes().map(({ model }) => model), ...rows().map((row) => row.model_pattern), ...availableModels(),
       ...(catalogModels()?.map((model) => model.reference.model) ?? []),
       preferences?.chat?.model, preferences?.fast?.model, preferences?.task_summary?.model,
       preferences?.vision?.model, preferences?.memory_background?.model, preferences?.planning?.model,
@@ -135,7 +174,10 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   }
 
   function remove(row: LimitRowDraft) {
-    if (!row.isCustom) setUsedModels(removeUsedModel(row.model_pattern))
+    if (!row.isCustom) {
+      removeUsedModel(row.model_pattern)
+      setUsedRoutes((current) => current.filter(({ model }) => model !== row.model_pattern))
+    }
     setRows((current) => current.filter((candidate) => candidate.id !== row.id))
     setMessage(null)
   }
@@ -154,9 +196,11 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       }
       const saved = (await serviceFactory.setBambooConfig(patch)) as { model_limits?: ModelLimitOverride[] }
       if (!active) return
-      const discovered = getUsedModels()
-      setUsedModels(discovered)
-      setRows(buildLimitRows(saved.model_limits ?? [], discovered))
+      const persisted = saved.model_limits ?? []
+      const discovered = getUsedModelRoutes()
+      setSavedOverrides(persisted)
+      setUsedRoutes(discovered)
+      setRows(buildLimitRows(persisted, discovered.map(({ model }) => model)))
       if (clearAll) setConfirmReset(false)
       setMessage({ kind: "ok", text: text(clearAll ? "restored_global_defaults_4f47beee" : "saved_1bd91a7d") })
     } catch (failure) {
@@ -196,6 +240,15 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       </div>
     }</Show>
 
+    <Show when={windowLookupFailed()}>
+      <div class="flex items-center gap-2">
+        <p role="status" class="text-xs text-muted-foreground">{text("model_limits_effective_context_lookup_failed")}</p>
+        <Button size="sm" variant="ghost" onClick={() => setWindowLookupAttempt((attempt) => attempt + 1)}>
+          {text("retry_b8784c8d")}
+        </Button>
+      </div>
+    </Show>
+
     <p class="text-xs leading-relaxed text-muted-foreground">{text("choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4")}</p>
     <div class="overflow-x-auto rounded-lg border">
       <table class="w-full min-w-[820px] text-xs">
@@ -213,6 +266,13 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           <For each={rows()} keyed={(row) => row.id}>{(row) => {
             const model = () => row().model_pattern || text("new_model")
             const disabled = () => busy() || !row().customized
+            const effective = () => effectiveWindows().get(row().model_pattern.trim())
+            const effectiveContext = () => {
+              const window = effective()
+              if (!window) return "—"
+              const tokens = formatTokenCount(window.max_context_tokens)
+              return window.uses_context_fallback === true ? text("model_limits_context_fallback", { tokens }) : tokens
+            }
             return <tr class="border-t align-top [&>td]:px-2 [&>td]:py-2">
               <td>
                 <Show when={row().isCustom} fallback={
@@ -225,11 +285,14 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
                     options={modelOptions()} placeholder={text("e_g_gpt_5_or_glm_5_3_63bebb83")} disabled={busy()} />
                 </Show>
               </td>
-              <td>
+              <td title={effective()?.provider}>
                 <EditableValueCombobox label={text("context_window_74c09029", { v0: model() })}
-                  value={row().customized ? row().max_context_tokens : inheritedContext()}
+                  value={row().customized ? row().max_context_tokens : effectiveContext()}
                   onChange={(value) => update(row().id, { max_context_tokens: value })}
                   options={CONTEXT_PRESETS} placeholder={text("e_g_258k_or_1m_0a242a0c")} disabled={disabled()} inputMode="decimal" />
+                <Show when={row().customized}>
+                  <p class="mt-1 text-xs text-muted-foreground">{text("model_limits_effective_context", { tokens: effectiveContext() })}</p>
+                </Show>
               </td>
               <td>
                 <EditableValueCombobox label={text("maximum_output_5e8920ca", { v0: model() })}
@@ -253,9 +316,13 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
                       })}>{text("reset_to_default_ba2e93e7")}</Button>
                     </Show>
                   }>
-                    <Button size="sm" variant="ghost" class="h-8 px-2" disabled={busy()} onClick={() => update(row().id, {
-                      customized: true, max_context_tokens: contextDefault(),
-                    })}>{text("customize_4eafa9e9")}</Button>
+                    <Button size="sm" variant="ghost" class="h-8 px-2" disabled={busy()} onClick={() => {
+                      const window = effective()
+                      update(row().id, {
+                        customized: true,
+                        max_context_tokens: window ? formatTokenCount(window.max_context_tokens) : contextDefault(),
+                      })
+                    }}>{text("customize_4eafa9e9")}</Button>
                   </Show>
                   <Button size="sm" variant="ghost" class="h-8 px-2 text-destructive hover:text-destructive" disabled={busy()} onClick={() => remove(row())}>
                     {text("remove_6135d415")}

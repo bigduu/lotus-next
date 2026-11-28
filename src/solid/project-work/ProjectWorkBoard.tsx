@@ -104,7 +104,11 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     const id = selectedId()
     setSelectedId(null)
     if (id) requestAnimationFrame(() => {
-      if (!selectedId() && root?.isConnected) root.querySelector<HTMLButtonElement>(`[data-testid="project-work-${CSS.escape(id)}"]`)?.focus()
+      if (selectedId() || !root?.isConnected) return
+      const cardId = `project-work-${id}`
+      const card = Array.from(root.querySelectorAll<HTMLButtonElement>("button[data-testid]"))
+        .find((button) => button.dataset.testid === cardId)
+      card?.focus()
     })
   }
   const cards = (items: () => ProjectBoardRow[]) => (

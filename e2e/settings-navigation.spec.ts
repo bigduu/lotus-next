@@ -365,11 +365,14 @@ test("Tailscale settings connect, require a password, and manage the private add
   expect(observation.pageErrors).toEqual([]);
 });
 
-test("maximum output preserves automatic, unlimited, and fixed limits", async ({ page }, testInfo) => {
+test("model limits show effective windows and preserve automatic, unlimited, and fixed output", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1");
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN");
-    localStorage.setItem("zenith.usedModels.v1", JSON.stringify(["observed-model"]));
+    localStorage.setItem("zenith.usedModels.v1", JSON.stringify([
+      "provider-model", "reported-475k", "observed-model", "unavailable-model",
+    ]));
+    localStorage.setItem("zenith.usedModelProviders.v1", JSON.stringify({ "provider-model": "relay" }));
   });
   const observation = await installArtifactRuntime(page, standaloneScenario);
   const fixed = {
@@ -381,7 +384,7 @@ test("maximum output preserves automatic, unlimited, and fixed limits", async ({
   await page.route("**/api/v1/bamboo/model-limits/defaults", (route) => route.fulfill({
     json: {
       supports_unlimited_output: true,
-      model_limits: [{ max_context_tokens: 1_000_000, max_output_tokens: 64_000, safety_margin: 10_000 }],
+      model_limits: [{ max_context_tokens: 475_000, max_output_tokens: 4_096, safety_margin: 4_750 }],
     },
   }));
   await page.route("**/api/v1/bamboo/config", (route) => {
@@ -389,6 +392,24 @@ test("maximum output preserves automatic, unlimited, and fixed limits", async ({
       modelLimits = route.request().postDataJSON().model_limits;
     }
     return route.fulfill({ json: { proxy_auth_mode: "auto", model_limits: modelLimits } });
+  });
+  await page.route("**/api/v1/bamboo/model-limits/effective", (route) => {
+    const { models } = route.request().postDataJSON() as { models: { model: string; provider?: string }[] };
+    return route.fulfill({
+      json: {
+        model_windows: models.map(({ model, provider }) => {
+          const saved = modelLimits.find(({ model_pattern }) => model_pattern === model);
+          const window = (max_context_tokens: number, uses_context_fallback = false) => ({
+            provider: provider ?? "fixture", max_context_tokens, uses_context_fallback,
+          });
+          if (model === "provider-model" && provider === "relay") return window(200_000);
+          if (model === "reported-475k") return window(475_000);
+          if (model === "observed-model") return window(saved?.max_context_tokens ?? 475_000, !saved);
+          if (model === "fixture-model") return window(Math.min(saved?.max_context_tokens ?? 192_000, 192_000));
+          return null;
+        }),
+      },
+    });
   });
   await page.goto(standaloneScenario.entryUrl);
   if ((page.viewportSize()?.width ?? 0) < 768) {
@@ -404,11 +425,16 @@ test("maximum output preserves automatic, unlimited, and fixed limits", async ({
   const observedContext = observedRow.getByRole("combobox", { name: "observed-model 上下文窗口" });
   const observedOutput = observedRow.getByRole("combobox", { name: "observed-model 最大输出" });
 
-  await expect(settings.getByText(/兼容回退/)).toContainText("64K");
+  await expect(settings.getByText(/兼容回退/)).toContainText("475K");
+  await expect(settings.getByRole("combobox", { name: "provider-model 上下文窗口" })).toHaveValue("200K");
+  await expect(settings.getByRole("combobox", { name: "reported-475k 上下文窗口" })).toHaveValue("475K");
+  await expect(settings.getByRole("combobox", { name: "unavailable-model 上下文窗口" })).toHaveValue("—");
+  await expect(settings.getByRole("combobox", { name: "fixture-model 上下文窗口" })).toHaveValue("256K");
+  await expect(settings.getByText("生效窗口 192K", { exact: true })).toBeVisible();
   await expect(output).toHaveValue("32K");
   await expect(observedRow.getByText("跟随默认")).toBeVisible();
   await expect(observedContext).toBeDisabled();
-  await expect(observedContext).toHaveValue("1M（回退值）");
+  await expect(observedContext).toHaveValue("475K（回退值）");
   await expect(observedOutput).toBeDisabled();
   await expect(observedOutput).toHaveValue("");
   await expect(observedOutput).toHaveAttribute("placeholder", "自动");
@@ -420,7 +446,8 @@ test("maximum output preserves automatic, unlimited, and fixed limits", async ({
   }
 
   await observedRow.getByRole("button", { name: "自定义", exact: true }).click();
-  await expect(observedContext).toHaveValue("1M");
+  await expect(observedContext).toHaveValue("475K");
+  await expect(observedRow.getByText("生效窗口 475K（回退值）", { exact: true })).toBeVisible();
   await observedContext.fill("128K");
   await save.click();
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible();
@@ -430,6 +457,7 @@ test("maximum output preserves automatic, unlimited, and fixed limits", async ({
     max_output_tokens: null,
   };
   expect(modelLimits).toEqual([fixed, automatic]);
+  await expect(observedRow.getByText("生效窗口 128K", { exact: true })).toBeVisible();
 
   await expandOutput.click();
   const unlimited = page.getByRole("option", { name: /^不限/ });

@@ -2562,7 +2562,7 @@ export function createChat(
           throw new Error("The chat submission response did not acknowledge the expected session.")
         }
         acknowledgedMessageId = typeof res.message_id === "string" && res.message_id.trim() ? res.message_id.trim() : null
-        recordUsedModel(submittedModel)
+        recordUsedModel(submittedModel, submittedModelRef?.provider)
       } catch (err) {
         console.error("[createChat] message submission was not acknowledged", err)
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
