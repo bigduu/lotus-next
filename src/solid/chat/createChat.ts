@@ -645,17 +645,24 @@ export function createChat(
   ))
   const committedInterjection = createMemo(() => liveSegmentsState().findLast((segment) =>
     segment.kind === "interjection" && canonicalUserIds().has(segment.messageId)))
+  const initialProgressInputId = createMemo(() => {
+    const inputId = streamInputMessageIdRef.current
+    if (inputId !== null || streamBaselineMessageIdRef.current !== null || streamSid() !== sid()
+        || streamPhaseState() !== "streaming" || !answerLeaseValid()) return inputId
+    // A pane can subscribe to a running session before its first history page arrives.
+    return canonicalMessages().findLast((message) => message.role === "user")?.id ?? null
+  })
+  createEffect(initialProgressInputId, (inputId) => {
+    // Keep the first loaded user boundary if another turn reaches history
+    // while this pane is still settling the observed run.
+    if (inputId !== null && streamInputMessageIdRef.current === null) streamInputMessageIdRef.current = inputId
+  })
   const committedProgress = createMemo(() => {
     // A still-hydrating interjection leaves the previous user window in view.
     const interjection = committedInterjection()
-    const inputId = interjection?.kind === "interjection" ? interjection.messageId : streamInputMessageIdRef.current
+    const inputId = interjection?.kind === "interjection" ? interjection.messageId : initialProgressInputId()
     const canonical = canonicalMessages()
-    // A pane can subscribe to a running session before its first history page
-    // arrives. With no baseline, restrict matching to the current user turn.
-    const currentInputId = inputId === null && streamBaselineMessageIdRef.current === null
-      ? canonical.findLast((message) => message.role === "user")?.id ?? null
-      : inputId
-    const turn = readLiveTurn(currentInputId)
+    const turn = readLiveTurn(inputId)
     if (!turn || turn.start < 0) return null
     const baselineIds = streamAnswerBaselineIdsRef.current
     const excludedIds = answerLeaseRef.current?.excludedCanonicalIds

@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest"
 import { agentClient } from "@services/chat/AgentService"
 import { mapHistoryMessagesToUi } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
+import { appStore } from "@shared/store/appStore/state"
 import { settleChat } from "./chatInteractionTestHarness"
 import { feedMessages, feedSessions, history, queueStream, session, useChatStreamFixture, user, type Chat } from "./chatStreamTestHarness"
 import { buildLiveItems, buildRenderItems, messageText, toolCallCount } from "./history/historyProjection"
@@ -123,4 +124,33 @@ it("keeps saved progress handed off while an interjection is waiting for history
   await settleChat(() => feedMessages(id, [...saved, guidance]))
   expect(chat.transcriptLiveSegments).toEqual([])
   expect(visibleProgress(chat)).toEqual({ bodies: [progress[0], "Checking the next file."], tools: 1 })
+})
+
+it("keeps the observed turn's progress when later history reuses its tool id", async () => {
+  vi.useFakeTimers()
+  const id = "observed-progress-history"
+  const earlier = user("earlier-user", "Previous request", at)
+  const input = user("observed-user", "Inspect the fixture", at)
+  const next = user("next-user", "Inspect another fixture", at)
+  feedSessions([{ ...session(id), isRunning: true }])
+  const stream = queueStream(id)
+  appStore.getState().markForceSubscribe(id)
+  const { chat } = await mount(id)
+  expect(agentClient.execute).not.toHaveBeenCalled()
+
+  const initialHistory = [earlier, input]
+  await settleChat(() => feedMessages(id, initialHistory))
+  await settleChat(async () => {
+    stream.handlers.onReasoningToken("Inspect round 0")
+    stream.handlers.onToken(progress[0])
+    stream.handlers.onToolStart("call-0", "Read", {})
+    stream.handlers.onToolComplete("call-0", { success: true, result: "Observed run evidence" })
+    await vi.advanceTimersByTimeAsync(32)
+  })
+  const observedProgress = chat.transcriptLiveSegments
+  expect(observedProgress).toHaveLength(2)
+
+  const nextProgress = mapHistoryMessagesToUi(id, savedToolRound(0, progress[0], "Inspect round 0"))
+  await settleChat(() => feedMessages(id, [...initialHistory, next, ...nextProgress]))
+  expect(chat.transcriptLiveSegments).toEqual(observedProgress)
 })
