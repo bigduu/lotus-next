@@ -2588,6 +2588,8 @@ export const uiEnUs = {
   "add_model_e552c2ac": "Add model",
   "model_limits_compatibility_fallback": "Fallback when model limits are unavailable",
   "model_limits_context_fallback": "{{tokens}} (fallback)",
+  "model_limits_effective_context": "Effective window {{tokens}}",
+  "model_limits_effective_context_lookup_failed": "Could not load the effective context windows.",
   "max_output_d6601037": "Max Output",
   "safety_margin_40253c60": "Safety margin",
   "choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4": "Choose or type a model pattern. Limits accept presets, integers or K/M notation. Leave Max Output empty for Automatic.",

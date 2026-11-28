@@ -2586,6 +2586,8 @@ export const uiZhCn = {
   "add_model_e552c2ac": "新增模型",
   "model_limits_compatibility_fallback": "模型限额不可用时的兼容回退",
   "model_limits_context_fallback": "{{tokens}}（回退值）",
+  "model_limits_effective_context": "生效窗口 {{tokens}}",
+  "model_limits_effective_context_lookup_failed": "无法获取生效的上下文窗口。",
   "max_output_d6601037": "最大输出",
   "safety_margin_40253c60": "安全余量",
   "choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4": "可以选择模型或直接输入匹配串。限额支持预设、整数和 K/M 简写。最大输出留空时自动计算。",
