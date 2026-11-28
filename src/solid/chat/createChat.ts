@@ -461,6 +461,7 @@ export function createChat(
   const streamOperationRef = cell<number | null>(null)
   const streamBaselineMessageIdRef = cell<string | null>(null)
   const streamBaselineToolResultIdsRef = createObservableCell<ReadonlySet<string>>(new Set())
+  const streamContinuesTurnRef = cell(false)
   const streamInputMessageIdRef = createObservableCell<string | null>(null)
   const streamUserMessageIdRef = createObservableCell<string | null>(null)
   const subscriptionRef = cell<{ operationId: number; sessionId: string } | null>(null)
@@ -603,7 +604,7 @@ export function createChat(
   const cachedSameRun = createMemo(() => !retainedTerminal() && streamSid() === sid() && knownRun() && completedHandoffs().some((entry) =>
     entry.sessionId === sid() && entry.runId === knownRun() && entry.text.startsWith(streamingText() ?? "")))
   const answerLeaseValid = createMemo(() => (completedHandoffs(), answerLeaseRef.current?.valid !== false))
-  const readLiveTurn = (acknowledgedMessageId: string | null) => {
+  const readLiveTurn = (acknowledgedMessageId: string | null, anchorAtBaseline = false) => {
     completedHandoffs()
     const lease = answerLeaseRef.current
     if (!lease || lease.sessionId !== sid() || streamSid() !== sid() || !answerLeaseValid()) return null
@@ -613,7 +614,7 @@ export function createChat(
       baselineMessageIds: streamAnswerBaselineIdsRef.current,
       excludedCanonicalIds: lease.excludedCanonicalIds,
       anchorSeen: false,
-    })
+    }, anchorAtBaseline)
   }
   // Account history can arrive before the agent channel's Complete frame.
   // Resolve the candidate rows only on history or turn-identity changes.
@@ -662,7 +663,7 @@ export function createChat(
     const interjection = committedInterjection()
     const inputId = interjection?.kind === "interjection" ? interjection.messageId : initialProgressInputId()
     const canonical = canonicalMessages()
-    const turn = readLiveTurn(inputId)
+    const turn = readLiveTurn(inputId, streamContinuesTurnRef.current)
     if (!turn || turn.start < 0) return null
     const baselineIds = streamAnswerBaselineIdsRef.current
     const excludedIds = answerLeaseRef.current?.excludedCanonicalIds
@@ -1292,8 +1293,13 @@ export function createChat(
       streamAnswerBaselineIdsRef.current = baselineMessageIds
       streamBaselineToolResultIdsRef.current = new Set(baselineMessages.flatMap((message) =>
         "type" in message && message.type === "tool_result" ? [message.id] : []))
-      streamInputMessageIdRef.current = opts?.acknowledgedMessageId ?? null
-      streamUserMessageIdRef.current = streamInputMessageIdRef.current
+      streamUserMessageIdRef.current = opts?.acknowledgedMessageId ?? null
+      // Only a new send can add its user message after the captured baseline.
+      // An existing turn uses its loaded user or the baseline of a paged tail.
+      streamContinuesTurnRef.current = opts?.pendingOperationId === undefined
+      streamInputMessageIdRef.current = streamUserMessageIdRef.current ?? (streamContinuesTurnRef.current
+        ? baselineMessages.findLast((message) => message.role === "user")?.id ?? null
+        : null)
       const interjections = new Set<string>()
       const ownsStream = () => streamOperationRef.current === operationId && answerLease.valid
       const terminal = { settlement: null as Promise<void> | null, pendingRead: null as Promise<void> | null }

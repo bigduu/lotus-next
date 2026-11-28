@@ -126,20 +126,21 @@ it("keeps saved progress handed off while an interjection is waiting for history
   expect(visibleProgress(chat)).toEqual({ bodies: [progress[0], "Checking the next file."], tools: 1 })
 })
 
-it("keeps the observed turn's progress when later history reuses its tool id", async () => {
+it.each(["cold", "loaded", "paged"] as const)("keeps the %s observer's progress when later history reuses its tool id", async (initialState) => {
   vi.useFakeTimers()
-  const id = "observed-progress-history"
+  const id = `observed-progress-history-${initialState}`
   const earlier = user("earlier-user", "Previous request", at)
   const input = user("observed-user", "Inspect the fixture", at)
   const next = user("next-user", "Inspect another fixture", at)
-  feedSessions([{ ...session(id), isRunning: true }])
+  const baseline = mapHistoryMessagesToUi(id, savedToolRound(9, "Already saved", "Earlier round"))
+  const initialHistory = initialState === "paged" ? baseline : [earlier, input, ...baseline]
+  feedSessions([{ ...session(id, initialState === "cold" ? [] : initialHistory), isRunning: true }])
   const stream = queueStream(id)
   appStore.getState().markForceSubscribe(id)
   const { chat } = await mount(id)
   expect(agentClient.execute).not.toHaveBeenCalled()
 
-  const initialHistory = [earlier, input]
-  await settleChat(() => feedMessages(id, initialHistory))
+  if (initialState === "cold") await settleChat(() => feedMessages(id, initialHistory))
   await settleChat(async () => {
     stream.handlers.onReasoningToken("Inspect round 0")
     stream.handlers.onToken(progress[0])
@@ -153,4 +154,10 @@ it("keeps the observed turn's progress when later history reuses its tool id", a
   const nextProgress = mapHistoryMessagesToUi(id, savedToolRound(0, progress[0], "Inspect round 0"))
   await settleChat(() => feedMessages(id, [...initialHistory, next, ...nextProgress]))
   expect(chat.transcriptLiveSegments).toEqual(observedProgress)
+
+  const ownProgress = mapHistoryMessagesToUi(id, savedToolRound(0, progress[0], "Inspect round 0").map((row) => ({
+    ...row, id: `observed-${row.id}`, content: row.role === "tool" ? "Observed run evidence" : row.content,
+  })))
+  await settleChat(() => feedMessages(id, [...initialHistory, ...ownProgress, next, ...nextProgress]))
+  expect(chat.transcriptLiveSegments).toEqual([])
 })

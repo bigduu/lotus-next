@@ -39,11 +39,11 @@ export const isCompletedAnswerHandoff = (message: Message) => message.role === "
 type AnswerTurnIdentity = Pick<CompletedAnswerHandoff,
   "baselineMessageId" | "baselineMessageIds" | "acknowledgedMessageId" | "excludedCanonicalIds" | "anchorSeen">
 
-export function readAnswerTurn(canonical: readonly Message[], entry: AnswerTurnIdentity) {
+export function readAnswerTurn(canonical: readonly Message[], entry: AnswerTurnIdentity, anchorAtBaseline = false) {
   const baseline = canonical.findIndex((message) => message.id === entry.baselineMessageId)
   const anchor = entry.acknowledgedMessageId !== null
     ? canonical.findIndex((message) => message.role === "user" && message.id === entry.acknowledgedMessageId)
-    : baseline >= 0 && canonical[baseline].role === "user" ? baseline
+    : baseline >= 0 && (anchorAtBaseline || canonical[baseline].role === "user") ? baseline
       : canonical.findIndex((message, index) => index > baseline && message.role === "user" && !entry.baselineMessageIds.has(message.id))
   // An absent anchor may be a stale read or a deletion. Without an explicit
   // mutation receipt, retain the handoff but do not attach it to another turn.
