@@ -99,16 +99,20 @@ it("invalidates current-owner and access observations while offline", async () =
   expect(document.querySelector('[data-testid="assignment-owner-status"]')?.textContent).toBe(uiText("assignment_health_owner_unknown"))
   expect(opened).not.toHaveBeenCalled()
 })
-it("aborts an outstanding Session read when the selected details close", async () => {
+it("aborts the Session read and restores card focus when the selected details close", async () => {
   let finish!: (value: unknown) => void
   vi.mocked(apiClient.get).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
   const opened = vi.fn(); await render(opened)
   const signal = vi.mocked(apiClient.get).mock.calls[0][1]?.signal
-  await settle(async () => [...document.querySelectorAll("button")].find((button) => button.textContent === "Close details")!.click())
+  const card = document.querySelector(`[data-testid="project-work-${activeView.ticket.id}"]`)
+  const close = [...document.querySelectorAll("button")].find((button) => button.textContent === "Close details")!
+  close.focus()
+  await settle(async () => close.click())
   expect(signal?.aborted).toBe(true)
   await settle(async () => finish({ session: { id: sessionId, kind: "child" } }))
   expect(document.querySelector('[data-testid="assignment-health-panel"]')).toBeNull()
   expect(opened).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(document.activeElement).toBe(card))
 })
 
 const observedAt = Date.parse("2026-11-04T04:30:00Z")

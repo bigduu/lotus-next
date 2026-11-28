@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import {
   clearUsedModels,
+  getUsedModelRoutes,
   getUsedModels,
   recordUsedModel,
   removeUsedModel,
@@ -23,6 +24,21 @@ describe("used model registry", () => {
 
     expect(removeUsedModel("glm-5.3")).toEqual(["gpt-5"])
     expect(getUsedModels()).toEqual(["gpt-5"])
+  })
+
+  it("retains legacy model IDs and tracks the latest acknowledged provider", () => {
+    localStorage.setItem("zenith.usedModels.v1", JSON.stringify(["older", "shared"]))
+    recordUsedModel("shared", "primary")
+    recordUsedModel("shared", "secondary")
+
+    expect(getUsedModelRoutes()).toEqual([
+      { model: "shared", provider: "secondary" },
+      { model: "older" },
+    ])
+    expect(JSON.parse(localStorage.getItem("zenith.usedModels.v1")!)).toEqual(["shared", "older"])
+
+    recordUsedModel("shared")
+    expect(getUsedModelRoutes()[0]).toEqual({ model: "shared" })
   })
 
   it("recovers from malformed legacy storage", () => {

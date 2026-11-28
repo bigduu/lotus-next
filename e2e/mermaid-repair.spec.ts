@@ -17,6 +17,13 @@ const recoveryDiagrams = [
 ] as const
 const recoveryContent = ["Mermaid module recovery", ...recoveryDiagrams.map((source) => `\`\`\`mermaid\n${source}\n\`\`\``)].join("\n\n")
 
+const wideDiagram = [
+  "flowchart LR",
+  ...Array.from({ length: 12 }, (_, i) => `S${i}[评测任务处理阶段 ${i + 1}]`),
+  Array.from({ length: 12 }, (_, i) => `S${i}`).join(" -->|请求| "),
+].join("\n")
+const tallDiagram = wideDiagram.replace("flowchart LR", "flowchart TB")
+
 function diagramImage(figure: Locator) {
   return figure.getByRole("img", { name: "Mermaid 图表", exact: true })
 }
@@ -60,6 +67,92 @@ async function inspectDiagram(figure: Locator) {
     }
   })
 }
+
+test("Mermaid opens a wide diagram, zooms and pans, and returns to the chat card", async ({ page, hasTouch }, info) => {
+  test.skip(info.project.name === "tablet-chromium", "desktop mouse and phone viewport coverage")
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  const diagrams = [wideDiagram, tallDiagram].map((source) => `\`\`\`mermaid\n${source}\n\`\`\``)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [{
+    id: "large-diagrams", role: "assistant", content: ["# 大图查看", ...diagrams].join("\n\n"),
+    created_at: "2026-10-24T00:00:00Z",
+  }])
+  await page.goto(standaloneScenario.entryUrl)
+  const figures = page.locator("figure[data-mermaid-state]")
+  const inline = diagramImage(figures.first())
+  const open = figures.first().getByRole("button", { name: "展开查看", exact: true })
+  await expect(inline).toHaveAttribute("src", /^blob:/)
+  const inlineSrc = (await inline.getAttribute("src"))!
+  const inlineWidth = (await inline.boundingBox())!.width
+  await open.click()
+
+  const dialog = page.getByRole("dialog", { name: "Mermaid 图表", exact: true })
+  const viewport = dialog.getByRole("region", { name: "图表查看区", exact: true })
+  const image = diagramImage(dialog)
+  const zoomIn = dialog.getByRole("button", { name: "放大", exact: true })
+  const zoomOut = dialog.getByRole("button", { name: "缩小", exact: true })
+  const fitWindow = dialog.getByRole("button", { name: "适应窗口", exact: true })
+  const fits = () => viewport.evaluate((node) =>
+    node.scrollWidth - node.clientWidth <= 1 && node.scrollHeight - node.clientHeight <= 1)
+  const width = () => image.evaluate((node) => node.getBoundingClientRect().width)
+  const scrollLeft = () => viewport.evaluate((node) => node.scrollLeft)
+
+  await expect(image).toHaveAttribute("src", inlineSrc)
+  await expect.poll(fits).toBe(true)
+  if (!hasTouch) await expect.poll(width).toBeGreaterThan(inlineWidth)
+  await dialog.getByRole("button", { name: "原始大小", exact: true }).click()
+  await expect(dialog.getByText("100%", { exact: true })).toBeVisible()
+  await expect.poll(fits).toBe(false)
+  const actualWidth = await width()
+  await zoomIn.click()
+  await expect.poll(width).toBeGreaterThan(actualWidth)
+  await zoomOut.click()
+  await expect.poll(width).toBeCloseTo(actualWidth)
+
+  const prevLeft = await scrollLeft()
+  const bounds = (await viewport.boundingBox())!
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  if (hasTouch) {
+    const session = await page.context().newCDPSession(page)
+    await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] })
+    for (const offset of [20, 45, 70]) {
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - offset, y }] })
+    }
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    await session.detach()
+  } else {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x - 70, y, { steps: 5 })
+    await page.mouse.up()
+  }
+  await expect.poll(scrollLeft).toBeGreaterThan(prevLeft)
+  await fitWindow.click()
+  await expect.poll(fits).toBe(true)
+  await zoomIn.click()
+  await expect.poll(fits).toBe(false)
+  if (hasTouch) await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  else await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(open).toBeFocused()
+  await open.click()
+  await expect.poll(fits).toBe(true)
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+
+  await figures.last().getByRole("button", { name: "展开查看", exact: true }).click()
+  await expect(dialog.getByText("100%", { exact: true })).toBeVisible()
+  await expect.poll(() => viewport.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0)
+  await info.attach("Expanded Mermaid diagram at actual size", {
+    body: await dialog.screenshot({ animations: "disabled" }),
+    contentType: "image/png",
+  })
+  await fitWindow.click()
+  await expect.poll(fits).toBe(true)
+  expect(observation.pageErrors).toEqual([])
+})
 
 for (const permanentFailure of [false, true]) {
   test(permanentFailure ? "Mermaid module recovery stops after persistent failures" : "Mermaid recovers a missing module in place", async ({ page }, info) => {
@@ -148,6 +241,7 @@ for (const theme of ["light", "dark"] as const) {
       const strayError = page.locator("svg").filter({ hasText: "Syntax error in text" })
       await expect(sibling).toHaveAttribute("data-mermaid-state", "ready")
       await expect(target).toHaveAttribute("data-mermaid-state", "error")
+      await expect(target.getByRole("button", { name: "展开查看", exact: true })).toHaveCount(0)
       await expect(strayError).toHaveCount(0)
       const siblingImage = await diagramImage(sibling).getAttribute("src")
       const bounds = await inspectDiagram(sibling)
@@ -189,6 +283,7 @@ for (const theme of ["light", "dark"] as const) {
       await info.attach("Individual diagram source editor", { path: editorFile, contentType: "image/png" })
       await target.getByRole("button", { name: "渲染预览", exact: true }).click()
       await expect(target).toHaveAttribute("data-mermaid-state", "ready")
+      await expect(target.getByRole("button", { name: "展开查看", exact: true })).toBeVisible()
       expect((await inspectDiagram(target)).labels).toContain("Repaired")
       await expect(target.getByRole("button", { name: "编辑源码", exact: true })).toBeFocused()
       await expect(diagramImage(sibling)).toHaveAttribute("src", siblingImage!)
