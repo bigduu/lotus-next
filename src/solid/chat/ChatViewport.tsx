@@ -91,7 +91,7 @@ export function ChatViewport(props: {
     renderProbe.count("app.MessageList")
     const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || props.chat.streamPhase === "streaming")
     return buildLiveItems(
-      props.chat.liveSegments, props.chat.streaming, props.chat.streamingReasoning,
+      props.chat.transcriptLiveSegments, props.chat.streaming, props.chat.streamingReasoning,
       !showCommandWait() && (generating || wait().yielded),
       wait().delegationHint ? text("process_waiting_for_subagents") : props.chat.streamStatus, text, queuedMessages(),
     )
