@@ -1,9 +1,10 @@
 import { createEffect, createSignal, createUniqueId, Match, Show, Switch, untrack } from "solid-js"
 import type { MermaidTheme } from "../../lib/mermaid/strictConfig"
 import { importWithLocalPreloadRecovery } from "../../runtime/preloadErrorPolicy"
+import { MermaidViewer, type MermaidImage } from "./MermaidViewer"
 import type { MarkdownText } from "./text"
 
-type MermaidRender = { kind: "loading" } | { kind: "ready"; url: string } | { kind: "error"; message: string }
+type MermaidRender = { kind: "loading" } | { kind: "ready"; image: MermaidImage } | { kind: "error"; message: string }
 type RenderMermaid = typeof import("./renderMermaid").renderMermaid
 
 let rendererLoad: Promise<RenderMermaid | undefined> | undefined
@@ -37,6 +38,15 @@ function loadMermaidRenderer() {
 
 const BUTTON_CLASS = "inline-flex h-8 items-center justify-center gap-1 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 hover:bg-accent hover:text-accent-foreground"
 
+function readDiagramSize(svg: string) {
+  // Mermaid's responsive SVGs omit intrinsic pixel dimensions on the image.
+  const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement
+  const viewBox = root.getAttribute("viewBox")?.trim().split(/[\s,]+/)
+  const width = Number(viewBox?.[2])
+  const height = Number(viewBox?.[3])
+  if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) return { width, height }
+}
+
 export function MermaidBlock(props: { original: string; theme: MermaidTheme; text: MarkdownText }) {
   const original = untrack(() => props.original)
   const [source, setSource] = createSignal(original)
@@ -50,7 +60,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
   }
   const image = () => {
     const value = state()
-    return value.kind === "ready" ? value.url : undefined
+    return value.kind === "ready" ? value.image : undefined
   }
   const editorId = createUniqueId()
   let editButton!: HTMLButtonElement
@@ -79,7 +89,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
           // Render the strict SVG as an image document to isolate its styles
           // and keep Mermaid content out of the application's DOM.
           imageUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }))
-          setState({ kind: "ready", url: imageUrl })
+          setState({ kind: "ready", image: { url: imageUrl, size: readDiagramSize(svg) } })
         },
         (error: unknown) => {
           if (!controller.signal.aborted) {
@@ -99,6 +109,9 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
       <figcaption class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
         <span class="font-medium">{props.text("mermaid_diagram_2a0d4106")}</span>
         <div class="ml-auto flex flex-wrap items-center gap-1">
+          <Show when={image()}>
+            {(ready) => <MermaidViewer image={ready()} text={props.text} triggerClass={`${BUTTON_CLASS} bg-background`} />}
+          </Show>
           <button ref={(element) => { editButton = element }} type="button" class={BUTTON_CLASS} aria-expanded={editing() ? "true" : "false"}
             onClick={() => {
               if (editing()) closeEditor()
@@ -177,7 +190,7 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
         <Match when={state().kind === "ready"}>
           <div class="flex min-w-0 justify-center overflow-x-auto rounded-xl bg-background p-2">
             <img
-              src={image()}
+              src={image()?.url}
               alt={props.text("mermaid_diagram_2a0d4106")}
               class="m-0 h-auto max-w-full"
             />
