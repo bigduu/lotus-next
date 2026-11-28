@@ -30,6 +30,7 @@ function Images(props: { images?: MessageImage[]; onPreview: (src: string) => vo
 export function MessageBody(props: {
   message: Message
   theme: "light" | "dark"
+  isStreaming?: boolean
   onOpenLink: (url: string) => void
   onPreviewImage: (src: string) => void
 }) {
@@ -81,7 +82,7 @@ export function MessageBody(props: {
       }}</Show>
       <Show when={assistantText()}>
         {(content) => (
-          <LazyAssistantMarkdown theme={props.theme} text={text} onOpenLink={props.onOpenLink}
+          <LazyAssistantMarkdown theme={props.theme} text={text} isStreaming={props.isStreaming} onOpenLink={props.onOpenLink}
             onPreviewImage={props.onPreviewImage} readImage={readLocalImage}>
             {content()}
           </LazyAssistantMarkdown>

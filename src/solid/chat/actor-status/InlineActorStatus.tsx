@@ -139,7 +139,7 @@ export function InlineActorPrefix(props: { status: InlineActorStatus; onOpen?: (
 export function InlineActorNotice(props: { status: InlineActorStatus }) {
   const text = createUiText()
   return <Show when={props.status.error()}>{(error) => (
-    <div class="pointer-events-none absolute inset-x-0 top-2 z-10 mx-auto flex w-[calc(100%-1.5rem)] max-w-6xl justify-end">
+    <div class="chat-column pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-end">
       <div role="status" class="pointer-events-auto flex max-w-full flex-wrap items-center gap-1 rounded-md border bg-popover px-2 py-1 text-xs text-muted-foreground shadow-sm"
         data-subagent-error="">
         <span>{error()}</span>

@@ -139,7 +139,7 @@ export function ComposerCommandMenus(props: { commands: Commands }) {
       </div>}
     </Show>
     <Show when={entries().length > 0}>
-      <div class="mx-auto mb-2 w-full max-w-6xl overflow-hidden rounded-xl border bg-popover shadow-lg">
+      <div class="mb-2 w-full overflow-hidden rounded-xl border bg-popover shadow-lg">
         <Show when={!isSlash()}>
           <div class="border-b px-3 py-1.5 text-xs text-muted-foreground">{text("workspace_files_c0c1e416")}</div>
         </Show>

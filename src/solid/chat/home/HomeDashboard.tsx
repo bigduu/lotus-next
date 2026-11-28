@@ -94,8 +94,8 @@ export function HomeDashboard(props: {
     })).filter((group) => group.items.length)
   })
 
-  return <div data-testid="home-dashboard" class="min-h-0 flex-1 overflow-y-auto">
-    <div class="mx-auto w-full max-w-6xl px-4 py-6">
+  return <div data-testid="home-dashboard" class="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+    <div class="chat-column px-4 py-6">
       <div class="mb-5 flex items-center gap-3">
         <BrandMark class="size-9" />
         <div>

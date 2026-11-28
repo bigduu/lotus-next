@@ -92,6 +92,46 @@ async function startCaretFixture(page: Page, history: readonly unknown[] = []) {
   return { observation, input, emit, terminal }
 }
 
+test("assistant Markdown keeps its width when message actions appear after streaming", async ({ page }, testInfo) => {
+  if (testInfo.project.name === "desktop-chromium") await page.setViewportSize({ width: 1856, height: 960 })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const { observation, emit, terminal } = await startCaretFixture(page)
+  const content = [
+    "## 工作进展",
+    "本轮已经完成会话列表、消息渲染和输入区的布局验证。接下来会检查长段落、表格和代码在不同窗口宽度下的换行表现。",
+    "| 检查项 | 状态 |\n| --- | --- |\n| 桌面显示 | 已验证 |\n| 移动端换行 | 已验证 |",
+  ].join("\n\n")
+  emit("token", content)
+  const active = page.locator(".assistant-streamdown-streaming")
+  await expect(active.getByRole("table")).toBeVisible()
+  const streaming = (await active.boundingBox())!
+
+  await page.route(`**/api/v1/history/${SESSION_ID}`, (route) => route.fulfill({ json: {
+    session_id: SESSION_ID,
+    messages: [{ id: "completed", role: "assistant", content, created_at: "2026-10-09T00:00:00Z" }],
+  } }))
+  emit("complete")
+  terminal()
+  await expect(active).toHaveCount(0)
+  const settled = page.locator('[data-message-row="completed"] .assistant-streamdown')
+  const actions = page.locator('[data-message-actions="completed"]')
+  await expect(settled.getByRole("table")).toBeVisible()
+  await expect(actions).toBeVisible()
+  const completed = (await settled.boundingBox())!
+  expect(completed.width).toBeCloseTo(streaming.width, 0)
+  expect(completed.x).toBeCloseTo(streaming.x, 0)
+  expect((await actions.boundingBox())!.y).toBeGreaterThanOrEqual(completed.y + completed.height)
+  expect(await page.locator("[data-history-viewport]").evaluate((element) =>
+    element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+  expect(observation.pageErrors).toEqual([])
+  if (testInfo.project.name === "desktop-chromium") {
+    await actions.hover()
+    const path = testInfo.outputPath("assistant-reading-width.png")
+    await page.screenshot({ path, animations: "disabled", caret: "initial" })
+    await testInfo.attach("Assistant reading width", { path, contentType: "image/png" })
+  }
+})
+
 test("streaming caret obeys transcript clipping and follows local layout in a browser fixture", async ({ page }, testInfo) => {
   await installResizeDiagnostics(page)
   // This tests the production artifact with a controlled transport, not a

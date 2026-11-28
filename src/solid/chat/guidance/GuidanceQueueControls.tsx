@@ -50,7 +50,7 @@ export function GuidanceQueueControls(props: {
     <Show when={props.sessionId} keyed>
       {(sessionId) => (
         <Show when={afterRun().length > 0}>
-          <details aria-label={text("message_queue_9dc5a845")} class="group mx-auto mb-2 w-full max-w-6xl rounded-lg border bg-card text-xs">
+          <details aria-label={text("message_queue_9dc5a845")} class="group mb-2 w-full rounded-lg border bg-card text-xs">
             <summary aria-label={text("queued_messages_daa57141", { v0: afterRun().length, count: afterRun().length })}
               class="cursor-pointer whitespace-nowrap rounded px-3 py-2 tabular-nums text-muted-foreground hover:bg-accent">
               {text("queued_f9e719c6")} {afterRun().length}
