@@ -1181,7 +1181,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </button>}
           </Show>
           <div data-chat-layout="" ref={environment.bindLayout} class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <div data-chat-body="true" data-session-drop-target="main" ref={sessionDrop.bindTarget} class="flex min-h-0 min-w-0 flex-1 flex-col"
+          <div data-chat-body="true" data-session-drop-target="main" ref={sessionDrop.bindTarget} class="@container/chat flex min-h-0 min-w-0 flex-1 flex-col"
             style={{ "padding-inline-end": `${environment.reservedWidth()}px`, transition: "padding-inline-end 200ms ease-out" }}>
           <Show when={currentSession()}>
             <EnvironmentCard environment={environment} workspace={displayWorkspace()}

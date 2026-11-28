@@ -125,19 +125,20 @@ async function expectComposerAlignment(scope: Locator) {
     const input = element.querySelector('[data-composer-editor]')!
     const view = element.ownerDocument.defaultView!
     const style = view.getComputedStyle(input)
+    const body = element.querySelector("[data-chat-body]")!
+    const paneWidth = body.getBoundingClientRect().width - parseFloat(view.getComputedStyle(body).paddingInlineEnd)
+    const rem = parseFloat(view.getComputedStyle(element.ownerDocument.documentElement).fontSize)
     return {
       transcriptWidth: transcript.width, composerWidth: composer.width,
       transcriptLeft: transcript.left, composerLeft: composer.left,
-      availableWidth: element.querySelector("[data-chat-body]")!.getBoundingClientRect().width
-        - parseFloat(view.getComputedStyle(element.querySelector("[data-chat-body]")!).paddingInlineEnd) - 24,
-      widthCap: 52 * parseFloat(view.getComputedStyle(element.ownerDocument.documentElement).fontSize),
+      expectedWidth: Math.min(paneWidth - 1.5 * rem, Math.max(paneWidth * 0.9, 52 * rem)),
       textLeft: input.getBoundingClientRect().left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft),
       bodyLeft: element.querySelector('[data-message-role="assistant"] p')!.getBoundingClientRect().left,
     }
   })
   expect(Math.abs(edges.transcriptWidth - edges.composerWidth)).toBeLessThanOrEqual(1)
   expect(Math.abs(edges.transcriptLeft - edges.composerLeft)).toBeLessThanOrEqual(1)
-  expect(Math.abs(edges.transcriptWidth - Math.min(edges.availableWidth, edges.widthCap))).toBeLessThanOrEqual(1)
+  expect(Math.abs(edges.transcriptWidth - edges.expectedWidth)).toBeLessThanOrEqual(1)
   expect(Math.abs(edges.textLeft - edges.bodyLeft)).toBeLessThanOrEqual(1.1)
   return edges.composerLeft + edges.composerWidth / 2
 }
@@ -163,20 +164,20 @@ test("the wide new-session composer aligns with the home column", async ({ page 
   await page.getByRole("button", { name: "新建会话", exact: true }).click()
   const main = page.locator("[data-chat-layout]")
   await expect(main.getByTestId("home-dashboard")).toBeVisible()
+  await expect(main.locator("[data-chat-body]")).toHaveCSS("padding-inline-end", "0px")
   const alignment = await main.evaluate((element) => {
     const home = element.querySelector('[data-testid="home-dashboard"] > div')!.getBoundingClientRect()
     const composer = element.querySelector("[data-composer-surface]")!.getBoundingClientRect()
-    const view = element.ownerDocument.defaultView!
+    const pane = element.querySelector("[data-chat-body]")!.getBoundingClientRect()
     return {
       leftDifference: Math.abs(home.left - composer.left),
       widthDifference: Math.abs(home.width - composer.width),
-      widthCap: 52 * parseFloat(view.getComputedStyle(element.ownerDocument.documentElement).fontSize),
-      width: composer.width,
+      widthRatio: composer.width / pane.width,
     }
   })
   expect(alignment.leftDifference).toBeLessThanOrEqual(1)
   expect(alignment.widthDifference).toBeLessThanOrEqual(1)
-  expect(alignment.width).toBeCloseTo(alignment.widthCap)
+  expect(alignment.widthRatio).toBeCloseTo(0.9, 3)
   expect(observation.pageErrors).toEqual([])
 })
 

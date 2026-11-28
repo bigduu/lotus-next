@@ -17,6 +17,16 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@utility chat-column {
+  margin-inline: auto;
+  width: min(calc(100% - 1.5rem), max(90%, 52rem));
+
+  /* Size the composer and transcript from the same pane even with a scrollbar. */
+  @container chat (width > 0px) {
+    width: min(100%, calc(100cqw - 1.5rem), max(90cqw, 52rem));
+  }
+}
+
 :root {
   --native-scheme: light;
   --radius: 0.75rem;
@@ -143,8 +153,6 @@
 }
 
 @theme inline {
-  /* Chat, composer, menus and home share this existing column utility. */
-  --container-6xl: 52rem;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);

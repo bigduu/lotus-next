@@ -4,9 +4,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, Match, omi
 
 import "@/shared/theme/process-activity.css"
 import { cn } from "@/lib/utils"
-import { readLocalImage } from "@shared/services/FileOperationsService"
 
-import { LazyAssistantMarkdown } from "../../markdown/LazyAssistantMarkdown"
 import { createUiText } from "../../shell/uiText"
 import { MessageBody } from "../MessageBody"
 import type { SideChatSources } from "./SideChatSourceActions"
@@ -291,19 +289,18 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
   </Show>
   const runtimeNotice = createMemo(() => messageRuntimeNotice(props.item.m))
-  const streamed = () => props.item.streaming && props.item.m.role === "assistant" && props.item.m.type === "text"
-    ? props.item.m.content : undefined
   return (
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
-        <div class={cn("min-w-0", target() && "flex items-end gap-1")}>
+        <div class={cn("min-w-0", user() && target() && "flex items-end gap-1")}>
           <Show when={user()}>{actions()}</Show>
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
-            <Switch fallback={
-              <MessageBody message={props.item.m} theme={props.theme} onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+            <Show when={runtimeNotice()} fallback={
+              <MessageBody message={props.item.m} theme={props.theme} isStreaming={props.item.streaming}
+                onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
             }>
-              <Match when={runtimeNotice()}>{(notice) => (
+              {(notice) => (
                 <div data-runtime-notice={notice().runtimeKind}
                   class="flex items-start gap-2.5 rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground">
                   <Terminal class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -317,16 +314,8 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                     )}</Show>
                   </div>
                 </div>
-              )}</Match>
-              <Match when={streamed()}>{(content) => (
-                <div data-message-role="assistant" class="min-w-0 px-3.5 py-2 leading-7 [overflow-wrap:anywhere]">
-                  <LazyAssistantMarkdown theme={props.theme} text={text} isStreaming
-                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} readImage={readLocalImage}>
-                    {content()}
-                  </LazyAssistantMarkdown>
-                </div>
-              )}</Match>
-            </Switch>
+              )}
+            </Show>
           </div>
           <Show when={!user()}>{actions()}</Show>
         </div>
