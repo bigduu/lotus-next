@@ -98,6 +98,21 @@ interface ModelLimitDefaultsResponse {
   supports_unlimited_output?: boolean;
 }
 
+export interface ModelLimitTarget {
+  model: string;
+  provider?: string;
+}
+
+export interface EffectiveModelWindow {
+  provider: string;
+  max_context_tokens: number;
+  uses_context_fallback: boolean;
+}
+
+interface ModelLimitWindowsResponse {
+  model_windows: (EffectiveModelWindow | null)[];
+}
+
 /**
  * Generic API success response
  */
@@ -154,6 +169,8 @@ export interface UtilityService {
    * Get backend built-in model limit defaults.
    */
   getModelLimitDefaults(): Promise<ModelLimitDefaultsResponse>;
+
+  resolveModelLimitWindows(models: readonly ModelLimitTarget[], signal?: AbortSignal): Promise<ModelLimitWindowsResponse>;
 
   /**
    * Set Bamboo config
@@ -262,6 +279,13 @@ class HttpUtilityService implements UtilityService {
       console.error("Failed to fetch model limit defaults:", error);
       return { model_limits: [] };
     }
+  }
+
+  async resolveModelLimitWindows(
+    models: readonly ModelLimitTarget[],
+    signal?: AbortSignal,
+  ): Promise<ModelLimitWindowsResponse> {
+    return apiClient.post<ModelLimitWindowsResponse>("bamboo/model-limits/effective", { models }, { signal });
   }
 
   async setBambooConfig(config: BambooConfig): Promise<BambooConfig> {
