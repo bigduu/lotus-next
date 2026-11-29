@@ -17,13 +17,20 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@property --chat-environment-inset {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+
 @utility chat-column {
   margin-inline: auto;
   width: min(calc(100% - 1.5rem), max(90%, 52rem));
 
-  /* Size the composer and transcript from the same pane even with a scrollbar. */
+  /* WebKit can retain stale query units when container padding changes. */
   @container chat (width > 0px) {
-    width: min(100%, calc(100cqw - 1.5rem), max(90cqw, 52rem));
+    --chat-pane-width: calc(100cqw - var(--chat-environment-inset, 0px));
+    width: min(100%, calc(var(--chat-pane-width) - 1.5rem), max(calc(var(--chat-pane-width) * 0.9), 52rem));
   }
 }
 
