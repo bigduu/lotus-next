@@ -182,13 +182,23 @@ test("the wide new-session composer aligns with the home column", async ({ page 
 })
 
 test("Environment reserves shared pane space for the transcript, composer, and reading control", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chromium", "wide and constrained desktop Environment geometry")
+  test.skip(!testInfo.project.name.startsWith("desktop-"), "wide and constrained desktop Environment geometry")
+  await page.setViewportSize({ width: 2320, height: 900 })
   await openLayout(page)
   const main = page.locator("[data-chat-layout]").first()
   const floating = main.locator("[data-environment-floating]")
   const transcriptViewport = main.locator("[data-history-viewport]")
   const body = main.locator("[data-chat-body]")
   const inset = () => body.evaluate((element) => parseFloat(element.ownerDocument.defaultView!.getComputedStyle(element).paddingInlineEnd))
+  await expect(floating).toHaveAttribute("data-state", "open")
+  await expect.poll(inset).toBe(332)
+  await expectComposerAlignment(main)
+  const { viewportRight, panelLeft } = await main.evaluate((element) => ({
+    viewportRight: element.querySelector("[data-history-viewport]")!.getBoundingClientRect().right,
+    panelLeft: element.querySelector("[data-environment-floating]")!.getBoundingClientRect().left,
+  }))
+  expect(Math.abs(viewportRight - panelLeft)).toBeLessThanOrEqual(1)
+
   await page.setViewportSize({ width: 1772, height: 900 })
   await expect(floating).toHaveAttribute("data-state", "closed")
   await expect.poll(inset).toBe(0)
