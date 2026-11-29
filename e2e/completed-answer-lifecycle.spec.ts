@@ -1,6 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { expectComposerText } from "./support/composer.js"
 import { installResizeDiagnostics } from "./support/resizeDiagnostics.js"
 import { closeSettings, settingsSurface } from "./support/settingsNavigation.js"
 
@@ -208,6 +209,64 @@ async function expectAnswers(page: Page, expected: readonly string[]) {
     await expect(transcript.getByText(answer, { exact: true })).toHaveCount(0)
   }
 }
+
+test("waits for generation to finish and the focused composer to be idle before predicting", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("lotus_draft_completion", "true"))
+  const f = await prepare(page)
+  const input = page.getByRole("textbox", { name: "消息", exact: true })
+  const stop = page.getByRole("button", { name: "停止生成", exact: true })
+  const ghost = input.locator("[data-draft-completion]")
+  const draft = "再帮我解释"
+  const suffix = "一下第二个结果。"
+  const predictions: unknown[] = []
+  await page.route("**/api/v1/chat/draft-completion", async (route) => {
+    predictions.push(route.request().postDataJSON())
+    await route.fulfill({ json: { suffix } })
+  })
+  await page.clock.install()
+  await page.clock.pauseAt(Date.now() + 1_000)
+
+  await input.fill(prompts[0])
+  await input.press("Enter")
+  await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
+  await expect(stop).toBeVisible()
+  f.emit({ type: "token", content: answers[0] })
+  await input.fill(draft)
+  await expect(input).toBeFocused()
+  await page.clock.runFor(1_000)
+  await expect(page.locator(".assistant-streamdown-streaming")).toContainText(answers[0])
+  await expect(ghost).toHaveCount(0)
+  expect(predictions).toEqual([])
+  await info.attach("Focused composer during generation", { body: await page.screenshot(), contentType: "image/png" })
+
+  f.persistResponse(item("answer-1", "assistant", answers[0]))
+  f.complete()
+  await expect(stop).toHaveCount(0)
+  await expect(input).toBeFocused()
+  await page.clock.runFor(650)
+  await expect(ghost).toHaveCount(0)
+  expect(predictions).toEqual([])
+  await page.clock.runFor(100)
+  await expect(ghost).toHaveText(suffix)
+  await expectComposerText(input, draft)
+  await info.attach("Prediction after the idle delay", { body: await page.screenshot(), contentType: "image/png" })
+
+  const revisedDraft = `${draft}完成后`
+  await input.fill(revisedDraft)
+  await page.clock.runFor(400)
+  await input.blur()
+  await page.clock.runFor(1_000)
+  await expect(ghost).toHaveCount(0)
+  expect(predictions).toEqual([{ draft, session_id: primary }])
+
+  await input.focus()
+  await page.clock.runFor(650)
+  await expect(ghost).toHaveCount(0)
+  await page.clock.runFor(100)
+  await expect(ghost).toHaveText(suffix)
+  expect(predictions).toEqual([{ draft, session_id: primary }, { draft: revisedDraft, session_id: primary }])
+  expect(f.observation.pageErrors).toEqual([])
+})
 
 async function recordParagraphReveals(page: Page) {
   await page.locator("[data-message-list-content]").evaluate((list) => {

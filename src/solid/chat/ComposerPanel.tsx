@@ -205,7 +205,7 @@ export function ComposerPanel(props: {
   })
 
   onSettled(() => subscribeDraftCompletionEnabled(() => setPredict(getDraftCompletionEnabled())))
-  const completion = createMemo(() => predict()
+  const completion = createMemo(() => predict() && !running() && !props.chat.sending
     ? createDraftCompletionRequest(props.chat.currentSessionId, props.chat.messages)
     : undefined)
 
