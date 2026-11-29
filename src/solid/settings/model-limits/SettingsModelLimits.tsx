@@ -90,11 +90,20 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
     void serviceFactory.getModelLimitDefaults().then((response) => {
       if (!active) return
       const defaults = response.model_limits?.[0]
-      if (defaults && [defaults.max_context_tokens, defaults.max_output_tokens, defaults.safety_margin].every(Number.isSafeInteger)
-        && defaults.max_context_tokens > 0 && defaults.max_output_tokens > 0 && defaults.safety_margin >= 0) {
-        setFallback(defaults)
-      }
       if (response.supports_unlimited_output === true) setUnlimited(true)
+      if (defaults
+        && Number.isSafeInteger(defaults.max_context_tokens) && defaults.max_context_tokens > 0
+        && Number.isSafeInteger(defaults.safety_margin) && defaults.safety_margin >= 0
+        && (defaults.max_output_tokens === null
+          || (Number.isSafeInteger(defaults.max_output_tokens) && defaults.max_output_tokens > 0))) {
+        setFallback(defaults)
+        if (defaults.max_output_tokens === null) {
+          setUnlimited(false)
+          setRows((current) => current.map((row) => row.max_output_tokens === UNLIMITED_OUTPUT
+            ? { ...row, max_output_tokens: null }
+            : row))
+        }
+      }
     }).catch(() => undefined)
     return () => { active = false }
   })
@@ -235,7 +244,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       <div class="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
         {text("model_limits_compatibility_fallback")}
         {" · "}{text("context_window_bb074b86")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_context_tokens)}</span>
-        {" · "}{text("max_output_d6601037")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_output_tokens)}</span>
+        {" · "}{text("max_output_d6601037")} <span class="font-medium text-foreground"><Show when={defaults().max_output_tokens} fallback={automatic()}>{(tokens) => formatTokenCount(tokens())}</Show></span>
         {" · "}{text("safety_margin_40253c60")} <span class="font-medium text-foreground">{formatTokenCount(defaults().safety_margin)}</span>
       </div>
     }</Show>
