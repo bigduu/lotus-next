@@ -22,6 +22,7 @@ import { WorktreeStateBadge } from "./WorktreeStateBadge"
 
 export function SessionRow(props: {
   chat: ChatItem
+  priority?: boolean
   active: boolean
   unread: boolean
   running?: boolean
@@ -96,9 +97,9 @@ export function SessionRow(props: {
       </div>
     )}>
       <div
-        data-sidebar-session={props.chat.id}
-        data-session-project={props.projectId}
-        draggable="true"
+        data-sidebar-session={props.priority ? undefined : props.chat.id}
+        data-session-project={props.priority ? undefined : props.projectId}
+        draggable={props.priority ? "false" : "true"}
         ref={(row) => row.addEventListener("pointerdown", (event) => {
           dragged = false
           internalPointer = event.target instanceof Element && event.target.closest("[data-sidebar-drag-handle]") !== null
@@ -124,6 +125,7 @@ export function SessionRow(props: {
       >
         <button
           type="button"
+          data-sidebar-session-shortcut={props.priority ? props.chat.id : undefined}
           aria-current={props.active ? "page" : undefined}
           aria-describedby={description()}
           onClick={(event) => {
