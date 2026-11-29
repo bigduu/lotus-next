@@ -88,7 +88,7 @@ export interface ModelLimitDefault {
   vendor?: string;
   model_pattern: string;
   max_context_tokens: number;
-  max_output_tokens: number;
+  max_output_tokens: number | null;
   safety_margin: number;
   note?: string;
 }

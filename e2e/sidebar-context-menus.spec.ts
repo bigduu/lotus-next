@@ -40,11 +40,17 @@ function sidebarItems(page: Page) {
   const projectGroup = sidebar.locator(`[data-sidebar-project="${projectId}"]`)
   const section = projectGroup.locator(`[data-section-id="${sectionId}"]`)
   const row = section.locator(`[data-sidebar-session="${sessionId}"]`)
+  const shortcut = sidebar.getByRole("region", { name: "优先", exact: true })
+    .locator(`[data-sidebar-session-shortcut="${sessionId}"]`)
   const supervisor = sidebar.getByRole("button", { name: "Supervisor", exact: true })
   return {
     session: {
       origin: row.getByRole("button", { name: titles[1], exact: true }),
       trigger: row.locator('button[aria-haspopup="menu"]'),
+    },
+    priority: {
+      origin: shortcut,
+      trigger: shortcut.locator("xpath=..").getByRole("button", { name: "会话操作", exact: true }),
     },
     project: {
       origin: projectGroup.locator("button[aria-controls]:not([aria-haspopup])").first(),
@@ -91,6 +97,9 @@ test.beforeEach(async ({ page }, info) => {
     localStorage.setItem("lotus_next_last_session", id)
   }, mainId)
   await installArtifactRuntime(page, standaloneScenario)
+  const fixtureSessions = sessions.map((session) => session.id === sessionId
+    ? { ...session, is_running: true, last_run_status: "running" }
+    : { ...session })
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
     const url = new URL(request.url())
@@ -100,11 +109,14 @@ test.beforeEach(async ({ page }, info) => {
       return route.fulfill({ json: project, headers: { ETag: '"1"' } })
     }
     if (path === "/api/v1/sessions") {
-      const listed = url.searchParams.get("kind") === "child" ? [] : sessions
+      const listed = url.searchParams.get("kind") === "child" ? [] : fixtureSessions
       return route.fulfill({ json: { sessions: listed, total: listed.length, limit: 200, offset: 0 } })
     }
-    const session = sessions.find(({ id }) => path === `/api/v1/sessions/${id}`)
-    if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
+    const session = fixtureSessions.find(({ id }) => path === `/api/v1/sessions/${id}`)
+    if (session) {
+      if (request.method() === "PATCH") Object.assign(session, request.postDataJSON())
+      return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
+    }
     const actor = sessions.find(({ id }) => path === `/api/v1/actors/${id}/snapshot`)
     if (actor) return route.fulfill({ json: actorSnapshotFixture(actor.id, 0) })
     if (sessions.some(({ id }) => path === `/api/v1/respond/${id}/pending`)) {
@@ -116,7 +128,7 @@ test.beforeEach(async ({ page }, info) => {
   await noActivation(page)
 })
 
-for (const name of ["session", "project", "section", "supervisor"] as const) {
+for (const name of ["session", "priority", "project", "section", "supervisor"] as const) {
   for (const gesture of ["right click", "ContextMenu", "Shift+F10"] as const) {
     test(`${name} opens from ${gesture} without activating the row and restores focus`, async ({ page }) => {
       const { origin } = sidebarItems(page)[name]
@@ -142,6 +154,51 @@ for (const name of ["session", "project", "section", "supervisor"] as const) {
     expect(await menuActions(menu)).toEqual(contextual)
   })
 }
+
+test("Priority actions pin, unpin and rename the same session without opening it", async ({ page }, testInfo) => {
+  const { priority, session } = sidebarItems(page)
+  const regularRow = page.locator(`[data-sidebar-session="${sessionId}"]`)
+  const menu = page.getByRole("menu")
+  const waitForUpdate = () => page.waitForRequest((request) =>
+    request.method() === "PATCH" && new URL(request.url()).pathname === `/api/v1/sessions/${sessionId}`)
+
+  await openContext(session.origin)
+  const regularActions = await menuActions(menu)
+  await dismiss(page, menu)
+  await priority.trigger.click()
+  await expect(menu).toBeVisible()
+  expect(await menuActions(menu)).toEqual(regularActions)
+  const screenshot = testInfo.outputPath("sidebar-priority-menu.png")
+  await page.screenshot({ path: screenshot, animations: "disabled" })
+  await testInfo.attach("Priority session actions", { path: screenshot, contentType: "image/png" })
+
+  const pin = waitForUpdate()
+  await menu.getByRole("menuitem", { name: "置顶", exact: true }).click()
+  expect((await pin).postDataJSON()).toEqual({ pinned: true })
+  await expect(session.origin).toHaveCount(0)
+  await expect(regularRow.getByRole("button", { name: titles[1], exact: true })).toBeVisible()
+  await expect(priority.origin).toBeVisible()
+
+  await openContext(priority.origin)
+  const unpin = waitForUpdate()
+  await menu.getByRole("menuitem", { name: "取消置顶", exact: true }).click()
+  expect((await unpin).postDataJSON()).toEqual({ pinned: false })
+  await expect(session.origin).toBeVisible()
+
+  await openContext(priority.origin)
+  await menu.getByRole("menuitem", { name: labels.renameSession, exact: true }).click()
+  const input = page.getByRole("region", { name: "优先", exact: true })
+    .getByRole("textbox", { name: labels.renameSession, exact: true })
+  await expect(input).toBeFocused()
+  const title = "Renamed from Priority"
+  await input.fill(title)
+  const rename = waitForUpdate()
+  await input.press("Enter")
+  expect((await rename).postDataJSON()).toEqual({ title })
+  await expect(priority.origin).toHaveAccessibleName(title)
+  await expect(regularRow.getByRole("button", { name: title, exact: true })).toBeVisible()
+  await noActivation(page)
+})
 
 test("session rename keeps the inline input selectable and its native context menu", async ({ page }) => {
   const { session } = sidebarItems(page)

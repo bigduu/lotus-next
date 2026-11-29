@@ -37,7 +37,8 @@ export function MessageActions(props: {
 
   return (
     <div data-message-actions={props.target.message.id} data-copy-state={feedback().status}
-      class={cn("relative flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 group-hover:opacity-100",
+      class={cn("relative flex w-fit shrink-0 items-center gap-0.5 opacity-100 transition-opacity focus-within:opacity-100 group-hover:opacity-100",
+        !user() && "ms-auto me-3.5",
         feedback().status === "idle" && !selection() && "md:opacity-0")}>
       <span role="status" class="sr-only">
         <For each={copied() ? [feedback().sequence] : []}>{() => <span>{text("copied_8f6f8d97")}</span>}</For>

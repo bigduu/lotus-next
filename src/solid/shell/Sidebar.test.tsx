@@ -1,4 +1,4 @@
-import { createContext, createSignal, flush, For, omit, Show, useContext } from "solid-js"
+import { createContext, createSignal, createUniqueId, flush, For, omit, Show, useContext } from "solid-js"
 import { render as renderSolid, type ComponentProps, type JSX } from "@solidjs/web"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -89,22 +89,31 @@ vi.mock("../ui/dialog", () => {
 })
 
 vi.mock("./SessionRow", () => ({
-  SessionRow: (props: ComponentProps<typeof import("./SessionRow").SessionRow>) => (
-    <div data-session={props.chat.id} data-active={String(props.active)}>
-      <button onClick={props.onSelect}>{props.chat.title}</button>
-      {props.dragHandle}
-      <button onClick={() => props.onRename("Renamed")}>Rename {props.chat.id}</button>
-      <button onClick={props.onDelete}>Delete {props.chat.id}</button>
-      <button onClick={props.onTogglePin}>Pin {props.chat.id}</button>
-      <button onClick={props.onCopySessionId}>Copy {props.chat.id}</button>
-      <Show when={props.onMoveToSection}>
-        <For each={props.sections}>{(section) => <button onClick={() => props.onMoveToSection?.(section.id)}>
-          Move {props.chat.id} to {section.name}
-        </button>}</For>
-        <button onClick={() => props.onMoveToSection?.(null)}>Unsection {props.chat.id}</button>
-      </Show>
-    </div>
-  ),
+  SessionRow: (props: ComponentProps<typeof import("./SessionRow").SessionRow>) => {
+    const descriptionId = createUniqueId()
+    const description = () => props.running ? "运行中" : props.unread ? "未读消息" : undefined
+    return (
+      <div data-session={props.priority ? undefined : props.chat.id} data-active={String(props.active)}>
+        <button data-sidebar-session-shortcut={props.priority ? props.chat.id : undefined}
+          aria-describedby={description() ? descriptionId : undefined} onClick={props.onSelect}>
+          <Show when={props.running}><span data-session-running="" /></Show>
+          {props.chat.title}
+        </button>
+        <Show when={description()}><span id={descriptionId}>{description()}</span></Show>
+        {props.dragHandle}
+        <button onClick={() => props.onRename("Renamed")}>Rename {props.chat.id}</button>
+        <button onClick={props.onDelete}>Delete {props.chat.id}</button>
+        <button onClick={props.onTogglePin}>Pin {props.chat.id}</button>
+        <button onClick={props.onCopySessionId}>Copy {props.chat.id}</button>
+        <Show when={props.onMoveToSection}>
+          <For each={props.sections}>{(section) => <button onClick={() => props.onMoveToSection?.(section.id)}>
+            Move {props.chat.id} to {section.name}
+          </button>}</For>
+          <button onClick={() => props.onMoveToSection?.(null)}>Unsection {props.chat.id}</button>
+        </Show>
+      </div>
+    )
+  },
 }))
 
 type Props = Omit<ComponentProps<typeof Sidebar>, "projects" | "sections" | "onMoveToSection">

@@ -365,7 +365,7 @@ test("Tailscale settings connect, require a password, and manage the private add
   expect(observation.pageErrors).toEqual([]);
 });
 
-test("model limits show effective windows and preserve automatic, unlimited, and fixed output", async ({ page }, testInfo) => {
+test("model limits show effective windows and preserve automatic and fixed output", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1");
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN");
@@ -383,8 +383,7 @@ test("model limits show effective windows and preserve automatic, unlimited, and
   let modelLimits = [{ ...fixed }];
   await page.route("**/api/v1/bamboo/model-limits/defaults", (route) => route.fulfill({
     json: {
-      supports_unlimited_output: true,
-      model_limits: [{ max_context_tokens: 475_000, max_output_tokens: 4_096, safety_margin: 4_750 }],
+      model_limits: [{ max_context_tokens: 475_000, max_output_tokens: null, safety_margin: 4_750 }],
     },
   }));
   await page.route("**/api/v1/bamboo/config", (route) => {
@@ -425,7 +424,9 @@ test("model limits show effective windows and preserve automatic, unlimited, and
   const observedContext = observedRow.getByRole("combobox", { name: "observed-model 上下文窗口" });
   const observedOutput = observedRow.getByRole("combobox", { name: "observed-model 最大输出" });
 
-  await expect(settings.getByText(/兼容回退/)).toContainText("475K");
+  const fallbackLimits = settings.getByText(/兼容回退/);
+  await expect(fallbackLimits).toContainText("475K");
+  await expect(fallbackLimits).toContainText("最大输出 自动");
   await expect(settings.getByRole("combobox", { name: "provider-model 上下文窗口" })).toHaveValue("200K");
   await expect(settings.getByRole("combobox", { name: "reported-475k 上下文窗口" })).toHaveValue("475K");
   await expect(settings.getByRole("combobox", { name: "unavailable-model 上下文窗口" })).toHaveValue("—");
@@ -460,23 +461,18 @@ test("model limits show effective windows and preserve automatic, unlimited, and
   await expect(observedRow.getByText("生效窗口 128K", { exact: true })).toBeVisible();
 
   await expandOutput.click();
-  const unlimited = page.getByRole("option", { name: /^不限/ });
-  await expect(unlimited).toBeVisible();
-  if (testInfo.project.name === "desktop-chromium") {
-    await testInfo.attach("Unlimited maximum output option", {
-      body: await page.screenshot(),
-      contentType: "image/png",
-    });
-  }
-  await unlimited.click();
-  await expect(output).toHaveValue("不限");
+  await expect(page.getByRole("option", { name: /^32K/ })).toBeVisible();
+  await expect(page.getByRole("option", { name: /^不限/ })).toHaveCount(0);
+  await output.press("Escape");
+  await output.fill("");
   await save.click();
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible();
-  expect(modelLimits).toEqual([{ ...fixed, max_output_tokens: null, unlimited_output: true }, automatic]);
+  expect(modelLimits).toEqual([{ ...fixed, max_output_tokens: null }, automatic]);
 
   await selectSettingsCategory(settings, "general", "通用");
   await selectSettingsCategory(settings, "model-limits", "模型限额");
-  await expect(output).toHaveValue("不限");
+  await expect(output).toHaveValue("");
+  await expect(output).toHaveAttribute("placeholder", "自动");
   await expandOutput.click();
   await page.getByRole("option", { name: /^32K/ }).click();
   await save.click();

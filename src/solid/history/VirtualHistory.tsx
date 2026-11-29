@@ -264,12 +264,12 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   return (
     <div
       ref={(element) => { scroller = element }}
-      class={cn("min-h-0 min-w-0 flex-1 overflow-y-auto px-3 [overflow-anchor:none]", props.class)}
+      class={cn("min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]", props.class)}
       data-history-viewport=""
       aria-busy={preparingInitialHistory() ? "true" : undefined}
       onScroll={captureReadingAnchor}
     >
-      <div data-message-list-content="" class="relative mx-auto flex min-w-0 w-full max-w-6xl flex-col py-4"
+      <div data-message-list-content="" class="chat-column relative flex min-w-0 flex-col py-4"
         style={{ visibility: preparingInitialHistory() ? "hidden" : undefined }}
       >
         <div ref={(element) => { prefix = element }} class="flex flex-col gap-2 empty:hidden">{props.before}</div>
