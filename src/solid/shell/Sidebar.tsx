@@ -30,7 +30,6 @@ import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDia
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
 import { SessionRow } from "./SessionRow"
-import { SessionRunningIndicator } from "./SessionRunningIndicator"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
 
@@ -136,8 +135,6 @@ function Disclosure(props: {
 export function Sidebar(props: Props) {
   const text = createUiText()
   const locale = createUiLocale()
-  const priorityRunningId = createUniqueId()
-  const priorityUnreadId = createUniqueId()
   const priorityPrefix = `${PRIORITY_KEY}.${encodeURIComponent(getBackendStorageScope())}:`
   const [search, setSearch] = createSignal("")
   const [grouping, setGrouping] = createSignal(readGrouping())
@@ -432,6 +429,7 @@ export function Sidebar(props: Props) {
 
   const SessionBucket = (bucket: {
     chats: ChatItem[]
+    priority?: boolean
     disclosureKey?: string
     projectId?: string
     section?: ProjectSidebarSection | { id: null; name: string }
@@ -447,6 +445,7 @@ export function Sidebar(props: Props) {
     return (
       <>
         <For each={visible()} keyed={(chat) => chat.id}>{(entry) => {
+          const running = () => runningIds().has(entry().id)
           const sessionProjectId = () => entry().config?.projectId?.trim() || undefined
           const sessionProject = () => props.projects[sessionProjectId() ?? ""]
           const sessionSections = () => {
@@ -460,10 +459,11 @@ export function Sidebar(props: Props) {
           return (
             <SessionRow
               chat={entry()}
+              priority={bucket.priority}
               mergeState={mergeStateFor(mergeStates(), entry().config?.workspacePath)}
               active={props.currentSessionId === entry().id}
-              unread={props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
-              running={runningIds().has(entry().id)}
+              unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
+              running={running()}
               projectId={sessionProjectId()}
               sectionId={sessionSection()}
               sections={sessionSections()}
@@ -759,27 +759,7 @@ export function Sidebar(props: Props) {
           <Show when={priorityChats().length > 0}>
             <section aria-label={text("sidebar_priority")} class="mb-2">
               <h2 class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{text("sidebar_priority")}</h2>
-              <span id={priorityRunningId} class="sr-only">{text("running_1f0eb99b")}</span>
-              <span id={priorityUnreadId} class="sr-only">{text("unread_messages_519491f4")}</span>
-              <For each={priorityChats()} keyed={(chat) => chat.id}>{(entry) => (
-                <button type="button" data-sidebar-session-shortcut={entry().id}
-                  aria-current={props.currentSessionId === entry().id ? "page" : undefined}
-                  aria-describedby={runningIds().has(entry().id) ? priorityRunningId : priorityUnreadId}
-                  class={cn(
-                    "mb-0.5 flex w-full select-none items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring",
-                    props.currentSessionId === entry().id && "bg-sidebar-accent font-medium",
-                  )}
-                  onClick={() => { void select(entry().id) }}>
-                  <Show when={runningIds().has(entry().id)} fallback={
-                    <span aria-hidden="true" class="flex size-3.5 shrink-0 items-center justify-center">
-                      <span class="size-1.5 rounded-full bg-primary" />
-                    </span>
-                  }>
-                    <SessionRunningIndicator />
-                  </Show>
-                  <span class="min-w-0 truncate hover:underline">{entry().title || text("new_session_c57c30bc")}</span>
-                </button>
-              )}</For>
+              <SessionBucket chats={priorityChats()} priority />
             </section>
           </Show>
           <Show when={projectMode() && Object.values(props.projects).some((project) =>
