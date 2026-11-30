@@ -26,6 +26,7 @@ import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { createSidebarContextMenu } from "./createSidebarContextMenu"
 import { createWorktreeMergeStates } from "./createWorktreeMergeStates"
 import type { createProjectSections } from "./createProjectSections"
+import { ProjectManagerEntry } from "./ProjectManagerEntry"
 import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDialog"
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
@@ -67,6 +68,7 @@ type Props = {
   onClear: (chat: ChatItem) => void
   onDelete: (chat: ChatItem) => void
   onOpenProjectManager: () => void
+  onOpenProjectManagerChat: (projectId: string) => Promise<void>
   onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
   onOpenSettings: () => void
@@ -232,6 +234,26 @@ export function Sidebar(props: Props) {
     queueMicrotask(() => props.onOpenProjectWork(id))
   }
   const rootChats = createMemo(() => props.chats.filter((chat) => !chat.parentSessionId && !isDefaultSupervisor(chat)))
+  const hasManagerEntry = (project: ProjectManifest | undefined) => props.ownerAccess && project?.status === "active"
+  const managerProjects = createMemo(() => {
+    const bySession = new Map<string, string>()
+    for (const project of Object.values(props.projects)) {
+      if (hasManagerEntry(project) && project.project_manager_session_id) {
+        bySession.set(project.project_manager_session_id, project.id)
+      }
+    }
+    return bySession
+  })
+  const managerChat = (project: ProjectManifest) =>
+    project.project_manager_session_id
+      ? rootChats().find((chat) => chat.id === project.project_manager_session_id)
+      : undefined
+  const matchesManager = (project: ProjectManifest | undefined) => {
+    if (!project || !hasManagerEntry(project) || !project.project_manager_session_id) return false
+    const chat = managerChat(project)
+    return text("project_manager_chat").toLowerCase().includes(query())
+      || project.project_manager_session_id.toLowerCase().includes(query()) || !!chat && matchesQuery(chat)
+  }
   const mergeStates = createWorktreeMergeStates(rootChats)
   const supervisor = createMemo(() => props.chats.find(isDefaultSupervisor))
   const runningIds = createMemo(() => {
@@ -283,7 +305,8 @@ export function Sidebar(props: Props) {
     if (!ids.size && !pending.size) return []
     const sessionOrder = order()
     return rootChats().filter((chat) =>
-      (ids.has(chat.id) || pending.get(chat.id) === sessionBirth(chat)) && matchesQuery(chat))
+      (ids.has(chat.id) || pending.get(chat.id) === sessionBirth(chat))
+      && !(projectMode() && managerProjects().has(chat.id)) && matchesQuery(chat))
       .sort((left, right) => sessionSortTime(right, sessionOrder) - sessionSortTime(left, sessionOrder))
   })
   const groups = createMemo(() => {
@@ -295,8 +318,11 @@ export function Sidebar(props: Props) {
       const project = projects[id]
       if (!project) return text("unknown_project_9714067d")
       return project.status === "archived" ? text("archived_01a84e81", { v0: project.name }) : project.name
-    }, order())
-    const pinnedSessions = grouped.find((group) => group.key === "__pinned")
+    }, order()).map((group) => ({
+      ...group,
+      chats: group.chats.filter((chat) => !managerProjects().has(chat.id)),
+    }))
+    const pinnedSessions = grouped.find((group) => group.key === "__pinned" && group.chats.length > 0)
     const projectGroups = grouped.filter((group) => group.key !== "__pinned")
     const seen = new Set(projectGroups.map((group) => group.key))
     for (const project of Object.values(projects)) {
@@ -308,7 +334,9 @@ export function Sidebar(props: Props) {
     projectGroups.sort((left, right) => Number(pinned.has(right.key)) - Number(pinned.has(left.key)))
     return pinnedSessions ? [pinnedSessions, ...projectGroups] : projectGroups
   })
-  const activeGroup = createMemo(() => groups().find((group) => group.chats.some((chat) => chat.id === props.currentSessionId)))
+  const activeManagerProject = () => projectMode() ? managerProjects().get(props.currentSessionId ?? "") : undefined
+  const activeGroup = createMemo(() => groups().find((group) => group.key === activeManagerProject()
+    || group.chats.some((chat) => chat.id === props.currentSessionId)))
   const older = createMemo(() => projectMode() ? [] : groups().filter((group) => group.key !== "__pinned").slice(5))
   const olderCount = createMemo(() => older().reduce((count, group) => count + group.chats.length, 0))
   const shownGroups = createMemo(() => {
@@ -316,7 +344,7 @@ export function Sidebar(props: Props) {
     return groups().map((group) => ({
       ...group,
       chats: group.chats.filter(matchesQuery),
-    })).filter((group) => group.chats.length > 0)
+    })).filter((group) => group.chats.length > 0 || projectMode() && matchesManager(props.projects[group.key]))
   })
   const projectKey = (id: string) => `project:${id}`
   const sectionKey = (projectId: string, sectionId: string | null) => `section:${JSON.stringify([projectId, sectionId])}`
@@ -327,7 +355,8 @@ export function Sidebar(props: Props) {
     const inProject = projectMode()
     const project = group && inProject ? props.projects[group.key] : undefined
     const preferences = props.sections.preferences()
-    const section = project && id ? getSessionSection(preferences, project.id, id, project.section) : null
+    const manager = !!activeManagerProject()
+    const section = project && id && !manager ? getSessionSection(preferences, project.id, id, project.section) : null
     const hasSections = !!project && getProjectSections(preferences, project.id, project.section).length > 0
     const bucket = project && hasSections ? group?.chats.filter((chat) =>
       getSessionSection(preferences, project.id, chat.id, project.section) === section) : group?.chats
@@ -336,11 +365,11 @@ export function Sidebar(props: Props) {
         && (bucket?.findIndex((chat) => chat.id === id) ?? -1) >= PROJECT_PREVIEW_COUNT
       ? `preview:${bucketKey}` : null
     const selection = props.booted ? JSON.stringify([grouping(), id]) : null
-    return [group?.key, project?.id, section, older().some((item) => item.key === group?.key), selection, inProject, preview] as const
+    return [group?.key, project?.id, section, older().some((item) => item.key === group?.key), selection, inProject, preview, manager] as const
   }, { equals: (previous, next) => previous?.every((value, index) => value === next[index]) ?? false })
   let previousSelection: string | null = null
   let navigated = false
-  createEffect(activePath, ([group, project, section, activeIsOlder, selection, inProject, preview]) => {
+  createEffect(activePath, ([group, project, section, activeIsOlder, selection, inProject, preview, manager]) => {
     if (previousSelection !== null && selection !== null && previousSelection !== selection) navigated = true
     previousSelection = selection
     if (activeIsOlder) setOlderOpen(true)
@@ -357,7 +386,10 @@ export function Sidebar(props: Props) {
     if ((project && navigated) || preview) {
       setDisclosures((state) => {
         const next = new Map(state)
-        if (project && navigated) next.set(projectKey(project), true).set(sectionKey(project, section), true)
+        if (project && navigated) {
+          next.set(projectKey(project), true)
+          if (!manager) next.set(sectionKey(project, section), true)
+        }
         if (preview && (navigated || !next.has(preview))) next.set(preview, true)
         return next
       })
@@ -398,7 +430,7 @@ export function Sidebar(props: Props) {
   }
   const enclosingProject = () => {
     if (!projectMode()) return null
-    const key = groups().find((group) => group.chats.some((chat) => chat.id === props.currentSessionId))?.key
+    const key = activeGroup()?.key
     return key && key !== "__pinned" && key !== NO_PROJECT_GROUP_KEY ? key : null
   }
   const openNew = (projectId?: string | null, sectionId?: string | null) => {
@@ -500,6 +532,12 @@ export function Sidebar(props: Props) {
 
   const renderGroup = (group: () => ChatGroup, drag?: SidebarDragParts) => {
     const project = () => projectMode() ? props.projects[group().key] : undefined
+    const manager = createMemo(() => {
+      const current = project()
+      return current && hasManagerEntry(current) ? managerChat(current) : undefined
+    })
+    const count = () => (groups().find((item) => item.key === group().key)?.chats.length ?? group().chats.length)
+      + Number(!!manager())
     const DropTarget = drag?.Target ?? StaticDropTarget
     const context = createSidebarContextMenu(() => Boolean(project()))
     let openWorkAfterMenu: string | undefined
@@ -527,7 +565,7 @@ export function Sidebar(props: Props) {
     return (
       <Disclosure label={group().label} expanded={expanded()} disabled={!!query()} onToggle={toggle}
         projectId={project()?.id} projectBusy={props.sections.busy().has(group().key)} contextMenu={context}
-        detail={text("project_sessions", { count: groups().find((item) => item.key === group().key)?.chats.length ?? group().chats.length })}
+        detail={text("project_sessions", { count: count() })}
         wrapHeader={project() ? (header) => <DropTarget target={{ projectId: group().key, sectionId: null }}
           disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
           class="rounded-md feedback-motion switch-feedback">{header}</DropTarget> : undefined}
@@ -599,7 +637,21 @@ export function Sidebar(props: Props) {
         <Show when={project()} fallback={<SessionBucket chats={group().chats} disclosureKey={group().key} />}>
           {(current) => {
             const sections = createMemo(() => getProjectSections(props.sections.preferences(), current().id, current().section))
-            return <Show when={sections().length > 0} fallback={<DropTarget target={{ projectId: current().id, sectionId: null }}
+            const managerId = () => current().project_manager_session_id
+            const managerActive = () => !!managerId() && managerId() === props.currentSessionId
+            const managerUnread = () => {
+              const chat = manager()
+              return !managerActive() && !!chat && isSessionUnread(chat, readMarkers())
+            }
+            return <>
+              <Show when={hasManagerEntry(current()) && (!query() || matchesManager(current()))}>
+                <ProjectManagerEntry projectId={current().id} sessionId={managerId()}
+                  active={managerActive()} running={runningIds().has(managerId() ?? "")}
+                  unread={managerUnread()}
+                  disabled={!props.booted || !!props.suspended}
+                  onOpen={() => props.onOpenProjectManagerChat(current().id)} />
+              </Show>
+              <Show when={sections().length > 0} fallback={<DropTarget target={{ projectId: current().id, sectionId: null }}
                 disabled={dragDisabled(current().id)} data-project-section="" data-section-id="none" data-section-project={current().id}
                 aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                 <SessionBucket chats={group().chats} disclosureKey={projectKey(current().id)}
@@ -662,6 +714,7 @@ export function Sidebar(props: Props) {
                   }}
                 </For>
               </Show>
+            </>
           }}
         </Show>
       </Disclosure>

@@ -59,6 +59,7 @@ const createStore = () => ({
   invalidateSessionNavigation: vi.fn(),
   applyServerTitle: vi.fn(),
   applyServerPinned: vi.fn(),
+  applyProjectEvent: vi.fn(),
   setTaskList: vi.fn(),
   updateTaskListDelta: vi.fn(),
   loadTaskList: vi.fn(async () => null),
@@ -81,6 +82,15 @@ const capturedHandlers = (): AccountStreamHandlers =>
 
 describe("accountFeed cursor and reset lifecycle", () => {
   let store: TestStore;
+
+  it("forwards only well-formed Project events to the Project store", () => {
+    startAccountFeed();
+    const event = { type: "project_updated" as const, project_id: "fixture-project", revision: 4 };
+    capturedHandlers().onChange(change(8, event));
+    capturedHandlers().onChange(change(9, { ...event, revision: -1 }));
+    capturedHandlers().onChange(change(10, { ...event, project_id: "" }));
+    expect(store.applyProjectEvent).toHaveBeenCalledExactlyOnceWith(event);
+  });
 
   it("fences and refetches cleared content even for an inactive session", () => {
     store.chats = [{ id: "session-1" }];

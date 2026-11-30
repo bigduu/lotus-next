@@ -223,6 +223,15 @@ const applyChange = (change: ChangeEvent, delivery?: "live"): void => {
       }
       scheduleRefresh();
       break;
+    case "project_created":
+    case "project_updated":
+    case "project_archived":
+      if (typeof event.project_id === "string" && event.project_id.trim() &&
+        typeof event.revision === "number" && Number.isSafeInteger(event.revision) && event.revision > 0) {
+        store.applyProjectEvent({ type: event.type, project_id: event.project_id, revision: event.revision });
+      }
+      scheduleRefresh();
+      break;
     // Coarse list/state changes — reuse the existing reconciliation path.
     case "session_created":
     case "session_deleted":

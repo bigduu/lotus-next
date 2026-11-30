@@ -121,4 +121,20 @@ describe("projectSlice", () => {
     expect(confirmedProjectRevision(store.getState().projects.p1!)).toBe(2)
     expect(store.getState().projects.p1!.sidebar?.hidden_legacy).toBe(true)
   })
+
+  it("refreshes the Project again if a shared read predates a Manager update", async () => {
+    api.get.mockResolvedValueOnce({ projects: [summaryOf(manifest("p1"))] })
+    await store.getState().loadProjects()
+    let staleReply!: (project: ProjectManifest) => void
+    api.get.mockReturnValueOnce(new Promise((resolve) => { staleReply = resolve }))
+    const first = store.getState().ensureProject("p1", { force: true })
+    store.getState().applyProjectEvent({ type: "project_updated", project_id: "p1", revision: 3 })
+    api.get.mockResolvedValueOnce(manifest("p1", { revision: 3, project_manager_session_id: "new-manager" }))
+    staleReply(manifest("p1", { revision: 2, project_manager_session_id: null }))
+    await first
+    await vi.waitFor(() => {
+      expect(store.getState().projects.p1?.project_manager_session_id).toBe("new-manager")
+    })
+    expect(api.get).toHaveBeenCalledTimes(3)
+  })
 })

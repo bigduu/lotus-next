@@ -136,6 +136,9 @@ async function gestureDrop(
     await page.mouse.move(from.x + 9, from.y + 7)
     await expect(grip).toHaveAttribute("data-sidebar-dragging", "true")
     await page.mouse.move(to.x, to.y, { steps: 12 })
+    // Edge scrolling can move the target during the pointer gesture.
+    const liveTarget = (await target.boundingBox())!
+    await page.mouse.move(liveTarget.x + liveTarget.width / 2, liveTarget.y + liveTarget.height * relativeY)
     if (reject) {
       await expect(page.locator("aside").getByRole("status").filter({ hasText: "Cross-project moves are not supported" })).toBeVisible()
       await expect(bucket).not.toHaveAttribute("data-drop-active", "true")
@@ -267,14 +270,15 @@ async function keyboardPosition(page: Page, source: Locator, target: Locator, bu
 
 test("Solid sidebar keyboard drag cancels on resize and restores the moved handle after confirmation", async ({ page, baseURL, isMobile }) => {
   test.skip(isMobile, "Keyboard and mouse fixture with desktop sidebar")
-  await page.setViewportSize({ width: 1280, height: 960 })
+  // Keep both Projects inside the pointer viewport for the cross-Project case.
+  await page.setViewportSize({ width: 1280, height: 1080 })
   const { entryUrl, observed, projects, writes, holdNextWrite } = await fixture(page, baseURL)
   await page.goto(entryUrl)
   await openSidebar(page, false)
   const grip = handle(page, "session", movable)
   const bucket = section(page, destination)
   await keyboardPosition(page, grip, header(bucket), bucket)
-  await page.setViewportSize({ width: 1300, height: 970 })
+  await page.setViewportSize({ width: 1300, height: 1090 })
   await expect(grip).not.toHaveAttribute("data-sidebar-dragging", "true")
   expect(writes).toHaveLength(0)
 
@@ -304,7 +308,7 @@ test("Solid sidebar keyboard drag cancels on resize and restores the moved handl
   expect(writes.map((write) => write.revision)).toEqual(['"1"', '"2"'])
 
   const other = section(page, "none", betaId)
-  await gestureDrop(page, handle(page, "session", "drag-sibling"), header(bucket), bucket, false, 0.5, true)
+  await gestureDrop(page, handle(page, "session", "drag-sibling"), bucket, bucket, false, 0.5, true)
   const sibling = row(other, "drag-sibling")
   await expect(sibling).toBeVisible()
   await expect(row(bucket, "drag-sibling")).toHaveCount(0)

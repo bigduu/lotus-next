@@ -3,8 +3,7 @@
  *
  * HTTP client for the Bamboo agent Project API at `/api/v1/projects`
  * (bigduu/Bamboo-agent#674).
- * All mutating endpoints use optimistic CAS via the `If-Match` header and
- * return the updated authoritative manifest.
+ * Manifest edits use optimistic CAS via the `If-Match` header.
  */
 import { apiClient } from "../api";
 import type {
@@ -54,6 +53,18 @@ export class ProjectService {
     return apiClient.post<ProjectManifest>("projects", req, {
       signal: this.signal(),
     });
+  }
+
+  async openProjectManager(projectId: string): Promise<string> {
+    const result = await apiClient.post<{ project_id: string; session_id: string }>(
+      `projects/${encodeURIComponent(projectId)}/manager`,
+      {},
+      { signal: this.signal() },
+    );
+    if (result?.project_id !== projectId || typeof result.session_id !== "string" || !result.session_id.trim()) {
+      throw new Error("Invalid Project Manager response");
+    }
+    return result.session_id;
   }
 
   async patchProject(

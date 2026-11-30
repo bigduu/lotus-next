@@ -739,6 +739,29 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setNewSession(null)
     chat.select(id)
   }
+  const openProjectManagerChat = async (projectId: string) => {
+    const version = ++navigationVersion
+    const previousSession = appStore.getState().currentSessionId
+    const isCurrent = () => version === navigationVersion
+      && previousSession === appStore.getState().currentSessionId && !settingsOpen()
+    try {
+      const id = await appStore.getState().openProjectManager(projectId)
+      if (!isCurrent()) return
+      const restored = await appStore.getState().restoreSession(id)
+      if (!isCurrent()) return
+      const state = appStore.getState()
+      const target = state.chats.find((entry) => entry.id === id)
+      const project = state.projects[projectId]
+      if (!restored || target?.kind !== "root" || target.config.projectId !== projectId
+        || project?.status !== "active" || project.project_manager_session_id !== id) {
+        throw new Error(text("project_manager_open_failed"))
+      }
+      setSidebarOpen(false)
+      await select(id)
+    } catch (error) {
+      if (isCurrent()) throw error
+    }
+  }
   const sessionDrop = createSessionDrop(() => chat.chats, (id) => {
     if (!settingsOpen()) void select(id).catch(openError)
   })
@@ -917,7 +940,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
           onClose={() => setSidebarOpen(false)} onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
           onSelect={select} onNewChat={newChat}
-          onOpenProjectManager={() => setProjectsOpen(true)}
+          onOpenProjectManager={() => setProjectsOpen(true)} onOpenProjectManagerChat={openProjectManagerChat}
           onOpenProjectWork={openProjectWork}
           onEditProject={setProjectToEdit}
           onOpenWorktrees={() => setWorktreeManager("open")}
