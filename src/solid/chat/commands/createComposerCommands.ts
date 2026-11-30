@@ -38,6 +38,7 @@ export interface ComposerCommandsOptions {
   compactionWait?: Accessor<boolean>
   thinkingMode: Accessor<"ultra" | "standard" | null>
   extraSessionRestricted?: Accessor<boolean>
+  onLoopStatus?: (status: SessionLoopStatus) => void
   openGoal?: (sessionId: string) => void
   openWorkflowRuns?: (sessionId: string) => void
   openSideChat?: Accessor<((intent?: SideChatIntent) => void) | undefined>
@@ -226,6 +227,7 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     }
     void run(id, () => agentClient.applySessionLoop(id, action)).then((result) => {
       clear(origin.key, draft.contentRevision)
+      if (mounted && scope() === origin) options.onLoopStatus?.(result)
       report(describeLoop(result), false, undefined, origin)
     }).catch(failed)
     return "handled"
@@ -351,6 +353,10 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
 
   return {
     inputId: options.inputId,
+    get ordinarySessionId() {
+      const id = chat.currentSessionId
+      return id && !restricted(id) ? id : null
+    },
     get slashQuery() { return slashQuery() },
     get fileSuggestion() { return fileSuggestion() },
     get files() {

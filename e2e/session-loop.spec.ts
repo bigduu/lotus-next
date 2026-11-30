@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
+import type { SessionLoopStatus } from "../src/services/chat/sessionLoop.js"
 
 test("manages a loop from a busy chat without posting or queuing a turn", async ({ page }, testInfo) => {
   const sessionId = "all-surface-session"
@@ -35,18 +36,21 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
     if (request.method() === "POST" && path.startsWith("/api/v1/")) posts.push(path)
   })
   const controls: unknown[] = []
+  let loop: SessionLoopStatus["loop"] = null
   await page.route(`**${endpoint}`, (route) => {
     const request = route.request()
-    const command = request.method() === "GET" ? null : request.postDataJSON() as { action: string }
-    controls.push(command ?? "status")
+    if (request.method() === "GET") return route.fulfill({ json: { session_id: sessionId, loop } })
+    const command = request.postDataJSON() as { action: string }
+    controls.push(command)
     if (controls.length === 1) return route.fulfill({ status: 404, json: { error: "Not found" } })
-    const stopped = command?.action === "stop"
-    return route.fulfill({ json: { session_id: sessionId, loop: {
-      mode: command?.action === "start_adaptive" ? "adaptive" : "fixed",
+    const stopped = command.action === "stop"
+    loop = {
+      mode: command.action === "start_adaptive" ? "adaptive" : "fixed",
       state: stopped ? "stopped" : "scheduled",
       next_fire_at: stopped ? null : "2026-11-19T13:00:00Z",
-      last_run_status: command?.action === "start_adaptive" ? null : "failed",
-    } } })
+      last_run_status: command.action === "start_adaptive" ? null : "failed",
+    }
+    return route.fulfill({ json: { session_id: sessionId, loop } })
   })
 
   await page.goto(standaloneScenario.entryUrl)
@@ -108,7 +112,6 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
   expect(controls).toEqual([
     { action: "start", interval_seconds: 300, prompt: "检查部署" },
     { action: "start", interval_seconds: 300, prompt: "检查部署" },
-    "status",
     { action: "stop" },
     { action: "start_adaptive", prompt: "检查构建有无变化" },
   ])
@@ -150,12 +153,87 @@ test("sends a natural loop prompt unchanged after confirming support in an idle 
   await input.fill("/loop")
   await page.getByRole("option", { name: /^\/loop\s/ }).click()
   await expectComposerText(input, "/loop ")
-  expect(requests).toEqual([])
+  await expect.poll(() => requests).toContain("loop status")
+  expect(requests.every((request) => request === "loop status")).toBe(true)
+  const beforeSubmit = requests.length
   await page.keyboard.insertText("每隔五分钟检查构建")
   await expectComposerText(input, prompt)
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
-  await expect.poll(() => requests).toEqual(["loop status", "chat", "execute"])
+  await expect.poll(() => requests.filter((request) => request !== "loop status")).toEqual(["chat", "execute"])
+  expect(requests.slice(beforeSubmit, requests.indexOf("chat"))).toContain("loop status")
   await expectComposerText(input, "")
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.errorResponses).toEqual([])
+})
+
+test("restores the Goal and Loop markers and updates them after confirmed controls", async ({ page }, testInfo) => {
+  const sessionId = "all-surface-session"
+  const objective = "验证会话状态"
+  const at = "2026-11-19T00:00:00Z"
+  const completedGoal = {
+    objective, status: "complete", continuation_count: 0, eval_history: [], created_at: at, updated_at: at,
+  }
+  let goldConfig: { enabled: boolean; goal: string | null } = { enabled: true, goal: objective }
+  let goalState: typeof completedGoal | undefined = completedGoal
+  let loop: SessionLoopStatus["loop"] = {
+    state: "scheduled", mode: "fixed", next_fire_at: "2026-12-12T08:15:00Z", last_run_status: "completed",
+  }
+  await page.addInitScript((id) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", id)
+  }, sessionId)
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.route(`**/api/v1/history/${sessionId}`, (route) => route.fulfill({ json: {
+    session_id: sessionId, messages: [], gold_config: goldConfig, goal_state: goalState,
+  } }))
+  await page.route("**/api/v1/chat", (route) => {
+    const { message } = route.request().postDataJSON() as { message: string }
+    const action = message === "/goal off" ? "off" : message === "/goal on" ? "on" : "clear"
+    expect(message).toBe(`/goal ${action}`)
+    goldConfig = { enabled: action === "on", goal: action === "clear" ? null : objective }
+    goalState = undefined
+    return route.fulfill({ json: {
+      session_id: sessionId, status: "accepted", goal_command: { action, should_execute: false, gold_config: goldConfig },
+    } })
+  })
+  await page.route(`**/api/v1/sessions/${sessionId}/loop`, (route) => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ action: "stop" })
+      loop = { ...loop, state: "stopped", next_fire_at: null, last_run_status: "completed" }
+    }
+    return route.fulfill({ json: { session_id: sessionId, loop } })
+  })
+
+  await page.goto(standaloneScenario.entryUrl)
+  const goalMarker = page.locator("[data-session-goal-status]")
+  const loopMarker = page.locator("[data-session-loop-status]")
+  await expect(goalMarker).toHaveText("Goal · 已完成")
+  await expect(loopMarker).toHaveText(/Loop · 已安排 · 下次 .+/)
+  const screenshot = testInfo.outputPath("session-goal-loop-status.png")
+  await page.screenshot({ path: screenshot, animations: "disabled" })
+  await testInfo.attach("Goal and Loop in the session", { path: screenshot, contentType: "image/png" })
+
+  const input = page.getByRole("textbox", { name: "消息", exact: true })
+  async function submit(command: string) {
+    await input.fill(command)
+    await input.press("Enter")
+    await expectComposerText(input, "")
+  }
+  await submit("/goal off")
+  await expect(goalMarker).toHaveText("Goal · 已暂停")
+  await submit("/loop stop")
+  await expect(loopMarker).toHaveText("Loop · 已停止")
+  await page.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(loopMarker).toHaveText("Loop · 已停止")
+
+  await page.reload()
+  await expect(goalMarker).toHaveText("Goal · 已暂停")
+  await expect(loopMarker).toHaveText("Loop · 已停止")
+  await submit("/goal on")
+  await expect(goalMarker).toHaveText("Goal · 已开启")
+  await submit("/goal clear")
+  await expect(goalMarker).toHaveCount(0)
+  await expect(loopMarker).toBeVisible()
   expect(observation.pageErrors).toEqual([])
   expect(observation.errorResponses).toEqual([])
 })

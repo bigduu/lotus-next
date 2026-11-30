@@ -98,6 +98,32 @@ afterEach(() => {
 });
 
 describe("terminal history synchronization", () => {
+  it("preserves a newer live Goal while applying history and clears it on a later authoritative read", async () => {
+    const store = harness();
+    const goal = {
+      objective: "Verify the build", status: "active", continuation_count: 0, eval_history: [],
+      created_at: "2026-09-19T12:00:03Z", updated_at: "2026-09-19T12:00:03Z",
+    };
+    const completed = { ...goal, status: "complete", updated_at: "2026-09-19T12:00:03.000000001Z" };
+    const history = { ...committedHistory, gold_config: { enabled: true, goal: goal.objective } };
+    const pending = deferred<HistoryResponse>();
+    vi.spyOn(agentClient, "getHistory")
+      .mockResolvedValueOnce({ ...history, goal_state: goal })
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(history);
+    await store.getState().loadChatHistory("session-1");
+    const reading = store.getState().loadChatHistory("session-1", { mode: "monotonic" });
+    const session = store.getState().chats[0];
+    store.setState({ chats: [{ ...session, config: { ...session.config, goalState: completed } }] });
+    pending.resolve({ ...history, goal_state: goal });
+    await reading;
+    expect(store.getState().chats[0].config.goalState).toEqual(completed);
+
+    await store.getState().loadChatHistory("session-1", { mode: "monotonic" });
+    expect(store.getState().chats[0].config.goalState).toBeNull();
+    expect(store.getState().chats[0].messages).toBe(session.messages);
+  });
+
   it.each([
     { sessionId: "session-2", strict: false }, { sessionId: "session-2", strict: true },
     { sessionId: undefined, strict: false }, { sessionId: undefined, strict: true },
