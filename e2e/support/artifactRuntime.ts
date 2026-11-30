@@ -43,6 +43,7 @@ export interface ArtifactRuntimeOptions {
   /** Override only the canonical provider snapshot for failure-path acceptance. */
   readonly providerInstancesResponse?: unknown
   readonly bootstrapRequestState?: "local_bypass" | "authenticated" | "unauthenticated"
+  readonly serverVersion?: string
   readonly sessionId?: string
   readonly sessionFeatures?: readonly string[]
   readonly serveStaticFromLocalServer?: boolean
@@ -510,6 +511,7 @@ export const installArtifactRuntime = async (
                   ?? (scenario.name === "secure-remote" ? "unauthenticated" : "local_bypass")
                 return {
                   ...bootstrapDocument,
+                  server: { ...bootstrapDocument.server, version: options.serverVersion ?? bootstrapDocument.server.version },
                   capabilities: [...bootstrapDocument.capabilities, "auth.password_cookie.v1"],
                   auth: {
                     ...bootstrapDocument.auth,

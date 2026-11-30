@@ -26,6 +26,14 @@ export interface SessionLoopStatus {
   } | null
 }
 
+/** Bamboo v2026.11.33 is the first published version with session Loop reads. */
+export function supportsAutomaticSessionLoopStatus(version?: string | null): boolean {
+  const parts = /^(\d{4})\.(1[0-2]|[1-9])\.(\d+)$/.exec(version ?? "")
+  if (!parts) return false
+  const month = Number(parts[1]) * 100 + Number(parts[2])
+  return month > 202611 || (month === 202611 && Number(parts[3]) >= 33)
+}
+
 export function isSessionLoopCommand(text: string): boolean {
   return LOOP_COMMAND.test(text.trimStart())
 }

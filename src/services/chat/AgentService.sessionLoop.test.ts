@@ -4,6 +4,7 @@ const mock = vi.hoisted(() => ({ getOnce: vi.fn(), postOnce: vi.fn() }))
 vi.mock("@services/api", () => ({ apiClient: mock }))
 
 import { agentClient } from "./AgentService"
+import { supportsAutomaticSessionLoopStatus } from "./sessionLoop"
 
 const sessionId = "fixture/session"
 const endpoint = "sessions/fixture%2Fsession/loop"
@@ -12,6 +13,20 @@ const paused = { session_id: sessionId, loop: { state: "paused", next_fire_at: n
 beforeEach(() => {
   mock.getOnce.mockReset()
   mock.postOnce.mockReset()
+})
+
+it.each([
+  [undefined, false],
+  ["0.0.0", false],
+  ["2026.10.99", false],
+  ["2026.11.32", false],
+  ["2026.11.33", true],
+  ["2026.11.58", true],
+  ["2026.12.1", true],
+  ["2027.1.1", true],
+  ["2026.11.33-rc.1", false],
+])("gates background Loop reads for Bamboo %s", (version, expected) => {
+  expect(supportsAutomaticSessionLoopStatus(version)).toBe(expected)
 })
 
 it("reads status without cache or a normal chat request", async () => {

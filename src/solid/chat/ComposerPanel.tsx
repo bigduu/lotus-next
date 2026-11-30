@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Load
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
 import { createDraftCompletionRequest } from "@services/chat/draftCompletion"
-import { isSessionLoopCommand } from "@services/chat/sessionLoop"
+import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@services/chat/sessionLoop"
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
@@ -34,9 +34,12 @@ import { WorktreePreparationNotice } from "../workspace/WorktreePreparationNotic
 import { ContextCompressionNotice } from "./compact/ContextCompressionNotice"
 import { ContextUsageRing } from "./compact/ContextUsageRing"
 import { ChatRunStatus } from "./status/ChatRunStatus"
+import { createSessionLoopStatus } from "./status/createSessionLoopStatus"
+import { SessionFeatureStatus } from "./status/SessionFeatureStatus"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
+import { useBambooVersion } from "../bootstrap/Root"
 import { createComposerDraftRecovery, type ComposerDraftMode } from "./createComposerDraftRecovery"
 import { LiveBootstrapRetryNotice } from "./status/live-retry/LiveBootstrapRetryNotice"
 
@@ -186,10 +189,13 @@ export function ComposerPanel(props: {
     compactionWait: () => active || submitting() || models.busy || props.ingress.busy || props.ingress.pending,
     thinkingMode: () => models.thinkingMode,
     extraSessionRestricted: () => models.root.child || props.semantic,
+    onLoopStatus: (status) => { loopStatus.accept(status) },
     openGoal: props.onOpenGoal,
     openWorkflowRuns: props.onOpenWorkflowRuns,
     openSideChat: () => props.onOpenSideChat,
   })
+  const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
+  const loopStatus = createSessionLoopStatus(featureSessionId, running, supportsAutomaticSessionLoopStatus(useBambooVersion()))
   const sideChatCommand = () => commands.isSideChatCommand(value())
   const loopDraft = () => isSessionLoopCommand(value())
   const submissionPending = () => submitting() || props.chat.submissionPending || queue.busy || commands.busy
@@ -391,6 +397,11 @@ export function ComposerPanel(props: {
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
           onContinueEditing={() => document.getElementById(inputId)?.focus()} />
+        <Show when={featureSessionId()} keyed>
+          {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
+            goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
+            onOpenGoal={() => props.onOpenGoal(id)} />}
+        </Show>
         <LiveBootstrapRetryNotice offer={liveRetry.offer}
           disabled={props.chat.executionCompatibility.blocked || props.rootAuthority.unsafe || models.busy}
           onConfirm={() => {
