@@ -458,7 +458,8 @@ export const installArtifactRuntime = async (
     })
   })
 
-  await page.route("**/*", async (route) => {
+  // WebKit can also route blob URLs. Keep browser-owned resources out of the HTTP fixture.
+  await page.route(/^https?:\/\//, async (route) => {
     const request = route.request()
     const url = new URL(request.url())
     observation.httpRequests.push({ method: request.method(), url: url.href })

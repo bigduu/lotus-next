@@ -62,6 +62,11 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
     const value = state()
     return value.kind === "ready" ? value.image : undefined
   }
+  const previewMaxWidth = () => {
+    // Responsive SVGs can fill the chat column even when the diagram is small.
+    const width = image()?.size?.width
+    return width === undefined ? undefined : `min(100%, ${width}px)`
+  }
   const editorId = createUniqueId()
   let editButton!: HTMLButtonElement
   let editor: HTMLTextAreaElement | undefined
@@ -192,7 +197,8 @@ export function MermaidBlock(props: { original: string; theme: MermaidTheme; tex
             <img
               src={image()?.url}
               alt={props.text("mermaid_diagram_2a0d4106")}
-              class="m-0 h-auto max-w-full"
+              class="m-0 h-auto max-h-[min(24rem,50dvh)] max-w-full object-contain"
+              style={{ "max-width": previewMaxWidth() }}
             />
           </div>
         </Match>
