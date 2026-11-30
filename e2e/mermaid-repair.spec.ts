@@ -23,7 +23,11 @@ const wideDiagram = [
   Array.from({ length: 12 }, (_, i) => `S${i}`).join(" -->|请求| "),
 ].join("\n")
 const tallDiagram = wideDiagram.replace("flowchart LR", "flowchart TB")
-const shortDiagram = 'flowchart TB\nA["长会话触发上下文压缩"] -->|请求| B["摘要请求"]'
+const previewDiagrams = [
+  ["short", 'flowchart TB\nA["长会话触发上下文压缩"] -->|请求| B["摘要请求"]'],
+  ["tall", tallDiagram],
+  ["wide", wideDiagram],
+] as const
 
 function diagramImage(figure: Locator) {
   return figure.getByRole("img", { name: "Mermaid 图表", exact: true })
@@ -69,22 +73,19 @@ async function inspectDiagram(figure: Locator) {
   })
 }
 
-test("Mermaid keeps short, tall, and wide chat previews within their display bounds", async ({ page }, info) => {
-  if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 390, height: 640 })
-  await page.addInitScript(() => {
-    localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_next_last_session", "all-surface-session")
-  })
-  const diagrams = [["Short", shortDiagram], ["Tall", tallDiagram], ["Wide", wideDiagram]] as const
-  await installArtifactRuntime(page, standaloneScenario, [{
-    id: "mermaid-previews", role: "assistant",
-    content: diagrams.map(([, source]) => `\`\`\`mermaid\n${source}\n\`\`\``).join("\n\n"),
-    created_at: "2026-10-24T00:00:00Z",
-  }])
-  await page.goto(standaloneScenario.entryUrl)
-  const figures = page.locator("figure[data-mermaid-state]")
-  for (const [index, [name]] of diagrams.entries()) {
-    const figure = figures.nth(index)
+for (const [name, source] of previewDiagrams) {
+  test(`Mermaid fits the ${name} chat preview within its display bounds`, async ({ page }, info) => {
+    if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 390, height: 640 })
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_next_last_session", "all-surface-session")
+    })
+    await installArtifactRuntime(page, standaloneScenario, [{
+      id: "mermaid-preview", role: "assistant", content: `\`\`\`mermaid\n${source}\n\`\`\``,
+      created_at: "2026-10-24T00:00:00Z",
+    }])
+    await page.goto(standaloneScenario.entryUrl)
+    const figure = page.locator("figure[data-mermaid-state]")
     const { view } = await inspectDiagram(figure)
     const preview = await diagramImage(figure).evaluate((image) => {
       const { width, height } = image.getBoundingClientRect()
@@ -95,14 +96,14 @@ test("Mermaid keeps short, tall, and wide chat previews within their display bou
       return { width, height, availableWidth, heightLimit }
     })
     const scale = Math.min(1, preview.availableWidth / view.width, preview.heightLimit / view.height)
-    expect(preview.width, `${name} preview width`).toBeCloseTo(view.width * scale, 0)
-    expect(preview.height, `${name} preview height`).toBeCloseTo(view.height * scale, 0)
-    await info.attach(`${name} Mermaid chat preview`, {
+    expect(preview.width).toBeCloseTo(view.width * scale, 0)
+    expect(preview.height).toBeCloseTo(view.height * scale, 0)
+    await info.attach("Mermaid chat preview", {
       body: await figure.screenshot({ animations: "disabled" }),
       contentType: "image/png",
     })
-  }
-})
+  })
+}
 
 test("Mermaid opens a wide diagram, zooms and pans, and returns to the chat card", async ({ page, hasTouch }, info) => {
   test.skip(info.project.name === "tablet-chromium", "desktop mouse and phone viewport coverage")
