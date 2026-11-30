@@ -49,6 +49,9 @@ export type AgentEventType =
   | "session_created"
   | "session_deleted"
   | "session_cleared"
+  | "project_created"
+  | "project_updated"
+  | "project_archived"
   | "message_appended"
   | "session_history_committed"
   | "plan_mode_entered"
@@ -364,6 +367,8 @@ export interface AgentEvent {
   task_list?: TaskList;
   // TaskList delta
   session_id?: string;
+  project_id?: string;
+  revision?: number;
   // Goal status event: full runtime goal state (status, continuation count, eval trail).
   goal_state?: GoalState | null;
   item_id?: string;

@@ -24,6 +24,17 @@ describe("ProjectService", () => {
     expect(api.get).toHaveBeenCalledWith("projects", expect.anything())
   })
 
+  it("opens the manager through the exact Project endpoint", async () => {
+    api.post.mockReturnValueOnce(ok({ project_id: "fixture project", session_id: "manager-id" }))
+    await expect(projectService.openProjectManager("fixture project")).resolves.toBe("manager-id")
+    expect(api.post).toHaveBeenCalledWith("projects/fixture%20project/manager", {}, expect.anything())
+  })
+
+  it("rejects a manager receipt for a different Project", async () => {
+    api.post.mockReturnValueOnce(ok({ project_id: "other-project", session_id: "manager-id" }))
+    await expect(projectService.openProjectManager("fixture-project")).rejects.toThrow("Invalid Project Manager response")
+  })
+
   it("sends If-Match CAS headers on patch", async () => {
     api.patch.mockReturnValueOnce(ok({}))
     await projectService.patchProject("p1", 7, { name: "Renamed" })

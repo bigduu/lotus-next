@@ -39,6 +39,8 @@ export interface ProjectSummary {
   project_path_status: ProjectPathStatus;
   /** Default for user-started Project chats. Absent on older Bamboo servers. */
   new_chat_worktree?: boolean;
+  /** The owner-visible Project Manager conversation, if provisioned. */
+  project_manager_session_id?: string | null;
   /** Primary path plus additional workspace bindings. */
   workspace_count: number;
   created_at: string;

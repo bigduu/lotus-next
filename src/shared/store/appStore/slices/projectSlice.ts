@@ -55,6 +55,7 @@ export interface ProjectSlice {
   loadProjects: () => Promise<void>;
   ensureProject: (projectId: string, opts?: { force?: boolean }) => Promise<void>;
   createProject: (req: CreateProjectRequest) => Promise<ProjectManifest>;
+  openProjectManager: (projectId: string) => Promise<string>;
   updateProject: (
     projectId: string,
     revision: number,
@@ -325,6 +326,27 @@ export const createProjectSlice: StateCreator<AppState, [], [], ProjectSlice> = 
       return manifest;
     },
 
+    openProjectManager: async (projectId) => {
+      const sessionId = await projectService.openProjectManager(projectId);
+      if (get().projects[projectId]?.project_manager_session_id === sessionId) return sessionId;
+      // Read the manifest after the open so a pre-creation snapshot cannot
+      // replace the new binding or leave Project edits on the old revision.
+      const manifest = await projectService.getProject(projectId);
+      set((state) => {
+        if (!state.projects[projectId]) return state;
+        const projects = { ...state.projects };
+        mergeProjectIntoMap(projects, {
+          ...manifest,
+          // The open receipt is also sufficient on hosts before the read field.
+          project_manager_session_id: manifest.project_manager_session_id === undefined
+            ? sessionId
+            : manifest.project_manager_session_id,
+        });
+        return { projects };
+      });
+      return sessionId;
+    },
+
     updateProject: async (projectId, revision, req) => {
       const id = createProjectKey(projectId);
       if (!id) throw new Error("Invalid project id");
@@ -448,6 +470,13 @@ export const createProjectSlice: StateCreator<AppState, [], [], ProjectSlice> = 
       // name until the next full reload.
       get()
         .ensureProject(id, { force: true })
+        .then(() => {
+          const current = get().projects[id];
+          if (current && confirmedProjectRevision(current) < current.revision) {
+            // An earlier in-flight read may predate this event's revision.
+            return get().ensureProject(id, { force: true });
+          }
+        })
         .catch(() => {
           // 404s tombstone inside ensureProject; other failures leave the
           // last-known manifest in place.
@@ -491,13 +520,23 @@ function mergeProjectIntoMap(
   const existing = map[project.id] as StoredProject | undefined;
   if (existing && project.revision < existing.revision) return;
 
+  const managerSession = project.project_manager_session_id !== undefined
+    ? project.project_manager_session_id
+    : existing?.project_manager_session_id;
+
   if (isManifest(project)) {
-    map[project.id] = { ...project, detail_loaded: true, confirmed_revision: project.revision } as StoredProject;
+    map[project.id] = {
+      ...project,
+      project_manager_session_id: managerSession,
+      detail_loaded: true,
+      confirmed_revision: project.revision,
+    } as StoredProject;
     return;
   }
 
   const next: StoredProject = {
     ...project,
+    project_manager_session_id: managerSession,
     schema_version: existing?.schema_version ?? 1,
     workspace_bindings: existing?.workspace_bindings ?? [],
     detail_loaded: existing?.detail_loaded ?? false,

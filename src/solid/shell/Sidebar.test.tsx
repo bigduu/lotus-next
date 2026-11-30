@@ -30,7 +30,7 @@ vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
     "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronRight", "Circle", "CircleDot", "Cog",
-    "FolderClosed", "FolderOpen", "GitBranch", "Kanban", "List", "LoaderCircle", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
+    "FolderClosed", "FolderOpen", "GitBranch", "Kanban", "List", "LoaderCircle", "MessageSquare", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
   return Object.fromEntries(glyphs.map((name) => [name, Icon]))
@@ -205,7 +205,7 @@ function defaultProps(): Props {
     chats: Array.from({ length: 7 }, (_, index) => chat(`day-${index}`, 5 - index)),
     booted: true, currentSessionId: "day-0", viewingSessionId: "day-0", onNewChat: vi.fn(), onSelect: vi.fn(),
     onRename: vi.fn(), onDelete: vi.fn(), onTogglePin: vi.fn(), onCopySessionId: vi.fn(), onOpenSettings: vi.fn(),
-    onOpenProjectManager: vi.fn(), onOpenProjectWork: vi.fn(), onClear: vi.fn(), onRegenerateTitle: vi.fn(),
+    onOpenProjectManager: vi.fn(), onOpenProjectManagerChat: vi.fn(), onOpenProjectWork: vi.fn(), onClear: vi.fn(), onRegenerateTitle: vi.fn(),
     onError: vi.fn(), ownerAccess: true, isRunning: (chat) => chat.isRunning === true,
   }
 }
@@ -564,6 +564,43 @@ describe("Sidebar project grouping", () => {
   beforeEach(() => {
     localStorage.removeItem("lotus.sidebar.grouping-mode.v1")
     localStorage.removeItem(PINNED_PROJECTS_STORAGE_KEY)
+  })
+
+  it("keeps the bound manager in its Project and finds it by session ID", async () => {
+    const manager = projectChat("bound-manager", "p1", { title: "Planning conversation", isRunning: true, pinned: true })
+    const ordinary = projectChat("ordinary", "p1", { title: "Project Manager" })
+    const active = { ...project("p1", "Zenith"), project_manager_session_id: manager.id }
+    const archive = { ...project("p2", "Archive"), status: "archived" as const }
+    installProjectBackend({ p1: active, p2: archive })
+    render({ chats: [manager, ordinary, projectChat("archived", "p2")], currentSessionId: manager.id })
+    run(() => buttonByLabel("切换为项目视图").click())
+    const managerEntry = container.querySelector<HTMLButtonElement>('[data-sidebar-project-manager="p1"] button')!
+    expect(managerEntry.closest('[data-sidebar-project="p1"]')).not.toBeNull()
+    expect(managerEntry.getAttribute("aria-current")).toBe("page")
+    expect(row(manager.id)).toBeNull()
+    expect(container.querySelector(`[data-sidebar-session-shortcut="${manager.id}"]`)).toBeNull()
+    expect(row(ordinary.id)).not.toBeNull()
+    expect(container.querySelector('[data-sidebar-project-manager="p2"]')).toBeNull()
+    await settle(() => managerEntry.click())
+    expect(props.onOpenProjectManagerChat).toHaveBeenCalledWith("p1")
+    search(manager.id)
+    expect(container.querySelector('[data-sidebar-project-manager="p1"]')).not.toBeNull()
+    expect(row(ordinary.id)).toBeNull()
+  })
+
+  it("preserves the group order of a Project whose only conversation is its manager", () => {
+    installProjectBackend({
+      older: project("older", "Older"),
+      newer: { ...project("newer", "Newer"), project_manager_session_id: "new-manager" },
+    })
+    render({ chats: [
+      projectChat("older-session", "older"),
+      projectChat("new-manager", "newer", { createdAt: new Date(2026, 8, 6, 12).getTime() }),
+    ] })
+    run(() => buttonByLabel("切换为项目视图").click())
+    const order = Array.from(container.querySelectorAll("[data-sidebar-project]"),
+      (projectGroup) => projectGroup.getAttribute("data-sidebar-project"))
+    expect(order).toEqual(["newer", "older"])
   })
 
   it("groups sessions by project after switching the grouping mode", () => {
