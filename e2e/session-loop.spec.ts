@@ -3,6 +3,8 @@ import { installArtifactRuntime, standaloneScenario } from "./support/artifactRu
 import { expectComposerText } from "./support/composer.js"
 import type { SessionLoopStatus } from "../src/services/chat/sessionLoop.js"
 
+const loopServer = { serverVersion: "2026.11.33" }
+
 test("manages a loop from a busy chat without posting or queuing a turn", async ({ page }, testInfo) => {
   const sessionId = "all-surface-session"
   const endpoint = `/api/v1/sessions/${sessionId}/loop`
@@ -10,7 +12,7 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, sessionId)
-  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], loopServer)
   const session = {
     id: sessionId, title: "Loop controls", title_version: 1,
     kind: "root", root_session_id: sessionId, parent_session_id: null, spawn_depth: 0,
@@ -57,6 +59,7 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
   await expect(page.getByRole("banner")).toContainText("Loop controls")
   const activeTurnStop = page.getByRole("button", { name: "停止生成", exact: true })
   await expect(activeTurnStop).toBeVisible()
+  await expect(page.locator("[data-session-feature-status]")).toHaveCount(0)
   const input = page.getByRole("textbox", { name: "消息", exact: true })
   const loopOption = page.getByRole("option", { name: /^\/loop\s/ })
   await input.fill("/")
@@ -89,6 +92,8 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
 
   await input.press("Enter")
   await expect(page.getByText("已安排循环任务。")).toBeVisible()
+  await expect(page.locator("[data-session-loop-status]")).toHaveText(/Loop · 已安排 · 下次 .+/)
+  await expect(page.locator("[data-session-goal-status]")).toHaveCount(0)
   await expectComposerText(input, "")
 
   await input.fill("/loop status")
@@ -127,7 +132,7 @@ test("sends a natural loop prompt unchanged after confirming support in an idle 
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, sessionId)
-  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], loopServer)
 
   const requests: string[] = []
   await page.route(`**/api/v1/sessions/${sessionId}/loop`, (route) => {
@@ -182,7 +187,7 @@ test("restores the Goal and Loop markers and updates them after confirmed contro
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, sessionId)
-  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], loopServer)
   await page.route(`**/api/v1/history/${sessionId}`, (route) => route.fulfill({ json: {
     session_id: sessionId, messages: [], gold_config: goldConfig, goal_state: goalState,
   } }))
@@ -235,5 +240,27 @@ test("restores the Goal and Loop markers and updates them after confirmed contro
   await expect(goalMarker).toHaveCount(0)
   await expect(loopMarker).toBeVisible()
   expect(observation.pageErrors).toEqual([])
+  expect(observation.errorResponses).toEqual([])
+})
+
+test("shows Goal without probing for Loop on an older Bamboo", async ({ page }) => {
+  const sessionId = "all-surface-session"
+  await page.addInitScript((id) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", id)
+  }, sessionId)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], { serverVersion: "2026.11.32" })
+  await page.route(`**/api/v1/history/${sessionId}`, (route) => route.fulfill({ json: {
+    session_id: sessionId, messages: [], gold_config: { enabled: true, goal: "Verify the build" },
+  } }))
+  const loopReads: string[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === `/api/v1/sessions/${sessionId}/loop`) loopReads.push(request.method())
+  })
+
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("[data-session-goal-status]")).toHaveText("Goal · 已开启")
+  await expect(page.locator("[data-session-loop-status]")).toHaveCount(0)
+  expect(loopReads).toEqual([])
   expect(observation.errorResponses).toEqual([])
 })

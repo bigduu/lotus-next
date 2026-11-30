@@ -112,7 +112,7 @@ export function createRootBootstrap({
   sidecarStartup: boolean
   text: BootstrapText
   onViewChange: (view: RootView) => void
-  onReadyRequestState?: (state: BootstrapRequestState) => void
+  onReadyRequestState?: (state: BootstrapRequestState, serverVersion: string) => void
 }) {
   let view: RootView = { kind: "loading" }
   let generation = 0
@@ -163,10 +163,10 @@ export function createRootBootstrap({
   const runBootstrap = async (operation: ActiveOperation) => {
     for (let attempt = 0; ; attempt += 1) {
       let outcome: BootstrapOutcome
-      const auth: { requestState?: BootstrapRequestState } = {}
+      const admission: { ready?: { requestState: BootstrapRequestState; serverVersion: string } } = {}
       try {
-        outcome = await requestServerBootstrap(operation.controller.signal, (state) => {
-          auth.requestState = state
+        outcome = await requestServerBootstrap(operation.controller.signal, (requestState, serverVersion) => {
+          admission.ready = { requestState, serverVersion }
         })
       } catch {
         if (isCurrent(operation)) {
@@ -196,8 +196,8 @@ export function createRootBootstrap({
       }
 
       if (outcome.kind === "ready") {
-        const requestState = auth.requestState
-        if (requestState) onReadyRequestState?.(requestState)
+        const requestState = admission.ready?.requestState
+        if (admission.ready) onReadyRequestState?.(admission.ready.requestState, admission.ready.serverVersion)
         await resolveSetup(operation, requestState === "local_bypass" || requestState === "authenticated")
         return
       }

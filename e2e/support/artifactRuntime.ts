@@ -43,6 +43,7 @@ export interface ArtifactRuntimeOptions {
   /** Override only the canonical provider snapshot for failure-path acceptance. */
   readonly providerInstancesResponse?: unknown
   readonly bootstrapRequestState?: "local_bypass" | "authenticated" | "unauthenticated"
+  readonly serverVersion?: string
   readonly sessionId?: string
   readonly sessionFeatures?: readonly string[]
   readonly serveStaticFromLocalServer?: boolean
@@ -183,8 +184,6 @@ const apiResponse = (
     return actorSnapshotFixture(session.id, 0)
   }
   if (method === "GET" && /^\/api\/v1\/sessions\/[^/]+\/guidance$/.test(pathnameWithSearch)) return { messages: [] }
-  const loopRead = /^\/api\/v1\/sessions\/([^/]+)\/loop$/.exec(pathnameWithSearch)
-  if (method === "GET" && loopRead) return { session_id: decodeURIComponent(loopRead[1]), loop: null }
   const taskRead = /^\/api\/v1\/task\/([^/]+)$/.exec(pathnameWithSearch)
   if (method === "GET" && taskRead) return { session_id: decodeURIComponent(taskRead[1]), title: null, items: [], version: 0 }
   if (method === "GET" && /^\/api\/v1\/bamboo\/workflow-catalog(?:\?.*)?$/.test(pathnameWithSearch)) {
@@ -512,6 +511,7 @@ export const installArtifactRuntime = async (
                   ?? (scenario.name === "secure-remote" ? "unauthenticated" : "local_bypass")
                 return {
                   ...bootstrapDocument,
+                  server: { ...bootstrapDocument.server, version: options.serverVersion ?? bootstrapDocument.server.version },
                   capabilities: [...bootstrapDocument.capabilities, "auth.password_cookie.v1"],
                   auth: {
                     ...bootstrapDocument.auth,

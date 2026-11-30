@@ -7,8 +7,13 @@ const refreshIntervalMs = 30_000
 
 export type SessionLoopView = SessionLoopStatus & { stale: boolean }
 
-export function createSessionLoopStatus(sessionId: Accessor<string | null>, running: Accessor<boolean>) {
+export function createSessionLoopStatus(
+  sessionId: Accessor<string | null>,
+  running: Accessor<boolean>,
+  automaticReads: boolean,
+) {
   const [snapshot, setSnapshot] = createSignal<SessionLoopView | null>(null)
+  let confirmedSupport = automaticReads
   let refreshCurrent: (() => void) | undefined
   let acceptCurrent: ((status: SessionLoopStatus) => void) | undefined
 
@@ -18,7 +23,7 @@ export function createSessionLoopStatus(sessionId: Accessor<string | null>, runn
 
     let request: AbortController | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
-    let supported = true
+    let supported = confirmedSupport
     const visible = () => document.visibilityState !== "hidden" && sessionId() === id
 
     const schedule = () => {
@@ -64,6 +69,7 @@ export function createSessionLoopStatus(sessionId: Accessor<string | null>, runn
       request?.abort()
       request = undefined
       supported = true
+      confirmedSupport = true
       setSnapshot({ ...status, stale: false })
       schedule()
     }

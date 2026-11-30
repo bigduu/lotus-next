@@ -7,13 +7,13 @@ import type { SessionLoopView } from "./createSessionLoopStatus"
 
 type TextKey = Parameters<ReturnType<typeof createUiText>>[0]
 
-const goalLabels: Partial<Record<string, TextKey>> = {
-  active: "session_goal_status_active",
-  complete: "session_goal_status_complete",
-  blocked: "session_goal_status_blocked",
-  need_input: "session_goal_status_need_input",
-  budget_limited: "session_goal_status_budget_limited",
-}
+const goalLabels = new Map<string, TextKey>([
+  ["active", "session_goal_status_active"],
+  ["complete", "session_goal_status_complete"],
+  ["blocked", "session_goal_status_blocked"],
+  ["need_input", "session_goal_status_need_input"],
+  ["budget_limited", "session_goal_status_budget_limited"],
+])
 const loopLabels: Record<SessionLoopState, TextKey> = {
   scheduled: "session_loop_status_scheduled",
   paused: "session_feature_status_paused",
@@ -37,7 +37,7 @@ export function SessionFeatureStatus(props: {
     if (!config.enabled) return "session_feature_status_paused"
     const state = props.goalState
     return state?.objective === objective
-      ? goalLabels[state.status] ?? "session_goal_status_enabled"
+      ? goalLabels.get(state.status) ?? "session_goal_status_enabled"
       : "session_goal_status_enabled"
   })
   const loop = () => props.loop?.loop

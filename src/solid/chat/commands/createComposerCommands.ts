@@ -218,8 +218,9 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
       return "handled"
     }
     if (action === "natural") {
-      return run(id, () => agentClient.applySessionLoop(id, { action: "status" })).then(() => {
+      return run(id, () => agentClient.applySessionLoop(id, { action: "status" })).then((status) => {
         if (!liveDraft(draft, origin)) return "handled"
+        options.onLoopStatus?.(status)
         const changed = loopUnavailable(id, action)
         if (changed) { report(changed); return "handled" }
         return "pass"

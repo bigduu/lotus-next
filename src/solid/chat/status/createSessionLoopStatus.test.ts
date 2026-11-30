@@ -17,11 +17,11 @@ const stopped = {
 
 let dispose: (() => void) | undefined
 
-function mount() {
+function mount(automaticReads = true) {
   return createRoot((cleanup) => {
     dispose = cleanup
     const [id, select] = createSignal<string | null>("first")
-    return { view: createSessionLoopStatus(id, () => false), select }
+    return { view: createSessionLoopStatus(id, () => false, automaticReads), select }
   })
 }
 
@@ -32,6 +32,19 @@ afterEach(() => {
 })
 
 describe("Loop status observations", () => {
+  it("waits for an explicit command confirmation on an unversioned server", async () => {
+    const other = { session_id: "other", loop: null }
+    const read = vi.spyOn(agentClient, "applySessionLoop").mockResolvedValue(other)
+    const { view, select } = mount(false)
+    await settleChat()
+    expect(read).not.toHaveBeenCalled()
+
+    await settleChat(() => view.accept(active))
+    expect(view.snapshot).toEqual({ ...active, stale: false })
+    await settleChat(() => select("other"))
+    expect(read).toHaveBeenCalledExactlyOnceWith("other", { action: "status" }, expect.any(AbortSignal))
+  })
+
   it("does not replace a newer command confirmation with an older read", async () => {
     const pending = deferred<SessionLoopStatus>()
     const read = vi.spyOn(agentClient, "applySessionLoop").mockReturnValue(pending.promise)

@@ -18,8 +18,10 @@ import { discardComposerDrafts } from "@/lib/composer/recoverableDrafts"
 import { ComposerDraftOriginContext } from "./composerDraftOrigin"
 
 const OwnerAccessContext = createContext(false)
+const BambooVersionContext = createContext<string | null>(null)
 
 export const useOwnerAccess = () => useContext(OwnerAccessContext)
+export const useBambooVersion = () => useContext(BambooVersionContext)
 
 /** Load this root after the canonical runtime is installed by the entry point. */
 export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) {
@@ -32,6 +34,7 @@ export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Elem
     return uiText(key)
   }
   const [draftOrigin, setDraftOrigin] = createSignal<string | null>(null)
+  const [bambooVersion, setBambooVersion] = createSignal<string | null>(null)
   const endDraftScope = () => {
     setDraftOrigin(null)
     discardComposerDrafts()
@@ -45,7 +48,8 @@ export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Elem
       }
       setView(next)
     },
-    onReadyRequestState: (state) => {
+    onReadyRequestState: (state, version) => {
+      setBambooVersion(version ?? null)
       const origin = resolveComposerDraftOrigin(
         state, runtime.endpointSource === "tauri-sidecar", window.location, Boolean(window.opener) || window.top !== window,
       )
@@ -127,9 +131,11 @@ export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Elem
       <Match when={app()} keyed>
         {(current) => (
           <OwnerAccessContext value={current.ownerAccess}>
-            <ComposerDraftOriginContext value={draftOrigin}>
-              {props.renderApp(current.ownerAccess)}
-            </ComposerDraftOriginContext>
+            <BambooVersionContext value={bambooVersion()}>
+              <ComposerDraftOriginContext value={draftOrigin}>
+                {props.renderApp(current.ownerAccess)}
+              </ComposerDraftOriginContext>
+            </BambooVersionContext>
           </OwnerAccessContext>
         )}
       </Match>
