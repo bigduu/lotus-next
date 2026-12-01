@@ -1591,10 +1591,15 @@ export class AgentClient {
   /** Get one session summary, including its root tree size. */
   async getSession(sessionId: string, options?: { shareObservation?: boolean }): Promise<GetSessionResponse> {
     const read = () => apiClient.get<GetSessionResponse>(`sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" });
-    if (!options?.shareObservation) return read();
+    if (!options?.shareObservation) {
+      this.sessionObservations.delete(sessionId);
+      return read();
+    }
     const ongoing = this.sessionObservations.get(sessionId);
     if (ongoing) return ongoing;
-    const pending = read().finally(() => this.sessionObservations.delete(sessionId));
+    const pending = read().finally(() => {
+      if (this.sessionObservations.get(sessionId) === pending) this.sessionObservations.delete(sessionId);
+    });
     this.sessionObservations.set(sessionId, pending);
     return pending;
   }

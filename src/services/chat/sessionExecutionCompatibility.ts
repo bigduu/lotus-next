@@ -93,7 +93,7 @@ export function failSessionCompatibilityRead(id: string, generation: number) {
 export async function readSessionExecutionDetail(id: string, options?: { shareObservation?: boolean }) {
   const generation = beginSessionCompatibilityRead(id)
   try {
-    const detail = options?.shareObservation
+    const detail = options?.shareObservation && !isSessionExecutionBlocked(id)
       ? await agentClient.getSession(id, options)
       : await agentClient.getSession(id)
     completeSessionCompatibilityRead(id, generation, detail)
