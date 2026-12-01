@@ -96,6 +96,26 @@ afterEach(async () => {
 })
 
 describe("Solid owned streams without a terminal frame", () => {
+  it("applies Goal changes from the current run without regressing to an older status", async () => {
+    const { chat, handlers } = await start()
+    const goal = {
+      objective: "Verify the build", status: "active", continuation_count: 0,
+      eval_history: [], created_at: at, updated_at: at,
+    }
+    const completed = { ...goal, status: "complete", updated_at: "2026-10-06T10:00:00.000000002Z" }
+    await settleChat(() => handlers.onGoalStatusChanged?.({
+      type: "goal_status_changed", session_id: id, goal_state: completed,
+    }))
+    expect(chat.currentChat?.config.goalState).toEqual(completed)
+    await settleChat(() => {
+      handlers.onGoalStatusChanged?.({ type: "goal_status_changed", session_id: id, goal_state: goal })
+      handlers.onGoalStatusChanged?.({ type: "goal_status_changed", session_id: "other", goal_state: {
+        ...goal, updated_at: "2026-10-06T10:02:00Z",
+      } })
+    })
+    expect(chat.currentChat?.config.goalState).toEqual(completed)
+  })
+
   it("clears an owned run after two idle reads without trusting an old completed status", async () => {
     const { chat, controller } = await start()
     expect(chat.sending).toBe(true)

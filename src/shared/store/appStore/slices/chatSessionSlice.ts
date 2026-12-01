@@ -25,6 +25,7 @@ import i18n from "@shared/i18n/runtime";
 import { isReasoningEffort } from "@shared/utils/reasoningEffort";
 import { resolveAdmittedModelRef } from "@shared/types/providerConfig";
 import { debugLog } from "@shared/utils/debugFlags";
+import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants";
 import {
   DEFAULT_BASE_SYSTEM_PROMPT,
   mapHistoryMessagesToUi,
@@ -1446,14 +1447,23 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
           const latestTokenRevision = tokenBudgetRevision(get, sessionId);
           const newerUsage = refreshTokenState && latestTokenRevision.usage !== tokenRevision.usage;
           const newerTruncation = refreshTokenState && latestTokenRevision.truncation !== tokenRevision.truncation;
+          const liveGoal = currentChat.config.goalState;
+          const historyGoal = history.goal_state;
+          // Goal events may arrive while the history read is in flight.
+          const preserveLiveGoal = liveGoal && liveGoal !== chat.config.goalState
+            && (!historyGoal || compareRfc3339Instants(liveGoal.updated_at, historyGoal.updated_at) > 0);
+          const goalUpdate = {
+            ...(history.gold_config !== undefined ? { goldConfig: history.gold_config } : {}),
+            ...(history.gold_config !== undefined || historyGoal !== undefined
+              ? { goalState: preserveLiveGoal ? liveGoal : historyGoal ?? null } : {}),
+          };
           // History owns only its hydrated fields. A permission read/write may
           // have confirmed a newer mode/ETag while getHistory was in flight.
           const historyConfig = {
             ...(tokenConfig ? { tokenUsage: newerUsage ? liveTokenState.tokenUsages[sessionId] : tokenConfig.tokenUsage,
               truncationOccurred: newerTruncation ? liveTokenState.truncationOccurred[sessionId] : tokenConfig.truncationOccurred,
               segmentsRemoved: newerTruncation ? liveTokenState.segmentsRemoved[sessionId] : tokenConfig.segmentsRemoved } : {}),
-            ...(history.gold_config != null ? { goldConfig: history.gold_config } : {}),
-            ...(history.goal_state != null ? { goalState: history.goal_state } : {}),
+            ...goalUpdate,
             compressionEvents: (history.compression_events || []).map((event) => ({
               id: event.id,
               createdAt: event.created_at,
@@ -1471,11 +1481,14 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 null,
             },
           };
-          const resolvedHistoryConfig = retainedMessages ? (tokenConfig ? {
-            tokenUsage: newerUsage ? liveTokenState.tokenUsages[sessionId] : tokenConfig.tokenUsage,
-            truncationOccurred: newerTruncation ? liveTokenState.truncationOccurred[sessionId] : tokenConfig.truncationOccurred,
-            segmentsRemoved: newerTruncation ? liveTokenState.segmentsRemoved[sessionId] : tokenConfig.segmentsRemoved,
-          } : {}) : historyConfig;
+          const resolvedHistoryConfig = retainedMessages ? {
+            ...goalUpdate,
+            ...(tokenConfig ? {
+              tokenUsage: newerUsage ? liveTokenState.tokenUsages[sessionId] : tokenConfig.tokenUsage,
+              truncationOccurred: newerTruncation ? liveTokenState.truncationOccurred[sessionId] : tokenConfig.truncationOccurred,
+              segmentsRemoved: newerTruncation ? liveTokenState.segmentsRemoved[sessionId] : tokenConfig.segmentsRemoved,
+            } : {}),
+          } : historyConfig;
           const historyUpdate: Partial<ChatItem> = {
             messages: nextMessages,
             historyWindow: retainedMessages ? currentChat.historyWindow : historyWindow,

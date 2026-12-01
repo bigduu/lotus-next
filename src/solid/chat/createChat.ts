@@ -35,6 +35,7 @@ import { backgroundBashIds, hasSessionWorkWait, parseBackgroundBashLaunch } from
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { beginOrdinaryRetryFence, beginContinuousRetryFence, confirmContinuousRetryFence, confirmOrdinaryStartedWithoutRunId, discardUnsentContinuousRetryFence, restoreConfirmedUnstartedRetryFence, readContinuousRetryFence, readOrdinaryRetryFence } from "@/lib/continuousRetryFence"
 import { mapTokenBudgetUsage } from "@shared/types/tokenBudget"
+import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
 import {
   compressionBudgetReceived, compressionFeedbackFromStatus, compressionRunEnded,
   summaryFeedback, type ContextCompressionFeedback,
@@ -1809,6 +1810,18 @@ export function createChat(
               isEvaluating: false,
               reasoning: updatesCount > 0 ? reasoning : null,
               timestamp: Date.now(),
+            })
+          },
+          onGoalStatusChanged: ({ session_id, goal_state }) => {
+            if (!ownsRunEvent() || session_id !== runSid || !goal_state) return
+            appStore.setState((store) => {
+              const session = store.chats.find((item) => item.id === runSid)
+              if (!session) return store
+              const previous = session.config.goalState
+              if (previous && compareRfc3339Instants(previous.updated_at, goal_state.updated_at) > 0) return store
+              return { chats: store.chats.map((item) => item === session
+                ? { ...session, config: { ...session.config, goalState: goal_state } }
+                : item) }
             })
           },
           onTokenBudgetUpdated: (usage) => {

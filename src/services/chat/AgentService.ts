@@ -1826,10 +1826,10 @@ export class AgentClient {
     }
   }
 
-  async applySessionLoop(sessionId: string, command: SessionLoopCommand): Promise<SessionLoopStatus> {
+  async applySessionLoop(sessionId: string, command: SessionLoopCommand, signal?: AbortSignal): Promise<SessionLoopStatus> {
     const path = `sessions/${encodeURIComponent(sessionId)}/loop`;
     const response = command.action === "status"
-      ? await apiClient.getOnce<unknown>(path, { cache: "no-store" })
+      ? await apiClient.getOnce<unknown>(path, { cache: "no-store", ...(signal ? { signal } : {}) })
       : await apiClient.postOnce<unknown>(path, command);
     return readSessionLoopStatus(response, sessionId, command);
   }
