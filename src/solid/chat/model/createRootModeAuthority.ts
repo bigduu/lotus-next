@@ -103,7 +103,12 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
     return unsubscribe
   })
 
-  const refresh = async (id: string, notice: string | null = null, minimumEpoch = 0) => {
+  const refresh = async (id: string, options: {
+    notice?: string | null
+    minimumEpoch?: number
+    shareObservation?: boolean
+  } = {}) => {
+    const { notice = null, minimumEpoch = 0, shareObservation = false } = options
     const generation = ++readGeneration
     setSaved((previous) => ({
       sessionId: id,
@@ -113,7 +118,9 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
       error: null,
     }))
     try {
-      const response = await agentClient.getSession(id)
+      const response = shareObservation
+        ? await agentClient.getSession(id, { shareObservation })
+        : await agentClient.getSession(id)
       if (readGeneration !== generation || !ownsSession(id)) return null
       const session = response.session
       if (session.id === id && session.kind === "child") {
@@ -199,7 +206,7 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
         setRecoveryFailure(failure ? { sessionId: id, message: failure } : null)
       }
       const authority = readRootModeFence(id).kind === "clear" && ownsSession(id)
-        ? await refresh(id, notice, minimumEpoch) : null
+        ? await refresh(id, { notice, minimumEpoch }) : null
       return { outcomes, authority }
     })().finally(() => { recoveryActive.delete(id) })
     recoveryActive.set(id, pending)
@@ -221,7 +228,7 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
       }
       const pending = readRootModeFence(id)
       if (pending.kind === "pending") void recoverPending(id)
-      else void refresh(id)
+      else void refresh(id, { shareObservation: true })
       const externalChange = (event: StorageEvent) => {
         // A newly created marker never cancels an in-flight selection.
         // Clearing the last marker does require a fresh authority read.
@@ -267,12 +274,12 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
       if (!finishRootModeOperation(id, operation)) throw new Error(uiText("could_not_clear_the_local_safety_marker_88e9a7a3"))
       if (ownsSession(id) && readRootModeFence(id).kind === "clear") {
         const minimumEpoch = response.status === "fenced_by_successor" ? response.current_epoch : response.resulting_epoch
-        return { status: response.status, authority: await refresh(id, outcomeNotice(response.status), minimumEpoch) }
+        return { status: response.status, authority: await refresh(id, { notice: outcomeNotice(response.status), minimumEpoch }) }
       }
     } catch (error) {
       if (birthMismatch(error) && finishRootModeOperation(id, operation)) {
         return { status: "birth_mismatch", authority: ownsSession(id)
-          ? await refresh(id, uiText("session_identity_changed_the_current_root_mode_was_relo_1fc1b49a")) : null }
+          ? await refresh(id, { notice: uiText("session_identity_changed_the_current_root_mode_was_relo_1fc1b49a") }) : null }
       } else {
         const recovered = await recoverPending(id)
         return { status: recovered.outcomes.get(operation.operationId) ?? "unconfirmed", authority: recovered.authority }

@@ -25,7 +25,8 @@ beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"))
   const [props, set] = createSignal<Props>({})
   setProps = set
-  dispose = mount(() => <ContextCompressionNotice feedback={props().feedback} sessionId={props().sessionId} />, host)
+  dispose = mount(() => <ContextCompressionNotice feedback={props().feedback} sessionId={props().sessionId}
+    runActive={props().runActive} manualPending={props().manualPending} />, host)
 })
 
 afterEach(() => {
@@ -151,6 +152,24 @@ it("uses durable readback to clear a stale running event without promoting the c
   expect(host.textContent).toContain(uiText("compact_status_pending_strategy", {
     strategy: uiText("context_message_summary_label"),
   }))
+})
+
+it("keeps one status read when an idle session settles its composer props", async () => {
+  setBackendFeatures(["session_compaction_status"])
+  const readback = vi.spyOn(agentClient, "getSessionCompactionStatus").mockResolvedValue({
+    session_id: "chat",
+    configured_strategy: "summary",
+    active: null,
+    applied: null,
+  })
+
+  await render(undefined, "chat")
+  await settleChat(() => setProps({ sessionId: "chat", manualPending: false, runActive: false, feedback: null }))
+  await settleChat(() => setProps({ sessionId: "chat", manualPending: false, runActive: true }))
+  expect(readback).toHaveBeenCalledOnce()
+
+  await settleChat(() => setProps({ sessionId: "chat", manualPending: true }))
+  expect(readback).toHaveBeenCalledTimes(2)
 })
 
 it("rediscovers a running compaction after transient errors on reopen", async () => {
