@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js"
 import { uiText } from "@shared/i18n/text"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import type { ContextCompressionFeedback } from "@/lib/contextCompression"
+import { getBackendStorageScope } from "@services/api"
 import { agentClient, type ActiveCompaction, type CompactionStrategy, type SessionCompactionStatus } from "@services/chat/AgentService"
 import { createUiLocale } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -11,6 +12,17 @@ import { createExternalSnapshot } from "../snapshots"
 const completionNoticeMs = 8_000
 const dismissedResultLimit = 32
 type CompletedResult = string | { sessionId: string | null }
+
+function readDismissedResults(key: string): ReadonlySet<CompletedResult> {
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]")
+    if (Array.isArray(saved)) {
+      return new Set(saved.slice(-dismissedResultLimit).filter((entry): entry is string =>
+        typeof entry === "string" && entry.length <= 1_024))
+    }
+  } catch { /* storage is optional for this notice */ }
+  return new Set()
+}
 
 const strategyLabels = {
   summary: "context_full_summary_label",
@@ -167,13 +179,20 @@ export function ContextCompressionNotice(props: {
     const saved = previous()
     return saved ? JSON.stringify([visit().id, saved.id]) : streamCompletion()
   })
-  const [dismissed, setDismissed] = createSignal<ReadonlySet<CompletedResult>>(new Set())
+  const storageKey = `lotus-next.compression-notice-dismissed.v1.${encodeURIComponent(getBackendStorageScope())}`
+  const [dismissed, setDismissed] = createSignal(readDismissedResults(storageKey))
   const dismissibleResult = () => {
     const result = completedResult()
     return result !== null && !dismissed().has(result) ? result : null
   }
   const dismiss = (result: CompletedResult) => {
-    setDismissed((current) => new Set([...current, result].slice(-dismissedResultLimit)))
+    const next = new Set([...untrack(dismissed), result].slice(-dismissedResultLimit))
+    setDismissed(next)
+    if (typeof result === "string") {
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify([...next].filter((entry) => typeof entry === "string")))
+      } catch { /* keep this dismissal for the current view */ }
+    }
   }
   createEffect(dismissibleResult, (result) => {
     if (result === null) return

@@ -148,6 +148,10 @@ test("recovers live compression and only shows an applied strategy from a saved 
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await refreshed
   await expect(notice).toHaveCount(0)
+  const reloaded = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/sessions/${sessionId}/compact`)
+  await page.reload()
+  await reloaded
+  await expect(notice).toHaveCount(0)
   expect(observation.pageErrors).toEqual([])
   expect(observation.errorResponses).toEqual([])
 })
