@@ -13,14 +13,28 @@ const session = {
   permission_mode: "default", is_running: false,
 }
 
-async function prepareHistory(page: Page, paginated: boolean, phone = false, olderResources?: Promise<void>) {
+async function prepareHistory(page: Page, paginated: boolean, options: {
+  phone?: boolean
+  olderResources?: Promise<void>
+  toolPageBoundaries?: boolean
+} = {}) {
+  const { phone, olderResources, toolPageBoundaries } = options
+  const total = toolPageBoundaries ? 305 : olderResources ? 105 : paginated ? 2005 : 2
   await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
   const observation = await installArtifactRuntime(page, standaloneScenario)
-  const messages = Array.from({ length: olderResources ? 105 : paginated ? 2005 : 2 }, (_, index) => {
+  const messages = Array.from({ length: total }, (_, index) => {
     const row = {
       id: `history-${index === 1904 ? 1905 : index}`, role: "user",
       content: index === 1904 ? archivedContent : `Transcript message ${index}`,
       created_at: at, ...(index === 1904 ? { compressed: true, compressed_by_event_id: "compact-1" } : {}),
+    }
+    if (toolPageBoundaries) {
+      const toolId = `page-tool-${Math.floor(index / 100)}`
+      if (index % 100 === 5) return { ...row, role: "assistant", content: "", tool_calls: [
+        { id: toolId, type: "function", function: { name: "Read", arguments: "{}" } },
+      ] }
+      if (index % 100 === 6) return { ...row, role: "tool", tool_call_id: toolId, content: "Read complete" }
+      if (index % 100 === 7) return { ...row, role: "assistant", phase: "final_answer" }
     }
     if (!olderResources) return row
     if (index === 0) return { ...row, content_parts: [
@@ -99,8 +113,43 @@ test("opens a recent page and keeps its reading position when compressed history
   expect(observation.errorResponses).toEqual([])
 })
 
+test("keeps the reader in place across multiple pages when a partial tool turn folds", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "desktop reading position")
+  const { calls } = await prepareHistory(page, true, { toolPageBoundaries: true })
+  const latest = page.getByText("Transcript message 304", { exact: true })
+  await expect(latest).toBeInViewport()
+
+  const scroller = page.locator("[data-chat-body] [data-history-viewport]")
+  const load = page.getByRole("button", { name: olderLabel, exact: true })
+  const jumpToLatest = page.locator("[data-scroll-to-bottom-anchor] button")
+  const earlierCalls = () => calls.flatMap((call) => call.before ? [call.before] : [])
+
+  for (const start of [205, 105, 5]) {
+    await scroller.hover()
+    await page.mouse.wheel(0, -100_000)
+    await expect(load).toBeInViewport()
+    await expect(scroller.locator("[data-process-activity]").first()).toBeInViewport()
+    const answer = page.getByText(`Transcript message ${start + 2}`, { exact: true })
+    await expect(answer).toBeInViewport()
+    const readingY = (await answer.boundingBox())!.y
+    await load.click()
+    await expect.poll(earlierCalls).toContain(cursorAt(start))
+    await expect.poll(async () => Math.abs(((await answer.boundingBox())?.y ?? -1000) - readingY)).toBeLessThan(3)
+    await expect(scroller.locator("[data-turn-collapse]").last()).toBeInViewport()
+    await expect(jumpToLatest).toBeVisible()
+  }
+
+  expect(earlierCalls()).toEqual([cursorAt(205), cursorAt(105), cursorAt(5)])
+  await expect(load).toHaveCount(0)
+  const screenshot = testInfo.outputPath("reading-position-after-final-page.png")
+  await scroller.screenshot({ path: screenshot, animations: "disabled" })
+  await testInfo.attach("Reading position after the final page", { path: screenshot, contentType: "image/png" })
+  await jumpToLatest.click()
+  await expect(latest).toBeInViewport()
+})
+
 test("keeps the unpaged transcript when the producer ignores the initial page preference", async ({ page }, testInfo) => {
-  const { calls } = await prepareHistory(page, false, testInfo.project.name === "phone-chromium")
+  const { calls } = await prepareHistory(page, false, { phone: testInfo.project.name === "phone-chromium" })
   await expect(page.getByText("Transcript message 0", { exact: true })).toBeVisible()
   await expect(page.getByText("Transcript message 1", { exact: true })).toBeVisible()
   expect(calls[0]?.accept).toBe("application/json; bamboo-history-limit=100")
@@ -135,7 +184,7 @@ test("loads an older edit and attachment on demand for Environment and Review fr
   await page.setViewportSize({ width: 1900, height: 900 })
   let release!: () => void
   const held = new Promise<void>((resolve) => { release = resolve })
-  const { calls } = await prepareHistory(page, true, false, held)
+  const { calls } = await prepareHistory(page, true, { olderResources: held })
   await expect(page.getByText("Transcript message 104", { exact: true })).toBeVisible()
   const environment = page.getByRole("region", { name: "Environment" })
   const loadSources = environment.getByRole("button", { name: "加载更早的来源", exact: true })
