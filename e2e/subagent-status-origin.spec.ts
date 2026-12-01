@@ -13,13 +13,12 @@ const spawn = (id: string, childId: string, compact = false) => [{
 }, { id: `${id}-result`, role: "tool", tool_call_id: id, content: JSON.stringify(compact
   ? { actor_id: childId } : { child_session_id: childId, parent_session_id: rootId }), tool_success: true, created_at: at }]
 
-async function fixture(page: Page) {
+async function fixture(page: Page, snapshot = actorSnapshotFixture(rootId, 3, cursor(1))) {
   await page.addInitScript((id) => { localStorage.setItem("bodhi_onboarded_v1", "1"); localStorage.setItem("lotus_next_last_session", id) }, rootId)
   const observation = await installArtifactRuntime(page, standaloneScenario)
   // Observe requests even when this fixture fulfills them before the fallback runtime.
   const requests: string[] = []
   page.on("request", (request) => requests.push(request.url()))
-  const snapshot = actorSnapshotFixture(rootId, 3, cursor(1))
   for (const [index, status] of (["succeeded", "failed", "cancelled"] as const).entries()) {
     Object.assign(snapshot.nodes[index + 1], {
       logical_state: status === "failed" ? "failed" : "cold",
@@ -32,7 +31,7 @@ async function fixture(page: Page) {
     pinned: false, model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     created_at: at, updated_at: at, last_activity_at: at, message_count: 1, has_attachments: false,
     is_running: true, last_run_status: "completed", permission_mode: "default", bypass_permissions: false,
-    subagent_count: node.role === "root" ? 3 : 0,
+    subagent_count: node.role === "root" ? snapshot.nodes.length - 1 : 0,
     ...(node.role === "root" ? { root_orchestration_only: true, thinking_mode: "ultra", root_mode_transition_epoch: 1, root_mode_birth_token: "a".repeat(64) } : {}),
   }))
   const history: unknown[] = [user("First turn"), ...spawn("create-1", "actor-0"), ...spawn("create-2", "actor-1", true),
@@ -78,7 +77,7 @@ async function fixture(page: Page) {
       ? [{ session_id: rootId, run_id: "fixture-parent", started_at: at, round_count: 1, last_critical_events: [], running_child_session_ids: rows.slice(1).map((row) => row.id) }] : [] } })
     return route.fallback()
   })
-  return { snapshot, history, observation, channels, requests,
+  return { snapshot, rows, history, observation, channels, requests,
     get reads() { return reads }, get sockets() { return sockets },
     get treeSubscribed() { return treeChannel !== undefined },
     get treeCursor() { return treeCursor },
@@ -511,5 +510,77 @@ test("unknown origins stay unanchored and keyboard-expandable", async ({ page },
   await toggle.focus(); await toggle.press("Space")
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
   await page.screenshot({ path: testInfo.outputPath("subagent-unanchored-expanded.png"), animations: "disabled" })
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+test("pages finished unanchored subagents and opens the selected older transcript", async ({ page }, testInfo) => {
+  const snapshot = actorSnapshotFixture(rootId, 149, cursor(1))
+  const children = snapshot.nodes.slice(1)
+  for (const node of children) {
+    node.parent_actor_id = rootId
+    node.depth = 1
+  }
+  const state = await fixture(page, snapshot)
+  state.history.splice(0, state.history.length, user("Review work"))
+  for (const [index, node] of children.entries()) {
+    const status = index === 147 ? "running" : index === 148 ? "reserved" : "succeeded"
+    node.logical_state = status === "succeeded" ? "cold" : "active"
+    node.revision.actor_directory_revision = 2
+    node.activation = { activation_id: `${String(index + 1).padStart(8, "0")}-aaaa-4aaa-8aaa-aaaaaaaaaaaa`, attempt: 1, status }
+    state.rows[index + 1].created_at = new Date(Date.parse(at) + index * 1_000).toISOString()
+  }
+  await page.goto(standaloneScenario.entryUrl)
+  const group = page.locator("[data-subagent-group]").filter({ has: page.locator('[data-subagent-id="actor-147"]') })
+  const card = (id: string) => group.locator(`[data-subagent-id="${id}"]`)
+  const tabs = group.getByRole("navigation", { name: "已结束的子会话分页" })
+  const finished = group.locator('[data-subagent-status="done"]')
+  const older = card("actor-126")
+  const reads = () => state.requests.filter((url) => [
+    "/api/v1/history/actor-126", "/api/v1/sessions/actor-126/history",
+  ].includes(new URL(url).pathname)).length
+  await expect(finished).toHaveCount(20)
+  await expect(card("actor-146")).toHaveCount(1)
+  await expect(older).toHaveCount(0)
+  await expect(card("actor-147")).toHaveAttribute("data-subagent-status", "running")
+  await expect(card("actor-148")).toHaveAttribute("data-subagent-status", "queued")
+  await expect(tabs.getByRole("button", { name: "上一页" })).toBeDisabled()
+
+  const next = tabs.getByRole("button", { name: "下一页" })
+  await next.focus()
+  await next.press("Enter")
+  await expect(tabs.getByText("已结束子会话 · 第 2 页，共 8 页", { exact: true })).toBeVisible()
+  await expect(finished).toHaveCount(20)
+  await expect(card("actor-146")).toHaveCount(0)
+  await expect(card("actor-147")).toHaveCount(1)
+  await expect(card("actor-148")).toHaveCount(1)
+  await tabs.scrollIntoViewIfNeeded()
+  await expect(tabs).toBeInViewport()
+  const screenshot = await page.screenshot({ path: testInfo.outputPath("finished-subagent-pages.png"), animations: "disabled" })
+  await testInfo.attach("Finished subagent page", { body: screenshot, contentType: "image/png" })
+
+  const runningToggle = card("actor-147").locator("[data-subagent-toggle]")
+  await runningToggle.focus()
+  await runningToggle.press("Enter")
+  await expect(runningToggle).toHaveAttribute("aria-expanded", "true")
+  await expect.poll(() => state.treeSubscribed).toBe(true)
+  const recent = children[147]
+  recent.logical_state = "cold"
+  recent.activation!.status = "succeeded"
+  recent.revision.session_metadata_version += 1
+  state.snapshot.stream_cursor = cursor(2)
+  state.refresh()
+  await expect(card("actor-147")).toHaveAttribute("data-subagent-status", "done")
+  await expect(runningToggle).toBeFocused()
+  await expect(runningToggle).toHaveAttribute("aria-expanded", "true")
+  await expect(tabs.getByText("已结束子会话 · 第 1 页，共 8 页", { exact: true })).toBeVisible()
+  await next.click()
+
+  await older.locator("[data-subagent-toggle]").click()
+  const open = older.getByRole("button", { name: "打开 actor-126 的会话" })
+  await expect(open).toBeVisible()
+  expect(reads()).toBe(0)
+  await open.click()
+  await expect(page.locator("#right-workbench").getByText("Child transcript", { exact: true })).toBeVisible()
+  expect(reads()).toBeGreaterThan(0)
   expect(state.observation.pageErrors).toEqual([])
 })
