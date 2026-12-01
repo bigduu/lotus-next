@@ -4,7 +4,7 @@ Tracks Bamboo-agent #2041, slice D. The backend Project–Work relation is autho
 
 ## Entry and behavior
 
-Select **Board** on a project row in the sidebar. In Recent view, select **Project Board** and choose a project. The project action menu also has **Project Work**. The default column view and optional list show the same explicitly linked Work. The backend projects Draft/Ready to todo, Active to doing, Submitted to awaiting acceptance, and Accepted to accepted. Blocked Work retains its resume stage and shows the reason. Paused Work is marked, and cancelled Work has an opt-in group. Selecting a Work opens its details.
+Select **Board** on a project row in the sidebar. In Recent view, select **Project Board** and choose a project. The project action menu also has **Project Work**. The board opens alongside the conversation when there is room and fills the workspace at narrower widths. The default column view and optional list show the same explicitly linked Work. The backend projects Draft/Ready to todo, Active to doing, Submitted to awaiting acceptance, and Accepted to accepted. Blocked Work retains its resume stage and shows the reason. Paused Work is marked, and cancelled Work has an opt-in group. Selecting a card opens its details in the same pane.
 
 Project workspace paths are metadata, not new execution permissions. Selecting Work shows the immutable adopted context, contract, dependencies, active assignment, owner session/run, and current/accepted submission evidence. Historical stale evidence is labelled as such. The project context summary is current project metadata; adopted context comes from the ticket backend snapshot and may be older.
 
