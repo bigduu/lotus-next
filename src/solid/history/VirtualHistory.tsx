@@ -30,6 +30,7 @@ export interface VirtualHistoryProps<T extends HistoryEntry> {
   initialContentReady?: (viewport: HTMLDivElement) => boolean
   initialReadingAnchor?: HistoryReadingAnchor | null
   onReadingAnchor?: (anchor: HistoryReadingAnchor | null) => void
+  /** Recover a saved position that no longer exists when opening a transcript. */
   onMissingReadingAnchor?: () => void
   onScrollElement?: (element: HTMLDivElement | null) => void
   registerScrollToEntry?: (scrollToEntry: ScrollToHistoryEntry | null) => void
@@ -42,7 +43,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   const [viewport, setViewport] = createSignal<HTMLDivElement | null>(null)
   const [scrollMargin, setScrollMargin] = createSignal(0)
   const [outsideHistory, setOutsideHistory] = createSignal(0)
-  const [prepend, setPrepend] = createSignal<{ entries: readonly T[]; anchor: HistoryReadingAnchor } | null>(null)
+  const [prepend, setPrepend] = createSignal<{ entries: readonly T[]; anchors: HistoryReadingAnchor[] } | null>(null)
   const [initialBottom, setInitialBottom] = createSignal<"pending" | "aligning" | "ready">(
     untrack(() => props.initialContentReady && props.followingLatest && !props.initialReadingAnchor ? "pending" : "ready"),
   )
@@ -107,15 +108,15 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       const entries = props.entries
       if (!entries.length) return
       const top = scroller.getBoundingClientRect().top + scroller.clientTop
-      const bottom = top + scroller.clientHeight
+      const anchors: HistoryReadingAnchor[] = []
+      // Completing a partial turn can fold or rekey the first visible row.
+      // Keep the offsets of the nearby rows as fallbacks.
       for (const row of history.querySelectorAll<HTMLElement>("[data-history-entry-key]")) {
         const bounds = row.getBoundingClientRect()
         const key = row.dataset.historyEntryKey
-        if (key && bounds.bottom > top && bounds.top < bottom) {
-          setPrepend({ entries, anchor: { key, offset: top - bounds.top } })
-          return
-        }
+        if (key && bounds.bottom > top) anchors.push({ key, offset: top - bounds.top })
       }
+      setPrepend(anchors.length ? { entries, anchors } : null)
     })
     const measureLayout = () => {
       const offset = Math.max(0, Math.round(history.getBoundingClientRect().top -
@@ -187,13 +188,21 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       const entries = props.entries
       const pending = prepend()
       const rebasing = pending && entries !== pending.entries ? pending : null
-      return { anchor: rebasing?.anchor ?? props.initialReadingAnchor, entries, viewport: viewport(), rebasing }
+      return { entries, viewport: viewport(), rebasing, initialAnchor: props.initialReadingAnchor }
     },
-    ({ anchor, entries, viewport, rebasing }) => {
-      if (!anchor || !entries.length || !viewport || (restored && !rebasing)) return
+    ({ entries, viewport, rebasing, initialAnchor }) => {
+      if (!viewport || (!rebasing && (!initialAnchor || !entries.length || restored))) return
       const view = viewport.ownerDocument.defaultView
       if (!view) return
-      const index = entries.findIndex((entry) => entry.key === anchor.key)
+      const indexes = new Map(entries.map((entry, index) => [entry.key, index]))
+      const anchor = rebasing ? rebasing.anchors.find(({ key }) => indexes.has(key)) : initialAnchor
+      const index = anchor && indexes.get(anchor.key)
+      if (!anchor || index == null) {
+        restored = true
+        if (rebasing) setPrepend(null)
+        else props.onMissingReadingAnchor?.()
+        return
+      }
       const listeners = new AbortController()
       let frame: number
       let attempts = 0
@@ -205,10 +214,10 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         view.cancelAnimationFrame(frame)
       }
       const correct = () => {
-        const position = index < 0 ? undefined : virtualizer.instance.getOffsetForIndex(index, "start")
+        const position = virtualizer.instance.getOffsetForIndex(index, "start")
         if (!position) {
           finish()
-          props.onMissingReadingAnchor?.()
+          if (!rebasing) props.onMissingReadingAnchor?.()
           return
         }
         const row = history.querySelector<HTMLElement>(`[data-index="${index}"]`)
@@ -230,6 +239,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         attempts += 1
         if (stableFrames >= STABLE_LAYOUT_FRAMES || attempts >= 12) {
           finish()
+          if (rebasing) reportReadingAnchor()
           return
         }
         frame = view.requestAnimationFrame(correct)
@@ -248,8 +258,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     },
   )
 
-  const captureReadingAnchor = () => {
-    props.onScroll?.()
+  const reportReadingAnchor = () => {
     const report = props.onReadingAnchor
     if (!report || preparingInitialHistory() || (props.initialReadingAnchor && !restored) || prepend()) return
     if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) {
@@ -267,7 +276,10 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       class={cn("min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]", props.class)}
       data-history-viewport=""
       aria-busy={preparingInitialHistory() ? "true" : undefined}
-      onScroll={captureReadingAnchor}
+      onScroll={() => {
+        props.onScroll?.()
+        reportReadingAnchor()
+      }}
     >
       <div data-message-list-content="" class="chat-column relative flex min-w-0 flex-col py-4"
         style={{ visibility: preparingInitialHistory() ? "hidden" : undefined }}
