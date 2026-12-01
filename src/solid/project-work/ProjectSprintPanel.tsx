@@ -45,12 +45,12 @@ export function ProjectSprintPanel(props: {
     : value === "backlog" ? { kind: "backlog" } : { kind: "sprint", sprint_id: value.slice(7) })
 
   return (
-    <section class="mb-3 min-w-0 rounded-lg border p-3 text-sm" aria-label={text("project_sprint_title")} data-testid="project-sprint-panel">
+    <section class="min-w-0 max-w-full text-sm" aria-label={text("project_sprint_title")} data-testid="project-sprint-panel">
       <label class="flex flex-wrap items-center gap-2">
-        <span class="font-medium">{text("project_sprint_filter")}</span>
+        <span class="text-xs text-muted-foreground">{text("project_sprint_filter")}</span>
         <select aria-label={text("project_sprint_filter")} value={value()} disabled={!props.owner}
           onChange={(event) => change(event.currentTarget.value)}
-          class="min-w-0 max-w-xs rounded-md border bg-background p-2 text-sm focus-visible:ring-2 focus-visible:ring-ring" data-testid="project-sprint-filter">
+          class="h-7 min-w-0 max-w-full rounded-md border bg-background px-2 text-xs" data-testid="project-sprint-filter">
           <option value="all" selected={value() === "all"}>{text("project_sprint_all")}</option>
           <option value="backlog" selected={value() === "backlog"} disabled={sprints.status() !== "available"}>{text("project_sprint_backlog")}</option>
           <Show when={selectedId() && !sprints.list()?.data.some((item) => item.id === selectedId())}>
