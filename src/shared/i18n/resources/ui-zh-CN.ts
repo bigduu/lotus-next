@@ -446,6 +446,7 @@ export const uiZhCn = {
   "context_compression_notice_running": "正在压缩较早消息。",
   "context_compression_notice_completed_waiting": "上下文压缩已完成，等待下一次提示词用量估算后更新用量。",
   "context_compression_notice_completed": "上下文压缩已完成，用量仍包含指令、工具和近期消息。",
+  "context_compression_notice_dismiss": "关闭压缩提示",
   "context_compression_notice_failed_candidate": "上下文压缩未能安全选择可摘要的消息。",
   "context_compression_notice_empty_summary": "本次未能压缩上下文。聊天记录已保留。",
   "context_compression_run_interrupted": "回复因上下文压缩中断",

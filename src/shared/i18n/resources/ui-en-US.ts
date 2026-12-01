@@ -446,6 +446,7 @@ export const uiEnUs = {
   "context_compression_notice_running": "Compressing earlier messages.",
   "context_compression_notice_completed_waiting": "Context compression finished. Waiting for the next prompt estimate to update usage.",
   "context_compression_notice_completed": "Context compression finished. Usage still includes instructions, tools, and recent messages.",
+  "context_compression_notice_dismiss": "Dismiss compression notice",
   "context_compression_notice_failed_candidate": "Context compression could not safely select messages to summarize.",
   "context_compression_notice_empty_summary": "Context compression could not finish. Your conversation history was preserved.",
   "context_compression_run_interrupted": "Context compression interrupted the reply",
