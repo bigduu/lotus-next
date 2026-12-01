@@ -24,6 +24,7 @@ type Draft = Pick<InputState, "content" | "contentRevision">
 type Result = "handled" | "pass"
 type Notice = { message: string; error: boolean; detail?: string }
 type GoalCommand = Extract<NonNullable<ReturnType<typeof parseComposerCommand>>, { kind: "goal" }>
+export type LoopControlAction = "resume" | "stop"
 
 export interface ComposerCommandsOptions {
   chat: ReturnType<typeof createChat>
@@ -189,15 +190,45 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     return true
   }
 
-  const loopUnavailable = (id: string, action: SessionLoopCommand | "natural") => {
+  const loopUnavailable = (id: string, action: SessionLoopCommand | "natural", hasDraftExtras = false) => {
     const contextUnavailable = loopContextUnavailable(id)
     if (contextUnavailable) return contextUnavailable
     const startsLoop = action === "natural" || (action.action !== "status" && action.action !== "stop")
     if (startsLoop && options.thinkingMode() === "ultra") return uiText("session_loop_standard_only")
     if (blocked(id)) return uiText("session_loop_session_unavailable")
-    if (hasExtras()) return uiText("session_loop_send_alone")
+    if (hasDraftExtras) return uiText("session_loop_send_alone")
     if (busy() || action === "natural" && needsIdle()) return uiText("session_loop_wait_for_session")
     return null
+  }
+
+  const applyLoop = async (id: string, action: SessionLoopCommand) => {
+    const status = await run(id, () => agentClient.applySessionLoop(id, action))
+    if (mounted) options.onLoopStatus?.(status)
+    return status
+  }
+
+  const reportLoopFailure = (id: string, error: unknown, origin: ReturnType<typeof scope>,
+    unconfirmed: "session_loop_unconfirmed" | "session_loop_control_unconfirmed") => {
+    observeSessionExecutionConflict(id, error)
+    const unavailable = isApiError(error) && (error.status === 404 || error.status === 405)
+    report(uiText(unavailable ? "session_loop_backend_unavailable" : unconfirmed), true,
+      unavailable ? undefined : getErrorMessage(error), origin)
+  }
+
+  const controlLoop = async (id: string, action: LoopControlAction) => {
+    const origin = scope()
+    if (origin.sessionId !== id || loopUnavailable(id, { action })) return false
+    setNotice(null)
+    try {
+      const { loop } = await applyLoop(id, { action })
+      const confirmed = action === "resume" ? loop?.state === "scheduled"
+        : loop === null || loop.state === "stopped" || loop.state === "expired"
+      if (confirmed) return true
+      report(uiText("session_loop_control_unconfirmed"), true, undefined, origin)
+    } catch (error) {
+      reportLoopFailure(id, error, origin, "session_loop_control_unconfirmed")
+    }
+    return false
   }
 
   const executeLoop = (draft: Draft, action: SessionLoopCommand | "natural" | "invalid"): Result | Promise<Result> => {
@@ -207,28 +238,24 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
       report(uiText(action === "invalid" ? "session_loop_usage" : "session_loop_open_session"))
       return "handled"
     }
-    const reason = loopUnavailable(id, action)
+    const reason = loopUnavailable(id, action, hasExtras())
     if (reason) { report(reason); return "handled" }
     dismiss()
     const failed = (error: unknown): Result => {
-      observeSessionExecutionConflict(id, error)
-      const unavailable = isApiError(error) && (error.status === 404 || error.status === 405)
-      report(uiText(unavailable ? "session_loop_backend_unavailable" : "session_loop_unconfirmed"), true,
-        unavailable ? undefined : getErrorMessage(error), origin)
+      reportLoopFailure(id, error, origin, "session_loop_unconfirmed")
       return "handled"
     }
     if (action === "natural") {
       return run(id, () => agentClient.applySessionLoop(id, { action: "status" })).then((status) => {
         if (!liveDraft(draft, origin)) return "handled"
         options.onLoopStatus?.(status)
-        const changed = loopUnavailable(id, action)
+        const changed = loopUnavailable(id, action, hasExtras())
         if (changed) { report(changed); return "handled" }
         return "pass"
       }, failed)
     }
-    void run(id, () => agentClient.applySessionLoop(id, action)).then((result) => {
+    void applyLoop(id, action).then((result) => {
       clear(origin.key, draft.contentRevision)
-      if (mounted && scope() === origin) options.onLoopStatus?.(result)
       report(describeLoop(result), false, undefined, origin)
     }).catch(failed)
     return "handled"
@@ -378,6 +405,11 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     get canOpenWorkflowRuns() { return Boolean(chat.currentSessionId && options.openWorkflowRuns) },
     get canOpenSideChat() { return Boolean(options.openSideChat?.()) },
     get loopMenuUnavailable() { return loopContextUnavailable(scope().sessionId) },
+    loopControlUnavailable(action: LoopControlAction) {
+      const id = scope().sessionId
+      return id ? loopUnavailable(id, { action }) : uiText("session_loop_open_session")
+    },
+    controlLoop,
     pickLoop() {
       const { key, sessionId } = scope()
       if (slashQuery() === null || loopContextUnavailable(sessionId)) return

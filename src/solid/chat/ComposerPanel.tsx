@@ -3,6 +3,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Load
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
 import { createDraftCompletionRequest } from "@services/chat/draftCompletion"
+import { getBackendStorageScope } from "@services/api"
 import { isSessionLoopCommand, supportsAutomaticSessionLoopStatus } from "@services/chat/sessionLoop"
 import { getDraftCompletionEnabled, subscribeDraftCompletionEnabled } from "@shared/store/draftCompletionPreferenceState"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
@@ -195,7 +196,8 @@ export function ComposerPanel(props: {
     openSideChat: () => props.onOpenSideChat,
   })
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
-  const loopStatus = createSessionLoopStatus(featureSessionId, running, supportsAutomaticSessionLoopStatus(useBambooVersion()))
+  const loopStatus = createSessionLoopStatus(featureSessionId, running,
+    supportsAutomaticSessionLoopStatus(useBambooVersion()), getBackendStorageScope())
   const sideChatCommand = () => commands.isSideChatCommand(value())
   const loopDraft = () => isSessionLoopCommand(value())
   const submissionPending = () => submitting() || props.chat.submissionPending || queue.busy || commands.busy
@@ -397,11 +399,6 @@ export function ComposerPanel(props: {
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
           onContinueEditing={() => document.getElementById(inputId)?.focus()} />
-        <Show when={featureSessionId()} keyed>
-          {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
-            goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
-            onOpenGoal={() => props.onOpenGoal(id)} />}
-        </Show>
         <LiveBootstrapRetryNotice offer={liveRetry.offer}
           disabled={props.chat.executionCompatibility.blocked || props.rootAuthority.unsafe || models.busy}
           onConfirm={() => {
@@ -437,6 +434,18 @@ export function ComposerPanel(props: {
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
         {commandNotice()?.message}
       </p></Show>
+      <Show when={featureSessionId()} keyed>
+        {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
+          goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
+          onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
+          onLoopControl={(action) => {
+            const requiredState = action === "resume" ? "paused" : "scheduled"
+            if (featureSessionId() !== id || loopStatus.snapshot?.loop?.state !== requiredState) return
+            void commands.controlLoop(id, action).then((confirmed) => {
+              if (!confirmed && featureSessionId() === id) loopStatus.refresh()
+            })
+          }} />}
+      </Show>
       <div ref={(element) => { surface = element }} data-composer-surface=""
         class="min-w-0 rounded-3xl border border-transparent bg-card p-1.5">
         <Show when={attachments().length}>
