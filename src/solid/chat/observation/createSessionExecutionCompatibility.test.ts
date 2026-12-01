@@ -62,12 +62,14 @@ it("a fresh legacy-compatible reconnect read recovers the view without any execu
   await mount("a"); expect(value.blocked).toBe(true)
   await reconnect(); expect(value.blocked).toBe(false)
   expect(value.report?.status).toBe("legacy_compatible")
-  expect(mocks.getSession.mock.calls).toEqual([["a"], ["a"]])
+  expect(mocks.getSession.mock.calls).toEqual([["a", { shareObservation: true }], ["a"]])
 })
 it("follows only the current binding and removes the reconnect listener on unmount", async () => {
   await mount("a"); await mount("b")
   await reconnect()
-  expect(mocks.getSession.mock.calls).toEqual([["a"], ["b"], ["b"]])
+  expect(mocks.getSession.mock.calls).toEqual([
+    ["a", { shareObservation: true }], ["b", { shareObservation: true }], ["b"],
+  ])
   expect(mocks.listeners.size).toBe(1)
   await apply(async () => { dispose?.(); dispose = undefined })
   await reconnect(); expect(mocks.listeners.size).toBe(0)

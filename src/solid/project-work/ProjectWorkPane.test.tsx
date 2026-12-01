@@ -1,33 +1,12 @@
-import { createContext, createSignal, flush, Show, useContext } from "solid-js"
-import { render, type ComponentProps, type JSX } from "@solidjs/web"
+import { createSignal, flush, Show } from "solid-js"
+import { render, type ComponentProps } from "@solidjs/web"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { changeLocale } from "@shared/i18n/runtime"
 import { uiText } from "@shared/i18n/text"
 import type { ProjectManifest } from "@services/project"
-import { ProjectWorkDialog } from "./ProjectWorkDialog"
+import { ProjectWorkPane } from "./ProjectWorkPane"
 
-// The artifact test exercises real Kobalte closure, focus and chunk delivery.
-vi.mock("../ui/responsive-dialog", () => {
-  const ChangeOpen = createContext<(open: boolean) => void>()
-  type Children = { children: JSX.Element }
-  return {
-    ResponsiveDialog: (props: Children & { open: boolean; onOpenChange: (open: boolean) => void }) =>
-      <Show when={props.open}><ChangeOpen value={props.onOpenChange}>{props.children}</ChangeOpen></Show>,
-    ResponsiveDialogContent: (props: Children & { ref?: (element: HTMLDivElement) => void }) => {
-      const change = useContext(ChangeOpen)
-      return <div role="dialog" ref={props.ref} onKeyDown={(event) => {
-        if (event.key === "Escape") change(false)
-      }}>
-        {props.children}
-        <button type="button" aria-label={uiText("close_3fd47edc")} onClick={() => change(false)} />
-      </div>
-    },
-    ResponsiveDialogTitle: (props: Children) => <h2>{props.children}</h2>,
-    ResponsiveDialogDescription: (props: Children) => <p>{props.children}</p>,
-  }
-})
-
-type Props = ComponentProps<typeof ProjectWorkDialog>
+type Props = ComponentProps<typeof ProjectWorkPane>
 type Loader = NonNullable<Props["loadBoard"]>
 type Module = Awaited<ReturnType<Loader>>
 type BoardProps = ComponentProps<Module["ProjectWorkBoard"]>
@@ -56,16 +35,16 @@ const pending = () => {
 function mount(loadBoard: Loader) {
   const host = document.body.appendChild(document.createElement("div"))
   const [current, setCurrent] = createSignal<Partial<Props>>()
-  const onClose = vi.fn()
+  const onClose = vi.fn(() => setCurrent(undefined))
   const dispose = render(() => <><input aria-label="conversation draft" value="conversation" />
-    <Show when={current()}>{(value) => <ProjectWorkDialog project={project()} ownerAccess onClose={onClose}
+    <Show when={current()}>{(value) => <ProjectWorkPane project={project()} docked ownerAccess onClose={onClose}
       loadBoard={loadBoard} {...value()} />}</Show>
   </>, host)
   disposers.push(() => { dispose(); host.remove() })
   return { host, onClose, render: (props: Partial<Props> = {}) => settle(() => setCurrent(props)) }
 }
-const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')!
-const closeButton = () => dialog().querySelector<HTMLButtonElement>(`button[aria-label="${uiText("close_3fd47edc")}"]`)!
+const pane = () => document.querySelector<HTMLElement>("#project-work-pane")!
+const closeButton = () => pane().querySelector<HTMLButtonElement>(`button[aria-label="${uiText("project_work_close_board")}"]`)!
 beforeEach(async () => {
   await changeLocale("en-US")
   observed.length = 0
@@ -75,11 +54,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it("keeps a closed dialog from loading Board code", async () => {
+it("shows the pane without loading Board code until project metadata is available", async () => {
   const load = vi.fn<Loader>().mockResolvedValue({ ProjectWorkBoard: Loaded })
   const view = mount(load)
   await view.render({ project: null })
   expect(load).not.toHaveBeenCalled()
+  expect(pane().querySelector('[role="status"]')?.textContent).toBe(uiText("project_work_loading"))
   expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(view.host.querySelector("input")?.value).toBe("conversation")
 })
@@ -87,18 +67,17 @@ it("keeps a closed dialog from loading Board code", async () => {
 it.each(["close", "Escape"])("keeps %s available during loading and never mounts a late result after close", async (method) => {
   const load = pending(), view = mount(load.load)
   await view.render({ metadataError: "metadata unavailable" })
-  expect(dialog().textContent).toContain("Project A")
-  expect(dialog().textContent).toContain("metadata unavailable")
-  expect(dialog().querySelector('[role="status"]')?.textContent).toBe(uiText("project_work_loading"))
+  expect(pane().textContent).toContain("Project A")
+  expect(pane().textContent).toContain("metadata unavailable")
+  expect(pane().querySelector('[role="status"]')?.textContent).toBe(uiText("project_work_loading"))
   expect(load.load).toHaveBeenCalledOnce()
   await settle(() => {
     if (method === "close") closeButton().click()
-    else dialog().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+    else pane().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
   })
   expect(view.onClose).toHaveBeenCalledOnce()
-  await view.render({ project: null })
   await settle(() => load.resolve())
-  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(pane()).toBeNull()
   expect(observed).toHaveLength(0)
 })
 
@@ -109,7 +88,7 @@ it("uses the latest project, controls and access callback when the deferred code
   draft.value = "keep my conversation"
   const controls = {}
   await view.render({ project: project("B", 4), controls, onOpenSession: latest })
-  expect(dialog().textContent).toContain("Project B")
+  expect(pane().textContent).toContain("Project B")
   await settle(() => load.resolve())
   expect(load.load).toHaveBeenCalledOnce()
   expect(observed.every((props) => props.project.id === "B")).toBe(true)
@@ -131,27 +110,27 @@ it("retains a loaded Board draft through metadata updates and resets it only for
   expect(draft.value).toBe("edited planning draft")
   await view.render({ project: project("B") })
   expect(document.querySelector<HTMLInputElement>('[aria-label="board draft"]')?.value).toBe("draft-B")
-  await view.render({ project: null })
+  await settle(() => closeButton().click())
   await view.render({ project: project("A") })
   expect(document.querySelector<HTMLInputElement>('[aria-label="board draft"]')?.value).toBe("draft-A")
-  expect(load).toHaveBeenCalledOnce()
+  expect(load).toHaveBeenCalledTimes(2)
 })
 
-it("contains a loading failure inside the closeable dialog and retries only on explicit request", async () => {
+it("contains a loading failure inside the closeable pane and retries only on explicit request", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {})
   const load = vi.fn<Loader>().mockRejectedValueOnce(new Error("controlled load failure"))
     .mockResolvedValueOnce({ ProjectWorkBoard: Loaded })
   const view = mount(load)
   await view.render()
-  expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(uiText("work_load_failed"))
+  expect(pane().querySelector('[role="alert"]')?.textContent).toContain(uiText("work_load_failed"))
   expect(closeButton()).toBeDefined()
   expect(load).toHaveBeenCalledOnce()
   const draft = view.host.querySelector("input")!
   draft.value = "keep after failure"
-  await settle(() => [...dialog().querySelectorAll("button")].find((button) => button.textContent === uiText("retry_b8784c8d"))!.click())
+  await settle(() => [...pane().querySelectorAll("button")].find((button) => button.textContent === uiText("retry_b8784c8d"))!.click())
   expect(load).toHaveBeenCalledTimes(2)
-  expect(dialog().querySelector('[role="alert"]')).toBeNull()
-  expect(dialog().querySelector('[data-testid="loaded-board"]')).not.toBeNull()
+  expect(pane().querySelector('[role="alert"]')).toBeNull()
+  expect(pane().querySelector('[data-testid="loaded-board"]')).not.toBeNull()
   expect(view.host.querySelector("input")).toBe(draft)
   expect(draft.value).toBe("keep after failure")
 })

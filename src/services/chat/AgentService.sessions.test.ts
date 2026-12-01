@@ -4,6 +4,8 @@ const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@services/api", () => ({ apiClient: api }));
 
 import { agentClient, isThinkingMode, type ListSessionsResponse } from "./AgentService";
+import { ApiError } from "../api/errors";
+import { isSessionExecutionBlocked, observeSessionExecutionConflict, readSessionExecutionDetail } from "./sessionExecutionCompatibility";
 
 const emptyPage = (): ListSessionsResponse => ({
   sessions: [],
@@ -11,6 +13,12 @@ const emptyPage = (): ListSessionsResponse => ({
   limit: 200,
   offset: 0,
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 beforeEach(() => {
   api.get.mockReset().mockResolvedValue(emptyPage());
@@ -54,6 +62,69 @@ describe("session index transport", () => {
     api.get.mockResolvedValueOnce({ session: { id: "child/a" } });
     await agentClient.getSession("child/a");
     expect(api.get).toHaveBeenCalledExactlyOnceWith("sessions/child%2Fa", { cache: "no-store" });
+  });
+
+  it("shares only concurrent observations of the same session", async () => {
+    const options = { shareObservation: true };
+    const reply = { session: { id: "long/a" } };
+    const first = deferred<typeof reply>();
+    api.get.mockReturnValueOnce(first.promise).mockResolvedValue(reply);
+
+    const mode = agentClient.getSession("long/a", options);
+    const compatibility = agentClient.getSession("long/a", options);
+    expect(api.get).toHaveBeenCalledOnce();
+    await agentClient.getSession("long/b", options);
+    await agentClient.getSession("long/a");
+    expect(api.get).toHaveBeenCalledTimes(3);
+
+    first.resolve(reply);
+    await expect(Promise.all([mode, compatibility])).resolves.toEqual([reply, reply]);
+    await agentClient.getSession("long/a", options);
+    expect(api.get).toHaveBeenCalledTimes(4);
+  });
+
+  it("replaces an older shared request when a fresh observation starts", async () => {
+    const id = "long/revisited";
+    const options = { shareObservation: true };
+    const stale = { session: { id, updated_at: "old" } };
+    const current = { session: { id, updated_at: "current" } };
+    const first = deferred<typeof stale>();
+    const replacement = deferred<typeof current>();
+    api.get.mockReturnValueOnce(first.promise).mockResolvedValueOnce(current).mockReturnValueOnce(replacement.promise);
+
+    const initial = agentClient.getSession(id, options);
+    await expect(agentClient.getSession(id)).resolves.toEqual(current);
+    const revisit = agentClient.getSession(id, options);
+    expect(api.get).toHaveBeenCalledTimes(3);
+
+    first.resolve(stale);
+    await expect(initial).resolves.toEqual(stale);
+    const sameVisit = agentClient.getSession(id, options);
+    expect(api.get).toHaveBeenCalledTimes(3);
+    replacement.resolve(current);
+    await expect(Promise.all([revisit, sameVisit])).resolves.toEqual([current, current]);
+  });
+
+  it("reads a new observation after a typed compatibility refusal", async () => {
+    const id = "long/refused";
+    const options = { shareObservation: true };
+    const conflict = {
+      session_version: 2, current_session_version: 1, status: "conflict",
+      history_readable: true, execution_allowed: false, conflicts: [],
+    };
+    const stale = { session: { id, execution_compatibility: { ...conflict, status: "compatible", execution_allowed: true } } };
+    const initial = deferred<typeof stale>();
+    api.get.mockReturnValueOnce(initial.promise).mockResolvedValueOnce({ session: { id, execution_compatibility: conflict } });
+
+    const earlier = readSessionExecutionDetail(id, options);
+    expect(observeSessionExecutionConflict(id, new ApiError("unsupported", 409, "", JSON.stringify({
+      session_id: id, error: { code: "session_execution_incompatible" }, compatibility: conflict,
+    })))).toBe(true);
+    const revisit = readSessionExecutionDetail(id, options);
+    initial.resolve(stale);
+    await Promise.all([earlier, revisit]);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(isSessionExecutionBlocked(id)).toBe(true);
   });
 
   it("uses message-free mode operations and the same recovery identity", async () => {

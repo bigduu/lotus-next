@@ -69,6 +69,7 @@ type Props = {
   onDelete: (chat: ChatItem) => void
   onOpenProjectManager: () => void
   onOpenProjectManagerChat: (projectId: string) => Promise<void>
+  activeProjectWorkId?: string
   onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
   onOpenSettings: () => void
@@ -570,13 +571,14 @@ export function Sidebar(props: Props) {
           disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
           class="rounded-md feedback-motion switch-feedback">{header}</DropTarget> : undefined}
         actions={<Show when={project()}>{(current) => <>
-          <button type="button" aria-haspopup="dialog"
+          <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
+            aria-controls={props.activeProjectWorkId === current().id ? "project-work-pane" : undefined}
             aria-label={text("project_work_open_board", { project: current().name })}
             onClick={(event) => {
               event.currentTarget.focus({ preventScroll: true })
               props.onOpenProjectWork(current().id)
             }}
-            class="shrink-0 whitespace-nowrap rounded px-1.5 py-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            class="shrink-0 whitespace-nowrap rounded px-1.5 py-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-accent aria-expanded:text-foreground">
             {text("project_work_board")}
           </button>
           <button type="button" aria-label={text("new_session_in_1e893198", { v0: current().name })}
@@ -736,6 +738,7 @@ export function Sidebar(props: Props) {
         class={cn(
           "fixed inset-y-0 left-0 z-50 flex w-[84%] max-w-xs flex-col bg-sidebar transition-transform md:static md:w-[var(--sidebar-w)] md:max-w-none md:translate-x-0",
           props.open ? "translate-x-0" : "-translate-x-full",
+          props.activeProjectWorkId && !props.open && "max-md:invisible",
           props.collapsed && "md:hidden",
         )}
       >

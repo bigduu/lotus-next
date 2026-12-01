@@ -58,7 +58,7 @@ async function start() {
   })
   await settleChat()
   // Startup's compatibility read belongs to a separate authority check.
-  expect(read()).toHaveBeenCalledExactlyOnceWith(id)
+  expect(read()).toHaveBeenCalledExactlyOnceWith(id, { shareObservation: true })
   read().mockClear()
   await settleChat(async () => {
     await expect(chat.send("inspect the worktree")).resolves.toMatchObject({ kind: "accepted", sessionId: id })

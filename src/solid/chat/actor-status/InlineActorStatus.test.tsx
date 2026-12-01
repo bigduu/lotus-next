@@ -3,6 +3,7 @@ import { createMemo, createSignal, flush } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
 import { uiText } from "@shared/i18n/text"
 import type { SubAgentCard } from "@services/chat/actorInlineStatus"
+import { placeSubAgents } from "@services/chat/subAgentGroups"
 import { InlineActorGroup, type InlineActorStatus } from "./InlineActorStatus"
 
 vi.mock("@lucide/solid", () => {
@@ -95,4 +96,86 @@ it("shows the provenance gap while leaving the details collapsed", () => {
   const view = mount({ child: { status: "unknown" } }, true)
   expect(view.host.textContent).toContain(uiText("subagent_origin_unknown"))
   expect(view.details("child").hidden).toBe(true)
+})
+
+it("pages 147 finished children while preserving active cards and access to older transcripts", () => {
+  const cards: Record<string, SubAgentCard> = Object.fromEntries(
+    Array.from({ length: 147 }, (_, index) => [
+      `finished-${index}`,
+      {
+        title: `Review ${index}`,
+        status: "completed",
+        createdAt: new Date(Date.UTC(2026, 9, 15, 10, 0, index)).toISOString(),
+      },
+    ]),
+  )
+  cards.running = { title: "Current review", status: "running", createdAt: "2026-10-15T10:01:00Z" }
+  cards.waiting = { title: "Pending review", status: "queued", createdAt: "2026-10-15T10:02:00Z" }
+  const groups = placeSubAgents([], cards, "2026-10-14T10:00:00Z")
+  expect(Object.keys(groups.folded)).toHaveLength(0)
+  const view = mount(groups.unplaced, true)
+  const running = view.card("running")
+  const waiting = view.card("waiting")
+  const count = () => view.host.querySelectorAll('[data-subagent-status="done"]').length
+  const previous = () => view.host.querySelector<HTMLButtonElement>("[data-subagent-page-previous]")!
+  const next = () => view.host.querySelector<HTMLButtonElement>("[data-subagent-page-next]")!
+
+  expect(count()).toBe(20)
+  expect(view.card("finished-146")).toBeTruthy()
+  expect(view.card("finished-126")).toBeNull()
+  expect(running.dataset.subagentStatus).toBe("running")
+  expect(waiting.dataset.subagentStatus).toBe("queued")
+  expect(previous().disabled).toBe(true)
+
+  click(next())
+  expect(count()).toBe(20)
+  expect(view.card("finished-146")).toBeNull()
+  expect(view.card("running")).toBe(running)
+  expect(view.card("waiting")).toBe(waiting)
+  click(view.toggle("finished-126"))
+  click(previous())
+  click(next())
+  expect(view.toggle("finished-126").getAttribute("aria-expanded")).toBe("true")
+  click(view.details("finished-126").querySelector("button")!)
+  expect(view.onOpen).toHaveBeenCalledExactlyOnceWith("finished-126")
+
+  for (let page = 1; page < 7; page += 1) click(next())
+  expect(count()).toBe(7)
+  expect(view.card("finished-0")).toBeTruthy()
+  expect(next().disabled).toBe(true)
+})
+
+it("preserves focus and expansion when a running child completes on another page", () => {
+  const finished: Record<string, SubAgentCard> = Object.fromEntries(
+    Array.from({ length: 21 }, (_, index) => [`finished-${index}`, { status: "completed" }]),
+  )
+  const recent = { title: "Current review", status: "running", createdAt: "2026-10-16T10:00:00Z" }
+  const view = mount({ ...finished, recent })
+  click(view.host.querySelector<HTMLButtonElement>("[data-subagent-page-next]")!)
+  const toggle = view.toggle("recent")
+  toggle.focus()
+  click(toggle)
+  expect(document.activeElement).toBe(toggle)
+
+  view.update({ ...finished, recent: { ...recent, status: "completed" } })
+  expect(view.card("recent")).toBeTruthy()
+  expect(view.toggle("recent")).toBe(toggle)
+  expect(document.activeElement).toBe(toggle)
+  expect(toggle.getAttribute("aria-expanded")).toBe("true")
+  expect(view.details("recent").hidden).toBe(false)
+  expect(view.host.querySelector<HTMLButtonElement>("[data-subagent-page-previous]")!.disabled).toBe(true)
+})
+
+it("places malformed finished-card birth dates after valid ones", () => {
+  const finished: Record<string, SubAgentCard> = Object.fromEntries(
+    Array.from({ length: 20 }, (_, index) => [
+      `finished-${index}`,
+      { status: "completed", createdAt: new Date(Date.UTC(2026, 9, 15, 10, 0, index)).toISOString() },
+    ]),
+  )
+  const view = mount({ malformed: { status: "completed", createdAt: "unavailable date" }, ...finished })
+  expect(view.card("finished-0")).toBeTruthy()
+  expect(view.card("malformed")).toBeNull()
+  click(view.host.querySelector<HTMLButtonElement>("[data-subagent-page-next]")!)
+  expect(view.card("malformed")).toBeTruthy()
 })

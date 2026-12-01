@@ -1,6 +1,9 @@
+import { ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FileText, Kanban, List, RefreshCw } from "@lucide/solid"
 import { createMemo, createSignal, For, Show } from "solid-js"
+import { Dynamic } from "@solidjs/web"
 
 import "@/lib/project-work/ProjectWorkBoard.css"
+import { isCommandComposing } from "@/lib/commandComposition"
 import type { WorkCommandContext } from "@/lib/project-work/projectWorkControls"
 import { ticketWorkLabels } from "@services/tickets/ticketWorkLabels"
 import type { ProjectManifest } from "@services/project"
@@ -31,7 +34,12 @@ export interface ProjectWorkBoardProps {
   onOpenSession?: OpenWorkSession
 }
 
-const stages = { todo: "project_work_todo", doing: "project_work_doing", testing: "project_work_testing", done: "project_work_done" } as const
+const stages = {
+  todo: { label: "project_work_todo", icon: Circle },
+  doing: { label: "project_work_doing", icon: CircleDot },
+  testing: { label: "project_work_testing", icon: CircleDashed },
+  done: { label: "project_work_done", icon: CircleCheck },
+} as const
 const stageNames = Object.keys(stages) as BoardStage[]
 
 function matchesSelectedWork(work: ProjectWorkPlanningControlsProps["work"], row: ProjectBoardRow) {
@@ -95,11 +103,19 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     const current = page()
     return current && boardCountsKnown(current) ? current.data.counts[key] : "?"
   }
-  const stageLabel = (stage: BoardStage) => text(stages[stage])
+  const stageLabel = (stage: BoardStage) => text(stages[stage].label)
   const workStatus = (row: ProjectBoardRow) => { locale(); return ticketWorkLabels[row.ticket.state] }
   const controlsCopy = createMemo(() => projectWorkControlsCopy(text))
   const bindings = () => props.project.workspace_bindings ?? []
   let root: HTMLDivElement | undefined
+  const openDetails = (id: string) => {
+    setSelectedId(id)
+    requestAnimationFrame(() => {
+      if (selectedId() === id && root?.isConnected) {
+        root.querySelector<HTMLElement>("[data-project-work-task-detail]")?.focus()
+      }
+    })
+  }
   const closeDetails = () => {
     const id = selectedId()
     setSelectedId(null)
@@ -112,62 +128,83 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     })
   }
   const cards = (items: () => ProjectBoardRow[]) => (
-    <div class="grid gap-2">
+    <div class="grid min-w-0 gap-1.5">
       <For each={items()} keyed={(row) => row.ticket.id}>{(row) => (
         <button type="button" aria-pressed={selectedId() === row().ticket.id ? "true" : "false"}
-          onClick={() => setSelectedId(row().ticket.id)}
-          class="min-w-0 w-full rounded-lg border bg-background p-3 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => openDetails(row().ticket.id)}
+          class="min-w-0 w-full rounded-md border bg-background p-2.5 text-start outline-none hover:border-muted-foreground/40 hover:bg-background/75"
           data-testid={`project-work-${row().ticket.id}`}>
-          <span class="block break-words font-medium">{row().ticket.contract.title}</span>
-          <span class="block text-xs text-muted-foreground">{workStatus(row())}</span>
-          <Show when={row().ticket.blocked}>{(blocked) => (
-            <span class="mt-1 block break-words">{text("ticket_blocked_9059acb4")}: {blocked().reason}</span>
-          )}</Show>
-          <Show when={row().ticket.paused}><span class="block">{text("project_work_paused")}</span></Show>
-          <span class="mt-2 block text-xs text-muted-foreground">
-            {text(row().ticket.current_submission || row().ticket.accepted_submission ? "project_work_evidence_pending" : "project_work_evidence_none")}
+          <span class="flex items-start justify-between gap-1.5">
+            <span class="line-clamp-3 min-w-0 text-[13px] leading-snug font-semibold wrap-anywhere" title={row().ticket.contract.title}>{row().ticket.contract.title}</span>
+            <ChevronRight class="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </span>
-          <Show when={row().pending_context}><span class="block text-xs">{text("project_work_pending")}</span></Show>
+          <span class="mt-1.5 flex flex-wrap items-center gap-1">
+            <span class="project-work-status" data-state={row().ticket.state}>{workStatus(row())}</span>
+            <Show when={row().ticket.paused}><span class="project-work-status" data-state="paused">{text("project_work_paused")}</span></Show>
+          </span>
+          <Show when={row().ticket.blocked}>{(blocked) => (
+            <span class="mt-1.5 block text-xs text-muted-foreground wrap-anywhere">{blocked().reason}</span>
+          )}</Show>
+          <Show when={row().pending_context}><span class="mt-1.5 block text-xs text-muted-foreground">{text("project_work_pending")}</span></Show>
+          <span class="mt-2 flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] leading-tight text-muted-foreground">
+            <span class="min-w-0 truncate font-mono" title={row().ticket.id}>{row().ticket.id}</span>
+            <Show when={row().ticket.current_submission || row().ticket.accepted_submission}>
+              <span class="inline-flex items-center gap-1">
+                <FileText class="size-3 shrink-0" aria-hidden="true" />{text("project_work_evidence_pending")}
+              </span>
+            </Show>
+          </span>
         </button>
       )}</For>
     </div>
   )
   return (
-    <div ref={(element) => { root = element }} class="min-h-0 overflow-y-auto p-4" data-testid="project-work-board">
-      <div class="mb-3 flex flex-wrap items-center gap-2">
-        <For each={["list", "board"] as const}>{(choice) => (
-          <Button size="sm" variant={mode() === choice ? "default" : "outline"} aria-pressed={mode() === choice ? "true" : "false"}
-            onClick={() => setMode(choice)}>{text(choice === "list" ? "project_work_list" : "project_work_board")}</Button>
-        )}</For>
-        <label class="flex items-center gap-2 text-sm">
+    <div ref={(element) => { root = element }} class="project-work-board min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-3 pb-4"
+      data-testid="project-work-board">
+      <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div class="inline-flex shrink-0 rounded-lg bg-muted/70 p-0.5">
+          <For each={["board", "list"] as const}>{(choice) => (
+            <Button type="button" size="sm" variant="ghost" aria-pressed={mode() === choice ? "true" : "false"}
+              class="h-7 px-2 text-xs text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground"
+              onClick={() => { setSelectedId(null); setMode(choice) }}>
+              <Dynamic component={choice === "board" ? Kanban : List} class="size-3.5" aria-hidden="true" />
+              {text(choice === "list" ? "project_work_list" : "project_work_board")}
+            </Button>
+          )}</For>
+        </div>
+        <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
           <input type="checkbox" checked={cancelled()} onChange={(event) => { setSelectedId(null); setCancelled(event.currentTarget.checked) }} />
           {text("project_work_cancelled")}
         </label>
-        <Button size="sm" variant="ghost" disabled={board.busy() || !props.ownerAccess} onClick={() => {
-          board.refresh()
-          scan.refresh()
-        }}>{text("refresh_aee88743")}</Button>
+        <Button type="button" size="sm" variant="ghost" class="ms-auto text-xs text-muted-foreground aria-disabled:opacity-50"
+          aria-disabled={board.busy() ? "true" : undefined} disabled={!props.ownerAccess} onClick={() => {
+            if (board.busy()) return
+            board.refresh()
+            scan.refresh()
+          }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
       <Show when={props.ownerAccess && props.project.status === "active"}>
         <ProjectScanSummary scan={scan} />
       </Show>
-      <ProjectSprintPanel projectId={props.project.id} projectActive={props.project.status === "active"} snapshot={page()?.snapshot ?? null}
-        owner={props.ownerAccess} filter={filter()} onRefresh={board.refresh}
-        planningOpen={planningOpen()} onPlanningToggle={setPlanningOpen}
-        onFilterChange={(next) => { setSelectedId(null); setPlanningOpen(false); setFilter(next) }} />
-      <details class="mb-3 rounded-lg border p-3 text-xs">
-        <summary class="cursor-pointer">{text("project_work_context")}</summary>
-        <p class="mt-2"><ContextRevision context={{ project_id: props.project.id, project_revision: props.project.revision, resource_revision: props.project.resource_revision }} /></p>
-        <p class="mt-2 font-medium">{text("project_work_repos")}</p>
-        <ul>
-          <Show when={props.project.project_path && !bindings().some((binding) => binding.path === props.project.project_path)}>
-            <li class="break-all">{props.project.project_path}</li>
-          </Show>
-          <For each={bindings()} keyed={(binding) => binding.path}>{(binding) => (
-            <li class="break-all">{binding().label ? `${binding().label}: ` : ""}{binding().path}</li>
-          )}</For>
-        </ul>
-      </details>
+      <div class="mb-3 flex flex-wrap items-start gap-x-4 gap-y-1">
+        <ProjectSprintPanel projectId={props.project.id} projectActive={props.project.status === "active"} snapshot={page()?.snapshot ?? null}
+          owner={props.ownerAccess} filter={filter()} onRefresh={board.refresh}
+          planningOpen={planningOpen()} onPlanningToggle={setPlanningOpen}
+          onFilterChange={(next) => { setSelectedId(null); setPlanningOpen(false); setFilter(next) }} />
+        <details class="min-w-0 text-xs text-muted-foreground open:w-full">
+          <summary class="w-fit cursor-pointer rounded px-0.5 py-1.5 hover:text-foreground">{text("project_work_context")}</summary>
+          <p class="mt-1"><ContextRevision context={{ project_id: props.project.id, project_revision: props.project.revision, resource_revision: props.project.resource_revision }} /></p>
+          <p class="mt-2 font-medium">{text("project_work_repos")}</p>
+          <ul>
+            <Show when={props.project.project_path && !bindings().some((binding) => binding.path === props.project.project_path)}>
+              <li class="break-all">{props.project.project_path}</li>
+            </Show>
+            <For each={bindings()} keyed={(binding) => binding.path}>{(binding) => (
+              <li class="break-all">{binding().label ? `${binding().label}: ` : ""}{binding().path}</li>
+            )}</For>
+          </ul>
+        </details>
+      </div>
       <Show when={!props.ownerAccess}><p role="status">{text("project_work_access")}</p></Show>
       <Show when={board.error()}><p role="alert" class="mb-3 text-sm text-destructive">{board.error()}</p></Show>
       <Show when={page()}>{(current) => (
@@ -175,34 +212,58 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           <Show when={!boardCountsKnown(current())}>
             <p role="status" class="mb-3 text-sm">{text("project_work_partial")}</p>
           </Show>
-          <p class="mb-3 text-xs text-muted-foreground">
-            {stageNames.map((stage) => `${stageLabel(stage)}: ${count(stage)}`).join(" · ")} · {text("ticket_blocked_9059acb4")}: {count("blocked")} · {text("cancelled_a37778f1")}: {count("cancelled")}
-          </p>
+          <Show when={!detailKey()}>
+            <p class="mb-2 text-xs text-muted-foreground tabular-nums">
+              {text("total_76e547a8")} {count("total")} · {text("ticket_blocked_9059acb4")} {count("blocked")} · {text("cancelled_a37778f1")} {count("cancelled")}
+            </p>
+          </Show>
         </>
       )}</Show>
-      <Show when={mode() === "board"} fallback={cards(rows)}>
-        <div class="project-work-stages grid grid-cols-1 gap-3">
-          <For each={stageNames}>{(stage) => (
-            <section aria-label={stageLabel(stage)} class="min-w-0 rounded-xl bg-muted/40 p-2">
-              <h3 class="mb-2 text-sm font-medium">{stageLabel(stage)}</h3>
-              {cards(() => rows().filter((row) => row.stage === stage))}
-            </section>
-          )}</For>
-        </div>
-        <Show when={unplaced().length}>
-          <section class="mt-3">
-            <h3 class="mb-2 text-sm font-medium">{text("project_work_other")}</h3>
-            {cards(unplaced)}
-          </section>
+      <div hidden={Boolean(detailKey())}>
+        <Show when={page()}>
+          <Show when={mode() === "board"} fallback={cards(rows)}>
+            <div class="project-work-stages grid gap-2" role="group" aria-label={text("project_work_board")} tabindex={0}>
+              <For each={stageNames}>{(stage) => {
+                const items = createMemo(() => rows().filter((row) => row.stage === stage))
+                return (
+                  <section aria-label={stageLabel(stage)} data-stage={stage} class="min-w-0 rounded-lg bg-muted/70 p-1.5">
+                    <h3 class="flex min-h-8 min-w-0 items-center gap-1.5 px-1.5 pb-1 text-xs font-semibold">
+                      <Dynamic component={stages[stage].icon} class="project-work-stage-icon size-3.5 shrink-0" aria-hidden="true" />
+                      <span class="min-w-0 flex-1">{stageLabel(stage)}</span>
+                      <span class="shrink-0 font-normal text-muted-foreground tabular-nums">{count(stage)}</span>
+                    </h3>
+                    <Show when={items().length > 0} fallback={
+                      <Show when={count(stage) === 0}>
+                        <p class="px-1.5 py-4 text-center text-xs text-muted-foreground">{text("project_work_empty_stage")}</p>
+                      </Show>
+                    }>{cards(items)}</Show>
+                  </section>
+                )
+              }}</For>
+            </div>
+            <Show when={unplaced().length}>
+              <section class="mt-3">
+                <h3 class="mb-2 text-xs font-semibold">{text("project_work_other")}</h3>
+                {cards(unplaced)}
+              </section>
+            </Show>
+          </Show>
+          <Show when={!rows().length}><p class="py-4 text-sm text-muted-foreground">{text("project_work_empty")}</p></Show>
+          <Show when={page()?.next_cursor}>
+            <Button class="mt-3" variant="outline" disabled={board.busy()} onClick={() => void board.loadMore()}>{text("project_work_more")}</Button>
+          </Show>
         </Show>
-      </Show>
-      <Show when={page() && !rows().length}><p class="py-4 text-sm text-muted-foreground">{text("project_work_empty")}</p></Show>
+      </div>
       <Show when={board.busy()}><p role="status" class="mt-3 text-sm">{text("project_work_loading")}</p></Show>
-      <Show when={page()?.next_cursor}>
-        <Button class="mt-3" variant="outline" disabled={board.busy()} onClick={() => void board.loadMore()}>{text("project_work_more")}</Button>
-      </Show>
       <Show when={detailKey()} keyed>{(_scope) => (
-        <div class="mt-4 space-y-3">
+        <div class="min-w-0 space-y-3" data-project-work-task-detail="" role="group" aria-label={selected()!.ticket.contract.title}
+          tabindex={-1} onKeyDown={(event) => {
+          if (event.key === "Escape" && !event.defaultPrevented && !isCommandComposing(event)) {
+            event.preventDefault()
+            event.stopPropagation()
+            closeDetails()
+          }
+        }}>
           <WorkDetails row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
             canHandoff={props.ownerAccess && page()?.codex_handoff_available === true}
             onOpenSession={props.onOpenSession} onClose={closeDetails} />

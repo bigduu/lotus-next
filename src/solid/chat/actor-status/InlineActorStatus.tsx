@@ -4,6 +4,7 @@ import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } fr
 import { cn } from "@/lib/utils"
 import type { SubAgentCard } from "@services/chat/actorInlineStatus"
 import type { SessionPlacement } from "@services/chat/AgentService"
+import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
 
 import { createUiText } from "../../shell/uiText"
 import { Badge } from "../../ui/badge"
@@ -13,6 +14,8 @@ import type { createInlineActorStatus } from "./createInlineActorStatus"
 export type InlineActorStatus = ReturnType<typeof createInlineActorStatus>
 
 type Status = keyof typeof statusLabel
+const FINISHED_CARDS_PER_PAGE = 20
+const finishedStatuses = new Set<Status>(["done", "error", "cancelled", "retired"])
 const statusLabel = {
   running: "running_1f0eb99b", done: "done_c0b3fbff", error: "failed_28384d7a",
   cancelled: "workflow_run_status_cancelled", queued: "workflow_run_status_queued",
@@ -98,13 +101,66 @@ export function InlineActorGroup(props: {
 }) {
   const text = createUiText()
   const ids = createMemo(() => Object.keys(props.agents ?? {}))
+  const finished = createMemo(() => {
+    const agents = props.agents ?? {}
+    const dated: { id: string; createdAt: string }[] = []
+    const undated: string[] = []
+    for (const id of ids()) {
+      const agent = agents[id]
+      if (!finishedStatuses.has(statusOf(agent.status))) continue
+      const createdAt = agent.createdAt
+      if (createdAt && Number.isFinite(Date.parse(createdAt))) dated.push({ id, createdAt })
+      else undated.push(id)
+    }
+    dated.sort((left, right) => compareRfc3339Instants(right.createdAt, left.createdAt))
+    const ordered = [...dated.map(({ id }) => id), ...undated]
+    return { ordered, ids: new Set(ordered) }
+  })
+  const [navigation, setNavigation] = createSignal<{ pageIndex: number; focusedCard?: string }>({ pageIndex: 0 })
+  const pageCount = createMemo(() => Math.max(1, Math.ceil(finished().ordered.length / FINISHED_CARDS_PER_PAGE)))
+  // A lifecycle change can move the focused card into a finished page.
+  const page = createMemo(() => {
+    const { pageIndex, focusedCard } = navigation()
+    const focusedIndex = focusedCard === undefined ? -1 : finished().ordered.indexOf(focusedCard)
+    return focusedIndex >= 0
+      ? Math.floor(focusedIndex / FINISHED_CARDS_PER_PAGE)
+      : Math.min(pageIndex, pageCount() - 1)
+  })
+  const showPage = (pageIndex: number, focusedCard?: string) => setNavigation({ pageIndex, focusedCard })
+  const visibleIds = createMemo(() => {
+    if (pageCount() === 1) return ids()
+    const first = page() * FINISHED_CARDS_PER_PAGE
+    const { ordered, ids: finishedIds } = finished()
+    const onPage = new Set(ordered.slice(first, first + FINISHED_CARDS_PER_PAGE))
+    return ids().filter((id) => !finishedIds.has(id) || onPage.has(id))
+  })
   return (
     <Show when={ids().length}>
       <div class="flex justify-start" data-subagent-group="">
-        <div class="ml-1 w-full max-w-[85%] space-y-1.5 border-l-2 border-border/60 pl-3">
+        <div class="ml-1 w-full max-w-[85%] space-y-1.5 border-l-2 border-border/60 pl-3"
+          onFocusIn={(event) => {
+            const card = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-subagent-id]") : null
+            showPage(page(), card?.dataset.subagentId)
+          }}
+          onFocusOut={(event) => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) showPage(page())
+          }}>
           <div class="text-xs font-medium text-muted-foreground">{text("subagents_76d97a95")}{ids().length})</div>
           <Show when={props.originUnconfirmed}><p class="text-xs text-muted-foreground">{text("subagent_origin_unknown")}</p></Show>
-          <For each={ids()} keyed={(id) => id}>{(id) => <InlineActorCard id={id()} actor={props.agents![id()]} status={props.status} onOpen={props.onOpen} />}</For>
+          <Show when={pageCount() > 1}>
+            <nav aria-label={text("subagent_finished_pages")} class="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-subagent-pages="">
+              <Button type="button" variant="ghost" size="sm" data-subagent-page-previous=""
+                disabled={page() === 0} onClick={() => showPage(page() - 1)}>
+                {text("subagent_previous_page")}
+              </Button>
+              <span aria-live="polite">{text("subagent_finished_page", { page: page() + 1, pages: pageCount() })}</span>
+              <Button type="button" variant="ghost" size="sm" data-subagent-page-next=""
+                disabled={page() + 1 === pageCount()} onClick={() => showPage(page() + 1)}>
+                {text("subagent_next_page")}
+              </Button>
+            </nav>
+          </Show>
+          <For each={visibleIds()} keyed={(id) => id}>{(id) => <InlineActorCard id={id()} actor={props.agents![id()]} status={props.status} onOpen={props.onOpen} />}</For>
         </div>
       </div>
     </Show>

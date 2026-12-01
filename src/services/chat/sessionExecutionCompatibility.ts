@@ -90,10 +90,12 @@ export function failSessionCompatibilityRead(id: string, generation: number) {
   if (generations.get(id) === generation) publish(id, { ...getSessionCompatibilitySnapshot(id), loading: false, readError: true })
 }
 
-export async function readSessionExecutionDetail(id: string) {
+export async function readSessionExecutionDetail(id: string, options?: { shareObservation?: boolean }) {
   const generation = beginSessionCompatibilityRead(id)
   try {
-    const detail = await agentClient.getSession(id)
+    const detail = options?.shareObservation && !isSessionExecutionBlocked(id)
+      ? await agentClient.getSession(id, options)
+      : await agentClient.getSession(id)
     completeSessionCompatibilityRead(id, generation, detail)
     return detail
   } catch (error) {
