@@ -17,11 +17,11 @@ const stopped = {
 
 let dispose: (() => void) | undefined
 
-function mount(automaticReads = true) {
+function mount(automaticReads = true, scope?: string) {
   return createRoot((cleanup) => {
     dispose = cleanup
     const [id, select] = createSignal<string | null>("first")
-    return { view: createSessionLoopStatus(id, () => false, automaticReads), select }
+    return { view: createSessionLoopStatus(id, () => false, automaticReads, scope), select }
   })
 }
 
@@ -71,6 +71,81 @@ describe("Loop status observations", () => {
     expect(view.snapshot).toEqual({ ...other, stale: false })
   })
 
+  it("restores a known Loop immediately on return to its session", async () => {
+    const refreshed = deferred<SessionLoopStatus>()
+    const other = { session_id: "other", loop: null }
+    vi.spyOn(agentClient, "applySessionLoop").mockResolvedValueOnce(active)
+      .mockResolvedValueOnce(other).mockReturnValueOnce(refreshed.promise)
+    const { view, select } = mount()
+    await settleChat()
+    await settleChat(() => select("other"))
+    expect(view.snapshot).toEqual({ ...other, stale: false })
+
+    await settleChat(() => select("first"))
+    expect(view.snapshot).toEqual({ ...active, stale: false })
+    await settleChat(() => refreshed.resolve({ session_id: "first", loop: null }))
+    expect(view.snapshot?.loop).toBeNull()
+  })
+
+  it("keeps the last known state on an unavailable read and refreshes again", async () => {
+    vi.useFakeTimers()
+    vi.spyOn(agentClient, "applySessionLoop").mockResolvedValueOnce(active)
+      .mockRejectedValueOnce(new ApiError("Temporarily unavailable", 404, "Not Found"))
+      .mockResolvedValueOnce(stopped)
+    const { view } = mount()
+    await settleChat()
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    await settleChat()
+    expect(view.snapshot).toEqual({ ...active, stale: true })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await settleChat()
+    expect(view.snapshot).toEqual({ ...stopped, stale: false })
+  })
+
+  it("records a confirmed command for its originating session while a different session is open", async () => {
+    const refreshed = deferred<SessionLoopStatus>()
+    const other = { session_id: "other", loop: null }
+    vi.spyOn(agentClient, "applySessionLoop").mockResolvedValueOnce(active)
+      .mockResolvedValueOnce(other).mockReturnValueOnce(refreshed.promise)
+    const { view, select } = mount()
+    await settleChat()
+    await settleChat(() => select("other"))
+    await settleChat(() => view.accept(stopped))
+    expect(view.snapshot).toEqual({ ...other, stale: false })
+    await settleChat(() => select("first"))
+    expect(view.snapshot).toEqual({ ...stopped, stale: false })
+  })
+
+  it("restores only the current backend's display fields before a new page gets a response", async () => {
+    const scope = "loop-reload-test"
+    const key = `lotus-next.recent-loops.v1.${scope}`
+    const refreshed = deferred<SessionLoopStatus>()
+    const firstReceipt = { ...active, loop: { ...active.loop, prompt: "private loop instructions" } }
+    vi.spyOn(agentClient, "applySessionLoop").mockResolvedValueOnce(firstReceipt).mockReturnValue(refreshed.promise)
+    try {
+      mount(true, scope)
+      await settleChat()
+      expect(sessionStorage.getItem(key)).not.toContain(firstReceipt.loop.prompt)
+      dispose?.()
+      await settleChat()
+
+      const different = mount(true, "different-backend")
+      await settleChat()
+      expect(different.view.snapshot).toBeNull()
+      dispose?.()
+      await settleChat()
+
+      const restored = mount(true, scope)
+      await settleChat()
+      expect(restored.view.snapshot).toEqual({ ...active, stale: true })
+      await settleChat(() => refreshed.resolve(stopped))
+      expect(restored.view.snapshot).toEqual({ ...stopped, stale: false })
+    } finally {
+      sessionStorage.removeItem(key)
+    }
+  })
+
   it("stops probing a backend without the Loop endpoint", async () => {
     vi.useFakeTimers()
     const read = vi.spyOn(agentClient, "applySessionLoop")
@@ -80,5 +155,16 @@ describe("Loop status observations", () => {
     await vi.advanceTimersByTimeAsync(90_000)
     expect(read).toHaveBeenCalledTimes(1)
     expect(view.snapshot).toBeNull()
+  })
+
+  it("keeps a confirmed marker without polling an explicitly unsupported method", async () => {
+    vi.useFakeTimers()
+    const read = vi.spyOn(agentClient, "applySessionLoop")
+      .mockRejectedValue(new ApiError("Method not supported", 405, "Method Not Allowed"))
+    const { view } = mount(false)
+    await settleChat(() => view.accept(active))
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(view.snapshot).toEqual({ ...active, stale: true })
   })
 })

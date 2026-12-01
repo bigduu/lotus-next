@@ -51,6 +51,7 @@ async function mount(options: {
   const draft = () => appStore.getState().getInputState(key())
   const openGoal = vi.fn()
   const openWorkflowRuns = vi.fn()
+  const onLoopStatus = vi.fn()
   const observedMenus: Array<string | null> = []
   const commands = createRoot((dispose) => {
     cleanup = dispose
@@ -62,14 +63,14 @@ async function mount(options: {
     const model = createComposerCommands({
       chat, draftKey: key, inputId: "command-editor", workspacePath,
       running, blocked: () => false, hasAttachments: () => options.attachments === true,
-      queueBusy: () => false, queuePending: () => false, thinkingMode: () => options.thinkingMode ?? "standard", openGoal, openWorkflowRuns,
+      queueBusy: () => false, queuePending: () => false, thinkingMode: () => options.thinkingMode ?? "standard", openGoal, openWorkflowRuns, onLoopStatus,
     })
     createEffect(() => model.slashQuery, (query) => { observedMenus.push(query) })
     return model
   })
   await settleChat()
   return {
-    commands, draft, openGoal, openWorkflowRuns, observedMenus,
+    commands, draft, openGoal, openWorkflowRuns, observedMenus, onLoopStatus,
     setRunning: (next: boolean) => settleChat(() => setRunning(next)),
     setWorkspace: (path: string) => settleChat(() => setWorkspacePath(path)),
     write: (content: string, target = key()) => settleChat(() => appStore.getState().setInputContent(target, content)),
@@ -383,6 +384,44 @@ describe("Solid Session loop commands", () => {
     expect(pane.draft().content).toBe(prompt)
     expect(agentClient.sendMessage).not.toHaveBeenCalled()
     expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("lets the toolbar resume a Loop while preserving the draft and its attachments", async () => {
+    const receipt = deferred<SessionLoopStatus>()
+    const send = vi.mocked(agentClient.applySessionLoop).mockReturnValueOnce(receipt.promise)
+    const pane = await mount({ attachments: true, running: true })
+    await pane.write("keep this draft")
+
+    const pending = pane.commands.controlLoop(mainId, "resume")
+    expect(pane.commands.loopControlUnavailable("resume")).toBe(uiText("session_loop_wait_for_session"))
+    expect(await pane.commands.controlLoop(mainId, "resume")).toBe(false)
+    expect(pane.onLoopStatus).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledExactlyOnceWith(mainId, { action: "resume" })
+
+    const confirmation: SessionLoopStatus = {
+      session_id: mainId, loop: { state: "scheduled", next_fire_at: null, last_run_status: null },
+    }
+    await settleChat(() => receipt.resolve(confirmation))
+    expect(await pending).toBe(true)
+    expect(pane.onLoopStatus).toHaveBeenCalledExactlyOnceWith(confirmation)
+    expect(pane.draft().content).toBe("keep this draft")
+    expect(agentClient.sendMessage).not.toHaveBeenCalled()
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("scopes the resume action and its failure notice to the selected session", async () => {
+    const receipt = deferred<SessionLoopStatus>()
+    const send = vi.mocked(agentClient.applySessionLoop).mockReturnValueOnce(receipt.promise)
+    const pane = await mount()
+    expect(await pane.commands.controlLoop(otherId, "resume")).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+
+    const pending = pane.commands.controlLoop(mainId, "resume")
+    await pane.rebind(otherId)
+    await settleChat(() => receipt.reject(new ApiError("Only paused loops can resume", 409, "Conflict")))
+    expect(await pending).toBe(false)
+    expect(pane.onLoopStatus).not.toHaveBeenCalled()
+    expect(pane.commands.notice).toBeNull()
   })
 
   it("passes natural /loop text intact to ordinary admission after a successful status probe", async () => {
