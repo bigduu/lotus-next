@@ -259,7 +259,7 @@ describe("recoverable Root mode operations", () => {
     expect(value.authority).toBeNull()
     expect(value.error).toBeNull()
     await settle(() => value.change(true))
-    expect(agentClient.getSession).toHaveBeenCalledExactlyOnceWith(sessionId)
+    expect(agentClient.getSession).toHaveBeenCalledExactlyOnceWith(sessionId, { shareObservation: true })
     expect(agentClient.selectRootMode).not.toHaveBeenCalled()
   })
 

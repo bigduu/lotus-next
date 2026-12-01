@@ -1467,6 +1467,7 @@ const projectOwnerRetryId = (request: ChatRequest, error: unknown): string | nul
  */
 export class AgentClient {
   private static instance: AgentClient;
+  private readonly sessionObservations = new Map<string, Promise<GetSessionResponse>>();
 
   static getInstance(): AgentClient {
     if (!AgentClient.instance) {
@@ -1588,8 +1589,14 @@ export class AgentClient {
   }
 
   /** Get one session summary, including its root tree size. */
-  async getSession(sessionId: string): Promise<GetSessionResponse> {
-    return apiClient.get<GetSessionResponse>(`sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+  async getSession(sessionId: string, options?: { shareObservation?: boolean }): Promise<GetSessionResponse> {
+    const read = () => apiClient.get<GetSessionResponse>(`sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+    if (!options?.shareObservation) return read();
+    const ongoing = this.sessionObservations.get(sessionId);
+    if (ongoing) return ongoing;
+    const pending = read().finally(() => this.sessionObservations.delete(sessionId));
+    this.sessionObservations.set(sessionId, pending);
+    return pending;
   }
 
   /** Start from this session's saved context without appending a message. */

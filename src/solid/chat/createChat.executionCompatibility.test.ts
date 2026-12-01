@@ -157,7 +157,7 @@ describe("Solid Child approval compatibility", () => {
 
   it("reads the Child's own report and retains its pending request through conflict and explicit recovery", async () => {
     const { chat } = await pending(true)
-    expect(getDetail()).toHaveBeenCalledWith(child)
+    expect(getDetail()).toHaveBeenCalledWith(child, { shareObservation: true })
     expect(chat.approvalCompatibility.blocked).toBe(true)
     await settleChat(async () => { await chat.respondApproval(true); await chat.respondApproval(false) })
     expect(submitChild()).not.toHaveBeenCalled()

@@ -27,7 +27,7 @@ export function createSessionExecutionCompatibility(sessionId: Accessor<string |
   createEffect(sessionId, (id) => {
     if (!id) return
     const reconcile = () => { void readSessionExecutionDetail(id).catch(() => undefined) }
-    reconcile()
+    void readSessionExecutionDetail(id, { shareObservation: true }).catch(() => undefined)
     return onReconnected(reconcile)
   })
   return {

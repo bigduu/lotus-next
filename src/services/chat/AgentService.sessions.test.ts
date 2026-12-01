@@ -56,6 +56,26 @@ describe("session index transport", () => {
     expect(api.get).toHaveBeenCalledExactlyOnceWith("sessions/child%2Fa", { cache: "no-store" });
   });
 
+  it("shares only concurrent observations of the same session", async () => {
+    const options = { shareObservation: true };
+    const reply = { session: { id: "long/a" } };
+    let resolveFirst!: (value: typeof reply) => void;
+    const first = new Promise<typeof reply>((resolve) => { resolveFirst = resolve; });
+    api.get.mockReturnValueOnce(first).mockResolvedValue(reply);
+
+    const mode = agentClient.getSession("long/a", options);
+    const compatibility = agentClient.getSession("long/a", options);
+    expect(api.get).toHaveBeenCalledOnce();
+    await agentClient.getSession("long/b", options);
+    await agentClient.getSession("long/a");
+    expect(api.get).toHaveBeenCalledTimes(3);
+
+    resolveFirst(reply);
+    await expect(Promise.all([mode, compatibility])).resolves.toEqual([reply, reply]);
+    await agentClient.getSession("long/a", options);
+    expect(api.get).toHaveBeenCalledTimes(4);
+  });
+
   it("uses message-free mode operations and the same recovery identity", async () => {
     const input = { operationId: "2:550e8400-e29b-41d4-a716-446655440000", birthToken: "a".repeat(64), expectedEpoch: 2, enabled: true };
     await agentClient.selectRootMode("root/a", input);

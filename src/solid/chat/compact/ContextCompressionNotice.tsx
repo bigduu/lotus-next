@@ -75,19 +75,27 @@ export function ContextCompressionNotice(props: {
     return read?.visit === visit() ? read.status : undefined
   }
   const streamRunning = () => props.feedback?.status === "running"
+  const readScope = createMemo(() => ({
+    visit: visit(),
+    awaitingAttempt: props.manualPending === true || (props.runActive === true && streamRunning()),
+    feedbackStatus: props.feedback?.status ?? null,
+  }), {
+    equals: (previous, next) => previous?.visit === next.visit
+      && previous.awaitingAttempt === next.awaitingAttempt
+      && previous.feedbackStatus === next.feedbackStatus,
+  })
 
   // An advertised endpoint is authoritative for operation progress and saved
   // strategies. Scope discovery, focus refresh and asynchronous polls to
   // this exact session visit, even if the user switches away and back.
-  createEffect(() => [visit(), props.manualPending, props.runActive, props.feedback] as const,
-    ([origin, manualPending, runActive, feedback]) => {
+  createEffect(readScope,
+    ({ visit: origin, awaitingAttempt }) => {
       if (!origin.id) return
       const sessionId = origin.id
       const controller = new AbortController()
       let timer: number | undefined
       let reading = false
       let consecutiveFailures = 0
-      const awaitingAttempt = manualPending || (runActive && feedback?.status === "running")
       let shouldPoll = awaitingAttempt
       const current = () => !controller.signal.aborted && untrack(visit) === origin
 
