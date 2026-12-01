@@ -1,11 +1,16 @@
-import { LoaderCircle } from "@lucide/solid"
+import { LoaderCircle, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Show, untrack } from "solid-js"
 import { uiText } from "@shared/i18n/text"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import type { ContextCompressionFeedback } from "@/lib/contextCompression"
 import { agentClient, type ActiveCompaction, type CompactionStrategy, type SessionCompactionStatus } from "@services/chat/AgentService"
 import { createUiLocale } from "../../shell/uiText"
+import { Button } from "../../ui/button"
 import { createExternalSnapshot } from "../snapshots"
+
+const completionNoticeMs = 8_000
+const dismissedResultLimit = 32
+type CompletedResult = string | { sessionId: string | null }
 
 const strategyLabels = {
   summary: "context_full_summary_label",
@@ -151,26 +156,58 @@ export function ContextCompressionNotice(props: {
     return known && configured && configured !== known ? configured : undefined
   }
   const number = createMemo(() => new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }))
+  const streamCompletion = createMemo(() => {
+    const feedback = observedFeedback()
+    return feedback?.status === "completed" && typeof feedback.awaitingUsage === "boolean"
+      ? { sessionId: props.sessionId ?? null } : null
+  }, { equals: (previous, next) => previous === next || Boolean(previous && next && previous.sessionId === next.sessionId) })
+  const completedResult = createMemo<CompletedResult | null>(() => {
+    const feedback = observedFeedback()
+    if (uncertain() || spinning() || (feedback && feedback.status !== "completed")) return null
+    const saved = previous()
+    return saved ? JSON.stringify([visit().id, saved.id]) : streamCompletion()
+  })
+  const [dismissed, setDismissed] = createSignal<ReadonlySet<CompletedResult>>(new Set())
+  const dismissibleResult = () => {
+    const result = completedResult()
+    return result !== null && !dismissed().has(result) ? result : null
+  }
+  const dismiss = (result: CompletedResult) => {
+    setDismissed((current) => new Set([...current, result].slice(-dismissedResultLimit)))
+  }
+  createEffect(dismissibleResult, (result) => {
+    if (result === null) return
+    const timer = window.setTimeout(() => dismiss(result), completionNoticeMs)
+    return () => window.clearTimeout(timer)
+  })
 
-  return <Show when={message() || previous()}>
-    <div role="status" aria-live="polite" aria-atomic="true"
-      class="flex min-w-0 items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+  return <Show when={(message() || previous()) && (completedResult() === null || dismissibleResult() !== null)}>
+    <div class="flex min-w-0 items-start gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
       data-testid="context-compression-notice">
-      <Show when={message() && spinning()}>
-        <LoaderCircle aria-hidden="true" class="mt-0.5 size-3.5 shrink-0 motion-safe:animate-spin" />
-      </Show>
-      <div class="min-w-0 break-words">
-        <Show when={message()}>
-          <div>{message()}<Show when={active()}>{(attempt) =>
-            <span aria-hidden="true"> · {text("compact_status_elapsed", {
-              seconds: number().format(Math.floor(attempt().elapsed_ms / 1_000)),
-            })}</span>}
-          </Show></div>
+      <div role="status" aria-live="polite" aria-atomic="true" class="flex min-w-0 flex-1 items-start gap-2">
+        <Show when={message() && spinning()}>
+          <LoaderCircle aria-hidden="true" class="mt-0.5 size-3.5 shrink-0 motion-safe:animate-spin" />
         </Show>
-        <Show when={active()?.strategy}>{(strategy) => <div>{text("compact_status_attempt_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
-        <Show when={previous()}>{(applied) => <div>{text("compact_status_applied", { strategy: text(strategyLabels[applied().strategy]) })}</div>}</Show>
-        <Show when={pendingStrategy()}>{(strategy) => <div>{text("compact_status_pending_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
+        <div class="min-w-0 break-words">
+          <Show when={message()}>
+            <div>{message()}<Show when={active()}>{(attempt) =>
+              <span aria-hidden="true"> · {text("compact_status_elapsed", {
+                seconds: number().format(Math.floor(attempt().elapsed_ms / 1_000)),
+              })}</span>}
+            </Show></div>
+          </Show>
+          <Show when={active()?.strategy}>{(strategy) => <div>{text("compact_status_attempt_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
+          <Show when={previous()}>{(applied) => <div>{text("compact_status_applied", { strategy: text(strategyLabels[applied().strategy]) })}</div>}</Show>
+          <Show when={pendingStrategy()}>{(strategy) => <div>{text("compact_status_pending_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
+        </div>
       </div>
+      <Show when={dismissibleResult()}>{(result) =>
+        <Button type="button" variant="ghost" size="icon" class="-my-1 -mr-1 size-6"
+          aria-label={text("context_compression_notice_dismiss")} title={text("context_compression_notice_dismiss")}
+          onClick={() => dismiss(result())}>
+          <X aria-hidden="true" class="size-3.5" />
+        </Button>}
+      </Show>
     </div>
   </Show>
 }

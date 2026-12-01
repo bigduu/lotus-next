@@ -135,6 +135,19 @@ test("recovers live compression and only shows an applied strategy from a saved 
 
   await page.reload()
   await expect(notice).toContainText(newStrategy)
+  const dismiss = notice.getByRole("button", { name: "关闭压缩提示", exact: true })
+  await expect(dismiss).toBeVisible()
+  if (testInfo.project.name === "desktop-chromium") {
+    const path = testInfo.outputPath("compression-notice-dismiss.png")
+    await notice.screenshot({ path })
+    await testInfo.attach("Dismissible compression result", { path, contentType: "image/png" })
+  }
+  await dismiss.click()
+  await expect(notice).toHaveCount(0)
+  const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/sessions/${sessionId}/compact`)
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await refreshed
+  await expect(notice).toHaveCount(0)
   expect(observation.pageErrors).toEqual([])
   expect(observation.errorResponses).toEqual([])
 })

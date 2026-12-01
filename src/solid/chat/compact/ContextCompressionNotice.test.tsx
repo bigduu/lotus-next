@@ -14,6 +14,7 @@ import { ContextCompressionNotice } from "./ContextCompressionNotice"
 vi.mock("@lucide/solid", () => ({
   LoaderCircle: (props: Pick<JSX.IntrinsicElements["svg"], "aria-hidden" | "class">) =>
     <svg aria-hidden={props["aria-hidden"]} class={props.class} />,
+  X: (props: Pick<JSX.IntrinsicElements["svg"], "aria-hidden">) => <svg aria-hidden={props["aria-hidden"]} />,
 }))
 
 type Props = ComponentProps<typeof ContextCompressionNotice>
@@ -93,7 +94,7 @@ it.each(absentOrUnknown)("renders nothing for %s feedback", async (_name, feedba
 it("shows an aria-hidden spinner only while running, with animation limited to motion-safe preference", async () => {
   for (const entry of cases) {
     await render(entry.feedback)
-    const spinner = host.querySelector("svg")
+    const spinner = host.querySelector('[class*="animate-spin"]')
     if (entry.feedback.status === "running") {
       expect(spinner?.getAttribute("aria-hidden")).toBe("true")
       expect(spinner?.classList.contains("motion-safe:animate-spin")).toBe(true)
@@ -105,12 +106,12 @@ it("shows an aria-hidden spinner only while running, with animation limited to m
   }
 })
 
-it("retains completed feedback on controlled rerenders and clears only when the parent clears it", async () => {
+it("retains completed feedback across immediate rerenders and shows the next outcome", async () => {
   await render({ status: "running" })
   expect(host.querySelector("svg")).not.toBeNull()
   await render({ status: "completed", awaitingUsage: true })
   expect(host.textContent).toBe(uiText("context_compression_notice_completed_waiting"))
-  expect(host.querySelector("svg")).toBeNull()
+  expect(host.querySelector('[class*="animate-spin"]')).toBeNull()
   await render({ status: "completed", awaitingUsage: true })
   expect(host.textContent).toBe(uiText("context_compression_notice_completed_waiting"))
   await render({ status: "completed", awaitingUsage: false })
@@ -145,7 +146,7 @@ it("uses durable readback to clear a stale running event without promoting the c
     applied: { id: "previous", strategy: "summary" },
   })
   await render({ status: "running" }, "chat")
-  expect(host.querySelector("svg")).toBeNull()
+  expect(host.querySelector('[class*="animate-spin"]')).toBeNull()
   expect(host.textContent).toContain(uiText("compact_status_applied", {
     strategy: uiText("context_full_summary_label"),
   }))
@@ -214,4 +215,45 @@ it("bounds background discovery retries and reads again on focus", async () => {
   expect(host.textContent).toContain(uiText("compact_status_applied", {
     strategy: uiText("context_message_summary_label"),
   }))
+})
+
+it("dismisses a saved result across refreshes and revisits and shows the next result", async () => {
+  setBackendFeatures(["session_compaction_status"])
+  let appliedId = "first"
+  const readback = vi.spyOn(agentClient, "getSessionCompactionStatus").mockImplementation(async (sessionId) => ({
+    session_id: sessionId, configured_strategy: "message_summary", active: null,
+    applied: sessionId === "chat" ? { id: appliedId, strategy: "message_summary" } : null,
+  }))
+  const close = () => host.querySelector<HTMLButtonElement>("button")
+  await render(undefined, "chat")
+  expect(close()?.getAttribute("aria-label")).toBe(uiText("context_compression_notice_dismiss"))
+  await settleChat(() => close()?.click())
+  expect(host.childElementCount).toBe(0)
+
+  await render(undefined, "other")
+  await render(undefined, "chat")
+  expect(readback).toHaveBeenLastCalledWith("chat", expect.any(AbortSignal))
+  expect(host.childElementCount).toBe(0)
+
+  appliedId = "next"
+  await settleChat(() => { window.dispatchEvent(new Event("focus")) })
+  expect(close()).not.toBeNull()
+})
+
+it("automatically clears a completed notice without hiding running or failed feedback", async () => {
+  vi.useFakeTimers()
+  await render({ status: "completed", awaitingUsage: true }, "chat")
+  await settleChat(() => vi.advanceTimersByTimeAsync(4_000))
+  await render({ status: "completed", awaitingUsage: false }, "chat")
+  expect(host.querySelector("button")).not.toBeNull()
+  await settleChat(() => vi.advanceTimersByTimeAsync(4_001))
+  expect(host.childElementCount).toBe(0)
+
+  await render({ status: "running" }, "chat")
+  await settleChat(() => vi.advanceTimersByTimeAsync(10_000))
+  expect(host.textContent).toBe(uiText("context_compression_notice_running"))
+  await render({ status: "failed", reason: "other" }, "chat")
+  await settleChat(() => vi.advanceTimersByTimeAsync(10_000))
+  expect(host.textContent).toBe(uiText("context_compression_notice_failed"))
+  expect(host.querySelector("button")).toBeNull()
 })
