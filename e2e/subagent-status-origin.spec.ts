@@ -530,7 +530,7 @@ test("pages finished unanchored subagents and opens the selected older transcrip
     state.rows[index + 1].created_at = new Date(Date.parse(at) + index * 1_000).toISOString()
   }
   await page.goto(standaloneScenario.entryUrl)
-  const group = page.locator("[data-subagent-group]").filter({ has: page.locator('[data-subagent-id="actor-147"]') })
+  const group = page.locator("[data-subagent-group]").filter({ has: page.locator('[data-subagent-id="actor-148"]') })
   const card = (id: string) => group.locator(`[data-subagent-id="${id}"]`)
   const tabs = group.getByRole("navigation", { name: "已结束的子会话分页" })
   const finished = group.locator('[data-subagent-status="done"]')
@@ -543,8 +543,13 @@ test("pages finished unanchored subagents and opens the selected older transcrip
   await expect(older).toHaveCount(0)
   await expect(card("actor-147")).toHaveAttribute("data-subagent-status", "running")
   await expect(card("actor-148")).toHaveAttribute("data-subagent-status", "queued")
-  await expect(tabs.getByRole("button", { name: "上一页" })).toBeDisabled()
+  const previous = tabs.getByRole("button", { name: "上一页" })
+  await expect(previous).toBeDisabled()
 
+  const viewport = page.locator("[data-message-list-content]").locator("..")
+  await viewport.hover({ position: { x: 32, y: 12 } })
+  await page.mouse.wheel(0, -100000)
+  await expect(tabs).toBeInViewport()
   const next = tabs.getByRole("button", { name: "下一页" })
   await next.focus()
   await next.press("Enter")
@@ -558,6 +563,10 @@ test("pages finished unanchored subagents and opens the selected older transcrip
   const screenshot = await page.screenshot({ path: testInfo.outputPath("finished-subagent-pages.png"), animations: "disabled" })
   await testInfo.attach("Finished subagent page", { body: screenshot, contentType: "image/png" })
 
+  await previous.click()
+  await expect(card("actor-146")).toBeVisible()
+  await next.click()
+  await expect(older).toBeVisible()
   const runningToggle = card("actor-147").locator("[data-subagent-toggle]")
   await runningToggle.focus()
   await runningToggle.press("Enter")
@@ -574,6 +583,7 @@ test("pages finished unanchored subagents and opens the selected older transcrip
   await expect(runningToggle).toHaveAttribute("aria-expanded", "true")
   await expect(tabs.getByText("已结束子会话 · 第 1 页，共 8 页", { exact: true })).toBeVisible()
   await next.click()
+  await expect(card("actor-147")).toHaveCount(0)
 
   await older.locator("[data-subagent-toggle]").click()
   const open = older.getByRole("button", { name: "打开 actor-126 的会话" })
