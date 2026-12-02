@@ -11,6 +11,7 @@ import { boardCountsKnown, projectBoardClient, type BindWorkSessionRequest, type
 import { getErrorMessage, isApiError } from "@services/api"
 import type { SprintFilter } from "@services/tickets/sprints"
 import type { SnapshotRef } from "@services/tickets/types"
+import { clearWorkSessionBinding, readWorkSessionBinding, rememberWorkSessionBinding } from "@services/tickets/workSessionBindingReceipt"
 
 import { createUiLocale, createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
@@ -62,13 +63,24 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [filter, setFilter] = createSignal<SprintFilter | null>(null)
   const [planningOpen, setPlanningOpen] = createSignal(false)
-  const [binding, setBinding] = createSignal<{
+  const [viewBinding, setBinding] = createSignal<{
     request: BindWorkSessionRequest
     status: "sending" | "dispatched" | "failed" | "uncertain" | "stale"
     committed?: boolean
     error?: string
     rejectedSnapshot?: SnapshotRef
   }>()
+  const restoredBinding = createMemo(() => {
+    const session = props.ownerAccess ? props.executionSession : undefined
+    const request = session && readWorkSessionBinding(session)
+    return request ? { request, status: "uncertain" as const } : undefined
+  })
+  const binding = (): ReturnType<typeof viewBinding> => {
+    const session = props.executionSession, attempt = viewBinding()
+    const request = attempt?.request
+    return session && request?.session_id === session.id && request.session_created_at === session.createdAt
+      && request.project_id === session.projectId ? attempt : restoredBinding()
+  }
   const scan = createProjectScan(() => props.ownerAccess && props.project.status === "active" ? props.project.id : "")
   const board = createProjectWorkBoard(
     () => props.project.id, cancelled, filter, () => props.ownerAccess,
@@ -130,9 +142,11 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       expected_record_revision: ticket.record_revision, session_id: target.id, session_created_at: target.createdAt,
     }
     const committed = attempt?.committed
+    rememberWorkSessionBinding(target, request)
     setBinding({ request, status: "sending", committed })
     try {
       const result = await projectBoardClient.bindExecutionSession(request)
+      if (result.status === "dispatched") clearWorkSessionBinding(target, request)
       if (binding()?.request === request) {
         setBinding(result.status === "dispatched"
           ? { request, status: "dispatched", committed: true }
@@ -144,11 +158,13 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       const message = getErrorMessage(failure)
       if (!committed && isApiError(failure) && failure.status === 409 && message === "revision_conflict") {
         // Bamboo rejected the stale card before committing this operation.
+        clearWorkSessionBinding(target, request)
         setBinding({ request, status: "stale", error: text("project_work_bind_revision_conflict"), rejectedSnapshot: page()?.snapshot })
         refreshBinding(request)
       } else {
         const uncertain = !committed && (attempt?.status === "uncertain"
           || !isApiError(failure) || failure.status === 408 || failure.status >= 500)
+        if (!committed && !uncertain) clearWorkSessionBinding(target, request)
         setBinding({ request, status: uncertain ? "uncertain" : "failed", committed, error: message })
         if (committed || uncertain) refreshBinding(request)
       }
