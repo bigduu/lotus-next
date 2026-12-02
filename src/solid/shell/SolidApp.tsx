@@ -147,8 +147,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [image, setImage] = createSignal<string | null>(null)
   const [connectionLost, setConnectionLost] = createSignal(false)
   const chat = createChat(undefined, undefined, { pageVisible: chatPageVisible })
-  const composerRunning = () => chat.currentChat?.isRunning === true
-    || (chat.sending && (chat.streaming !== null || chat.liveAnswerCommitted)) || transcriptWorkWait(chat).monitoredCommand
+  const composerRunning = createMemo(() => chat.currentChat?.isRunning === true
+    || (chat.sending && (chat.streaming !== null || chat.liveAnswerCommitted)) || transcriptWorkWait(chat).monitoredCommand)
   const guidanceQueue = createGuidanceQueue(() => chat.currentSessionId, composerRunning, () => chat.messages)
   const projects = createStoreSelector(appStore, (state) => state.projects)
   const sections = createProjectSections(projects, appStore.getState)
