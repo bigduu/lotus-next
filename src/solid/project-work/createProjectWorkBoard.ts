@@ -56,10 +56,10 @@ export function createProjectWorkBoard(
     }
     return next
   }
-  const refreshLoaded = async () => {
+  const refreshLoaded = async (canUpdate: () => boolean) => {
     const read = active, previous = page()
-    if (!read || !previous || !read.scope.owner || !current(read) || busy()) return
-    const stillCurrent = () => current(read) && page() === previous
+    if (!read || !previous || !read.scope.owner || !current(read) || busy() || !canUpdate()) return
+    const stillCurrent = () => current(read) && page() === previous && canUpdate()
     setBusy(true)
     try {
       const next = await readLoadedPages(read, previous.data.rows.length, stillCurrent)

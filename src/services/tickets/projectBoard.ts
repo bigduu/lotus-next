@@ -106,7 +106,9 @@ export const projectBoardClient = {
       || result.data.rows.some((row) => previous.data.rows.some((old) => old.ticket.id === row.ticket.id))) throw new Error(uiText("project_work_inconsistent"))
     return { ...result, data: { ...result.data, rows: [...previous.data.rows, ...result.data.rows] } }
   },
-  async bindExecutionSession(request: BindWorkSessionRequest): Promise<void> {
+  async bindExecutionSession(request: BindWorkSessionRequest): Promise<
+    { status: "dispatched" } | { status: "committed"; error: string }
+  > {
     const result = await apiClient.post<{
       status: string
       receipt: { operation_id: string; ids: { assignment?: string } }
@@ -116,12 +118,16 @@ export const projectBoardClient = {
     if (result.status !== "accepted_for_dispatch"
       || result.receipt?.operation_id !== ("bind-work-session/" + request.operation_id)
       || !result.receipt.ids?.assignment) throw new Error(uiText("project_work_inconsistent"))
-    if (result.errors[0]) throw new Error(result.errors[0].reason)
-    const observation = result.runtime[0]?.observation
-    if (observation?.status === "outcome_unknown") throw new Error(observation.reason ?? uiText("project_work_inconsistent"))
-    if ((observation?.receipt?.session_id ?? observation?.session_id) !== request.session_id) {
-      throw new Error(uiText("project_work_inconsistent"))
+    const failure = result.errors?.[0]
+    if (failure) return { status: "committed", error: failure.reason }
+    const observation = result.runtime?.[0]?.observation
+    if (observation?.status === "outcome_unknown") {
+      return { status: "committed", error: observation.reason ?? uiText("project_work_inconsistent") }
     }
+    if ((observation?.receipt?.session_id ?? observation?.session_id) !== request.session_id) {
+      return { status: "committed", error: uiText("project_work_inconsistent") }
+    }
+    return { status: "dispatched" }
   },
   async inspect(id: string, snapshot: SnapshotRef, signal?: AbortSignal): Promise<BoardWorkView> {
     const result = await apiClient.post<ReadEnvelope<BoardWorkView[]>>("tickets/inspect", {

@@ -65,6 +65,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const [binding, setBinding] = createSignal<{
     request: BindWorkSessionRequest
     status: "sending" | "dispatched" | "failed" | "stale"
+    committed?: boolean
     error?: string
     rejectedSnapshot?: SnapshotRef
   }>()
@@ -73,7 +74,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     () => props.project.id, cancelled, filter, () => props.ownerAccess,
     (displayed) => {
       const id = selectedId(), attempt = binding()
-      const boundDetail = attempt?.status === "dispatched" && attempt.request.work_id === id
+      const boundDetail = attempt?.committed && attempt.request.work_id === id
       return !planningOpen() && (!id || boundDetail || !displayed.data.rows.some((row) => row.ticket.id === id))
     },
   )
@@ -94,12 +95,17 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   }
   const canBind = () => {
     const ticket = selected()?.ticket
-    const attempt = matchingBinding()
-    return binding()?.status !== "dispatched" && bindingTarget()
-      && (attempt?.status === "failed" || (ticket?.kind === "work" && !ticket.active_assignment
+    const active = binding(), attempt = matchingBinding()
+    if (!bindingTarget() || active?.status === "dispatched" || (active?.committed && active !== attempt)) return false
+    return attempt?.status === "failed" || (ticket?.kind === "work" && !ticket.active_assignment
         && !ticket.paused && !ticket.archived && (ticket.state === "draft" || ticket.state === "ready")
-        && (attempt?.status !== "stale" || page()?.snapshot !== attempt.rejectedSnapshot)))
+        && (attempt?.status !== "stale" || page()?.snapshot !== attempt.rejectedSnapshot))
   }
+  const refreshBinding = (request: BindWorkSessionRequest) => void board.refreshLoaded(() => {
+    const target = props.executionSession, id = selectedId()
+    return target?.id === request.session_id && target.createdAt === request.session_created_at
+      && target.projectId === request.project_id && (!id || id === request.work_id)
+  })
   const bindSession = async () => {
     const target = bindingTarget(), ticket = selected()?.ticket
     const attempt = matchingBinding()
@@ -108,26 +114,26 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       operation_id: crypto.randomUUID(), project_id: target.projectId, work_id: ticket.id,
       expected_record_revision: ticket.record_revision, session_id: target.id, session_created_at: target.createdAt,
     }
-    const refreshBinding = () => {
-      const id = selectedId()
-      if (props.executionSession === target && (!id || id === request.work_id)) void board.refreshLoaded()
-    }
-    setBinding({ request, status: "sending" })
+    const committed = attempt?.committed
+    setBinding({ request, status: "sending", committed })
     try {
-      await projectBoardClient.bindExecutionSession(request)
+      const result = await projectBoardClient.bindExecutionSession(request)
       if (binding()?.request === request) {
-        setBinding({ request, status: "dispatched" })
-        refreshBinding()
+        setBinding(result.status === "dispatched"
+          ? { request, status: "dispatched", committed: true }
+          : { request, status: "failed", committed: true, error: result.error })
+        refreshBinding(request)
       }
     } catch (failure) {
       if (binding()?.request !== request) return
       const message = getErrorMessage(failure)
-      if (isApiError(failure) && failure.status === 409 && message === "revision_conflict") {
+      if (!committed && isApiError(failure) && failure.status === 409 && message === "revision_conflict") {
         // Bamboo rejected the stale card before committing this operation.
         setBinding({ request, status: "stale", error: text("project_work_bind_revision_conflict"), rejectedSnapshot: page()?.snapshot })
-        refreshBinding()
+        refreshBinding(request)
       } else {
-        setBinding({ request, status: "failed", error: message })
+        setBinding({ request, status: "failed", committed, error: message })
+        if (committed) refreshBinding(request)
       }
     }
   }
@@ -171,8 +177,8 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     setSelectedId(id)
     const attempt = matchingBinding()
     if (attempt?.status === "stale" && page()?.snapshot === attempt.rejectedSnapshot
-      || attempt?.status === "dispatched" && selected()?.ticket.record_revision === attempt.request.expected_record_revision) {
-      void board.refreshLoaded()
+      || attempt?.committed && selected()?.ticket.record_revision === attempt.request.expected_record_revision) {
+      refreshBinding(attempt.request)
     }
     requestAnimationFrame(() => {
       if (selectedId() === id && root?.isConnected) {

@@ -302,6 +302,7 @@ test("an existing Project conversation can be bound to Work and reopened from it
 
   const workId = "existing-work"
   let committed = false
+  let admitted = false
   let recordRevision = 7
   const snapshot = () => ({ commit: "board-" + recordRevision, seq: recordRevision, authority_epoch: 1 })
   const envelope = () => ({ snapshot: snapshot(), index_seq: snapshot().seq, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null })
@@ -328,8 +329,8 @@ test("an existing Project conversation can be bound to Work and reopened from it
   })
   await page.route("**/api/v1/tickets/inspect", (route) => route.fulfill({ json: {
     ...envelope(), data: [{ ticket: ticket(), requests: [], submissions: [], assignments: committed ? [{
-      id: "assignment", work_id: workId, state: "running", generation: 1, authority_epoch: 1, contract_revision: 1,
-      process_stopped: false, runtime: { session_id: session.id, run_id: "next-run" }, workspace: null,
+      id: "assignment", work_id: workId, state: admitted ? "running" : "outcome_unknown", generation: 1, authority_epoch: 1, contract_revision: 1,
+      process_stopped: false, runtime: admitted ? { session_id: session.id, run_id: "next-run" } : null, workspace: null,
     }] : [] }],
   } }))
   await page.route("**/api/v1/tickets/changes", (route) => route.fulfill({ json: { ...envelope(), data: [] } }))
@@ -342,11 +343,14 @@ test("an existing Project conversation can be bound to Work and reopened from it
       recordRevision++
       return route.fulfill({ status: 409, json: { error: { message: "revision_conflict", type: "api_error" } } })
     }
+    admitted = committed
     committed = true
     recordRevision++
     return route.fulfill({ json: {
       status: "accepted_for_dispatch", receipt: { operation_id: "bind-work-session/" + request.operation_id, ids: { assignment: "assignment" } },
-      errors: [], runtime: [{ observation: { status: "pending", session_id: session.id } }],
+      errors: [], runtime: [{ observation: admitted
+        ? { status: "pending", session_id: session.id }
+        : { status: "outcome_unknown", reason: "Work was bound but could not confirm the activation" } }],
     } })
   })
 
@@ -366,8 +370,12 @@ test("an existing Project conversation can be bound to Work and reopened from it
   await board.getByRole("button", { name: "重试", exact: true }).click()
   await expect(board.getByRole("alert")).toContainText("Work 已更新")
   await board.getByRole("button", { name: "绑定并启动", exact: true }).click()
+  await expect(board.getByRole("alert")).toContainText("Work was bound but could not confirm the activation")
+  await expect(board.getByTestId("assignment-current").getByText("assignment", { exact: true })).toBeVisible()
+  await expect(board.getByRole("button", { name: "打开已核验会话" })).toHaveCount(0)
+  await board.getByRole("button", { name: "重试", exact: true }).click()
   await expect(board.getByText("Work 已派发到原会话。")).toBeVisible()
-  expect(requests).toHaveLength(3)
+  expect(requests).toHaveLength(4)
   expect(requests[0]).toMatchObject({
     project_id: project.id, work_id: workId, expected_record_revision: 7,
     session_id: session.id, session_created_at: session.created_at, operation_id: expect.any(String),
@@ -375,6 +383,7 @@ test("an existing Project conversation can be bound to Work and reopened from it
   expect(requests[1]).toEqual(requests[0])
   expect(requests[2]).toMatchObject({ ...requests[0], expected_record_revision: 8, operation_id: expect.any(String) })
   expect(requests[2].operation_id).not.toBe(requests[0].operation_id)
+  expect(requests[3]).toEqual(requests[2])
   const openSession = board.getByRole("button", { name: "打开已核验会话" })
   await expect(openSession).toBeVisible()
   await info.attach("original-execution-session-work", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
