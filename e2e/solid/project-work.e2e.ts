@@ -340,9 +340,15 @@ test("an existing Project conversation can be bound to Work and reopened from it
     return route.fulfill({ json: response })
   })
   await page.route("**/api/v1/tickets/inspect", (route) => {
-    const revision = Number(route.request().postDataJSON().fixed_commit.slice("board-".length))
+    const query = route.request().postDataJSON()
+    const revision = Number(query.fixed_commit.slice("board-".length))
+    const original = query.ids[0] === workId
+    const visible = original ? ticket(revision) : {
+      ...ticket(revision), id: query.ids[0], state: "ready", generation: 0, active_assignment: null,
+      contract: { ...ticket(revision).contract, title: "Another Work" },
+    }
     return route.fulfill({ json: {
-      ...envelope(revision), data: [{ ticket: ticket(revision), requests: [], submissions: [], assignments: revision >= 9 ? [{
+      ...envelope(revision), data: [{ ticket: visible, requests: [], submissions: [], assignments: original && revision >= 9 ? [{
         id: "assignment", work_id: workId, state: revision >= 10 ? "running" : "outcome_unknown", generation: 1, authority_epoch: 1, contract_revision: 1,
         process_stopped: false, runtime: revision >= 10 ? { session_id: session.id, run_id: "next-run" } : null, workspace: null,
       }] : [] }],
@@ -360,10 +366,12 @@ test("an existing Project conversation can be bound to Work and reopened from it
     if (requests.length === 3) {
       dispatchStarted.resolve()
       await dispatchReply.promise
+      committed = true
+      recordRevision++
+      return route.abort("failed")
     }
-    admitted = committed
-    committed = true
-    recordRevision++
+    admitted = requests.length === 5
+    if (admitted) recordRevision++
     return route.fulfill({ json: {
       status: "accepted_for_dispatch", receipt: { operation_id: "bind-work-session/" + request.operation_id, ids: { assignment: "assignment" } },
       errors: [], runtime: [{ observation: admitted
@@ -395,16 +403,24 @@ test("an existing Project conversation can be bound to Work and reopened from it
     await pageStarted.promise
     await board.getByRole("button", { name: /Review the existing solution/ }).click()
     dispatchReply.resolve()
-    await expect(board.getByRole("alert")).toContainText("Work was bound but could not confirm the activation")
+    await expect(board.getByRole("alert")).toContainText("A network error prevented the request")
   } finally {
     dispatchReply.resolve()
     pageReply.resolve()
   }
   await expect(board.getByTestId("assignment-current").getByText("assignment", { exact: true })).toBeVisible()
   await expect(board.getByRole("button", { name: "打开已核验会话" })).toHaveCount(0)
+  await board.getByRole("button", { name: "关闭详情", exact: true }).click()
+  await board.getByRole("button", { name: /Another Work/ }).click()
+  await expect(board.getByText("请先重试「Review the existing solution」的绑定，再选择其他 Work。")).toBeVisible()
+  await expect(board.getByRole("button", { name: "绑定并启动", exact: true })).toHaveCount(0)
+  await board.getByRole("button", { name: "关闭详情", exact: true }).click()
+  await board.getByRole("button", { name: /Review the existing solution/ }).click()
+  await board.getByRole("button", { name: "重试", exact: true }).click()
+  await expect(board.getByRole("alert")).toContainText("Work was bound but could not confirm the activation")
   await board.getByRole("button", { name: "重试", exact: true }).click()
   await expect(board.getByText("Work 已派发到原会话。")).toBeVisible()
-  expect(requests).toHaveLength(4)
+  expect(requests).toHaveLength(5)
   expect(requests[0]).toMatchObject({
     project_id: project.id, work_id: workId, expected_record_revision: 7,
     session_id: session.id, session_created_at: session.created_at, operation_id: expect.any(String),
@@ -413,6 +429,7 @@ test("an existing Project conversation can be bound to Work and reopened from it
   expect(requests[2]).toMatchObject({ ...requests[0], expected_record_revision: 8, operation_id: expect.any(String) })
   expect(requests[2].operation_id).not.toBe(requests[0].operation_id)
   expect(requests[3]).toEqual(requests[2])
+  expect(requests[4]).toEqual(requests[2])
   const openSession = board.getByRole("button", { name: "打开已核验会话" })
   await expect(openSession).toBeVisible()
   await info.attach("original-execution-session-work", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })

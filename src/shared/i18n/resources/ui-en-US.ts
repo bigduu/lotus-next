@@ -309,6 +309,7 @@ export const uiEnUs = {
   "project_work_bind_and_start": "Bind and start",
   "project_work_bind_dispatched": "Work dispatched to the original session.",
   "project_work_bind_revision_conflict": "The Work changed. Review the current card before binding again.",
+  "project_work_bind_retry_first": "Retry the binding for {{work}} before choosing another Work.",
   "project_work_bind_unavailable": "Work session binding is currently unavailable.",
   "project_work_loading": "Loading Work…",
   "project_work_continue_in_codex": "Continue in Codex",
