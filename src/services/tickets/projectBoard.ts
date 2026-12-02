@@ -32,7 +32,28 @@ export interface ProjectBoardData {
   counts: Record<BoardStage | "blocked" | "cancelled" | "total", number>
   rows: ProjectBoardRow[]
 }
-export type ProjectBoardPage = ReadEnvelope<ProjectBoardData> & { codex_handoff_available?: boolean }
+export type ProjectBoardPage = ReadEnvelope<ProjectBoardData> & {
+  codex_handoff_available?: boolean
+  bind_execution_session_available?: boolean
+}
+
+export const WORK_SESSION_BINDING_FEATURE = "work_session_binding"
+
+export interface WorkExecutionSession {
+  id: string
+  title: string
+  createdAt: string
+  projectId: string
+}
+
+export interface BindWorkSessionRequest {
+  operation_id: string
+  project_id: string
+  work_id: string
+  expected_record_revision: number
+  session_id: string
+  session_created_at: string
+}
 export interface BoardAssignment {
   id: string
   state: string
@@ -84,6 +105,23 @@ export const projectBoardClient = {
     if (Object.keys(previous.data.counts).some((key) => result.data.counts[key as keyof ProjectBoardData["counts"]] !== previous.data.counts[key as keyof ProjectBoardData["counts"]])
       || result.data.rows.some((row) => previous.data.rows.some((old) => old.ticket.id === row.ticket.id))) throw new Error(uiText("project_work_inconsistent"))
     return { ...result, data: { ...result.data, rows: [...previous.data.rows, ...result.data.rows] } }
+  },
+  async bindExecutionSession(request: BindWorkSessionRequest): Promise<void> {
+    const result = await apiClient.post<{
+      status: string
+      receipt: { operation_id: string; ids: { assignment?: string } }
+      errors: { reason: string }[]
+      runtime: { observation: { status: string; reason?: string; session_id?: string; receipt?: { session_id: string } } }[]
+    }>("tickets/bind-work-session", request)
+    if (result.status !== "accepted_for_dispatch"
+      || result.receipt?.operation_id !== ("bind-work-session/" + request.operation_id)
+      || !result.receipt.ids?.assignment) throw new Error(uiText("project_work_inconsistent"))
+    if (result.errors[0]) throw new Error(result.errors[0].reason)
+    const observation = result.runtime[0]?.observation
+    if (observation?.status === "outcome_unknown") throw new Error(observation.reason ?? uiText("project_work_inconsistent"))
+    if ((observation?.receipt?.session_id ?? observation?.session_id) !== request.session_id) {
+      throw new Error(uiText("project_work_inconsistent"))
+    }
   },
   async inspect(id: string, snapshot: SnapshotRef, signal?: AbortSignal): Promise<BoardWorkView> {
     const result = await apiClient.post<ReadEnvelope<BoardWorkView[]>>("tickets/inspect", {

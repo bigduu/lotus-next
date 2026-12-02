@@ -7,7 +7,8 @@ import { isCommandComposing } from "@/lib/commandComposition"
 import type { WorkCommandContext } from "@/lib/project-work/projectWorkControls"
 import { ticketWorkLabels } from "@services/tickets/ticketWorkLabels"
 import type { ProjectManifest } from "@services/project"
-import { boardCountsKnown, type BoardStage, type ProjectBoardRow } from "@services/tickets/projectBoard"
+import { boardCountsKnown, projectBoardClient, type BindWorkSessionRequest, type BoardStage, type ProjectBoardRow, type WorkExecutionSession } from "@services/tickets/projectBoard"
+import { getErrorMessage, isApiError } from "@services/api"
 import type { SprintFilter } from "@services/tickets/sprints"
 import type { SnapshotRef } from "@services/tickets/types"
 
@@ -32,6 +33,7 @@ export interface ProjectWorkBoardProps {
   ownerAccess: boolean
   controls?: ProjectWorkBoardControls
   onOpenSession?: OpenWorkSession
+  executionSession?: WorkExecutionSession
 }
 
 const stages = {
@@ -60,18 +62,75 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [filter, setFilter] = createSignal<SprintFilter | null>(null)
   const [planningOpen, setPlanningOpen] = createSignal(false)
+  const [binding, setBinding] = createSignal<{
+    request: BindWorkSessionRequest
+    status: "sending" | "dispatched" | "failed" | "stale"
+    error?: string
+    rejectedSnapshot?: SnapshotRef
+  }>()
   const scan = createProjectScan(() => props.ownerAccess && props.project.status === "active" ? props.project.id : "")
   const board = createProjectWorkBoard(
     () => props.project.id, cancelled, filter, () => props.ownerAccess,
     (displayed) => {
-      const id = selectedId()
-      return !planningOpen() && (!id || !displayed.data.rows.some((row) => row.ticket.id === id))
+      const id = selectedId(), attempt = binding()
+      const boundDetail = attempt?.status === "dispatched" && attempt.request.work_id === id
+      return !planningOpen() && (!id || boundDetail || !displayed.data.rows.some((row) => row.ticket.id === id))
     },
   )
   const page = board.page
   const rows = () => page()?.data.rows ?? []
   const unplaced = createMemo(() => rows().filter((row) => row.stage === null))
   const selected = createMemo(() => rows().find((row) => row.ticket.id === selectedId()))
+  const bindingTarget = () => {
+    const session = props.executionSession
+    return props.ownerAccess && props.project.status === "active"
+      && session?.projectId === props.project.id && page()?.bind_execution_session_available === true ? session : undefined
+  }
+  const matchingBinding = () => {
+    const attempt = binding(), target = bindingTarget()
+    return attempt && target && attempt.request.work_id === selectedId()
+      && attempt.request.session_id === target.id && attempt.request.session_created_at === target.createdAt
+      ? attempt : undefined
+  }
+  const canBind = () => {
+    const ticket = selected()?.ticket
+    const attempt = matchingBinding()
+    return binding()?.status !== "dispatched" && bindingTarget()
+      && (attempt?.status === "failed" || (ticket?.kind === "work" && !ticket.active_assignment
+        && !ticket.paused && !ticket.archived && (ticket.state === "draft" || ticket.state === "ready")
+        && (attempt?.status !== "stale" || page()?.snapshot !== attempt.rejectedSnapshot)))
+  }
+  const bindSession = async () => {
+    const target = bindingTarget(), ticket = selected()?.ticket
+    const attempt = matchingBinding()
+    if (!target || !ticket || !canBind() || board.busy() || binding()?.status === "sending" || !navigator.onLine) return
+    const request = attempt?.status === "failed" ? attempt.request : {
+      operation_id: crypto.randomUUID(), project_id: target.projectId, work_id: ticket.id,
+      expected_record_revision: ticket.record_revision, session_id: target.id, session_created_at: target.createdAt,
+    }
+    const refreshBinding = () => {
+      const id = selectedId()
+      if (props.executionSession === target && (!id || id === request.work_id)) void board.refreshLoaded()
+    }
+    setBinding({ request, status: "sending" })
+    try {
+      await projectBoardClient.bindExecutionSession(request)
+      if (binding()?.request === request) {
+        setBinding({ request, status: "dispatched" })
+        refreshBinding()
+      }
+    } catch (failure) {
+      if (binding()?.request !== request) return
+      const message = getErrorMessage(failure)
+      if (isApiError(failure) && failure.status === 409 && message === "revision_conflict") {
+        // Bamboo rejected the stale card before committing this operation.
+        setBinding({ request, status: "stale", error: text("project_work_bind_revision_conflict"), rejectedSnapshot: page()?.snapshot })
+        refreshBinding()
+      } else {
+        setBinding({ request, status: "failed", error: message })
+      }
+    }
+  }
   const detailKey = createMemo(() => {
     const item = selected()?.ticket
     const snapshot = page()?.snapshot
@@ -110,6 +169,11 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   let root: HTMLDivElement | undefined
   const openDetails = (id: string) => {
     setSelectedId(id)
+    const attempt = matchingBinding()
+    if (attempt?.status === "stale" && page()?.snapshot === attempt.rejectedSnapshot
+      || attempt?.status === "dispatched" && selected()?.ticket.record_revision === attempt.request.expected_record_revision) {
+      void board.refreshLoaded()
+    }
     requestAnimationFrame(() => {
       if (selectedId() === id && root?.isConnected) {
         root.querySelector<HTMLElement>("[data-project-work-task-detail]")?.focus()
@@ -183,6 +247,13 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             scan.refresh()
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
+      <Show when={props.executionSession && page() && binding()?.status !== "dispatched"}>{(_ready) => (
+        <p class="mb-3 text-sm text-muted-foreground">
+          {bindingTarget()
+            ? text("project_work_select_binding", { session: props.executionSession!.title })
+            : text("project_work_bind_unavailable")}
+        </p>
+      )}</Show>
       <Show when={props.ownerAccess && props.project.status === "active"}>
         <ProjectScanSummary scan={scan} />
       </Show>
@@ -264,6 +335,22 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             closeDetails()
           }
         }}>
+          <Show when={canBind() || matchingBinding()}>
+            <div class="mb-3 grid gap-2">
+              <Show when={matchingBinding()?.status === "dispatched"} fallback={
+                <Show when={canBind()}>
+                  <Button type="button" class="justify-self-start" disabled={board.busy() || binding()?.status === "sending"} onClick={() => void bindSession()}>
+                    {text(matchingBinding()?.status === "failed" ? "retry_b8784c8d" : "project_work_bind_and_start")}
+                  </Button>
+                </Show>
+              }>
+                <p role="status" class="text-sm">{text("project_work_bind_dispatched")}</p>
+              </Show>
+              <Show when={matchingBinding()?.error}>{(error) => (
+                <p role="alert" class="text-sm text-destructive">{error()}</p>
+              )}</Show>
+            </div>
+          </Show>
           <WorkDetails row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
             canHandoff={props.ownerAccess && page()?.codex_handoff_available === true}
             onOpenSession={props.onOpenSession} onClose={closeDetails} />
