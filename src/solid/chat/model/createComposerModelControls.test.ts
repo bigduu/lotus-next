@@ -230,6 +230,7 @@ it("discards an old model error after navigation away and back to the same sessi
   expect(controls.busy).toBe(true)
   setCurrent(savedChat("B", { kind: "child" }))
   flush()
+  expect(controls.pendingSessionId).toBe("A")
   setCurrent(origin)
   flush()
   reject(new Error("A's old model save failed"))

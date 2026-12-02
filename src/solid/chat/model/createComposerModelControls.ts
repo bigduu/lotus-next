@@ -48,7 +48,8 @@ export function createComposerModelControls(input: {
   })
 
   let modelSaveActive = false
-  const [modelSaving, setModelSaving] = createSignal(false)
+  const [modelSavingSession, setModelSavingSession] = createSignal<string | null>(null)
+  const modelSaving = () => modelSavingSession() !== null
   const sessionScope = createMemo(() => ({ id: sessionId(), createdAt: input.chat.currentChat?.createdAtExact }), {
     equals: (previous, next) => previous.id === next.id && previous.createdAt === next.createdAt,
   })
@@ -108,7 +109,7 @@ export function createComposerModelControls(input: {
     }
     if (getRootModeFenceState(id) !== "clear") return
     modelSaveActive = true
-    setModelSaving(true)
+    setModelSavingSession(id)
     setModelError(null)
     try {
       await appStore.getState().changeSessionModel(id, admitted, root.liveModelSelection)
@@ -116,7 +117,7 @@ export function createComposerModelControls(input: {
       if (sessionScope() === scope) setModelError({ scope, details: getErrorMessage(error) })
     } finally {
       modelSaveActive = false
-      setModelSaving(false)
+      setModelSavingSession(null)
     }
   }
 
@@ -129,6 +130,7 @@ export function createComposerModelControls(input: {
     get modelDisabled() { return modelDisabled() },
     get readOnlyPicker() { return readOnlyPicker() },
     get busy() { return busy() },
+    get pendingSessionId() { return thinking.busy ? sessionId() : modelSavingSession() },
     get rootAdmissionBlocked() { return rootAdmissionBlocked() },
     get requestValue() { return thinking.requestValue },
     get thinkingMode() { return thinking.thinkingMode },
