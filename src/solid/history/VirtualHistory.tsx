@@ -44,12 +44,10 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   const [scrollMargin, setScrollMargin] = createSignal(0)
   const [outsideHistory, setOutsideHistory] = createSignal(0)
   const [prepend, setPrepend] = createSignal<{ entries: readonly T[]; anchors: HistoryReadingAnchor[] } | null>(null)
-  // This visit may publish new anchors into the caller's map. Only the anchor
-  // captured on entry is a restoration request for this viewport.
-  const initialAnchor = untrack(() => props.initialReadingAnchor)
-  const [restoringInitialAnchor, setRestoringInitialAnchor] = createSignal(Boolean(initialAnchor))
+  const [initialAnchorRestored, setInitialAnchorRestored] = createSignal(false)
+  const restoringInitialAnchor = () => !!props.initialReadingAnchor && !initialAnchorRestored()
   const [initialBottom, setInitialBottom] = createSignal<"pending" | "aligning" | "ready">(
-    untrack(() => props.initialContentReady && props.followingLatest && !initialAnchor ? "pending" : "ready"),
+    untrack(() => props.initialContentReady && props.followingLatest && !props.initialReadingAnchor ? "pending" : "ready"),
   )
   const preparingInitialHistory = () => (initialBottom() === "aligning" && !!props.initialContentReady && props.followingLatest)
     || (restoringInitialAnchor() && props.entries.length > 0 && !props.followingLatest)
@@ -71,6 +69,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       // Seed the first virtual window at the reading destination. A cached
       // visit can render its rows before TanStack binds the scroll element.
       initialOffset: () => {
+        const initialAnchor = props.initialReadingAnchor
         const target = initialAnchor ? entries.findIndex((entry) => entry.key === initialAnchor.key) : -1
         if (target < 0 && !props.followingLatest) return 0
         const end = target < 0 ? entries.length : target
@@ -209,17 +208,17 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       const entries = props.entries
       const pending = prepend()
       const rebasing = pending && entries !== pending.entries ? pending : null
-      return { entries, viewport: viewport(), rebasing }
+      return { entries, viewport: viewport(), rebasing, initialAnchor: props.initialReadingAnchor }
     },
-    ({ entries, viewport, rebasing }) => {
-      if (!viewport || (!rebasing && (!restoringInitialAnchor() || !entries.length))) return
+    ({ entries, viewport, rebasing, initialAnchor }) => {
+      if (!viewport || (!rebasing && (!initialAnchor || !entries.length || initialAnchorRestored()))) return
       const view = viewport.ownerDocument.defaultView
       if (!view) return
       const indexes = new Map(entries.map((entry, index) => [entry.key, index]))
       const anchor = rebasing ? rebasing.anchors.find(({ key }) => indexes.has(key)) : initialAnchor
       const index = anchor && indexes.get(anchor.key)
       if (!anchor || index == null) {
-        setRestoringInitialAnchor(false)
+        setInitialAnchorRestored(true)
         if (rebasing) setPrepend(null)
         else props.onMissingReadingAnchor?.()
         return
@@ -229,7 +228,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       let attempts = 0
       let stableFrames = 0
       const finish = () => {
-        setRestoringInitialAnchor(false)
+        setInitialAnchorRestored(true)
         if (rebasing) setPrepend(null)
         listeners.abort()
         view.cancelAnimationFrame(frame)

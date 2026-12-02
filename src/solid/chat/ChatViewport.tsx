@@ -52,7 +52,10 @@ export function ChatViewport(props: {
   const queue = props.guidanceQueue
   const [loadingEarlier, setLoadingEarlier] = createSignal(false)
   const [earlierError, setEarlierError] = createSignal(false)
-  const sticky = createStickyHistoryFollow(untrack(() => !props.initialReadingAnchor))
+  // This visit publishes new positions to the session map. Only its entry
+  // position should restore the main transcript.
+  const initialReadingAnchor = untrack(() => props.initialReadingAnchor)
+  const sticky = createStickyHistoryFollow(!initialReadingAnchor)
   const [aligningSource, setAligningSource] = createSignal(false)
   const [openKeys, setOpenKeys] = createSignal<ReadonlySet<string>>(new Set())
   const disclosure = {
@@ -192,7 +195,7 @@ export function ChatViewport(props: {
         followingLatest={sticky.following()}
         initialContentReady={emptyTranscript() || props.chat.sending || props.pageVisible === false
           ? undefined : savedHistoryContentReady}
-        initialReadingAnchor={props.initialReadingAnchor}
+        initialReadingAnchor={initialReadingAnchor}
         onReadingAnchor={props.onReadingAnchor}
         onMissingReadingAnchor={sticky.resume}
         registerScrollToEntry={(scroll) => { scrollToEntry = scroll ?? undefined }}
