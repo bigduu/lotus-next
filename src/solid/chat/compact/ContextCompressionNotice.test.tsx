@@ -5,7 +5,7 @@ import { changeLocale } from "@shared/i18n/runtime"
 import { uiText } from "@shared/i18n/text"
 import type { ContextCompressionFeedback } from "@/lib/contextCompression"
 import { resetBackendFeatures, setBackendFeatures } from "@/lib/backendFeatures"
-import { agentClient } from "@services/chat/AgentService"
+import { agentClient, type SessionCompactionStatus } from "@services/chat/AgentService"
 import { settleChat } from "../chatInteractionTestHarness"
 import { ContextCompressionNotice } from "./ContextCompressionNotice"
 
@@ -171,6 +171,45 @@ it("keeps one status read when an idle session settles its composer props", asyn
 
   await settleChat(() => setProps({ sessionId: "chat", manualPending: true }))
   expect(readback).toHaveBeenCalledTimes(2)
+})
+
+it("shows a saved attempt when the stream never sends its terminal event", async () => {
+  await changeLocale("en-US")
+  vi.useFakeTimers()
+  setBackendFeatures(["session_compaction_status"])
+  let status: SessionCompactionStatus = {
+    session_id: "chat",
+    configured_strategy: "message_summary",
+    active: null,
+    applied: { id: "previous", strategy: "summary" },
+  }
+  vi.spyOn(agentClient, "getSessionCompactionStatus").mockImplementation(async () => status)
+  const running: Props = { sessionId: "chat", runActive: true, feedback: { status: "running" } }
+  const ended: Props = { sessionId: "chat", feedback: { status: "unconfirmed" } }
+
+  await render(undefined, "chat")
+  expect(host.querySelector("button")).not.toBeNull()
+  await settleChat(() => setProps(running))
+  expect(host.textContent).toBe("")
+
+  status = { ...status, active: { id: "attempt", strategy: "message_summary", phase: "saving", elapsed_ms: 8_000 } }
+  await settleChat(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(host.textContent).toContain(uiText("compact_status_saving"))
+
+  status = { ...status, active: null, applied: { id: "attempt", strategy: "message_summary" } }
+  await settleChat(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(host.querySelector("button")).not.toBeNull()
+  expect(host.textContent).toContain(uiText("compact_status_applied", {
+    strategy: uiText("context_message_summary_label"),
+  }))
+  await settleChat(() => setProps(ended))
+  expect(host.querySelector("button")).not.toBeNull()
+  expect(host.textContent).not.toContain(uiText("context_compression_notice_unconfirmed"))
+
+  await settleChat(() => setProps(running))
+  expect(host.textContent).toBe("")
+  await settleChat(() => setProps(ended))
+  expect(host.textContent).toBe(uiText("context_compression_notice_unconfirmed"))
 })
 
 it("rediscovers a running compaction after transient errors on reopen", async () => {

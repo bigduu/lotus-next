@@ -85,11 +85,21 @@ export function ContextCompressionNotice(props: {
   const visit = createMemo(() => ({ id: supported() ? props.sessionId : null }), {
     equals: (previous, next) => previous?.id === next.id,
   })
-  const [observation, setObservation] = createSignal<{ visit: ReturnType<typeof visit>; status: SessionCompactionStatus }>()
+  const [observation, setObservation] = createSignal<{
+    visit: ReturnType<typeof visit>
+    status: SessionCompactionStatus
+    attemptId?: string
+  }>()
   const [uncertainty, setUncertainty] = createSignal<ReturnType<typeof visit>>()
-  const status = () => {
+  const currentObservation = () => {
     const read = observation()
-    return read?.visit === visit() ? read.status : undefined
+    return read?.visit === visit() ? read : undefined
+  }
+  const status = () => currentObservation()?.status
+  const confirmed = () => {
+    const read = currentObservation()
+    return read?.attemptId !== undefined && read.status.active === null
+      && read.status.applied?.id === read.attemptId
   }
   const streamRunning = () => props.feedback?.status === "running"
   const readScope = createMemo(() => ({
@@ -106,8 +116,12 @@ export function ContextCompressionNotice(props: {
   // strategies. Scope discovery, focus refresh and asynchronous polls to
   // this exact session visit, even if the user switches away and back.
   createEffect(readScope,
-    ({ visit: origin, awaitingAttempt }) => {
+    ({ visit: origin, awaitingAttempt }, previousScope) => {
       if (!origin.id) return
+      if (awaitingAttempt && !previousScope?.awaitingAttempt) {
+        const read = untrack(currentObservation)
+        if (read?.attemptId && !read.status.active) setObservation({ ...read, attemptId: undefined })
+      }
       const sessionId = origin.id
       const controller = new AbortController()
       let timer: number | undefined
@@ -123,9 +137,13 @@ export function ContextCompressionNotice(props: {
         try {
           const value = await agentClient.getSessionCompactionStatus(sessionId, controller.signal)
           if (!current()) return
-          shouldPoll = awaitingAttempt || value.active !== null
+          const prior = untrack(currentObservation)
+          const savedId = value.applied?.id
+          const savedDuringAttempt = awaitingAttempt && prior && savedId !== prior.status.applied?.id
+          const attemptId = value.active?.id ?? (savedDuringAttempt ? savedId : prior?.attemptId)
+          shouldPoll = value.active !== null || (awaitingAttempt && (!savedId || savedId !== attemptId))
           consecutiveFailures = 0
-          setObservation({ visit: origin, status: value })
+          setObservation({ visit: origin, status: value, attemptId })
           setUncertainty(undefined)
         } catch {
           if (current()) {
@@ -149,9 +167,11 @@ export function ContextCompressionNotice(props: {
     })
 
   const uncertain = () => visit().id && uncertainty() === visit()
-    && (props.manualPending || streamRunning() || status()?.active || props.feedback?.status === "completed")
+    && (props.manualPending || status()?.active
+      || (!confirmed() && (streamRunning() || props.feedback?.status === "completed")))
   const active = () => uncertain() ? null : status()?.active
-  const observedFeedback = () => visit().id && (props.feedback?.status === "completed" || (streamRunning() && status()))
+  const observedFeedback = () => visit().id && (props.feedback?.status === "completed" || (streamRunning() && status())
+    || (props.feedback?.status === "unconfirmed" && confirmed()))
     ? null : props.feedback
   const spinning = () => !uncertain() && (active() || props.manualPending || observedFeedback()?.status === "running")
   const message = () => {
@@ -161,7 +181,7 @@ export function ContextCompressionNotice(props: {
     if (props.manualPending) return text(visit().id ? "compact_status_preparing" : "compact_in_progress")
     return compressionMessage(text, observedFeedback())
   }
-  const previous = () => message() || readScope().awaitingAttempt ? undefined : status()?.applied
+  const previous = () => message() || (readScope().awaitingAttempt && !confirmed()) ? undefined : status()?.applied
   const pendingStrategy = () => {
     const known = previous()?.strategy
     const configured = status()?.configured_strategy
