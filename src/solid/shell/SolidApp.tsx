@@ -47,7 +47,7 @@ import { LazyTicketWorkPanel } from "../workbench/work/LazyTicketWorkPanel"
 import { TicketWorkAvailability } from "../workbench/work/TicketWorkAvailability"
 import { SupervisorOverview } from "../workbench/work/SupervisorOverview"
 import type { PendingRequest } from "@services/tickets/types"
-import { createRunInteractionTimeline, RunInteractions } from "../chat/RunInteractions"
+import { createRunInteractionTimeline } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "../settings/SettingsPage"
@@ -1280,7 +1280,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               }} />
           )}</Show>
           </Show>
-          <RunInteractions chat={chat} />
           <Show when={currentSession()} keyed>
             {(sessionId) => <SessionVersionMigrationGate sessionId={sessionId} state={chat.executionCompatibility} />}
           </Show>

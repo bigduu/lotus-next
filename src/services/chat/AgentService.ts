@@ -913,6 +913,7 @@ export interface SessionSummary {
   /** Root mode operation CAS fields; authoritative only on session detail. */
   root_mode_transition_epoch?: number | null;
   root_mode_birth_token?: string | null;
+  live_model_selection?: boolean;
   /**
    * SubAgent profile id for child sessions (e.g. "general-purpose", "plan").
    * Mirrored from the child session's metadata into the global SessionIndexEntry,

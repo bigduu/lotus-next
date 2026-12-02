@@ -436,6 +436,8 @@ export function createChat(
   const [sending, setSending] = createSignal(false)
   const { rate: outputRate, record: recordOutput, reset: resetOutputRate } = createOutputRate(sid, () => (sending() || currentChat()?.isRunning === true) && streamSid() === sid())
   const [submissionPending, setSubmissionPending] = createSignal(false)
+  const [modelSelectionSession, setModelSelectionSession] = createSignal<string | null>(null)
+  const modelSelectionPending = () => Boolean(modelSelectionSession() && modelSelectionSession() === sid())
   const [sendFailures, setSendFailures] = createSignal<ReadonlyMap<string | null, SendFailure>>(new Map())
   const [pendingApproval, setPendingApproval] = createSignal<PendingApproval | null>(null)
   const [approvalSubmission, setApprovalSubmission] = createSignal<{
@@ -2961,7 +2963,7 @@ export function createChat(
   ) => {
     const current = questionStateRef.current
     const { scope, question } = current
-    if (!scope.sessionId || isSessionExecutionBlocked(scope.sessionId) || !ownsQuestionScope(scope) || !question
+    if (modelSelectionPending() || !scope.sessionId || isSessionExecutionBlocked(scope.sessionId) || !ownsQuestionScope(scope) || !question
         || questionSubmitRef.current || current.loading || current.submitting) return
     const key = questionKey(question)
     if (!displayedScope || !sameQuestionScope(displayedScope, scope) || displayedKey !== key) return
@@ -3051,7 +3053,7 @@ export function createChat(
 
   const respondApproval = async (approved: boolean) => {
       const pa = pendingApproval()
-      if (!pa || isSessionExecutionBlocked(pa.childSessionId) || approvalSubmitRef.current) return
+      if (modelSelectionPending() || !pa || isSessionExecutionBlocked(pa.childSessionId) || approvalSubmitRef.current) return
       approvalSubmitRef.current = pa
       setApprovalSubmission({ request: pa, submitting: true, error: null })
       try {
@@ -3134,6 +3136,8 @@ export function createChat(
     get questionCanRetry() { return !!visibleQuestionState()?.retry },
     refreshQuestion,
     get retryQuestion() { return questionActions().retry },
+    get modelSelectionPending() { return modelSelectionPending() },
+    setModelSelectionSession,
     get pendingApproval() { return pendingApproval() },
     get approvalSubmitting() { return approvalSubmission()?.submitting ?? false },
     get approvalError() { return approvalSubmission()?.request === pendingApproval() ? approvalSubmission()?.error ?? null : null },

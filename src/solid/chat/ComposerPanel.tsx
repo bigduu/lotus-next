@@ -22,6 +22,7 @@ import { GuidanceQueueControls, GuidanceTimingControl } from "./guidance/Guidanc
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import type { createTicketIngress } from "./createTicketIngress"
 import { createComposerModelControls } from "./model/createComposerModelControls"
+import { RunInteractions, visibleQuestion } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import type { createChat } from "./createChat"
@@ -148,8 +149,9 @@ export function ComposerPanel(props: {
   const [worktreeNotice, setWorktreeNotice] = createSignal<{ message: string; isCurrent: () => boolean } | null>(null)
   const queue = props.guidanceQueue
   const queuedSend = () => !props.semantic && Boolean(props.chat.currentSessionId && (running() || queue.hasUnconfirmed))
-  const interactionBlocked = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval ||
-    props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId))
+  const awaitingInteraction = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval)
+  const incompatible = () => props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId)
+  const interactionBlocked = () => awaitingInteraction() || incompatible()
   const [predict, setPredict] = createSignal(getDraftCompletionEnabled())
   const [submitting, setSubmitting] = createSignal(false)
   let active = false
@@ -163,9 +165,12 @@ export function ComposerPanel(props: {
     chat: props.chat,
     draftKey,
     root: props.rootAuthority,
-    disabled: () => interactionBlocked() || running() || submitting() || props.chat.submissionPending ||
+    running: () => running() || awaitingInteraction(),
+    disabled: () => incompatible() || submitting() || props.chat.submissionPending || props.chat.questionSubmitting || props.chat.approvalSubmitting ||
       queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
   })
+  createEffect(() => models.pendingSessionId,
+    (id) => { props.chat.setModelSelectionSession?.(id) })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
     ([, active]) => { props.onModelFailureChange?.(active) })
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
@@ -379,7 +384,10 @@ export function ComposerPanel(props: {
     </div>
   )
 
-  return (
+  const pickerInQuestion = () => props.rootAuthority.liveModelSelection && visibleQuestion(props.chat)?.interaction_kind === "clarification"
+  const picker = () => <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
+  return (<>
+    <RunInteractions chat={props.chat} modelPicker={() => <Show when={pickerInQuestion()}>{picker()}</Show>} />
     <div ref={(element) => { column = element }} data-composer-region="" data-composer-column=""
       data-composer-compact={String(compactToolbar())}
       class="chat-column relative min-w-0 shrink-0 pb-3 pt-1">
@@ -528,7 +536,7 @@ export function ComposerPanel(props: {
               const id = props.chat.currentSessionId
               if (id) props.onOpenGoal(id)
             }} />
-            <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
+            <Show when={!pickerInQuestion()}>{picker()}</Show>
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactToolbar()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="size-8 rounded-full" type="button"
@@ -568,5 +576,5 @@ export function ComposerPanel(props: {
         </div>
       </div>
     </div>
-  )
+  </>)
 }

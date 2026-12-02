@@ -60,7 +60,7 @@ export interface ChatSlice {
     options?: { skipBackendPatch?: boolean },
   ) => void;
   /** Persist a model choice before showing it as the session's active model. */
-  changeSessionModel: (sessionId: string, model: ProviderModelRef) => Promise<void>;
+  changeSessionModel: (sessionId: string, model: ProviderModelRef, liveModelSelection?: boolean) => Promise<void>;
   /** Persist a session reasoning override; null restores inherited/Auto mode. */
   changeSessionReasoningEffort: (
     sessionId: string,

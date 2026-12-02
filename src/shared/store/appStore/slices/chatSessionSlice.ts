@@ -397,13 +397,13 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     }
   },
 
-  changeSessionModel: async (sessionId, model) => {
+  changeSessionModel: async (sessionId, model, liveModelSelection = false) => {
     const chat = get().chats.find((item) => item.id === sessionId);
     const { providerSnapshot, providerStatus } = providerStore.getState();
     const nextRef = providerStatus === "ready"
       ? resolveAdmittedModelRef(providerSnapshot, model)
       : undefined;
-    if (!nextRef || !chat || chat.isRunning) {
+    if (!nextRef || !chat || chat.isRunning && !liveModelSelection) {
       throw new Error("Cannot change this session's model");
     }
 

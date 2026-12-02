@@ -51,7 +51,7 @@ export function ComposerModelControls(props: {
     <ModelEffortPicker modelGroups={props.controls.modelGroups} model={props.controls.model}
       modelProvider={props.controls.modelProvider} onModelChange={(model) => { void props.controls.chooseModel(model) }}
       modelDisabled={props.controls.modelDisabled} allowReadOnly={props.controls.readOnlyPicker} value={thinking().ordinaryValue}
-      allowUltra={root().isRoot} thinkingMode={thinking().thinkingMode}
+      allowUltra={thinking().allowUltra} thinkingMode={thinking().thinkingMode}
       disabled={thinking().disabled} onChange={(selection) => { void thinking().choose(selection) }} />
     <Show when={props.controls.modelError} keyed>
       {(details) => <ModelFailureNotice details={details} onDismiss={props.controls.dismissModelError}
