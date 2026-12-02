@@ -7,7 +7,11 @@ import type { SaveSystemSection } from "./createSystemConfig"
 import { ContextManagementSettings } from "./RuntimeConfigSections"
 
 vi.mock("../../ui/select", () => ({ Select: () => null }))
-vi.mock("../../ui/switch", () => ({ Switch: () => null }))
+vi.mock("../../ui/switch", () => ({
+  Switch: (props: { "aria-label": string; checked: boolean; disabled: boolean; onCheckedChange: (checked: boolean) => void }) =>
+    <button role="switch" aria-label={props["aria-label"]} aria-checked={props.checked ? "true" : "false"} disabled={props.disabled}
+      onClick={() => props.onCheckedChange(!props.checked)} />,
+}))
 
 const cleanups: Array<() => void> = []
 async function settle(action: () => unknown) {
@@ -34,6 +38,8 @@ const saveButton = () =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (button) => button.textContent === "保存"
   )!
+
+const backgroundToggle = () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="异步生成摘要"]')
 
 const click = async (element: HTMLElement) => {
   await settle(async () => {
@@ -117,6 +123,36 @@ describe("ContextManagementSettings", () => {
     expect(save).toHaveBeenCalledWith({ context_management: { strategy: "summary" } })
     expect(choice("summary").checked).toBe(true)
     expect(saveButton().disabled).toBe(true)
+  })
+
+  it("hides the background summary switch when the server does not expose the flag", async () => {
+    await mount({ context_management: { strategy: "message_summary" } }, vi.fn())
+    expect(backgroundToggle()).toBeNull()
+  })
+
+  it("keeps the background summary setting off until explicitly saved, then saves either value", async () => {
+    const save = vi.fn(async (patch: SystemBambooConfig) => patch)
+    await mount({ features: { async_message_summary: false }, context_management: { strategy: "message_summary" } }, save)
+    expect(backgroundToggle()?.getAttribute("aria-checked")).toBe("false")
+    expect(saveButton().disabled).toBe(true)
+
+    for (const enabled of [true, false]) {
+      await click(backgroundToggle()!)
+      expect(save).toHaveBeenCalledTimes(enabled ? 0 : 1)
+      await click(saveButton())
+      expect(save).toHaveBeenLastCalledWith({ features: { async_message_summary: enabled } })
+      expect(backgroundToggle()?.getAttribute("aria-checked")).toBe(String(enabled))
+      expect(saveButton().disabled).toBe(true)
+    }
+  })
+
+  it("keeps the opt-in unsaved when Bamboo fails to confirm it", async () => {
+    const save = vi.fn(async () => ({ features: { async_message_summary: false } }))
+    await mount({ features: { async_message_summary: false }, context_management: { strategy: "message_summary" } }, save)
+    await click(backgroundToggle()!)
+    await click(saveButton())
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("后端未确认异步摘要设置")
+    expect(saveButton().disabled).toBe(false)
   })
 
   it.each([

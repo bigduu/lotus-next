@@ -51,18 +51,33 @@ export function ContextManagementSettings(props: ConfigProps) {
   const initial = readStrategy(props.config) ?? "summary"
   const [selected, setSelected] = createSignal<ContextManagementStrategy>(initial)
   const [persisted, setPersisted] = createSignal(initial)
+  const [persistedAsyncSummary, setPersistedAsyncSummary] = createSignal(props.config.features?.async_message_summary)
+  const [asyncSummary, setAsyncSummary] = createSignal(persistedAsyncSummary() === true)
+  const canEditAsyncSummary = () =>
+    selected() === "message_summary" && persisted() === "message_summary" && typeof persistedAsyncSummary() === "boolean"
+  const asyncSummaryChanged = () => canEditAsyncSummary() && asyncSummary() !== persistedAsyncSummary()
   const action = createSystemAction()
 
-  const save = () => action.run(async () => {
+  const save = () => {
+    if (asyncSummaryChanged()) {
+      const enabled = asyncSummary()
+      return action.run(async () => {
+        const result = await props.saveSection({ features: { async_message_summary: enabled } })
+        if (result.features?.async_message_summary !== enabled) throw new Error(text("context_async_summary_unconfirmed"))
+        setPersistedAsyncSummary(enabled)
+      })
+    }
     const strategy = selected()
-    const patch = strategy === "retrieval_window"
-      ? { strategy, retrieval_window: { history_tool_required: true, fallback_strategy: "none" as const } }
-      : { strategy }
-    const result = await props.saveSection({ context_management: patch })
-    const confirmed = readStrategy(result)
-    if (confirmed !== strategy) throw new Error(text(strategies.find((option) => option.value === strategy)!.unconfirmed))
-    setPersisted(confirmed)
-  }, "compact_status_strategy_saved")
+    return action.run(async () => {
+      const context = strategy === "retrieval_window"
+        ? { strategy, retrieval_window: { history_tool_required: true, fallback_strategy: "none" as const } }
+        : { strategy }
+      const result = await props.saveSection({ context_management: context })
+      const confirmed = readStrategy(result)
+      if (confirmed !== strategy) throw new Error(text(strategies.find((option) => option.value === strategy)!.unconfirmed))
+      setPersisted(confirmed)
+    }, "compact_status_strategy_saved")
+  }
 
   return (
     <SystemSection title={text("context_management_29dde6e6")}>
@@ -80,11 +95,16 @@ export function ContextManagementSettings(props: ConfigProps) {
           </label>
         )}</For>
       </div>
+      <Show when={canEditAsyncSummary()}>
+        <SettingToggle label={text("context_async_summary_label")} description={text("context_async_summary_description")}
+          checked={asyncSummary()} disabled={action.busy()}
+          onChange={(enabled) => { setAsyncSummary(enabled); action.setMessage(null) }} />
+      </Show>
       <p class="text-xs leading-relaxed text-muted-foreground">{text("no_restart_is_needed_changes_apply_to_the_next_run_acti_24de7c6e")}</p>
       <Show when={selected() === "retrieval_window"}>
         <p class="rounded-md bg-muted px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{text("sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0")}</p>
       </Show>
-      <SaveSection action={action} disabled={selected() === persisted()} onSave={() => { void save() }} />
+      <SaveSection action={action} disabled={selected() === persisted() && !asyncSummaryChanged()} onSave={() => { void save() }} />
     </SystemSection>
   )
 }

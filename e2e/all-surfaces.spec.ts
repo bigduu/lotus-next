@@ -236,10 +236,14 @@ test("system settings save and restore all three context-management strategies",
   })
 
   const { surface } = await startRuntime(standaloneScenario)
-  let persistedConfig: Record<string, unknown> = { proxy_auth_mode: "auto" }
+  let persistedConfig: Record<string, unknown> & { features: { async_message_summary: boolean } } = {
+    proxy_auth_mode: "auto",
+    features: { async_message_summary: false },
+  }
   await page.route("**/api/v1/bamboo/config", async (route) => {
     if (route.request().method() === "POST") {
-      persistedConfig = { ...persistedConfig, ...route.request().postDataJSON() }
+      const patch = route.request().postDataJSON()
+      persistedConfig = { ...persistedConfig, ...patch, features: { ...persistedConfig.features, ...patch.features } }
     }
     await route.fulfill({ json: persistedConfig })
   })
@@ -254,12 +258,15 @@ test("system settings save and restore all three context-management strategies",
   const summary = section.getByRole("radio", { name: "完整对话摘要", exact: true })
   const messages = section.getByRole("radio", { name: "消息正文摘要", exact: true })
   const retrieval = section.getByRole("radio", { name: "原文检索窗口", exact: true })
+  const background = section.getByRole("switch", { name: "异步生成摘要", exact: true })
   const savedForNextCompaction = section.getByText("策略已保存，将在下次压缩时使用。", { exact: true })
   await expect(summary).toBeChecked()
+  await expect(background).toHaveCount(0)
   await expect(section.getByText(/从下一次执行开始生效/)).toBeVisible()
 
   await messages.check()
   await expect(messages).toBeChecked()
+  await expect(background).toHaveCount(0)
   await expect(section.getByText(/工具调用与结果退出模型上下文/)).toBeVisible()
   await section.getByRole("button", { name: "保存", exact: true }).click()
   await expect.poll(() => configPatches).toHaveLength(1)
@@ -269,17 +276,35 @@ test("system settings save and restore all three context-management strategies",
   await selectSettingsCategory(surface, "system", "系统")
   await expect(messages).toBeChecked()
   await expect(section.getByRole("button", { name: "保存", exact: true })).toBeDisabled()
-  await messages.scrollIntoViewIfNeeded()
+  await expect(background).not.toBeChecked()
+  await background.check()
+  await section.getByRole("button", { name: "保存", exact: true }).click()
+  await expect.poll(() => configPatches).toHaveLength(2)
+  expect(configPatches[1]).toEqual({ features: { async_message_summary: true } })
+  await expect(section.getByRole("status")).toHaveText("已保存")
+  await selectSettingsCategory(surface, "general", "通用")
+  await selectSettingsCategory(surface, "system", "系统")
+  await expect(background).toBeChecked()
+  await background.scrollIntoViewIfNeeded()
   await testInfo.attach(`context-management-message-summary-${testInfo.project.name}`, {
     body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
   })
+
+  await background.uncheck()
+  await section.getByRole("button", { name: "保存", exact: true }).click()
+  await expect.poll(() => configPatches).toHaveLength(3)
+  expect(configPatches[2]).toEqual({ features: { async_message_summary: false } })
+  await expect(section.getByRole("status")).toHaveText("已保存")
+  await selectSettingsCategory(surface, "general", "通用")
+  await selectSettingsCategory(surface, "system", "系统")
+  await expect(background).not.toBeChecked()
 
   await retrieval.check()
   await expect(section.getByText(/保存后请新建会话/)).toBeVisible()
   await section.getByRole("button", { name: "保存", exact: true }).click()
 
-  await expect.poll(() => configPatches).toHaveLength(2)
-  expect(configPatches[1]).toMatchObject({
+  await expect.poll(() => configPatches).toHaveLength(4)
+  expect(configPatches[3]).toMatchObject({
     context_management: {
       strategy: "retrieval_window",
       retrieval_window: {
@@ -293,8 +318,8 @@ test("system settings save and restore all three context-management strategies",
 
   await summary.check()
   await section.getByRole("button", { name: "保存", exact: true }).click()
-  await expect.poll(() => configPatches).toHaveLength(3)
-  expect(configPatches[2]).toMatchObject({ context_management: { strategy: "summary" } })
+  await expect.poll(() => configPatches).toHaveLength(5)
+  expect(configPatches[4]).toMatchObject({ context_management: { strategy: "summary" } })
   await expect(savedForNextCompaction).toBeVisible()
   await expect(summary).toBeChecked()
 })
