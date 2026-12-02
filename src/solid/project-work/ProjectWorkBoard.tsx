@@ -37,6 +37,14 @@ export interface ProjectWorkBoardProps {
   executionSession?: WorkExecutionSession
 }
 
+interface WorkBindingAttempt {
+  request: BindWorkSessionRequest
+  status: "sending" | "dispatched" | "failed" | "uncertain" | "stale"
+  committed?: boolean
+  error?: string
+  rejectedSnapshot?: SnapshotRef
+}
+
 const stages = {
   todo: { label: "project_work_todo", icon: Circle },
   doing: { label: "project_work_doing", icon: CircleDot },
@@ -63,19 +71,13 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [filter, setFilter] = createSignal<SprintFilter | null>(null)
   const [planningOpen, setPlanningOpen] = createSignal(false)
-  const [viewBinding, setBinding] = createSignal<{
-    request: BindWorkSessionRequest
-    status: "sending" | "dispatched" | "failed" | "uncertain" | "stale"
-    committed?: boolean
-    error?: string
-    rejectedSnapshot?: SnapshotRef
-  }>()
+  const [viewBinding, setBinding] = createSignal<WorkBindingAttempt>()
   const restoredBinding = createMemo(() => {
     const session = props.ownerAccess ? props.executionSession : undefined
     const request = session && readWorkSessionBinding(session)
     return request ? { request, status: "uncertain" as const } : undefined
   })
-  const binding = (): ReturnType<typeof viewBinding> => {
+  const binding = (): WorkBindingAttempt | undefined => {
     const session = props.executionSession, attempt = viewBinding()
     const request = attempt?.request
     return session && request?.session_id === session.id && request.session_created_at === session.createdAt
@@ -107,23 +109,16 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   }
   const retryableBinding = () => {
     const attempt = matchingBinding()
-    return attempt?.status === "failed" || attempt?.status === "uncertain" ? attempt : undefined
+    return attempt?.status === "failed" && !attempt.committed ? attempt : undefined
   }
-  const bindingHint = () => {
-    const attempt = binding(), target = bindingTarget()
-    if (!target) return text("project_work_bind_unavailable")
-    if (attempt?.status === "uncertain") {
-      const workId = attempt.request.work_id
-      const title = rows().find((row) => row.ticket.id === workId)?.ticket.contract.title ?? workId
-      return text("project_work_bind_retry_first", { work: title })
-    }
-    return text("project_work_select_binding", { session: target.title })
+  const bindingToRecover = () => {
+    const attempt = binding()
+    return attempt?.status === "uncertain" || (attempt?.status === "failed" && attempt.committed) ? attempt : undefined
   }
   const canBind = () => {
     const ticket = selected()?.ticket
     const active = binding(), attempt = matchingBinding()
-    if (!bindingTarget() || active?.status === "dispatched"
-      || ((active?.committed || active?.status === "uncertain") && active !== attempt)) return false
+    if (!bindingTarget() || active?.status === "dispatched" || bindingToRecover()) return false
     return Boolean(retryableBinding()) || (ticket?.kind === "work" && !ticket.active_assignment
         && !ticket.paused && !ticket.archived && (ticket.state === "draft" || ticket.state === "ready")
         && (attempt?.status !== "stale" || page()?.snapshot !== attempt.rejectedSnapshot))
@@ -133,14 +128,8 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     return target?.id === request.session_id && target.createdAt === request.session_created_at
       && target.projectId === request.project_id && (!id || id === request.work_id)
   })
-  const bindSession = async () => {
-    const target = bindingTarget(), ticket = selected()?.ticket
-    const attempt = retryableBinding()
-    if (!target || !ticket || !canBind() || board.busy() || binding()?.status === "sending" || !navigator.onLine) return
-    const request = attempt?.request ?? {
-      operation_id: crypto.randomUUID(), project_id: target.projectId, work_id: ticket.id,
-      expected_record_revision: ticket.record_revision, session_id: target.id, session_created_at: target.createdAt,
-    }
+  const sendBinding = async (target: WorkExecutionSession, request: BindWorkSessionRequest, attempt?: WorkBindingAttempt) => {
+    if (board.busy() || binding()?.status === "sending" || !navigator.onLine) return
     const committed = attempt?.committed
     rememberWorkSessionBinding(target, request)
     setBinding({ request, status: "sending", committed })
@@ -169,6 +158,20 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
         if (committed || uncertain) refreshBinding(request)
       }
     }
+  }
+  const bindSession = () => {
+    const target = bindingTarget(), ticket = selected()?.ticket
+    if (!target || !ticket || !canBind()) return
+    const attempt = retryableBinding()
+    const request = attempt?.request ?? {
+      operation_id: crypto.randomUUID(), project_id: target.projectId, work_id: ticket.id,
+      expected_record_revision: ticket.record_revision, session_id: target.id, session_created_at: target.createdAt,
+    }
+    void sendBinding(target, request, attempt)
+  }
+  const retryBinding = () => {
+    const target = bindingTarget(), attempt = bindingToRecover()
+    if (target && attempt) void sendBinding(target, attempt.request, attempt)
   }
   const detailKey = createMemo(() => {
     const item = selected()?.ticket
@@ -286,11 +289,31 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             scan.refresh()
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
-      <Show when={props.executionSession && page() && !binding()?.committed}>{(_ready) => (
+      <Show when={props.executionSession && page() && !binding()?.committed && !bindingToRecover()}>{(_ready) => (
         <p class="mb-3 text-sm text-muted-foreground">
-          {bindingHint()}
+          {bindingTarget()
+            ? text("project_work_select_binding", { session: props.executionSession!.title })
+            : text("project_work_bind_unavailable")}
         </p>
       )}</Show>
+      <Show when={bindingTarget() && bindingToRecover()}>{(pending) => (
+        <div class="mb-3 grid gap-2 text-sm">
+          <p>{text("project_work_bind_retry_first", { work: rows().find((row) => row.ticket.id === pending().request.work_id)
+            ?.ticket.contract.title ?? pending().request.work_id })}</p>
+          <Button type="button" class="justify-self-start" disabled={board.busy()} onClick={retryBinding}>
+            {text("project_work_bind_retry")}
+          </Button>
+          <Show when={pending().error}>{(error) => (
+            <p role="alert" class="text-destructive">{error()}</p>
+          )}</Show>
+        </div>
+      )}</Show>
+      <Show when={!matchingBinding() && binding()?.status === "stale" && binding()?.error}>{(error) => (
+        <p role="alert" class="mb-3 text-sm text-destructive">{error()}</p>
+      )}</Show>
+      <Show when={!matchingBinding() && binding()?.status === "dispatched"}>
+        <p role="status" class="mb-3 text-sm">{text("project_work_bind_dispatched")}</p>
+      </Show>
       <Show when={props.ownerAccess && props.project.status === "active"}>
         <ProjectScanSummary scan={scan} />
       </Show>
@@ -372,11 +395,11 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             closeDetails()
           }
         }}>
-          <Show when={canBind() || matchingBinding()}>
+          <Show when={!bindingToRecover() && (canBind() || matchingBinding())}>
             <div class="mb-3 grid gap-2">
               <Show when={matchingBinding()?.status === "dispatched"} fallback={
                 <Show when={canBind()}>
-                  <Button type="button" class="justify-self-start" disabled={board.busy() || binding()?.status === "sending"} onClick={() => void bindSession()}>
+                  <Button type="button" class="justify-self-start" disabled={board.busy() || binding()?.status === "sending"} onClick={bindSession}>
                     {text(retryableBinding() ? "retry_b8784c8d" : "project_work_bind_and_start")}
                   </Button>
                 </Show>

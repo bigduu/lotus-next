@@ -310,6 +310,7 @@ export const uiZhCn = {
   "project_work_bind_dispatched": "Work 已派发到原会话。",
   "project_work_bind_revision_conflict": "Work 已更新，请核对当前卡片后重新绑定。",
   "project_work_bind_retry_first": "请先重试「{{work}}」的绑定，再选择其他 Work。",
+  "project_work_bind_retry": "重试绑定",
   "project_work_bind_unavailable": "当前无法绑定 Work 执行会话。",
   "project_work_loading": "正在加载工作…",
   "project_work_continue_in_codex": "在 Codex 继续",
