@@ -15,14 +15,17 @@ export function createStickyHistoryFollow(startAtBottom: boolean) {
   let returningUntil = 0
   let draggingScrollbar = false
 
+  const align = () => {
+    if (!viewport || !following()) return
+    const top = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+    if (viewport.scrollTop !== top) viewport.scrollTo({ top, behavior: "instant" })
+    previousTop = viewport.scrollTop
+  }
   const follow = () => {
     if (!viewport || frame !== undefined) return
     frame = requestAnimationFrame(() => {
       frame = undefined
-      if (!viewport || !following()) return
-      const top = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
-      if (viewport.scrollTop !== top) viewport.scrollTo({ top, behavior: "instant" })
-      previousTop = viewport.scrollTop
+      align()
     })
   }
   const pause = () => {
@@ -121,5 +124,5 @@ export function createStickyHistoryFollow(startAtBottom: boolean) {
     follow()
   }
   onCleanup(disposeViewport)
-  return { following, follow, onScroll, bind, pause, resume }
+  return { following, align, follow, onScroll, bind, pause, resume }
 }

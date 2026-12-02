@@ -120,6 +120,112 @@ function deferred() {
   return { promise, resolve }
 }
 
+for (const recordedFinal of [false, true]) {
+  test(`long history stays steady through Thinking and user hydration (recorded final: ${recordedFinal})`, async ({ page }, info) => {
+    const history = [
+      ...Array.from({ length: 80 }, (_, index) => ({
+        id: `prefix-${index}`, role: index % 2 ? "assistant" : "user",
+        content: `Saved message ${index}. ` + "More detail. ".repeat(index % 8), created_at: at,
+      })),
+      { id: "previous-user", role: "user", content: "Check these details.", created_at: at },
+      { id: "previous-progress", role: "assistant", content: "Intermediate paragraph.\n\n".repeat(9), created_at: at },
+      { id: "previous-tool", role: "assistant", content: "", created_at: at,
+        tool_calls: [{ id: "read-1", function: { name: "Read", arguments: "{}" } }] },
+      { id: "previous-result", role: "tool", tool_call_id: "read-1", content: "Done", created_at: at },
+      { id: "previous-answer", role: "assistant", content: "Previous answer.", created_at: at,
+        ...(recordedFinal ? { phase: "final_answer" } : {}) },
+    ]
+    const user = { id: "new-user", role: "user", created_at: at,
+      content: "Follow up on these details in the long conversation. ".repeat(9).trim() }
+    const observation = await openProcessFixture(page, history, true)
+    const receipt = deferred()
+    const checkpoint = deferred()
+    let submitted = false
+    await page.route("**/api/v1/chat", async (route) => {
+      submitted = true
+      await receipt.promise
+      await route.fulfill({ json: { session_id: sessionId, status: "success", message_id: user.id } })
+    })
+    await page.route(`**/api/v1/history/${sessionId}*`, async (route) => {
+      if (submitted) await checkpoint.promise
+      await route.fulfill({ json: { session_id: sessionId, messages: submitted ? [...history, user] : history } })
+    })
+    let agent: WebSocketRoute | undefined
+    let seq = 0
+    await page.routeWebSocket(/.*/, (socket) => socket.onMessage((raw) => {
+      const frame = JSON.parse(String(raw))
+      if (frame.type === "hello") socket.send(JSON.stringify({ type: "welcome" }))
+      if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong" }))
+      if (frame.type === "subscribe" && frame.ch === `agent.${sessionId}`) agent = socket
+    }))
+    const emit = (type: string, content: string) => agent!.send(JSON.stringify({ ch: `agent.${sessionId}`, seq: ++seq, event: { type, content } }))
+
+    await page.goto(standaloneScenario.entryUrl)
+    const viewport = page.locator("[data-chat-body] [data-history-viewport]")
+    const fold = viewport.locator('[data-turn-collapse="collapsed-turn-previous-answer"] [data-turn-toggle]')
+    const thought = viewport.locator('[data-expansion-key="activity-live-0"] [data-process-brief]')
+    await expect(fold).toBeInViewport()
+    try {
+      await page.getByRole("textbox", { name: "消息", exact: true }).fill(user.content)
+      await page.getByRole("button", { name: "发送消息", exact: true }).click()
+      await expect.poll(() => submitted).toBe(true)
+      await expect(thought).toHaveText("思考中…")
+      await expect(fold).toHaveAttribute("aria-expanded", "false")
+      receipt.resolve()
+      await expect(viewport.locator("[data-pending-user-message]")).toBeVisible()
+      await expect.poll(() => !!agent).toBe(true)
+      // The composer switches to its running controls at admission.
+      await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()
+      await expect.poll(() => viewport.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThanOrEqual(2)
+
+      // Sample every frame across reasoning updates and the pending-to-saved
+      // replacement. An eventual-position assertion misses a one-frame bounce.
+      const trace = await viewport.evaluateHandle((element) => {
+        const bounds = () => {
+          const rows = element.querySelectorAll('[data-pending-user-message] article, [data-message-row="new-user"] article')
+          if (rows.length !== 1) return null
+          const rect = rows[0].getBoundingClientRect()
+          return [rect.width, rect.height, element.getBoundingClientRect().bottom - rect.bottom]
+        }
+        const initial = bounds()!
+        let frames = 0, missing = 0, maxShift = 0, raf = 0
+        const sample = () => {
+          const row = bounds()
+          frames += 1
+          if (!row) missing += 1
+          else maxShift = Math.max(maxShift, ...row.map((value, index) => Math.abs(value - initial[index])))
+          raf = requestAnimationFrame(sample)
+        }
+        sample()
+        return { stop() { cancelAnimationFrame(raf); return { frames, missing, maxShift } } }
+      })
+      emit("reasoning_token", "First thought.")
+      await expect(thought).toHaveText("First thought.")
+      emit("reasoning_token", "\n" + "Thinking through this step. ".repeat(24))
+      await expect(thought).toHaveText("Thinking through this step.")
+      checkpoint.resolve()
+      await expect(viewport.locator('[data-message-row="new-user"]')).toContainText(user.content)
+      await expect(viewport.locator("[data-pending-user-message]")).toHaveCount(0)
+      emit("reasoning_token", "\nAnother check.")
+      await expect(thought).toHaveText("Another check.")
+      const screenshot = info.outputPath("thinking.png")
+      await page.screenshot({ path: screenshot })
+      await info.attach("Thinking with a reconciled user message", { path: screenshot, contentType: "image/png" })
+      const result = await trace.evaluate((probe) => probe.stop())
+      expect(result.frames).toBeGreaterThan(1)
+      expect(result.missing).toBe(0)
+      expect(result.maxShift).toBeLessThanOrEqual(2)
+      await expect(fold).toHaveAttribute("aria-expanded", "false")
+      emit("token", "First visible reply.")
+      await expect(viewport.getByText("First visible reply.", { exact: true })).toBeInViewport()
+      expect(observation.pageErrors).toEqual([])
+    } finally {
+      receipt.resolve()
+      checkpoint.resolve()
+    }
+  })
+}
+
 async function observeSubmittedUser(transcript: Locator, persistedMessageId: string) {
   await transcript.evaluate((element, messageId) => {
     const browser = element.ownerDocument.defaultView!

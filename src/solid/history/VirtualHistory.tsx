@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils"
 import { createElementVirtualizer } from "./createElementVirtualizer"
 
 const INITIAL_RECT = { width: 1024, height: 720 }
-const HISTORY_ROW_GAP = 8
+export const HISTORY_ROW_GAP = 8
 const STABLE_LAYOUT_FRAMES = 3
 
 export interface HistoryReadingAnchor {
@@ -44,8 +44,11 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   const [scrollMargin, setScrollMargin] = createSignal(0)
   const [outsideHistory, setOutsideHistory] = createSignal(0)
   const [prepend, setPrepend] = createSignal<{ entries: readonly T[]; anchors: HistoryReadingAnchor[] } | null>(null)
+  // This visit may publish new anchors into the caller's map. Only the anchor
+  // captured on entry is a restoration request for this viewport.
+  const initialAnchor = untrack(() => props.initialReadingAnchor)
   const [initialBottom, setInitialBottom] = createSignal<"pending" | "aligning" | "ready">(
-    untrack(() => props.initialContentReady && props.followingLatest && !props.initialReadingAnchor ? "pending" : "ready"),
+    untrack(() => props.initialContentReady && props.followingLatest && !initialAnchor ? "pending" : "ready"),
   )
   const preparingInitialHistory = () => initialBottom() === "aligning" && !!props.initialContentReady && props.followingLatest
   let scroller!: HTMLDivElement
@@ -91,6 +94,19 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     // second correction here can replay it after the reader scrolls away.
     virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = following ? () => false : undefined
   })
+
+  const measureRow = (element: HTMLDivElement | null) => {
+    virtualizer.measureRow(element)
+    const instance = virtualizer.instance
+    // TanStack defers new measurements while scrolling. A pinned transcript
+    // also generates scroll events, but needs the saved bubble's actual height
+    // in the same commit that removes its equally tall pending bubble.
+    if (!element || !props.followingLatest || !instance.isScrolling) return
+    const index = instance.indexFromElement(element)
+    if (!instance.itemSizeCache.has(instance.options.getItemKey(index))) {
+      instance.resizeItem(index, instance.options.measureElement(element, undefined, instance))
+    }
+  }
 
   onSettled(() => {
     const reportElement = props.onScrollElement
@@ -188,9 +204,9 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       const entries = props.entries
       const pending = prepend()
       const rebasing = pending && entries !== pending.entries ? pending : null
-      return { entries, viewport: viewport(), rebasing, initialAnchor: props.initialReadingAnchor }
+      return { entries, viewport: viewport(), rebasing }
     },
-    ({ entries, viewport, rebasing, initialAnchor }) => {
+    ({ entries, viewport, rebasing }) => {
       if (!viewport || (!rebasing && (!initialAnchor || !entries.length || restored))) return
       const view = viewport.ownerDocument.defaultView
       if (!view) return
@@ -260,8 +276,8 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
 
   const reportReadingAnchor = () => {
     const report = props.onReadingAnchor
-    if (!report || preparingInitialHistory() || (props.initialReadingAnchor && !restored) || prepend()) return
-    if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) {
+    if (!report || preparingInitialHistory() || (initialAnchor && !restored) || prepend()) return
+    if (props.followingLatest || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) {
       report(null)
       return
     }
@@ -292,7 +308,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
           style={{ height: `${Math.max(0, virtualizer.totalSize() - endPadding())}px` }}
         >
           <For each={virtualizer.items()} keyed={(row) => row.key}>{(row) => (
-            <HistoryRow row={row} scrollMargin={scrollMargin} measure={virtualizer.measureRow}>
+            <HistoryRow row={row} scrollMargin={scrollMargin} measure={measureRow}>
               {props.renderEntry(() => props.entries[row().index])}
             </HistoryRow>
           )}</For>

@@ -6,7 +6,7 @@ import "@/shared/theme/process-activity.css"
 import { cn } from "@/lib/utils"
 
 import { createUiText } from "../../shell/uiText"
-import { MessageBody } from "../MessageBody"
+import { MessageBody, userMessageLayout } from "../MessageBody"
 import type { SideChatSources } from "./SideChatSourceActions"
 import type { createMessageActions } from "../message-actions/createMessageActions"
 import { MessageActions, MessageEdit } from "../message-actions/MessageActions"
@@ -292,7 +292,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   return (
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
-        <div class={cn("min-w-0", user() && target() && "flex items-end gap-1")}>
+        <div class={user() && target() ? userMessageLayout(Boolean(source())) : "min-w-0"}>
           <Show when={user()}>{actions()}</Show>
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
