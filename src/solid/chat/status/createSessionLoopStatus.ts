@@ -1,30 +1,74 @@
-import { createEffect, createSignal, type Accessor } from "solid-js"
+import { createEffect, createSignal, untrack, type Accessor } from "solid-js"
 import { isApiError } from "@services/api/errors"
 import { agentClient } from "@services/chat/AgentService"
-import type { SessionLoopStatus } from "@services/chat/sessionLoop"
+import { readSessionLoopStatus, type SessionLoopStatus } from "@services/chat/sessionLoop"
 
 const refreshIntervalMs = 30_000
+const recentLoopLimit = 32
 
 export type SessionLoopView = SessionLoopStatus & { stale: boolean }
+
+function loopView({ session_id, loop }: SessionLoopStatus, stale = false): SessionLoopView {
+  return { session_id, stale, loop: loop ? {
+    state: loop.state, next_fire_at: loop.next_fire_at, last_run_status: loop.last_run_status === "running" ? "running" : null,
+  } : null }
+}
+
+function restoreRecentLoops(key: string | undefined) {
+  const recent = new Map<string, SessionLoopView>()
+  if (!key) return recent
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? "[]")
+    if (Array.isArray(saved)) {
+      for (const entry of saved.slice(-recentLoopLimit)) {
+        const id: unknown = entry?.session_id
+        if (typeof id !== "string" || !id || id.length > 512) continue
+        try {
+          const status = readSessionLoopStatus(entry, id, { action: "status" })
+          if (status.loop) recent.set(id, loopView(status, true))
+        } catch { /* ignore malformed entries */ }
+      }
+    }
+  } catch { /* storage is optional for these indicators */ }
+  return recent
+}
 
 export function createSessionLoopStatus(
   sessionId: Accessor<string | null>,
   running: Accessor<boolean>,
   automaticReads: boolean,
+  backendScope?: string,
 ) {
   const [snapshot, setSnapshot] = createSignal<SessionLoopView | null>(null)
+  const storageKey = backendScope ? `lotus-next.recent-loops.v1.${encodeURIComponent(backendScope)}` : undefined
+  const recentLoops = restoreRecentLoops(automaticReads ? storageKey : undefined)
   let confirmedSupport = automaticReads
   let refreshCurrent: (() => void) | undefined
-  let acceptCurrent: ((status: SessionLoopStatus) => void) | undefined
+  let acceptCurrent: ((status: SessionLoopView) => void) | undefined
+
+  const saveRecentLoops = () => {
+    if (!storageKey) return
+    try {
+      const value = JSON.stringify([...recentLoops.values()])
+      if (sessionStorage.getItem(storageKey) !== value) sessionStorage.setItem(storageKey, value)
+    } catch { /* retain the in-page snapshot */ }
+  }
+  const publish = (status: SessionLoopView) => {
+    recentLoops.delete(status.session_id)
+    if (status.loop) recentLoops.set(status.session_id, status)
+    if (recentLoops.size > recentLoopLimit) recentLoops.delete(recentLoops.keys().next().value!)
+    saveRecentLoops()
+  }
 
   createEffect(sessionId, (id) => {
-    setSnapshot(null)
+    setSnapshot(id ? recentLoops.get(id) ?? null : null)
     if (!id) return
 
     let request: AbortController | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let supported = confirmedSupport
-    const visible = () => document.visibilityState !== "hidden" && sessionId() === id
+    const activeSession = () => untrack(sessionId) === id
+    const visible = () => document.visibilityState !== "hidden" && activeSession()
 
     const schedule = () => {
       clearTimeout(timer)
@@ -37,16 +81,28 @@ export function createSessionLoopStatus(
       request?.abort()
       const current = new AbortController()
       request = current
-      const ownsRead = () => request === current && !current.signal.aborted && sessionId() === id
+      const ownsRead = () => request === current && !current.signal.aborted && activeSession()
       void agentClient.applySessionLoop(id, { action: "status" }, current.signal).then((status) => {
-        if (ownsRead()) setSnapshot({ ...status, stale: false })
+        if (!ownsRead()) return
+        const confirmed = loopView(status)
+        publish(confirmed)
+        setSnapshot(confirmed)
       }).catch((error: unknown) => {
         if (!ownsRead()) return
-        if (isApiError(error) && [403, 404, 405, 501].includes(error.status)) {
+        const code = isApiError(error) ? error.status : null
+        if (code === 401 || code === 403) {
+          recentLoops.delete(id)
+          saveRecentLoops()
           supported = false
           setSnapshot(null)
-        } else {
-          setSnapshot((last) => last?.loop ? { ...last, stale: true } : null)
+          return
+        }
+        const last = recentLoops.get(id)
+        if (code === 405 || code === 501 || (code === 404 && !last)) supported = false
+        if (last) {
+          const stale = { ...last, stale: true }
+          publish(stale)
+          setSnapshot(stale)
         }
       }).finally(() => {
         if (request === current) {
@@ -64,13 +120,12 @@ export function createSessionLoopStatus(
     }
     refreshCurrent = refresh
     acceptCurrent = (status) => {
-      if (status.session_id !== id || sessionId() !== id) return
+      if (status.session_id !== id || !activeSession()) return
       // A GET that began before a command acknowledgement cannot replace it.
       request?.abort()
       request = undefined
       supported = true
-      confirmedSupport = true
-      setSnapshot({ ...status, stale: false })
+      setSnapshot(status)
       schedule()
     }
     document.addEventListener("visibilitychange", visibilityChanged)
@@ -90,9 +145,17 @@ export function createSessionLoopStatus(
 
   return {
     get snapshot() {
+      const id = sessionId()
+      if (!id) return null
       const current = snapshot()
-      return current?.session_id === sessionId() ? current : null
+      return current?.session_id === id ? current : recentLoops.get(id) ?? null
     },
-    accept(status: SessionLoopStatus) { acceptCurrent?.(status) },
+    accept(status: SessionLoopStatus) {
+      const confirmed = loopView(status)
+      confirmedSupport = true
+      publish(confirmed)
+      acceptCurrent?.(confirmed)
+    },
+    refresh() { refreshCurrent?.() },
   }
 }
