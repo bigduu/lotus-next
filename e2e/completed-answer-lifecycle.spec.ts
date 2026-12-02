@@ -729,3 +729,44 @@ test("completed answers remain outside folded tool activity after compression an
   expect(f.observation.failedRequests).toEqual([])
   expect(f.observation.errorResponses).toEqual([])
 })
+
+test("returning to an idle chat reads its queue once until execution starts", async ({ page }) => {
+  const f = await prepare(page)
+  f.persistResponse(item("cached", "assistant", "Previously loaded answer."))
+  f.notifyCanonical("cached")
+  const transcript = page.locator("[data-chat-body] [data-history-viewport]")
+  await expect(transcript.getByText("Previously loaded answer.", { exact: true })).toBeVisible()
+  await revealSidebar(page)
+  await page.locator(`[data-sidebar-session="${other}"]`).getByRole("button", { name: "Synthetic lifecycle B", exact: true }).click()
+  await expect(transcript.getByText(otherAnswer, { exact: true })).toBeVisible()
+
+  f.persistResponse(item("fresh", "assistant", "Updated while away."))
+  f.holdNextHistory()
+  const firstQueueResponse = gate()
+  let reads = 0
+  await page.route(`**/api/v1/sessions/${primary}/guidance`, async (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    reads += 1
+    // Keep the first poll outstanding so its regular interval cannot elapse.
+    await firstQueueResponse.promise
+    return route.fulfill({ json: { messages: [] } })
+  })
+  try {
+    await revealSidebar(page)
+    await page.locator(`[data-sidebar-session="${primary}"]`).getByRole("button", { name: "Synthetic lifecycle A", exact: true }).click()
+    await expect.poll(() => f.delayedHistoryRequests).toBe(1)
+    await expect(transcript.getByText("Previously loaded answer.", { exact: true })).toBeVisible()
+    await expect.poll(() => reads).toBeGreaterThan(0)
+    f.releaseHistory()
+    await expect(transcript.getByText("Updated while away.", { exact: true })).toBeVisible()
+    expect(reads).toBe(1)
+
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill(prompts[0])
+    await page.getByRole("button", { name: "发送消息", exact: true }).click()
+    await expect.poll(() => f.executions.length).toBe(1)
+    await expect.poll(() => reads).toBe(2)
+  } finally {
+    f.releaseHistory()
+    firstQueueResponse.release()
+  }
+})
