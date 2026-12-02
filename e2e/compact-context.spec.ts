@@ -108,10 +108,11 @@ test("recovers live compression and only shows an applied strategy from a saved 
 
   await page.goto(standaloneScenario.entryUrl)
   await expect(notice).toContainText("正在生成摘要，第 2/4 段")
-  await expect(notice).toContainText("已等待 38 秒")
-  await expect(notice).toContainText(oldStrategy)
+  await expect(notice).toContainText("压缩已耗时 38 秒")
   await expect(notice).toContainText("本次压缩采用消息正文摘要")
+  await expect(notice).not.toContainText(oldStrategy)
   await expect(notice).not.toContainText(newStrategy)
+  await expect(notice).not.toContainText("下次压缩将使用")
   if (testInfo.project.name === "desktop-chromium") {
     const path = testInfo.outputPath("compression-progress.png")
     await page.screenshot({ path })
