@@ -184,7 +184,7 @@ it("rediscovers a running compaction after transient errors on reopen", async ()
       session_id: "chat",
       configured_strategy: "message_summary",
       active: { id: "attempt", strategy: "message_summary", phase: "summarizing", part: 2, total: 3, elapsed_ms: 8000 },
-      applied: null,
+      applied: { id: "previous", strategy: "message_summary" },
     })
 
   await render(undefined, "chat")
@@ -194,6 +194,9 @@ it("rediscovers a running compaction after transient errors on reopen", async ()
   await settleChat(() => vi.advanceTimersByTimeAsync(4_000))
   expect(readback).toHaveBeenCalledTimes(3)
   expect(host.textContent).toContain(uiText("compact_status_summarizing", { part: 2, total: 3 }))
+  expect(host.textContent).not.toContain(uiText("compact_status_applied", {
+    strategy: uiText("context_message_summary_label"),
+  }))
 })
 
 it("bounds background discovery retries and reads again on focus", async () => {

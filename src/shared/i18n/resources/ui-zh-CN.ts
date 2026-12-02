@@ -1793,7 +1793,7 @@ export const uiZhCn = {
   "compact_status_merging": "正在合并摘要，第 {{part}}/{{total}} 段…",
   "compact_status_validating": "正在校验压缩结果…",
   "compact_status_saving": "正在保存压缩结果…",
-  "compact_status_elapsed": "已等待 {{seconds}} 秒",
+  "compact_status_elapsed": "压缩已耗时 {{seconds}} 秒",
   "compact_status_applied": "上次压缩采用{{strategy}}",
   "compact_status_attempt_strategy": "本次压缩采用{{strategy}}。",
   "compact_status_pending_strategy": "下次压缩将使用{{strategy}}。",

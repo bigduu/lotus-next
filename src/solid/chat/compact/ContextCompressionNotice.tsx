@@ -151,7 +151,6 @@ export function ContextCompressionNotice(props: {
   const uncertain = () => visit().id && uncertainty() === visit()
     && (props.manualPending || streamRunning() || status()?.active || props.feedback?.status === "completed")
   const active = () => uncertain() ? null : status()?.active
-  const previous = () => status()?.applied
   const observedFeedback = () => visit().id && (props.feedback?.status === "completed" || (streamRunning() && status()))
     ? null : props.feedback
   const spinning = () => !uncertain() && (active() || props.manualPending || observedFeedback()?.status === "running")
@@ -162,8 +161,9 @@ export function ContextCompressionNotice(props: {
     if (props.manualPending) return text(visit().id ? "compact_status_preparing" : "compact_in_progress")
     return compressionMessage(text, observedFeedback())
   }
+  const previous = () => message() || readScope().awaitingAttempt ? undefined : status()?.applied
   const pendingStrategy = () => {
-    const known = active()?.strategy ?? previous()?.strategy
+    const known = previous()?.strategy
     const configured = status()?.configured_strategy
     return known && configured && configured !== known ? configured : undefined
   }

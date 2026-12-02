@@ -1795,7 +1795,7 @@ export const uiEnUs = {
   "compact_status_merging": "Merging summary part {{part}} of {{total}}…",
   "compact_status_validating": "Validating compacted context…",
   "compact_status_saving": "Saving compacted context…",
-  "compact_status_elapsed": "Elapsed {{seconds}}s",
+  "compact_status_elapsed": "Compaction elapsed {{seconds}}s",
   "compact_status_applied": "Last applied strategy {{strategy}}",
   "compact_status_attempt_strategy": "This compaction uses {{strategy}}.",
   "compact_status_pending_strategy": "Next compaction will use {{strategy}}.",
