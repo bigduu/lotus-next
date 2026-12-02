@@ -71,7 +71,7 @@ async function fixture(page: Page, snapshot = actorSnapshotFixture(rootId, 3, cu
     const child = rows.slice(1).find((item) => path === `/api/v1/history/${item.id}` || path === `/api/v1/sessions/${item.id}/history`)
     if (child) return route.fulfill({ json: { session_id: child.id, projection: "messages", is_delta: false,
       truncated: false, total_message_count: 1,
-      messages: [{ id: "child-transcript", role: "assistant", content: "Child transcript", created_at: at }],
+      messages: [{ id: "child-transcript", role: "assistant", content: `Transcript for ${child.id}`, created_at: at }],
     } })
     if (path === "/api/v1/runs/active") return route.fulfill({ json: { sessions: rows[0].is_running
       ? [{ session_id: rootId, run_id: "fixture-parent", started_at: at, round_count: 1, last_critical_events: [], running_child_session_ids: rows.slice(1).map((row) => row.id) }] : [] } })
@@ -97,16 +97,13 @@ test("saved terminal states survive unordered legacy events and reconnect withou
   await expect(card("actor-1")).toHaveAttribute("data-subagent-status", "error")
   await expect(card("actor-2")).toHaveAttribute("data-subagent-status", "cancelled")
   // The finished first turn folds its spawn records behind the turn divider;
-  // open that fold before exercising the nested subagent disclosure.
+  // open that fold to reach the child conversation rows.
   const turnDivider = page.locator("[data-turn-toggle]").first()
   await expect(turnDivider).toHaveAttribute("aria-expanded", "false")
   await turnDivider.focus(); await turnDivider.press("Enter")
   await expect(turnDivider).toHaveAttribute("aria-expanded", "true")
-  const toggle = card("actor-0").locator("[data-subagent-toggle]")
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
-  await toggle.focus(); await toggle.press("Enter")
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
-  await expect(card("actor-0").locator("[data-subagent-details]")).toBeVisible()
+  const open = card("actor-0").getByRole("button", { name: "打开 actor-0 的会话" })
+  await expect(open).toHaveAccessibleDescription("完成")
   await expect.poll(() => state.channels.has(`agent.${rootId}`)).toBe(true)
   const node = state.snapshot.nodes[1]
   Object.assign(node, { logical_state: "active", revision: { session_metadata_version: 8, actor_directory_revision: 3 },
@@ -125,12 +122,8 @@ test("saved terminal states survive unordered legacy events and reconnect withou
   Object.assign(node, { logical_state: "cold", activation: { ...node.activation!, status: "succeeded" } })
   node.revision.session_metadata_version += 1; state.snapshot.stream_cursor = cursor(3); state.refresh()
   await expect(card("actor-0")).toHaveAttribute("data-subagent-status", "done")
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
-  await toggle.focus(); await toggle.press("Space")
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
-  await expect(card("actor-0").locator("[data-subagent-details]")).toBeHidden()
-  await expect(card("actor-2").locator("[data-subagent-toggle]")).toContainText("已取消")
-  await expect(card("actor-2").locator("[data-subagent-toggle]")).not.toContainText("失败")
+  await expect(open).toHaveAccessibleDescription("完成")
+  await expect(card("actor-2").getByRole("button")).toHaveAccessibleDescription("已取消")
   await page.screenshot({ path: testInfo.outputPath("subagent-terminal-states.png"), animations: "disabled" })
   expect(state.observation.pageErrors).toEqual([])
   expect(state.observation.httpRequests.some(({ method, url }) => method === "POST" && /execute|dispatch/.test(new URL(url).pathname))).toBe(false)
@@ -169,7 +162,8 @@ test("a tree gap leaves running transcript cards and the subagent tree stationar
   await viewport.locator('[data-history-entry-key="collapsed-turn-answer-1"] [data-turn-toggle]').click()
   await expect(first).toHaveAttribute("data-subagent-status", "running")
   await expect(second).toHaveAttribute("data-subagent-status", "running")
-  await first.locator("[data-subagent-toggle]").click()
+  const open = first.getByRole("button", { name: "打开 actor-0 的会话" })
+  await open.focus()
   await expect(first).toBeInViewport()
   await expect(second).toBeInViewport()
   await expect(anchor).toBeInViewport()
@@ -231,7 +225,7 @@ test("a tree gap leaves running transcript cards and the subagent tree stationar
     const during = await frameProbe.evaluate(({ frames }, start) => frames.slice(start), startIndex)
     const firstChange = during.find((frame) => JSON.stringify(frame) !== JSON.stringify(before))
     expect(firstChange ?? before).toEqual(before)
-    await expect(first.locator("[data-subagent-toggle]")).toHaveAttribute("aria-expanded", "true")
+    await expect(open).toBeFocused()
   } finally {
     running[0].logical_state = "cold"
     running[0].activation!.status = "succeeded"
@@ -243,7 +237,7 @@ test("a tree gap leaves running transcript cards and the subagent tree stationar
 
   await expect(first).toHaveAttribute("data-subagent-status", "done")
   await expect(second).toHaveAttribute("data-subagent-status", "running")
-  await expect(first.locator("[data-subagent-toggle]")).toHaveAttribute("aria-expanded", "true")
+  await expect(open).toBeFocused()
   await expect(pane.locator("[data-actor-gap]")).toHaveCount(0)
   await expect(treeRow.locator("[data-actor-status]")).toHaveAttribute("data-actor-status", "completed")
   await page.screenshot({ path: testInfo.outputPath("subagent-refresh-recovered.png"), animations: "disabled" })
@@ -369,9 +363,10 @@ test("new turns, status refreshes and reload keep old cards at their originating
   await expect.poll(() => origin("actor-1")).toBe("collapsed-turn-answer-1")
   await expect.poll(() => origin("actor-2")).toBe("activity-create-3")
   // Reveal the folded middle before interacting with its cards.
-  await page.locator('[data-history-entry-key="collapsed-turn-answer-1"] [data-turn-toggle]').click()
-  const toggle = page.locator('[data-subagent-id="actor-0"] [data-subagent-toggle]').first()
-  await toggle.click()
+  const turn = page.locator('[data-history-entry-key="collapsed-turn-answer-1"] [data-turn-toggle]')
+  await turn.click()
+  const open = page.locator('[data-subagent-id="actor-0"]').first().getByRole("button", { name: "打开 actor-0 的会话" })
+  await expect(open).toBeVisible()
   const ids = await page.locator('[data-history-entry-key="collapsed-turn-answer-1"] [data-subagent-id]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-subagent-id")))
   state.history.push(user("Third turn"), { id: "tasks", role: "assistant", content: "", created_at: at,
     tool_calls: [{ id: "tasks", function: { name: "TaskList", arguments: "{}" } }] })
@@ -380,10 +375,9 @@ test("new turns, status refreshes and reload keep old cards at their originating
   await expect(page.getByText("Third turn", { exact: true })).toBeVisible()
   await expect.poll(() => origin("actor-0")).toBe("collapsed-turn-answer-1")
   expect(await page.locator('[data-history-entry-key="collapsed-turn-answer-1"] [data-subagent-id]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-subagent-id")))).toEqual(ids)
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(open).toBeVisible()
   await page.reload()
-  // Like ordinary tool expansion, this choice belongs to the mounted conversation.
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect(turn).toHaveAttribute("aria-expanded", "false")
   await expect.poll(() => origin("actor-0")).toBe("collapsed-turn-answer-1")
   await expect.poll(() => origin("actor-2")).toBe("activity-create-3")
   await page.screenshot({ path: testInfo.outputPath("subagent-stable-turns.png"), animations: "disabled" })
@@ -401,7 +395,7 @@ test("a denied snapshot shows unconfirmed states and an explicit retry", async (
   await expect(page.locator("[data-subagent-error]")).toHaveCount(0)
 })
 
-test("an expanded child follows its creating activity from live output to recorded history", async ({ page }) => {
+test("the child conversation row follows its creating activity from live output to recorded history", async ({ page }) => {
   const state = await fixture(page)
   state.history.splice(1)
   await page.goto(standaloneScenario.entryUrl)
@@ -415,12 +409,11 @@ test("an expanded child follows its creating activity from live output to record
   state.emit({ type: "token", content: "Birth answer" })
 
   const card = transcript.locator('[data-subagent-id="actor-0"]')
-  const toggle = card.locator("[data-subagent-toggle]")
+  const open = card.getByRole("button", { name: "打开 actor-0 的会话" })
   await expect(transcript.locator('[data-process-activity] + [data-subagent-group] [data-subagent-id="actor-0"]')).toBeVisible()
   await expect(transcript.locator('[data-history-entry-key] [data-subagent-id="actor-0"]')).toHaveCount(0)
   await expect(card).toHaveCount(1)
-  await toggle.click()
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(open).toBeVisible()
   await expect(transcript.getByText("Birth answer", { exact: true })).toBeVisible()
   expect(await card.evaluate((node) => {
     const answer = [...node.closest("[data-message-list-content]")!.querySelectorAll('[data-message-role="assistant"]')]
@@ -438,7 +431,7 @@ test("an expanded child follows its creating activity from live output to record
   await expect(fold.locator('[data-subagent-id="actor-0"]')).toHaveCount(1)
   await expect(card).toHaveCount(1)
   await fold.locator("[data-turn-toggle]").click()
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(open).toBeVisible()
   const persistedCard = await card.elementHandle()
 
   const actor = state.snapshot.nodes[1]
@@ -448,57 +441,54 @@ test("an expanded child follows its creating activity from live output to record
   state.refresh()
   await expect(card).toHaveAttribute("data-subagent-status", "running")
   expect(await card.evaluate((element, original) => element === original, persistedCard)).toBe(true)
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
-  await toggle.click()
   Object.assign(actor, { logical_state: "cold", activation: { ...actor.activation!, status: "cancelled" } })
   actor.revision.session_metadata_version += 1
   state.snapshot.stream_cursor = cursor(3)
   state.refresh()
   await expect(card).toHaveAttribute("data-subagent-status", "cancelled")
-  await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(fold.locator('[data-subagent-id="actor-0"]')).toHaveCount(1)
+  await open.press("Enter")
+  await expect(page.locator("#right-workbench").getByText("Transcript for actor-0", { exact: true })).toBeVisible()
   expect(state.observation.pageErrors).toEqual([])
 })
 
-test("child expansion survives virtual row removal and opens the original transcript only on demand", async ({ page }, testInfo) => {
+test("a remounted child row opens the original transcript in one click without prefetching it", async ({ page }, testInfo) => {
   const state = await fixture(page)
   await page.goto(standaloneScenario.entryUrl)
   // Reveal the finished first turn's folded middle before using its cards.
   await page.locator("[data-turn-toggle]").first().click()
   const card = page.locator('[data-subagent-id="actor-0"]').first()
-  const toggle = card.locator("[data-subagent-toggle]")
-  await toggle.click()
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  const open = card.getByRole("button", { name: "打开 actor-0 的会话" })
+  await expect(open).toBeVisible()
   const childReads = () => state.requests.filter((url) => ["/api/v1/history/actor-0", "/api/v1/sessions/actor-0/history"].includes(new URL(url).pathname)).length
   expect(childReads()).toBe(0)
-  state.history.push(...Array.from({ length: 100 }, (_, index) => user(`Later turn ${index}: keep independent child choices`)))
+  state.history.push(...Array.from({ length: 100 }, (_, index) => user(`Later turn ${index}`)))
   await expect.poll(() => state.channels.has(`agent.${rootId}`)).toBe(true)
   state.emit({ type: "message_appended", session_id: rootId })
   const content = page.locator("[data-message-list-content]")
-  await expect(page.getByText("Later turn 99: keep independent child choices", { exact: true })).toBeAttached()
+  await expect(page.getByText("Later turn 99", { exact: true })).toBeAttached()
   await content.evaluate((node) => { node.parentElement!.scrollTop = node.parentElement!.scrollHeight })
   await expect(card).toHaveCount(0)
   // Release the existing bottom pin through actual reader input.
   await content.locator("..").hover({ position: { x: 32, y: 12 } })
   await page.mouse.wheel(0, -100000)
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
-  await expect(card.locator("[data-subagent-details]")).toBeVisible()
+  await expect(open).toBeVisible()
   expect(childReads()).toBe(0)
-  const bounds = await toggle.boundingBox()
+  const bounds = await open.boundingBox()
   expect(bounds!.x).toBeGreaterThanOrEqual(0)
   expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
-  await page.screenshot({ path: testInfo.outputPath("subagent-expanded-stable.png"), animations: "disabled" })
+  await page.screenshot({ path: testInfo.outputPath("subagent-conversation-row.png"), animations: "disabled" })
   const mainHeading = page.locator('header[role="banner"] h1')
   const activeTitle = await mainHeading.textContent()
-  await card.getByRole("button", { name: /打开 .* 的会话/ }).click()
-  await expect(page.locator("#right-workbench").getByText("Child transcript", { exact: true })).toBeVisible()
+  await open.click()
+  await expect(page.locator("#right-workbench").getByText("Transcript for actor-0", { exact: true })).toBeVisible()
   await expect(mainHeading).toHaveText(activeTitle!)
   expect(childReads()).toBeGreaterThan(0)
   expect(state.requests.some((url) => new URL(url).pathname === "/api/v1/history/actor-0")).toBe(false)
   expect(state.observation.pageErrors).toEqual([])
 })
 
-test("unknown origins stay unanchored and keyboard-expandable", async ({ page }, testInfo) => {
+test("an unanchored child opens directly with Space", async ({ page }, testInfo) => {
   const state = await fixture(page)
   state.history.splice(1, 2)
   await page.goto(standaloneScenario.entryUrl)
@@ -506,10 +496,11 @@ test("unknown origins stay unanchored and keyboard-expandable", async ({ page },
   await expect(card).toHaveAttribute("data-subagent-status", "done")
   expect(await card.evaluate((node) => node.closest("[data-history-entry-key]")?.getAttribute("data-history-entry-key") ?? null)).toBeNull()
   await expect(card.locator("..", { has: page.getByText("无法确认发起轮次。", { exact: true }) })).toBeVisible()
-  const toggle = card.locator("[data-subagent-toggle]")
-  await toggle.focus(); await toggle.press("Space")
-  await expect(toggle).toHaveAttribute("aria-expanded", "true")
-  await page.screenshot({ path: testInfo.outputPath("subagent-unanchored-expanded.png"), animations: "disabled" })
+  const open = card.getByRole("button", { name: "打开 actor-0 的会话" })
+  await open.focus()
+  await open.press("Space")
+  await expect(page.locator("#right-workbench").getByText("Transcript for actor-0", { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath("subagent-open-conversation.png"), animations: "disabled" })
   expect(state.observation.pageErrors).toEqual([])
 })
 
@@ -567,10 +558,8 @@ test("pages finished unanchored subagents and opens the selected older transcrip
   await expect(card("actor-146")).toBeVisible()
   await next.click()
   await expect(older).toBeVisible()
-  const runningToggle = card("actor-147").locator("[data-subagent-toggle]")
-  await runningToggle.focus()
-  await runningToggle.press("Enter")
-  await expect(runningToggle).toHaveAttribute("aria-expanded", "true")
+  const runningRow = card("actor-147").getByRole("button", { name: "打开 actor-147 的会话" })
+  await runningRow.focus()
   await expect.poll(() => state.treeSubscribed).toBe(true)
   const recent = children[147]
   recent.logical_state = "cold"
@@ -579,18 +568,17 @@ test("pages finished unanchored subagents and opens the selected older transcrip
   state.snapshot.stream_cursor = cursor(2)
   state.refresh()
   await expect(card("actor-147")).toHaveAttribute("data-subagent-status", "done")
-  await expect(runningToggle).toBeFocused()
-  await expect(runningToggle).toHaveAttribute("aria-expanded", "true")
+  await expect(runningRow).toBeFocused()
   await expect(tabs.getByText("已结束子会话 · 第 1 页，共 8 页", { exact: true })).toBeVisible()
   await next.click()
   await expect(card("actor-147")).toHaveCount(0)
 
-  await older.locator("[data-subagent-toggle]").click()
   const open = older.getByRole("button", { name: "打开 actor-126 的会话" })
   await expect(open).toBeVisible()
   expect(reads()).toBe(0)
-  await open.click()
-  await expect(page.locator("#right-workbench").getByText("Child transcript", { exact: true })).toBeVisible()
+  if (testInfo.project.use.hasTouch) await open.tap()
+  else await open.click()
+  await expect(page.locator("#right-workbench").getByText("Transcript for actor-126", { exact: true })).toBeVisible()
   expect(reads()).toBeGreaterThan(0)
   expect(state.observation.pageErrors).toEqual([])
 })

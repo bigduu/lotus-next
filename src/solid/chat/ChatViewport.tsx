@@ -100,8 +100,7 @@ export function ChatViewport(props: {
     session: () => props.chat.currentChat, chats: () => props.chat.chats, active: () => props.pageVisible !== false,
     history: rendering, live, messages: () => props.chat.messages,
   })
-  const afterProcess = (key: string) => <InlineActorGroup agents={actorStatus.groups().byOrigin.get(key)}
-    status={actorStatus} onOpen={props.onOpenActor} />
+  const afterProcess = (key: string) => <InlineActorGroup agents={actorStatus.groups().byOrigin.get(key)} onOpen={props.onOpenActor} />
   const tailCanFold = createMemo(() => !props.chat.sending && !wait().yielded && live().length === 0)
   const entries = createMemo(() => buildHistoryEntries(buildDisplayItems(rendering(), tailCanFold())))
   const timeline = createMemo(() => placeTimelineAttachments(entries(), props.attachments))
