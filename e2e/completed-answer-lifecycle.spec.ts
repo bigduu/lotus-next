@@ -210,6 +210,80 @@ async function expectAnswers(page: Page, expected: readonly string[]) {
   }
 }
 
+for (const detached of [false, true]) {
+  test(`returning to cached long history restores the first visible frame (${detached ? "reading earlier" : "following latest"})`, async ({ page }, info) => {
+    const f = await prepare(page)
+    const messages = Array.from({ length: 96 }, (_, index) => item(`switch-${index}`, index % 2 ? "assistant" : "user",
+      `Saved message ${index}. ` + "More wrapped text. ".repeat(index % 7 * 4)))
+    f.persistResponse(...messages)
+    f.notifyCanonical("switch-95")
+    const area = page.locator("[data-chat-body] [data-history-viewport]")
+    await expect(area.locator('[data-message-row="switch-95"]')).toBeInViewport()
+    if (detached) {
+      await area.hover()
+      await page.mouse.wheel(0, -1550)
+      await expect(page.getByRole("button", { name: "滚动到底部" })).toBeVisible()
+    }
+    const sessionButton = (id: string, title: string) => page.locator(`[data-sidebar-session="${id}"]`)
+      .getByRole("button", { name: title, exact: true })
+    await revealSidebar(page)
+    const leave = sessionButton(other, "Synthetic lifecycle B")
+    // Touch scroll compensation can still run while opening the sidebar.
+    // Capture the frame at navigation, just before Lotus handles the click.
+    const departure = await leave.evaluateHandle((button) => {
+      let anchor: { key: string; offset: number } | undefined
+      button.addEventListener("click", () => {
+        const viewport = document.querySelector("[data-chat-body] [data-history-viewport]")!
+        const top = viewport.getBoundingClientRect().top
+        const row = [...viewport.querySelectorAll<HTMLElement>("[data-history-entry-key]")].find((r) => r.getBoundingClientRect().bottom > top)
+        if (row) anchor = { key: row.dataset.historyEntryKey!, offset: row.getBoundingClientRect().top - top }
+      }, { capture: true, once: true })
+      return () => anchor
+    })
+    await leave.click()
+    const anchor = await departure.evaluate((read) => read()!)
+    expect(anchor).toBeDefined()
+    await expect(area.getByText(otherAnswer, { exact: true })).toBeInViewport()
+    f.holdNextHistory()
+    const trace = await page.evaluateHandle(({ key, offset }) => {
+      let visibleFrames = 0, missing = 0, maxShift = 0, renderedOldest = false, raf = 0
+      const sample = () => {
+        const viewport = document.querySelector("[data-chat-body] [data-history-viewport]")
+        const rows = viewport?.querySelectorAll<HTMLElement>('[data-history-entry-key^="message-switch-"]')
+        if (viewport && rows?.length) {
+          renderedOldest ||= !!viewport.querySelector('[data-message-row="switch-0"]')
+          if (getComputedStyle(rows[0]).visibility === "visible") {
+            visibleFrames += 1
+            const row = [...rows].find((r) => r.dataset.historyEntryKey === key)
+            if (!row) missing += 1
+            else maxShift = Math.max(maxShift, Math.abs(row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - offset))
+          }
+        }
+        raf = requestAnimationFrame(sample)
+      }
+      sample()
+      return { stop() { cancelAnimationFrame(raf); return { visibleFrames, missing, maxShift, renderedOldest } } }
+    }, anchor)
+    try {
+      await revealSidebar(page)
+      await sessionButton(primary, "Synthetic lifecycle A").click()
+      await expect.poll(() => f.delayedHistoryRequests).toBe(1)
+      await expect(area.locator(`[data-history-entry-key="${anchor.key}"]`)).toBeInViewport()
+      const screenshot = info.outputPath("restored-viewport.png")
+      await page.screenshot({ path: screenshot })
+      await info.attach("Restored transcript before the fresh history response", { path: screenshot, contentType: "image/png" })
+    } finally {
+      f.releaseHistory()
+    }
+    await expect.poll(() => f.releasedHistoryResponses).toBe(1)
+    const result = await trace.evaluate((probe) => probe.stop())
+    expect(result.visibleFrames).toBeGreaterThan(0)
+    expect(result.renderedOldest).toBe(false)
+    expect(result.missing).toBe(0)
+    expect(result.maxShift).toBeLessThanOrEqual(2)
+  })
+}
+
 test("waits for generation to finish and the focused composer to be idle before predicting", async ({ page }, info) => {
   await page.addInitScript(() => localStorage.setItem("lotus_draft_completion", "true"))
   const f = await prepare(page)
