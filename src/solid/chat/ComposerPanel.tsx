@@ -148,8 +148,9 @@ export function ComposerPanel(props: {
   const [worktreeNotice, setWorktreeNotice] = createSignal<{ message: string; isCurrent: () => boolean } | null>(null)
   const queue = props.guidanceQueue
   const queuedSend = () => !props.semantic && Boolean(props.chat.currentSessionId && (running() || queue.hasUnconfirmed))
-  const interactionBlocked = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval ||
-    props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId))
+  const awaitingInteraction = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval)
+  const incompatible = () => props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId)
+  const interactionBlocked = () => awaitingInteraction() || incompatible()
   const [predict, setPredict] = createSignal(getDraftCompletionEnabled())
   const [submitting, setSubmitting] = createSignal(false)
   let active = false
@@ -163,8 +164,8 @@ export function ComposerPanel(props: {
     chat: props.chat,
     draftKey,
     root: props.rootAuthority,
-    running,
-    disabled: () => interactionBlocked() || submitting() || props.chat.submissionPending ||
+    running: () => running() || awaitingInteraction(),
+    disabled: () => incompatible() || submitting() || props.chat.submissionPending ||
       queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
   })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,

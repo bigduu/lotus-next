@@ -81,7 +81,7 @@ async function installPickerRuntime(page: Page, modelNames: string[]) {
   return observation
 }
 
-async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>, beforeModeCommit?: () => Promise<void>, running = false) {
+async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>, beforeModeCommit?: () => Promise<void>, running = false, pendingQuestion = false) {
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
@@ -136,7 +136,10 @@ async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>,
     await page.route(`**/api/v1/task/${current.id}`, (route) =>
       route.fulfill({ json: { session_id: current.id, items: [] } }))
     await page.route(`**/api/v1/respond/${current.id}/pending`, (route) =>
-      route.fulfill({ json: { has_pending_question: false } }))
+      route.fulfill({ json: pendingQuestion && current.id === mainId ? {
+        has_pending_question: true, interaction_kind: "clarification", question: "Which workspace?",
+        options: ["Project workspace"], allow_custom: true, tool_call_id: "choose-workspace",
+      } : { has_pending_question: false } }))
     await page.route(`**/api/v1/sessions/${current.id}/root-mode-operations/*`, async (route) => {
       const body = route.request().postDataJSON() as Record<string, unknown>
       operations.push(body)
@@ -188,6 +191,18 @@ test("running conversation applies model and ordinary effort while keeping the d
   expect(main.is_running).toBe(true)
   await expectComposerText(draft, "Keep this follow-up until I send it")
   await screenshot(page, info, "running-session-model-and-effort")
+})
+
+test("changes ordinary effort while a tool question is waiting for its answer", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "desktop composer")
+  const { patches, operations } = await setup(page, undefined, undefined, true, true)
+  const question = page.getByText("Which workspace?", { exact: true }).first()
+  await expect(question).toBeVisible()
+  await selectEffort(page, "高")
+  await expect(modelEffortPicker(page)).toContainText("高")
+  await expect(question).toBeVisible()
+  expect(patches.map((entry) => entry.body)).toEqual([{ reasoning_effort: "high" }])
+  expect(operations).toHaveLength(0)
 })
 
 test("saved-session restoration completes before the picker test edits its draft", async ({ page }) => {

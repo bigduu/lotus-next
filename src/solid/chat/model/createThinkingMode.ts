@@ -168,7 +168,7 @@ export function createThinkingMode(input: {
     get busy() { return busy() },
     get blocked() { return blocked() || syncing() },
     get disabled() { return controlDisabled() },
-    get allowUltra() { return root.isRoot && (!running() || selected() === true) },
+    get allowUltra() { return root.isRoot && (!running() || syncing() || selected() !== false) },
     get error() {
       const local = failure()
       if (local?.scope === captureScope()) return local.message

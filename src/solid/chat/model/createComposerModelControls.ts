@@ -20,10 +20,13 @@ export function createComposerModelControls(input: {
 }) {
   const sessionId = () => input.chat.currentSessionId
   const root = input.root
+  const runState = createMemo(() => [
+    sessionId(), Boolean(input.running?.() || input.chat.currentChat?.isRunning), input.chat.currentChat?.kind,
+  ] as const, { equals: (previous, next) => previous[0] === next[0] && previous[1] === next[1] && previous[2] === next[2] })
   createEffect(
-    () => [sessionId(), Boolean(input.running?.() || input.chat.currentChat?.isRunning), root.child] as const,
-    ([id, running, child], previous) => {
-      if (id && running && child) { void root.refresh(id, { shareObservation: true }); return }
+    runState,
+    ([id, running, kind], previous) => {
+      if (id && running && kind === "child") { void root.refresh(id, { shareObservation: true }); return }
       if (!id || running || previous?.[0] !== id || !previous[1]) return
       if (untrack(() => !root.child && !root.unsafe)) void root.refresh(id)
     },

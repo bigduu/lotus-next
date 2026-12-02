@@ -192,6 +192,18 @@ it("keeps running model controls locked for older hosts", async () => {
   expect(appStore.getState().selectedModel).toEqual(draftModel)
 })
 
+it.each(["child", undefined] as const)("reads an active child capability once when its listed kind is %s", async (kind) => {
+  const chat = savedChat("active-child", { kind, isRunning: true })
+  const detail = vi.spyOn(agentClient, "getSession").mockResolvedValue({ session: {
+    id: chat.id, kind: "child", live_model_selection: true, is_running: true,
+  } } as Awaited<ReturnType<typeof agentClient.getSession>>)
+  const { controls, setCurrent } = mountModels(chat)
+  await vi.waitFor(() => expect(controls.modelDisabled).toBe(false))
+  setCurrent({ ...chat, title: "new title" })
+  flush()
+  expect(detail).toHaveBeenCalledOnce()
+})
+
 it("saves a different model while an active host supports live selection", async () => {
   const model = { provider: "first", model: "second-model" }
   const save = vi.spyOn(appStore.getState(), "changeSessionModel").mockResolvedValue(undefined)

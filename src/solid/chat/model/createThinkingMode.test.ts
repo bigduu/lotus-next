@@ -44,7 +44,7 @@ function mountPane({ session = id, kind = "root", draftKey = "", disabled = fals
     const [sessionId, select] = createSignal(session)
     const root = createRootModeAuthority(sessionId, () => kind)
     const thinking = createThinkingMode({
-      sessionId, root, draftKey: () => draftKey, ordinarySelection: () => "max", disabled: () => disabled,
+      sessionId, root, running: () => running, draftKey: () => draftKey, ordinarySelection: () => "max", disabled: () => disabled,
       defaultChatUltra: () => false,
     })
     return { root, thinking, select, dispose }
@@ -187,6 +187,14 @@ describe("Root product Ultra composition", () => {
     })
     await mount(); await settle(() => value().choose("low"))
     expect(value().thinkingMode).toBe("ultra")
+    expect(appStore.getState().changeSessionReasoningEffort).not.toHaveBeenCalled()
+  })
+  it("keeps a running Root unconfirmed while its detail is unavailable", async () => {
+    running = true
+    vi.mocked(agentClient.getSession).mockRejectedValueOnce(new Error("detail offline"))
+    await mount()
+    expect(value()).toMatchObject({ thinkingMode: null, allowUltra: true, disabled: true })
+    await settle(() => value().choose("low"))
     expect(appStore.getState().changeSessionReasoningEffort).not.toHaveBeenCalled()
   })
   it("applies an ordinary effort during a running standard turn", async () => {
