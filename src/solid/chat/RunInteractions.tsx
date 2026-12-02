@@ -79,7 +79,7 @@ function QuestionStatus(props: { chat: Chat; text: Text; retry: () => void; comp
       </Button>
       <Show when={props.chat.questionCanRetry}>
         <Button type="button" variant="secondary" size={props.compact ? "sm" : undefined}
-          disabled={waiting()} onClick={props.retry}>
+          disabled={waiting() || props.chat.modelSelectionPending} onClick={props.retry}>
           {props.text("retry_last_submission_2970e28a")}
         </Button>
       </Show>
@@ -88,7 +88,7 @@ function QuestionStatus(props: { chat: Chat; text: Text; retry: () => void; comp
 }
 
 function questionDisabled(chat: Chat) {
-  return chat.executionCompatibility.blocked || chat.questionLoading || chat.questionSubmitting
+  return chat.modelSelectionPending || chat.executionCompatibility.blocked || chat.questionLoading || chat.questionSubmitting
     || chat.questionUnavailable || chat.questionCanRetry
 }
 
@@ -193,7 +193,7 @@ function ChildApprovalCard(props: { request: PendingApproval; chat: Chat; text: 
   return (
     <ApprovalPresentation title={props.text("subagent_approval_request_4321e83b")}
       description={props.text("a_subagent_requests_approval_for_an_operation_940aa95b")}
-      disabled={props.chat.approvalSubmitting || props.chat.approvalCompatibility.blocked}
+      disabled={props.chat.modelSelectionPending || props.chat.approvalSubmitting || props.chat.approvalCompatibility.blocked}
       actions={[
         { id: "deny", label: props.text("deny_136de7a8"), onSelect: () => respond(false) },
         { id: "approve", label: props.text("approve_8cbe697b"), onSelect: () => respond(true) },

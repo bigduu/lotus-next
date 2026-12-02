@@ -166,9 +166,11 @@ export function ComposerPanel(props: {
     draftKey,
     root: props.rootAuthority,
     running: () => running() || awaitingInteraction(),
-    disabled: () => incompatible() || submitting() || props.chat.submissionPending ||
+    disabled: () => incompatible() || submitting() || props.chat.submissionPending || props.chat.questionSubmitting || props.chat.approvalSubmitting ||
       queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
   })
+  createEffect(() => models.busy ? props.chat.currentSessionId : null,
+    (id) => { props.chat.setModelSelectionSession?.(id) })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
     ([, active]) => { props.onModelFailureChange?.(active) })
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||

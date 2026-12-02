@@ -199,7 +199,21 @@ test("changes ordinary effort while a tool question is waiting for its answer", 
   const { patches, operations } = await setup(page, undefined, undefined, true, true)
   const question = page.getByText("Which workspace?", { exact: true }).first()
   await expect(question).toBeVisible()
-  await selectEffort(page, "高")
+  let release!: () => void
+  let started!: () => void
+  const pending = new Promise<void>((done) => { release = done })
+  const writing = new Promise<void>((done) => { started = done })
+  await page.route(`**/api/v1/sessions/${mainId}`, async (route) => {
+    if (route.request().method() === "PATCH") { started(); await pending }
+    await route.fallback()
+  })
+  const selection = selectEffort(page, "高")
+  await writing
+  try {
+    await expect(page.getByRole("button", { name: "Project workspace" })).toBeDisabled()
+  } finally { release() }
+  await selection
+  await expect(page.getByRole("button", { name: "Project workspace" })).toBeEnabled()
   await expect(modelEffortPicker(page)).toContainText("高")
   await expect(question).toBeVisible()
   expect(patches.map((entry) => entry.body)).toEqual([{ reasoning_effort: "high" }])
