@@ -5,6 +5,7 @@ import { agentClient } from "@services/chat/AgentService"
 import { feedConnectionIdentity } from "@services/chat/v2Stream"
 import { getErrorMessage } from "@services/api/errors"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
+import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { appStore } from "@shared/store/appStore/state"
@@ -106,7 +107,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>("general")
   const [projectsOpen, setProjectsOpen] = createSignal(false)
-  const [projectWork, setProjectWork] = createSignal<{ id: string; opener: HTMLElement | null } | null>(null)
+  const [projectWork, setProjectWork] = createSignal<{
+    id: string; opener: HTMLElement | null; executionSession?: WorkExecutionSession
+  } | null>(null)
   const [projectWorkError, setProjectWorkError] = createSignal<string | null>(null)
   const [projectToEdit, setProjectToEdit] = createSignal<string | null>(null)
   const [workspaceOpen, setWorkspaceOpen] = createSignal(false)
@@ -288,6 +291,17 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const workbench = createWorkbenchState(currentSession)
   const workbenchState = workbench.state
   const supportsSideChat = createExternalSnapshot(onBackendFeatures, () => backendSupports(SIDE_CHAT_FEATURE))
+  const supportsWorkSessionBinding = createExternalSnapshot(onBackendFeatures, () => backendSupports(WORK_SESSION_BINDING_FEATURE))
+  const workExecutionSession = (): WorkExecutionSession | undefined => {
+    const session = chat.currentChat
+    const projectId = session?.config.projectId
+    const project = projectId ? projects()[projectId] : undefined
+    if (!props.ownerAccess || !supportsWorkSessionBinding() || !session || session.kind !== "root"
+      || session.id !== currentSession() || isDefaultSupervisor(session) || !session.createdAtExact
+      || !projectId || project?.status !== "active" || project.project_manager_session_id === session.id
+      || session.isRunning || chat.sending) return undefined
+    return { id: session.id, title: session.title, createdAt: session.createdAtExact, projectId }
+  }
   const sideChatScope = createMemo(() => {
     const session = chat.currentChat
     const key = workbench.key()
@@ -749,7 +763,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
     }
     setNewSession(null)
-    if (projectWorkFull()) setProjectWork(null)
+    const bindingSession = projectWork()?.executionSession
+    if (projectWorkFull() || (bindingSession && bindingSession.id !== id)) setProjectWork(null)
     chat.select(id)
   }
   const openProjectManagerChat = async (projectId: string) => {
@@ -800,10 +815,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       restoreCommandFocus(target)
     })
   }
-  const openProjectWork = (id: string) => {
-    if (projectWork()?.id === id) { closeProjectWork(); return }
+  const openProjectWork = (id: string, executionSession?: WorkExecutionSession) => {
+    const current = projectWork()
+    if (current?.id === id && !current.executionSession && !executionSession) { closeProjectWork(); return }
     const active = document.activeElement
-    const scope = { id, opener: active instanceof HTMLElement ? active : null }
+    const scope = { id, opener: active instanceof HTMLElement ? active : null, executionSession }
     setProjectWorkError(null)
     setProjectWork(scope)
     setSidebarOpen(false)
@@ -885,7 +901,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const beginNewDraft = () => {
     navigationVersion += 1
-    if (projectWorkFull()) setProjectWork(null)
+    if (projectWorkFull() || projectWork()?.executionSession) setProjectWork(null)
     setPaletteOpen(false)
     setDraftEpoch((epoch) => epoch + 1)
   }
@@ -1196,6 +1212,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     </Show>
                     <DropdownMenuSeparator />
                   </Show>
+                  <Show when={workExecutionSession()}>
+                    <DropdownMenuItem onSelect={() => {
+                      const target = workExecutionSession()
+                      if (target?.id === id) openProjectWork(target.projectId, target)
+                    }}>
+                      <ListChecks />{text("project_work_bind_session")}
+                    </DropdownMenuItem>
+                  </Show>
                   <DropdownMenuItem onSelect={() => { if (chat.currentChat?.id === id) setSessionToClear(chat.currentChat) }}>
                     <RotateCcw />{text("conversation_clear_action")}
                   </DropdownMenuItem>
@@ -1316,7 +1340,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </main>
         <Show when={projectWork()} keyed>{(scope) => (
           <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
-            ownerAccess={props.ownerAccess} onClose={closeProjectWork} onOpenSession={openProjectWorkSession} />
+            ownerAccess={props.ownerAccess} onClose={closeProjectWork} onOpenSession={openProjectWorkSession}
+            executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
         )}</Show>
         </ResizableLayout>
       </div>
