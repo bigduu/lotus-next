@@ -15,13 +15,15 @@ export function createComposerModelControls(input: {
   chat: ReturnType<typeof createChat>
   draftKey: Accessor<string>
   disabled: Accessor<boolean>
+  running?: Accessor<boolean>
   root: ReturnType<typeof createRootModeAuthority>
 }) {
   const sessionId = () => input.chat.currentSessionId
   const root = input.root
   createEffect(
-    () => [sessionId(), input.chat.currentChat?.isRunning === true] as const,
-    ([id, running], previous) => {
+    () => [sessionId(), Boolean(input.running?.() || input.chat.currentChat?.isRunning), root.child] as const,
+    ([id, running, child], previous) => {
+      if (id && running && child) { void root.refresh(id, { shareObservation: true }); return }
       if (!id || running || previous?.[0] !== id || !previous[1]) return
       if (untrack(() => !root.child && !root.unsafe)) void root.refresh(id)
     },
@@ -49,11 +51,12 @@ export function createComposerModelControls(input: {
   })
   const [modelError, setModelError] = createSignal<{ scope: ReturnType<typeof sessionScope>; details: string } | null>(null)
   createEffect(sessionScope, () => { setModelError(null) })
+  const running = () => Boolean(input.running?.() || input.chat.currentChat?.isRunning || root.authority?.isRunning)
   const disabled = () => input.disabled() || modelSaving()
-    || input.chat.currentChat?.isRunning === true || root.authority?.isRunning === true
+    || running() && !root.liveModelSelection
     || input.chat.executionCompatibility.blocked
   const thinking = createThinkingMode({
-    sessionId, draftKey: input.draftKey, ordinarySelection, root, disabled,
+    sessionId, draftKey: input.draftKey, ordinarySelection, root, disabled, running,
     defaultChatUltra: () => providerSnapshot()?.features?.chat_ultra_by_default === true,
   })
   const busy = () => modelSaving() || modelSaveActive || thinking.busy
@@ -105,7 +108,7 @@ export function createComposerModelControls(input: {
     setModelSaving(true)
     setModelError(null)
     try {
-      await appStore.getState().changeSessionModel(id, admitted)
+      await appStore.getState().changeSessionModel(id, admitted, root.liveModelSelection)
     } catch (error) {
       if (sessionScope() === scope) setModelError({ scope, details: getErrorMessage(error) })
     } finally {

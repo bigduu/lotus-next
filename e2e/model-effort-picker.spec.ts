@@ -81,7 +81,7 @@ async function installPickerRuntime(page: Page, modelNames: string[]) {
   return observation
 }
 
-async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>, beforeModeCommit?: () => Promise<void>) {
+async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>, beforeModeCommit?: () => Promise<void>, running = false) {
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
@@ -94,7 +94,8 @@ async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>,
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     reasoning_effort: effort as string | undefined,
     created_at: at, updated_at: at, last_activity_at: at, message_count: 0,
-    has_attachments: false, is_running: false, last_run_status: "completed",
+    has_attachments: false, is_running: running, last_run_status: running ? "running" : "completed",
+    live_model_selection: true,
     permission_mode: "default", bypass_permissions: false,
   })
   const main = session(mainId, mainTitle, "medium")
@@ -165,6 +166,29 @@ async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>,
   await expect(page.getByRole("status").filter({ hasText: "服务器已确认普通模式" })).toHaveText("服务器已确认普通模式")
   return { observation, main, side, patches, operations }
 }
+
+test("running conversation applies model and ordinary effort while keeping the draft", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "desktop composer")
+  const { main, patches, operations } = await setup(page, undefined, undefined, true)
+  const picker = modelEffortPicker(page)
+  const draft = page.getByRole("textbox", { name: "消息", exact: true })
+  await draft.fill("Keep this follow-up until I send it")
+  await selectEffort(page, "高")
+  await expect(picker).toContainText("高")
+  await picker.click()
+  await page.getByTestId("model-picker-model").click()
+  await page.getByRole("searchbox").fill(alternateModel)
+  await page.locator("[data-model-option]").click()
+  await expect(picker).toContainText(alternateModel)
+  expect(patches.map((entry) => entry.body)).toEqual([
+    { reasoning_effort: "high" },
+    { model: alternateModel, provider, model_ref: { provider, model: alternateModel } },
+  ])
+  expect(operations).toHaveLength(0)
+  expect(main.is_running).toBe(true)
+  await expectComposerText(draft, "Keep this follow-up until I send it")
+  await screenshot(page, info, "running-session-model-and-effort")
+})
 
 test("saved-session restoration completes before the picker test edits its draft", async ({ page }) => {
   const draft = "Preserve this draft while changing model and effort"

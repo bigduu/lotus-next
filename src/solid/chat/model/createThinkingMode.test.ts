@@ -89,7 +89,7 @@ beforeEach(() => {
     order.push(`read:${enabled ? "ultra" : "standard"}:${effort}`)
     return { session: { id: sessionId, kind: "root", thinking_mode: enabled ? "ultra" : "standard",
       root_orchestration_only: enabled, root_mode_transition_epoch: epoch, root_mode_birth_token: birth,
-      reasoning_effort: effort, is_running: running } } as Awaited<ReturnType<typeof agentClient.getSession>>
+      reasoning_effort: effort, live_model_selection: true, is_running: running } } as Awaited<ReturnType<typeof agentClient.getSession>>
   })
   vi.mocked(agentClient.selectRootMode).mockReset().mockImplementation(async (_id, op) => {
     order.push(`mode:${op.enabled}`); enabled = op.enabled; epoch = op.expectedEpoch + 1
@@ -188,6 +188,15 @@ describe("Root product Ultra composition", () => {
     await mount(); await settle(() => value().choose("low"))
     expect(value().thinkingMode).toBe("ultra")
     expect(appStore.getState().changeSessionReasoningEffort).not.toHaveBeenCalled()
+  })
+  it("applies an ordinary effort during a running standard turn", async () => {
+    running = true
+    await mount()
+    await settle(() => value().choose("low"))
+    expect(appStore.getState().changeSessionReasoningEffort).toHaveBeenCalledWith(id, "low")
+    expect(agentClient.selectRootMode).not.toHaveBeenCalled()
+    expect(value().ordinaryValue).toBe("low")
+    expect(value().allowUltra).toBe(false)
   })
   it("blocks active runs and ignores a stale pane's ordinary continuation after navigation", async () => {
     running = true; await mount(); await settle(() => value().choose("ultra"))

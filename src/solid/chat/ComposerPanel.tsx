@@ -163,7 +163,8 @@ export function ComposerPanel(props: {
     chat: props.chat,
     draftKey,
     root: props.rootAuthority,
-    disabled: () => interactionBlocked() || running() || submitting() || props.chat.submissionPending ||
+    running,
+    disabled: () => interactionBlocked() || submitting() || props.chat.submissionPending ||
       queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
   })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
