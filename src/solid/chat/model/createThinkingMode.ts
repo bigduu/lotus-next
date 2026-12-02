@@ -106,7 +106,11 @@ export function createThinkingMode(input: {
     const wasUltra = initial?.thinkingMode === "ultra"
     const child = root.child
     try {
-      if (!child && !running()) {
+      if (!child && running()) {
+        const proof = await root.refresh(id)
+        if (!current() || !proof || !root.liveModelSelection || proof.birthToken !== birthToken
+          || proof.thinkingMode !== "standard" || root.unsafe) return
+      } else if (!child) {
         const result = await root.change(selection === "ultra")
         if (!current()) return
         const proof = result.authority

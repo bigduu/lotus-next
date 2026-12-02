@@ -163,7 +163,8 @@ async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>,
   await expect(modelEffortPicker(page)).toBeVisible()
   // A visible picker can still belong to the new-session draft. Wait for the
   // saved session's identity and validated Root authority before editing it.
-  await expect(page.getByRole("banner")).toContainText(main.title)
+  if (pendingQuestion) await expect(page.getByRole("dialog")).toContainText("Which workspace?")
+  else await expect(page.getByRole("banner")).toContainText(main.title)
   await expect(modelEffortPicker(page)).toContainText("fixture-model")
   await expect(modelEffortPicker(page)).toContainText("中")
   await expect(page.getByRole("status").filter({ hasText: "服务器已确认普通模式" })).toHaveText("服务器已确认普通模式")

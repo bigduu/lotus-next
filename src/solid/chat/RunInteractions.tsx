@@ -1,4 +1,5 @@
 import { createMemo, createSignal, For, Show, untrack, type Accessor } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import { permissionDecisionFor, permissionOperation } from "@services/chat/permissionDecision"
 import type { PermissionRequest } from "@services/chat/AgentService"
 import type { AssistantToolResultMessage } from "@shared/types/chatMessages"
@@ -142,6 +143,7 @@ function PermissionCard(props: {
 }
 
 function ClarificationDialog(props: {
+  modelPicker?: () => JSX.Element
   question: Clarification
   chat: Chat
   text: Text
@@ -177,6 +179,7 @@ function ClarificationDialog(props: {
             </Button>
           </div>
         </Show>
+        <div class="mt-2">{props.modelPicker?.()}</div>
         <QuestionStatus chat={props.chat} text={props.text} retry={props.retry} />
       </ResponsiveDialogContent>
     </ResponsiveDialog>
@@ -218,7 +221,7 @@ function ChildApprovalCard(props: { request: PendingApproval; chat: Chat; text: 
   )
 }
 
-function visibleQuestion(chat: Chat) {
+export function visibleQuestion(chat: Chat) {
   const question = chat.pendingQuestion
   if (!question || chat.executionCompatibility.blocked) return null
   if (question.interaction_kind === "clarification" && chat.pendingApproval && !chat.approvalCompatibility.blocked) return null
@@ -302,7 +305,7 @@ export function createRunInteractionTimeline(options: {
   })
 }
 
-export function RunInteractions(props: { chat: Chat }) {
+export function RunInteractions(props: { chat: Chat; modelPicker?: () => JSX.Element }) {
   const text = createUiText()
   const pending = () => visibleQuestion(props.chat)
   const pendingIdentity = () => {
@@ -340,7 +343,7 @@ export function RunInteractions(props: { chat: Chat }) {
           const current = pending()
           return current?.interaction_kind === "clarification" && pendingIdentity() === identity ? current : initial
         }
-        return <ClarificationDialog question={question()} chat={props.chat} text={text}
+        return <ClarificationDialog modelPicker={props.modelPicker} question={question()} chat={props.chat} text={text}
           answer={(choice) => { void answer(choice) }} retry={() => { void retry() }} />
       }}
     </Show>

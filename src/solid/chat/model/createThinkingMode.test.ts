@@ -197,6 +197,14 @@ describe("Root product Ultra composition", () => {
     await settle(() => value().choose("low"))
     expect(appStore.getState().changeSessionReasoningEffort).not.toHaveBeenCalled()
   })
+  it("rereads a running Root before saving if another client enabled Ultra", async () => {
+    await mount()
+    enabled = true
+    running = true
+    await settle(() => value().choose("low"))
+    expect(value().thinkingMode).toBe("ultra")
+    expect(appStore.getState().changeSessionReasoningEffort).not.toHaveBeenCalled()
+  })
   it("applies an ordinary effort during a running standard turn", async () => {
     running = true
     await mount()
