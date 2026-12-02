@@ -253,7 +253,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             scan.refresh()
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
-      <Show when={props.executionSession && page() && binding()?.status !== "dispatched"}>{(_ready) => (
+      <Show when={props.executionSession && page() && !binding()?.committed}>{(_ready) => (
         <p class="mb-3 text-sm text-muted-foreground">
           {bindingTarget()
             ? text("project_work_select_binding", { session: props.executionSession!.title })

@@ -19,6 +19,7 @@ export function createProjectWorkBoard(
     projectId: projectId(), cancelled: includeCancelled(), filter: filter(), owner: owner(), revision: revision(),
   }))
   let active: { scope: ReturnType<typeof scope>; controller: AbortController; paging: boolean; checking: boolean } | undefined
+  let pendingLoadedRefresh: (() => boolean) | undefined
   const current = (read: NonNullable<typeof active>) =>
     read === active && !read.controller.signal.aborted && scope() === read.scope
   const refresh = () => {
@@ -41,7 +42,7 @@ export function createProjectWorkBoard(
             ? text("project_work_unsupported") : getErrorMessage(failure))
         })
         .finally(() => { if (current(read)) setBusy(false) })
-    }
+    } else pendingLoadedRefresh = undefined
     return () => read.controller.abort()
   })
   const readLoadedPages = async (
@@ -57,8 +58,14 @@ export function createProjectWorkBoard(
     return next
   }
   const refreshLoaded = async (canUpdate: () => boolean) => {
-    const read = active, previous = page()
-    if (!read || !previous || !read.scope.owner || !current(read) || busy() || !canUpdate()) return
+    if (!owner() || !canUpdate()) return
+    const read = active
+    if (!read || !current(read) || busy()) {
+      pendingLoadedRefresh = canUpdate
+      return
+    }
+    const previous = page()
+    if (!previous) return
     const stillCurrent = () => current(read) && page() === previous && canUpdate()
     setBusy(true)
     try {
@@ -70,6 +77,13 @@ export function createProjectWorkBoard(
       if (current(read)) setBusy(false)
     }
   }
+  createEffect(busy, (loading) => {
+    // Start from the loaded page once the foreground read has published it.
+    if (loading || !pendingLoadedRefresh) return
+    const canUpdate = pendingLoadedRefresh
+    pendingLoadedRefresh = undefined
+    void refreshLoaded(canUpdate)
+  })
   const revalidate = async () => {
     const read = active, previous = page()
     if (!read || !previous || !read.scope.owner || read.checking

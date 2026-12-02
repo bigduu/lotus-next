@@ -304,44 +304,62 @@ test("an existing Project conversation can be bound to Work and reopened from it
   let committed = false
   let admitted = false
   let recordRevision = 7
-  const snapshot = () => ({ commit: "board-" + recordRevision, seq: recordRevision, authority_epoch: 1 })
-  const envelope = () => ({ snapshot: snapshot(), index_seq: snapshot().seq, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null })
-  const ticket = () => ({
-    id: workId, scope_id: "fixture-work-scope", kind: "work", state: committed ? "active" : "ready",
-    generation: committed ? 1 : 0, record_revision: recordRevision, contract_revision: 1, archived: false, depends_on: [],
+  const requests: Record<string, unknown>[] = []
+  const dispatchStarted = Promise.withResolvers<void>()
+  const dispatchReply = Promise.withResolvers<void>()
+  const pageStarted = Promise.withResolvers<void>()
+  const pageReply = Promise.withResolvers<void>()
+  const snapshot = (revision = recordRevision) => ({ commit: "board-" + revision, seq: revision, authority_epoch: 1 })
+  const envelope = (revision = recordRevision) => ({ snapshot: snapshot(revision), index_seq: revision, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null })
+  const ticket = (revision = recordRevision) => ({
+    id: workId, scope_id: "fixture-work-scope", kind: "work", state: revision >= 9 ? "active" : "ready",
+    generation: revision >= 9 ? 1 : 0, record_revision: revision, contract_revision: 1, archived: false, depends_on: [],
     contract: { title: "Review the existing solution", objective: "Verify the Project worktree", constraints: [], acceptance: [] },
-    active_assignment: committed ? "assignment" : null, current_submission: null, accepted_submission: null,
+    active_assignment: revision >= 9 ? "assignment" : null, current_submission: null, accepted_submission: null,
   })
-  await page.route("**/api/v1/tickets/project-board", (route) => {
+  await page.route("**/api/v1/tickets/project-board", async (route) => {
     const query = route.request().postDataJSON()
     expect(query).toMatchObject({ project_id: project.id })
-    const nextCursor = { commit: snapshot().commit, offset: 100, query_hash: "binding-board" }
-    if (query.cursor) expect(query.cursor).toEqual(nextCursor)
-    const other = { ...ticket(), id: "other-work", state: "ready", active_assignment: null,
-      contract: { ...ticket().contract, title: "Another Work" } }
-    return route.fulfill({ json: {
-      ...envelope(), bind_execution_session_available: true, next_cursor: query.cursor ? null : nextCursor,
+    const offset = query.cursor?.offset ?? 0
+    const cursor = (value: number) => ({ commit: snapshot().commit, offset: value, query_hash: "binding-board" })
+    if (query.cursor) expect(query.cursor).toEqual(cursor(offset))
+    const selected = offset === 100
+    const other = { ...ticket(), id: `other-work-${offset}`, state: "ready", active_assignment: null,
+      contract: { ...ticket().contract, title: offset ? "Last Work" : "Another Work" } }
+    const response = {
+      ...envelope(), bind_execution_session_available: true, next_cursor: offset < 200 ? cursor(offset + 100) : null,
       data: { project_id: project.id, counts: {
-        todo: committed ? 1 : 2, doing: committed ? 1 : 0, testing: 0, done: 0, cancelled: 0, blocked: 0, total: 2,
-      }, rows: [{ ticket: query.cursor ? ticket() : other, stage: query.cursor && committed ? "doing" : "todo",
+        todo: committed ? 2 : 3, doing: committed ? 1 : 0, testing: 0, done: 0, cancelled: 0, blocked: 0, total: 3,
+      }, rows: [{ ticket: selected ? ticket() : other, stage: selected && committed ? "doing" : "todo",
         context: null, adopted_context: null }] },
+    }
+    if (offset === 200 && requests.length === 3 && !committed) {
+      pageStarted.resolve()
+      await pageReply.promise
+    }
+    return route.fulfill({ json: response })
+  })
+  await page.route("**/api/v1/tickets/inspect", (route) => {
+    const revision = Number(route.request().postDataJSON().fixed_commit.slice("board-".length))
+    return route.fulfill({ json: {
+      ...envelope(revision), data: [{ ticket: ticket(revision), requests: [], submissions: [], assignments: revision >= 9 ? [{
+        id: "assignment", work_id: workId, state: revision >= 10 ? "running" : "outcome_unknown", generation: 1, authority_epoch: 1, contract_revision: 1,
+        process_stopped: false, runtime: revision >= 10 ? { session_id: session.id, run_id: "next-run" } : null, workspace: null,
+      }] : [] }],
     } })
   })
-  await page.route("**/api/v1/tickets/inspect", (route) => route.fulfill({ json: {
-    ...envelope(), data: [{ ticket: ticket(), requests: [], submissions: [], assignments: committed ? [{
-      id: "assignment", work_id: workId, state: admitted ? "running" : "outcome_unknown", generation: 1, authority_epoch: 1, contract_revision: 1,
-      process_stopped: false, runtime: admitted ? { session_id: session.id, run_id: "next-run" } : null, workspace: null,
-    }] : [] }],
-  } }))
   await page.route("**/api/v1/tickets/changes", (route) => route.fulfill({ json: { ...envelope(), data: [] } }))
-  const requests: Record<string, unknown>[] = []
-  await page.route("**/api/v1/tickets/bind-work-session", (route) => {
+  await page.route("**/api/v1/tickets/bind-work-session", async (route) => {
     const request = route.request().postDataJSON()
     requests.push(request)
     if (requests.length === 1) return route.fulfill({ status: 423, json: { error: "Wait for the original Session to finish" } })
     if (requests.length === 2) {
       recordRevision++
       return route.fulfill({ status: 409, json: { error: { message: "revision_conflict", type: "api_error" } } })
+    }
+    if (requests.length === 3) {
+      dispatchStarted.resolve()
+      await dispatchReply.promise
     }
     admitted = committed
     committed = true
@@ -370,7 +388,18 @@ test("an existing Project conversation can be bound to Work and reopened from it
   await board.getByRole("button", { name: "重试", exact: true }).click()
   await expect(board.getByRole("alert")).toContainText("Work 已更新")
   await board.getByRole("button", { name: "绑定并启动", exact: true }).click()
-  await expect(board.getByRole("alert")).toContainText("Work was bound but could not confirm the activation")
+  try {
+    await dispatchStarted.promise
+    await board.getByRole("button", { name: "关闭详情", exact: true }).click()
+    await board.getByRole("button", { name: "加载更多", exact: true }).click()
+    await pageStarted.promise
+    await board.getByRole("button", { name: /Review the existing solution/ }).click()
+    dispatchReply.resolve()
+    await expect(board.getByRole("alert")).toContainText("Work was bound but could not confirm the activation")
+  } finally {
+    dispatchReply.resolve()
+    pageReply.resolve()
+  }
   await expect(board.getByTestId("assignment-current").getByText("assignment", { exact: true })).toBeVisible()
   await expect(board.getByRole("button", { name: "打开已核验会话" })).toHaveCount(0)
   await board.getByRole("button", { name: "重试", exact: true }).click()
