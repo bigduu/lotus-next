@@ -141,7 +141,7 @@ export function ContextCompressionNotice(props: {
           const savedId = value.applied?.id
           const savedDuringAttempt = awaitingAttempt && prior && savedId !== prior.status.applied?.id
           const attemptId = value.active?.id ?? (savedDuringAttempt ? savedId : prior?.attemptId)
-          shouldPoll = value.active !== null || (awaitingAttempt && (!savedId || savedId !== attemptId))
+          shouldPoll = awaitingAttempt || value.active !== null
           consecutiveFailures = 0
           setObservation({ visit: origin, status: value, attemptId })
           setUncertainty(undefined)

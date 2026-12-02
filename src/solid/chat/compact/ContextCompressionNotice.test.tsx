@@ -210,6 +210,17 @@ it("shows a saved attempt when the stream never sends its terminal event", async
   expect(host.textContent).toBe("")
   await settleChat(() => setProps(ended))
   expect(host.textContent).toBe(uiText("context_compression_notice_unconfirmed"))
+
+  // A new receipt can arrive between polls, and the next attempt may start
+  // while stream feedback still carries the same running status.
+  await settleChat(() => setProps(running))
+  status = { ...status, applied: { id: "later", strategy: "message_summary" } }
+  await settleChat(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(host.querySelector("button")).not.toBeNull()
+  status = { ...status, active: { id: "next", strategy: "message_summary", phase: "preparing", elapsed_ms: 2_000 } }
+  await settleChat(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(host.textContent).toContain(uiText("compact_status_preparing"))
+  expect(host.querySelector("button")).toBeNull()
 })
 
 it("rediscovers a running compaction after transient errors on reopen", async () => {
