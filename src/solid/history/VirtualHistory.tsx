@@ -44,11 +44,8 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   const [scrollMargin, setScrollMargin] = createSignal(0)
   const [outsideHistory, setOutsideHistory] = createSignal(0)
   const [prepend, setPrepend] = createSignal<{ entries: readonly T[]; anchors: HistoryReadingAnchor[] } | null>(null)
-  // This visit may publish new anchors into the caller's map. Only the anchor
-  // captured on entry is a restoration request for this viewport.
-  const initialAnchor = untrack(() => props.initialReadingAnchor)
   const [initialBottom, setInitialBottom] = createSignal<"pending" | "aligning" | "ready">(
-    untrack(() => props.initialContentReady && props.followingLatest && !initialAnchor ? "pending" : "ready"),
+    untrack(() => props.initialContentReady && props.followingLatest && !props.initialReadingAnchor ? "pending" : "ready"),
   )
   const preparingInitialHistory = () => initialBottom() === "aligning" && !!props.initialContentReady && props.followingLatest
   let scroller!: HTMLDivElement
@@ -204,9 +201,9 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       const entries = props.entries
       const pending = prepend()
       const rebasing = pending && entries !== pending.entries ? pending : null
-      return { entries, viewport: viewport(), rebasing }
+      return { entries, viewport: viewport(), rebasing, initialAnchor: props.initialReadingAnchor }
     },
-    ({ entries, viewport, rebasing }) => {
+    ({ entries, viewport, rebasing, initialAnchor }) => {
       if (!viewport || (!rebasing && (!initialAnchor || !entries.length || restored))) return
       const view = viewport.ownerDocument.defaultView
       if (!view) return
@@ -276,7 +273,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
 
   const reportReadingAnchor = () => {
     const report = props.onReadingAnchor
-    if (!report || preparingInitialHistory() || (initialAnchor && !restored) || prepend()) return
+    if (!report || preparingInitialHistory() || (props.initialReadingAnchor && !restored) || prepend()) return
     if (props.followingLatest || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) {
       report(null)
       return
