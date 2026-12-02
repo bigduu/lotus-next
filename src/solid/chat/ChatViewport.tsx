@@ -6,9 +6,9 @@ import type { UserMessage } from "@shared/types/chatMessages"
 import { renderProbe } from "@/lib/renderProbe"
 import { BrandMark } from "../ui/brand-mark"
 import { Button } from "../ui/button"
-import { VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
+import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
 import { createUiText } from "../shell/uiText"
-import { MessageBody } from "./MessageBody"
+import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
 import { RenderHistoryRow } from "./history/HistoryRow"
@@ -52,7 +52,10 @@ export function ChatViewport(props: {
   const queue = props.guidanceQueue
   const [loadingEarlier, setLoadingEarlier] = createSignal(false)
   const [earlierError, setEarlierError] = createSignal(false)
-  const sticky = createStickyHistoryFollow(untrack(() => !props.initialReadingAnchor))
+  // This visit publishes new positions to the session map. Only its entry
+  // position should restore the main transcript.
+  const initialReadingAnchor = untrack(() => props.initialReadingAnchor)
+  const sticky = createStickyHistoryFollow(!initialReadingAnchor)
   const [aligningSource, setAligningSource] = createSignal(false)
   const [openKeys, setOpenKeys] = createSignal<ReadonlySet<string>>(new Set())
   const disclosure = {
@@ -101,11 +104,11 @@ export function ChatViewport(props: {
     history: rendering, live, messages: () => props.chat.messages,
   })
   const afterProcess = (key: string) => <InlineActorGroup agents={actorStatus.groups().byOrigin.get(key)} onOpen={props.onOpenActor} />
-  const tailCanFold = createMemo(() => !props.chat.sending && !wait().yielded && live().length === 0)
+  const tailCanFold = createMemo(() => props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded && live().length === 0))
   const entries = createMemo(() => buildHistoryEntries(buildDisplayItems(rendering(), tailCanFold())))
   const timeline = createMemo(() => placeTimelineAttachments(entries(), props.attachments))
   const sourceKeys = createMemo(() => props.onAskSideChat
-    ? collectSideChatSourceKeys(entries(), !props.chat.sending && !wait().yielded) : new Set<string>())
+    ? collectSideChatSourceKeys(entries(), props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded)) : new Set<string>())
   const sideChat = createSideChatSources(() => viewport, sourceKeys, () => props.onAskSideChat)
   const messageActions = createMessageActions({
     chat: props.chat, entries, viewport: () => viewport,
@@ -126,7 +129,9 @@ export function ChatViewport(props: {
   }
 
   onSettled(() => () => loadRequest?.controller.abort())
-  createEffect(() => [entries(), pending(), live(), timeline(), visibleQueue()] as const, sticky.follow)
+  // Removing a pending bubble can clamp scrollTop before the virtual row is
+  // measured. Restore the bottom after this DOM commit, before the next paint.
+  createEffect(() => [timeline(), pending(), live(), visibleQueue()] as const, () => queueMicrotask(sticky.align))
   createEffect(() => props.followRequest, (request) => {
     if (request) sticky.resume()
   })
@@ -190,7 +195,7 @@ export function ChatViewport(props: {
         followingLatest={sticky.following()}
         initialContentReady={emptyTranscript() || props.chat.sending || props.pageVisible === false
           ? undefined : savedHistoryContentReady}
-        initialReadingAnchor={props.initialReadingAnchor}
+        initialReadingAnchor={initialReadingAnchor}
         onReadingAnchor={props.onReadingAnchor}
         onMissingReadingAnchor={sticky.resume}
         registerScrollToEntry={(scroll) => { scrollToEntry = scroll ?? undefined }}
@@ -238,10 +243,14 @@ export function ChatViewport(props: {
         }}
         after={
           <div class="w-full">
-            <For each={pending()} keyed={(entry) => entry.operationId}>{(entry) => (
-              <div data-pending-user-message="" data-pending-operation={entry().operationId}>
-                <MessageBody message={entry().message} theme={props.theme}
-                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+            <For each={pending()} keyed={(entry) => entry.operationId}>{(entry, index) => (
+              <div data-pending-user-message="" data-pending-operation={entry().operationId}
+                class={userMessageLayout(Boolean(props.onAskSideChat && entry().message.content.trim()))}
+                style={{ "padding-top": index() || timeline().entries.length ? `${HISTORY_ROW_GAP}px` : undefined }}>
+                <div class="col-start-2 min-w-0">
+                  <MessageBody message={entry().message} theme={props.theme}
+                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+                </div>
               </div>
             )}</For>
             <For each={live()} keyed={renderItemKey}>{(item) => (

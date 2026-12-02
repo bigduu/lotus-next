@@ -458,7 +458,7 @@ test("selected Child follows successor activation and fences late frames across 
 })
 
 test("child side chat follows automatic corrections and pauses only for upward reading", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chromium", "shared desktop scroll regression")
+  test.skip(!testInfo.project.name.startsWith("desktop-"), "shared desktop scroll regression")
   await installResizeDiagnostics(page)
   await prepare(page)
   let socket: WebSocketRoute | undefined
@@ -473,10 +473,14 @@ test("child side chat follows automatic corrections and pauses only for upward r
     })
   })
   await page.route(`**/api/v1/actors/${rootId}/snapshot?*`, (route) => route.fulfill({ json: snapshot }))
-  await page.route(`**/api/v1/sessions/${childId}/history?*`, (route) => route.fulfill({ json: {
-    session_id: childId, projection: "messages", is_delta: false, truncated: false, total_message_count: 1,
-    messages: [{ id: "child-long-message", role: "assistant", content: "Child answer paragraph.\n\n".repeat(120), created_at: at }],
-  } }))
+  let holdHistory: Promise<void> | undefined
+  await page.route(`**/api/v1/sessions/${childId}/history?*`, async (route) => {
+    await holdHistory
+    return route.fulfill({ json: {
+      session_id: childId, projection: "messages", is_delta: false, truncated: false, total_message_count: 1,
+      messages: [{ id: "child-long-message", role: "assistant", content: "Child answer paragraph.\n\n".repeat(120), created_at: at }],
+    } })
+  })
   await page.goto(standaloneScenario.entryUrl)
   const panel = await openInspector(page)
   await panel.locator('[data-actor-id="actor-0"] [data-actor-toggle]').click()
@@ -516,6 +520,26 @@ test("child side chat follows automatic corrections and pauses only for upward r
   await expect.poll(gap).toBeLessThanOrEqual(2)
   expect(await page.evaluate(() => (globalThis as unknown as { __resizeDiagnostics: { errors: unknown[] } }).__resizeDiagnostics.errors)).toEqual([])
   await page.screenshot({ path: testInfo.outputPath("child-bottom-follow-restored.png") })
+
+  await area.hover()
+  await page.mouse.wheel(0, -Math.round(await area.evaluate((el) => el.scrollHeight / 2)))
+  await expect(jump).toBeVisible()
+  const savedTop = await area.evaluate((el) => el.scrollTop)
+  expect(savedTop).toBeGreaterThan(64)
+  await workbench.locator("[data-return-to-tree]").click()
+  await expect(area).toHaveCount(0)
+  let releaseHistory!: () => void
+  holdHistory = new Promise<void>((resolve) => { releaseHistory = resolve })
+  try {
+    await workbench.locator(`[data-subagents-pane] [data-actor-id="${childId}"]`).click()
+    await expect.poll(() => subscriptions.filter((channel) => channel === `message.${childId}`).length).toBe(2)
+    await grow() // A live snapshot mounts the transcript before its saved history arrives.
+  } finally {
+    releaseHistory()
+  }
+  await expect(workbench.locator(".assistant-streamdown").first()).toContainText("Child answer paragraph.")
+  await expect.poll(async () => Math.abs(await area.evaluate((el) => el.scrollTop) - savedTop)).toBeLessThanOrEqual(2)
+  await expect(jump).toBeVisible()
 })
 
 test("budget and transient refresh errors expose distinct actor tree states", async ({ page }, testInfo) => {

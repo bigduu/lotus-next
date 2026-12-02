@@ -166,6 +166,8 @@ type ActiveSendOperation = {
   originNavigationEpoch: number
   acknowledgedSessionId?: string
   pendingOperationId?: number
+  /** History present when a new user input was submitted. Reruns continue the existing turn. */
+  baselineMessageIds?: ReadonlySet<string>
 }
 
 /** A single live (in-run) tool invocation, streamed over the agent channel. */
@@ -726,6 +728,13 @@ export function createChat(
     .filter((entry) => !hydratedPending().has(entry.operationId))
     .map(({ operationId, text, images }) => ({ operationId, text, images })))
   const visiblePending = createMemo(() => pendingUserMessages().at(-1) ?? null)
+  const historyPrecedesNewTurn = createMemo(() => {
+    if (!sending()) return false
+    const operation = activeSendRef.current
+    if (!operation?.baselineMessageIds || operation.originSessionId !== sid()) return false
+    const lastUser = canonicalMessages().findLast((message) => message.role === "user")
+    return !lastUser || operation.baselineMessageIds.has(lastUser.id)
+  })
   const pendingUserText = createMemo(() => visiblePending()?.text ?? null)
   const pendingUserImages = createMemo(() => visiblePending()?.images ?? EMPTY_PENDING_IMAGES)
   const sendFailure = createMemo(() => sendFailures().get(sid() ?? null) ?? null)
@@ -2504,15 +2513,16 @@ export function createChat(
         : opts?.reasoningSelection === "auto"
           ? undefined
           : opts?.reasoningSelection ?? defaultReasoningEffort
+      const baselineMessageIds = new Set(
+        (selectSessionById(startSid ?? null)(appStore.getState())?.messages ?? []).map((message) => message.id),
+      )
       const operation: ActiveSendOperation = {
         id: operationSequenceRef.current + 1,
         phase: "submitting",
         originSessionId: startSid,
         originNavigationEpoch: navigationRef.current.epoch,
+        baselineMessageIds,
       }
-      const baselineMessageIds = new Set(
-        (selectSessionById(startSid ?? null)(appStore.getState())?.messages ?? []).map((message) => message.id),
-      )
       operationSequenceRef.current = operation.id
       noteSessionOperation(startSid, operation.id)
       activeSendRef.current = operation
@@ -3108,6 +3118,7 @@ export function createChat(
     get pendingUserText() { return pendingUserText() },
     get pendingUserImages() { return pendingUserImages() },
     get pendingUserMessages() { return pendingUserMessages() },
+    get historyPrecedesNewTurn() { return historyPrecedesNewTurn() },
     executionCompatibility,
     get sending() { return sending() },
     get submissionPending() { return submissionPending() },

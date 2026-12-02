@@ -5,6 +5,13 @@ import { readLocalImage } from "@shared/services/FileOperationsService"
 import { LazyAssistantMarkdown } from "../markdown/LazyAssistantMarkdown"
 import { createUiText } from "../shell/uiText"
 
+// Reserve the same action rail before and after a user message enters history.
+// The overflow menu and optional quote each take 1.75rem. Desktop adds copy
+// and fork, with a 0.125rem gap between adjacent controls.
+export const userMessageLayout = (canQuote: boolean) => cn("grid min-w-0 items-end gap-1",
+  canQuote ? "grid-cols-[3.625rem_minmax(0,1fr)] md:grid-cols-[7.375rem_minmax(0,1fr)]"
+    : "grid-cols-[1.75rem_minmax(0,1fr)] md:grid-cols-[5.5rem_minmax(0,1fr)]")
+
 function Images(props: { images?: MessageImage[]; onPreview: (src: string) => void }) {
   return <Show when={props.images?.length}>
     <div class="mt-2 flex flex-wrap gap-2">

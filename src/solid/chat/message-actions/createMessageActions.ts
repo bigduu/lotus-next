@@ -55,7 +55,7 @@ export function createMessageActions(options: {
     chat.currentChat?.lastRunStatus === "suspended"
   const targets = createMemo(() => {
     const result = new Map<string, MessageTarget>()
-    for (const [key, message] of collectMessageActions(options.entries(), !chat.sending)) {
+    for (const [key, message] of collectMessageActions(options.entries(), chat.historyPrecedesNewTurn || !chat.sending)) {
       result.set(key, { key, message, text: messageText(message) })
     }
     return result
