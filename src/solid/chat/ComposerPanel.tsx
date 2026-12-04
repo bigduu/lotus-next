@@ -98,6 +98,7 @@ export function ComposerPanel(props: {
   }
   createEffect(draftKey, () => { setMoreOpen(false) })
   onSettled(() => {
+    let resizeFrame: number | undefined
     let focusFrame: number | undefined
     const measure = () => {
       const width = column.clientWidth
@@ -113,11 +114,19 @@ export function ComposerPanel(props: {
       }
       setCompactToolbar(compact)
     }
-    const observer = new ResizeObserver(measure)
+    // Switching toolbars can resize the observed column during delivery.
+    const observer = new ResizeObserver(() => {
+      if (resizeFrame !== undefined) return
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined
+        measure()
+      })
+    })
     observer.observe(column)
     measure()
     return () => {
       observer.disconnect()
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
       if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
     }
   })
