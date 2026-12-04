@@ -1151,7 +1151,6 @@ export const uiZhCn = {
   "bypass_approvals_f7b5dd0d": "绕过权限",
   "menu_4ce4cafd": "菜单",
   "generation_failed_the_server_provided_no_error_details_d70c7744": "生成失败，服务端未提供错误详情。",
-  "the_selected_skill_is_incompatible_with_ultra_orchestra_fd2e7fa6": "已选 Skill 与 Ultra 编排不兼容；移除 Skill，或在思考强度中选择普通档位。Bamboo 会在发送时校验。",
   "could_not_save_the_model_please_try_again_631991a6": "模型保存失败，请重试",
   "the_root_permission_change_is_unconfirmed_sending_and_e_a75a6b4f": "Root 权限切换结果未知，此会话已停止发送和执行。请先处理模式切换。",
   "open_a_session_before_setting_a_goal_83867da8": "请先打开一个会话，再设置目标。",
