@@ -28,6 +28,7 @@ import { debugLog } from "@shared/utils/debugFlags";
 import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants";
 import {
   DEFAULT_BASE_SYSTEM_PROMPT,
+  assistantHistoryText,
   mapHistoryMessagesToUi,
   sessionSummaryToChatItem,
 } from "./chatSessionSlice/messageMapping";
@@ -71,12 +72,10 @@ export const hasTerminalAssistantTail = (
 ): boolean => {
   const tail = messages.findLast((message) => message.role !== "system");
   if (tail?.role !== "assistant" || (tail.tool_calls?.length ?? 0) > 0) return false;
-  if (typeof tail.content === "string" && tail.content.trim()) return true;
-  return Array.isArray(tail.content_parts) && tail.content_parts.some((part) => {
-    if (part?.type === "text") return typeof part.text === "string" && Boolean(part.text.trim());
-    if (part?.type === "image_url") return typeof part.image_url?.url === "string" && Boolean(part.image_url.url.trim());
-    return false;
-  });
+  if (assistantHistoryText(tail).trim()) return true;
+  return Array.isArray(tail.content_parts) && tail.content_parts.some((part) =>
+    part?.type === "image_url" && typeof part.image_url?.url === "string" && Boolean(part.image_url.url.trim()),
+  );
 };
 
 // Multi-device reconcile debounce: coalesce a burst of account-feed events for
@@ -1283,7 +1282,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
           const terminalTail = terminalAssistantReady ? history.messages.findLast((message) => message.role !== "system") : undefined;
           const handoffs = options?.waitForAssistant ? getCompletedAnswerHandoffs().filter((entry) => entry.sessionId === sessionId) : [];
           const savedAnswers = handoffs.length ? history.messages.flatMap((message) => message.role === "assistant"
-            && typeof message.content === "string" && (message.phase === "final_answer" || message === terminalTail) ? [message.content] : []) : [];
+            && (message.phase === "final_answer" || message === terminalTail) ? [assistantHistoryText(message)] : []) : [];
           const matchedHandoffs = handoffs.filter((entry) => savedAnswers.some((text) => matchesCompletedAnswer(text, entry.text)));
           if (options?.waitForAssistant && !terminalAssistantReady && !matchedHandoffs.length && attempt < retries) {
             // A live terminal event may precede the final history checkpoint. A
@@ -1378,7 +1377,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
             // newest matching ID, while earlier duplicates use their own row.
             const newestById = paged && unpositionedById.size
               ? new Map(nextMessages.map((message) => [message.id, message])) : undefined;
-            let assistantTextEnriched = false;
+            let assistantBodyEnriched = false;
             nextMessages = nextMessages.map((next) => {
               const previousLive = next.historyIndex === undefined || newestById?.get(next.id) === next
                 ? unpositionedById.get(next.id) : undefined;
@@ -1386,13 +1385,24 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
               if (previous?.role !== "assistant" || previous.type !== "text" || next.role !== "assistant" || next.type !== "text") return next;
               // Message identity/count may stay fixed while final persistence
               // fills an empty or partial body. Monotonic reads admit that
-              // enrichment and cannot replace known text with an older prefix.
+              // enrichment and keep known text and images through older snapshots.
               // Explicit edit/clear/restore reads still use replacement mode.
-              if (next.content.trim() && (!previous.content.trim()
-                || next.content.length > previous.content.length && next.content.startsWith(previous.content))) assistantTextEnriched = true;
-              if (previous.content.trim() && (!next.content.trim()
-                || previous.content.length > next.content.length && previous.content.startsWith(next.content))) return { ...next, content: previous.content };
-              return next;
+              const textEnriched = next.content.trim() && (!previous.content.trim()
+                || next.content.length > previous.content.length && next.content.startsWith(previous.content));
+              const retainText = previous.content.trim() && (!next.content.trim()
+                || previous.content.length > next.content.length && previous.content.startsWith(next.content));
+              const previousImages = previous.images ?? [];
+              const nextImages = next.images ?? [];
+              const imagesEnriched = nextImages.length > previousImages.length
+                && previousImages.every((image, index) => image.url === nextImages[index].url);
+              const retainImages = previousImages.length > nextImages.length
+                && nextImages.every((image, index) => image.url === previousImages[index].url);
+              if (textEnriched || imagesEnriched) assistantBodyEnriched = true;
+              return retainText || retainImages ? {
+                ...next,
+                ...(retainText ? { content: previous.content } : {}),
+                ...(retainImages ? { images: previous.images } : {}),
+              } : next;
             });
             const prevLen = prevMessages.length;
             const nextLen = nextMessages.length;
@@ -1415,7 +1425,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 typeof prevLastId === "string" &&
                 typeof nextLastId === "string" &&
                 prevLastId !== nextLastId;
-              shouldReplace = resolvedUserTail || terminalChanged || assistantTextEnriched;
+              shouldReplace = resolvedUserTail || terminalChanged || assistantBodyEnriched;
             }
             if (historyWindow && currentChat.historyWindow && currentChat.config.syncCursor) {
               const prior = currentChat.config.syncCursor;

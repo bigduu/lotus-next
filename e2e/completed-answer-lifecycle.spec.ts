@@ -15,6 +15,8 @@ const monitoredHandle = "e9511561-7f99-4389-a7de-0c9e7a39ffe7"
 
 type FixtureMessage = {
   id: string; role: "user" | "assistant" | "tool"; content: string; created_at: string
+  phase?: "commentary" | "final_answer"
+  content_parts?: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }>
   tool_calls?: Array<{ id: string; type: string; function: { name: string; arguments: string } }>
   tool_call_id?: string; tool_success?: boolean
   metadata?: Record<string, unknown>
@@ -751,6 +753,63 @@ test("completed answers survive compression, stale history, follow-ups, session 
   expect(f.observation.errorResponses).toEqual([])
 })
 
+
+test("canonical assistant parts replace the handoff and survive initial history loading", async ({ page }, info) => {
+  const f = await prepare(page)
+  const attachmentPath = `/api/v1/sessions/${primary}/attachments/reply.png`
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64")
+  await page.route(`**${attachmentPath}`, (route) => route.fulfill({ body: pixel, contentType: "image/png" }))
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill(prompts[0])
+  const send = page.getByRole("button", { name: "发送消息", exact: true })
+  await send.click()
+  await expect.poll(() => f.executions.length).toBe(1)
+  await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
+  f.emit({ type: "execution_started", run_id: f.executions[0], started_at: at })
+  f.emit({ type: "token", content: answers[0] })
+  await expectAnswers(page, answers.slice(0, 1))
+  f.complete()
+  await expect(send).toBeVisible({ timeout: 15_000 })
+  await expectAnswers(page, answers.slice(0, 1))
+  await revealSidebar(page)
+  await page.getByRole("button", { name: "Synthetic lifecycle B", exact: true }).click()
+  await expect(page.getByRole("banner")).toContainText("Synthetic lifecycle B")
+  await revealSidebar(page)
+  await page.getByRole("button", { name: "Synthetic lifecycle A", exact: true }).click()
+  await expect(page.getByRole("banner")).toContainText("Synthetic lifecycle A")
+  const transcript = page.locator("[data-message-list-content]").first()
+  const handoff = transcript.locator('[data-message-row^="completed-answer-handoff-"]')
+  await expect(handoff).toHaveCount(1)
+  f.persistResponse(
+    { ...item("canonical-parts-text", "assistant", ""), phase: "final_answer",
+      content_parts: [{ type: "text", text: answers[0] }] },
+    { ...item("canonical-parts-image", "assistant", ""), phase: "final_answer",
+      content_parts: [{ type: "image_url", image_url: { url: `bamboo-attachment://${primary}/reply.png` } }] },
+    { ...item("canonical-duplicated-text", "assistant", answers[1]), phase: "final_answer",
+      content_parts: [{ type: "text", text: answers[1] }] },
+  )
+  await expect.poll(() => f.channels.has("feed")).toBe(true)
+  f.notifyCanonical("canonical-duplicated-text")
+
+  const assertCanonical = async () => {
+    await expect(transcript.locator('[data-message-row="canonical-parts-text"] [data-message-role="assistant"]')).toHaveText(answers[0])
+    const image = transcript.locator('[data-message-row="canonical-parts-image"]').getByRole("img", { name: "attachment-reply.png" })
+    await expect(image).toHaveAttribute("src", `${standaloneScenario.origin}${attachmentPath}`)
+    await expect(image).toBeVisible()
+    await expect.poll(() => image.evaluate((element) => (element as HTMLImageElement).naturalWidth)).toBe(1)
+    await expect(transcript.locator('[data-message-row="canonical-duplicated-text"] [data-message-role="assistant"]')).toHaveText(answers[1])
+    await expectAnswers(page, answers.slice(0, 2))
+    await expect(handoff).toHaveCount(0)
+  }
+  await assertCanonical()
+  await page.reload()
+  await assertCanonical()
+  await info.attach("Canonical assistant parts after reload", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await transcript.locator('[data-message-row="canonical-parts-image"]').getByRole("button", { name: "attachment-reply.png" }).click()
+  const preview = page.getByRole("dialog").locator(`img[src$="${attachmentPath}"]`)
+  await expect(preview).toBeVisible()
+  expect(f.observation.pageErrors).toEqual([])
+  expect(f.observation.failedRequests).toEqual([])
+})
 
 test("completed answers remain outside folded tool activity after compression and follow-up", async ({ page }, info) => {
   test.setTimeout(70_000)

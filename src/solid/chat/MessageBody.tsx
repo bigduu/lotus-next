@@ -47,6 +47,10 @@ export function MessageBody(props: {
     return message.role === "assistant" && (message.type === "text" || message.type === "workflow_result")
       ? message.content : undefined
   }
+  const assistantImages = () => {
+    const message = props.message
+    return message.role === "assistant" && message.type === "text" ? message.images : undefined
+  }
   const user = () => props.message.role === "user" ? props.message : undefined
   const toolResult = () => {
     const message = props.message
@@ -95,6 +99,7 @@ export function MessageBody(props: {
           </LazyAssistantMarkdown>
         )}
       </Show>
+      <Images images={assistantImages()} onPreview={props.onPreviewImage} />
       <For each={toolCalls()} keyed={(call) => call.toolCallId}>{(call) => (
         <details class="mb-1 rounded-lg border px-2 py-1.5 text-sm text-muted-foreground">
           <summary class="cursor-pointer">{call().toolName}</summary>
