@@ -27,6 +27,7 @@ const SESSION_INDEX_SYNC_INTERVAL_MS = 15000;
 
 type AgentAvailabilitySlice = {
   agentAvailability: boolean | null;
+  pendingSessionActivityRefresh: object | null;
   setAgentAvailability: (available: boolean | null) => void;
   checkAgentAvailability: () => Promise<boolean>;
   startAgentHealthCheck: () => void;
@@ -75,8 +76,16 @@ export const appStore = createStore<AppState>()(
       ...createPermissionModeSlice(set, get, api),
       ...createProjectSlice(set, get, api),
       agentAvailability: null,
+      pendingSessionActivityRefresh: null,
       setAgentAvailability: (available) => {
-        set({ agentAvailability: available });
+        const state = get();
+        if (state.agentAvailability === available) return;
+        set({
+          agentAvailability: available,
+          // Fence index reads started on the other side of a disconnect or
+          // reconnect. A successful index refresh clears the token.
+          pendingSessionActivityRefresh: available === false || state.pendingSessionActivityRefresh ? {} : null,
+        });
       },
       checkAgentAvailability: async () => {
         if (agentHealthCheckInFlight) {
@@ -98,7 +107,7 @@ export const appStore = createStore<AppState>()(
             available && isAccountFeedDisconnected() && get().agentAvailability !== null;
 
           if (!masksWsOutage && get().agentAvailability !== available) {
-            set({ agentAvailability: available });
+            get().setAgentAvailability(available);
           }
 
           return available;

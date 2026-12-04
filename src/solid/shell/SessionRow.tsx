@@ -26,6 +26,7 @@ export function SessionRow(props: {
   active: boolean
   unread: boolean
   running?: boolean
+  activityUnconfirmed?: boolean
   projectId?: string
   sectionId?: string | null
   mergeState?: CheckoutMergeState
@@ -143,7 +144,7 @@ export function SessionRow(props: {
           <span title={failureDetail()} data-session-run-failure={runFailed() ? "" : undefined}
             class="relative flex size-3.5 shrink-0 items-center justify-center">
             {running() ? (
-              <SessionRunningIndicator />
+              <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             ) : runFailed() ? (
               <AlertCircle aria-hidden="true" class="size-3.5 text-destructive" />
             ) : null}
@@ -158,7 +159,7 @@ export function SessionRow(props: {
           <span id={unreadId} class="sr-only">{text("unread_messages_519491f4")}</span>
         </Show>
         <Show when={running()}>
-          <span id={runningId} class="sr-only">{text("running_1f0eb99b")}</span>
+          <span id={runningId} class="sr-only">{text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")}</span>
         </Show>
         <Show when={runFailed()}>
           <span id={failureId} class="sr-only">{text("session_last_run_failed_hint")}</span>
@@ -166,7 +167,7 @@ export function SessionRow(props: {
         <Show when={props.mergeState}>{(merge) => (
           <span class={merge().state === "merged" || merge().state === "in_progress"
             ? undefined : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 transition-opacity"}>
-            <WorktreeStateBadge merge={merge()} running={running()} />
+            <WorktreeStateBadge merge={merge()} running={running() && !props.activityUnconfirmed} />
           </span>
         )}</Show>
         {props.dragHandle}

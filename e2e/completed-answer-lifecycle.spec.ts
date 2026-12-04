@@ -65,6 +65,8 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
   }
   let running = false, socket: WebSocketRoute | undefined, seq = 0, feedSeq = 0, subscriptions = 0
   let holdNextHistory = false, delayedHistoryRequests = 0, releasedHistoryResponses = 0
+  let holdIndex = false, delayedIndexRequests = 0, connections = 0
+  const indexGate = gate()
   let heldSnapshot: FixtureMessage[] = []
   const held = gate(), commandStop = gate(), writes: { path: string; body: unknown }[] = [], executions: string[] = []
   const generationStops: string[] = []
@@ -88,7 +90,10 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     socket = ws
     ws.onMessage((raw) => {
       const frame = JSON.parse(String(raw)) as { type?: string; ch?: string; session_id?: string }
-      if (frame.type === "hello") ws.send(JSON.stringify({ type: "welcome" }))
+      if (frame.type === "hello") {
+        connections += 1
+        ws.send(JSON.stringify({ type: "welcome" }))
+      }
       if (frame.type === "ping") ws.send(JSON.stringify({ type: "pong" }))
       if (frame.type === "stop" && frame.session_id) generationStops.push(frame.session_id)
       if (frame.type === "subscribe" && frame.ch) {
@@ -114,7 +119,12 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
       }] } })
     }
     if (method === "GET" && path === "/api/v1/sessions") {
-      const selected = url.searchParams.get("kind") === "child" ? [] : sessions()
+      const childIndex = url.searchParams.get("kind") === "child"
+      if (holdIndex && !childIndex) {
+        delayedIndexRequests += 1
+        await indexGate.promise
+      }
+      const selected = childIndex ? [] : sessions()
       return route.fulfill({ json: { sessions: selected, total: selected.length, limit: 200, offset: 0 } })
     }
     const selected = sessions().find(({ id }) => path === `/api/v1/sessions/${id}`)
@@ -159,6 +169,12 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
   const emit = (event: object) => socket!.send(JSON.stringify({ ch: `agent.${primary}`, seq: ++seq, event }))
   return { observation, writes, executions, channels, emit, generationStops, releaseCommandStop: commandStop.release,
     get subscriptions() { return subscriptions },
+    get connections() { return connections },
+    get delayedIndexRequests() { return delayedIndexRequests },
+    holdSessionIndex() { holdIndex = true },
+    releaseSessionIndex: indexGate.release,
+    disconnect() { return socket!.close({ code: 1012, reason: "fixture network interruption" }) },
+    finishCommandWait() { waitingForCommand = false },
     get delayedHistoryRequests() { return delayedHistoryRequests },
     get releasedHistoryResponses() { return releasedHistoryResponses },
     get heldSnapshot() { return heldSnapshot },
@@ -497,6 +513,43 @@ test("server-projected command wait keeps observation active and shows the right
   expect(f.executions).toEqual([])
   await page.screenshot({ path: info.outputPath("waiting-for-command.png") })
 })
+
+for (const finishesOffline of [false, true]) {
+  test(`a background wait stays unconfirmed through reconnect (finished offline=${finishesOffline})`, async ({ page }, info) => {
+    const f = await prepare(page, { waitingForCommand: true })
+    const wait = page.getByText("正在等待后台命令完成…", { exact: true })
+    const unconfirmed = page.getByText("后台命令状态待确认", { exact: true })
+    await expect(wait).toBeVisible()
+    await expect.poll(() => f.connections).toBe(1)
+    await revealSidebar(page)
+    const row = page.locator(`[data-sidebar-session="${primary}"]`).first()
+    const runningBadge = row.locator("[data-session-running]")
+    const unconfirmedBadge = row.locator("[data-session-activity-unconfirmed]")
+    await expect(runningBadge).toBeVisible()
+
+    f.holdSessionIndex()
+    await f.disconnect()
+    if (finishesOffline) f.finishCommandWait()
+    await expect(unconfirmed).toBeVisible()
+    await expect(unconfirmedBadge).toBeVisible()
+    await expect(row.getByRole("button", { name: "Synthetic lifecycle A", exact: true }))
+      .toHaveAccessibleDescription(/任务状态待确认/)
+    await expect(runningBadge).toHaveCount(0)
+
+    await expect.poll(() => f.connections).toBeGreaterThan(1)
+    await expect.poll(() => f.delayedIndexRequests).toBeGreaterThan(0)
+    await expect(unconfirmed).toBeVisible()
+    await expect(unconfirmedBadge).toBeVisible()
+    await page.screenshot({ path: info.outputPath("background-command-status-unconfirmed.png"), animations: "disabled" })
+
+    f.releaseSessionIndex()
+    await expect(unconfirmed).toHaveCount(0)
+    await expect(unconfirmedBadge).toHaveCount(0)
+    await expect(wait).toHaveCount(finishesOffline ? 0 : 1)
+    await expect(runningBadge).toHaveCount(finishesOffline ? 0 : 1)
+    expect(f.executions).toEqual([])
+  })
+}
 
 for (const outcome of ["cancelled", "unavailable"] as const) {
   test(`stopping a monitored command handles a service response of ${outcome}`, async ({ page }, info) => {

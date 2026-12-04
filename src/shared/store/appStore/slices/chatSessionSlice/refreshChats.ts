@@ -522,6 +522,7 @@ export async function executeRefreshChats(set: ChatSliceSet, get: () => AppState
   }
 
   debugLog("[ChatSlice]", "refreshChats.start", {});
+  const pendingActivityRefresh = get().pendingSessionActivityRefresh;
   refreshChatsState.inFlight = (async () => {
     try {
       const sessions = await listAllSessionPages({
@@ -532,7 +533,14 @@ export async function executeRefreshChats(set: ChatSliceSet, get: () => AppState
         count: sessions.length,
         runningCount: sessions.filter((session) => session.is_running).length,
       });
-      applySessionsList(sessions, set, { kind: "roots" });
+      if (get().pendingSessionActivityRefresh !== pendingActivityRefresh) return;
+      const update = sessionListUpdate(sessions, { kind: "roots" });
+      set((state) => {
+        const next = update(state);
+        return pendingActivityRefresh && state.agentAvailability === true
+          ? { ...next, pendingSessionActivityRefresh: null }
+          : next;
+      });
       get().reconcileSessionPermissionModes(sessions);
     } catch (error) {
       console.error("[ChatSlice] Failed to refresh sessions:", error);
@@ -558,7 +566,9 @@ export function executeForcedRefreshChats(set: ChatSliceSet, get: () => AppState
   });
   refreshChatsState.forcedPromise = (async () => {
     if (refreshChatsState.inFlight) {
-      await refreshChatsState.inFlight;
+      // The original caller gets the old failure. A forced refresh still
+      // needs its own read after the old request settles.
+      try { await refreshChatsState.inFlight; } catch { /* Refresh below. */ }
     }
     await executeRefreshChats(set, get);
   })().finally(() => {

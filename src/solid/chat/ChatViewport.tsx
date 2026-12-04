@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
-import { ArrowDown, LoaderCircle } from "@lucide/solid"
+import { ArrowDown, CircleHelp, LoaderCircle } from "@lucide/solid"
 import type { SideChatQuote } from "@services/chat/sideChat"
 import { appStore } from "@shared/store/appStore/state"
 import type { UserMessage } from "@shared/types/chatMessages"
@@ -30,6 +30,7 @@ const savedHistoryContentReady = (viewport: HTMLDivElement) =>
 
 export function ChatViewport(props: {
   chat: Chat
+  activityUnconfirmed?: boolean
   theme: "light" | "dark"
   onOpenLink: (url: string) => void
   onPreviewImage: (url: string) => void
@@ -286,8 +287,13 @@ export function ChatViewport(props: {
             </Show>
             <Show when={showCommandWait()}>
               <p role="status" class="flex items-center gap-2 px-1 py-1 text-sm text-muted-foreground">
-                <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
-                {text("runtime_notice_background_exec_running_93d0e2c1")}
+                <Show when={props.activityUnconfirmed} fallback={<>
+                  <LoaderCircle class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                  {text("runtime_notice_background_exec_running_93d0e2c1")}
+                </>}>
+                  <CircleHelp class="size-4 shrink-0" aria-hidden="true" />
+                  {text("background_command_status_unconfirmed")}
+                </Show>
               </p>
             </Show>
             <Show when={!wait().yielded && !props.chat.sending && props.chat.streamPhase !== "streaming" && props.chat.streamStatus}>

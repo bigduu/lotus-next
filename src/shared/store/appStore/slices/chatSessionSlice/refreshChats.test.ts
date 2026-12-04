@@ -11,7 +11,9 @@ import { createChatSlice } from "../chatSessionSlice";
 import { sessionSummaryToChatItem } from "./messageMapping";
 import {
   applySessionsList,
+  executeForcedRefreshChats,
   executeLoadSubagentSessions,
+  executeRefreshChats,
   listAllSessionPages,
 } from "./refreshChats";
 
@@ -87,6 +89,60 @@ const deferred = <T,>() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("session activity after reconnect", () => {
+  it("keeps the cached wait unconfirmed until a read on the new connection succeeds", async () => {
+    const session = summary("root");
+    const waiting = { ...session, activity: "waiting_bash" as const, last_run_status: "suspended" };
+    const store = minimalStore([waiting]);
+    store.setState({ agentAvailability: true, pendingSessionActivityRefresh: null });
+    const oldRead = deferred<ListSessionsResponse>();
+    const newRead = deferred<ListSessionsResponse>();
+    const list = vi.spyOn(agentClient, "listSessions")
+      .mockReturnValueOnce(oldRead.promise)
+      .mockReturnValueOnce(newRead.promise);
+
+    const oldRefresh = executeRefreshChats(store.setState, store.getState);
+    const reconnectToken = {};
+    store.setState({ agentAvailability: true, pendingSessionActivityRefresh: reconnectToken });
+    const reconnect = executeForcedRefreshChats(store.setState, store.getState);
+
+    oldRead.resolve(page([], 0));
+    await oldRefresh;
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(store.getState().chats[0].activity).toBe("waiting_bash");
+    expect(store.getState().pendingSessionActivityRefresh).toBe(reconnectToken);
+
+    newRead.resolve(page([{ ...session, activity: "terminal", last_run_status: "completed" }], 0));
+    await reconnect;
+    expect(store.getState().chats[0].activity).toBe("terminal");
+    expect(store.getState().pendingSessionActivityRefresh).toBeNull();
+  });
+
+  it("refreshes after an overlapping request fails and leaves a failed reconnect read unconfirmed", async () => {
+    const session = summary("root");
+    const store = minimalStore([session]);
+    const oldRead = deferred<ListSessionsResponse>();
+    vi.spyOn(agentClient, "listSessions")
+      .mockReturnValueOnce(oldRead.promise)
+      .mockRejectedValueOnce(new Error("status unavailable"))
+      .mockResolvedValueOnce(page([session], 0));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const oldRefresh = executeRefreshChats(store.setState, store.getState);
+    const reconnectToken = {};
+    store.setState({ agentAvailability: true, pendingSessionActivityRefresh: reconnectToken });
+    const reconnect = executeForcedRefreshChats(store.setState, store.getState);
+    const oldFailure = expect(oldRefresh).rejects.toThrow("connection lost");
+    const reconnectFailure = expect(reconnect).rejects.toThrow("status unavailable");
+    oldRead.reject(new Error("connection lost"));
+    await Promise.all([oldFailure, reconnectFailure]);
+
+    expect(store.getState().pendingSessionActivityRefresh).toBe(reconnectToken);
+    await executeForcedRefreshChats(store.setState, store.getState);
+    expect(store.getState().pendingSessionActivityRefresh).toBeNull();
+  });
 });
 
 describe("session title authority", () => {
