@@ -104,11 +104,13 @@ function DropdownMenuContent(props: MenuContentProps) {
       item.focus({ preventScroll: true })
     }
   }
+  // Kobalte can finish queued item focus while closed content is still mounted.
   return (
     <DropdownMenuPrimitive.Portal mount={mount()}>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         data-state={menu.open() ? "open" : "closed"}
+        inert={!menu.open() || props.inert}
         onKeyDown={menuEscapeHandler(menu, props)}
         onOpenAutoFocus={onOpenAutoFocus}
         class={cn(
@@ -116,7 +118,7 @@ function DropdownMenuContent(props: MenuContentProps) {
           surfaceMotion,
           props.class
         )}
-        {...omit(props, "class", "onKeyDown", "onEscapeKeyDown", "onOpenAutoFocus")}
+        {...omit(props, "class", "onKeyDown", "onEscapeKeyDown", "onOpenAutoFocus", "inert")}
       />
     </DropdownMenuPrimitive.Portal>
   )

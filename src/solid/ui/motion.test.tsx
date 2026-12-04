@@ -80,6 +80,28 @@ describe("shared interaction feedback", () => {
     })
   })
 
+  it("keeps a still-mounted dropdown out of the focus order after Escape", async () => {
+    const container = mount(() => <DropdownMenu forceMount>
+      <DropdownMenuTrigger>Presets</DropdownMenuTrigger>
+      <DropdownMenuContent><DropdownMenuItem>Bodhi</DropdownMenuItem></DropdownMenuContent>
+    </DropdownMenu>)
+    const trigger = container.querySelector("button")!
+    trigger.focus()
+    key(trigger, "Enter")
+    const content = document.querySelector('[data-slot="dropdown-menu-content"]')!
+    await vi.waitFor(() => expect(content.contains(document.activeElement)).toBe(true))
+    expect(content.hasAttribute("inert")).toBe(false)
+
+    key(document.activeElement!, "Escape")
+    expect(content.isConnected).toBe(true)
+    expect(content.getAttribute("data-state")).toBe("closed")
+    expect(content.hasAttribute("inert")).toBe(true)
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger))
+
+    key(trigger, "Enter")
+    expect(content.hasAttribute("inert")).toBe(false)
+  })
+
   it("leaves focus in a submenu when the pointer enters its own destination directly", async () => {
     const leave = vi.fn()
     const rootAutoFocus = vi.fn()
