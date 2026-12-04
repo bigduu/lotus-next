@@ -208,7 +208,7 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) =
     const upload = step("real-bamboo-package", "Upload the original test package")
     verifyWorkflowStepShape(upload, ["id", "name", "uses", "with"], "with", ["if-no-files-found", "name", "path", "retention-days"])
     assert.equal(workflowValue(upload, "id", 8), "upload")
-    assert.equal(workflowValue(upload, "uses", 8), "actions/upload-artifact@v5")
+    verifyWorkflowAction(upload, "actions/upload-artifact@v5", "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f")
     const uploadInputs = workflowBlock(upload, "with", 8)
     for (const [key, value] of Object.entries({ name: "real-bamboo-test-package", path: "${{ runner.temp }}/feature-bamboo-package/",
       "if-no-files-found": "error", "retention-days": "14" })) assert.equal(workflowValue(uploadInputs, key, 10), value)
@@ -410,6 +410,11 @@ const workflowValue = (source, key, indentation) => {
   return assignments[0][1].trim()
 }
 
+const verifyWorkflowAction = (step, historicalRef, pinnedRef) => {
+  const reference = workflowValue(step, "uses", 8).split(/[ \t]+#/u, 1)[0]
+  assert.ok(reference === historicalRef || reference === pinnedRef, `Candidate workflow action has an unreviewed reference: ${reference}`)
+}
+
 const verifyWorkflowStepShape = (step, expectedKeys, blockKey, expectedInputs) => {
   const keys = []
   const inputs = []
@@ -497,7 +502,7 @@ const verifyDynamicBackendWiring = (publication) => {
     .filter((step) => /^ {10}path:[ \t]*\.e2e-bamboo[ \t]*$/m.test(step))
   assert.equal(checkoutSteps.length, 1, "Candidate publication requires one paired Bamboo checkout")
   verifyWorkflowStepShape(checkoutSteps[0], ["name", "uses", "with"], "with", ["path", "persist-credentials", "ref", "repository"])
-  assert.equal(workflowValue(checkoutSteps[0], "uses", 8), "actions/checkout@v7")
+  verifyWorkflowAction(checkoutSteps[0], "actions/checkout@v7", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")
   const checkout = workflowBlock(checkoutSteps[0], "with", 8)
   assert.equal(workflowValue(checkout, "repository", 10), "bigduu/Bamboo-agent")
   assert.equal(workflowValue(checkout, "ref", 10), "${{ env.BAMBOO_E2E_REVISION }}")
