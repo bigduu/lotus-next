@@ -754,7 +754,6 @@ export function Sidebar(props: Props) {
         ref={(element) => { drawer = element }}
         data-slot="sidebar"
         inert={drawerClosed()}
-        aria-hidden={drawerClosed() ? "true" : undefined}
         tabindex={props.mobile ? -1 : undefined}
         onKeyDown={dismissOnEscape}
         style={{
