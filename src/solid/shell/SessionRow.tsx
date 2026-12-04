@@ -88,7 +88,10 @@ export function SessionRow(props: {
           onKeyDown={(event) => {
             if (event.isComposing) return
             if (event.key === "Enter") commit()
-            if (event.key === "Escape") setEditing(false)
+            if (event.key === "Escape") {
+              event.preventDefault()
+              setEditing(false)
+            }
           }}
           onBlur={commit}
           aria-label={text("rename_0d0cbac2")}

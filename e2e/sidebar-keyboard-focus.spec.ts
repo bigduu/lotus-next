@@ -53,6 +53,17 @@ test("phone sidebar is skipped while closed and returns focus after keyboard dis
 
   await menu.tap()
   await expect(sidebar).toBeInViewport({ ratio: 0.99 })
+  const session = sidebar.getByRole("button", { name: "All-surface acceptance", exact: true })
+  await session.press("Shift+F10")
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).press("Enter")
+  const rename = sidebar.getByRole("textbox", { name: "重命名", exact: true })
+  await expect(rename).toBeFocused()
+  await rename.fill("Unsaved title")
+  await rename.press("Escape")
+  await expect(rename).toHaveCount(0)
+  await expect(menu).toHaveAttribute("aria-expanded", "true")
+  await expect(session).toBeInViewport()
+
   const backdrop = page.locator("#sidebar-panel").getByRole("button", { name: "关闭", exact: true })
   await backdrop.tap({ position: { x: 380, y: 50 } })
   await expect(menu).toBeFocused()
