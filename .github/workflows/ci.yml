@@ -41,6 +41,14 @@ jobs:
           FEATURE_RECEIPT_PATH: ${{ runner.temp }}/feature-source.json
         run: node scripts/feature-acceptance.mjs source
 
+      - name: Check source documentation admission
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -B scripts/test_check_source_documentation.py
+          python3 -B scripts/check_source_documentation.py "$PR_BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD_SHA"
+
       - name: Preserve the run-bound feature source
         uses: actions/upload-artifact@v5
         with:
@@ -494,6 +502,11 @@ jobs:
     needs: [source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]
     runs-on: ubuntu-latest
     steps:
+      - name: Require admitted feature source
+        env:
+          SOURCE_RESULT: ${{ needs.source.result }}
+        run: test "$SOURCE_RESULT" = success
+
       - name: Check out the actual PR merge snapshot
         uses: actions/checkout@v7
         with:
