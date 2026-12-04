@@ -51,6 +51,7 @@ export function SessionRow(props: {
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let internalPointer = false
+  let renameAfterMenu = false
 
   const running = () => props.running ?? props.chat.isRunning === true
   const runFailed = () => !running() && props.chat.lastRunStatus === "error"
@@ -65,6 +66,13 @@ export function SessionRow(props: {
   const rename = () => {
     setDraft(props.chat.title)
     setEditing(true)
+  }
+  const onMenuCloseAutoFocus = () => {
+    context.restoreFocus()
+    if (renameAfterMenu) {
+      renameAfterMenu = false
+      queueMicrotask(rename)
+    }
   }
   const commit = () => {
     if (!editing()) return
@@ -183,7 +191,7 @@ export function SessionRow(props: {
           >
             <MoreHorizontal class="size-4" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent class="min-w-32 rounded-xl" onCloseAutoFocus={context.restoreFocus}>
+          <DropdownMenuContent class="min-w-32 rounded-xl" onCloseAutoFocus={onMenuCloseAutoFocus}>
             <Show when={props.projectId && props.onMoveToSection}>
               <DropdownMenuSub>
                 <DropdownMenuSubTrigger><List />{text("sidebar_move_to_section")}</DropdownMenuSubTrigger>
@@ -204,7 +212,7 @@ export function SessionRow(props: {
               {props.chat.pinned ? <PinOff /> : <Pin />}
               {props.chat.pinned ? text("unpin_c92179b7") : text("pin_173f88d2")}
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={rename}><Pencil />{text("rename_0d0cbac2")}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { renameAfterMenu = true }}><Pencil />{text("rename_0d0cbac2")}</DropdownMenuItem>
             <DropdownMenuItem disabled={props.titleGenerating} onSelect={props.onRegenerateTitle}>
               <Sparkles />{text(props.titleGenerating ? "session_title_generating" : "generate_title_with_ai_f327dbdd")}
             </DropdownMenuItem>
