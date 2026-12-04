@@ -109,6 +109,7 @@ export interface AssistantTextMessage extends BaseMessage {
   role: "assistant";
   type: "text";
   content: string;
+  images?: MessageImage[];
   phase?: "commentary" | "final_answer";
   model?: string;
   finishReason?: "stop" | "length" | "error";

@@ -177,7 +177,12 @@ it("bridges with opaque pages when a reused ID makes the forward delta ambiguous
   expect(chat().config.syncCursor).toMatchObject({ messageCount: 6, lastMessageId: "m5" });
 });
 
-it.each([false, true])("hydrates a cold terminal turn beyond 100 records with a later tool delivery=%s", async (laterDelivery) => {
+it.each([
+  { format: "scalar", laterDelivery: false },
+  { format: "scalar", laterDelivery: true },
+  { format: "parts-only", laterDelivery: false },
+  { format: "parts-only", laterDelivery: true },
+])("hydrates a cold $format terminal turn beyond 100 records with a later tool delivery=$laterDelivery", async ({ format, laterDelivery }) => {
   const { actions, chat } = harness();
   const finalText = "The confirmed final text";
   const toolHistory: WireMessage[] = Array.from({ length: 52 }, (_, index) => [
@@ -185,8 +190,12 @@ it.each([false, true])("hydrates a cold terminal turn beyond 100 records with a 
       tool_calls: [{ id: `tool-${index}`, type: "function", function: { name: "Read", arguments: "{}" } }] },
     { ...message(`result-${index}`), role: "tool" as const, content: `tool result ${index}`, tool_call_id: `tool-${index}` },
   ]).flat();
-  const transcript = [message("acknowledged-user"), ...toolHistory,
-    { ...message("final"), role: "assistant" as const, phase: "final_answer", content: finalText }];
+  const final: WireMessage = { ...message("final"), role: "assistant", phase: "final_answer", content: finalText };
+  if (format === "parts-only") {
+    final.content = "";
+    final.content_parts = [{ type: "text", text: finalText }];
+  }
+  const transcript = [message("acknowledged-user"), ...toolHistory, final];
   if (laterDelivery) transcript.push(
     { ...message("delivery-call"), role: "assistant", content: "",
       tool_calls: [{ id: "delivery", type: "function", function: { name: "Read", arguments: "{}" } }] },
@@ -204,6 +213,7 @@ it.each([false, true])("hydrates a cold terminal turn beyond 100 records with a 
     acknowledgedMessageId: "acknowledged-user", baselineMessageId: null, baselineMessageIds: new Set(), anchorSeen: false,
   });
   await actions.loadChatHistory(id, { mode: "monotonic", waitForAssistant: true, retries: 1, throwOnError: true });
+  expect(reader).toHaveBeenCalledTimes(2);
   expect(reader).toHaveBeenLastCalledWith(id, undefined, undefined, { limit: 100, before_message_id: cursorAt(start) });
   expect(lease.confirmed).toBe(true);
   expect(getCompletedAnswerHandoffs()).toEqual([]);
