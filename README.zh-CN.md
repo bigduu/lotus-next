@@ -60,15 +60,7 @@ Bamboo 就绪后打开 **http://127.0.0.1:9562**。这样使用的就是你刚�
 
 Lotus Next 是当前 Bamboo/Bodhi 源码使用的标准界面。旧的 Lotus 前端在这些项目中只保留为显式的回滚路径，而不是默认的生产前端。
 
-2026-10-03 核对结果：
-
-| 层次 | 核实的标识 |
-|---|---|
-| Zenith pin 和当时观察到的上游 `main` | `1131c275cb441694a41f996228d9f91473d920f5` |
-| npm `latest` | `@bigduu/lotus-next@2026.9.22`，源码 `a480e2bb94f5dd08fe4b01b2f8844a2c9ed03245` |
-| 最新公开的 Bodhi 安装包 | `app-v2026.9.20`，锁定 Lotus Next `2026.9.16` |
-
-源码在这个 npm 制品之后还有改动，包括 actor-stream/continuity 和工作流选择相关的工作。这些源码改动**不**代表已包含在 `2026.9.22` 或桌面安装包中。源码 `package.json` 有意保留 `0.0.0`；发布和下游采用是独立的步骤。证据见[版本审计](docs/readme-audit.md)。
+源码清单使用 `0.0.0`。已发布的版本与桌面安装包可查 [npm 包](https://www.npmjs.com/package/@bigduu/lotus-next)和 [Bodhi Releases](https://github.com/bigduu/Bodhi-AI/releases)。
 
 ## 运行时与本地化
 
