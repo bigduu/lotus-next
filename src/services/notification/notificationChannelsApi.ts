@@ -718,6 +718,12 @@ export const testNotificationChannels = async (): Promise<{
   attempted: string[]
 }> => apiClient.post<{ attempted: string[] }>("notifications/test")
 
+export const getNotificationSaveRecovery = (error: unknown): "conflict" | "refresh" | "none" => {
+  if (!isApiError(error)) return "refresh"
+  if (error.status === 409) return "conflict"
+  return error.status >= 500 || [401, 403, 408].includes(error.status) ? "refresh" : "none"
+}
+
 export const getNotificationConfigErrorCode = (
   error: unknown,
 ): NotificationConfigErrorCode | null => {
@@ -754,6 +760,7 @@ export const getSafeNotificationErrorMessage = (
     if (code === "config_revision_conflict") {
       return uiText("another_client_updated_notification_channel_configurati_2a2b3c35")
     }
+    if (error.status === 409) return uiText("notification_channel_save_conflict")
     if (error.status === 401) return uiText("authentication_failed_notification_channel_configuratio_3cacc841")
     if (error.status === 403) return uiText("this_identity_cannot_modify_notification_channel_config_89535271")
     if (error.status === 404) return uiText("this_bamboo_version_does_not_support_partitioned_notifi_df8200cd")

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { uiText } from "@shared/i18n/text"
 
 import { ApiError, NetworkRequestError } from "../api/errors"
 import { ApiClient } from "../api/client"
@@ -22,6 +23,7 @@ import {
   getNotificationChannelsConfig,
   getNotificationConfigErrorCode,
   getSafeNotificationErrorMessage,
+  getNotificationSaveRecovery,
   parseNotificationConfigEnvelope,
   putNotificationChannelsConfig,
   testNotificationChannels,
@@ -743,6 +745,20 @@ describe("notification section errors", () => {
         ),
       ),
     ).toBeNull()
+  })
+
+  it("requires a user conflict decision for any 409, including recovery pending", () => {
+    expect(getNotificationSaveRecovery(conflict("config_revision_conflict"))).toBe("conflict")
+    expect(getNotificationSaveRecovery(conflict("config_recovery_pending"))).toBe("conflict")
+    expect(getNotificationSaveRecovery(new ApiError("x", 409, "Conflict", "unrecognized"))).toBe("conflict")
+    expect(getSafeNotificationErrorMessage(conflict("future_code"))).toBe(uiText("notification_channel_save_conflict"))
+  })
+
+  it("refreshes authority for an uncertain save while leaving validation failures editable", () => {
+    expect(getNotificationSaveRecovery(new NetworkRequestError("fixture"))).toBe("refresh")
+    expect(getNotificationSaveRecovery(new NotificationConfigContractError())).toBe("refresh")
+    expect(getNotificationSaveRecovery(new ApiError("x", 503, "Service Unavailable"))).toBe("refresh")
+    expect(getNotificationSaveRecovery(new ApiError("x", 400, "Bad Request"))).toBe("none")
   })
 
   it("never reflects server, unknown-error, credential, or mask text", () => {

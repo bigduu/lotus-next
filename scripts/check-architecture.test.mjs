@@ -23,6 +23,35 @@ const transportOwner = (member = "", tail = "") =>
   `export class HttpTransport { ${member} } const canonical = new HttpTransport({}); const fetchOwner = globalThis.fetch; ${tail}`;
 
 describe("architecture boundary fixtures", () => {
+  it("keeps the notification editor and service on the dedicated contracts", () => {
+    const editor = "src/solid/settings/notifications/ChannelsSection.tsx";
+    const service = "src/services/notification/notificationChannelsApi.ts";
+    const client = `import { apiClient, isApiError } from "../api/index.ts";`;
+    expect(fixtureMessages(editor, `import { getNotificationChannelsConfig } from "@services/notification/notificationChannelsApi";`))
+      .toBe("");
+    for (const module of ["@services/common/ServiceFactory", "@services/config/SettingsService", "@services/api", "axios"]) {
+      expect(fixtureMessages(editor, `import { config } from "${module}";`)).toMatch(/dedicated service/);
+    }
+    expect(fixtureMessages(service, client + `
+      const channel = "bamboo/config/notifications";
+      apiClient.get(channel);
+      apiClient.putOnce(channel, data);
+      apiClient.post("notifications/test");
+    `)).toBe("");
+    for (const call of [
+      `const channel = "bamboo/config"; apiClient.get(channel);`,
+      `apiClient.post("bamboo/config", data);`,
+      `apiClient.put("bamboo/config/notifications", data);`,
+      `apiClient.get(path);`,
+      `const { get } = apiClient; get("bamboo/config");`,
+    ]) {
+      expect(fixtureMessages(service, client + call)).toMatch(/GET and PUT-once/);
+    }
+    expect(fixtureMessages(service, `import * as api from "../api/index.ts";`)).toMatch(/canonical API client/);
+    expect(fixtureMessages(service, `import { apiClient as client } from "../api/index.ts";`)).toMatch(/canonical API client/);
+    expect(fixtureMessages(service, `const http = await import("ky");`)).toMatch(/alternate HTTP\/SSE client/);
+  });
+
   it("allows the dedicated Project scope native adapter and keeps other native imports denied", () => {
     const file = "src/services/supervisorScope/nativeOwnerBridge.ts";
     const source = `const core = await import("@tauri-apps/api/core");
