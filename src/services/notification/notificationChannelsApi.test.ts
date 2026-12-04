@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import { uiText } from "@shared/i18n/text"
 
 import { ApiError, NetworkRequestError } from "../api/errors"
 import { ApiClient } from "../api/client"
@@ -750,7 +751,7 @@ describe("notification section errors", () => {
     expect(getNotificationSaveRecovery(conflict("config_revision_conflict"))).toBe("conflict")
     expect(getNotificationSaveRecovery(conflict("config_recovery_pending"))).toBe("conflict")
     expect(getNotificationSaveRecovery(new ApiError("x", 409, "Conflict", "unrecognized"))).toBe("conflict")
-    expect(getSafeNotificationErrorMessage(conflict("future_code"))).toContain("conflict")
+    expect(getSafeNotificationErrorMessage(conflict("future_code"))).toBe(uiText("notification_channel_save_conflict"))
   })
 
   it("refreshes authority for an uncertain save while leaving validation failures editable", () => {
