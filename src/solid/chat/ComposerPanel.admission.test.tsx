@@ -41,9 +41,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mountComposer() {
+function mountComposer(observeResize?: (element: Element, deliver: () => void) => void) {
   vi.stubGlobal("ResizeObserver", class {
-    observe() {}
+    constructor(private readonly deliver: () => void) {}
+    observe(element: Element) { observeResize?.(element, this.deliver) }
     disconnect() {}
   })
   const host = document.body.appendChild(document.createElement("div"))
@@ -72,6 +73,7 @@ function mountComposer() {
   }, host)
   flush()
   return {
+    host,
     send,
     async submit() {
       const button = host.querySelector<HTMLButtonElement>('button[aria-label="发送消息"]')
@@ -88,6 +90,52 @@ function mountComposer() {
     },
   }
 }
+
+it("applies composer width changes after resize delivery and cancels a pending frame on unmount", () => {
+  const frames = new Map<number, FrameRequestCallback>()
+  let frameId = 0
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.set(++frameId, callback)
+    return frameId
+  })
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => { frames.delete(id) })
+  const advanceFrame = () => {
+    const callbacks = [...frames.values()]
+    frames.clear()
+    for (const callback of callbacks) callback(0)
+    flush()
+  }
+  const observeResize = vi.fn<(element: Element, deliver: () => void) => void>()
+  const { host } = mountComposer(observeResize)
+  const column = host.querySelector<HTMLDivElement>("[data-composer-column]")!
+  const deliver = observeResize.mock.calls.find(([element]) => element === column)![1]
+  const compact = () => column.dataset.composerCompact
+  let width = 900
+  Object.defineProperty(column, "clientWidth", { get: () => width })
+
+  deliver()
+  width = 440
+  deliver()
+  flush()
+  expect(compact()).toBe("false")
+  expect(frames.size).toBe(1)
+  advanceFrame()
+  expect(compact()).toBe("true")
+
+  width = 900
+  deliver()
+  flush()
+  expect(compact()).toBe("true")
+  advanceFrame()
+  expect(compact()).toBe("false")
+
+  width = 440
+  deliver()
+  expect(frames.size).toBe(1)
+  dispose?.()
+  dispose = undefined
+  expect(frames.size).toBe(0)
+})
 
 it.each(["standard", "ultra"] as const)(
   "freezes a new %s Root choice and clears only its acknowledged draft revision",
