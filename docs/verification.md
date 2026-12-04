@@ -157,4 +157,4 @@ The [pre-cutover verification guide](https://github.com/bigduu/lotus-next/blob/d
 retains the original candidate-graph and binding details for historical recovery.
 See [delivery.md](delivery.md) for the current source, retry and promotion gates.
 
-The initial bundle-size baseline is recorded in [`docs/bundle-baseline.md`](bundle-baseline.md). It is an observation gate, not a size-budget change.
+The [bundle budget](../scripts/bundle-budget.mjs) defines the startup limits. Its [tests](../scripts/bundle-budget.test.mjs) cover the artifact checks.
