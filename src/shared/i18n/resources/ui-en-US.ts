@@ -1837,7 +1837,6 @@ export const uiEnUs = {
   "session_loop_usage": "Use /loop <task> for automatic intervals or /loop 5m <task> for fixed intervals. Use /loop status, /loop stop, or /loop resume to manage a loop.",
   "session_loop_open_session": "Open a chat session before using /loop.",
   "session_loop_ordinary_only": "Loop controls are available in ordinary chat sessions.",
-  "session_loop_standard_only": "Start or resume a loop in a Standard chat session.",
   "session_loop_session_unavailable": "The loop is unavailable while this session cannot be read or controlled.",
   "session_loop_send_alone": "Remove attachments, skills, and workflow selections before using /loop.",
   "session_loop_wait_for_session": "Wait for the current turn to finish before sending the loop request. Your draft was kept.",

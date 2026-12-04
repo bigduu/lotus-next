@@ -193,7 +193,6 @@ export function ComposerPanel(props: {
     queueBusy: () => queue.busy || queue.hasUnconfirmed,
     queuePending: () => queue.pending.length > 0,
     compactionWait: () => active || submitting() || models.busy || props.ingress.busy || props.ingress.pending,
-    thinkingMode: () => models.thinkingMode,
     extraSessionRestricted: () => models.root.child || props.semantic,
     onLoopStatus: (status) => { loopStatus.accept(status) },
     openGoal: props.onOpenGoal,

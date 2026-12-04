@@ -40,7 +40,7 @@ function goalAck(action: string, shouldExecute = false): ChatResponse {
 }
 
 async function mount(options: {
-  newChat?: boolean; attachments?: boolean; running?: boolean; thinkingMode?: "standard" | "ultra"; sessionId?: string
+  newChat?: boolean; attachments?: boolean; running?: boolean; sessionId?: string
 } = {}) {
   const initial = options.newChat ? null : options.sessionId ?? mainId
   const [id, setId] = createSignal<string | null>(initial)
@@ -63,7 +63,7 @@ async function mount(options: {
     const model = createComposerCommands({
       chat, draftKey: key, inputId: "command-editor", workspacePath,
       running, blocked: () => false, hasAttachments: () => options.attachments === true,
-      queueBusy: () => false, queuePending: () => false, thinkingMode: () => options.thinkingMode ?? "standard", openGoal, openWorkflowRuns, onLoopStatus,
+      queueBusy: () => false, queuePending: () => false, openGoal, openWorkflowRuns, onLoopStatus,
     })
     createEffect(() => model.slashQuery, (query) => { observedMenus.push(query) })
     return model
@@ -350,25 +350,6 @@ describe("Solid Session loop commands", () => {
     expect(pane.commands.notice?.message).toBe(uiText("session_loop_adaptive_scheduled"))
     expect(pane.draft().content).toBe("")
     expect(agentClient.sendMessage).not.toHaveBeenCalled()
-  })
-
-  it("allows status and stop in Ultra while keeping start and resume in Standard", async () => {
-    const pane = await mount({ thinkingMode: "ultra" })
-    for (const action of ["status", "stop"] as const) {
-      await pane.write(`/loop ${action}`)
-      expect(await pane.submit()).toBe("handled")
-      expect(agentClient.applySessionLoop).toHaveBeenLastCalledWith(mainId, { action })
-      expect(pane.draft().content).toBe("")
-    }
-    for (const command of ["/loop 5m check", "/loop check the build", "/loop resume"]) {
-      await pane.write(command)
-      expect(await pane.submit()).toBe("handled")
-      expect(pane.commands.notice?.message).toBe(uiText("session_loop_standard_only"))
-      expect(pane.draft().content).toBe(command)
-    }
-    expect(agentClient.applySessionLoop).toHaveBeenCalledTimes(2)
-    expect(agentClient.sendMessage).not.toHaveBeenCalled()
-    expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
   it.each([

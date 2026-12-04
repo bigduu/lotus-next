@@ -1835,7 +1835,6 @@ export const uiZhCn = {
   "session_loop_usage": "使用 /loop <任务> 让模型决定间隔，或使用 /loop 5m <任务> 指定间隔。可用 /loop status、/loop stop 和 /loop resume 管理循环。",
   "session_loop_open_session": "请先打开一个会话，再使用 /loop。",
   "session_loop_ordinary_only": "普通会话支持管理循环任务。",
-  "session_loop_standard_only": "请在标准模式下创建或恢复循环任务。",
   "session_loop_session_unavailable": "会话恢复为可读取、可操作状态后才能管理循环任务。",
   "session_loop_send_alone": "使用 /loop 前，请先移除附件、技能和工作流。",
   "session_loop_wait_for_session": "请等当前轮次结束后再发送循环请求。草稿已保留。",
