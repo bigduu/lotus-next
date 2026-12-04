@@ -1153,7 +1153,6 @@ export const uiEnUs = {
   "bypass_approvals_f7b5dd0d": "Bypass approvals",
   "menu_4ce4cafd": "Menu",
   "generation_failed_the_server_provided_no_error_details_d70c7744": "Generation failed. The server provided no error details.",
-  "the_selected_skill_is_incompatible_with_ultra_orchestra_fd2e7fa6": "The selected Skill is incompatible with Ultra orchestration. Remove the Skill or select a standard reasoning level. Bamboo validates this on send.",
   "could_not_save_the_model_please_try_again_631991a6": "Could not save the model. Please try again.",
   "the_root_permission_change_is_unconfirmed_sending_and_e_a75a6b4f": "The Root permission change is unconfirmed. Sending and execution are stopped for this session. Resolve the mode change first.",
   "open_a_session_before_setting_a_goal_83867da8": "Open a session before setting a goal.",
