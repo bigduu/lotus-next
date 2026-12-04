@@ -6,6 +6,7 @@ import {
   type Page,
   type TestInfo,
 } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { unexpectedFailedRequests } from "./support/failedRequestPolicy.ts";
@@ -850,6 +851,166 @@ const assertRealProviderSnapshot = (observation: PageObservation): void => {
     ]),
   );
 };
+
+test("production notification channels use revisioned authority on real Bamboo", async ({
+  context,
+  page,
+}, testInfo) => {
+  const contract = readRuntimeContract();
+  const notificationPath = "/api/v1/bamboo/config/notifications";
+  const notificationUrl = new URL(notificationPath, contract.baseUrl).href;
+  const testUrl = new URL("/api/v1/notifications/test", contract.baseUrl).href;
+  const fixtureToken = `lotus-notification-${randomUUID()}`;
+  await installSessionEntry(context, contract);
+  const observation = observePage(page, "notification-channels");
+
+  const readAuthority = async () => {
+    const response = await page.request.get(notificationUrl);
+    expect(response.status()).toBe(200);
+    return asRecord(await response.json());
+  };
+  const readCredential = (authority: JsonRecord | null) =>
+    asRecord(asRecord(asRecord(authority?.data)?.ntfy)?.credential);
+  const assertRedacted = (authority: JsonRecord | null) => {
+    expect(JSON.stringify(authority).includes(fixtureToken)).toBe(false);
+  };
+  const saveChannels = async (button: Locator, expectedStatus: number) => {
+    const [response] = await Promise.all([
+      page.waitForResponse((candidate) => candidate.url() === notificationUrl && candidate.request().method() === "PUT"),
+      button.click(),
+    ]);
+    expect(response.status()).toBe(expectedStatus);
+    const request = asRecord(response.request().postDataJSON());
+    const data = asRecord(request?.data);
+    const action = (target: "ntfy" | "bark") =>
+      stringField(asRecord(asRecord(data?.[target])?.credential_change), "action");
+    const authority = asRecord(await response.json());
+    assertRedacted(authority);
+    return {
+      request: { revision: numberField(request, "expected_revision"), ntfy: action("ntfy"), bark: action("bark") },
+      authority,
+    };
+  };
+
+  try {
+    const initial = await readAuthority();
+    expect(initial).toMatchObject({
+      revision: 0,
+      data: {
+        desktop: { enabled: null },
+        ntfy: { enabled: false, base_url: "https://ntfy.sh", topic: "" },
+        bark: { enabled: false, base_url: "https://api.day.app" },
+      },
+    });
+    expect(readCredential(initial)).toMatchObject({ state: "missing", configured: false, credential_ref: null });
+
+    await page.goto(new URL("/", contract.baseUrl).href, { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "系统设置", exact: true }).click();
+    const settings = settingsSurface(page);
+    await expect(settings.getByRole("heading", { name: "系统设置", exact: true })).toBeVisible();
+    await observation.drain();
+    const requestStart = observation.requests.length;
+    await selectSettingsCategory(settings, "notifications", "通知");
+    const channels = settings.getByRole("region", { name: "通知渠道", exact: true });
+    const topic = channels.getByRole("textbox", { name: "Topic", exact: true });
+    const token = channels.getByLabel("Token(可选,自托管实例)", { exact: true });
+    const save = channels.getByRole("button", { name: "保存渠道设置", exact: true });
+    const saved = channels.getByRole("status").filter({ hasText: "已保存" });
+    const channelRequests = (method: string, pathname = notificationPath) => observation.requests
+      .slice(requestStart)
+      .filter((request) => request.method === method && new URL(request.url).pathname === pathname);
+    await expect(topic).toHaveValue("");
+    await expect(token).toHaveValue("");
+    expect(channelRequests("GET")).toHaveLength(1);
+
+    // Exercise test delivery with all channels disabled in the isolated server.
+    await channels.getByRole("button", { name: /^桌面通知/ }).click();
+    await page.getByRole("option", { name: "关闭", exact: true }).click();
+    await topic.fill("lotus-configured-topic");
+    await token.fill(fixtureToken);
+    const first = await saveChannels(save, 200);
+    expect(first.request).toEqual({ revision: 0, ntfy: "replace", bark: "keep" });
+    expect(first.authority).toMatchObject({ revision: 1, status: "healthy" });
+    expect(readCredential(first.authority)).toMatchObject({ state: "configured", source: "user", configured: true });
+    await expect(saved).toBeVisible();
+    await expect(token).toHaveValue("");
+    await expect(token).toHaveAttribute("placeholder", "已配置，留空保持不变");
+
+    const noOp = await saveChannels(save, 200);
+    expect(noOp.request).toEqual({ revision: 1, ntfy: "keep", bark: "keep" });
+    expect(noOp.authority).toMatchObject({ revision: 1 });
+    await expect(saved).toBeVisible();
+
+    await topic.fill("lotus-preserved-draft");
+    const external = await page.request.put(notificationUrl, { data: {
+      expected_revision: 1,
+      data: {
+        desktop: { enabled: false },
+        ntfy: { enabled: false, base_url: "https://ntfy.sh", topic: "lotus-remote-topic", credential_change: { action: "keep" } },
+        bark: { enabled: false, base_url: "https://api.day.app", credential_change: { action: "keep" } },
+      },
+    } });
+    expect(external.status()).toBe(200);
+    expect(await external.json()).toMatchObject({ revision: 2 });
+
+    const conflict = await saveChannels(save, 409);
+    expect(conflict.request).toEqual({ revision: 1, ntfy: "keep", bark: "keep" });
+    expect(conflict.authority).toMatchObject({ error: { code: "config_revision_conflict" } });
+    await expect(channels.getByRole("button", { name: "加载最新设置", exact: true })).toBeFocused();
+    await expect(topic).toHaveValue("lotus-preserved-draft");
+    expect(channelRequests("GET")).toHaveLength(2);
+    expect(channelRequests("PUT")).toHaveLength(3);
+    const afterConflict = await readAuthority();
+    assertRedacted(afterConflict);
+    expect(afterConflict).toMatchObject({ revision: 2, data: { ntfy: { topic: "lotus-remote-topic" } } });
+
+    const retried = await saveChannels(channels.getByRole("button", { name: "重试保存", exact: true }), 200);
+    expect(retried.request).toEqual({ revision: 2, ntfy: "keep", bark: "keep" });
+    expect(retried.authority).toMatchObject({ revision: 3, data: { ntfy: { topic: "lotus-preserved-draft" } } });
+    await expect(saved).toBeVisible();
+
+    await channels.getByRole("button", { name: /^清除凭据（Token/ }).click();
+    const cleared = await saveChannels(save, 200);
+    expect(cleared.request).toEqual({ revision: 3, ntfy: "clear", bark: "keep" });
+    expect(cleared.authority).toMatchObject({ revision: 4 });
+    const persisted = await readAuthority();
+    assertRedacted(persisted);
+    expect(persisted).toMatchObject({ revision: 4 });
+    expect(readCredential(persisted)).toMatchObject({ state: "missing", configured: false, credential_ref: null });
+
+    const [delivery] = await Promise.all([
+      page.waitForResponse((response) => response.url() === testUrl && response.request().method() === "POST"),
+      channels.getByRole("button", { name: "测试通知渠道", exact: true }).click(),
+    ]);
+    expect(delivery.status()).toBe(200);
+    expect(await delivery.json()).toEqual({ attempted: [] });
+    await expect(channels.getByText("未启用任何渠道", { exact: true })).toBeVisible();
+
+    await observation.drain();
+    expect(channelRequests("PUT")).toHaveLength(5);
+    expect(channelRequests("GET", "/api/v1/bamboo/config")).toEqual([]);
+    expect(channelRequests("POST", "/api/v1/bamboo/config")).toEqual([]);
+    expect(observation.pageErrors).toEqual([]);
+    const manifest = asRecord(await fetchJson(new URL("/lotus-next-manifest.json", contract.baseUrl)));
+    const frontendRevision = stringField(manifest, "sourceRevision");
+    expect(frontendRevision).toMatch(/^[a-f0-9]{40}$/);
+    await testInfo.attach("notification-cas", {
+      body: JSON.stringify({
+        bambooRevision: contract.bambooRevision,
+        frontendRevision,
+        initialAuthority: { status: stringField(initial, "status"), source: stringField(initial, "source") },
+        browserMutations: [first.request, noOp.request, conflict.request, retried.request, cleared.request],
+        authorityRevisions: [initial, first.authority, noOp.authority, afterConflict, retried.authority, persisted]
+          .map((authority) => numberField(authority, "revision")),
+        testDelivery: { path: "/api/v1/notifications/test", attempted: [] },
+      }, null, 2),
+      contentType: "application/json",
+    });
+  } finally {
+    await observation.stop();
+  }
+});
 
 test("production UI completes and rehydrates one real Bamboo chat round trip", async ({
   browser,

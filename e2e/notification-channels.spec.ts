@@ -64,8 +64,15 @@ async function openNotificationChannels(page: Page) {
   }
   await page.getByRole("button", { name: "系统设置", exact: true }).click()
   const settings = settingsSurface(page)
+  const wholeConfigRequests: string[] = []
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/bamboo/config") {
+      wholeConfigRequests.push(request.method())
+    }
+  })
   await selectSettingsCategory(settings, "notifications", "通知")
-  return settings.getByRole("region", { name: "通知渠道", exact: true })
+  const channels = settings.getByRole("region", { name: "通知渠道", exact: true })
+  return { channels, wholeConfigRequests }
 }
 
 test("notification conflicts retain the draft through refresh failure and retry only on demand", async ({ page }, testInfo) => {
@@ -95,7 +102,7 @@ test("notification conflicts retain the draft through refresh failure and retry 
     await route.fulfill({ json: notificationAuthority(9, "local-draft", ["ntfy"]) })
   })
 
-  const channels = await openNotificationChannels(page)
+  const { channels, wholeConfigRequests } = await openNotificationChannels(page)
   const topic = channels.getByRole("textbox", { name: "Topic", exact: true })
   const token = channels.getByLabel("Token(可选,自托管实例)", { exact: true })
   const clear = channels.getByRole("button", { name: "清除凭据（Device Key）" })
@@ -147,6 +154,7 @@ test("notification conflicts retain the draft through refresh failure and retry 
     ntfy: { topic: "local-draft", credential_change: { action: "replace", value: "fixture-replacement" } },
     bark: { credential_change: { action: "clear" } },
   } })))
+  expect(wholeConfigRequests).toEqual([])
 })
 
 test("loading the latest notification settings discards the draft without another write", async ({ page }) => {
@@ -164,7 +172,7 @@ test("loading the latest notification settings discards the draft without anothe
     await route.fulfill({ status: 409, json: { error: { code: "config_revision_conflict" } } })
   })
 
-  const channels = await openNotificationChannels(page)
+  const { channels, wholeConfigRequests } = await openNotificationChannels(page)
   const topic = channels.getByRole("textbox", { name: "Topic", exact: true })
   const token = channels.getByLabel("Token(可选,自托管实例)", { exact: true })
   await expect(token).toHaveValue("")
@@ -181,6 +189,7 @@ test("loading the latest notification settings discards the draft without anothe
   await expect(token).toHaveValue("")
   await expect(channels.getByRole("alert")).toHaveCount(0)
   expect(writes).toBe(1)
+  expect(wholeConfigRequests).toEqual([])
 })
 
 test("notification saves accept revision zero and install returned authority before the next save", async ({ page }) => {
@@ -201,7 +210,7 @@ test("notification saves accept revision zero and install returned authority bef
     await route.fulfill({ json: { attempted: ["ntfy"] } })
   })
 
-  const channels = await openNotificationChannels(page)
+  const { channels, wholeConfigRequests } = await openNotificationChannels(page)
   const topic = channels.getByRole("textbox", { name: "Topic", exact: true })
   await expect(topic).toHaveValue("")
   await topic.fill("configured-topic")
@@ -217,4 +226,5 @@ test("notification saves accept revision zero and install returned authority bef
   } })))
   await channels.getByRole("button", { name: "测试通知渠道" }).click()
   await expect(channels.getByText("已尝试:ntfy", { exact: true })).toBeVisible()
+  expect(wholeConfigRequests).toEqual([])
 })
