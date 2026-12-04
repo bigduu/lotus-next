@@ -47,7 +47,7 @@ function mount(query: string, options: { newChat?: boolean; running?: boolean } 
     const commands = createComposerCommands({
       chat, draftKey: () => draftKey, inputId: "test-editor", workspacePath: () => null,
       running: () => options.running === true, blocked: () => false, hasAttachments: () => false,
-      queueBusy: () => false, queuePending: () => false, thinkingMode: () => "standard",
+      queueBusy: () => false, queuePending: () => false,
       openGoal: invokeGoal, openWorkflowRuns: invokeWorkflow,
     })
     return <><ComposerCommandMenus commands={commands} /><div id="test-editor" contenteditable="true" /></>
@@ -131,7 +131,7 @@ function scopedEditor(suffix: string, content: string, workspace?: string) {
     const commands = createComposerCommands({
       chat, inputId, draftKey: () => currentChat.id, workspacePath: path,
       running: () => false, blocked: () => false, hasAttachments: () => false, queueBusy: () => false,
-      queuePending: () => false, thinkingMode: () => "standard", openGoal,
+      queuePending: () => false, openGoal,
     })
     return <><ComposerCommandMenus commands={commands} /><ComposerEditor id={inputId} value={content}
       label="Messages" title="Enter" placeholder="Message" busy={false}

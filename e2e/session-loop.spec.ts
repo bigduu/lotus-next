@@ -5,7 +5,7 @@ import type { SessionLoopStatus } from "../src/services/chat/sessionLoop.js"
 
 const loopServer = { serverVersion: "2026.11.33" }
 
-test("manages a loop from a busy chat without posting or queuing a turn", async ({ page }, testInfo) => {
+test("manages a loop from a busy Ultra chat without posting or queuing a turn", async ({ page }, testInfo) => {
   const sessionId = "all-surface-session"
   const endpoint = `/api/v1/sessions/${sessionId}/loop`
   await page.addInitScript((id) => {
@@ -20,7 +20,7 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
     created_at: "2026-11-19T00:00:00Z", updated_at: "2026-11-19T00:00:00Z", message_count: 0,
     is_running: true, last_run_status: "running", has_pending_question: false, running_child_count: 0,
     placement: { kind: "local", host: "fixture" }, permission_mode: "default",
-    root_orchestration_only: false, thinking_mode: "standard", root_mode_transition_epoch: 0,
+    root_orchestration_only: true, thinking_mode: "ultra", root_mode_transition_epoch: 1,
     root_mode_birth_token: "a".repeat(64),
   }
   await page.route("**/api/v1/sessions?*", (route) => {
@@ -45,6 +45,7 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
     const command = request.postDataJSON() as { action: string }
     controls.push(command)
     if (controls.length === 1) return route.fulfill({ status: 404, json: { error: "Not found" } })
+    if (command.action === "resume") expect(loop?.state).toBe("paused")
     const stopped = command.action === "stop"
     loop = {
       mode: command.action === "start_adaptive" ? "adaptive" : "fixed",
@@ -101,6 +102,12 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
   await expectComposerText(input, "")
   await expect(page.getByText(/下次运行时间 .+ · 上次运行 失败/)).toBeVisible()
 
+  loop = { ...loop!, state: "paused", next_fire_at: null }
+  await input.fill("/loop resume")
+  await input.press("Enter")
+  await expect(page.getByText("已安排循环任务。")).toBeVisible()
+  await expectComposerText(input, "")
+
   await input.fill("/loop stop")
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect(page.getByText("循环已停止。")).toBeVisible()
@@ -117,10 +124,11 @@ test("manages a loop from a busy chat without posting or queuing a turn", async 
   expect(controls).toEqual([
     { action: "start", interval_seconds: 300, prompt: "检查部署" },
     { action: "start", interval_seconds: 300, prompt: "检查部署" },
+    { action: "resume" },
     { action: "stop" },
     { action: "start_adaptive", prompt: "检查构建有无变化" },
   ])
-  expect(posts).toEqual([endpoint, endpoint, endpoint, endpoint])
+  expect(posts).toEqual(controls.map(() => endpoint))
   expect(observation.pageErrors).toEqual([])
   expect(observation.errorResponses).toEqual([`404 ${standaloneScenario.origin}${endpoint}`])
 })

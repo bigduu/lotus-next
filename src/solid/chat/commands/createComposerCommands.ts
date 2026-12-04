@@ -37,7 +37,6 @@ export interface ComposerCommandsOptions {
   queueBusy: Accessor<boolean>
   queuePending: Accessor<boolean>
   compactionWait?: Accessor<boolean>
-  thinkingMode: Accessor<"ultra" | "standard" | null>
   extraSessionRestricted?: Accessor<boolean>
   onLoopStatus?: (status: SessionLoopStatus) => void
   openGoal?: (sessionId: string) => void
@@ -193,8 +192,6 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
   const loopUnavailable = (id: string, action: SessionLoopCommand | "natural", hasDraftExtras = false) => {
     const contextUnavailable = loopContextUnavailable(id)
     if (contextUnavailable) return contextUnavailable
-    const startsLoop = action === "natural" || (action.action !== "status" && action.action !== "stop")
-    if (startsLoop && options.thinkingMode() === "ultra") return uiText("session_loop_standard_only")
     if (blocked(id)) return uiText("session_loop_session_unavailable")
     if (hasDraftExtras) return uiText("session_loop_send_alone")
     if (busy() || action === "natural" && needsIdle()) return uiText("session_loop_wait_for_session")
