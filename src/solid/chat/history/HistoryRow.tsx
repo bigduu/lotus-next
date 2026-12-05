@@ -6,6 +6,7 @@ import "@/shared/theme/process-activity.css"
 import { cn } from "@/lib/utils"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
+import { isDeliveredMessage } from "@shared/types/chatMessages"
 
 import { createUiText } from "../../shell/uiText"
 import { MessageBody, userMessageLayout } from "../MessageBody"
@@ -283,7 +284,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   const key = () => renderItemKey(props.item)
   const source = () => props.sideChat?.allows(key()) ? props.sideChat : undefined
   const target = () => props.messageActions?.target(key())
-  const user = () => props.item.m.role === "user"
+  const user = () => props.item.m.role === "user" && !isDeliveredMessage(props.item.m)
   const editing = () => {
     const draft = props.messageActions?.editing
     return user() && draft?.target.key === key() ? draft : null

@@ -1,6 +1,7 @@
 import { Copy, Ellipsis, GitFork, MessageSquarePlus, Pencil, RotateCcw, Trash2 } from "@lucide/solid"
 import { createMemo, For, onSettled, Show } from "solid-js"
 import i18n from "@shared/i18n/runtime"
+import { isDeliveredMessage } from "@shared/types/chatMessages"
 import { sideChatQuote, type SideChatQuote } from "@services/chat/sideChat"
 import { cn } from "@/lib/utils"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -22,10 +23,12 @@ export function MessageActions(props: {
 }) {
   const text = createUiText()
   const locale = createUiLocale()
-  const copyAction = createCopyFeedback(() => props.target.text, () => props.target.key)
+  const copyText = () => isDeliveredMessage(props.target.message)
+    ? props.target.message.delivery.displayText ?? props.target.text : props.target.text
+  const copyAction = createCopyFeedback(copyText, () => props.target.key)
   const { feedback } = copyAction
   const copied = () => feedback().status === "copied"
-  const user = () => props.target.message.role === "user"
+  const user = () => props.target.message.role === "user" && !isDeliveredMessage(props.target.message)
   const selection = () => props.sideChat?.selected(props.target.key)
   const askLabel = () => text("side_chat_ask_selection")
   const ask = (quote: SideChatQuote) => props.sideChat?.ask(props.target.key, quote)
@@ -60,7 +63,7 @@ export function MessageActions(props: {
           </Show>
         </div>
       </Show>
-      <button type="button" disabled={!props.target.text} class={cn(actionClass, "hidden size-7 md:inline-flex")}
+      <button type="button" disabled={!copyText()} class={cn(actionClass, "hidden size-7 md:inline-flex")}
         aria-label={text("copy_63d90d97")} title={text(copied() ? "copied_8f6f8d97" : "copy_63d90d97")}
         onClick={() => { void copyAction.copy() }}>
         <ConfirmationIcon confirmed={copied()} sequence={feedback().sequence} class="size-3.5" />
@@ -86,7 +89,7 @@ export function MessageActions(props: {
           <ConfirmationIcon confirmed={copied()} sequence={feedback().sequence} fallback={Ellipsis} class="size-3.5 md:hidden" />
         </DropdownMenuTrigger>
         <DropdownMenuContent class="min-w-40 rounded-xl">
-          <DropdownMenuItem class="md:hidden" disabled={!props.target.text} onSelect={() => { void menuCopy?.() }}>
+          <DropdownMenuItem class="md:hidden" disabled={!copyText()} onSelect={() => { void menuCopy?.() }}>
             <Copy aria-hidden="true" />{text("copy_63d90d97")}
           </DropdownMenuItem>
           <DropdownMenuItem class="md:hidden" disabled={!props.controller.allows("fork", props.target)}

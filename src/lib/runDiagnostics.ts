@@ -1,5 +1,7 @@
-import { decodeRunDiagnostic, type PublicRunDiagnostic } from "@services/chat/runDiagnostic"
+import { decodeRunDiagnostic, generatedDiagnosticError, type PublicRunDiagnostic } from "@services/chat/runDiagnostic"
+import { uiText } from "@shared/i18n/text"
 import { isDiagnosticId, type RunDiagnosticsSubject } from "./runDiagnosticId"
+import { describeRunFailure, runFailureHttpStatus } from "./runFailureGuidance"
 
 const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -14,6 +16,16 @@ export type DiagnosticEvidence = Readonly<{
   source: "live_event" | "canonical_read"
   canonicalStatus: "not_checked" | "loading" | "confirmed" | "not_provided" | "unavailable" | "changed"
 }>
+
+function summarizeError(subject: RunDiagnosticsSubject, detail: PublicRunDiagnostic | null): string {
+  if (detail) return generatedDiagnosticError(detail)
+  const binding = typeof subject.errorBinding === "string" ? subject.errorBinding : ""
+  const status = runFailureHttpStatus(binding)
+  const message = describeRunFailure(binding)?.title ?? uiText(subject.failureKind === "submission-unconfirmed"
+    ? "sending_is_unconfirmed_your_content_is_preserved_4f66238c"
+    : "message_sent_but_generation_was_interrupted_62a4d83d")
+  return status === null ? message : `${message} (HTTP ${status})`
+}
 
 /** Build from explicit safe primitives. Never spread a runtime/error/config object. */
 export function createRunDiagnostics(
@@ -39,6 +51,7 @@ export function createRunDiagnostics(
   return Object.freeze({
     schema_version: 1 as const,
     collected_at: timestamp,
+    error: summarizeError(subject, detail),
     frontend: Object.freeze({
       package_name: "@bigduu/lotus-next" as const,
       version: checked(artifact.version, version),
@@ -91,9 +104,14 @@ export function createRunDiagnostics(
 
 export type RunDiagnosticsReport = NonNullable<ReturnType<typeof createRunDiagnostics>>
 
+/** Use the same JSON for preview, clipboard and download, omitting unavailable fields. */
+export function serializeRunDiagnostics(report: RunDiagnosticsReport): string {
+  return JSON.stringify(report, (_key, value: unknown) => value === null ? undefined : value, 2) + "\n"
+}
+
 /** Called only after the user reviewed this newly constructed allowlist report. */
 export function downloadRunDiagnostics(report: RunDiagnosticsReport): void {
-  const blob = new Blob([JSON.stringify(report, null, 2) + "\n"], { type: "application/json" })
+  const blob = new Blob([serializeRunDiagnostics(report)], { type: "application/json" })
   const url = URL.createObjectURL(blob)
   const link = document.createElement("a")
   try {
