@@ -1,5 +1,6 @@
 import { Clipboard, Link2 } from "@lucide/solid"
 import { For, Show, createSignal } from "solid-js"
+import { cn } from "@/lib/utils"
 import { copyText } from "@shared/utils/clipboard"
 import { DiscussionGuestError, type DiscussionGuest, type DiscussionPermissions } from "@services/discussionGuests"
 import { Button } from "../ui/button"
@@ -29,7 +30,7 @@ function PermissionFields(props: {
   return <fieldset class="grid gap-3 rounded-lg border p-3.5">
     <legend class="px-1.5 text-sm font-medium">{text("discussion_guest_permissions")}</legend>
     <For each={rows()}>{row =>
-      <label class="flex items-start gap-2.5 has-disabled:text-muted-foreground">
+      <label class={cn("flex items-start gap-2.5", !props.available[row.key] && "text-muted-foreground")}>
         <input type="checkbox" class="mt-0.5 size-4 shrink-0 accent-foreground"
           disabled={!props.available[row.key]} checked={props.available[row.key] && props.value[row.key]}
           onChange={event => props.update({ ...props.value, [row.key]: event.currentTarget.checked })} />

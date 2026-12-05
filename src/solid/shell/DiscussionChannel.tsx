@@ -302,7 +302,7 @@ export function DiscussionChannel(props: {
                 <div class={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5", mine() && "justify-end")}>
                   <span class="break-words text-sm font-semibold">{author()}</span>
                   <Show when={agent() && message().author.guest_kind === "agent"}>
-                    <span class="rounded bg-violet-500/10 px-1.5 py-0.5 text-xs text-violet-800 dark:text-violet-200">{text("discussion_guest_external_agent")}</span>
+                    <span class="rounded bg-teal-500/12 px-1.5 py-0.5 text-xs text-teal-800 dark:text-teal-200">{text("discussion_guest_external_agent")}</span>
                   </Show>
                   <time class="text-xs tabular-nums text-muted-foreground" datetime={message().created_at}>{timeFormat().format(new Date(message().created_at))}</time>
                 </div>

@@ -4523,7 +4523,6 @@ const localeResourceBuilders: Partial<Record<AppLocale, () => Promise<Translatio
   },
 };
 
-const baseLocales = new Set<AppLocale>(["en-US", "zh-CN"]);
 const localeResourceCache = new Map<AppLocale, Promise<TranslationResource>>();
 
 const loadLocaleResource = (locale: AppLocale): Promise<TranslationResource> => {
@@ -4533,8 +4532,8 @@ const loadLocaleResource = (locale: AppLocale): Promise<TranslationResource> => 
   }
 
   const promise = (async () => {
-    if (baseLocales.has(locale)) {
-      const baseResource = await loadBaseResource(locale as "en-US" | "zh-CN");
+    if (locale === "en-US" || locale === "zh-CN") {
+      const baseResource = await loadBaseResource(locale);
       return baseResource as TranslationResource;
     }
 

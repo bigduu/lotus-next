@@ -1,7 +1,7 @@
 import { Hash, Send, UserRoundPlus } from "@lucide/solid"
 import { For, Show, createSignal, onSettled } from "solid-js"
 import { changeLocale } from "@shared/i18n/runtime"
-import { SUPPORTED_APP_LOCALES, isSupportedAppLocale } from "@shared/i18n/types"
+import { APP_LOCALE_NATIVE_NAMES, SUPPORTED_APP_LOCALES, isSupportedAppLocale } from "@shared/i18n/types"
 import {
   DiscussionGuestError, discussionGuestService, discussionInvitationUrl,
   type DiscussionMembership, type DiscussionPermissions, type GuestDiscussionAddress,
@@ -13,11 +13,6 @@ import { Input } from "../ui/input"
 import { Textarea } from "../ui/textarea"
 import { DiscussionGuestInvite } from "./DiscussionGuestForms"
 import { createUiLocale, createUiText } from "./uiText"
-
-const languageNames = {
-  "en-US": "English", "zh-CN": "简体中文", "zh-TW": "繁體中文",
-  "fr-FR": "Français", "ja-JP": "日本語", "hi-IN": "हिन्दी",
-}
 
 function readToken(key: string) {
   try { return window.localStorage.getItem(key) }
@@ -196,7 +191,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
       const selected = event.currentTarget.value
       if (isSupportedAppLocale(selected)) void changeLocale(selected, { persist: true })
     }}>
-    <For each={SUPPORTED_APP_LOCALES}>{language => <option value={language}>{languageNames[language]}</option>}</For>
+    <For each={SUPPORTED_APP_LOCALES}>{language => <option value={language}>{APP_LOCALE_NATIVE_NAMES[language]}</option>}</For>
   </select>
 
   const errorText = () => {
@@ -232,7 +227,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
       </section>
     </main>
   }>{current => <main class="flex h-dvh min-h-0 flex-col bg-background">
-    <header class="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-7">
+    <header class="flex flex-wrap items-center gap-2 border-b px-4 py-3 sm:px-6">
       <Hash class="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1 class="min-w-0 flex-1 truncate text-base font-semibold">{current().title}</h1>
       <Show when={!current().permissions.post}><span class="rounded-md bg-muted px-2 py-1 text-xs">{text("discussion_guest_read_only")}</span></Show>
@@ -259,11 +254,11 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
                   class={cn("max-w-[85%]", mine() ? "self-end text-right" : "self-start")}>
                   <div class={cn("flex flex-wrap items-center gap-2 text-xs text-muted-foreground", mine() && "justify-end")}>
                     <span class="text-sm font-semibold text-foreground">{mine() ? text("discussion_guest_you") : message.author.name}</span>
-                    <Show when={message.kind === "agent"}><span class="rounded bg-violet-500/10 px-1.5 text-violet-800 dark:text-violet-200">{text("discussion_guest_agent")}</span></Show>
+                    <Show when={message.kind === "agent"}><span class="rounded bg-teal-500/12 px-1.5 text-teal-800 dark:text-teal-200">{text("discussion_guest_agent")}</span></Show>
                     <time datetime={message.created_at}>{new Date(message.created_at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}</time>
                   </div>
                   <div class={cn("mt-1 whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-left text-sm", mine() ? "bg-primary/10" : "bg-muted")}>
-                    <Show when={message.mention_name}>{target => <span class="mr-1 rounded bg-violet-500/10 px-1 text-violet-800 dark:text-violet-200">@{target()}</span>}</Show>
+                    <Show when={message.mention_name}>{target => <span class="mr-1 rounded bg-teal-500/12 px-1 text-teal-800 dark:text-teal-200">@{target()}</span>}</Show>
                     {message.post.text}
                   </div>
                 </article>
@@ -278,7 +273,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
               maxlength={4096} rows={2} value={draft()} onInput={event => setDraft(event.currentTarget.value)} />
             <div class="flex items-center justify-end gap-2">
               <Show when={current().permissions.read}>
-                <select class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-sm sm:flex-none"
+                <select class="min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm"
                   aria-label={text("discussion_guest_mention")} value={mention()} onChange={event => setMention(event.currentTarget.value)}>
                   <option value="">@ {text("discussion_guest_mention")}</option>
                   <For each={members().filter(entry => entry.id !== current().member.id)} keyed={entry => entry.id}>{entry =>
@@ -292,12 +287,12 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
         </Show>
       </section>
       <Show when={current().permissions.read}>
-        <aside class="max-h-[24dvh] shrink-0 overflow-y-auto border-b bg-muted/25 p-3 sm:max-h-none sm:w-56 sm:border-b-0 sm:border-l sm:p-5">
+        <aside class="max-h-[24dvh] shrink-0 overflow-y-auto border-b bg-muted/30 p-3 sm:max-h-none sm:w-64 sm:border-b-0 sm:border-l sm:p-5">
           <h2 class="mb-2 text-sm font-semibold">{text("discussion_guest_members")}</h2>
           <ul class="grid grid-cols-2 gap-2 text-sm sm:grid-cols-1" aria-label={text("discussion_guest_members")}>
             <For each={members()}>{entry => <li class="min-w-0 break-words">
               <span class="font-medium">{entry.name}</span>
-              <Show when={entry.guest_kind === "agent"}><span class="ms-1 rounded bg-violet-500/10 px-1 text-xs">{text("discussion_guest_agent")}</span></Show>
+              <Show when={entry.guest_kind === "agent"}><span class="ml-1 rounded bg-teal-500/12 px-1 text-xs">{text("discussion_guest_agent")}</span></Show>
               <p class="text-xs text-muted-foreground">{entry.role || text("discussion_guest_role_unset")}</p>
             </li>}</For>
           </ul>
