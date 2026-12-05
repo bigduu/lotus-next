@@ -1380,7 +1380,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
             // newest matching ID, while earlier duplicates use their own row.
             const newestById = paged && unpositionedById.size
               ? new Map(nextMessages.map((message) => [message.id, message])) : undefined;
-            let assistantBodyEnriched = false;
+            let assistantEnriched = false;
             nextMessages = nextMessages.map((next) => {
               const previousLive = next.historyIndex === undefined || newestById?.get(next.id) === next
                 ? unpositionedById.get(next.id) : undefined;
@@ -1400,11 +1400,22 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 && previousImages.every((image, index) => image.url === nextImages[index].url);
               const retainImages = previousImages.length > nextImages.length
                 && nextImages.every((image, index) => image.url === previousImages[index].url);
-              if (textEnriched || imagesEnriched) assistantBodyEnriched = true;
-              return retainText || retainImages ? {
+              const statsEnriched = (previous.turnStats?.completedAt === undefined && next.turnStats?.completedAt !== undefined)
+                || (previous.turnStats?.totalTokens === undefined && next.turnStats?.totalTokens !== undefined);
+              const retainStats = (previous.turnStats?.completedAt !== undefined && next.turnStats?.completedAt === undefined)
+                || (previous.turnStats?.totalTokens !== undefined && next.turnStats?.totalTokens === undefined);
+              if (textEnriched || imagesEnriched || statsEnriched) assistantEnriched = true;
+              return retainText || retainImages || retainStats ? {
                 ...next,
                 ...(retainText ? { content: previous.content } : {}),
                 ...(retainImages ? { images: previous.images } : {}),
+                ...(retainStats ? {
+                  phase: "final_answer" as const,
+                  turnStats: {
+                    completedAt: next.turnStats?.completedAt ?? previous.turnStats?.completedAt,
+                    totalTokens: next.turnStats?.totalTokens ?? previous.turnStats?.totalTokens,
+                  },
+                } : {}),
               } : next;
             });
             const prevLen = prevMessages.length;
@@ -1428,7 +1439,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 typeof prevLastId === "string" &&
                 typeof nextLastId === "string" &&
                 prevLastId !== nextLastId;
-              shouldReplace = resolvedUserTail || terminalChanged || assistantBodyEnriched;
+              shouldReplace = resolvedUserTail || terminalChanged || assistantEnriched;
             }
             if (historyWindow && currentChat.historyWindow && currentChat.config.syncCursor) {
               const prior = currentChat.config.syncCursor;
