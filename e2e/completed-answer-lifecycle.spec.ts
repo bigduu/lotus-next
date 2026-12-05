@@ -559,7 +559,7 @@ test("server-projected command wait keeps observation active and shows the right
 
 test("an unconfirmed background command still shows the captured output and error", async ({ page }) => {
   await prepare(page, { commandOutput: "unconfirmed" })
-  await page.getByRole("button", { name: "查看命令输出", exact: true }).click()
+  await page.getByRole("button", { name: "查看命令详情 · 后台命令", exact: true }).click()
   const detail = page.getByRole("dialog", { name: "命令详情" })
   await expect(detail.getByRole("status")).toHaveText("命令状态待确认")
   await expect(detail.getByText(commandFailure, { exact: true })).toBeVisible()
