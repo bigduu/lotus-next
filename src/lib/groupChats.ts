@@ -13,17 +13,6 @@ export type ChatGroup = { key: string; label: string; chats: ChatItem[] }
 const dayKey = (d: Date) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
 
-function dayLabel(ts: number, now: Date): string {
-  const d = new Date(ts)
-  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
-  if (dayKey(d) === dayKey(now)) return uiText("today_d5f5a7a0")
-  if (dayKey(d) === dayKey(yesterday)) return uiText("yesterday_0c184871")
-  return new Intl.DateTimeFormat(uiLanguage(), {
-    ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" as const }),
-    month: "long", day: "numeric",
-  }).format(d)
-}
-
 const sortChats = (chats: readonly ChatItem[], order: SessionOrder) =>
   [...chats].sort((left, right) => compareSidebarSessions(left, right, order))
 
@@ -47,13 +36,25 @@ export function groupChats(chats: ChatItem[], now: Date, order: SessionOrder = e
   const pinned = sortChats(chats.filter((c) => c.pinned), order)
   const rest = sortChats(chats.filter((c) => !c.pinned), order)
 
+  const today = dayKey(now)
+  const yesterday = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))
+  let monthAndDay: Intl.DateTimeFormat | undefined
+  let fullDate: Intl.DateTimeFormat | undefined
+  const labelFor = (key: string, date: Date) => {
+    if (key === today) return uiText("today_d5f5a7a0")
+    if (key === yesterday) return uiText("yesterday_0c184871")
+    const formatter = date.getFullYear() === now.getFullYear()
+      ? monthAndDay ??= new Intl.DateTimeFormat(uiLanguage(), { month: "long", day: "numeric" })
+      : fullDate ??= new Intl.DateTimeFormat(uiLanguage(), { year: "numeric", month: "long", day: "numeric" })
+    return formatter.format(date)
+  }
   const byDay = new Map<string, ChatGroup>()
   for (const c of rest) {
-    const time = sessionSortTime(c, order)
-    const key = dayKey(new Date(time))
+    const date = new Date(sessionSortTime(c, order))
+    const key = dayKey(date)
     const bucket = byDay.get(key)
     if (bucket) bucket.chats.push(c)
-    else byDay.set(key, { key, label: dayLabel(time, now), chats: [c] })
+    else byDay.set(key, { key, label: labelFor(key, date), chats: [c] })
   }
 
   const groups: ChatGroup[] = []
