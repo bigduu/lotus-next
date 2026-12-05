@@ -11,6 +11,7 @@ import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { appStore } from "@shared/store/appStore/state"
 import { themeStore } from "@shared/store/themeState"
+import { uiLayoutStore } from "@shared/store/uiLayoutState"
 import { copyText } from "@shared/utils/clipboard"
 import { applyGlobalAccentToDocument, getGlobalAccentColors } from "@shared/theme/globalAccentColors"
 import { getUserMessageColors } from "@shared/theme/userMessageColors"
@@ -126,7 +127,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [pickedWorktree, setPickedWorktree] = createSignal<{ projectId: string; path: string } | null>(null)
   const [draftEpoch, setDraftEpoch] = createSignal(0)
   const [sidebarOpen, setSidebarOpen] = createSignal(false)
-  const [sidebarCollapsed, setSidebarCollapsed] = createSignal(false)
+  const sidebarCollapsed = createStoreSelector(uiLayoutStore, (layout) => layout.sidebar.collapsed)
   const [paletteOpen, setPaletteOpen] = createSignal(false)
   const [workflowSession, setWorkflowSession] = createSignal<string | null>(null)
   const [containerWidth, setContainerWidth] = createSignal(window.innerWidth)
@@ -351,6 +352,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const workbenchVisible = () => !activeDiscussion() && !projectWork() && workbenchState().open
   let sidebarLauncher: HTMLButtonElement | undefined
+  const openSidebar = () => {
+    if (mobileSidebar()) setSidebarOpen(true)
+    else uiLayoutStore.getState().setSidebarCollapsed(false)
+  }
   const dismissSidebar = () => {
     if (mobileSidebar() && sidebarOpen()) sidebarLauncher?.focus({ preventScroll: true })
     setSidebarOpen(false)
@@ -1037,7 +1042,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           projects={projects()} sections={sections} ownerAccess={props.ownerAccess}
           suspended={settingsOpen() || paletteOpen() || projectsOpen() || !!projectToEdit()}
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
-          onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar} onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
+          onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar}
+          onToggleCollapse={() => uiLayoutStore.getState().setSidebarCollapsed(!sidebarCollapsed())}
           onSelect={select} onNewChat={newChat}
           onOpenProjectManager={() => setProjectsOpen(true)} onOpenProjectManagerChat={openProjectManagerChat}
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
@@ -1163,7 +1169,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           {groupId => <Show when={discussionBindings().find(entry => entry.group_id === groupId)}>{binding => (
             <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
               <DiscussionChannel binding={binding()} sidebarCollapsed={sidebarCollapsed()}
-                onOpenSidebar={() => { setSidebarOpen(true); setSidebarCollapsed(false) }}
+                onOpenSidebar={openSidebar}
                 onSending={setDiscussionSending}
                 onAddMember={() => setDiscussionSetup({ binding: binding() })}
                 onEditMember={member => setDiscussionSetup({ binding: binding(), member })}
@@ -1205,9 +1211,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarCollapsed() ? "" : "md:hidden"}
               aria-label={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
-              onClick={() => {
-                setSidebarOpen(true); setSidebarCollapsed(false)
-              }}>
+              onClick={openSidebar}>
               <PanelLeftOpen class="size-4" />
             </Button>
             <div class={compactHeader() ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 items-center gap-2"}>
