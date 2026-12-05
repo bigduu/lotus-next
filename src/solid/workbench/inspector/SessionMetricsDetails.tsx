@@ -46,6 +46,15 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
   const [revision, setRevision] = createSignal(0)
   const refresh = () => setRevision((value) => value + 1)
   const duration = createMemo(() => executionDuration(detail()?.rounds ?? []))
+  const cacheRate = createMemo(() => {
+    const usage = detail()?.prefix_cache_usage
+    if (!usage || !Number.isFinite(usage.input_tokens) || !Number.isFinite(usage.cache_read_input_tokens)
+      || usage.input_tokens <= 0 || usage.cache_read_input_tokens < 0
+      || usage.cache_read_input_tokens > usage.input_tokens
+      || !Number.isSafeInteger(usage.measured_calls) || usage.measured_calls <= 0) return null
+    return new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 })
+      .format(usage.cache_read_input_tokens / usage.input_tokens)
+  })
 
   createEffect(() => props.running, (running, previous) => {
     if (!running && previous) refresh()
@@ -81,12 +90,16 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
             <InspectorRow label={text("total_tokens_660bf040")} value={format().format(session().total_token_usage.total_tokens)} />
             <InspectorRow label={text("session_metrics_input_tokens")} value={format().format(session().total_token_usage.prompt_tokens)} />
             <InspectorRow label={text("session_metrics_output_tokens")} value={format().format(session().total_token_usage.completion_tokens)} />
+            <InspectorRow label={text("session_metrics_cache_hit_rate")} value={cacheRate() ?? text("no_data_yet_497c8569")} />
             <Show when={duration()}>{(milliseconds) => (
               <InspectorRow label={text("session_metrics_execution_time")} value={formatDuration(milliseconds())} />
             )}</Show>
             <InspectorRow label={text("session_metrics_rounds")} value={format().format(session().total_rounds)} />
             <InspectorRow label={text("tool_calls_a8ca3c13")} value={format().format(session().tool_call_count)} />
-            <p class="mt-2 text-xs text-muted-foreground">{text("session_metrics_retained_records")}</p>
+            <p class="mt-2 text-xs text-muted-foreground">
+              {text("session_metrics_retained_records")}
+              <Show when={cacheRate()}>{" "}{text("session_metrics_cache_scope")}</Show>
+            </p>
           </>
         )}</Show>
       </Show>

@@ -85,6 +85,11 @@ export interface RoundMetrics {
 export interface SessionDetail {
   session: SessionMetrics;
   rounds: RoundMetrics[];
+  prefix_cache_usage?: {
+    input_tokens: number;
+    cache_read_input_tokens: number;
+    measured_calls: number;
+  };
 }
 
 export interface DailyMetrics {

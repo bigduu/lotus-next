@@ -1807,6 +1807,8 @@ export const uiEnUs = {
   "session_metrics_cumulative": "Cumulative session usage",
   "session_metrics_input_tokens": "Input tokens",
   "session_metrics_output_tokens": "Output tokens",
+  "session_metrics_cache_hit_rate": "Cumulative prefix-cache hit rate",
+  "session_metrics_cache_scope": "The cache rate covers primary model calls with complete provider reports.",
   "session_metrics_execution_time": "Recorded execution time",
   "session_metrics_rounds": "Execution rounds",
   "session_metrics_empty": "No usage recorded for this session.",

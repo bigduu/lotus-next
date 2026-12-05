@@ -1805,6 +1805,8 @@ export const uiZhCn = {
   "session_metrics_cumulative": "会话累计用量",
   "session_metrics_input_tokens": "输入 token",
   "session_metrics_output_tokens": "输出 token",
+  "session_metrics_cache_hit_rate": "累计前缀缓存命中率",
+  "session_metrics_cache_scope": "缓存命中率按有完整上报的主模型输入 token 计算。",
   "session_metrics_execution_time": "累计执行时长",
   "session_metrics_rounds": "执行轮次",
   "session_metrics_empty": "这个会话还没有用量记录。",
