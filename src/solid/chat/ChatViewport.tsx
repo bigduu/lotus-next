@@ -15,6 +15,7 @@ import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
 import { RenderHistoryRow } from "./history/HistoryRow"
+import { HistoryTimestamp, historyTimestamps } from "./history/HistoryTimestamp"
 import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
 import { createStickyHistoryFollow } from "./history/createStickyHistoryFollow"
@@ -139,6 +140,12 @@ export function ChatViewport(props: {
   const afterProcess = (key: string) => <InlineActorGroup agents={actorStatus.groups().byOrigin.get(key)} onOpen={props.onOpenActor} />
   const tailCanFold = createMemo(() => props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded && live().length === 0))
   const entries = createMemo(() => buildHistoryEntries(buildDisplayItems(rendering(), tailCanFold())))
+  const timestamps = createMemo(() => historyTimestamps(entries()))
+  const [historyNow, setHistoryNow] = createSignal(Date.now())
+  onSettled(() => {
+    const timer = window.setInterval(() => setHistoryNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  })
   const timeline = createMemo(() => placeTimelineAttachments(entries(), props.attachments))
   const sourceKeys = createMemo(() => props.onAskSideChat
     ? collectSideChatSourceKeys(entries(), props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded)) : new Set<string>())
@@ -268,9 +275,14 @@ export function ChatViewport(props: {
           return <Show when={attachment()} fallback={
             <Show when={item()}>{(message) => (
               <div class="w-full">
-                <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
-                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess}
-                  onInspectBackgroundCommand={inspectionScope() ? openCommand : undefined} />
+                <Show when={timestamps().get(entry().key)}>
+                  {(time) => <HistoryTimestamp time={time()} now={historyNow()} />}
+                </Show>
+                <div data-history-reading-content="">
+                  <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
+                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess}
+                    onInspectBackgroundCommand={inspectionScope() ? openCommand : undefined} />
+                </div>
               </div>
             )}</Show>
           }>{(card) => <>{card().render()}</>}</Show>
