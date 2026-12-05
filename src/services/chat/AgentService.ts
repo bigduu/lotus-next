@@ -20,6 +20,8 @@ import type { UserMessage } from "@shared/types/chatMessages";
 
 export type { FeedSubscription } from "./v2Stream";
 
+const MODEL_MAINTENANCE_TIMEOUT_MS = 310_000;
+
 // Agent Event Types (matching Rust backend)
 export type AgentEventType =
   | "token"
@@ -1075,11 +1077,10 @@ export interface PatchSessionRequest {
 export interface RunProjectDreamResponse {
   success: boolean;
   session_id: string;
-  project_key: string;
+  project_id: string;
   dream_generated: boolean;
   used_model?: string;
   session_count?: number;
-  note_path?: string;
   notebook_chars?: number;
   message?: string;
 }
@@ -1863,7 +1864,7 @@ export class AgentClient {
     const encodedSessionId = encodeURIComponent(sessionId);
     // Bamboo bounds summary preparation to five minutes. Allow time for the commit acknowledgement.
     const receipt = await apiClient.postOnce<SessionCompactionReceipt>(
-      `sessions/${encodedSessionId}/compact`, undefined, { logicalTimeoutMs: 310_000 },
+      `sessions/${encodedSessionId}/compact`, undefined, { logicalTimeoutMs: MODEL_MAINTENANCE_TIMEOUT_MS },
     );
     if (receipt?.session_id === sessionId) {
       if (receipt.status === "unchanged") return receipt;
@@ -1883,8 +1884,8 @@ export class AgentClient {
    */
   async runProjectDream(sessionId: string): Promise<RunProjectDreamResponse> {
     const encodedSessionId = encodeURIComponent(sessionId);
-    return apiClient.post<RunProjectDreamResponse>(
-      `sessions/${encodedSessionId}/project-dream/run`,
+    return apiClient.postOnce<RunProjectDreamResponse>(
+      `sessions/${encodedSessionId}/project-dream/run`, undefined, { logicalTimeoutMs: MODEL_MAINTENANCE_TIMEOUT_MS },
     );
   }
 

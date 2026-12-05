@@ -2234,6 +2234,70 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
   }
 });
 
+test("production Project Dream uses the real Project assigned to the session", async ({ page }, testInfo) => {
+  const baseUrl = new URL(requiredEnvironment("LOTUS_REAL_BAMBOO_BASE_URL"));
+  const projectPath = requiredEnvironment("LOTUS_REAL_BAMBOO_DREAM_PROJECT_PATH");
+  const unassignedId = requiredEnvironment("LOTUS_REAL_BAMBOO_SESSION_ID");
+  const title = "Lotus Project Dream E2E";
+  const url = (route: string) => new URL(`/api/v1/${route}`, baseUrl).href;
+  const createProject = await page.request.post(url("projects"), { data: { name: title, project_path: projectPath } });
+  expect(createProject.status()).toBe(201);
+  const projectId = stringField(asRecord(await createProject.json()), "id");
+  const createSession = await page.request.post(url("sessions"), { data: {
+    title, title_generated: true, project_id: projectId,
+    model: "gpt-4o-mini", model_ref: { provider: "e2e-openai", model: "gpt-4o-mini" },
+  } });
+  expect(createSession.status()).toBe(201);
+  const assigned = asRecord(asRecord(await createSession.json())?.session);
+  const sessionId = stringField(assigned, "id");
+  const unassignedResponse = await page.request.get(url(`sessions/${encodeURIComponent(unassignedId)}`));
+  expect(unassignedResponse.ok()).toBe(true);
+  const unassigned = asRecord(asRecord(await unassignedResponse.json())?.session);
+  const unassignedTitle = stringField(unassigned, "title");
+  if (!projectId || !sessionId || !unassignedTitle) throw new Error("The Dream acceptance needs both real Session fixtures");
+  expect(assigned?.project_id).toBe(projectId);
+  expect(unassigned?.project_id ?? null).toBeNull();
+
+  await installSessionEntry(page.context(), { baseUrl, sessionId });
+  await page.addInitScript(() => localStorage.setItem("lotus_ui_locale_v1", "en-US"));
+  await page.goto(baseUrl.href);
+  const banner = page.getByRole("banner");
+  const more = banner.getByRole("button", { name: "More", exact: true });
+  const action = page.getByRole("menuitem", { name: "Run Project Dream", exact: true });
+  await expect(banner.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  const run = async () => {
+    const requestPath = `/api/v1/sessions/${encodeURIComponent(sessionId)}/project-dream/run`;
+    const responsePromise = page.waitForResponse((response) => response.request().method() === "POST"
+      && new URL(response.url()).pathname === requestPath);
+    await action.click();
+    const response = await responsePromise;
+    const result = asRecord(await response.json());
+    expect(response.ok(), JSON.stringify(result)).toBe(true);
+    return result;
+  };
+  await more.click();
+  await expect(action).toBeEnabled();
+  await testInfo.attach("real-project-dream-action", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  const generated = await run();
+  expect(generated).toMatchObject({ success: true, session_id: sessionId, project_id: projectId, dream_generated: true });
+  expect(numberField(generated, "notebook_chars")).toBeGreaterThan(0);
+  await expect(page.getByText("Project Dream updated", { exact: true })).toBeVisible();
+
+  await more.click();
+  const unchanged = await run();
+  expect(unchanged).toMatchObject({ success: true, session_id: sessionId, project_id: projectId, dream_generated: false });
+  await expect(page.getByText("No Project Dream update was needed", { exact: true })).toBeVisible();
+  await testInfo.attach("real-project-dream-receipts", {
+    body: JSON.stringify({ generated, unchanged }), contentType: "application/json",
+  });
+
+  await page.locator('[data-slot="sidebar"]').getByRole("button", { name: unassignedTitle, exact: true }).click();
+  await expect(banner.getByRole("heading", { name: unassignedTitle, exact: true })).toBeVisible();
+  await more.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(action).toHaveCount(0);
+});
+
 // Keep this last: it restarts the lane's disposable Bamboo process and Docker
 // may assign a new host port. Earlier real-provider evidence is already checked.
 test("MCP JSON import merges, replaces, rolls back and survives a real restart", async ({ browser }, testInfo) => {
