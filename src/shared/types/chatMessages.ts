@@ -226,6 +226,7 @@ export interface ChatHistoryWindow {
 
 export interface ChatItem {
   id: string;
+  localTextChat?: boolean;
   historyWindow?: ChatHistoryWindow;
   // Backend session metadata (V2).
   kind?: "root" | "child";

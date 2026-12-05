@@ -14,7 +14,6 @@ import { apiClient } from "../api";
 import { isApiError } from "../api/errors";
 import { readSessionLoopStatus, type SessionLoopCommand, type SessionLoopStatus } from "./sessionLoop";
 import { isGoalResumeCommand } from "./goalCommand";
-import { isLocalTextChatId } from "./localTextChat";
 import * as v2Stream from "./v2Stream";
 import type { FeedSubscription } from "./v2Stream";
 import type { UserMessage } from "@shared/types/chatMessages";
@@ -875,6 +874,7 @@ export interface SessionPlacement {
 
 export interface SessionSummary {
   id: string;
+  chat_transport?: "local-jsonl";
   kind: SessionKind;
   title: string;
   title_version: number;
@@ -1484,7 +1484,7 @@ export class AgentClient {
   /**
    * Send a chat message and get session ID
    */
-  async sendMessage(request: ChatRequest): Promise<ChatResponse> {
+  async sendMessage({ localMessageId, ...request }: ChatRequest & { localMessageId?: string }): Promise<ChatResponse> {
     if (isGoalResumeCommand(request.message)) {
       throw new Error("Goal resume must use the dedicated session operation.");
     }
@@ -1502,18 +1502,10 @@ export class AgentClient {
     });
     let response: ChatResponse;
     try {
-      const localTextChat = request.session_id
-        ? isLocalTextChatId(request.session_id)
-        : request.thinking_mode !== "ultra" && request.root_orchestration_only !== true
-          && !!request.model_ref
-          && !request.project_id && !request.workspace_path
-          && !request.images?.length && !request.selected_skill_ids?.length
-          && !request.message.trimStart().startsWith("/");
-      response = localTextChat && typeof globalThis.crypto?.randomUUID === "function"
-        ? await apiClient.post<ChatResponse>("chat", {
-            ...request,
-            message_id: request.message_id ?? globalThis.crypto.randomUUID(),
-          }, { headers: { "Bamboo-Chat-Mode": "local-jsonl" } })
+      response = localMessageId
+        ? await apiClient.post<ChatResponse>("chat", request, {
+            headers: { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": localMessageId },
+          })
         : await apiClient.post<ChatResponse>("chat", request);
     } catch (error) {
       // Bamboo rejects an Unassigned new session before persistence when its
@@ -1527,6 +1519,12 @@ export class AgentClient {
         ...request,
         project_id: ownerProjectId,
       });
+    }
+    if (response?.status === "local_started" && (
+      !localMessageId || response.message_id !== localMessageId
+      || response.session_id !== (request.session_id ?? `local-chat-${localMessageId}`)
+    )) {
+      throw new Error("The local chat did not acknowledge the submitted turn.");
     }
     debugLog("[AgentClient]", "chat.response", {
       requestedSessionId: request.session_id ?? null,

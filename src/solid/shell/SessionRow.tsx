@@ -208,16 +208,20 @@ export function SessionRow(props: {
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
             </Show>
-            <DropdownMenuItem onSelect={props.onTogglePin}>
-              {props.chat.pinned ? <PinOff /> : <Pin />}
-              {props.chat.pinned ? text("unpin_c92179b7") : text("pin_173f88d2")}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => { renameAfterMenu = true }}><Pencil />{text("rename_0d0cbac2")}</DropdownMenuItem>
-            <DropdownMenuItem disabled={props.titleGenerating} onSelect={props.onRegenerateTitle}>
-              <Sparkles />{text(props.titleGenerating ? "session_title_generating" : "generate_title_with_ai_f327dbdd")}
-            </DropdownMenuItem>
+            <Show when={!props.chat.localTextChat}>
+              <DropdownMenuItem onSelect={props.onTogglePin}>
+                {props.chat.pinned ? <PinOff /> : <Pin />}
+                {props.chat.pinned ? text("unpin_c92179b7") : text("pin_173f88d2")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { renameAfterMenu = true }}><Pencil />{text("rename_0d0cbac2")}</DropdownMenuItem>
+              <DropdownMenuItem disabled={props.titleGenerating} onSelect={props.onRegenerateTitle}>
+                <Sparkles />{text(props.titleGenerating ? "session_title_generating" : "generate_title_with_ai_f327dbdd")}
+              </DropdownMenuItem>
+            </Show>
             <DropdownMenuItem onSelect={props.onCopySessionId}><Copy />{text("copy_session_id_7df96a6b")}</DropdownMenuItem>
-            <DropdownMenuItem variant="destructive" onSelect={props.onClear}><RotateCcw />{text("conversation_clear_action")}</DropdownMenuItem>
+            <Show when={!props.chat.localTextChat}>
+              <DropdownMenuItem variant="destructive" onSelect={props.onClear}><RotateCcw />{text("conversation_clear_action")}</DropdownMenuItem>
+            </Show>
             <DropdownMenuItem variant="destructive" onSelect={props.onDelete}><Trash2 />{text("delete_2f9daa82")}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

@@ -72,7 +72,7 @@ export function createMessageActions(options: {
   }
   const permits = (action: Action, target: MessageTarget) => {
     const id = chat.currentSessionId
-    if (!id || active !== null || managed() || !sameTarget(targets().get(target.key), target) ||
+    if (!id || chat.currentChat?.localTextChat || active !== null || managed() || !sameTarget(targets().get(target.key), target) ||
       uniqueIds().get(target.message.id) !== 1 || chat.executionCompatibility.blocked ||
       isSessionExecutionBlocked(id) || getRootModeFenceState(id) !== "clear" || rootBlocked()) return false
     const message = target.message

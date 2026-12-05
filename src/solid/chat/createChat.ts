@@ -19,6 +19,7 @@ import { mergeSessionsList } from "@shared/store/appStore/slices/chatSessionSlic
 import { recordUsedModel } from "@shared/utils/usedModels"
 import {
   agentClient,
+  type ChatRequest,
   type PendingQuestionResponse,
   type PermissionDecisionChoice,
   type PermissionDecisionRequest,
@@ -26,6 +27,7 @@ import {
   type SessionPermissionMode,
   type ExecuteResponse,
 } from "@services/chat/AgentService"
+import { canStartLocalTextChat, isLocalTextChatId } from "@services/chat/localTextChat"
 import { permissionDecisionFor } from "@services/chat/permissionDecision"
 import {
   deliverSessionNotification, observeBackgroundShells, recordBackgroundShellOutcome,
@@ -453,6 +455,7 @@ export function createChat(
   const [owned, setOwned] = createSignal(false)
   const operationSequenceRef = cell(0)
   const activeSendRef = cell<ActiveSendOperation | null>(null)
+  let unconfirmedLocalSend: { backend: string; navigationEpoch: number; payload: string; id: string } | null = null
   // A pane that started a run retains that identity even if another pane
   // later starts a successor in the same session.
   const paneStopFencesRef = cell<Map<string, ContinuousStopFence>>(new Map())
@@ -1354,7 +1357,8 @@ export function createChat(
       subscribedSidRef.current = runSid
       const ownsRunEvent = () => ownsStream() && !ac.signal.aborted && mountedRef.current && !terminal.settlement
       let observedOutput = false
-      let localTextRun = opts?.startedRunId !== undefined
+      let localTextRun = opts?.startedRunId !== undefined || appStore.getState().chats
+        .some((chat) => chat.id === runSid && chat.localTextChat)
       const ownsOutput = () => {
         if (!ownsRunEvent()) return false
         observedOutput = true
@@ -1760,12 +1764,46 @@ export function createChat(
         runSid,
         {
           onExecutionStarted: (runId) => {
-            if (ownsRunEvent() && !observedOutput && !startEventRunId && isRetryRunId(runId)) startEventRunId = runId
+            if (!ownsRunEvent() || !isRetryRunId(runId)) return
+            if (localTextRun && startEventRunId && runId !== startEventRunId) {
+              // This session channel now belongs to a different turn.
+              // Fetch the acknowledged turn from history before observing it.
+              setStreamPhaseState("finalizing")
+              terminal.settlement = (async () => {
+                try {
+                  await Promise.all([
+                    appStore.getState().loadChatHistory(runSid, { mode: "monotonic", throwOnError: true }),
+                    refreshLocalRunStatus(),
+                  ])
+                  if (!ownsStream()) return
+                  if (opts?.pendingOperationId !== undefined) clearPendingOperation(opts.pendingOperationId)
+                } catch (error) {
+                  console.warn("[createChat] superseded local turn history refresh failed", error)
+                } finally {
+                  if (paneStopFencesRef.current.get(runSid)?.operationId === operationId) {
+                    paneStopFencesRef.current.delete(runSid)
+                  }
+                  stopStream(null, operationId)
+                }
+              })()
+              ac.abort()
+              return
+            }
+            if (!observedOutput && !startEventRunId) startEventRunId = runId
           },
           onToken: (content) => { if (ownsOutput()) pushToken(content) },
           onLocalChatSnapshot: (text, reasoning) => {
             if (!ownsOutput()) return
             localTextRun = true
+            if (!opts?.startedRunId && startEventRunId) {
+              const runId = startEventRunId
+              streamUserMessageIdRef.current = runId
+              streamInputMessageIdRef.current = runId
+              paneStopFencesRef.current.set(runSid, {
+                sessionId: runSid, operationId,
+                stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, runId, onDispatched)),
+              })
+            }
             resetLivePublish()
             resetOutputRate()
             streamBufRef.current = ""
@@ -2442,7 +2480,8 @@ export function createChat(
   }
 
   const retry = async (failure?: GenerationFailure, options?: { upstreamRetry?: UpstreamRetrySelection }) => {
-    const sessionId = readSessionId()
+      const sessionId = readSessionId()
+      if (appStore.getState().chats.some((chat) => chat.id === (failure?.sessionId ?? sessionId) && chat.localTextChat)) return
       const upstreamRetry = options?.upstreamRetry
       const prepare = async (sessionId: string) => {
         if (upstreamRetry) {
@@ -2589,7 +2628,7 @@ export function createChat(
             templatePrompt?.prompt,
           )
         }
-        const res = await agentClient.sendMessage({
+        const request: ChatRequest = {
           message: body,
           session_id: startSid ?? undefined,
           model: submittedModel,
@@ -2617,7 +2656,22 @@ export function createChat(
           // Initial permission mode for a NEW session; existing sessions keep
           // their stored mode (PATCH is the only change path).
           permission_mode: !startSid && opts?.permissionMode ? opts.permissionMode : undefined,
-        })
+        }
+        if ((startSid ? isLocalTextChatId(startSid) : canStartLocalTextChat(request))
+            && typeof globalThis.crypto?.randomUUID === "function") {
+          const payload = JSON.stringify(request)
+          const backend = getBackendStorageScope()
+          const navigationEpoch = operation.originNavigationEpoch
+          const previous = unconfirmedLocalSend
+          const id = previous?.backend === backend && previous.navigationEpoch === navigationEpoch && previous.payload === payload
+            ? previous.id : globalThis.crypto.randomUUID()
+          unconfirmedLocalSend = { backend, navigationEpoch, payload, id }
+        } else {
+          unconfirmedLocalSend = null
+        }
+        const res = unconfirmedLocalSend
+          ? await agentClient.sendMessage({ ...request, localMessageId: unconfirmedLocalSend.id })
+          : await agentClient.sendMessage(request)
         acknowledgedSessionId =
           typeof res?.session_id === "string" ? res.session_id.trim() : ""
         if (!acknowledgedSessionId || (startSid && acknowledgedSessionId !== startSid)) {
@@ -2628,6 +2682,7 @@ export function createChat(
           if (!isRetryRunId(acknowledgedMessageId)) throw new Error("The local chat response is missing its run identity.")
           startedRunId = acknowledgedMessageId
         }
+        unconfirmedLocalSend = null
         recordUsedModel(submittedModel, submittedModelRef?.provider)
       } catch (err) {
         console.error("[createChat] message submission was not acknowledged", err)

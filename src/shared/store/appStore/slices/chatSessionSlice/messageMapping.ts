@@ -112,6 +112,7 @@ export const sessionSummaryToChatItem = (s: SessionSummary): ChatItem => {
   const tokenUsage = mapTokenBudgetUsage(s.token_usage);
   return {
     id: s.id,
+    localTextChat: s.chat_transport === "local-jsonl" || undefined,
     kind: s.kind,
     parentSessionId: s.parent_session_id ?? null,
     rootSessionId: s.root_session_id,

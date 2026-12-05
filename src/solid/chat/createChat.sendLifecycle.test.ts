@@ -137,6 +137,31 @@ describe("createChat exact two-phase acknowledgement", () => {
     expect(chat.streamingReasoning).toBe("thought")
   })
 
+  it("never applies a successor snapshot to the turn acknowledged by this pane", async () => {
+    const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const sessionId = `local-chat-${messageId}`
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({
+      session_id: sessionId, message_id: messageId, status: "local_started",
+    })
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(() => chat.send("First question", { thinkingMode: "standard" }))
+    await settleChat(() => {
+      handlers?.onExecutionStarted?.("9e8a582e-9f57-494b-9134-aef970a0e542")
+      handlers?.onLocalChatSnapshot?.("Answer to the next question", "")
+    })
+    await vi.waitFor(() => expect(chat.sending).toBe(false))
+    expect(chat.streaming).toBeNull()
+    expect(appStore.getState().loadChatHistory).toHaveBeenCalledWith(sessionId, {
+      mode: "monotonic", throwOnError: true,
+    })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
   it("closes a local turn once history is visible without waiting for a disk receipt", async () => {
     const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
     const id = `local-chat-${messageId}`
@@ -269,9 +294,11 @@ describe("createChat exact two-phase acknowledgement", () => {
       await expect(chat.send("do not lose this")).resolves.toEqual({ kind: "unconfirmed", operationId: 1 })
     })
     expect(chat.sendFailure).toEqual({ kind: "submission-unconfirmed", operationId: 1, sessionId: id, message })
-    expect(agentClient.sendMessage).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "do not lose this", session_id: id ?? undefined }),
-    )
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+    const [{ localMessageId, ...request }] = vi.mocked(agentClient.sendMessage).mock.calls[0]
+    expect(request).toMatchObject({ message: "do not lose this", session_id: id ?? undefined })
+    if (id) expect(localMessageId).toBeUndefined()
+    else expect(localMessageId).toMatch(/^[0-9a-f-]{36}$/)
     expect(chat.submissionPending).toBe(false)
     expect(chat.sending).toBe(false)
     await settleChat(() => chat.retry())
