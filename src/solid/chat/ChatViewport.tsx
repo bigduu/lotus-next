@@ -245,8 +245,10 @@ export function ChatViewport(props: {
                 <Show when={timestamps().get(entry().key)}>
                   {(time) => <HistoryTimestamp time={time()} now={historyNow()} />}
                 </Show>
-                <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
-                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess} />
+                <div data-history-reading-content="">
+                  <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
+                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess} />
+                </div>
               </div>
             )}</Show>
           }>{(card) => <>{card().render()}</>}</Show>
