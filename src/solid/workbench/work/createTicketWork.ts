@@ -397,6 +397,7 @@ export function createTicketWork(options: TicketWorkOptions) {
     get uncertain(): Record<string, ResponseCommand> { return visible() ? uncertain() : EMPTY },
     get canSendIngress() { return mutableState()?.current.scope.capabilities?.semantic_messages_v1 === true },
     get canRespond() { return mutableState()?.current.complete === true },
+    get canConfigureTokenLimits() { return mutableState() !== null },
     answerDraft(request: PendingRequest) {
       const key = currentDraftKey(request)
       return key ? answerDrafts().get(key) ?? "" : ""

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import type { MessageHistoryResponse } from "./AgentService"
 import {
@@ -77,6 +77,55 @@ describe("message-only transcript merge", () => {
 
     expect(state.live[0]?.content).toBe("你好！")
     expect(state.needsReconcile).toBe(true)
+  })
+
+  it("encodes a snapshot prefix once across many contiguous appends", () => {
+    const prefix = "a".repeat(4000)
+    let state = applyMessageChannelEvent(emptyMessageTranscript(), {
+      type: "snapshot", version: 1, history_committed: false,
+      messages: [{ id: "a", content: prefix, created_at: createdAt }],
+    })
+    const encode = vi.spyOn(TextEncoder.prototype, "encode")
+    try {
+      for (let index = 0; index < 80; index++) {
+        state = applyMessageChannelEvent(state, {
+          type: "delta", version: index + 2, message_id: "a", offset: prefix.length + index * 3,
+          content: "中", created_at: createdAt,
+        })
+      }
+      expect(state.live[0]?.content).toBe(prefix + "中".repeat(80))
+      expect(encode.mock.calls.map(([text]) => text).filter((text) => (text?.length ?? 0) > 1)).toEqual([prefix])
+    } finally {
+      encode.mockRestore()
+    }
+  })
+
+  it("keeps byte offsets exact across appends, empty deltas, split surrogate pairs and replay", () => {
+    let state = emptyMessageTranscript()
+    let version = 0
+    const append = (offset: number, content: string) => {
+      state = applyMessageChannelEvent(state, {
+        type: "delta", version: ++version, message_id: "a", offset, content, created_at: createdAt,
+      })
+    }
+    append(0, "中")
+    append(3, "\ud83d")
+    append(6, "")
+    append(6, "\udc69")
+    append(7, "xy")
+    append(3, "👩")
+    append(8, "y")
+    expect(state.live[0]?.content).toBe("中👩xy")
+    expect(state.needsReconcile).toBe(false)
+    append(3, "错")
+    expect(state.needsReconcile).toBe(true)
+    expect(state.live[0]?.content).toBe("中👩xy")
+    state = applyMessageChannelEvent(state, {
+      type: "snapshot", version: ++version, history_committed: false,
+      messages: [{ id: "a", content: "new", created_at: createdAt }],
+    })
+    append(3, "!")
+    expect(state.live[0]?.content).toBe("new!")
   })
 
   it("flags a missing byte range instead of guessing at lost content", () => {

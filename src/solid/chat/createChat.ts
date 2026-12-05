@@ -1897,18 +1897,20 @@ export function createChat(
           onTaskListItemProgress: (delta) => {
             appStore.getState().updateTaskListDelta(delta.session_id, delta)
           },
-          onTaskEvaluationStarted: (evalSid) => {
+          onTaskEvaluationStarted: (evalSid, _itemsCount, generation) => {
             appStore.getState().setEvaluationState(evalSid, {
               isEvaluating: true,
               reasoning: null,
               timestamp: Date.now(),
+              generation,
             })
           },
-          onTaskEvaluationCompleted: (evalSid, updatesCount, reasoning) => {
+          onTaskEvaluationCompleted: (evalSid, updatesCount, reasoning, generation) => {
             appStore.getState().setEvaluationState(evalSid, {
               isEvaluating: false,
               reasoning: updatesCount > 0 ? reasoning : null,
               timestamp: Date.now(),
+              generation,
             })
           },
           onGoalStatusChanged: ({ session_id, goal_state }) => {
