@@ -5,6 +5,7 @@ import { agentClient } from "@services/chat/AgentService"
 import { feedConnectionIdentity } from "@services/chat/v2Stream"
 import { getErrorMessage } from "@services/api/errors"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
+import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
 import { DISCUSSIONS_FEATURE, discussionsService, type DiscussionBinding, type DiscussionMember } from "@services/discussions"
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
@@ -301,6 +302,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const workbench = createWorkbenchState(currentSession)
   const workbenchState = workbench.state
   const supportsSideChat = createExternalSnapshot(onBackendFeatures, () => backendSupports(SIDE_CHAT_FEATURE))
+  const supportsDiscussionGuests = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_GUESTS_FEATURE))
   const backendSupportsDiscussions = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSIONS_FEATURE))
   const supportsDiscussions = () => props.ownerAccess && backendSupportsDiscussions()
   createEffect(supportsDiscussions, (supported) => {
@@ -1168,7 +1170,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <Show when={discussionId()} keyed>
           {groupId => <Show when={discussionBindings().find(entry => entry.group_id === groupId)}>{binding => (
             <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
-              <DiscussionChannel binding={binding()} sidebarCollapsed={sidebarCollapsed()}
+              <DiscussionChannel binding={binding()} guestAccess={supportsDiscussionGuests()} sidebarCollapsed={sidebarCollapsed()}
                 onOpenSidebar={openSidebar}
                 onSending={setDiscussionSending}
                 onAddMember={() => setDiscussionSetup({ binding: binding() })}

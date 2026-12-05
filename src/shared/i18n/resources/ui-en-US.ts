@@ -1,5 +1,8 @@
+import { discussionGuestUi } from "./discussionGuestUi"
+
 // Application-owned UI copy.
 export const uiEnUs = {
+  ...discussionGuestUi["en-US"],
   "discussion_title": "Discussions",
   "discussion_description": "Choose the first agent session and its role in this local discussion.",
   "discussion_create": "Create discussion",

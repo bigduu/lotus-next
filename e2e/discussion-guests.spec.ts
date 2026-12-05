@@ -1,0 +1,162 @@
+import { expect, test } from "@playwright/test"
+import type { DiscussionMembership, DiscussionPermissions } from "../src/services/discussionGuests"
+import type { DiscussionMessage } from "../src/services/discussions"
+
+const room = "6d32cd29-e9e8-42aa-807c-c93602fcd019"
+const code = "a".repeat(64)
+const delegated = "b".repeat(64)
+const token = "bdg1_" + "c".repeat(64)
+const guestPath = "/api/guest/v1/discussions/" + room
+const guest = { id: "5913ed5a-6e53-4319-a649-21893f6ae285", name: "Lin", role: "", guest_kind: "human" as const }
+const agent = { id: "1056df2d-7693-46a5-b381-3776456f606e", name: "Review Agent", role: "Reviewer", guest_kind: "agent" as const }
+
+test("opens only the guest room, localizes it, and delegates current permissions", async ({ page }, testInfo) => {
+  let active: DiscussionPermissions = { read: true, post: false, invite: true }
+  let revoked = false
+  let waitForMembership: (() => Promise<void>) | undefined
+  let expectedDelegation: DiscussionPermissions = { read: true, post: false, invite: false }
+  const requests: string[] = []
+  let reads = 0
+  const posted: DiscussionMessage[] = [{
+    sequence: 1, created_at: "2026-12-05T04:00:00Z", kind: "agent", author: agent,
+    post: { operation_id: "example", text: "The handoff is ready.", mention: null },
+  }]
+  page.on("request", request => {
+    if (new URL(request.url()).pathname.startsWith("/api/")) requests.push(new URL(request.url()).pathname)
+  })
+  await page.context().route("**/api/guest/v1/discussions/**", async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const membership = { group_id: room, title: "Handoff", member: guest, permissions: active } satisfies DiscussionMembership
+    switch (url.pathname.slice(guestPath.length)) {
+      case "/join": {
+        expect(request.postDataJSON()).toEqual({ name: "Lin", code, kind: "human" })
+        expect(request.headers().authorization).toBeUndefined()
+        return route.fulfill({ status: 201, json: { ...membership, token } })
+      }
+      case "/membership": {
+        expect(request.headers().authorization).toBe("Bearer " + token)
+        const result = revoked ? { status: 401, json: {} } : { json: membership }
+        await waitForMembership?.()
+        return route.fulfill(result)
+      }
+      case "/invites":
+        expect(request.headers().authorization).toBe("Bearer " + token)
+        expect(request.postDataJSON()).toEqual({ permissions: expectedDelegation })
+        return route.fulfill({ status: 201, json: { code: delegated, expires_at: "2026-12-05T04:30:00Z" } })
+      case "/messages": {
+        expect(request.headers().authorization).toBe("Bearer " + token)
+        if (revoked) return route.fulfill({ status: 401, json: {} })
+        const message = { sequence: posted.length + 1, created_at: "2026-12-05T04:02:00Z",
+          kind: "human", author: guest, post: request.postDataJSON(), mention_name: agent.name } satisfies DiscussionMessage
+        posted.push(message)
+        return route.fulfill({ json: message })
+      }
+      case "":
+        reads += 1
+        expect(request.headers().authorization).toBe("Bearer " + token)
+        return route.fulfill({ json: {
+          group_id: room, title: membership.title, members: [guest, agent], last_sequence: posted.length,
+          messages: posted.filter(message => message.sequence > Number(url.searchParams.get("after"))),
+        } })
+      default:
+        return route.abort("failed")
+    }
+  })
+
+  await page.addInitScript(() => localStorage.setItem("lotus_ui_locale_v1", "zh-CN"))
+  await page.goto("/?discussion=guest#room=" + room + "&code=" + code)
+  await expect(page.getByRole("heading", { name: "加入讨论组" })).toBeVisible()
+  const language = page.locator("select").first()
+  for (const [locale, label] of [
+    ["en-US", "Join discussion"], ["zh-TW", "加入討論組"], ["fr-FR", "Rejoindre la discussion"],
+    ["ja-JP", "ディスカッションに参加"], ["hi-IN", "चर्चा में शामिल हों"], ["zh-CN", "加入讨论组"],
+  ]) {
+    await language.selectOption(locale)
+    await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible()
+    await expect(page.locator("html")).toHaveAttribute("lang", locale)
+  }
+
+  await page.getByLabel("显示名").fill("Lin")
+  await page.getByRole("button", { name: "加入讨论组", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "Handoff" })).toBeVisible()
+  await expect(page.getByText("The handoff is ready.")).toBeVisible()
+  expect(new URL(page.url()).hash).toBe("")
+  await expect(page.getByText("只读", { exact: true })).toBeVisible()
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveCount(0)
+  const reopened = await page.context().newPage()
+  await reopened.goto(page.url())
+  await expect(reopened.getByText("The handoff is ready.")).toBeVisible()
+  await reopened.goto("/?discussion=guest#room=" + room + "&code=" + delegated)
+  await expect(reopened.getByLabel("显示名")).toBeVisible()
+  expect(new URL(reopened.url()).hash).toContain(delegated)
+  await reopened.close()
+
+  await language.selectOption("fr-FR")
+  await page.getByRole("button", { name: "Inviter d’autres personnes" }).click()
+  const french = page.getByRole("dialog", { name: "Inviter d’autres personnes" })
+  await expect(french.getByRole("checkbox", { name: /^Lire les messages/ })).toBeChecked()
+  await testInfo.attach("Read-only guest invitation in French", { body: await page.screenshot(), contentType: "image/png" })
+  await french.getByRole("button", { name: "Fermer", exact: true }).click()
+  await language.selectOption("zh-CN")
+
+  await page.getByRole("button", { name: "邀请他人" }).click()
+  const invite = page.getByRole("dialog", { name: "邀请他人" })
+  await expect(invite.getByRole("checkbox", { name: /^查看消息/ })).toBeChecked()
+  await expect(invite.getByRole("checkbox", { name: "发送消息" })).toBeDisabled()
+  await invite.getByRole("button", { name: "生成一次性链接" }).click()
+  await expect(invite.getByRole("textbox", { name: "邀请链接" })).toHaveValue(
+    new URL("/?discussion=guest#room=" + room + "&code=" + delegated, page.url()).href,
+  )
+  await invite.getByRole("button", { name: "关闭" }).click()
+
+  await page.getByRole("button", { name: "邀请他人" }).click()
+  active = { read: false, post: true, invite: true }
+  await expect(invite.getByRole("checkbox", { name: /^查看消息/ })).toBeDisabled()
+  await expect(invite.getByRole("button", { name: "生成一次性链接" })).toBeDisabled()
+  await invite.getByRole("checkbox", { name: "发送消息" }).check()
+  expectedDelegation = { read: false, post: true, invite: false }
+  await invite.getByRole("button", { name: "生成一次性链接" }).click()
+  await expect(invite.getByRole("textbox", { name: "邀请链接" })).toBeVisible()
+  await invite.getByRole("button", { name: "关闭" }).click()
+
+  active = { read: true, post: true, invite: false }
+  await expect(page.getByRole("button", { name: "邀请他人" })).toHaveCount(0)
+  const mention = page.getByRole("combobox", { name: "点名成员" })
+  await mention.selectOption(agent.id)
+  const readsBefore = reads
+  await expect.poll(() => reads).toBeGreaterThan(readsBefore)
+  await expect(mention).toHaveValue(agent.id)
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("Thanks for the review.")
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  const mine = page.locator("[data-discussion-guest-message='2']")
+  await expect(mine).toHaveClass(/self-end/)
+  await expect(mine.getByText("Thanks for the review.")).toBeVisible()
+  await testInfo.attach("Single-room guest timeline", { body: await page.screenshot(), contentType: "image/png" })
+
+  active = { read: false, post: true, invite: false }
+  await expect(page.getByRole("combobox", { name: "点名成员" })).toHaveCount(0)
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  waitForMembership = () => {
+    started.resolve()
+    return release.promise
+  }
+  await started.promise
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("This request will return 401.")
+  const replacement = "bdg1_" + "d".repeat(64)
+  await page.evaluate(({ roomId, bearer }) => {
+    localStorage.setItem("lotus_discussion_guest_v1:" + roomId, bearer)
+  }, { roomId: room, bearer: replacement })
+  revoked = true
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(page.getByRole("alert")).toHaveText("你已失去此讨论组的访问权限。")
+  waitForMembership = undefined
+  release.resolve()
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("alert")).toHaveText("你已失去此讨论组的访问权限。")
+  await expect(page.getByText("The handoff is ready.")).toHaveCount(0)
+  expect(await page.evaluate(roomId => localStorage.getItem("lotus_discussion_guest_v1:" + roomId), room)).toBe(replacement)
+  expect(requests.length).toBeGreaterThan(0)
+  expect(requests.every(path => path.startsWith(guestPath))).toBe(true)
+})

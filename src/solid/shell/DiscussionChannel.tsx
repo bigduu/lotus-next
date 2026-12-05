@@ -1,7 +1,10 @@
-import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UsersRound, X } from "@lucide/solid"
+import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound, X } from "@lucide/solid"
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js"
-import { discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
+import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
+import { isApiError } from "@services/api"
+import { DiscussionGuestError, discussionInvitationUrl, type DiscussionGuest, type DiscussionPermissions } from "@services/discussionGuests"
+import { DiscussionGuestInvite, DiscussionGuestSettings } from "./DiscussionGuestForms"
 import { Button } from "../ui/button"
 import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu"
@@ -25,6 +28,7 @@ function Avatar(props: { name: string; human?: boolean; primary?: boolean }) {
 
 export function DiscussionChannel(props: {
   binding: DiscussionBinding
+  guestAccess: boolean
   sidebarCollapsed: boolean
   onOpenSidebar: () => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
@@ -44,6 +48,8 @@ export function DiscussionChannel(props: {
   const [mention, setMention] = createSignal("")
   const [sending, setSending] = createSignal(false)
   const [rosterOpen, setRosterOpen] = createSignal(false)
+  const [inviting, setInviting] = createSignal(false)
+  const [editingGuest, setEditingGuest] = createSignal<DiscussionGuest>()
   const [removal, setRemoval] = createSignal<DiscussionMember>()
   const [removing, setRemoving] = createSignal(false)
   const [removalError, setRemovalError] = createSignal("")
@@ -88,7 +94,7 @@ export function DiscussionChannel(props: {
         if (cursor >= page.last_sequence) break
       } while (!controller.signal.aborted)
       const observedBinding = props.binding
-      const roster = members()
+      const roster = members().filter(member => !member.guest_kind)
       if (observedBinding.can_manage_members &&
           (observedBinding.local_members.length !== roster.length || roster.some(member => !sessionLink(member.id)))) {
         const bindings = await discussionsService.list(controller.signal)
@@ -136,6 +142,29 @@ export function DiscussionChannel(props: {
     }
   }
 
+  const createInvite = async (permissions: DiscussionPermissions) => {
+    try {
+      const invitation = await discussionsService.inviteGuest(groupId, permissions)
+      return discussionInvitationUrl(invitation.origin ?? discussionServerOrigin(), groupId, invitation.code)
+    } catch (error) {
+      if (isApiError(error)) throw new DiscussionGuestError(error.status)
+      throw error
+    }
+  }
+
+  const openGuest = async (member: DiscussionMember) => {
+    setActionError("")
+    try {
+      const guest = (await discussionsService.guests(groupId, controller.signal))
+        .find(guest => guest.member.id === member.id)
+      if (!guest) throw new Error("Guest is unavailable")
+      setRosterOpen(false)
+      setEditingGuest(guest)
+    } catch {
+      if (!controller.signal.aborted) setActionError(text("discussion_guest_error"))
+    }
+  }
+
   const remove = async (member: DiscussionMember) => {
     if (removing()) return
     setRemoving(true)
@@ -161,6 +190,11 @@ export function DiscussionChannel(props: {
         aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1 class="min-w-0 flex-1 truncate text-sm font-semibold">{props.binding.title}</h1>
+      <Show when={props.guestAccess}>
+        <Button type="button" size="sm" variant="outline" onClick={() => setInviting(true)}>
+          <UserRoundPlus class="size-4" />{text("discussion_guest_invite")}
+        </Button>
+      </Show>
       <Popover open={rosterOpen()} onOpenChange={setRosterOpen} placement="bottom-end">
         <PopoverTrigger as={Button} type="button" size="sm" variant="ghost" aria-label={text("discussion_members")}>
           <UsersRound class="size-4" /> <span class="tabular-nums">{members().length || 1}</span>
@@ -173,7 +207,7 @@ export function DiscussionChannel(props: {
                 <Avatar name={member().name} primary={primary(member().id)} />
                 <span class="min-w-0 flex-1">
                   <span class="block break-words text-sm font-medium">{member().name}</span>
-                  <span class="block break-words text-xs text-muted-foreground">{member().role}</span>
+                  <span class="block break-words text-xs text-muted-foreground">{member().role || text("discussion_guest_role_unset")}</span>
                 </span>
               </>
               const editLabel = () => text("discussion_edit_member_role", { v0: member().name })
@@ -185,6 +219,13 @@ export function DiscussionChannel(props: {
                     onClick={() => { setRosterOpen(false); props.onOpenMemberSession(link()) }}>
                     {details()}<ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   </button>}
+                </Show>
+                <Show when={props.guestAccess && member().guest_kind}>
+                  <Button type="button" variant="ghost" size="icon" class="size-7 shrink-0 text-muted-foreground"
+                    aria-label={text("discussion_guest_settings_for", { v0: member().name })}
+                    onClick={() => { void openGuest(member()) }}>
+                    <Pencil class="size-3.5" />
+                  </Button>
                 </Show>
                 <Show when={props.binding.can_manage_members && sessionLink(member().id)}>
                   <Button type="button" variant="ghost" size="icon" class="size-7 shrink-0 text-muted-foreground"
@@ -214,6 +255,20 @@ export function DiscussionChannel(props: {
         </PopoverContent>
       </Popover>
     </header>
+    <Show when={inviting()}>
+      <DiscussionGuestInvite title={props.binding.title} create={createInvite} onClose={() => setInviting(false)} />
+    </Show>
+    <Show when={editingGuest()} keyed>{guest =>
+      <DiscussionGuestSettings guest={guest} onClose={() => setEditingGuest(undefined)}
+        save={async (role, permissions) => {
+          await discussionsService.updateGuest(groupId, guest.member.id, role, permissions)
+          await refresh()
+        }}
+        revoke={async () => {
+          await discussionsService.revokeGuest(groupId, guest.member.id)
+          await refresh()
+        }} />
+    }</Show>
     <section class="relative flex min-h-0 min-w-0 flex-1" aria-label={text("discussion_messages")}>
       <VirtualHistory class="w-full" entries={entries()} estimateSize={entry => entry.newDay ? 108 : 68}
         followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
@@ -246,6 +301,9 @@ export function DiscussionChannel(props: {
               <div class={cn("min-w-0", mine() ? "max-w-[85%]" : "flex-1")}>
                 <div class={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5", mine() && "justify-end")}>
                   <span class="break-words text-sm font-semibold">{author()}</span>
+                  <Show when={agent() && message().author.guest_kind === "agent"}>
+                    <span class="rounded bg-violet-500/10 px-1.5 py-0.5 text-xs text-violet-800 dark:text-violet-200">{text("discussion_guest_external_agent")}</span>
+                  </Show>
                   <time class="text-xs tabular-nums text-muted-foreground" datetime={message().created_at}>{timeFormat().format(new Date(message().created_at))}</time>
                 </div>
                 <p class={cn("mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]", mine()

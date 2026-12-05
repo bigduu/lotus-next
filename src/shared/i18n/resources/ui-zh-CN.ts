@@ -1,5 +1,8 @@
+import { discussionGuestUi } from "./discussionGuestUi"
+
 // Application-owned UI copy.
 export const uiZhCn = {
+  ...discussionGuestUi["zh-CN"],
   "discussion_title": "讨论组",
   "discussion_description": "选择第一个本机会话，并设置它在讨论组里的角色。",
   "discussion_create": "创建讨论组",
