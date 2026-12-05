@@ -314,7 +314,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     env:
-      BAMBOO_E2E_REVISION: 58deb1a49f4201cb34efa845761f621c4bd263a5
+      BAMBOO_E2E_REVISION: d39f4f08f648b50acd99343c09b53969c06b9f9a
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
     outputs:
@@ -361,7 +361,7 @@ jobs:
     timeout-minutes: 60
 
     env:
-      BAMBOO_E2E_REVISION: 58deb1a49f4201cb34efa845761f621c4bd263a5
+      BAMBOO_E2E_REVISION: d39f4f08f648b50acd99343c09b53969c06b9f9a
       BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
       BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
 
@@ -455,7 +455,7 @@ jobs:
       actions: read
       contents: read
     env:
-      BAMBOO_E2E_REVISION: 58deb1a49f4201cb34efa845761f621c4bd263a5
+      BAMBOO_E2E_REVISION: d39f4f08f648b50acd99343c09b53969c06b9f9a
       BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
       BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
       FEATURE_PACKAGE_ARTIFACT_ID: ${{ needs.real-bamboo-package.outputs.artifact_id }}
