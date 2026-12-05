@@ -20,8 +20,16 @@ import { SessionRunningIndicator } from "./SessionRunningIndicator"
 import { createUiText } from "./uiText"
 import { WorktreeStateBadge } from "./WorktreeStateBadge"
 
+const actionsButtonClass = [
+  "mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
+  "hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+  "opacity-100 data-[state=open]:opacity-100 focus-within:opacity-100",
+  "md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100",
+].join(" ")
+
 export function SessionRow(props: {
   chat: ChatItem
+  deferActions?: boolean
   priority?: boolean
   active: boolean
   unread: boolean
@@ -49,6 +57,23 @@ export function SessionRow(props: {
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
   const context = createSidebarContextMenu(() => !props.selection)
+  const [approachedActions, setApproachedActions] = createSignal(false)
+  // Keep the real trigger after first use so closing motion and focus restoration can finish.
+  const mountActions = createMemo<boolean>((previous) =>
+    previous || !props.deferActions || approachedActions() || context.open())
+  let focusedAction: HTMLButtonElement | undefined
+  const actionsClass = () => cn(actionsButtonClass, props.selection && "hidden")
+  const actionsStyle = () => props.active ? { opacity: "1" } : undefined
+  const useTrigger = (button: HTMLButtonElement) => {
+    context.triggerRef(button)
+    const previous = focusedAction
+    if (!previous) return
+    focusedAction = undefined
+    queueMicrotask(() => {
+      const active = button.ownerDocument.activeElement
+      if (button.isConnected && (active === previous || active === button.ownerDocument.body)) button.focus({ preventScroll: true })
+    })
+  }
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let internalPointer = false
@@ -194,50 +219,69 @@ export function SessionRow(props: {
           </span>
         )}</Show>
         <Show when={!props.selection}>{props.dragHandle}</Show>
-        <DropdownMenu open={!props.selection && context.open()} onOpenChange={context.setOpen}>
-          <DropdownMenuTrigger
-            ref={context.triggerRef}
-            aria-haspopup="menu"
-            aria-label={text("session_actions_e6f6d875")}
-            style={props.active ? { opacity: "1" } : undefined}
-            class={cn("mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring hover:text-foreground opacity-100 data-[state=open]:opacity-100 focus-within:opacity-100 md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100", props.selection && "hidden")}
-          >
+        <Show when={mountActions()} fallback={
+          <button type="button" data-slot="dropdown-menu-trigger" data-state="closed"
+            aria-haspopup="menu" aria-expanded="false" aria-label={text("session_actions_e6f6d875")}
+            style={actionsStyle()} class={actionsClass()}
+            onPointerOver={(event) => {
+              if (event.pointerType === "mouse") setApproachedActions(true)
+            }}
+            onFocusIn={(event) => {
+              if (!event.currentTarget.matches(":focus-visible")) return
+              focusedAction = event.currentTarget
+              setApproachedActions(true)
+            }}
+            onPointerDown={(event) => {
+              if (event.button === 0 && event.pointerType !== "touch") context.setOpen(true)
+            }}
+            onClick={() => context.setOpen(true)}>
             <MoreHorizontal class="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent class="min-w-32 rounded-xl" onCloseAutoFocus={onMenuCloseAutoFocus}>
-            <Show when={props.projectId && props.onMoveToSection}>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger><List />{text("sidebar_move_to_section")}</DropdownMenuSubTrigger>
-                <DropdownMenuSubContent aria-label={text("sidebar_section_select_target")}>
-                  <For each={props.sections}>{(section) => (
-                    <DropdownMenuItem disabled={section.id === props.sectionId}
-                      onSelect={() => props.onMoveToSection?.(section.id)}>
-                      {section.id === props.sectionId ? <Check /> : <List />}{section.name}
+          </button>
+        }>
+          <DropdownMenu open={!props.selection && context.open()} onOpenChange={context.setOpen}>
+            <DropdownMenuTrigger
+              ref={useTrigger}
+              aria-haspopup="menu"
+              aria-label={text("session_actions_e6f6d875")}
+              style={actionsStyle()} class={actionsClass()}
+            >
+              <MoreHorizontal class="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent class="min-w-32 rounded-xl" onCloseAutoFocus={onMenuCloseAutoFocus}>
+              <Show when={props.projectId && props.onMoveToSection}>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger><List />{text("sidebar_move_to_section")}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent aria-label={text("sidebar_section_select_target")}>
+                    <For each={props.sections}>{(section) => (
+                      <DropdownMenuItem disabled={section.id === props.sectionId}
+                        onSelect={() => props.onMoveToSection?.(section.id)}>
+                        {section.id === props.sectionId ? <Check /> : <List />}{section.name}
+                      </DropdownMenuItem>
+                    )}</For>
+                    <DropdownMenuItem disabled={props.sectionId === null} onSelect={() => props.onMoveToSection?.(null)}>
+                      {props.sectionId === null ? <Check /> : <List />}{text("sidebar_no_section")}
                     </DropdownMenuItem>
-                  )}</For>
-                  <DropdownMenuItem disabled={props.sectionId === null} onSelect={() => props.onMoveToSection?.(null)}>
-                    {props.sectionId === null ? <Check /> : <List />}{text("sidebar_no_section")}
-                  </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-            </Show>
-            <Show when={!props.chat.localTextChat}>
-              <DropdownMenuItem onSelect={props.onTogglePin}>
-                {props.chat.pinned ? <PinOff /> : <Pin />}
-                {props.chat.pinned ? text("unpin_c92179b7") : text("pin_173f88d2")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { renameAfterMenu = true }}><Pencil />{text("rename_0d0cbac2")}</DropdownMenuItem>
-              <DropdownMenuItem disabled={props.titleGenerating} onSelect={props.onRegenerateTitle}>
-                <Sparkles />{text(props.titleGenerating ? "session_title_generating" : "generate_title_with_ai_f327dbdd")}
-              </DropdownMenuItem>
-            </Show>
-            <DropdownMenuItem onSelect={props.onCopySessionId}><Copy />{text("copy_session_id_7df96a6b")}</DropdownMenuItem>
-            <Show when={!props.chat.localTextChat}>
-              <DropdownMenuItem variant="destructive" onSelect={props.onClear}><RotateCcw />{text("conversation_clear_action")}</DropdownMenuItem>
-            </Show>
-            <DropdownMenuItem variant="destructive" onSelect={props.onDelete}><Trash2 />{text("delete_2f9daa82")}</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </Show>
+              <Show when={!props.chat.localTextChat}>
+                <DropdownMenuItem onSelect={props.onTogglePin}>
+                  {props.chat.pinned ? <PinOff /> : <Pin />}
+                  {props.chat.pinned ? text("unpin_c92179b7") : text("pin_173f88d2")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { renameAfterMenu = true }}><Pencil />{text("rename_0d0cbac2")}</DropdownMenuItem>
+                <DropdownMenuItem disabled={props.titleGenerating} onSelect={props.onRegenerateTitle}>
+                  <Sparkles />{text(props.titleGenerating ? "session_title_generating" : "generate_title_with_ai_f327dbdd")}
+                </DropdownMenuItem>
+              </Show>
+              <DropdownMenuItem onSelect={props.onCopySessionId}><Copy />{text("copy_session_id_7df96a6b")}</DropdownMenuItem>
+              <Show when={!props.chat.localTextChat}>
+                <DropdownMenuItem variant="destructive" onSelect={props.onClear}><RotateCcw />{text("conversation_clear_action")}</DropdownMenuItem>
+              </Show>
+              <DropdownMenuItem variant="destructive" onSelect={props.onDelete}><Trash2 />{text("delete_2f9daa82")}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </Show>
       </div>
     </Show>
   )

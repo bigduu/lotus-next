@@ -114,6 +114,7 @@ test("shows the existing New Session control without leaving a restored session"
   await page.keyboard.press("Tab")
   await expect(action(page, "Show sessions")).toBeFocused()
   await page.keyboard.press("Enter")
+  await expect(sidebar(page)).toBeFocused()
   await sidebar(page).getByRole("button", { name: sessionTitle, exact: true }).press("Enter")
   await expect(title).toBeVisible()
   expect(runtime.pageErrors).toEqual([])

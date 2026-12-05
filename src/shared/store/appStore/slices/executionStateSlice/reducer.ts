@@ -91,7 +91,7 @@ export const createInitialExecutionState = (sessionId: string): SessionExecution
 });
 
 const ensureEntry = (map: ExecutionMap, sessionId: string): SessionExecutionState =>
-  map[sessionId] ?? createInitialExecutionState(sessionId);
+  (Object.hasOwn(map, sessionId) ? map[sessionId] : undefined) ?? createInitialExecutionState(sessionId);
 
 const appendReason = (reasons: ExecutionReason[], reason: ExecutionReason): ExecutionReason[] => {
   const next =
@@ -889,6 +889,21 @@ const applySummaryInner = (
 // =============================================================================
 
 const defaultNow = (): string => new Date().toISOString();
+
+/** Reconcile a complete index without copying prior sessions for every row. */
+export const applySessionSummaries = (
+  map: ExecutionMap,
+  summaries: readonly SessionSummary[],
+  now: () => string = defaultNow,
+): ExecutionMap => {
+  if (summaries.length === 0) return map;
+  const changed: ExecutionMap = Object.create(null);
+  for (const summary of summaries) {
+    const entry = changed[summary.id] ?? ensureEntry(map, summary.id);
+    changed[summary.id] = applySummaryInner(entry, summary, now);
+  }
+  return { ...map, ...changed };
+};
 
 export const applyExecutionEvent = (
   map: ExecutionMap,

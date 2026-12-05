@@ -20,7 +20,7 @@ import type { AppState } from "../";
 import { providerStore } from "./providerState";
 import { tokenBudgetRevision } from "./tokenBudgetSlice";
 import { mapTokenBudgetUsage } from "@shared/types/tokenBudget";
-import { applyExecutionEvent } from "./executionStateSlice";
+import { applyExecutionEvent, applySessionSummaries } from "./executionStateSlice";
 import { applyReplayableSessionEventToList, isSessionMetadataEvent } from "./sessionMetadataSlice";
 import i18n from "@shared/i18n/runtime";
 import { isReasoningEffort } from "@shared/utils/reasoningEffort";
@@ -756,14 +756,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     });
 
     // Reconcile executionBySession against every summary.
-    let executionBySession = get().executionBySession;
-    for (const summary of sessions) {
-      executionBySession = applyExecutionEvent(executionBySession, {
-        type: "applySessionSummary",
-        sessionId: summary.id,
-        summary,
-      });
-    }
+    let executionBySession = applySessionSummaries(get().executionBySession, sessions);
 
     // Replay active running sessions so the UI reflects live state immediately
     // after boot (removes the need for OPTIMISTIC_RACE_WINDOW_MS).
