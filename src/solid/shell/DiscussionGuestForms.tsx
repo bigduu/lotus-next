@@ -108,7 +108,9 @@ export function DiscussionGuestInvite(props: {
       }>{link => <div class="grid gap-3">
         <label class="grid gap-1.5 text-sm font-medium">
           {text("discussion_guest_link")}
-          <Input class="font-mono text-xs" readonly value={link()} onFocus={event => event.currentTarget.select()} />
+          <Input class="font-mono text-xs" readonly value={link()}
+            ref={node => queueMicrotask(() => { if (node.isConnected) node.focus() })}
+            onFocus={event => event.currentTarget.select()} />
         </label>
         <div class="flex flex-wrap gap-2">
           <Button type="button" onClick={() => { void copy(false) }}>

@@ -108,7 +108,9 @@ test("opens only the guest room, localizes it, and delegates current permissions
   await expect(invite.getByRole("textbox", { name: "邀请链接" })).toHaveValue(
     new URL("/?discussion=guest#room=" + room + "&code=" + delegated, page.url()).href,
   )
-  await invite.getByRole("button", { name: "关闭" }).click()
+  await expect(invite.getByRole("textbox", { name: "邀请链接" })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(invite).toBeHidden()
 
   await page.getByRole("button", { name: "邀请他人" }).click()
   active = { read: false, post: true, invite: true }
