@@ -1,5 +1,6 @@
 import { For, Show } from "solid-js"
-import type { Message, MessageImage } from "@shared/types/chatMessages"
+import { Inbox } from "@lucide/solid"
+import { isDeliveredMessage, type Message, type MessageImage } from "@shared/types/chatMessages"
 import { cn } from "@/lib/utils"
 import { readLocalImage } from "@shared/services/FileOperationsService"
 import { LazyAssistantMarkdown } from "../markdown/LazyAssistantMarkdown"
@@ -52,6 +53,7 @@ export function MessageBody(props: {
     return message.role === "assistant" && message.type === "text" ? message.images : undefined
   }
   const user = () => props.message.role === "user" ? props.message : undefined
+  const delivery = () => isDeliveredMessage(props.message) ? props.message.delivery : undefined
   const toolResult = () => {
     const message = props.message
     return message.role === "assistant" && message.type === "tool_result" ? message : undefined
@@ -62,14 +64,35 @@ export function MessageBody(props: {
   }
 
   return (
-    <article data-message-role={props.message.role}
+    <article data-message-role={props.message.role} data-message-source={delivery()?.kind}
       class={cn("min-w-0 overflow-hidden rounded-2xl px-3.5 py-2 text-base leading-7 [overflow-wrap:anywhere]",
-        user() && "user-message-surface ml-auto w-fit max-w-[85%]")}>
+        user() && !delivery() && "user-message-surface ml-auto w-fit max-w-[85%]",
+        delivery() && "mr-auto w-fit max-w-[92%] rounded-xl border bg-muted/40 text-sm leading-6")}>
+      <Show when={delivery()}>{(entry) => {
+        const labels = {
+          session: "session_delivery_peer",
+          child: "session_delivery_child",
+          discussion: "session_delivery_discussion",
+          runtime: "session_delivery_runtime",
+        } as const
+        const from = () => {
+          const source = entry()
+          if (source.kind === "discussion") {
+            return [source.groupTitle && `#${source.groupTitle}`, source.agentName].filter(Boolean).join(" · ")
+          }
+          return "sessionId" in source ? source.sessionId : ""
+        }
+        return <div class="mb-1 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground">
+          <Inbox class="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+          <span class="font-medium text-foreground">{text(labels[entry().kind])}</span>
+          <Show when={from()}>{detail => <span class="min-w-0">{detail()}</span>}</Show>
+        </div>
+      }}</Show>
       <Show when={user()}>{(entry) => {
         const fileReference = () => "paths" in entry()
         const content = () => {
           const message = entry()
-          return "paths" in message ? message.displayText : message.content
+          return delivery()?.displayText ?? ("paths" in message ? message.displayText : message.content)
         }
         const reference = () => {
           const message = entry()

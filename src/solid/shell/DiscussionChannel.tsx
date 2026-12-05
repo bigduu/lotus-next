@@ -1,0 +1,296 @@
+import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UsersRound, X } from "@lucide/solid"
+import { For, Show, createMemo, createSignal, onSettled } from "solid-js"
+import { discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
+import { cn } from "@/lib/utils"
+import { Button } from "../ui/button"
+import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu"
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
+import { Textarea } from "../ui/textarea"
+import { VirtualHistory } from "../history/VirtualHistory"
+import { createStickyHistoryFollow } from "../chat/history/createStickyHistoryFollow"
+import { createUiLocale, createUiText } from "./uiText"
+
+type Entry = { key: string; message: DiscussionMessage; newDay: boolean }
+
+function Avatar(props: { name: string; human?: boolean; primary?: boolean }) {
+  return <span aria-hidden="true" class={`flex size-8 shrink-0 items-center justify-center rounded-lg text-sm font-semibold ${props.human
+    ? "bg-muted text-muted-foreground"
+    : props.primary ? "bg-blue-500/12 text-blue-800 dark:text-blue-200" : "bg-teal-500/12 text-teal-800 dark:text-teal-200"}`}>
+    <Show when={props.human} fallback={Array.from(props.name.trim())[0]?.toUpperCase() ?? "?"}>
+      <UserRound class="size-4" />
+    </Show>
+  </span>
+}
+
+export function DiscussionChannel(props: {
+  binding: DiscussionBinding
+  sidebarCollapsed: boolean
+  onOpenSidebar: () => void
+  onOpenMemberSession: (link: DiscussionSessionLink) => void
+  onAddMember: () => void
+  onEditMember: (member: DiscussionMember) => void
+  onBindingChange: (binding: DiscussionBinding) => void
+  onSending: (sending: boolean) => void
+}) {
+  const text = createUiText()
+  const locale = createUiLocale()
+  const [members, setMembers] = createSignal<DiscussionMember[]>([])
+  const [messages, setMessages] = createSignal<DiscussionMessage[]>([])
+  const [ready, setReady] = createSignal(false)
+  const [readError, setReadError] = createSignal("")
+  const [actionError, setActionError] = createSignal("")
+  const [draft, setDraft] = createSignal("")
+  const [mention, setMention] = createSignal("")
+  const [sending, setSending] = createSignal(false)
+  const [rosterOpen, setRosterOpen] = createSignal(false)
+  const [removal, setRemoval] = createSignal<DiscussionMember>()
+  const [removing, setRemoving] = createSignal(false)
+  const [removalError, setRemovalError] = createSignal("")
+  const sticky = createStickyHistoryFollow(true)
+  const groupId = props.binding.group_id
+  const dateFormat = createMemo(() => new Intl.DateTimeFormat(locale(), { month: "long", day: "numeric", weekday: "short" }))
+  const timeFormat = createMemo(() => new Intl.DateTimeFormat(locale(), { hour: "numeric", minute: "2-digit" }))
+  const entries = createMemo<Entry[]>(() => {
+    let previous = ""
+    return messages().map((message) => {
+      const day = new Date(message.created_at).toDateString()
+      const newDay = day !== previous
+      previous = day
+      return { key: String(message.sequence), message, newDay }
+    })
+  })
+  const primary = (id: string) => id === props.binding.member.id
+  const sessionLink = (id: string) => props.binding.local_members?.find(link => link.member_id === id)
+  const recipient = createMemo(() => members().find(member => member.id === mention()))
+  const controller = new AbortController()
+  let cursor = 0
+  let pending: DiscussionPost | undefined
+  let reading = false
+  let rosterRevision = 0
+  let editor: HTMLTextAreaElement | undefined
+
+  const refresh = async () => {
+    if (reading || controller.signal.aborted) return
+    reading = true
+    const revision = rosterRevision
+    try {
+      do {
+        const page = await discussionsService.read(groupId, cursor, controller.signal)
+        if (controller.signal.aborted || revision !== rosterRevision) return
+        setMembers(page.members)
+        setReady(true)
+        setReadError("")
+        const last = page.messages.at(-1)
+        if (!last || last.sequence <= cursor) break
+        cursor = last.sequence
+        setMessages(previous => [...previous, ...page.messages])
+        if (cursor >= page.last_sequence) break
+      } while (!controller.signal.aborted)
+    } catch (error) {
+      if (!controller.signal.aborted) setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+    } finally {
+      reading = false
+    }
+  }
+
+  onSettled(() => {
+    void refresh()
+    const interval = window.setInterval(() => { void refresh() }, 2000)
+    return () => { controller.abort(); window.clearInterval(interval) }
+  })
+
+  const send = async (event: SubmitEvent) => {
+    event.preventDefault()
+    const body = draft().trim()
+    const target = mention() || null
+    if (!body || sending()) return
+    if (pending?.text !== body || pending.mention !== target) {
+      pending = { text: body, mention: target, operation_id: crypto.randomUUID() }
+    }
+    setSending(true)
+    props.onSending(true)
+    setActionError("")
+    try {
+      await discussionsService.post(groupId, pending)
+      pending = undefined
+      setDraft("")
+      setMention("")
+      sticky.resume()
+      await refresh()
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : text("discussion_write_failed"))
+    } finally {
+      setSending(false)
+      props.onSending(false)
+    }
+  }
+
+  const remove = async (member: DiscussionMember) => {
+    if (removing()) return
+    setRemoving(true)
+    setRemovalError("")
+    try {
+      const binding = await discussionsService.removeMember(groupId, member.id)
+      rosterRevision += 1
+      props.onBindingChange(binding)
+      setMembers(previous => previous.filter(entry => entry.id !== member.id))
+      if (mention() === member.id) setMention("")
+      setRemoval(undefined)
+      await refresh()
+    } catch (error) {
+      setRemovalError(error instanceof Error ? error.message : text("discussion_write_failed"))
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  return <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
+    <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
+      <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
+        aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
+      <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <h1 class="min-w-0 flex-1 truncate text-sm font-semibold">{props.binding.title}</h1>
+      <Popover open={rosterOpen()} onOpenChange={setRosterOpen} placement="bottom-end">
+        <PopoverTrigger as={Button} type="button" size="sm" variant="ghost" aria-label={text("discussion_members")}>
+          <UsersRound class="size-4" /> <span class="tabular-nums">{members().length || 1}</span>
+        </PopoverTrigger>
+        <PopoverContent class="max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" aria-label={text("discussion_members")}>
+          <h2 class="px-2 py-1.5 text-sm font-semibold">{text("discussion_members")}</h2>
+          <ul>
+            <For each={members().length ? members() : [props.binding.member]} keyed={member => member.id}>{member => {
+              const details = () => <>
+                <Avatar name={member().name} primary={primary(member().id)} />
+                <span class="min-w-0 flex-1">
+                  <span class="block break-words text-sm font-medium">{member().name}</span>
+                  <span class="block break-words text-xs text-muted-foreground">{member().role}</span>
+                </span>
+              </>
+              const editLabel = () => text("discussion_edit_member_role", { v0: member().name })
+              const removeLabel = () => text("discussion_remove_member", { v0: member().name })
+              return <li class="flex items-center">
+                <Show when={sessionLink(member().id)} fallback={<div class="flex min-w-0 flex-1 items-center gap-2.5 p-2">{details()}</div>}>
+                  {link => <button type="button" class="flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    aria-label={text("discussion_open_member_session", { v0: member().name })} disabled={sending()}
+                    onClick={() => { setRosterOpen(false); props.onOpenMemberSession(link()) }}>
+                    {details()}<ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>}
+                </Show>
+                <Show when={props.binding.can_manage_members && sessionLink(member().id)}>
+                  <Button type="button" variant="ghost" size="icon" class="size-7 shrink-0 text-muted-foreground"
+                    aria-label={editLabel()} title={editLabel()} disabled={sending()}
+                    onClick={() => { setRosterOpen(false); props.onEditMember(member()) }}>
+                    <Pencil class="size-3.5" />
+                  </Button>
+                  <Show when={!primary(member().id)}>
+                    <Button type="button" variant="ghost" size="icon" class="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                      aria-label={removeLabel()} title={removeLabel()} disabled={sending()}
+                      onClick={() => { setRosterOpen(false); setRemovalError(""); setRemoval(member()) }}>
+                      <UserRoundMinus class="size-3.5" />
+                    </Button>
+                  </Show>
+                </Show>
+              </li>
+            }}</For>
+          </ul>
+          <Show when={props.binding.can_add_members}>
+            <div class="mt-1 border-t pt-1">
+              <Button type="button" variant="ghost" size="sm" class="w-full justify-start" disabled={sending()}
+                onClick={() => { setRosterOpen(false); props.onAddMember() }}>
+                <Plus class="size-4" />{text("discussion_add_local_agent")}
+              </Button>
+            </div>
+          </Show>
+        </PopoverContent>
+      </Popover>
+    </header>
+    <section class="relative flex min-h-0 min-w-0 flex-1" aria-label={text("discussion_messages")}>
+      <VirtualHistory class="w-full" entries={entries()} estimateSize={entry => entry.newDay ? 108 : 68}
+        followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
+        before={<Show when={!messages().length}><div class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground">
+          <Hash class="size-7" aria-hidden="true" />{text(ready() ? "discussion_no_messages" : "discussion_loading")}
+        </div></Show>}
+        renderEntry={entry => {
+          const message = () => entry().message
+          const target = () => message().mention_name ?? members().find(member => member.id === message().post.mention)?.name
+          const agent = () => message().kind === "agent"
+          const mine = () => !agent() && primary(message().author.id)
+          const author = () => mine() ? text("discussion_you") : message().author.name
+          const avatar = () => <Avatar name={author()} human={!agent()} primary={primary(message().author.id)} />
+          return <article class="min-w-0 px-2 py-2 sm:px-3" data-discussion-message={message().sequence}>
+            <Show when={entry().newDay}>
+              <div class="mb-4 flex items-center gap-3 text-xs text-muted-foreground">
+                <span class="h-px flex-1 bg-border" aria-hidden="true" />
+                <time datetime={message().created_at}>{dateFormat().format(new Date(message().created_at))}</time>
+                <span class="h-px flex-1 bg-border" aria-hidden="true" />
+              </div>
+            </Show>
+            <div class={cn("flex min-w-0 gap-3", mine() && "justify-end")}>
+              <Show when={!mine()}>
+                <Show when={agent() && sessionLink(message().author.id)} fallback={avatar()}>
+                  {link => <button type="button" class="self-start rounded-lg outline-none hover:ring-2 hover:ring-ring/40 focus-visible:ring-2 focus-visible:ring-ring"
+                    disabled={sending()} aria-label={text("discussion_open_member_session", { v0: author() })}
+                    onClick={() => props.onOpenMemberSession(link())}>{avatar()}</button>}
+                </Show>
+              </Show>
+              <div class={cn("min-w-0", mine() ? "max-w-[85%]" : "flex-1")}>
+                <div class={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5", mine() && "justify-end")}>
+                  <span class="break-words text-sm font-semibold">{author()}</span>
+                  <time class="text-xs tabular-nums text-muted-foreground" datetime={message().created_at}>{timeFormat().format(new Date(message().created_at))}</time>
+                </div>
+                <p class={cn("mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]", mine()
+                  ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2 text-base leading-7"
+                  : "text-[15px] leading-relaxed")}>
+                  <Show when={target()}>{name => <strong class="rounded bg-teal-500/12 px-1.5 py-0.5 font-medium text-teal-800 dark:text-teal-200">@{name()}</strong>}</Show>
+                  {target() ? " " : ""}{message().post.text}
+                </p>
+              </div>
+            </div>
+          </article>
+        }} />
+      <Show when={!sticky.following()}>
+        <div class="pointer-events-none absolute inset-x-0 bottom-1 flex justify-center">
+          <Button type="button" size="icon" variant="outline" class="pointer-events-auto rounded-full" aria-label={text("scroll_to_bottom_2b05ff67")} onClick={sticky.resume}><ArrowDown class="size-4" /></Button>
+        </div>
+      </Show>
+    </section>
+    <div class="chat-column shrink-0 pb-3 pt-1">
+      <Show when={readError()}><p role="status" class="pb-2 text-sm text-destructive">{readError()}</p></Show>
+      <Show when={actionError()}><p role="alert" class="pb-2 text-sm text-destructive">{actionError()}</p></Show>
+      <form class="min-w-0 rounded-2xl border border-input bg-card px-2 pb-2 focus-within:border-ring/50" onSubmit={send}>
+        <Show when={recipient()}>{member => <div class="px-2 pt-2">
+          <button type="button" class="inline-flex max-w-full items-center gap-1.5 rounded-md bg-teal-500/12 px-2 py-1 text-xs font-medium text-teal-800 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-200"
+            onClick={() => setMention("")} disabled={sending()} aria-label={text("discussion_clear_mention", { v0: member().name })}>
+            <span class="truncate">@{member().name}</span><X class="size-3 shrink-0" />
+          </button>
+        </div>}</Show>
+        <Textarea ref={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1} maxlength={4096} aria-label={text("discussion_message")}
+          placeholder={text("discussion_write_to", { v0: props.binding.title })} value={draft()} onInput={event => setDraft(event.currentTarget.value)} disabled={sending()}
+          onKeyDown={event => {
+            if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return
+            event.preventDefault()
+            event.currentTarget.form?.requestSubmit()
+          }} />
+        <div class="flex items-center justify-between gap-2 px-1">
+          <DropdownMenu placement="top-start">
+            <DropdownMenuTrigger as={Button} type="button" size="icon" variant="ghost" class="size-8 text-muted-foreground" aria-label={text("discussion_mention")}
+              disabled={sending() || !members().length}><AtSign class="size-4" /></DropdownMenuTrigger>
+            <DropdownMenuContent class="max-h-56 max-w-72 overflow-y-auto">
+              <For each={members()} keyed={member => member.id}>{member => <DropdownMenuItem onSelect={() => {
+                setMention(member().id)
+                requestAnimationFrame(() => editor?.focus())
+              }}>@{member().name}</DropdownMenuItem>}</For>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button type="submit" size="sm" disabled={!draft().trim() || sending()}><Send class="size-4" />{text("send_message_00881483")}</Button>
+        </div>
+      </form>
+    </div>
+    <Show when={removal()} keyed>{member =>
+      <ConfirmActionDialog open title={text("discussion_remove_member_title", { v0: member.name })}
+        description={text("discussion_remove_description", { v0: member.name, v1: props.binding.title })}
+        confirmLabel={text("discussion_remove_confirm")} busy={removing()} error={removalError()}
+        onClose={() => setRemoval(undefined)} onConfirm={() => { void remove(member) }} />
+    }</Show>
+  </main>
+}

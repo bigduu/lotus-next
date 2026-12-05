@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onSettled, type Accessor } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
-import type { Message } from "@shared/types/chatMessages"
+import { isDeliveredMessage, type Message } from "@shared/types/chatMessages"
 import { getApiErrorCode, getErrorMessage, isApiError, isRequestError } from "@services/api/errors"
 import { isSessionExecutionBlocked } from "@services/chat/sessionExecutionCompatibility"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
@@ -80,7 +80,9 @@ export function createMessageActions(options: {
       typeof message.metadata?.backendMessageId === "string" && message.metadata.backendMessageId !== message.id) return false
     if (action === "edit" || action === "regenerate") {
       if (running() || chat.pendingQuestion || chat.pendingApproval) return false
-      return action === "edit" ? target.message.role === "user" : latestRegenerable() === target.key
+      return action === "edit"
+        ? message.role === "user" && !isDeliveredMessage(message)
+        : latestRegenerable() === target.key
     }
     return true
   }
