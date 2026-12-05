@@ -9,6 +9,13 @@ const sha = /^[0-9a-f]{40}$/
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 const workflowPath = ".github/workflows/publish-npm.yml"
 const repository = "bigduu/lotus-next"
+
+export function featureReleaseNpmTag(version, bambooCandidate) {
+  assert.match(version, versionPattern)
+  if (!bambooCandidate) return "latest"
+  assert.match(bambooCandidate, sha)
+  return `chat-cutover-${version.replaceAll(".", "-")}`
+}
 const exactKeys = (value, keys) => {
   assert.ok(value && typeof value === "object" && !Array.isArray(value))
   assert.deepEqual(Object.keys(value).sort(), [...keys].sort())
@@ -74,8 +81,13 @@ export const devFeatureJobNames = (source) => {
   const graph = workflowBlock(source, "jobs", 0)
   const ids = [...graph.matchAll(/^  ([a-z][a-z0-9-]*):\s*$/gm)].map((match) => match[1]).sort()
   const split = ids.includes("real-bamboo-package")
+  const candidate = ids.includes("bamboo-candidate")
   const expectedIds = ["browser", "browser-summary", "feature-acceptance", "native-actor", "real-bamboo", "source", "verify"]
   if (split) expectedIds.push("real-bamboo-package", "real-bamboo-surface")
+  if (candidate) {
+    assert.ok(split, "Paired Bamboo requires both real runtime surfaces")
+    expectedIds.push("bamboo-candidate")
+  }
   assert.deepEqual(ids, expectedIds.sort(), "Unknown Dev feature workflow graph")
   assert.match(source, /pull_request:\n    branches: \[dev\]/)
   const matrixValues = (job, key) => [...workflowBlock(workflowBlock(workflowBlock(job, "strategy", 4), "matrix", 6), key, 8)
@@ -100,6 +112,7 @@ export const devFeatureJobNames = (source) => {
     assert.deepEqual(modes, ["          - local", "          - remote"], "Feature surfaces must include exactly local and remote")
     names.push("Prepare real Bamboo test package", "Real Bamboo local / Node 24", "Real Bamboo remote / Node 24")
   }
+  if (candidate) names.push("Prepare pinned Bamboo candidate")
   return names
 }
 
@@ -143,12 +156,19 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) =
     assert.deepEqual([...workflowMappingKeys(matrix, 8)].sort(), axes, "Feature matrix cannot add, exclude or override lanes")
   }
   const split = workflowMappingKeys(graph, 2).has("real-bamboo-package")
+  const candidate = workflowMappingKeys(graph, 2).has("bamboo-candidate")
   const needs = { source: null, verify: "source", browser: "verify", "browser-summary": "[verify, browser]",
     "real-bamboo": split ? "[source, verify]" : "[source, verify, browser-summary]", "native-actor": "[source, verify]",
     "feature-acceptance": split ? "[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]"
       : "[source, verify, browser-summary, real-bamboo, native-actor]" }
   if (split) Object.assign(needs, { "real-bamboo-package": "[source, verify]",
     "real-bamboo-surface": "[source, verify, real-bamboo-package]" })
+  if (candidate) Object.assign(needs, {
+    "bamboo-candidate": "source",
+    "real-bamboo": "[source, verify, bamboo-candidate]",
+    "real-bamboo-surface": "[source, verify, real-bamboo-package, bamboo-candidate]",
+    "feature-acceptance": "[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]",
+  })
   assert.deepEqual([...workflowMappingKeys(graph, 2)].sort(), Object.keys(needs).sort())
   for (const [name, dependencies] of Object.entries(needs)) {
     const job = workflowBlock(graph, name, 2), keys = workflowMappingKeys(job, 4)
@@ -172,9 +192,11 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) =
   }
   if (split) Object.assign(aggregateEnv, { REAL_BAMBOO_PACKAGE_RESULT: "${{ needs.real-bamboo-package.result }}",
     REAL_BAMBOO_SURFACE_RESULT: "${{ needs.real-bamboo-surface.result }}" })
+  if (candidate) aggregateEnv.BAMBOO_CANDIDATE_RESULT = "${{ needs.bamboo-candidate.result }}"
   verifyWorkflowStepShape(steps[0], ["env", "name", "run"], "env", Object.keys(aggregateEnv).sort())
   assert.equal(workflowValue(steps[0], "run", 8), "node scripts/feature-acceptance.mjs summarize")
   verifyWorkflowEnvironment(steps[0], 8, aggregateEnv)
+  let bambooCandidate
   if (split) {
     const step = (jobId, stepName) => {
       const found = workflowBlock(workflowBlock(graph, jobId, 2), "steps", 4).split(/^ {6}-[ \t]/m)
@@ -182,11 +204,16 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) =
       assert.equal(found.length, 1, `Missing or ambiguous feature step: ${stepName}`)
       return found[0]
     }
-    const chat = step("real-bamboo", "Verify a real chat round trip with the pinned published Bamboo")
-    verifyWorkflowStepShape(chat, ["env", "name", "run"], "env", ["BAMBOO_E2E_HOST_SOURCE_DIR", "BAMBOO_E2E_SOURCE_DIR"])
+    const runtimeEnv = {
+      BAMBOO_E2E_SOURCE_DIR: "${{ github.workspace }}/.e2e-bamboo",
+      ...(candidate ? { BAMBOO_E2E_CANDIDATE_DIR: "${{ runner.temp }}/feature-bamboo-candidate" }
+        : { BAMBOO_E2E_HOST_SOURCE_DIR: "${{ github.workspace }}/.e2e-bamboo" }),
+    }
+    const chat = step("real-bamboo", `Verify a real chat round trip with the pinned ${candidate ? "Bamboo candidate" : "published Bamboo"}`)
+    verifyWorkflowStepShape(chat, ["env", "name", "run"], "env", Object.keys(runtimeEnv).sort())
     assert.equal(workflowValue(chat, "run", 8), 'node node_modules/@playwright/test/cli.js test --config="${RUNNER_TEMP}/verification-browser/real-bamboo.config.mjs"')
-    verifyWorkflowEnvironment(chat, 8, { BAMBOO_E2E_SOURCE_DIR: "${{ github.workspace }}/.e2e-bamboo",
-      BAMBOO_E2E_HOST_SOURCE_DIR: "${{ github.workspace }}/.e2e-bamboo" })
+    verifyWorkflowEnvironment(chat, 8, runtimeEnv)
+    if (candidate) bambooCandidate = verifyFeatureCandidateWiring(graph, step)
     const guard = step("real-bamboo-package", "Refuse another test package after an earlier pack started")
     verifyWorkflowStepShape(guard, ["env", "name", "run"], "env", ["GH_TOKEN"])
     assert.equal(workflowValue(guard, "run", 8), "node scripts/feature-bamboo-package.mjs guard")
@@ -218,7 +245,10 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) =
       const ownerEnv = workflowBlock(owner, "env", 4)
       const bambooRevision = workflowValue(ownerEnv, "BAMBOO_E2E_REVISION", 6)
       assert.match(bambooRevision, sha)
-      verifyWorkflowEnvironment(owner, 4, { BAMBOO_E2E_REVISION: bambooRevision, BAMBOO_E2E_HOST_REVISION: bambooRevision,
+      verifyWorkflowEnvironment(owner, 4, { BAMBOO_E2E_REVISION: bambooRevision,
+        ...(candidate ? { BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: "${{ needs.bamboo-candidate.outputs.producer_attempt }}",
+          BAMBOO_CANDIDATE_SHA256: "${{ needs.bamboo-candidate.outputs.binary_sha256 }}" }
+          : { BAMBOO_E2E_HOST_REVISION: bambooRevision }),
         FEATURE_PACKAGE_ARTIFACT_ID: "${{ needs.real-bamboo-package.outputs.artifact_id }}",
         FEATURE_PACKAGE_ARTIFACT_DIGEST: "${{ needs.real-bamboo-package.outputs.artifact_digest }}",
         FEATURE_PACKAGE_PRODUCER_ATTEMPT: "${{ needs.real-bamboo-package.outputs.producer_attempt }}" })
@@ -228,14 +258,65 @@ export const verifyProtectedDevMerge = (sourceSha, pr, merged, sourceWorkflow) =
       verifyWorkflowEnvironment(retrieve, 8, { FEATURE_RECEIPT_PATH: "${{ runner.temp }}/accepted-feature-source/feature-source.json",
         GH_TOKEN: "${{ github.token }}" })
       const surface = step(id, "Verify the current source artifact on the selected browser surface")
-      verifyWorkflowStepShape(surface, ["env", "name", "run"], "env", ["BAMBOO_E2E_HOST_SOURCE_DIR", "BAMBOO_E2E_SOURCE_DIR", "FEATURE_RECEIPT_PATH"])
+      const surfaceEnv = { ...runtimeEnv, FEATURE_RECEIPT_PATH: "${{ runner.temp }}/accepted-feature-source/feature-source.json" }
+      verifyWorkflowStepShape(surface, ["env", "name", "run"], "env", Object.keys(surfaceEnv).sort())
       assert.equal(workflowValue(surface, "run", 8), 'node scripts/feature-bamboo-package.mjs surface ${{ matrix.mode }} "${RUNNER_TEMP}/feature-bamboo-package" "${RUNNER_TEMP}/verification-browser"')
-      verifyWorkflowEnvironment(surface, 8, { BAMBOO_E2E_SOURCE_DIR: "${{ github.workspace }}/.e2e-bamboo",
-        BAMBOO_E2E_HOST_SOURCE_DIR: "${{ github.workspace }}/.e2e-bamboo",
-        FEATURE_RECEIPT_PATH: "${{ runner.temp }}/accepted-feature-source/feature-source.json" })
+      verifyWorkflowEnvironment(surface, 8, surfaceEnv)
     }
   }
-  return { sourceTree: merged.tree.sha }
+  return { sourceTree: merged.tree.sha, ...(bambooCandidate ? { bambooCandidate } : {}) }
+}
+
+const verifyFeatureCandidateWiring = (graph, step) => {
+  const producer = workflowBlock(graph, "bamboo-candidate", 2)
+  assert.equal(workflowValue(producer, "runs-on", 4), "ubuntu-22.04")
+  const revision = workflowValue(workflowBlock(producer, "env", 4), "BAMBOO_E2E_REVISION", 6)
+  assert.match(revision, sha)
+  const output = workflowBlock(producer, "outputs", 4)
+  assert.deepEqual([...workflowMappingKeys(output, 6, true)].sort(), ["artifact_id", "binary_sha256", "producer_attempt"])
+  assert.equal(workflowValue(output, "artifact_id", 6), "${{ steps.upload.outputs.artifact-id }}")
+  assert.equal(workflowValue(output, "binary_sha256", 6), "${{ steps.build.outputs.sha256 }}")
+  assert.equal(workflowValue(output, "producer_attempt", 6), "${{ steps.attempt.outputs.value }}")
+  const build = step("bamboo-candidate", "Build the exact Bamboo candidate")
+  verifyWorkflowStepShape(build, ["id", "name", "run"], "unused", [])
+  assert.equal(workflowValue(build, "id", 8), "build")
+  assert.equal(workflowValue(build, "run", 8), 'node scripts/feature-bamboo-candidate.mjs build .e2e-bamboo "${RUNNER_TEMP}/feature-bamboo-candidate"')
+  const attempt = step("bamboo-candidate", "Record the Bamboo candidate producer attempt")
+  verifyWorkflowStepShape(attempt, ["id", "name", "run"], "unused", [])
+  assert.equal(workflowValue(attempt, "id", 8), "attempt")
+  assert.equal(workflowValue(attempt, "run", 8), 'echo "value=${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"')
+  const upload = step("bamboo-candidate", "Upload the verified Bamboo candidate")
+  verifyWorkflowStepShape(upload, ["id", "name", "uses", "with"], "with", ["if-no-files-found", "name", "path", "retention-days"])
+  verifyWorkflowAction(upload, "", "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f")
+  assert.equal(workflowValue(upload, "id", 8), "upload")
+  const uploadInputs = workflowBlock(upload, "with", 8)
+  assert.equal(workflowValue(uploadInputs, "name", 10), "feature-bamboo-candidate")
+  assert.equal(workflowValue(uploadInputs, "path", 10), "${{ runner.temp }}/feature-bamboo-candidate/")
+  assert.equal(workflowValue(uploadInputs, "if-no-files-found", 10), "error")
+  for (const name of ["bamboo-candidate", "real-bamboo", "real-bamboo-surface"]) {
+    const job = workflowBlock(graph, name, 2)
+    assert.equal(workflowValue(workflowBlock(job, "env", 4), "BAMBOO_E2E_REVISION", 6), revision)
+    const checkout = step(name, "Check out the paired Bamboo revision")
+    verifyWorkflowStepShape(checkout, ["name", "uses", "with"], "with", ["path", "persist-credentials", "ref", "repository"])
+    verifyWorkflowAction(checkout, "", "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")
+    const withCheckout = workflowBlock(checkout, "with", 8)
+    assert.equal(workflowValue(withCheckout, "repository", 10), "bigduu/Bamboo-agent")
+    assert.equal(workflowValue(withCheckout, "ref", 10), "${{ env.BAMBOO_E2E_REVISION }}")
+    assert.equal(workflowValue(withCheckout, "path", 10), ".e2e-bamboo")
+    assert.equal(workflowValue(withCheckout, "persist-credentials", 10), "false")
+    if (name === "bamboo-candidate") continue
+    assert.equal(workflowValue(workflowBlock(job, "env", 4), "BAMBOO_CANDIDATE_PRODUCER_ATTEMPT", 6),
+      "${{ needs.bamboo-candidate.outputs.producer_attempt }}")
+    assert.equal(workflowValue(workflowBlock(job, "env", 4), "BAMBOO_CANDIDATE_SHA256", 6),
+      "${{ needs.bamboo-candidate.outputs.binary_sha256 }}")
+    const restore = step(name, "Restore the pinned Bamboo candidate")
+    verifyWorkflowStepShape(restore, ["name", "uses", "with"], "with", ["artifact-ids", "path"])
+    verifyWorkflowAction(restore, "", "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131")
+    const withRestore = workflowBlock(restore, "with", 8)
+    assert.equal(workflowValue(withRestore, "artifact-ids", 10), "${{ needs.bamboo-candidate.outputs.artifact_id }}")
+    assert.equal(workflowValue(withRestore, "path", 10), "${{ runner.temp }}/feature-bamboo-candidate")
+  }
+  return revision
 }
 
 // Only inspect evidence supplied by a later release controller; this function
@@ -262,15 +343,18 @@ export const verifyDevAcceptance = (sourceSha, pr, run, jobs, receipt, merged, t
     assert.ok(Date.parse(job.completed_at) <= Date.parse(pr.merged_at), "Feature evidence must predate Dev admission")
   }
   const split = names.includes("Prepare real Bamboo test package")
+  const candidate = names.includes("Prepare pinned Bamboo candidate")
   const requiredSteps = [["Node 22", "Verify Node 22 Unit compatibility"], ["Node 24", "Verify architecture, build, and package contents"],
     ...[1, 2, 3, 4].map(n => [`Browser / Node 24 / shard ${n} of 4`, "Verify the all-surface browser shard"]),
-    ["Real Bamboo / Node 24", "Verify a real chat round trip with the pinned published Bamboo"],
+    ["Real Bamboo / Node 24", `Verify a real chat round trip with the pinned ${candidate ? "Bamboo candidate" : "published Bamboo"}`],
     ["Native Actor acceptance / Native Actor / Node 24", "Verify three negative controls and restored real Actor proof"]]
   if (split) requiredSteps.push(["Prepare real Bamboo test package", "Pack the exact-source test artifact"],
     ["Prepare real Bamboo test package", "Upload the original test package"],
     ["Real Bamboo local / Node 24", "Verify the current source artifact on the selected browser surface"],
     ["Real Bamboo remote / Node 24", "Verify the current source artifact on the selected browser surface"])
   else requiredSteps.push(["Real Bamboo / Node 24", "Verify the current source artifact on local and secure browser surfaces"])
+  if (candidate) requiredSteps.push(["Prepare pinned Bamboo candidate", "Build the exact Bamboo candidate"],
+    ["Prepare pinned Bamboo candidate", "Upload the verified Bamboo candidate"])
   for (const [job, step] of requiredSteps) {
     const found = jobs.jobs.find(item => item.name === job).steps.filter(item => item.name === step)
     assert.equal(found.length, 1); assert.equal(found[0].status, "completed"); assert.equal(found[0].conclusion, "success")
@@ -279,6 +363,7 @@ export const verifyDevAcceptance = (sourceSha, pr, run, jobs, receipt, merged, t
   assert.equal(receipt.kind, split ? "lotus-feature-acceptance/v2" : "lotus-feature-acceptance/v1")
   const gates = { source: "success", verify: "success", browser: "success", realBamboo: "success", nativeActor: "success" }
   if (split) Object.assign(gates, { realBambooPackage: "success", realBambooSurface: "success" })
+  if (candidate) gates.bambooCandidate = "success"
   assert.deepEqual(receipt.gates, gates)
   const source = receipt.source
   assert.equal(source.repository, repository); assert.equal(source.pullRequest, pr.number); assert.equal(source.baseRef, "dev")
@@ -764,13 +849,15 @@ const main = async () => {
   assert.equal(git("rev-parse", "FETCH_HEAD^{commit}"), sourceSha)
   assert.equal(readOwnedVersionTag(owner, read), tagObjectSha)
   const tagProtection = refresh()
-  const bambooSha = sourceWorkflow.match(/^\s*BAMBOO_E2E_REVISION: ([0-9a-f]{40})$/m)?.[1]; assert.match(bambooSha ?? "", sha)
+  const bambooSha = facts.bambooCandidate ?? sourceWorkflow.match(/^\s*BAMBOO_E2E_REVISION: ([0-9a-f]{40})$/m)?.[1]
+  assert.match(bambooSha ?? "", sha)
+  const npmTag = featureReleaseNpmTag(version, facts.bambooCandidate)
   const result = { schemaVersion: 1, repository, version, sourceRef: env.SOURCE_REF_INPUT, sourceSha, sourceTree: facts.sourceTree,
-    bambooSha, tagObjectSha, workflowRef: env.GITHUB_WORKFLOW_REF, workflowSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID,
+    bambooSha, npmTag, tagObjectSha, workflowRef: env.GITHUB_WORKFLOW_REF, workflowSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID,
     runAttempt: env.GITHUB_RUN_ATTEMPT, featurePr: prId, tagProtection }
   writeFileSync(env.SOURCE_RECEIPT_PATH, JSON.stringify(result, null, 2) + "\n", { flag: "wx" })
   appendFileSync(env.GITHUB_OUTPUT, Object.entries({ source_sha: sourceSha, source_tree: facts.sourceTree, source_ref: result.sourceRef,
-    bamboo_sha: bambooSha, workflow_sha: env.GITHUB_SHA, tag_object_sha: tagObjectSha }).map(([key, value]) => `${key}=${value}\n`).join(""))
+    bamboo_sha: bambooSha, npm_tag: npmTag, workflow_sha: env.GITHUB_SHA, tag_object_sha: tagObjectSha }).map(([key, value]) => `${key}=${value}\n`).join(""))
 }
 
 

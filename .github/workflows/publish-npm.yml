@@ -52,6 +52,7 @@ jobs:
       source_tree: ${{ steps.source.outputs.source_tree }}
       source_ref: ${{ steps.source.outputs.source_ref }}
       bamboo_sha: ${{ steps.source.outputs.bamboo_sha }}
+      npm_tag: ${{ steps.source.outputs.npm_tag }}
       workflow_sha: ${{ steps.source.outputs.workflow_sha }}
       tag_object_sha: ${{ steps.source.outputs.tag_object_sha }}
       source_receipt_artifact_id: ${{ steps.receipt.outputs.artifact-id }}
@@ -269,6 +270,7 @@ jobs:
       id-token: write
     env:
       LOTUS_NEXT_EXPECTED_SOURCE_REVISION: ${{ needs.preflight.outputs.source_sha }}
+      LOTUS_NEXT_NPM_DIST_TAG: ${{ needs.preflight.outputs.npm_tag }}
     steps:
       - name: Check out only the original publication controls
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -316,7 +318,9 @@ jobs:
           assert.equal(packed.shasum, process.env.EXPECTED_SHASUM); assert.equal(packed.integrity, process.env.EXPECTED_INTEGRITY)
           const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/accepted-source/release-source-receipt.json"))
           for (const [key, value] of Object.entries({ sourceSha: process.env.LOTUS_NEXT_EXPECTED_SOURCE_REVISION,
-            version: process.env.LOTUS_NEXT_RELEASE_VERSION, workflowSha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID })) assert.equal(source[key], value)
+            version: process.env.LOTUS_NEXT_RELEASE_VERSION, workflowSha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID,
+            npmTag: process.env.LOTUS_NEXT_NPM_DIST_TAG })) assert.equal(source[key], value)
+          assert.match(source.npmTag, /^(?:latest|chat-cutover-[0-9]+-[0-9]+-[0-9]+)$/)
           assert.ok(Number(source.runAttempt) > 0 && Number(source.runAttempt) <= Number(process.env.GITHUB_RUN_ATTEMPT))
           NODE
       - name: Verify the exact local tarball
@@ -354,16 +358,22 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; const source=JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/fresh-release-source-receipt.json")); assert.equal(source.npmTag, process.env.LOTUS_NEXT_NPM_DIST_TAG)'
           if npm view "@bigduu/lotus-next@${LOTUS_NEXT_RELEASE_VERSION}" dist --json > "${RUNNER_TEMP}/existing-version.json" 2> "${RUNNER_TEMP}/publish-vacancy.err"; then
             echo "Verify the existing version against the original tarball below."
           else
             grep -q E404 "${RUNNER_TEMP}/publish-vacancy.err"
             test -n "${NODE_AUTH_TOKEN}"
-            npm publish "${PACKED_FILENAME}" --ignore-scripts --provenance --access public
+            npm publish "${PACKED_FILENAME}" --ignore-scripts --provenance --access public --tag "${LOTUS_NEXT_NPM_DIST_TAG}"
           fi
 
       - name: Wait for the immutable registry version
         run: node scripts/wait-for-registry-version.mjs "@bigduu/lotus-next" "${LOTUS_NEXT_RELEASE_VERSION}"
+
+      - name: Verify the paired package tag in the registry
+        if: env.LOTUS_NEXT_NPM_DIST_TAG != 'latest'
+        run: |
+          test "$(npm view "@bigduu/lotus-next@${LOTUS_NEXT_NPM_DIST_TAG}" version --prefer-online)" = "${LOTUS_NEXT_RELEASE_VERSION}"
 
       - name: Download and verify the registry copy
         env:
