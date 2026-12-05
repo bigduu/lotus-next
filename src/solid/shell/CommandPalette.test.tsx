@@ -100,6 +100,21 @@ describe("CommandPalette session scope", () => {
     expect(options().at(-1)).toBe("Session 49")
   })
 
+  it("stops after fifty eligible matches and still finds the last matching root", () => {
+    const tail = chat("last", "唯一 late result")
+    const readTail = vi.spyOn(Object.defineProperty(tail, "kind", {
+      configurable: true, get: () => "root",
+    }), "kind", "get")
+    const sessions = Array.from({ length: 80 }, (_, i) => chat(String(i), `Result ${i}`,
+      i % 4 === 0 ? { kind: "child", parentSessionId: "parent" } : { kind: "root" }))
+    palette({ chats: [...sessions, tail] })
+    expect(options()).toHaveLength(52)
+    expect(readTail).not.toHaveBeenCalled()
+    search("唯一")
+    expect(options()).toEqual(["唯一 late result"])
+    expect(readTail).toHaveBeenCalled()
+  })
+
   it("uses Command navigation without looping and picks the current live result", () => {
     const onSelect = vi.fn(), onClose = vi.fn()
     const view = palette({ chats: [chat("alpha", "Alpha"), chat("beta", "Beta")], onSelect, onClose })

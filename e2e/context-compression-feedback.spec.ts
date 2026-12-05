@@ -402,6 +402,75 @@ test("Inspector keeps a saved Task status when an older live update arrives", as
   await verifyIsolation(f)
 })
 
+test("Inspector distinguishes an earlier evaluation from live Task progress", async ({ page }, info) => {
+  test.skip(info.project.name === "phone-chromium", "Exercises the desktop workbench Inspector")
+  const task: TaskList["items"][number] = {
+    id: "verify", description: "Verify source evidence", status: "in_progress", depends_on: [], notes: "",
+  }
+  const initial: TaskList = {
+    session_id: primary, title: "Evidence review", items: [task],
+    version: 48, created_at: at, updated_at: at,
+  }
+  const f = await prepare(page, info, { tasks: new Map([[primary, initial]]) })
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  await page.getByRole("button", { name: "Inspector View current session", exact: true }).click()
+  const panel = page.getByRole("tabpanel", { name: "Inspector", exact: true })
+  const item = panel.getByRole("listitem").filter({ hasText: task.description })
+  await expect(item.getByRole("img", { name: "In progress", exact: true })).toBeVisible()
+
+  const complete = (reasoning: string, generation?: number) => f.emit({
+    type: "task_evaluation_completed", session_id: primary, updates_count: 1, generation, reasoning,
+  })
+  const updateTask = (version: number, status: typeof task.status) => f.emitChange({
+    type: "task_list_updated", version, task_list: { ...initial, version, items: [{ ...task, status }] },
+  })
+  const lastEvaluation = panel.getByRole("heading", { name: "Last task evaluation", exact: true })
+  const earlierHeading = panel.getByRole("heading", { name: "Evaluation based on earlier task state", exact: true })
+  const earlierReason = "Applied 1 task update(s): verify -> blocked"
+  complete(earlierReason, 48)
+  await expect(lastEvaluation).toBeVisible()
+  await expect(panel.getByText(earlierReason, { exact: true })).toBeVisible()
+
+  // The Host emits the evaluation against v48 before publishing its applied v49 result.
+  await updateTask(49, "blocked")
+  await expect(item.getByRole("img", { name: "Blocked", exact: true })).toBeVisible()
+  await expect(earlierHeading).toBeVisible()
+  await expect(panel.getByText(earlierReason, { exact: true })).toBeVisible()
+
+  await updateTask(50, "in_progress")
+  await expect(item).toHaveText(/^◐\s*Verify source evidence$/)
+  await expect(item.getByRole("img", { name: "In progress", exact: true })).toBeVisible()
+  await expect(earlierHeading).toBeVisible()
+  await expect(panel.getByText(earlierReason, { exact: true })).toBeVisible()
+  await capture(f, "inspector-earlier-task-evaluation")
+
+  f.emit({ type: "task_evaluation_started", session_id: primary, items_count: 1, generation: 50 })
+  complete(earlierReason, 48)
+  await f.barrier()
+  await expect(panel.getByText(f.copy("evaluating_task_progress_602a2eb0"), { exact: true })).toBeVisible()
+  await expect(panel.getByText(earlierReason, { exact: true })).toHaveCount(0)
+
+  const currentReason = "Applied 1 task update(s): verify -> in_progress"
+  complete(currentReason, 50)
+  await expect(lastEvaluation).toBeVisible()
+  await expect(panel.getByText(currentReason, { exact: true })).toBeVisible()
+  await expect(earlierHeading).toHaveCount(0)
+
+  await f.emitChange({
+    type: "task_list_item_progress", session_id: primary, item_id: task.id, status: "completed",
+    tool_calls_count: 1, version: 51,
+  })
+  await expect(item).toHaveText(/^✓\s*Verify source evidence$/)
+  await expect(earlierHeading).toBeVisible()
+  await expect(panel.getByText(currentReason, { exact: true })).toBeVisible()
+
+  complete("Received feedback from an older Host")
+  await expect(lastEvaluation).toBeVisible()
+  await expect(panel.getByText("Received feedback from an older Host", { exact: true })).toBeVisible()
+  await expect(item).toHaveText(/^✓\s*Verify source evidence$/)
+  await verifyIsolation(f)
+})
+
 test("Inspector recovers a committed Task plan when live progress overtakes the read", async ({ page }, info) => {
   test.skip(info.project.name === "phone-chromium", "Exercises the desktop workbench Inspector")
   const f = await prepare(page, info)

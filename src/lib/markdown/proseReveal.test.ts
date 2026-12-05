@@ -25,6 +25,42 @@ describe("bounded prose reveal", () => {
     ])
   })
 
+  it("reuses confirmed chunks and resegments the last grapheme on append", () => {
+    const reveal = createRevealPlugin("tail")
+    const prefix = "文".repeat(20 * REVEAL_CHUNK_SIZE - 1)
+    reveal.plugin()(prose(prefix + "👩"))
+    reveal.commit()
+    const segment = vi.spyOn(Intl.Segmenter.prototype, "segment")
+    try {
+      const tree = prose(prefix + "👩🏽‍💻" + "好")
+      reveal.plugin()(tree)
+      const chunks = tree.children[0].children as unknown as { children: { value: string }[] }[]
+      expect(chunks.at(-2)?.children[0].value).toBe("文".repeat(REVEAL_CHUNK_SIZE - 1) + "👩🏽‍💻")
+      expect(chunks.at(-1)?.children[0].value).toBe("好")
+      expect(segment).toHaveBeenCalledOnce()
+      expect(segment.mock.calls[0][0].length).toBeLessThan(REVEAL_CHUNK_SIZE * 2)
+    } finally { segment.mockRestore() }
+  })
+
+  it("preserves an unsegmented tail after spending the reveal budget and handles replacement", () => {
+    const reveal = createRevealPlugin("budget-tail")
+    const prefix = "文".repeat(REVEAL_CHUNK_SIZE * MAX_REVEAL_CHUNKS)
+    reveal.plugin()(prose(prefix + "e"))
+    reveal.commit()
+    const segment = vi.spyOn(Intl.Segmenter.prototype, "segment")
+    try {
+      const tree = prose(prefix + "e\u0301🇨🇳")
+      reveal.plugin()(tree)
+      expect(segment).not.toHaveBeenCalled()
+      const last = tree.children[0].children.at(-1)
+      expect(last).toMatchObject({ properties: { "data-assistant-reveal-tail": "true" }, children: [{ value: "e\u0301🇨🇳" }] })
+      const replacement = prose("x".repeat(32) + "🇨🇳")
+      reveal.plugin()(replacement)
+      expect(segment).toHaveBeenCalledOnce()
+      expect(replacement.children[0].children.at(-1)).toMatchObject({ children: [{ value: "🇨🇳" }] })
+    } finally { segment.mockRestore() }
+  })
+
   it("keeps the commit boundary stable across repeated render passes", () => {
     const reveal = createRevealPlugin("commit")
     const initial = prose("中".repeat(32))

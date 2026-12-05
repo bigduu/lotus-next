@@ -393,6 +393,7 @@ export interface AgentEvent {
   items_count?: number;
   updates_count?: number;
   reasoning?: string;
+  generation?: number;
   // Tool lifecycle events
   elapsed_ms?: number;
   is_mutating?: boolean;
@@ -480,6 +481,10 @@ export function readTaskListDelta(event: AgentEvent): TaskListDelta | null {
     return null;
   }
   return { session_id, item_id, status, tool_calls_count, version };
+}
+
+function readTaskEvaluationGeneration(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 /** Callbacks for {@link AgentClient.subscribeToAccountStream}. */
@@ -1309,8 +1314,13 @@ export interface AgentEventHandlers {
     totalToolCalls: number,
     completedAt?: string,
   ) => void;
-  onTaskEvaluationStarted?: (sessionId: string, itemsCount: number) => void;
-  onTaskEvaluationCompleted?: (sessionId: string, updatesCount: number, reasoning: string) => void;
+  onTaskEvaluationStarted?: (sessionId: string, itemsCount: number, generation?: number) => void;
+  onTaskEvaluationCompleted?: (
+    sessionId: string,
+    updatesCount: number,
+    reasoning: string,
+    generation?: number,
+  ) => void;
   onTokenBudgetUpdated?: (usage: TokenBudgetUsage) => void;
   onContextCompressionStatus?: (phase: string, status: string) => void;
   onContextSummarized?: (summaryInfo: ContextSummaryInfo) => void;
@@ -2171,15 +2181,20 @@ export class AgentClient {
         break;
       case "task_evaluation_started":
         if (event.session_id && event.items_count !== undefined) {
-          handlers.onTaskEvaluationStarted?.(event.session_id, event.items_count);
+          handlers.onTaskEvaluationStarted?.(
+            event.session_id,
+            event.items_count,
+            readTaskEvaluationGeneration(event.generation),
+          );
         }
         break;
       case "task_evaluation_completed":
-        if (event.session_id && event.updates_count !== undefined && event.reasoning) {
+        if (event.session_id && event.updates_count !== undefined && typeof event.reasoning === "string") {
           handlers.onTaskEvaluationCompleted?.(
             event.session_id,
             event.updates_count,
             event.reasoning,
+            readTaskEvaluationGeneration(event.generation),
           );
         }
         break;
