@@ -40,6 +40,7 @@ export {
   isTerminalRunStatus,
   createInitialExecutionState,
   applyExecutionEvent,
+  applySessionSummaries,
 } from "./executionStateSlice/reducer";
 
 // =============================================================================

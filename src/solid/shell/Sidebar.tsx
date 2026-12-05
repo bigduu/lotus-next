@@ -398,10 +398,12 @@ export function Sidebar(props: Props) {
     const project = activeManagerProject() ?? discussionProject
     return groups().find((group) => group.key === project || group.chats.some((chat) => chat.id === props.currentSessionId))
   })
-  const older = createMemo(() => projectMode() ? [] : groups().filter((group) => group.key !== "__pinned").slice(5))
+  // Pinned sessions, when present, precede the five most recent dates.
+  const recentGroupCount = () => groups()[0]?.key === "__pinned" ? 6 : 5
+  const older = createMemo(() => projectMode() ? [] : groups().slice(recentGroupCount()))
   const olderCount = createMemo(() => older().reduce((count, group) => count + group.chats.length, 0))
   const shownGroups = createMemo(() => {
-    if (!query()) return groups().filter((group) => !older().includes(group))
+    if (!query()) return projectMode() ? groups() : groups().slice(0, recentGroupCount())
     return groups().map((group) => ({
       ...group,
       chats: group.chats.filter(matchesQuery),

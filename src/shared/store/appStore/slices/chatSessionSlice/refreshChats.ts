@@ -7,13 +7,14 @@ import {
 import { debugLog } from "@shared/utils/debugFlags";
 import { ChatItem } from "@shared/types/chat";
 import type { AppState } from "../../";
-import { applyExecutionEvent } from "../executionStateSlice";
+import { applySessionSummaries } from "../executionStateSlice";
 import { parseTimestampMs, canReuseSessionListChat } from "./equality";
 import { sessionSummaryToChatItem } from "./messageMapping";
 import type { ChatSlice } from "./types";
 
 const agentClient = AgentClient.getInstance();
-const SESSION_INDEX_PAGE_SIZE = 200;
+// Complete-index readers can use Bamboo's bounded maximum and still honor a smaller server page.
+const SESSION_INDEX_PAGE_SIZE = 1000;
 const SESSION_INDEX_MAX_UNSTABLE_READS = 2;
 
 export type SessionListScope =
@@ -200,14 +201,7 @@ function sessionListUpdate(
   const next = sessions.map(sessionSummaryToChatItem);
   return (state) => {
     // Reconcile executionBySession against every summary.
-    let executionBySession = state.executionBySession;
-    for (const summary of sessions) {
-      executionBySession = applyExecutionEvent(executionBySession, {
-        type: "applySessionSummary",
-        sessionId: summary.id,
-        summary,
-      });
-    }
+    const executionBySession = applySessionSummaries(state.executionBySession, sessions);
 
     // Preserve in-memory messages when possible.
     const prevById = new Map(state.chats.map((c) => [c.id, c]));
