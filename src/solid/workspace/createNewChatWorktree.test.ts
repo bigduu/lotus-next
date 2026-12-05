@@ -35,6 +35,9 @@ function mount() {
   const [draftEpoch, setDraftEpoch] = createSignal(0)
   let version = 0
   const get = vi.spyOn(projectService, "getProject").mockImplementation(async (id) => project(id))
+  const list = vi.spyOn(worktreeService, "list").mockImplementation(async (id) => ({
+    project_id: id, default_root: "/trees", repositories: [],
+  }))
   const create = vi.spyOn(worktreeService, "create").mockResolvedValue({ path })
   const bind = vi.fn(async (id: string, revision: number, binding: { path: string }) => project(id, revision + 1, [binding]))
   appStore.setState({ currentSessionId: null, projects: { p1: project(), p2: project("p2") }, bindWorkspace: bind })
@@ -48,7 +51,7 @@ function mount() {
     appStore.setState({ currentSessionId: id })
   }
   flush()
-  return { control, get, create, bind, navigate(change: string) {
+  return { control, get, list, create, bind, navigate(change: string) {
     if (change === "existing" || change === "away-back") changeSession("different-session")
     if (change === "away-back") { flush(); changeSession(null) }
     if (change === "new-draft") setDraftEpoch(1)
@@ -65,6 +68,7 @@ it("uses the current checkout by default without reading or mutating Worktree st
   expect(h.control.selection).toBeNull()
   expect(h.control.capture().prepare).toBeNull()
   expect(h.get).not.toHaveBeenCalled()
+  expect(h.list).not.toHaveBeenCalled()
   expect(h.create).not.toHaveBeenCalled()
   expect(h.bind).not.toHaveBeenCalled()
 })

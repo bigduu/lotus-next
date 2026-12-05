@@ -126,6 +126,15 @@ describe("new-chat worktree preparation", () => {
     expect(context.bindWorkspace).toHaveBeenCalledExactlyOnceWith("p1", 7, { path })
   })
 
+  it("uses the binding fallback when a matching inventory entry belongs to a different Project", async () => {
+    const context = setup()
+    context.list.mockResolvedValueOnce({
+      ...inventory([{ ...source("/repo"), worktrees: [ownedWorktree(path)] }]), project_id: "p2",
+    })
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(path)
+    expect(context.bindWorkspace).toHaveBeenCalledExactlyOnceWith("p1", 1, { path })
+  })
+
   it("retries failed ownership discovery without creating or binding the acknowledged checkout again", async () => {
     const context = setup()
     context.list.mockRejectedValueOnce(new NetworkRequestError()).mockResolvedValueOnce(inventory([
@@ -154,15 +163,17 @@ describe("new-chat worktree preparation", () => {
     expect(context.bindWorkspace).not.toHaveBeenCalled()
   })
 
-  it("reports an owned but unavailable checkout without trying to bind it", async () => {
-    const context = setup()
-    context.list.mockResolvedValueOnce(inventory([
-      { ...source("/repo"), worktrees: [ownedWorktree(path, { openable: false })] },
-    ]))
-    await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind: "failed" })
-    expect(context.ledger.path).toBe(path)
-    expect(context.bindWorkspace).not.toHaveBeenCalled()
-  })
+  it.each([{ openable: false }, { path_encoding: "escaped" as const }])(
+    "reports an owned but unusable checkout (%o) without trying to bind it", async (availability) => {
+      const context = setup()
+      context.list.mockResolvedValueOnce(inventory([
+        { ...source("/repo"), worktrees: [ownedWorktree(path, availability)] },
+      ]))
+      await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind: "failed" })
+      expect(context.ledger.path).toBe(path)
+      expect(context.bindWorkspace).not.toHaveBeenCalled()
+    },
+  )
 
   it("creates once with frozen config, tolerates omitted bindings, and binds using a fresh revision", async () => {
     const context = setup()
