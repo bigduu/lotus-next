@@ -7,7 +7,7 @@ import {
 import { debugLog } from "@shared/utils/debugFlags";
 import { ChatItem } from "@shared/types/chat";
 import type { AppState } from "../../";
-import { applyExecutionEvent } from "../executionStateSlice";
+import { applySessionSummaries } from "../executionStateSlice";
 import { parseTimestampMs, canReuseSessionListChat } from "./equality";
 import { sessionSummaryToChatItem } from "./messageMapping";
 import type { ChatSlice } from "./types";
@@ -200,14 +200,7 @@ function sessionListUpdate(
   const next = sessions.map(sessionSummaryToChatItem);
   return (state) => {
     // Reconcile executionBySession against every summary.
-    let executionBySession = state.executionBySession;
-    for (const summary of sessions) {
-      executionBySession = applyExecutionEvent(executionBySession, {
-        type: "applySessionSummary",
-        sessionId: summary.id,
-        summary,
-      });
-    }
+    const executionBySession = applySessionSummaries(state.executionBySession, sessions);
 
     // Preserve in-memory messages when possible.
     const prevById = new Map(state.chats.map((c) => [c.id, c]));
