@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionSummary } from "@services/chat/AgentService";
 import { selectShouldObserve } from "../../selectors/executionSelectors";
-import { applyExecutionEvent, createInitialExecutionState, isTerminalRunStatus } from "./reducer";
+import { applyExecutionEvent, applySessionSummaries, createInitialExecutionState, isTerminalRunStatus } from "./reducer";
 
 const NOW = "2026-11-02T03:00:00.000Z";
 
@@ -170,5 +170,32 @@ describe("terminal run status", () => {
     expect(isTerminalRunStatus("running")).toBe(false);
     expect(isTerminalRunStatus(null)).toBe(false);
     expect(isTerminalRunStatus(undefined)).toBe(false);
+  });
+});
+
+describe("batch session summary reconciliation", () => {
+  it("matches ordered individual events while retaining prior snapshots and untouched sessions", () => {
+    const original = { prior: createInitialExecutionState("prior"), untouched: createInitialExecutionState("untouched") };
+    const summaries = [
+      summary({ id: "prior", is_running: true }),
+      summary({ id: "child", has_pending_question: true }),
+      summary({ id: "prior", is_running: false, last_run_status: "completed" }),
+      summary({ id: "__proto__" }),
+    ];
+    const clock = () => {
+      let tick = 0;
+      return () => new Date(Date.parse(NOW) + tick++).toISOString();
+    };
+    const scalarNow = clock();
+    const expected = summaries.reduce<ReturnType<typeof applyExecutionEvent>>((map, next) =>
+      applyExecutionEvent(map, { type: "applySessionSummary", sessionId: next.id, summary: next }, scalarNow), original);
+    const actual = applySessionSummaries(original, summaries, clock());
+    expect(actual).toEqual(expected);
+    expect(actual.untouched).toBe(original.untouched);
+    expect(original.prior).toEqual(createInitialExecutionState("prior"));
+    expect(Object.keys(original)).toEqual(["prior", "untouched"]);
+    expect(Object.getPrototypeOf(actual)).toBe(Object.prototype);
+    expect(Object.hasOwn(actual, "__proto__")).toBe(true);
+    expect(applySessionSummaries(original, [])).toBe(original);
   });
 });
