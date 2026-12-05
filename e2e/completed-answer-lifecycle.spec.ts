@@ -548,6 +548,8 @@ test("a background command exposes its saved failure after the reader reconnects
   f.reconnectCommandReader()
   await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
   await expect(detail.getByText(commandFailure, { exact: true })).toBeVisible()
+  await expect(page.locator('[role="alert"]').getByText("消息已发送，但生成中断", { exact: true })).toBeVisible()
+  await expect(page.getByText("思考中…", { exact: true })).toHaveCount(0)
   const output = detail.locator("[data-background-command-output]")
   await expect(output).toHaveText(commandLog)
   expect(await output.evaluate((element) => element.scrollWidth)).toBe(await output.evaluate((element) => element.clientWidth))

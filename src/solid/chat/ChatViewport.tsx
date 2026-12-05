@@ -4,6 +4,7 @@ import type { SideChatQuote } from "@services/chat/sideChat"
 import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { appStore } from "@shared/store/appStore/state"
+import { isTerminalRunStatus } from "@shared/store/appStore/slices/executionStateSlice/reducer"
 import type { UserMessage } from "@shared/types/chatMessages"
 import { renderProbe } from "@/lib/renderProbe"
 import { BrandMark } from "../ui/brand-mark"
@@ -119,7 +120,10 @@ export function ChatViewport(props: {
   }
   const live = createMemo(() => {
     renderProbe.count("app.MessageList")
-    const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || props.chat.streamPhase === "streaming")
+    const session = props.chat.currentChat
+    const observing = props.chat.streamPhase === "streaming"
+      && (session?.isRunning || !isTerminalRunStatus(session?.lastRunStatus))
+    const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || observing)
     return buildLiveItems(
       props.chat.transcriptLiveSegments, props.chat.streaming, props.chat.streamingReasoning,
       !showCommandWait() && (generating || wait().yielded),
