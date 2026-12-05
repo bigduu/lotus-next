@@ -887,25 +887,6 @@ export function Sidebar(props: Props) {
             </Show>
           </div>
         </div>
-        <Show when={props.booted && (rootChats().length > 0 || selecting()) && props.deletion}>{(deletion) => (
-          <div class="px-3">
-            <Show when={deletion().selection()} fallback={
-              <Button type="button" variant="ghost" size="sm" class="text-muted-foreground" onClick={deletion().startSelection}>
-                <ListChecks aria-hidden="true" />{text("session_delete_start_selection")}
-              </Button>
-            }>{(selection) => (
-              <div class="flex flex-wrap items-center gap-1">
-                <Button type="button" size="sm" variant="outline" disabled={!selection().targets.length}
-                  onClick={() => { if (deletion().openBatch()) props.onDismiss() }}>
-                  {text("session_delete_review_selection", { count: selection().targets.length })}
-                </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={deletion().cancelSelection}>
-                  {text("session_delete_cancel_selection")}
-                </Button>
-              </div>
-            )}</Show>
-          </div>
-        )}</Show>
         <div class="flex items-center gap-2 px-3">
           <span class="relative min-w-0 flex-1 text-xs font-medium text-muted-foreground">
             <span class={props.sections.busy().size ? "invisible" : undefined}>
@@ -920,12 +901,28 @@ export function Sidebar(props: Props) {
               aria-label={text("discussion_create")} title={text("discussion_create")} disabled={navigation().sending}
               onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
           )}</Show>
+          <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (
+            <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
+              aria-label={text("session_delete_start_selection")} title={text("session_delete_start_selection")}
+              onClick={deletion().startSelection}><ListChecks class="size-4" aria-hidden="true" /></Button>
+          )}</Show>
           <Button size="sm" variant="ghost" class="text-muted-foreground" onClick={changeGrouping}
             aria-label={projectMode() ? text("switch_to_recent_view_fce00dbe") : text("switch_to_project_view_43561b9a")}>
             {projectMode() ? <CalendarDays class="size-4" /> : <FolderClosed class="size-4" />}
             {projectMode() ? text("recent_997a5e6e") : text("project_79f326be")}
           </Button>
         </div>
+        <Show when={props.deletion?.selection()}>{(selection) => (
+          <div class="flex flex-wrap items-center gap-1 px-3">
+            <Button type="button" size="sm" variant="outline" disabled={!selection().targets.length}
+              onClick={() => { if (props.deletion?.openBatch()) props.onDismiss() }}>
+              {text("session_delete_review_selection", { count: selection().targets.length })}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => props.deletion?.cancelSelection()}>
+              {text("session_delete_cancel_selection")}
+            </Button>
+          </div>
+        )}</Show>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
           <Show when={priorityChats().length > 0}>
             <section aria-label={text("sidebar_priority")} class="mb-2">
