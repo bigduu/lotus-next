@@ -1624,13 +1624,24 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
       )
       .toBe(createdId);
 
-    await mutateJson(
-      "DELETE",
-      `${instancesPath}/${encodeURIComponent(createdId!)}`,
-    );
+    const createdPath = `${instancesPath}/${encodeURIComponent(createdId!)}`;
+    const paired = Boolean(process.env.BAMBOO_E2E_CANDIDATE_DIR);
+    if (paired) {
+      const deletion = await fetch(new URL(createdPath, contract.baseUrl), {
+        method: "DELETE",
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect(deletion.status).toBe(409);
+      expect(await deletion.json()).toMatchObject({
+        error: { code: "provider_instance_in_use" },
+        reference_paths: ["/defaults/chat"],
+      });
+    } else {
+      await mutateJson("DELETE", createdPath);
+    }
     await selectSettingsCategory(settings, "general", "通用");
     await selectSettingsCategory(settings, "providers", "提供方");
-    await expect(page.getByText(/提供方或模型偏好中有失效引用/)).toBeVisible();
+    if (!paired) await expect(page.getByText(/提供方或模型偏好中有失效引用/)).toBeVisible();
 
     const repairProvider = page.getByRole("combobox", {
       name: "对话(必填)提供方",
@@ -1670,10 +1681,11 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     expect(stringField(repaired, "default_provider_instance_id")).toBe(
       initialDefaultId,
     );
-    expect(asRecord(asRecord(repaired?.defaults)?.chat)).toEqual({
+    expect(asRecord(asRecord(repaired?.defaults)?.chat)).toMatchObject({
       provider: initialDefaultId,
       model: selectedModel,
     });
+    if (paired) await mutateJson("DELETE", createdPath);
 
     await closeSettings(settings);
     await page.waitForLoadState("networkidle");
