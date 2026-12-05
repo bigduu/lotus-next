@@ -111,6 +111,11 @@ async function gestureDrop(
 ) {
   await grip.scrollIntoViewIfNeeded()
   await expect(target).toBeVisible()
+  if (touch) {
+    // Start with the destination away from the edge of the scrollable drawer.
+    await target.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }))
+    await expect(grip).toBeInViewport()
+  }
   const start = (await grip.boundingBox())!
   const end = (await target.boundingBox())!
   const from = { x: start.x + start.width / 2, y: start.y + start.height / 2 }
@@ -124,6 +129,10 @@ async function gestureDrop(
       for (let step = 1; step <= 10; step += 1) await session.send("Input.dispatchTouchEvent", {
         type: "touchMove",
         touchPoints: touchPoint(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10),
+      })
+      const liveTarget = (await target.boundingBox())!
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove",
+        touchPoints: touchPoint(liveTarget.x + liveTarget.width / 2, liveTarget.y + liveTarget.height * relativeY),
       })
       await expect(bucket).toHaveAttribute("data-drop-active", "true")
       await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
