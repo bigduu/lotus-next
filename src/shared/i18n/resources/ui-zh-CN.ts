@@ -1340,6 +1340,7 @@ export const uiZhCn = {
   "add_to_queue_bc3b684c": "加入队列",
   "send_message_00881483": "发送消息",
   "composer_sent_text_history": "已发送文本历史",
+  "composer_empty_sent_text_history": "此会话还没有可召回的文本",
   "composer_restore_previous_draft": "恢复原草稿",
   "resume_interrupted_chat": "继续对话",
   "resume_interrupted_chat_not_started": "未能继续此对话。请刷新后重试。",

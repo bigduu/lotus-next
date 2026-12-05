@@ -1342,6 +1342,7 @@ export const uiEnUs = {
   "add_to_queue_bc3b684c": "Add to queue",
   "send_message_00881483": "Send message",
   "composer_sent_text_history": "Sent text history",
+  "composer_empty_sent_text_history": "No sent text in this session",
   "composer_restore_previous_draft": "Restore previous draft",
   "resume_interrupted_chat": "Continue conversation",
   "resume_interrupted_chat_not_started": "Could not continue this conversation. Refresh and try again.",

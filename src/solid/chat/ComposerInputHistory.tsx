@@ -1,26 +1,30 @@
 import { History } from "@lucide/solid"
-import { createMemo, For, Show } from "solid-js"
-import { isDeliveredMessage, type ChatItem, type UserMessage } from "@shared/types/chatMessages"
+import { createMemo, createSignal, For, Show } from "solid-js"
+import { isDeliveredMessage, type ChatItem, type Message, type UserMessage } from "@shared/types/chatMessages"
 import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
+import { getBackendStorageScope } from "@services/api"
 import { composerIconButtonClassName } from "@/lib/composer/composerStyles"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
+import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
 
 const historyLimit = 20
 const previewLimit = 180
 
-function recentSentText(session: ChatItem | null) {
+function isSentText(message: Message, createdAt: string | undefined, scheduled: boolean): message is UserMessage {
+  if (message.role !== "user" || !("content" in message) || isDeliveredMessage(message) || message.isError) return false
+  if (!message.content.trim()) return false
+  // Schedule seeds are untyped User rows. A copied snapshot also preserves its source timestamps.
+  const inherited = createdAt && compareRfc3339Instants(message.createdAt, createdAt) < 0
+  return Boolean(message.submittedByUser || (!scheduled && !inherited))
+}
+
+function recentSentText(messages: readonly Message[], include: (message: Message) => message is UserMessage) {
   const entries: UserMessage[] = []
-  if (!session) return entries
-  const { messages, createdAtExact, createdByScheduleId } = session
   for (let index = messages.length - 1; index >= 0 && entries.length < historyLimit; index -= 1) {
     const message = messages[index]
-    if (message.role !== "user" || !("content" in message) || isDeliveredMessage(message) || message.isError) continue
-    if (!message.content.trim()) continue
-    // Schedule seeds are untyped User rows. A copied snapshot also preserves its source timestamps.
-    const inherited = createdAtExact && compareRfc3339Instants(message.createdAt, createdAtExact) < 0
-    if (message.submittedByUser || (!createdByScheduleId && !inherited)) entries.push(message)
+    if (include(message)) entries.push(message)
   }
   return entries
 }
@@ -33,15 +37,32 @@ export function ComposerInputHistory(props: {
   focusEditor: () => void
 }) {
   const text = createUiText()
-  const entries = createMemo(() => recentSentText(props.session))
+  const [open, setOpen] = createSignal(false)
+  const createdAt = createMemo(() => props.session?.createdAtExact)
+  const scheduled = createMemo(() => Boolean(props.session?.createdByScheduleId))
+  const include = createMemo(() => {
+    const birth = createdAt()
+    const fromSchedule = scheduled()
+    return (message: Message): message is UserMessage => isSentText(message, birth, fromSchedule)
+  })
+  const recent = createMemo(() => recentSentText(props.session?.messages ?? [], include()))
+  const missing = createMemo(() => historyLimit - recent().length)
+  const selection = createMemo(() => ({ limit: missing(), include: include() }))
+  const prefix = createHistoryPrefix({
+    sessionId: () => props.session?.id ?? null,
+    connectionScope: getBackendStorageScope,
+    enabled: () => open() && missing() > 0,
+    selection,
+  })
+  const entries = createMemo(() => [...recent(), ...recentSentText(prefix().messages, include())])
   const label = () => text("composer_sent_text_history")
   let focusEditorOnClose = false
 
   return (
-    <DropdownMenu placement="top-start">
+    <DropdownMenu placement="top-start" open={open()} onOpenChange={setOpen}>
       <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon"
         class={composerIconButtonClassName} aria-label={label()} title={label()}
-        disabled={!entries().length && !props.canRestore}>
+        disabled={!entries().length && !props.canRestore && !prefix().canRead}>
         <History class="size-4" aria-hidden="true" />
       </DropdownMenuTrigger>
       <DropdownMenuContent aria-label={label()}
@@ -67,6 +88,14 @@ export function ComposerInputHistory(props: {
             </DropdownMenuItem>
           )
         }}</For>
+        <Show when={prefix().status}>
+          {(status) => <DropdownMenuLabel role="status" class="font-normal text-muted-foreground">
+            {text(status() === "loading" ? "loading_earlier_messages" : "load_earlier_messages_failed")}
+          </DropdownMenuLabel>}
+        </Show>
+        <Show when={!entries().length && !props.canRestore && !prefix().status}>
+          <DropdownMenuLabel role="status" class="font-normal text-muted-foreground">{text("composer_empty_sent_text_history")}</DropdownMenuLabel>
+        </Show>
       </DropdownMenuContent>
     </DropdownMenu>
   )
