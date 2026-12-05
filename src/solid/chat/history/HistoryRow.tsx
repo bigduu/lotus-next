@@ -14,7 +14,7 @@ import type { SideChatSources } from "./SideChatSourceActions"
 import type { createMessageActions } from "../message-actions/createMessageActions"
 import { MessageActions, MessageEdit } from "../message-actions/MessageActions"
 import {
-  formatElapsedDuration, itemTimestamp, messageRuntimeNotice, renderItemKey, toolCallCount,
+  formatElapsedDuration, messageRuntimeNotice, renderItemKey, toolCallCount,
   type DisplayItem, type ProcessItem, type ProcessPart, type RenderItem, type TurnCollapseItem,
 } from "./historyProjection"
 import { extractProcessBrief } from "./processBrief"
@@ -171,13 +171,7 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean }) {
   const open = () => props.disclosure.isOpen(props.item.key)
   let trigger!: HTMLButtonElement
   const count = createMemo(() => toolCallCount([props.item]))
-  const label = createMemo(() => {
-    const start = itemTimestamp(props.item)
-    const end = itemTimestamp(props.item, "last")
-    const duration = !props.live && count() && start !== null && end !== null ? formatElapsedDuration(end - start, text) : null
-    return duration ? text("processed_db5f0926", { v0: duration })
-      : text(props.item.active && props.item.thinking ? "thinking_64088d8c" : "process_activity")
-  })
+  const label = () => text(props.item.active && props.item.thinking ? "thinking_64088d8c" : "process_activity")
   const toolCountLabel = () => count() > 0 ? text("process_tool_count", { count: count() }) : ""
   const newestReasoning = () => props.item.parts.findLast((part) => part.kind === "reasoning") as ReasoningPart | undefined
   const newestTool = () => props.item.parts.findLast((part) => part.kind === "tools" && !!part.runningCallIds?.size) as ToolPart | undefined
@@ -248,17 +242,23 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean }) {
   )
 }
 
+function turnTokenCount(totalTokens: number | undefined, text: ReturnType<typeof createUiText>) {
+  return totalTokens === undefined ? null : text("turn_token_count", { count: totalTokens })
+}
+
 function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   const text = createUiText()
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
   let trigger!: HTMLButtonElement
   const detail = createMemo(() => {
-    const { startedAt, finishedAt, toolCalls } = props.item
-    const elapsed = startedAt !== null && finishedAt !== null ? formatElapsedDuration(finishedAt - startedAt, text) : null
-    if (elapsed) return toolCalls > 0 ? text("turn_collapse_processed_with_tools", { v0: elapsed, count: toolCalls })
-      : text("processed_db5f0926", { v0: elapsed })
-    return toolCalls > 0 ? text("process_tool_count", { count: toolCalls }) : text("process_activity")
+    const { durationMs, totalTokens, toolCalls } = props.item
+    const elapsed = durationMs === undefined ? null : formatElapsedDuration(durationMs, text)
+    const activity = elapsed
+      ? (toolCalls > 0 ? text("turn_collapse_processed_with_tools", { v0: elapsed, count: toolCalls })
+        : text("processed_db5f0926", { v0: elapsed }))
+      : (toolCalls > 0 ? text("process_tool_count", { count: toolCalls }) : text("process_activity"))
+    return [activity, turnTokenCount(totalTokens, text)].filter(Boolean).join(" · ")
   })
   return (
     <div data-turn-collapse={props.item.key} data-expansion-key={props.item.key}>
@@ -266,7 +266,7 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
         aria-label={detail()} class="flex w-full items-center gap-3 py-1 text-xs text-muted-foreground"
         onClick={() => props.disclosure.toggle(props.item.key)}>
         <span class="h-px flex-1 bg-border" aria-hidden="true" />
-        <span class="whitespace-nowrap" data-turn-brief="">{detail()}</span>
+        <span class="min-w-0 text-center tabular-nums" data-turn-brief="">{detail()}</span>
         <ChevronRight class={cn("size-3 shrink-0", open() && "rotate-90")} aria-hidden="true" />
         <span class="h-px flex-1 bg-border" aria-hidden="true" />
       </button>
@@ -351,6 +351,9 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
               )}
             </Show>
           </div>
+          <Show when={turnTokenCount(props.item.totalTokens, text)}>
+            {(detail) => <div data-turn-stats="" class="mt-1 px-3.5 text-xs text-muted-foreground tabular-nums">{detail()}</div>}
+          </Show>
           <Show when={!user()}>{actions()}</Show>
         </div>
       }>
