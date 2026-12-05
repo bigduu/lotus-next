@@ -192,6 +192,28 @@ export class ApiClient {
     return this.handleResponse<T>(response);
   }
 
+  /** Guest calls are room-scoped and use the page origin without Host credentials. */
+  async guestDiscussionOnce<T>(
+    room: string, suffix: string, signal: AbortSignal, token?: string, body?: object,
+  ): Promise<T> {
+    const path = "/api/guest/v1/discussions/" + encodeURIComponent(room) + suffix;
+    const response = await this.transport.requestOnce(path, {
+      method: body ? "POST" : "GET",
+      body: body && JSON.stringify(body),
+      headers: {
+        Accept: "application/json",
+        ...(token && { Authorization: "Bearer " + token }),
+        ...(body && { "Content-Type": "application/json" }),
+      },
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      signal,
+    });
+    return this.handleResponse<T>(response);
+  }
+
   async get<T>(path: string, options?: RequestInit): Promise<T> {
     return this.send<T>("GET", path, options);
   }

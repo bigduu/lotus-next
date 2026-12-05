@@ -11,6 +11,11 @@ export const SUPPORTED_APP_LOCALES: AppLocale[] = [
   "hi-IN",
 ];
 
+export const APP_LOCALE_NATIVE_NAMES = {
+  "en-US": "English", "zh-CN": "简体中文", "zh-TW": "繁體中文",
+  "fr-FR": "Français", "ja-JP": "日本語", "hi-IN": "हिन्दी",
+} satisfies Record<AppLocale, string>;
+
 export const isSupportedAppLocale = (value: string | null | undefined): value is AppLocale => {
   if (!value) {
     return false;

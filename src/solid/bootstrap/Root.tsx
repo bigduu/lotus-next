@@ -1,4 +1,5 @@
-import { createContext, createSignal, Match, onSettled, Switch, useContext } from "solid-js"
+import { lazy, createContext, createSignal, Match, onSettled, Switch, useContext } from "solid-js"
+import { readGuestDiscussionUrl } from "@services/discussionGuests"
 import type { JSX } from "@solidjs/web"
 import { Loader2 } from "@lucide/solid"
 import i18n, { i18nReady } from "@shared/i18n/runtime"
@@ -23,8 +24,21 @@ const BambooVersionContext = createContext<string | null>(null)
 export const useOwnerAccess = () => useContext(OwnerAccessContext)
 export const useBambooVersion = () => useContext(BambooVersionContext)
 
+const GuestDiscussion = lazy(
+  () => i18nReady.then(() => import("../shell/GuestDiscussion")),
+  { export: "GuestDiscussion" },
+)
+
 /** Load this root after the canonical runtime is installed by the entry point. */
 export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) {
+  const url = new URL(window.location.href)
+  if (url.searchParams.get("discussion") === "guest") {
+    return <GuestDiscussion address={readGuestDiscussionUrl(url)} />
+  }
+  return <OwnerRoot renderApp={props.renderApp} />
+}
+
+function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) {
   const runtime = getRuntimeConfig()
   const sidecarStartup = runtime.host.capabilities.sidecarBackend
   const [view, setView] = createSignal<RootView>({ kind: "loading" })
