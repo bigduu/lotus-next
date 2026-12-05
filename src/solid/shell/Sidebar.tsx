@@ -40,6 +40,7 @@ import type { SessionDeletion } from "./createSessionDeletion"
 const GROUPING_KEY = "lotus.sidebar.grouping-mode.v1"
 const PRIORITY_KEY = "lotus.sidebar.priority.v1"
 const PROJECT_PREVIEW_COUNT = 7
+const DENSE_DATE_GROUP_SIZE = 200
 const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
 type Grouping = "date" | "project"
 
@@ -535,6 +536,7 @@ export function Sidebar(props: Props) {
     const hasPreview = () => projectMode() && bucket.disclosureKey !== undefined && bucket.disclosureKey !== "__pinned" && !query()
       && bucket.chats.length > PROJECT_PREVIEW_COUNT
     const visible = () => hasPreview() && !expanded() ? bucket.chats.slice(0, PROJECT_PREVIEW_COUNT) : bucket.chats
+    const deferActions = createMemo(() => !bucket.priority && !projectMode() && bucket.chats.length > DENSE_DATE_GROUP_SIZE)
     return (
       <>
         <For each={visible()} keyed={(chat) => chat.id}>{(entry) => {
@@ -558,6 +560,7 @@ export function Sidebar(props: Props) {
           return (
             <SessionRow
               chat={entry()}
+              deferActions={deferActions()}
               priority={bucket.priority}
               mergeState={mergeStateFor(mergeStates(), entry().config?.workspacePath)}
               active={props.currentSessionId === entry().id}
