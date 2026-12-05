@@ -657,6 +657,47 @@ for (const reducedMotion of [false, true]) {
   })
 }
 
+test("completed turn duration and tokens stay with each reply after reload", async ({ page }, testInfo) => {
+  const history = [
+    { id: "old-user", role: "user", content: "Earlier request", created_at: at },
+    { id: "old-reply", role: "assistant", phase: "final_answer", content: "Earlier reply",
+      created_at: "2026-10-06T00:00:02.000Z" },
+    { id: "tool-user", role: "user", content: "Read the result", created_at: at },
+    { id: "tool-call", role: "assistant", content: "", created_at: at,
+      tool_calls: [{ id: "read", function: { name: "Read", arguments: "{}" } }] },
+    { id: "tool-result", role: "tool", tool_call_id: "read", content: "Read complete.", created_at: at },
+    { id: "tool-reply", role: "assistant", phase: "final_answer", content: "The result is ready.", created_at: at,
+      metadata: { turn_stats: { duration_ms: 26_000, total_tokens: 1_234 } } },
+    { id: "direct-user", role: "user", content: "Confirm it", created_at: at },
+    { id: "direct-reply", role: "assistant", phase: "final_answer", content: "Confirmed.", created_at: at,
+      metadata: { turn_stats: { duration_ms: 9_000, total_tokens: 320 } } },
+  ]
+  const observation = await openProcessFixture(page, history, true)
+  await page.goto(standaloneScenario.entryUrl)
+  const transcript = page.locator("[data-message-list-content]").first()
+  const divider = transcript.locator("[data-turn-toggle]")
+  const stats = (id: string) => transcript.locator(`[data-message-row="${id}"] [data-turn-stats]`)
+  const expectStats = async () => {
+    await expect(divider).toHaveAccessibleName("处理了 26秒 · 1 次工具调用 · 1,234 个 token")
+    await expect(stats("direct-reply")).toHaveText("处理了 9秒 · 320 个 token")
+    await expect(stats("old-reply")).toHaveText("处理了 2秒")
+    await expect(stats("tool-reply")).toHaveCount(0)
+  }
+
+  await expectStats()
+  await divider.click()
+  await expect(divider).toHaveAttribute("aria-expanded", "true")
+  await expectStats()
+  await page.reload()
+  await expect(divider).toHaveAttribute("aria-expanded", "false")
+  await expectStats()
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.consoleErrors).toEqual([])
+  await testInfo.attach("Turn duration and token totals", {
+    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+  })
+})
+
 test("completed history merges tools and reasoning while preserving each assistant body", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   const firstReasoning = "Saved initial reasoning remains complete."

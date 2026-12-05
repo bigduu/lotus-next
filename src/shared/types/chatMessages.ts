@@ -112,12 +112,18 @@ export interface UserFileReferenceMessage extends BaseMessage {
   displayText: string;
 }
 
+export interface TurnStats {
+  durationMs?: number;
+  totalTokens?: number;
+}
+
 export interface AssistantTextMessage extends BaseMessage {
   role: "assistant";
   type: "text";
   content: string;
   images?: MessageImage[];
   phase?: "commentary" | "final_answer";
+  turnStats?: TurnStats;
   model?: string;
   finishReason?: "stop" | "length" | "error";
   tokenUsage?: { promptTokens: number; completionTokens: number };

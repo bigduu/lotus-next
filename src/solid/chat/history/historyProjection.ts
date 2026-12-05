@@ -1,6 +1,6 @@
 import { runtimeNoticeFromMetadata } from "@/lib/chat/runtimeNotices"
 import { isCompletedAnswerHandoff } from "@/lib/completedAnswerHandoff"
-import { messageOccurrenceKey, type Message, type UserMessage } from "@shared/types/chatMessages"
+import { messageOccurrenceKey, type Message, type TurnStats, type UserMessage } from "@shared/types/chatMessages"
 
 import type { createUiText } from "../../shell/uiText"
 import type { LiveSegment } from "../createChat"
@@ -84,10 +84,9 @@ export type TurnCollapseItem = {
   items: RenderItem[]
   lastIndex: number
   toolCalls: number
-  startedAt: number | null
-  finishedAt: number | null
+  turnStats: TurnStats
 }
-export type RenderItem = { kind: "msg"; m: Message; streaming?: boolean } | ProcessItem
+export type RenderItem = { kind: "msg"; m: Message; streaming?: boolean; turnStats?: TurnStats } | ProcessItem
 export type DisplayItem = RenderItem | TurnCollapseItem
 
 function appendProcessPart(items: RenderItem[], key: string, part: ProcessPart): ProcessItem {
@@ -214,6 +213,10 @@ function isRecordedFinal(item: DisplayItem | undefined): boolean {
     && item.m.phase === "final_answer"
 }
 
+function elapsedBetween(start: number | null, end: number | null): number | undefined {
+  return start !== null && end !== null && end > start ? end - start : undefined
+}
+
 /** Fold a completed turn's middle behind one divider. Runs only for turns whose
  *  final summary is already on the record (a later item exists or the run is not
  *  live), so the streaming loop keeps every intermediate visible as it happens. */
@@ -221,7 +224,7 @@ export function buildDisplayItems(
   items: RenderItem[],
   collapseLastTurn: boolean,
 ): DisplayItem[] {
-  const collapses = new Map<number, TurnCollapseItem>()
+  const replacements = new Map<number, DisplayItem>()
   let boundary = 0
   for (let index = 0; index <= items.length; index += 1) {
     const next = items[index]
@@ -233,42 +236,46 @@ export function buildDisplayItems(
     const recorded = summary >= 0 && !runtimeNotice && isRecordedFinal(conclusion)
     if (next && !nextIsUser && !recorded) continue
 
+    const anchor = items[boundary]
     const first = boundary + 1
     boundary = nextIsUser ? index : summary
     // A committed answer closes its own reply even if an internal wake
     // started another reply without adding a visible user message.
-    if (summary < first || runtimeNotice || !isFinalAssistantResponse(conclusion)) continue
+    if (runtimeNotice || !isFinalAssistantResponse(conclusion)) continue
     if (!next && !collapseLastTurn && !recorded) continue
-    const indexes: number[] = []
-    for (let itemIndex = first; itemIndex < summary; itemIndex += 1) indexes.push(itemIndex)
-    if (!indexes.some((itemIndex) => items[itemIndex].kind === "process")) continue
-    const timestamps = indexes.flatMap((index) => {
-      const item = items[index]
-      return item.kind === "msg" ? [item.m.createdAt] : item.parts.flatMap((part) =>
-        part.kind === "tools" ? part.items.map((message) => message.createdAt) : [part.createdAt])
-    })
-    const startedAt = timestamps.map((value) => Date.parse(value || "")).find(Number.isFinite)
-    const finishedAt = [...timestamps].reverse().map((value) => Date.parse(value || "")).find(Number.isFinite)
-    collapses.set(first, {
-      kind: "collapsedTurn",
-      key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
-      items: indexes.map((index) => items[index]),
-      lastIndex: summary - 1,
-      toolCalls: toolCallCount(items.slice(first, summary)),
-      startedAt: startedAt ?? null,
-      finishedAt: finishedAt ?? null,
-    })
-  }
-  if (!collapses.size) return items
-  const out: DisplayItem[] = []
-  for (let index = 0; index < items.length; index += 1) {
-    const collapse = collapses.get(index)
-    if (collapse) {
-      out.push(collapse)
-      index = collapse.lastIndex
+    const message = conclusion.m
+    const turnStats: TurnStats = message.role === "assistant" && message.type === "text" ? { ...message.turnStats } : {}
+    const middle = items.slice(first, summary)
+    if (!middle.some((item) => item.kind === "process")) {
+      if (isCompletedAnswerHandoff(conclusion.m)) continue
+      if (anchor?.kind === "msg" && anchor.m.role === "user" && (nextIsUser || collapseLastTurn)) {
+        turnStats.durationMs ??= elapsedBetween(itemTimestamp(anchor), itemTimestamp(conclusion))
+      }
+      if (turnStats.durationMs !== undefined || turnStats.totalTokens !== undefined) {
+        replacements.set(summary, { ...conclusion, turnStats })
+      }
       continue
     }
-    out.push(items[index])
+    if (turnStats.durationMs === undefined) {
+      const startedAt = middle.map((item) => itemTimestamp(item)).find((timestamp) => timestamp !== null) ?? null
+      const finishedAt = [...middle].reverse().map((item) => itemTimestamp(item, "last")).find((timestamp) => timestamp !== null) ?? null
+      turnStats.durationMs = elapsedBetween(startedAt, finishedAt)
+    }
+    replacements.set(first, {
+      kind: "collapsedTurn",
+      key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
+      items: middle,
+      lastIndex: summary - 1,
+      toolCalls: toolCallCount(middle),
+      turnStats,
+    })
+  }
+  if (!replacements.size) return items
+  const out: DisplayItem[] = []
+  for (let index = 0; index < items.length; index += 1) {
+    const item = replacements.get(index) ?? items[index]
+    out.push(item)
+    if (item.kind === "collapsedTurn") index = item.lastIndex
   }
   return out
 }
