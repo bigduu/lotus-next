@@ -91,7 +91,7 @@ export const createInitialExecutionState = (sessionId: string): SessionExecution
 });
 
 const ensureEntry = (map: ExecutionMap, sessionId: string): SessionExecutionState =>
-  Object.hasOwn(map, sessionId) ? map[sessionId]! : createInitialExecutionState(sessionId);
+  (Object.hasOwn(map, sessionId) ? map[sessionId] : undefined) ?? createInitialExecutionState(sessionId);
 
 const appendReason = (reasons: ExecutionReason[], reason: ExecutionReason): ExecutionReason[] => {
   const next =
