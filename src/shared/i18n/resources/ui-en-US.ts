@@ -324,6 +324,8 @@ export const uiEnUs = {
   "project_work_controls_user_acceptance": "User acceptance preserves evidence and unverified items. It does not claim that automated tests passed.",
   "project_work_controls_acceptance_confirmation": "I accept this exact submission as the User, including the listed unverified items.",
   "project_work_controls_accepted_by_user": "Accepted by User; recorded evidence and unverified items remain visible.",
+  "project_work_acceptance_recorded": "Bamboo recorded the acceptance. Reload the Work to confirm its current state.",
+  "project_work_acceptance_unsettled": "Bamboo has not confirmed the outcome of every effect in this submission.",
   "project_work_controls_priorities_low": "Low",
   "project_work_controls_priorities_medium": "Medium",
   "project_work_controls_priorities_high": "High",
