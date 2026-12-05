@@ -1,4 +1,5 @@
 import { runtimeNoticeFromMetadata } from "@/lib/chat/runtimeNotices"
+import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import { isCompletedAnswerHandoff } from "@/lib/completedAnswerHandoff"
 import { messageOccurrenceKey, type AssistantTextMessage, type Message, type UserMessage } from "@shared/types/chatMessages"
 
@@ -226,6 +227,7 @@ export function buildDisplayItems(
   collapseLastTurn: boolean,
 ): DisplayItem[] {
   const replacements = new Map<number, DisplayItem>()
+  const keptNotices = new Map<number, RenderItem[]>()
   let boundary = 0
   let userSentAt: number | null = null
   for (let index = 0; index <= items.length; index += 1) {
@@ -256,14 +258,20 @@ export function buildDisplayItems(
       }
       continue
     }
+    const commands = middle.filter((item) => {
+      const notice = item.kind === "msg" ? messageRuntimeNotice(item.m) : null
+      return notice && validBackgroundCommandIdentity(notice.execSessionId, notice.runId)
+    })
+    if (commands.length) keptNotices.set(first, commands)
+    const folded = middle.filter((item) => !commands.includes(item))
     const finishedAt = stats?.completedAt ? Date.parse(stats.completedAt)
       : isCompletedAnswerHandoff(message) ? null : itemTimestamp(conclusion)
     replacements.set(first, {
       kind: "collapsedTurn",
       key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
-      items: middle,
+      items: folded,
       lastIndex: summary - 1,
-      toolCalls: toolCallCount(middle),
+      toolCalls: toolCallCount(folded),
       durationMs: elapsedBetween(startedAt, finishedAt),
       totalTokens: stats?.totalTokens,
     })
@@ -273,7 +281,10 @@ export function buildDisplayItems(
   for (let index = 0; index < items.length; index += 1) {
     const item = replacements.get(index) ?? items[index]
     out.push(item)
-    if (item.kind === "collapsedTurn") index = item.lastIndex
+    if (item.kind === "collapsedTurn") {
+      out.push(...(keptNotices.get(index) ?? []))
+      index = item.lastIndex
+    }
   }
   return out
 }

@@ -132,6 +132,14 @@ it("folds the activity only after the recorded final answer arrives", () => {
   expect(display.at(-1)).toMatchObject({ kind: "msg", m: { id: final.id, content: final.content } })
 })
 
+it("keeps an inspectable background command visible after the final answer folds the process", () => {
+  const inspectable = { ...notice, metadata: { ...notice.metadata, run_id: "original-run" } }
+  const display = buildDisplayItems(buildRenderItems(mapHistory([...progressHistory, inspectable, final])), true)
+  const fold = display.find((item) => item.kind === "collapsedTurn")
+  expect(fold?.items).not.toContainEqual(expect.objectContaining({ m: expect.objectContaining({ id: notice.id }) }))
+  expect(display.filter((item) => item.kind === "msg").map((item) => item.m.id)).toEqual(["build-user", notice.id, final.id])
+})
+
 it("shows a yielded parent waiting without thinking and restores thinking only during model work", () => {
   const yielded: ChatItem = { id: sessionId, title: "Parent", createdAt: 0, messages: [], isRunning: false,
     lastRunStatus: "suspended", activity: "waiting_children", runningChildCount: 1,
