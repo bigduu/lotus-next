@@ -227,21 +227,24 @@ describe("published real-Bamboo acceptance policy", () => {
       "e2e/support/Dockerfile.real-bamboo",
     )
 
-    expect(ci).toContain(`BAMBOO_E2E_REVISION: ${expectedBambooRevision}`)
-    expect(ci).toContain("BAMBOO_E2E_HOST_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72")
-    expect(ci).not.toContain("      - name: Check out the accepted feature browser host\n")
-    expect(ci.match(/BAMBOO_E2E_HOST_SOURCE_DIR: \${{ github.workspace }}\/.e2e-bamboo\n/g)).toHaveLength(2)
+    const candidatePins = [...ci.matchAll(/BAMBOO_E2E_REVISION: ([0-9a-f]{40})\n/g)].map(([, revision]) => revision)
+    expect(candidatePins).toHaveLength(3)
+    expect(new Set(candidatePins).size).toBe(1)
+    expect(candidatePins[0]).not.toBe(expectedBambooRevision)
+    expect(ci.match(/BAMBOO_E2E_CANDIDATE_DIR: \$\{\{ runner.temp \}\}\/feature-bamboo-candidate\n/g)).toHaveLength(2)
+    expect(ci).not.toContain("BAMBOO_E2E_HOST_REVISION:")
     expect(publication).not.toContain("BAMBOO_E2E_HOST_REVISION")
     expect(publication).not.toContain("BAMBOO_E2E_HOST_SOURCE_DIR")
     expect(publication).toContain("run: node scripts/release-source.mjs")
     const source = readRepositoryFile("scripts/release-source.mjs")
-    expect(source).toContain('"Real Bamboo / Node 24", "Verify a real chat round trip with the pinned published Bamboo"')
+    expect(source).toContain('candidate ? "Bamboo candidate" : "published Bamboo"')
+    expect(source).toContain('"Prepare pinned Bamboo candidate", "Build the exact Bamboo candidate"')
     expect(source).toContain('"Real Bamboo / Node 24", "Verify the current source artifact on local and secure browser surfaces"')
     expect(runtime).toContain(
       `export const REAL_BAMBOO_REVISION = "${expectedBambooRevision}";`,
     )
     expect(runtime).toContain('"--build-arg"')
-    expect(runtime).toContain("`BAMBOO_REVISION=${REAL_BAMBOO_REVISION}`")
+    expect(runtime).toContain("`BAMBOO_REVISION=${source.head}`")
     expect(dockerfile).toContain("ARG BAMBOO_REVISION")
     expect(dockerfile).toContain(
       'LABEL org.opencontainers.image.revision="${BAMBOO_REVISION}"',
@@ -307,8 +310,9 @@ describe("published real-Bamboo acceptance policy", () => {
     const ci = readRepositoryFile(".github/workflows/ci.yml")
     expect(ci).toContain("  pull_request:\n    branches: [dev]")
     expect(ci).not.toMatch(/^  (?:push|workflow_dispatch):/m)
-    expect(ci).toContain("needs: [source, verify, real-bamboo-package]")
-    expect(ci).toContain("needs: [source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]")
+    expect(ci).toContain("needs: [source, verify, real-bamboo-package, bamboo-candidate]")
+    expect(ci).toContain("needs: [source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]")
+    expect(ci).toContain("BAMBOO_CANDIDATE_RESULT: ${{ needs.bamboo-candidate.result }}")
     expect(ci).toContain("REAL_BAMBOO_RESULT: ${{ needs.real-bamboo.result }}")
   })})
 
