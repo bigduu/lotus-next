@@ -89,6 +89,12 @@ export interface SystemMessage extends BaseMessage {
   content: string;
 }
 
+export type SessionDelivery = (
+  | { kind: "session" | "child"; sessionId: string }
+  | { kind: "discussion"; groupTitle?: string; agentName?: string }
+  | { kind: "runtime" }
+) & { displayText?: string };
+
 export interface UserMessage extends BaseMessage {
   role: "user";
   content: string;
@@ -96,6 +102,7 @@ export interface UserMessage extends BaseMessage {
   threadId?: string;
   inReplyTo?: string;
   correlationId?: string;
+  delivery?: SessionDelivery;
 }
 
 export interface UserFileReferenceMessage extends BaseMessage {
@@ -192,6 +199,10 @@ export type Message =
   | AssistantTaskListMessage
   | WorkflowResultMessage
   | SystemMessage;
+
+export function isDeliveredMessage(message: Message): message is UserMessage & { delivery: SessionDelivery } {
+  return message.role === "user" && "delivery" in message && Boolean(message.delivery);
+}
 
 /** Keep distinct visible occurrences separate without rewriting Bamboo IDs. */
 export const messageOccurrenceKey = (message: Message): string => message.historyIndex === undefined
