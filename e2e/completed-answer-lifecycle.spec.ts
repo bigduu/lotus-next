@@ -12,6 +12,9 @@ const prompts = ["Synthetic first question", "Synthetic first follow-up", "Synth
 const answers = ["Synthetic completed answer one.", "Synthetic completed answer two.", "Synthetic completed answer three."]
 const otherAnswer = "Synthetic other session answer."
 const monitoredHandle = "e9511561-7f99-4389-a7de-0c9e7a39ffe7"
+const monitoredRun = "fixture-background-run"
+const commandFailure = "fatal: artifact download failed"
+const commandLog = ["Downloading build artifact…", `sha256:${"192fa87c".repeat(12)}`].join("\n")
 
 type FixtureMessage = {
   id: string; role: "user" | "assistant" | "tool"; content: string; created_at: string
@@ -44,7 +47,7 @@ const gate = () => {
   return { promise, release }
 }
 
-async function prepare(page: Page, options: { waitingForCommand?: boolean; commandStop?: "cancelled" | "unavailable" } = {}) {
+async function prepare(page: Page, options: { waitingForCommand?: boolean; commandStop?: "cancelled" | "unavailable"; commandOutput?: boolean } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
@@ -52,15 +55,18 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     localStorage.setItem("copilot_ui_theme_v1", "light")
   })
   const observation = await installArtifactRuntime(page, standaloneScenario)
-  let waitingForCommand = Boolean(options.waitingForCommand || options.commandStop)
+  let waitingForCommand = Boolean(options.waitingForCommand || options.commandStop || options.commandOutput)
+  let commandFailed = false, allowWelcome = true, heldWelcome: WebSocketRoute | undefined
+  const commandReadBirths: (string | undefined)[] = []
   const histories: Record<string, FixtureMessage[]> = {
     [primary]: waitingForCommand ? [item("wait-user", "user", prompts[0]), ...toolHistory(1)] : [],
     [other]: otherHistory,
   }
-  if (options.commandStop) {
+  if (options.commandStop || options.commandOutput) {
     histories[primary].push({
       ...item("command-wait", "assistant", "A command was transferred to background monitoring."),
-      metadata: { runtime_kind: "background_exec_wait", source: "runtime", exec_session_id: monitoredHandle },
+      metadata: { runtime_kind: "background_exec_wait", source: "runtime", exec_session_id: monitoredHandle,
+        ...(options.commandOutput ? { run_id: monitoredRun } : {}) },
     })
   }
   let running = false, socket: WebSocketRoute | undefined, seq = 0, feedSeq = 0, subscriptions = 0
@@ -77,7 +83,7 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     ...(id === primary && waitingForCommand
       ? { last_run_status: "suspended", activity: "waiting_bash" }
       : { last_run_status: id === primary
-        ? running ? "running" : options.commandStop === "cancelled" ? "cancelled" : "completed"
+        ? running ? "running" : options.commandStop === "cancelled" ? "cancelled" : commandFailed ? "error" : "completed"
         : "completed" }),
     permission_mode: "default", has_pending_question: false, spawn_depth: 0, pinned: false,
     bypass_permissions: false, root_orchestration_only: false, thinking_mode: "standard", reasoning_effort: "medium",
@@ -88,7 +94,10 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     socket = ws
     ws.onMessage((raw) => {
       const frame = JSON.parse(String(raw)) as { type?: string; ch?: string; session_id?: string }
-      if (frame.type === "hello") ws.send(JSON.stringify({ type: "welcome" }))
+      if (frame.type === "hello") {
+        if (allowWelcome) ws.send(JSON.stringify({ type: "welcome" }))
+        else heldWelcome = ws
+      }
       if (frame.type === "ping") ws.send(JSON.stringify({ type: "pong" }))
       if (frame.type === "stop" && frame.session_id) generationStops.push(frame.session_id)
       if (frame.type === "subscribe" && frame.ch) {
@@ -102,6 +111,20 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     const request = route.request(), url = new URL(request.url()), path = url.pathname
     const method = request.method()
     if (method !== "GET") writes.push({ path, body: request.postData() ? request.postDataJSON() : null })
+    if (options.commandOutput && method === "GET"
+      && path === `/api/v1/sessions/${primary}/runs/${monitoredRun}/background-commands/${monitoredHandle}`) {
+      commandReadBirths.push(request.headers()["bamboo-session-created-at"])
+      return route.fulfill({ json: {
+        schema_version: 1, session_id: primary, session_created_at: at, run_id: monitoredRun,
+        command_id: monitoredHandle, observed_at: at,
+        observation: {
+          status: commandFailed ? "failed" : "running", exit_code: commandFailed ? 7 : null,
+          output: commandFailed ? commandLog : "checking build cache",
+          last_output_at: at, finished_at: commandFailed ? at : null,
+          output_truncated: false, error: commandFailed ? commandFailure : null,
+        },
+      } })
+    }
     if (options.commandStop && method === "POST" && path === `/api/v1/sessions/${primary}/background-command-wait/cancel`) {
       await commandStop.promise
       if (options.commandStop === "unavailable") return route.fulfill({ status: 404 })
@@ -159,6 +182,17 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
   const emit = (event: object) => socket!.send(JSON.stringify({ ch: `agent.${primary}`, seq: ++seq, event }))
   return { observation, writes, executions, channels, emit, generationStops, releaseCommandStop: commandStop.release,
     get subscriptions() { return subscriptions },
+    commandReadBirths,
+    disconnectCommandReader() {
+      allowWelcome = false
+      return socket!.close({ code: 1012, reason: "fixture reader offline" })
+    },
+    reconnectCommandReader() {
+      allowWelcome = true
+      heldWelcome?.send(JSON.stringify({ type: "welcome" }))
+      heldWelcome = undefined
+    },
+    failCommandWhileAway() { commandFailed = true; waitingForCommand = false },
     get delayedHistoryRequests() { return delayedHistoryRequests },
     get releasedHistoryResponses() { return releasedHistoryResponses },
     get heldSnapshot() { return heldSnapshot },
@@ -496,6 +530,43 @@ test("server-projected command wait keeps observation active and shows the right
   await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
   expect(f.executions).toEqual([])
   await page.screenshot({ path: info.outputPath("waiting-for-command.png") })
+})
+
+test("a background command exposes its saved failure after the reader reconnects and reloads", async ({ page }, info) => {
+  if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
+  const f = await prepare(page, { commandOutput: true })
+  const inspect = page.getByRole("button", { name: "查看命令输出", exact: true })
+  await expect(inspect).toHaveCount(1)
+  await inspect.click()
+  const detail = page.getByRole("dialog", { name: "命令详情" })
+  await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
+
+  await f.disconnectCommandReader()
+  await expect(detail.getByText("上次确认的结果", { exact: true })).toBeVisible()
+  await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
+  f.failCommandWhileAway()
+  f.reconnectCommandReader()
+  await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
+  await expect(detail.getByText(commandFailure, { exact: true })).toBeVisible()
+  const output = detail.locator("[data-background-command-output]")
+  await expect(output).toHaveText(commandLog)
+  expect(await output.evaluate((element) => element.scrollWidth)).toBe(await output.evaluate((element) => element.clientWidth))
+  const dialogBox = await detail.boundingBox()
+  const outputBox = await output.boundingBox()
+  expect(outputBox!.x - dialogBox!.x).toBeGreaterThanOrEqual(12)
+  expect(dialogBox!.x + dialogBox!.width - outputBox!.x - outputBox!.width).toBeGreaterThanOrEqual(12)
+  await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
+  await expect(detail.getByText("上次确认的结果", { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("background-command-exit-error.png"), animations: "disabled", scale: "css" })
+
+  await detail.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(inspect).toBeFocused()
+  await page.reload()
+  await inspect.click()
+  await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
+  expect(f.commandReadBirths.length).toBeGreaterThanOrEqual(3)
+  expect([...new Set(f.commandReadBirths)]).toEqual([at])
+  expect(f.executions).toEqual([])
 })
 
 for (const outcome of ["cancelled", "unavailable"] as const) {

@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
 import { ArrowDown, LoaderCircle } from "@lucide/solid"
 import type { SideChatQuote } from "@services/chat/sideChat"
+import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@services/chat/backgroundCommand"
+import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { appStore } from "@shared/store/appStore/state"
 import type { UserMessage } from "@shared/types/chatMessages"
 import { renderProbe } from "@/lib/renderProbe"
@@ -22,6 +24,7 @@ import { createMessageActions, type MessageNotice } from "./message-actions/crea
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { placeTimelineAttachments, type TimelineAttachment, type TimelineHistoryEntry } from "./interactions/timelineAttachments"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
+import { BackgroundCommandDialog } from "./status/BackgroundCommandDialog"
 
 type Chat = ReturnType<typeof createChat>
 
@@ -52,6 +55,7 @@ export function ChatViewport(props: {
   const queue = props.guidanceQueue
   const [loadingEarlier, setLoadingEarlier] = createSignal(false)
   const [earlierError, setEarlierError] = createSignal(false)
+  const [commandSelection, setCommandSelection] = createSignal<{ reference: BackgroundCommandRef; trigger: HTMLButtonElement }>()
   // This visit publishes new positions to the session map. Only its entry
   // position should restore the main transcript.
   const initialReadingAnchor = untrack(() => props.initialReadingAnchor)
@@ -90,6 +94,29 @@ export function ChatViewport(props: {
   })
   const wait = createMemo(() => transcriptWorkWait(props.chat))
   const showCommandWait = () => !props.chat.streaming && wait().command
+  const inspectionScope = () => {
+    const session = props.chat.currentChat
+    return session?.id === props.chat.currentSessionId && session.createdAtExact ? session : null
+  }
+  const selectedCommand = () => {
+    const selection = commandSelection()
+    const session = inspectionScope()
+    return selection && session?.id === selection.reference.sessionId
+      && session.createdAtExact === selection.reference.createdAt ? selection : undefined
+  }
+  const openCommand = (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => {
+    const session = inspectionScope()
+    const { execSessionId, runId } = notice
+    if (!session?.createdAtExact || !execSessionId || !runId || !validBackgroundCommandIdentity(execSessionId, runId)) return
+    setCommandSelection({ reference: {
+      sessionId: session.id, createdAt: session.createdAtExact, runId, commandId: execSessionId,
+    }, trigger })
+  }
+  const closeCommand = () => {
+    const trigger = commandSelection()?.trigger
+    setCommandSelection(undefined)
+    if (trigger) queueMicrotask(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }) })
+  }
   const live = createMemo(() => {
     renderProbe.count("app.MessageList")
     const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || props.chat.streamPhase === "streaming")
@@ -236,7 +263,8 @@ export function ChatViewport(props: {
             <Show when={item()}>{(message) => (
               <div class="w-full">
                 <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
-                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess} />
+                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess}
+                  onInspectBackgroundCommand={inspectionScope() ? openCommand : undefined} />
               </div>
             )}</Show>
           }>{(card) => <>{card().render()}</>}</Show>
@@ -297,6 +325,9 @@ export function ChatViewport(props: {
         }
       />
       <InlineActorNotice status={actorStatus} />
+      <Show when={selectedCommand()} keyed>{(selection) => (
+        <BackgroundCommandDialog reference={selection.reference} onClose={closeCommand} />
+      )}</Show>
       <Show when={messageActions.notice}>
         {(notice) => <div class="chat-column pointer-events-none absolute inset-x-0 bottom-3 z-10">
           <p role={notice().error ? "alert" : "status"} class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">

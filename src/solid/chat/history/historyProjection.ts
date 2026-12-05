@@ -1,4 +1,5 @@
 import { runtimeNoticeFromMetadata } from "@/lib/chat/runtimeNotices"
+import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import { isCompletedAnswerHandoff } from "@/lib/completedAnswerHandoff"
 import { messageOccurrenceKey, type Message, type UserMessage } from "@shared/types/chatMessages"
 
@@ -222,6 +223,7 @@ export function buildDisplayItems(
   collapseLastTurn: boolean,
 ): DisplayItem[] {
   const collapses = new Map<number, TurnCollapseItem>()
+  const keptNotices = new Map<number, RenderItem[]>()
   let boundary = 0
   for (let index = 0; index <= items.length; index += 1) {
     const next = items[index]
@@ -242,8 +244,14 @@ export function buildDisplayItems(
     const indexes: number[] = []
     for (let itemIndex = first; itemIndex < summary; itemIndex += 1) indexes.push(itemIndex)
     if (!indexes.some((itemIndex) => items[itemIndex].kind === "process")) continue
-    const timestamps = indexes.flatMap((index) => {
-      const item = items[index]
+    const middle = indexes.map((index) => items[index])
+    const commands = middle.filter((item) => {
+      const notice = item.kind === "msg" ? messageRuntimeNotice(item.m) : null
+      return notice && validBackgroundCommandIdentity(notice.execSessionId, notice.runId)
+    })
+    if (commands.length) keptNotices.set(first, commands)
+    const folded = middle.filter((item) => !commands.includes(item))
+    const timestamps = folded.flatMap((item) => {
       return item.kind === "msg" ? [item.m.createdAt] : item.parts.flatMap((part) =>
         part.kind === "tools" ? part.items.map((message) => message.createdAt) : [part.createdAt])
     })
@@ -252,7 +260,7 @@ export function buildDisplayItems(
     collapses.set(first, {
       kind: "collapsedTurn",
       key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
-      items: indexes.map((index) => items[index]),
+      items: folded,
       lastIndex: summary - 1,
       toolCalls: toolCallCount(items.slice(first, summary)),
       startedAt: startedAt ?? null,
@@ -264,7 +272,7 @@ export function buildDisplayItems(
   for (let index = 0; index < items.length; index += 1) {
     const collapse = collapses.get(index)
     if (collapse) {
-      out.push(collapse)
+      out.push(collapse, ...(keptNotices.get(index) ?? []))
       index = collapse.lastIndex
       continue
     }
