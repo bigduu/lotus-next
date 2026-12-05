@@ -10,6 +10,7 @@ import {
   parseSessionPermissionMode,
   type HistoryPageRequest,
   type HistoryResponse,
+  type SessionSummary,
 } from "@services/chat/AgentService";
 import { ApiError, getBackendStorageScope } from "@services/api";
 import { getApiErrorCode } from "@services/api/errors";
@@ -732,7 +733,18 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     debugLog("[ChatSlice]", "loadChats.start", {});
     // First send admits a draft with its current model and workspace. Creating
     // a Root during bootstrap can persist a missing model before setup finishes.
-    const [sessions] = await Promise.all([listAllSessionPages({ kind: "root" }), providerReady]);
+    const query = { kind: "root" } as const;
+    const initialRevision = get().sessionIndexRevision;
+    let sessions: SessionSummary[];
+    try {
+      sessions = await listAllSessionPages(query);
+    } finally {
+      await providerReady;
+    }
+    if (providerReady && get().sessionIndexRevision !== initialRevision) {
+      // A feed refresh applied newer membership while defaults were loading.
+      sessions = await listAllSessionPages(query);
+    }
 
     const chats = sessions.map(sessionSummaryToChatItem);
     const currentSessionId = sessions.find((session) => session.id === preferredSessionId)?.id
