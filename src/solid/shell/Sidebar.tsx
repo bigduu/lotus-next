@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronRight, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { NO_PROJECT_GROUP_KEY, type ProjectManifest } from "@services/project"
@@ -83,6 +83,7 @@ type Props = {
   activeProjectWorkId?: string
   onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
+  onOpenOnboarding?: () => void
   onOpenSettings: () => void
   onOpenWorktrees?: () => void
   onError: (error: unknown) => void
@@ -805,9 +806,11 @@ export function Sidebar(props: Props) {
       </Show>
       <aside
         ref={(element) => { drawer = element }}
+        id="sidebar-navigation"
+        aria-label={text("sessions_c980de33")}
         data-slot="sidebar"
         inert={drawerClosed()}
-        tabindex={props.mobile ? -1 : undefined}
+        tabindex={-1}
         onKeyDown={dismissOnEscape}
         style={{
           "--sidebar-w": typeof props.width === "number" ? `${props.width}px` : props.width,
@@ -838,7 +841,7 @@ export function Sidebar(props: Props) {
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => openNew(enclosingProject())}>
+          <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => openNew(enclosingProject())}>
             <Plus class="size-4" />{text("new_session_58e21b87")}
           </Button>
           <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenProjectManager(); props.onClose() }}>
@@ -943,6 +946,11 @@ export function Sidebar(props: Props) {
           <Show when={props.onOpenWorktrees}>
             <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenWorktrees?.(); props.onClose() }}>
               <GitBranch class="size-4" />{text("worktrees_title")}
+            </Button>
+          </Show>
+          <Show when={props.onOpenOnboarding}>
+            <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => props.onOpenOnboarding?.()}>
+              <CircleHelp aria-hidden="true" class="size-4" />{text("first_conversation_guide")}
             </Button>
           </Show>
           <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenSettings(); props.onClose() }}>
