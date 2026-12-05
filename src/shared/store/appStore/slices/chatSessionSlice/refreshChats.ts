@@ -13,7 +13,8 @@ import { sessionSummaryToChatItem } from "./messageMapping";
 import type { ChatSlice } from "./types";
 
 const agentClient = AgentClient.getInstance();
-const SESSION_INDEX_PAGE_SIZE = 200;
+// Complete-index readers can use Bamboo's bounded maximum and still honor a smaller server page.
+const SESSION_INDEX_PAGE_SIZE = 1000;
 const SESSION_INDEX_MAX_UNSTABLE_READS = 2;
 
 export type SessionListScope =
