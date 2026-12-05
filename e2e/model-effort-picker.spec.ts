@@ -108,8 +108,8 @@ async function setup(page: Page, beforeSessionRestoration?: () => Promise<void>,
   await page.route("**/api/v1/sessions?*", async (route) => {
     const child = new URL(route.request().url()).searchParams.get("kind") === "child"
     if (!child && beforeSessionRestoration && !restorationReleased) {
-      // Bootstrap and index sync can request roots concurrently. Hold their
-      // initial responses together, then let subsequent refreshes through.
+      // A feed-triggered refresh can overlap restoration. Hold the initial
+      // responses together, then let subsequent refreshes through.
       restorationGate ??= beforeSessionRestoration()
       await restorationGate
       restorationReleased = true
