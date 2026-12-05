@@ -250,6 +250,8 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   const text = createUiText()
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
+  // Keep the inspected subtree for closing motion, focus and nested disclosure state.
+  const hasOpened = createMemo<boolean>((previous) => previous || open())
   let trigger!: HTMLButtonElement
   const detail = createMemo(() => {
     const { durationMs, totalTokens, toolCalls } = props.item
@@ -271,9 +273,11 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
         <span class="h-px flex-1 bg-border" aria-hidden="true" />
       </button>
       <DisclosurePanel id={contentId} expanded={open()} trigger={() => trigger} class="turn-collapse-content">
-        <div class="flex flex-col gap-2 pt-1">
-          <For each={props.item.items} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} />}</For>
-        </div>
+        <Show when={hasOpened()}>
+          <div class="flex flex-col gap-2 pt-1">
+            <For each={props.item.items} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} />}</For>
+          </div>
+        </Show>
       </DisclosurePanel>
     </div>
   )

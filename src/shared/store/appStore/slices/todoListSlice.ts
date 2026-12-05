@@ -43,6 +43,8 @@ export interface EvaluationState {
   isEvaluating: boolean;
   reasoning: string | null;
   timestamp: number | null;
+  /** Task-list generation evaluated by the Host. */
+  generation?: number;
 }
 
 export interface TaskListActions {
@@ -256,12 +258,19 @@ export const createTaskListSlice: StateCreator<TaskListSlice, [], [], TaskListSl
 
     // Set evaluation state (NEW)
     setEvaluationState: (sessionId, evalState) =>
-      set((state) => ({
-        evaluationStates: {
-          ...state.evaluationStates,
-          [sessionId]: evalState,
-        },
-      })),
+      set((state) => {
+        const previousGeneration = state.evaluationStates[sessionId]?.generation;
+        if (previousGeneration !== undefined && evalState.generation !== undefined &&
+          evalState.generation < previousGeneration) {
+          return state;
+        }
+        return {
+          evaluationStates: {
+            ...state.evaluationStates,
+            [sessionId]: evalState,
+          },
+        };
+      }),
 
     // Clear evaluation state (NEW)
     clearEvaluationState: (sessionId) =>
