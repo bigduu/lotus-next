@@ -27,7 +27,7 @@ export interface TicketScope {
 export interface Work {
   id: string; kind: "work" | "goal" | "step"; state: WorkState; generation: number
   record_revision: number; contract_revision: number; updated_seq: number; archived: boolean
-  contract: { title: string; objective: string; constraints: string[]; acceptance: string[] }
+  contract: { title: string; objective: string; constraints: string[]; acceptance: string[]; user_acceptance_required?: boolean }
   blocked: { reason: string } | null; active_assignment: string | null
   current_submission: string | null; accepted_submission: string | null
 }
@@ -47,10 +47,11 @@ export interface Assignment {
 export interface Submission {
   id: string; work_id: string; assignment_id?: string; generation: number; contract_revision: number; stale: boolean
   artifacts: { uri: string; sha256: string }[]; evidence: string[]; updated_seq: number
+  effects?: Record<string, { state: "planned" | "started" | "succeeded" | "failed_before_effect" | "outcome_unknown" }>
 }
 export interface WorkView {
   ticket: Work; requests: PendingRequest[]; submissions: Submission[]
-  assignments?: Assignment[]; sections?: ("assignments" | "requests" | "submissions")[]
+  assignments?: Assignment[]; sections?: ("assignments" | "requests" | "submissions" | "controls")[]
 }
 export interface TicketSnapshot {
   scope: TicketScope & { binding: ScopeBinding; overview: ReadEnvelope<Overview> }

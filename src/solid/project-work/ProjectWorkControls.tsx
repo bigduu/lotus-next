@@ -217,7 +217,7 @@ export function ProjectWorkOwnerControls(props: ProjectWorkOwnerControlsProps) {
   const busy = () => props.request.phase !== "idle" || guard.submitting() || guard.uncertain() || ids().some(guard.sent)
   const acceptanceSafe = createMemo(() => {
     const current = props.acceptance
-    return Boolean(current && current.stopGuardEnforced === true && current.processStopped === true && !current.stale
+    return Boolean(props.work.state === "submitted" && current && current.stopGuardEnforced === true && current.processStopped === true && !current.stale
       && current.generation === props.work.generation && current.submissionId && current.submissionId === props.work.currentSubmissionId
       && current.contractRevision === props.work.contractRevision && Number.isSafeInteger(current.contractRevision) && current.contractRevision >= 1)
   })
@@ -248,48 +248,54 @@ export function ProjectWorkOwnerControls(props: ProjectWorkOwnerControlsProps) {
     <section aria-labelledby={`${id}-title`} class="min-w-0 space-y-3 rounded-xl border bg-background p-4 text-sm" data-testid="project-work-owner-controls">
       <h3 id={`${id}-title`} class="font-semibold">{copy().ownerControls}</h3>
       <p>{copy().actualState}: <strong data-testid="work-authoritative-state">{copy().states[props.work.state]}</strong>{
-        props.work.paused === true ? ` · ${copy().paused}` : props.work.paused === null ? ` · ${copy().pauseUnknown}` : ""
+        !props.acceptanceOnly && (props.work.paused === true ? ` · ${copy().paused}` : props.work.paused === null ? ` · ${copy().pauseUnknown}` : "")
       }</p>
-      <p class="text-xs text-muted-foreground">{copy().actualStateHelp}</p>
+      <Show when={!props.acceptanceOnly}><p class="text-xs text-muted-foreground">{copy().actualStateHelp}</p></Show>
       <Show when={!props.owner}><p role="status">{copy().ownerRequired}</p></Show>
-      <div class="flex flex-wrap gap-2">
-        <For each={["pause", "resume", "cancel"] as const}>{(action) => (
-          <div class="min-w-0 max-w-full space-y-1">
-            <Button type="button" size="sm" variant={action === "cancel" ? "destructive" : "outline"}
-              disabled={!allowed(action)} onClick={() => requestAction(action)}>{copy()[action]}</Button>
-            <Show when={!props.capabilities[action].available} fallback={
-              <Show when={!commandMatches(props.commands[action], props.work)}><p class="max-w-xs text-xs text-muted-foreground">{copy().unavailableContext}</p></Show>
-            }><p class="max-w-xs break-words text-xs text-muted-foreground">{capabilityReason(props.capabilities[action], copy().unsupported)}</p></Show>
-          </div>
-        )}</For>
-      </div>
+      <Show when={!props.acceptanceOnly}>
+        <div class="flex flex-wrap gap-2">
+          <For each={["pause", "resume", "cancel"] as const}>{(action) => (
+            <div class="min-w-0 max-w-full space-y-1">
+              <Button type="button" size="sm" variant={action === "cancel" ? "destructive" : "outline"}
+                disabled={!allowed(action)} onClick={() => requestAction(action)}>{copy()[action]}</Button>
+              <Show when={!props.capabilities[action].available} fallback={
+                <Show when={!commandMatches(props.commands[action], props.work)}><p class="max-w-xs text-xs text-muted-foreground">{copy().unavailableContext}</p></Show>
+              }><p class="max-w-xs break-words text-xs text-muted-foreground">{capabilityReason(props.capabilities[action], copy().unsupported)}</p></Show>
+            </div>
+          )}</For>
+        </div>
+      </Show>
       <div class="min-w-0 space-y-2 border-t pt-3">
-        <Show when={props.acceptance}>{(current) => (
-          <>
-            <p class="break-all">{copy().submission}: {current().submissionId}</p>
-            <p class="font-medium">{copy().evidence}</p>
-            <Show when={current().evidence.length} fallback={<p>{copy().evidenceNotRecorded}</p>}>
-              <ul class="list-inside list-disc break-words"><For each={current().evidence}>{(item) => <li>{item}</li>}</For></ul>
-            </Show>
-            <p class="font-medium">{copy().unverified}</p>
-            <Show when={current().unverifiedItems.length} fallback={<p class="text-muted-foreground">{copy().noUnverifiedRecorded}</p>}>
-              <ul class="list-inside list-disc break-words"><For each={current().unverifiedItems}>{(item) => <li>{item}</li>}</For></ul>
-            </Show>
-          </>
-        )}</Show>
-        <p class="text-xs text-muted-foreground">{copy().userAcceptance}</p>
-        <Show when={!acceptanceSafe()}><p role="status" class="text-xs text-muted-foreground">{copy().completionGuard}</p></Show>
-        <Show when={!props.capabilities.accept.available}><p role="status" class="text-xs text-muted-foreground">{capabilityReason(props.capabilities.accept, copy().unsupported)}</p></Show>
-        <label class="flex items-start gap-2">
-          <input type="checkbox" class="mt-1" checked={confirmed()} disabled={!props.owner || !props.capabilities.accept.available || !acceptanceSafe() || busy()}
-            onChange={(event) => {
-              const confirmation = event.currentTarget
-              confirm(confirmation.checked)
-              confirmation.checked = confirmed()
-            }} />
-          <span>{copy().acceptanceConfirmation}</span>
-        </label>
-        <Button type="button" size="sm" disabled={!allowed("accept")} onClick={() => requestAction("accept")}>{copy().accept}</Button>
+        <Show when={!props.acceptanceOnly || props.work.state !== "accepted"}>
+          <Show when={props.acceptance}>{(current) => (
+            <>
+              <p class="break-all">{copy().submission}: {current().submissionId}</p>
+              <p class="font-medium">{copy().evidence}</p>
+              <Show when={current().evidence.length} fallback={<p>{copy().evidenceNotRecorded}</p>}>
+                <ul class="list-inside list-disc break-words"><For each={current().evidence}>{(item) => <li>{item}</li>}</For></ul>
+              </Show>
+              <p class="font-medium">{copy().unverified}</p>
+              <Show when={current().unverifiedItems.length} fallback={<p class="text-muted-foreground">{copy().noUnverifiedRecorded}</p>}>
+                <ul class="list-inside list-disc break-words"><For each={current().unverifiedItems}>{(item) => <li>{item}</li>}</For></ul>
+              </Show>
+            </>
+          )}</Show>
+          <p class="text-xs text-muted-foreground">{copy().userAcceptance}</p>
+          <Show when={!acceptanceSafe()}><p role="status" class="text-xs text-muted-foreground">{copy().completionGuard}</p></Show>
+          <Show when={!props.acceptanceOnly && !props.capabilities.accept.available}>
+            <p role="status" class="text-xs text-muted-foreground">{capabilityReason(props.capabilities.accept, copy().unsupported)}</p>
+          </Show>
+          <label class="flex items-start gap-2">
+            <input type="checkbox" class="mt-1" checked={confirmed()} disabled={!props.owner || !props.capabilities.accept.available || !acceptanceSafe() || busy()}
+              onChange={(event) => {
+                const confirmation = event.currentTarget
+                confirm(confirmation.checked)
+                confirmation.checked = confirmed()
+              }} />
+            <span>{copy().acceptanceConfirmation}</span>
+          </label>
+          <Button type="button" size="sm" disabled={!allowed("accept")} onClick={() => requestAction("accept")}>{copy().accept}</Button>
+        </Show>
         <Show when={props.work.state === "accepted" && props.acceptedByUser}><p class="font-medium">{copy().acceptedByUser}</p></Show>
       </div>
       <WorkRequestFeedback status={props.request} guard={guard} copy={copy()} onReload={props.onReload} onReconcile={props.onReconcile} />
