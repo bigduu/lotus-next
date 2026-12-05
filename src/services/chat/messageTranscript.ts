@@ -36,13 +36,39 @@ const utf8 = new TextEncoder()
 const bytesEqual = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length && left.every((value, index) => value === right[index])
 
-const applyDelta = (current: string, offset: number, content: string): string | null => {
-  const currentBytes = utf8.encode(current)
-  const deltaBytes = utf8.encode(content)
-  if (offset > currentBytes.length) return null
-  if (offset === currentBytes.length) return current + content
-  const existing = currentBytes.slice(offset, offset + deltaBytes.length)
-  return bytesEqual(existing, deltaBytes) ? current : null
+// Only locally produced message objects are recorded. A snapshot or a changed
+// string establishes its byte length from its actual contents on first use.
+const messageBytes = new WeakMap<VisibleMessageItem, { content: string; length: number }>()
+
+const applyDelta = (
+  current: VisibleMessageItem | undefined,
+  event: Extract<MessageChannelEvent, { type: "delta" }>,
+): VisibleMessageItem | null => {
+  const previous = current?.content ?? ""
+  const cached = current && messageBytes.get(current)
+  const length = cached?.content === previous ? cached.length : utf8.encode(previous).length
+  if (event.offset > length) return null
+  const delta = utf8.encode(event.content)
+  if (event.offset < length) {
+    const existing = utf8.encode(previous).subarray(event.offset, event.offset + delta.length)
+    return current && bytesEqual(existing, delta) ? current : null
+  }
+
+  const next = {
+    id: event.message_id,
+    content: previous + event.content,
+    created_at: current?.created_at ?? event.created_at,
+  }
+  let nextLength = length + delta.length
+  // Two isolated UTF-16 surrogates encode as six replacement bytes. Once
+  // joined into a single code point they occupy four UTF-8 bytes.
+  const first = event.content.charCodeAt(0)
+  if (first >= 0xdc00 && first <= 0xdfff) {
+    const last = previous.charCodeAt(previous.length - 1)
+    if (last >= 0xd800 && last <= 0xdbff) nextLength -= 2
+  }
+  messageBytes.set(next, { content: next.content, length: nextLength })
+  return next
 }
 
 const mergeReplay = (
@@ -151,20 +177,14 @@ export const applyMessageChannelEvent = (
   }
 
   const index = state.live.findIndex((message) => message.id === event.message_id)
-  const current = index >= 0 ? state.live[index] : null
-  const content = applyDelta(current?.content ?? "", event.offset, event.content)
-  if (content === null) {
+  const nextMessage = applyDelta(state.live[index], event)
+  if (nextMessage === null) {
     return {
       ...state,
       liveVersion: event.version,
       needsReconcile: true,
       reconcileRevision: state.reconcileRevision + 1,
     }
-  }
-  const nextMessage: VisibleMessageItem = {
-    id: event.message_id,
-    content,
-    created_at: current?.created_at ?? event.created_at,
   }
   const live = [...state.live]
   if (index >= 0) live[index] = nextMessage
