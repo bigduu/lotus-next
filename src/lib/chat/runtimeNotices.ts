@@ -4,6 +4,7 @@
 export interface RuntimeNoticeInfo {
   runtimeKind: string
   execSessionId?: string
+  runId?: string
 }
 
 /** Exact frozen producer text prefix (pipeline notice), for channels that
@@ -22,9 +23,11 @@ export function runtimeNoticeFromMetadata(
 ): RuntimeNoticeInfo | null {
   if (metadata && typeof metadata === "object" && metadata.runtime_kind === "background_exec_wait") {
     const handle = metadata.exec_session_id
+    const runId = metadata.source === "runtime" && typeof metadata.run_id === "string" ? metadata.run_id : undefined
     return {
       runtimeKind: "background_exec_wait",
       execSessionId: typeof handle === "string" && handle ? handle : undefined,
+      ...(runId ? { runId } : {}),
     }
   }
   const text = content ?? ""

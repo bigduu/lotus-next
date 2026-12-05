@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createRunDiagnostics, downloadRunDiagnostics } from "./runDiagnostics"
+import { createRunDiagnostics, downloadRunDiagnostics, serializeRunDiagnostics } from "./runDiagnostics"
 import type { RunDiagnosticsSubject } from "./runDiagnosticId"
 import { diagnosticFixture, diagnosticFixtureError, timeoutDiagnosticFixture, timeoutDiagnosticFixtureError } from "@services/chat/runDiagnostic.testFixtures"
 
@@ -18,7 +18,11 @@ describe("local allowlist diagnostic report", () => {
       model:"gpt-6-astra", failure_stage:"transport_idle", deadline_ms:120000, last_transport_ms_ago:120002,
       last_semantic_ms_ago:120002, semantic_output_started:true, retry_safe:false, request_id:null,
       attempt:null, attempt_limit:null, status:null, total_budget_ms:null, retry_stop_reason:null })
-    expect(JSON.stringify(report)).not.toContain("Stream timed out")
+    expect(report.error).toBe(timeoutDiagnosticFixtureError)
+    const exported = JSON.parse(serializeRunDiagnostics(report))
+    expect(exported.diagnostic.retry_safe).toBe(false)
+    expect(exported.diagnostic).not.toHaveProperty("attempt")
+    expect(exported.diagnostic).not.toHaveProperty("request_id")
     const legacy = createRunDiagnostics({ ...current, diagnosticId:null, liveDiagnostic:null },sid,runtime,now)!
     expect(legacy.diagnostic).toMatchObject({ source:"not_provided", deadline_ms:null, model:null, retry_safe:null })
     const refreshed = createRunDiagnostics(current,sid,runtime,now,{ diagnostic:null,source:"canonical_read",canonicalStatus:"not_provided" })!
@@ -26,12 +30,12 @@ describe("local allowlist diagnostic report", () => {
       last_semantic_ms_ago:null, semantic_output_started:null, retry_safe:null, model:null })
   })
 
-  it("exports finite v2 fields without raw error/failure text and never resurrects live data on a missing refresh", () => {
+  it("exports the validated request error and withdraws live details after a missing refresh", () => {
     const current = { ...subject, errorBinding:diagnosticFixtureError, liveDiagnostic:diagnosticFixture(sid) }
     const live = createRunDiagnostics(current,sid,runtime,now)!
     expect(live.diagnostic).toMatchObject({ source:"live_event",attempt:1,attempt_limit:4,retry_stop_reason:"time_budget_exhausted",canonical_status:"not_checked" })
-    expect(JSON.stringify(live)).not.toContain("initial response headers timed out")
-    expect(JSON.stringify(live)).not.toContain("Try again later")
+    expect(live.error).toBe(diagnosticFixtureError.replace(/^LLM error: /, ""))
+    expect(JSON.parse(serializeRunDiagnostics(live)).diagnostic.remaining_budget_ms).toBe(0)
     expect(createRunDiagnostics(current,sid,runtime,now,{ diagnostic:null,source:"canonical_read",canonicalStatus:"not_provided" })!.diagnostic.failure_stage).toBeNull()
     expect(createRunDiagnostics(current,sid,runtime,now,{ diagnostic:diagnosticFixture(sid),source:"canonical_read",canonicalStatus:"changed" })).toBeNull()
   })
@@ -39,14 +43,16 @@ describe("local allowlist diagnostic report", () => {
   it("excludes raw errors and all ambient/private fields rather than redacting a dump", () => {
     const sensitive = "PRIVATE_SENTINEL_do_not_export"
     const report = createRunDiagnostics({
-      ...subject, messages: [sensitive], error: sensitive, rawError: "Diagnostic ID: " + id + ". " + sensitive,
+      ...subject, errorBinding: `LLM error: API error: HTTP 401: ${sensitive}`,
+      messages: [sensitive], error: sensitive, rawError: "Diagnostic ID: " + id + ". " + sensitive,
       token: sensitive, tools: [{ arguments: sensitive, result: sensitive }], screenshot: sensitive,
     } as RunDiagnosticsSubject, sid, {
       ...runtime, auth: { cookie: sensitive, apiKey: sensitive }, endpoints: { origin: "https://" + sensitive },
       config: { workspace_path: sensitive }, headers: { authorization: sensitive }, console: sensitive,
       artifact: { ...runtime.artifact, key: sensitive }, host: { ...runtime.host, pid: 123, path: sensitive },
     }, now)!
-    expect(JSON.stringify(report)).not.toContain(sensitive)
+    expect(serializeRunDiagnostics(report)).not.toContain(sensitive)
+    expect(report.error).toContain("HTTP 401")
     expect(report).toMatchObject({
       schema_version: 1, collected_at: now,
       frontend: { package_name: "@bigduu/lotus-next", version: "2026.10.19", source_revision: "a".repeat(40), host_kind: "browser" },
