@@ -306,6 +306,55 @@ describe("Solid owned streams without a terminal frame", () => {
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { receipt: "queued", terminal: "error" },
+    { receipt: "accepted", terminal: "cancelled" },
+  ])("settles $receipt input when its background run reaches $terminal without an answer", async ({ receipt, terminal }) => {
+    publish({ isRunning: false })
+    const messageId = "queued-user"
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: receipt, message_id: messageId })
+    const chat = await submit()
+    const cursor = vi.mocked(agentClient.getHistory)
+    read().mockResolvedValue(detail({ activity: "terminal", last_run_status: "error", last_run_error: "Previous run failed" }))
+    await advance(5_000)
+    expect(chat.sending).toBe(true)
+    expect(chat.sendFailure).toBeNull()
+
+    cursor.mockResolvedValue({ session_id: id, cursor_found: true, is_delta: true, truncated: false, messages: [] })
+    read().mockResolvedValue(detail({ activity: "terminal", last_run_status: terminal, last_run_error: "Background model failed" }))
+    const before = history().mock.calls.length
+    await advance(10_000)
+    expect(chat.sending).toBe(false)
+    if (terminal === "error") expect(chat.sendFailure).toMatchObject({
+      kind: "generation-failed", sessionId: id, message: "Background model failed",
+    })
+    else expect(chat.sendFailure).toBeNull()
+    expect(cursor.mock.calls.every(([, query]) => typeof query === "object" && query.requireCursor === messageId)).toBe(true)
+    expect(history()).toHaveBeenCalledTimes(before + 1)
+    const calls = cursor.mock.calls.length
+    await advance(30_000)
+    expect(cursor).toHaveBeenCalledTimes(calls)
+    expect(subscriptions()).toHaveLength(0)
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves the queued input pending when the terminal status may belong to a newer input", async () => {
+    publish({ isRunning: false })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "queued-user" })
+    const chat = await submit()
+    const delta = { session_id: id, cursor_found: true, is_delta: true, truncated: false, messages: [] }
+    const cursor = vi.mocked(agentClient.getHistory)
+    cursor.mockResolvedValueOnce(delta).mockResolvedValueOnce({ ...delta,
+      messages: [{ id: "later-user", role: "user", content: "Another input", created_at: at }],
+    })
+    read().mockResolvedValue(detail({ activity: "terminal", last_run_status: "error", last_run_error: "Different input failed" }))
+    await advance(5_000)
+    expect(cursor).toHaveBeenCalledTimes(2)
+    expect(chat.sending).toBe(true)
+    expect(chat.sendFailure).toBeNull()
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+  })
+
   it("recovers a queued input after a missed feed change and releases its fallback reader", async () => {
     publish({ isRunning: false })
     vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "queued-user" })

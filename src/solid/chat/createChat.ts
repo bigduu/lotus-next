@@ -1,4 +1,4 @@
-import { hasSubmittedReply, queuedInputId, waitForQueuedReply } from "./queuedReply"
+import { hasSubmittedReply, queuedInputId, waitForQueuedOutcome } from "./queuedReply"
 import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
@@ -28,6 +28,7 @@ import {
   type PermissionDecisionRequest,
   type ReasoningEffort,
   type SessionPermissionMode,
+  type SessionSummary,
 } from "@services/chat/AgentService"
 import { canStartLocalTextChat, isLocalTextChatId } from "@services/chat/localTextChat"
 import { permissionDecisionFor } from "@services/chat/permissionDecision"
@@ -1536,24 +1537,6 @@ export function createChat(
         }
       }
 
-      const queuedMessageId = queuedInputId(opts?.chatReceipt)
-      if (queuedMessageId) {
-        // The agent channel replays the previous run until the background owner starts this input.
-        // With no run identity, only the canonical answer to the acknowledged message can settle it.
-        const recoverInteraction = async () => {
-          const scope = navigationRef.current
-          if (ownsRunEvent() && scope.sessionId === runSid && !questionStateRef.current.question && !questionSubmitRef.current)
-            await reconcileQuestion(scope)
-        }
-        try {
-          if (await waitForQueuedReply(runSid, queuedMessageId, ac.signal, recoverInteraction) && ownsRunEvent()) {
-            if (opts?.pendingOperationId !== undefined) clearPendingOperation(opts.pendingOperationId)
-            stopStream(null, operationId)
-          }
-        } finally { releaseSubscription() }
-        return
-      }
-
       const refreshLocalRunStatus = () => localTextRun ? agentClient.getSession(runSid).then(({ session }) => {
         if (!ownsStream() || session.id !== runSid || getBackendStorageScope() !== backendScope) return
         appStore.setState((state) => mergeSessionsList(state, [session], { kind: "upsert" }))
@@ -1698,6 +1681,40 @@ export function createChat(
         })()
       }
 
+      const settleSessionFailure = async (session: SessionSummary, historyReady: boolean) => {
+        const decoder = session.last_run_diagnostic == null ? null : await import("@services/chat/runDiagnostic").catch(() => null)
+        if (!ownsRunEvent()) return
+        const message = toFailureMessage(session.last_run_error)
+        const diagnostic = decoder && message ? decoder.decodeRunDiagnostic(session.last_run_diagnostic, runSid, message) : null
+        settleFailed(historyReady, session.last_run_error, diagnostic)
+      }
+
+      const queuedMessageId = queuedInputId(opts?.chatReceipt)
+      if (queuedMessageId) {
+        // The agent channel can replay the predecessor before the queued input starts.
+        const recoverInteraction = async () => {
+          const scope = navigationRef.current
+          if (ownsRunEvent() && scope.sessionId === runSid && !questionStateRef.current.question && !questionSubmitRef.current)
+            await reconcileQuestion(scope)
+        }
+        try {
+          const outcome = await waitForQueuedOutcome(runSid, queuedMessageId, ac.signal, recoverInteraction)
+          if (!outcome || !ownsRunEvent() || getBackendStorageScope() !== backendScope) return
+          if (outcome.kind === "completed") {
+            settleCompleted(true)
+          } else {
+            appStore.setState((state) => mergeSessionsList(state, [outcome.session], { kind: "upsert" }))
+            if (outcome.kind === "cancelled") settleCancelled()
+            else await settleSessionFailure(outcome.session, false)
+          }
+          await terminal.settlement
+        } finally {
+          releaseSubscription()
+          ac.abort()
+        }
+        return
+      }
+
       // A fenced-out runner can disappear without publishing either a semantic
       // terminal or a WS terminal control. Owned sends must reconcile too:
       // their `sending` flag otherwise prevents the passive recovery effect.
@@ -1771,12 +1788,7 @@ export function createChat(
           // composer can send again; this never stops the backend task.
           else if (session.last_run_status === "suspended"
               || session.last_run_status === "completed" && (durableReply || hasReply)) settleCompleted(true)
-          else {
-            const decoder = session.last_run_diagnostic == null ? null : await import("@services/chat/runDiagnostic").catch(() => null)
-            const message = toFailureMessage(session.last_run_error)
-            const diagnostic = decoder && message ? decoder.decodeRunDiagnostic(session.last_run_diagnostic, runSid, message) : null
-            settleFailed(historyReady, session.last_run_error, diagnostic)
-          }
+          else await settleSessionFailure(session, historyReady)
           ac.abort()
         } catch (err) {
           observedIdle = false
