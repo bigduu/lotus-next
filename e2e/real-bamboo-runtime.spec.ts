@@ -155,8 +155,12 @@ test("isolated Bamboo runtime exposes the canonical contract", async () => {
       `/api/v1/execute/${encodeURIComponent(sessionId)}`,
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/execute`,
     ]) {
-      const response = await fetchJson(new URL(endpoint, baseUrl), { method: "POST" });
+      const response = await fetch(new URL(endpoint, baseUrl), {
+        method: "POST",
+        signal: AbortSignal.timeout(30_000),
+      });
       expect(response.status).toBe(404);
+      await response.body?.cancel();
     }
   }
 
