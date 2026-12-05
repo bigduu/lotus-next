@@ -62,6 +62,7 @@ export type AgentEventType =
   | "execution_started"
   | "runner_progress"
   | "upstream_retry_scheduled"
+  | "upstream_connection_retry"
   | "goal_status_changed"
   | "complete"
   | "cancelled"
@@ -423,6 +424,8 @@ export interface AgentEvent {
   round_count?: number;
   http_status?: number;
   retry_delay_ms?: number;
+  waiting?: boolean;
+  retry_at?: string | null;
   // SessionTitleUpdated event
   title_version?: number;
   title_generated?: boolean;
@@ -1285,6 +1288,7 @@ export interface SessionPinnedUpdatedEvent {
 }
 
 export interface AgentEventHandlers {
+  onAgentObservationGap?: () => void;
   onToken?: (content: string) => void;
   onReasoningToken?: (content: string) => void;
   onToolToken?: (toolCallId: string, content: string) => void;

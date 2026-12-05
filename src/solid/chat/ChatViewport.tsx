@@ -22,6 +22,7 @@ import { createMessageActions, type MessageNotice } from "./message-actions/crea
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { placeTimelineAttachments, type TimelineAttachment, type TimelineHistoryEntry } from "./interactions/timelineAttachments"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
+import { createProviderConnection, ProviderConnectionStatus } from "./status/ProviderConnectionStatus"
 
 type Chat = ReturnType<typeof createChat>
 
@@ -89,13 +90,18 @@ export function ChatViewport(props: {
     return queued.filter(({ message }) => !admittedIds.has(message.id))
   })
   const wait = createMemo(() => transcriptWorkWait(props.chat))
+  const providerConnection = createProviderConnection(() => {
+    const session = props.chat.currentChat
+    return props.pageVisible !== false && session?.id === props.chat.currentSessionId
+      && (session?.isRunning || props.chat.sending) ? session : undefined
+  })
   const showCommandWait = () => !props.chat.streaming && wait().command
   const live = createMemo(() => {
     renderProbe.count("app.MessageList")
     const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || props.chat.streamPhase === "streaming")
     return buildLiveItems(
       props.chat.transcriptLiveSegments, props.chat.streaming, props.chat.streamingReasoning,
-      !showCommandWait() && (generating || wait().yielded),
+      !providerConnection() && !showCommandWait() && (generating || wait().yielded),
       wait().delegationHint ? text("process_waiting_for_subagents") : props.chat.streamStatus, text, queuedMessages(),
     )
   })
@@ -131,7 +137,7 @@ export function ChatViewport(props: {
   onSettled(() => () => loadRequest?.controller.abort())
   // Removing a pending bubble can clamp scrollTop before the virtual row is
   // measured. Restore the bottom after this DOM commit, before the next paint.
-  createEffect(() => [timeline(), pending(), live(), visibleQueue()] as const, () => queueMicrotask(sticky.align))
+  createEffect(() => [timeline(), pending(), live(), visibleQueue(), providerConnection()] as const, () => queueMicrotask(sticky.align))
   createEffect(() => props.followRequest, (request) => {
     if (request) sticky.resume()
   })
@@ -257,6 +263,9 @@ export function ChatViewport(props: {
               <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live afterProcess={afterProcess}
                 onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
             )}</For>
+            <Show when={providerConnection()}>{(current) => (
+              <ProviderConnectionStatus wait={current()} />
+            )}</Show>
             <For each={visibleQueue()} keyed={(entry) => entry.message.id}>{(entry) => {
               const sessionId = untrack(() => props.chat.currentSessionId)
               return (

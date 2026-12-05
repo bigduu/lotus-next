@@ -400,6 +400,7 @@ interface SocketLiveness {
   socket: WebSocket;
   /** Published run starts observed by each currently subscribed agent channel. */
   agentStarts: Map<string, AgentEvent>;
+  agentConnectionRetries: Map<string, AgentEvent>;
   phase: "awaiting-welcome" | "subscribing" | "ready";
   lastFrameAt: number;
   pingSent: boolean;
@@ -787,6 +788,7 @@ const startAwaitingWelcome = (ws: WebSocket): SocketLiveness => {
   const liveness: SocketLiveness = {
     socket: ws,
     agentStarts: new Map(),
+    agentConnectionRetries: new Map(),
     phase: "awaiting-welcome",
     lastFrameAt: Date.now(),
     pingSent: false,
@@ -1199,12 +1201,15 @@ const handleFrame = (
     if (control) {
       // A gap can hide the end of one run and the start of its successor.
       liveness?.agentStarts.delete(ch);
+      liveness?.agentConnectionRetries.delete(ch);
       if (control.type === "terminal") {
         debugLog("[v2Stream]", "agent.terminal", { ch, subscribers: subscribers.size });
         // resolve() mutates the set (removes the subscriber) — snapshot first.
         for (const channel of [...subscribers]) {
           channel.resolve();
         }
+      } else {
+        for (const channel of subscribers) channel.handlers.onAgentObservationGap?.();
       }
       return;
     }
@@ -1214,6 +1219,7 @@ const handleFrame = (
     }
     const agentEvent = event as AgentEvent;
     if (agentEvent?.type === "execution_started") {
+      if (liveness?.agentStarts.get(ch)?.run_id !== agentEvent.run_id) liveness?.agentConnectionRetries.delete(ch);
       if (
         agentEvent.session_id === ch.slice("agent.".length) &&
         typeof agentEvent.run_id === "string" &&
@@ -1223,9 +1229,13 @@ const handleFrame = (
       } else {
         liveness?.agentStarts.delete(ch);
       }
+    } else if (agentEvent?.type === "upstream_connection_retry"
+      && agentEvent.run_id && agentEvent.run_id === liveness?.agentStarts.get(ch)?.run_id) {
+      liveness.agentConnectionRetries.set(ch, { ...agentEvent });
     } else if (isTerminalReason(agentEvent?.type)) {
       // A root terminal event can arrive while children keep the wire channel open.
       liveness?.agentStarts.delete(ch);
+      liveness?.agentConnectionRetries.delete(ch);
     }
     for (const channel of [...subscribers]) {
       dispatchAgentEvent(channel, agentEvent);
@@ -1421,6 +1431,7 @@ export const subscribeAgent = (
       if (!subscribers || subscribers.size === 0) {
         agentChannels.delete(ch);
         socketLiveness?.agentStarts.delete(ch);
+        socketLiveness?.agentConnectionRetries.delete(ch);
         if (isSocketReady()) send({ type: "unsubscribe", ch });
         closeIfIdle();
       }
@@ -1441,6 +1452,8 @@ export const subscribeAgent = (
     } else if (!isFirstSubscriber) {
       const started = socketLiveness?.agentStarts.get(ch);
       if (started) dispatchAgentEvent(subscriber, { ...started });
+      const connectionRetry = socketLiveness?.agentConnectionRetries.get(ch);
+      if (connectionRetry) dispatchAgentEvent(subscriber, { ...connectionRetry });
     }
   } else {
     connect();

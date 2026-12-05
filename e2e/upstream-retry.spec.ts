@@ -1,10 +1,10 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 // Synthetic HTTP and WebSocket responses only; no provider or user data is used.
 const sid = "all-surface-session", at = "2026-10-27T00:00:00Z", originalRun = "synthetic-original-run"
-type Options = { supported?: boolean; abortConfirmation?: boolean; refuseConfirmation?: boolean; expires?: number; error?: boolean }
+type Options = { supported?: boolean; abortConfirmation?: boolean; refuseConfirmation?: boolean; expires?: number; error?: boolean; transport?: boolean }
 async function fixture(page: Page, options: Options = {}) {
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -12,17 +12,39 @@ async function fixture(page: Page, options: Options = {}) {
     localStorage.setItem("lotus_next_last_session", id)
   }, sid)
   const runtime = await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
-  let supported = options.supported !== false, reads = 0, activeRun: string | null = null, offer = true
+  let supported = options.supported !== false, reads = 0, activeRun: string | null = options.transport ? originalRun : null, offer = true
+  let socket: WebSocketRoute | undefined, pendingWelcome: WebSocketRoute | undefined, seq = 0, paused = false
+  let transportWaiting = true
   const cancelledRuns: string[] = []
   const writes: { path: string; body: unknown; run: string | undefined }[] = []
   const session = { id: sid, title: "Synthetic connection retry", kind: "root", title_version: 1,
     root_session_id: sid, parent_session_id: null, spawn_depth: 0, pinned: false,
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     created_at: at, updated_at: at, last_activity_at: at, message_count: 2, workspace_path: "/workspace/synthetic",
-    permission_mode: "default", bypass_permissions: false, is_running: false,
-    last_run_status: options.error ? "error" : "completed", last_run_error: options.error ? "Synthetic connection error" : null,
+    permission_mode: "default", bypass_permissions: false, is_running: options.transport === true,
+    last_run_status: options.transport ? "running" : options.error ? "error" : "completed", last_run_error: options.error ? "Synthetic connection error" : null,
     subagent_count: 0, root_orchestration_only: false, thinking_mode: "standard",
     root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64) }
+  const emit = (event: object) => socket!.send(JSON.stringify({ ch: `agent.${sid}`, seq: ++seq, event }))
+  const reportConnection = (runId: string, waiting: boolean, waitMs = 90000) => emit({
+    type: "upstream_connection_retry", run_id: runId, waiting,
+    retry_at: waiting ? new Date(Date.now() + waitMs).toISOString() : null,
+  })
+  if (options.transport) await page.routeWebSocket(/.*/, (ws) => {
+    socket = ws
+    ws.onMessage((raw) => {
+      const message = JSON.parse(String(raw)) as { type: string; ch?: string }
+      if (message.type === "hello") {
+        if (paused) pendingWelcome = ws
+        else ws.send(JSON.stringify({ type: "welcome" }))
+      }
+      if (message.type === "ping") ws.send(JSON.stringify({ type: "pong" }))
+      if (message.type === "subscribe" && message.ch === `agent.${sid}`) {
+        emit({ type: "execution_started", session_id: sid, run_id: originalRun, started_at: at })
+        reportConnection(originalRun, transportWaiting)
+      }
+    })
+  })
   await page.route("**/api/v1/**", async (route) => {
     const req = route.request(), path = new URL(req.url()).pathname
     if (req.method() !== "GET") writes.push({ path, body: req.postData() ? req.postDataJSON() : null, run: req.headers()["bamboo-run-id"] })
@@ -42,7 +64,7 @@ async function fixture(page: Page, options: Options = {}) {
     if (path === `/api/v1/task/${sid}`) return route.fulfill({ json: { session_id: sid, items: [] } })
     if (path === `/api/v1/respond/${sid}/pending`) return route.fulfill({ json: { has_pending_question: false } })
     if (path === "/api/v1/chat" && req.method() === "POST") return route.fulfill({ json: { session_id: sid, message_id: "synthetic-user", status: "success" } })
-    if (path === `/api/v1/execute/${sid}/retry` && req.method() === "GET") return route.fulfill({ json: activeRun && offer
+    if (path === `/api/v1/execute/${sid}/retry` && req.method() === "GET") return route.fulfill({ json: activeRun && offer && !options.transport
       ? { session_id: sid, run_id: activeRun, status: "retry_waiting", expires_in_ms: options.expires ?? 300000, confirming: false }
       : { session_id: sid, status: "unavailable" } })
     if (path === `/api/v1/execute/${sid}` && req.method() === "POST") {
@@ -78,8 +100,58 @@ async function fixture(page: Page, options: Options = {}) {
     await expect.poll(() => writes.filter((entry) => entry.path === `/api/v1/execute/${sid}`).length).toBe(1)
   }
   return { runtime, writes, cancelledRuns, start, get reads() { return reads },
-    withdraw() { supported = false }, replaceRun(id: string) { activeRun = id } }
+    withdraw() { supported = false }, replaceRun(id: string) { activeRun = id },
+    pauseObservation() {
+      paused = true
+      return socket!.close({ code: 1012, reason: "fixture connection interrupted" })
+    },
+    restoreObservation() {
+      paused = false
+      pendingWelcome?.send(JSON.stringify({ type: "welcome" }))
+      pendingWelcome = undefined
+    },
+    reportConnection,
+    recoverModel() { transportWaiting = false; reportConnection(originalRun, false) },
+    failModel() {
+      transportWaiting = false
+      session.is_running = false
+      session.last_run_status = "error"
+      session.last_run_error = "The model connection timed out"
+      emit({ type: "error", message: session.last_run_error, run_id: originalRun })
+    },
+  }
 }
+test("model connection waiting is confirmed again after reconnect and clears on recovery or failure", async ({ page }, info) => {
+  if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
+  const f = await fixture(page, { transport: true })
+  const status = page.locator("[data-provider-connection-status]")
+  await expect(status).toContainText("Waiting for the model connection")
+  await expect(status).toContainText("Automatic retry at")
+  await expect(page.getByText("Thinking...", { exact: true })).toHaveCount(0)
+  await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
+  expect(await status.evaluate((element) => element.scrollWidth)).toBe(await status.evaluate((element) => element.clientWidth))
+  await page.screenshot({ path: info.outputPath("provider-connection-waiting.png"), animations: "disabled", scale: "css" })
+
+  await f.pauseObservation()
+  await expect(status).toHaveText("Model connection status unconfirmed")
+  f.restoreObservation()
+  await expect(status).toContainText("Waiting for the model connection")
+
+  f.recoverModel()
+  await expect(status).toHaveCount(0)
+  f.reportConnection("obsolete-provider-run", true)
+  await expect(status).toHaveCount(0)
+
+  f.reportConnection(originalRun, true, -100)
+  await expect(status).toContainText("Reconnecting to the model")
+  f.failModel()
+  await expect(status).toHaveCount(0)
+  await expect(page.getByRole("alert").getByText("Technical details")).toBeVisible()
+  await page.getByRole("alert").getByText("Technical details").click()
+  await expect(page.getByText("The model connection timed out", { exact: true })).toBeVisible()
+  expect(executeWrites(f.writes)).toHaveLength(0)
+})
+
 const action = (page: Page) => page.getByRole("button", { name: "Retry connection until stopped", exact: true })
 const executeWrites = <T extends { path: string }>(entries: T[]) => entries.filter((entry) => entry.path === `/api/v1/execute/${sid}`)
 
