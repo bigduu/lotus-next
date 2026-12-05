@@ -1783,6 +1783,8 @@ export const uiEnUs = {
   "session_task_dag_blocked": "Blocked",
   "session_task_dag_cycle": "These tasks form a dependency cycle. Showing the task list.",
   "evaluating_task_progress_602a2eb0": "Evaluating task progress…",
+  "last_task_evaluation": "Last task evaluation",
+  "task_evaluation_based_on_earlier_state": "Evaluation based on earlier task state",
   "no_tasks_yet_da968898": "No tasks yet",
   "advanced_details_d305be8b": "Advanced details",
   "config_148d195e": "Config",
