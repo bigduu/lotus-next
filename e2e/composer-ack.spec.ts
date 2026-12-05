@@ -284,8 +284,11 @@ test("a delayed refusal does not take focus from the replacement chat", async ({
     await openNewChat(page)
     await input(page).fill("Keep the replacement chat's draft")
     await expect(input(page)).toHaveAttribute("aria-busy", "true")
-    const bounds = await search.boundingBox()
-    if (!bounds || bounds.x < 0) await page.getByRole("button", { name: "菜单", exact: true }).click()
+    const menu = page.getByRole("banner").getByRole("button", { name: "菜单", exact: true })
+    if (await menu.isVisible() && await menu.getAttribute("aria-expanded") === "false") {
+      await menu.click()
+      await expect(menu).toHaveAttribute("aria-expanded", "true")
+    }
     await search.focus()
     await expect(search).toBeFocused()
   } finally {
