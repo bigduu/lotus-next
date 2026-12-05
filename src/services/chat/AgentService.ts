@@ -26,6 +26,7 @@ const MODEL_MAINTENANCE_TIMEOUT_MS = 310_000;
 export type AgentEventType =
   | "token"
   | "reasoning_token"
+  | "local_chat_snapshot"
   | "tool_token"
   | "tool_start"
   | "tool_complete"
@@ -873,6 +874,7 @@ export interface SessionPlacement {
 
 export interface SessionSummary {
   id: string;
+  chat_transport?: "local-jsonl";
   kind: SessionKind;
   title: string;
   title_version: number;
@@ -1287,6 +1289,7 @@ export interface SessionPinnedUpdatedEvent {
 
 export interface AgentEventHandlers {
   onToken?: (content: string) => void;
+  onLocalChatSnapshot?: (text: string, reasoning: string) => void;
   onReasoningToken?: (content: string) => void;
   onToolToken?: (toolCallId: string, content: string) => void;
   onToolStart?: (toolCallId: string, toolName: string, args: Record<string, unknown>) => void;
@@ -1481,7 +1484,7 @@ export class AgentClient {
   /**
    * Send a chat message and get session ID
    */
-  async sendMessage(request: ChatRequest): Promise<ChatResponse> {
+  async sendMessage({ localMessageId, ...request }: ChatRequest & { localMessageId?: string }): Promise<ChatResponse> {
     if (isGoalResumeCommand(request.message)) {
       throw new Error("Goal resume must use the dedicated session operation.");
     }
@@ -1499,7 +1502,11 @@ export class AgentClient {
     });
     let response: ChatResponse;
     try {
-      response = await apiClient.post<ChatResponse>("chat", request);
+      response = localMessageId
+        ? await apiClient.post<ChatResponse>("chat", request, {
+            headers: { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": localMessageId },
+          })
+        : await apiClient.post<ChatResponse>("chat", request);
     } catch (error) {
       // Bamboo rejects an Unassigned new session before persistence when its
       // explicit Workspace is already registered to a Project. The structured
@@ -1512,6 +1519,12 @@ export class AgentClient {
         ...request,
         project_id: ownerProjectId,
       });
+    }
+    if (response?.status === "local_started" && (
+      !localMessageId || response.message_id !== localMessageId
+      || response.session_id !== (request.session_id ?? `local-chat-${localMessageId}`)
+    )) {
+      throw new Error("The local chat did not acknowledge the submitted turn.");
     }
     debugLog("[AgentClient]", "chat.response", {
       requestedSessionId: request.session_id ?? null,
@@ -2100,6 +2113,9 @@ export class AgentClient {
         break;
       case "reasoning_token":
         handlers.onReasoningToken?.(event.content || "");
+        break;
+      case "local_chat_snapshot":
+        handlers.onLocalChatSnapshot?.(event.content || "", event.reasoning || "");
         break;
       case "tool_token":
         handlers.onToolToken?.(event.tool_call_id || "", event.content || "");

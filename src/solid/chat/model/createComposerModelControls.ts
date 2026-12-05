@@ -64,8 +64,8 @@ export function createComposerModelControls(input: {
     defaultChatUltra: () => providerSnapshot()?.features?.chat_ultra_by_default === true,
   })
   const busy = () => modelSaving() || modelSaveActive || thinking.busy
-  const modelDisabled = () => disabled() || thinking.busy || root.unsafe
-  const readOnlyPicker = () => modelSaving() || (root.isRoot && root.unsafe && !disabled())
+  const modelDisabled = () => root.localText || disabled() || thinking.busy || root.unsafe
+  const readOnlyPicker = () => root.localText || modelSaving() || (root.isRoot && root.unsafe && !disabled())
   const rootAdmissionBlocked = () => {
     const id = sessionId()
     return thinking.blocked || Boolean(id && getRootModeFenceState(id) !== "clear")

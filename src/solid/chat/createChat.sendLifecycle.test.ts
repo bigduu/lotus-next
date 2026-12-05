@@ -109,6 +109,126 @@ afterEach(async () => {
 })
 
 describe("createChat exact two-phase acknowledgement", () => {
+  it("subscribes to a started local chat without executing it and replaces a replayed preview", async () => {
+    const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const sessionId = `local-chat-${messageId}`
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({
+      session_id: sessionId, message_id: messageId, status: "local_started",
+    })
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(async () => {
+      await expect(chat.send("start local", { thinkingMode: "standard" })).resolves.toMatchObject({
+        kind: "accepted", sessionId,
+      })
+    })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(Object), expect.any(AbortController))
+    await settleChat(async () => {
+      handlers?.onToken?.("first")
+      handlers?.onLocalChatSnapshot?.("first replay", "thought")
+      handlers?.onToken?.(" tail")
+    })
+    await vi.waitFor(() => expect(chat.streaming).toBe("first replay tail"))
+    expect(chat.streamingReasoning).toBe("thought")
+  })
+
+  it("never applies a successor snapshot to the turn acknowledged by this pane", async () => {
+    const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const sessionId = `local-chat-${messageId}`
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({
+      session_id: sessionId, message_id: messageId, status: "local_started",
+    })
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(() => chat.send("First question", { thinkingMode: "standard" }))
+    await settleChat(() => {
+      handlers?.onExecutionStarted?.("9e8a582e-9f57-494b-9134-aef970a0e542")
+      handlers?.onLocalChatSnapshot?.("Answer to the next question", "")
+    })
+    await vi.waitFor(() => expect(chat.sending).toBe(false))
+    expect(chat.streaming).toBeNull()
+    expect(appStore.getState().loadChatHistory).toHaveBeenCalledWith(sessionId, {
+      mode: "monotonic", throwOnError: true,
+    })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("reattaches a passive local chat to the next run while its status stays running", async () => {
+    const first = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const sessionId = `local-chat-${first}`
+    appStore.setState({
+      currentSessionId: sessionId,
+      chats: [{ ...session(sessionId), kind: "root", isRunning: true, localTextChat: true }],
+    })
+    appStore.getState().markForceSubscribe(sessionId)
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(() => {
+      handlers?.onExecutionStarted?.(first)
+      handlers?.onLocalChatSnapshot?.("Previous preview", "")
+    })
+    await vi.waitFor(() => expect(chat.streaming).toBe("Previous preview"))
+    await settleChat(() => {
+      handlers?.onExecutionStarted?.("9e8a582e-9f57-494b-9134-aef970a0e542")
+      handlers?.onLocalChatSnapshot?.("Successor preview", "")
+    })
+    await vi.waitFor(() => expect(chat.streaming).toBe("Successor preview"))
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("closes a local turn once history is visible without waiting for a disk receipt", async () => {
+    const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const id = `local-chat-${messageId}`
+    const input = user(messageId, "start local")
+    const answer: Message = { id: "answer", role: "assistant", type: "text", phase: "final_answer",
+      content: "A complete reply", createdAt: timestamp }
+    const running: SessionSummary = {
+      id, kind: "root", root_session_id: id, spawn_depth: 0, title: id, title_version: 0, pinned: false,
+      model, created_at: timestamp, updated_at: timestamp, last_activity_at: timestamp,
+      message_count: 1, has_attachments: false, is_running: true, activity: "running",
+    }
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, message_id: messageId, status: "local_started" })
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(async () => {
+      await expect(chat.send(input.content, { thinkingMode: "standard" })).resolves.toMatchObject({ kind: "accepted" })
+    })
+    await settleChat(() => {
+      appStore.setState({ chats: [{ ...session(id, [input]), kind: "root", isRunning: true }] })
+      appStore.getState().applySessionSummary(id, running)
+    })
+    vi.mocked(agentClient.getSession).mockResolvedValue({ session: {
+      ...running, message_count: 2, is_running: false, activity: "idle", last_run_status: "completed",
+    } })
+    vi.mocked(appStore.getState().loadChatHistory).mockImplementationOnce(async () => publishMessages(id, [input, answer]))
+    await settleChat(() => {
+      handlers?.onLocalChatSnapshot?.(answer.content, "")
+      handlers?.onComplete?.(undefined)
+    })
+    await vi.waitFor(() => expect(chat).toMatchObject({ sending: false, streaming: null }))
+    expect(chat.messages).toEqual([input, answer])
+    expect(appStore.getState().executionBySession[id]?.phase).toBe("completed")
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)
+  })
+
   it("synchronously fences duplicate sends while the first POST is pending", async () => {
     const receipt = deferred<ChatResponse>()
     vi.mocked(agentClient.sendMessage).mockReturnValueOnce(receipt.promise)
@@ -202,9 +322,11 @@ describe("createChat exact two-phase acknowledgement", () => {
       await expect(chat.send("do not lose this")).resolves.toEqual({ kind: "unconfirmed", operationId: 1 })
     })
     expect(chat.sendFailure).toEqual({ kind: "submission-unconfirmed", operationId: 1, sessionId: id, message })
-    expect(agentClient.sendMessage).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ message: "do not lose this", session_id: id ?? undefined }),
-    )
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+    const [{ localMessageId, ...request }] = vi.mocked(agentClient.sendMessage).mock.calls[0]
+    expect(request).toMatchObject({ message: "do not lose this", session_id: id ?? undefined })
+    if (id) expect(localMessageId).toBeUndefined()
+    else expect(localMessageId).toMatch(/^[0-9a-f-]{36}$/)
     expect(chat.submissionPending).toBe(false)
     expect(chat.sending).toBe(false)
     await settleChat(() => chat.retry())
