@@ -90,6 +90,26 @@ async function setup(page: Page, messages: typeof initialHistory = initialHistor
 
 type RowGeometry = Array<{ key: string; top: number; bottom: number }>
 
+test("relative timestamps mark chat gaps and long exchanges without labeling each message", async ({ page }, testInfo) => {
+  await page.clock.setFixedTime(new Date(at(40 * 60)))
+  const messages = [0, 30, 120, 150, 480, 510, 720, 960, 1200, 1440].map((second, index) => ({
+    id: `timeline-${index}`, role: index % 2 === 0 ? "user" : "assistant",
+    content: `Timeline message ${index}`, created_at: at(second),
+  }))
+  await setup(page, messages)
+  const history = page.locator("[data-virtual-history]").first()
+  const marker = (index: number) => history.locator(`[data-history-entry-key^="message-timeline-${index}"] [data-history-timestamp]`)
+  await expect(history.locator("[data-history-timestamp]")).toHaveCount(3)
+  await expect(marker(0)).toHaveText("40分钟前")
+  await expect(marker(4)).toHaveText("32分钟前")
+  await expect(marker(9)).toHaveText("16分钟前")
+  await expect(marker(4)).toHaveAttribute("datetime", at(480))
+  await expect(marker(4)).toHaveAttribute("title", /2026/)
+  await testInfo.attach("Relative timestamps in chat history", {
+    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+  })
+})
+
 test("a folded turn never lets later rows overlap the long final report", async ({ page }) => {
   const state = await setup(page)
   const transcript = page.locator("[data-message-list-content]").first()

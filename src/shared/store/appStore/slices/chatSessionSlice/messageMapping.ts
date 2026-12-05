@@ -7,8 +7,9 @@ import {
   AssistantToolCallMessage,
   AssistantToolResultMessage,
   MessageImage,
+  type TurnStats,
 } from "@shared/types/chat";
-import { sessionDeliveryFromHistory } from "@/lib/chat/sessionDelivery";
+import { hasUserInputEnvelope, sessionDeliveryFromHistory } from "@/lib/chat/sessionDelivery";
 import { parseSessionPermissionMode, type HistoryResponse, type SessionSummary } from "@services/chat/AgentService";
 import { permissionHistoryFromMetadata } from "@services/chat/permissionDecision";
 import { apiClient } from "@services/api";
@@ -59,6 +60,17 @@ export function assistantHistoryText(
     part?.type === "text" && typeof part.text === "string" && part.text.trim() ? [part.text] : [],
   );
   return parts.length ? parts.join("\n\n") : scalar;
+}
+
+function mapTurnStats(value: unknown): TurnStats | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { completed_at, total_tokens } = value as { completed_at?: unknown; total_tokens?: unknown };
+  const completedAt = typeof completed_at === "string" && Number.isFinite(Date.parse(completed_at))
+    ? completed_at : undefined;
+  const totalTokens = typeof total_tokens === "number" && Number.isSafeInteger(total_tokens) && total_tokens >= 0
+    ? total_tokens : undefined;
+  if (completedAt !== undefined || totalTokens !== undefined) return { completedAt, totalTokens };
+  return undefined;
 }
 
 const normalizeToolName = (name: string | undefined | null): string | undefined => {
@@ -277,6 +289,7 @@ export const mapHistoryMessagesToUi = (
         isCompressed: Boolean(msg.compressed),
         compressedEventId: msg.compressed_by_event_id,
         ...(delivery ? { delivery } : {}),
+        ...(hasUserInputEnvelope(msg.id, sessionId, msg.metadata) ? { submittedByUser: true } : {}),
         ...mapMessageReferences(msg),
       };
       append(user);
@@ -372,6 +385,7 @@ export const mapHistoryMessagesToUi = (
           ? { reasoning: msg.reasoning }
           : {}),
       };
+      const turnStats = msg.phase === "final_answer" ? mapTurnStats(runtimeMetadata.turn_stats) : undefined;
       const asst: AssistantTextMessage = {
         role: "assistant",
         type: "text",
@@ -380,6 +394,7 @@ export const mapHistoryMessagesToUi = (
         content: assistantHistoryText(msg),
         ...(images.length ? { images } : {}),
         ...(msg.phase === "final_answer" || msg.phase === "commentary" ? { phase: msg.phase } : {}),
+        ...(turnStats ? { turnStats } : {}),
         metadata: Object.keys(metadata).length ? metadata : undefined,
         isCompressed: Boolean(msg.compressed),
         compressedEventId: msg.compressed_by_event_id,

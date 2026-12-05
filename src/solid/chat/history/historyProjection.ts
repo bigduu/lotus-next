@@ -1,6 +1,7 @@
 import { runtimeNoticeFromMetadata } from "@/lib/chat/runtimeNotices"
+import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import { isCompletedAnswerHandoff } from "@/lib/completedAnswerHandoff"
-import { messageOccurrenceKey, type Message, type UserMessage } from "@shared/types/chatMessages"
+import { messageOccurrenceKey, type AssistantTextMessage, type Message, type UserMessage } from "@shared/types/chatMessages"
 
 import type { createUiText } from "../../shell/uiText"
 import type { LiveSegment } from "../createChat"
@@ -84,10 +85,10 @@ export type TurnCollapseItem = {
   items: RenderItem[]
   lastIndex: number
   toolCalls: number
-  startedAt: number | null
-  finishedAt: number | null
+  durationMs?: number
+  totalTokens?: number
 }
-export type RenderItem = { kind: "msg"; m: Message; streaming?: boolean } | ProcessItem
+export type RenderItem = { kind: "msg"; m: Message; streaming?: boolean; totalTokens?: number } | ProcessItem
 export type DisplayItem = RenderItem | TurnCollapseItem
 
 function appendProcessPart(items: RenderItem[], key: string, part: ProcessPart): ProcessItem {
@@ -209,9 +210,13 @@ function isFinalAssistantResponse(item: RenderItem | undefined): item is Extract
   return Boolean(messageText(item.m).trim() || images?.length)
 }
 
-function isRecordedFinal(item: DisplayItem | undefined): boolean {
+function isRecordedFinal(item: DisplayItem | undefined): item is { kind: "msg"; m: AssistantTextMessage & { phase: "final_answer" } } {
   return item?.kind === "msg" && item.m.role === "assistant" && item.m.type === "text"
     && item.m.phase === "final_answer"
+}
+
+function elapsedBetween(start: number | null, end: number | null): number | undefined {
+  return start !== null && end !== null && end > start ? end - start : undefined
 }
 
 /** Fold a completed turn's middle behind one divider. Runs only for turns whose
@@ -221,8 +226,10 @@ export function buildDisplayItems(
   items: RenderItem[],
   collapseLastTurn: boolean,
 ): DisplayItem[] {
-  const collapses = new Map<number, TurnCollapseItem>()
+  const replacements = new Map<number, DisplayItem>()
+  const keptNotices = new Map<number, RenderItem[]>()
   let boundary = 0
+  let userSentAt: number | null = null
   for (let index = 0; index <= items.length; index += 1) {
     const next = items[index]
     const nextIsUser = next?.kind === "msg" && next.m.role === "user"
@@ -230,45 +237,54 @@ export function buildDisplayItems(
     const conclusion = items[summary]
     // Background wait notices can carry a final phase in persisted history.
     const runtimeNotice = conclusion?.kind === "msg" && messageRuntimeNotice(conclusion.m)
-    const recorded = summary >= 0 && !runtimeNotice && isRecordedFinal(conclusion)
+    const recorded = !runtimeNotice && isRecordedFinal(conclusion)
     if (next && !nextIsUser && !recorded) continue
 
+    const startedAt = userSentAt
+    if (nextIsUser) userSentAt = itemTimestamp(next)
+    else if (recorded) userSentAt = null
     const first = boundary + 1
     boundary = nextIsUser ? index : summary
     // A committed answer closes its own reply even if an internal wake
     // started another reply without adding a visible user message.
-    if (summary < first || runtimeNotice || !isFinalAssistantResponse(conclusion)) continue
+    if (runtimeNotice || !isFinalAssistantResponse(conclusion)) continue
     if (!next && !collapseLastTurn && !recorded) continue
-    const indexes: number[] = []
-    for (let itemIndex = first; itemIndex < summary; itemIndex += 1) indexes.push(itemIndex)
-    if (!indexes.some((itemIndex) => items[itemIndex].kind === "process")) continue
-    const timestamps = indexes.flatMap((index) => {
-      const item = items[index]
-      return item.kind === "msg" ? [item.m.createdAt] : item.parts.flatMap((part) =>
-        part.kind === "tools" ? part.items.map((message) => message.createdAt) : [part.createdAt])
-    })
-    const startedAt = timestamps.map((value) => Date.parse(value || "")).find(Number.isFinite)
-    const finishedAt = [...timestamps].reverse().map((value) => Date.parse(value || "")).find(Number.isFinite)
-    collapses.set(first, {
-      kind: "collapsedTurn",
-      key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
-      items: indexes.map((index) => items[index]),
-      lastIndex: summary - 1,
-      toolCalls: toolCallCount(items.slice(first, summary)),
-      startedAt: startedAt ?? null,
-      finishedAt: finishedAt ?? null,
-    })
-  }
-  if (!collapses.size) return items
-  const out: DisplayItem[] = []
-  for (let index = 0; index < items.length; index += 1) {
-    const collapse = collapses.get(index)
-    if (collapse) {
-      out.push(collapse)
-      index = collapse.lastIndex
+    const message = conclusion.m
+    const stats = recorded ? conclusion.m.turnStats : undefined
+    const middle = items.slice(first, summary)
+    if (!middle.some((item) => item.kind === "process")) {
+      if (stats?.totalTokens !== undefined) {
+        replacements.set(summary, { ...conclusion, totalTokens: stats.totalTokens })
+      }
       continue
     }
-    out.push(items[index])
+    const commands = middle.filter((item) => {
+      const notice = item.kind === "msg" ? messageRuntimeNotice(item.m) : null
+      return notice && validBackgroundCommandIdentity(notice.execSessionId, notice.runId)
+    })
+    if (commands.length) keptNotices.set(first, commands)
+    const folded = middle.filter((item) => !commands.includes(item))
+    const finishedAt = stats?.completedAt ? Date.parse(stats.completedAt)
+      : isCompletedAnswerHandoff(message) ? null : itemTimestamp(conclusion)
+    replacements.set(first, {
+      kind: "collapsedTurn",
+      key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
+      items: folded,
+      lastIndex: summary - 1,
+      toolCalls: toolCallCount(folded),
+      durationMs: elapsedBetween(startedAt, finishedAt),
+      totalTokens: stats?.totalTokens,
+    })
+  }
+  if (!replacements.size) return items
+  const out: DisplayItem[] = []
+  for (let index = 0; index < items.length; index += 1) {
+    const item = replacements.get(index) ?? items[index]
+    out.push(item)
+    if (item.kind === "collapsedTurn") {
+      out.push(...(keptNotices.get(index) ?? []))
+      index = item.lastIndex
+    }
   }
   return out
 }

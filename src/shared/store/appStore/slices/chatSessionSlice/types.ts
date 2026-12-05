@@ -5,6 +5,11 @@ import type { ConversationClearFailure } from "@services/chat/conversationClear"
 import type { ManagedSessionSelection } from "@services/supervisorScope/managedSessions";
 import type { ProviderModelRef } from "@shared/types/providerModelRef";
 
+export interface HistoryPrefixSelection {
+  limit: number;
+  include: (message: Message) => boolean;
+}
+
 export interface ConversationClearState {
   busy: boolean;
   confirmed?: boolean;
@@ -110,7 +115,10 @@ export interface ChatSlice {
   stageSessionForNavigation: (target: SessionSummary) => Promise<SessionSummary[] | null>;
   loadEarlierChatHistory: (sessionId: string, signal: AbortSignal, beforePrepend: () => void) => Promise<void>;
   /** Read a missing history prefix for the caller without hydrating the viewport. */
-  readHistoryPrefix: (sessionId: string, window: ChatHistoryWindow, isOriginCurrent: () => boolean, signal?: AbortSignal) => Promise<Message[]>;
+  readHistoryPrefix: (
+    sessionId: string, window: ChatHistoryWindow, isOriginCurrent: () => boolean,
+    signal?: AbortSignal, selection?: HistoryPrefixSelection,
+  ) => Promise<Message[]>;
   loadChatHistory: (
     sessionId: string,
     options?: {
