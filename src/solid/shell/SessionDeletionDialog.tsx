@@ -19,15 +19,17 @@ export function SessionDeletionDialog(props: { deletion: SessionDeletion }) {
               <li class="rounded-md border px-2.5 py-2">
                 <p class="break-words text-sm font-medium">{target.title || text("new_session_c57c30bc")}</p>
                 <p class="break-all font-mono text-xs text-muted-foreground">{target.id}</p>
-                <Show when={request().failures.get(target.id)}>
+                <Show when={request().failures.get(target.id)?.message}>
                   {(failure) => <p role="alert" class="mt-1 break-words text-xs text-destructive">{failure()}</p>}
                 </Show>
               </li>
             )}</For>
           </ul>
         </>}
-        confirmLabel={text(request().failures.size > 0 ? "session_delete_retry" : "delete_2f9daa82")}
-        error={request().batch ? null : request().failures.get(request().targets[0].id)}
+        confirmLabel={props.deletion.busy() || props.deletion.canConfirm()
+          ? text(request().failures.size > 0 ? "session_delete_retry" : "delete_2f9daa82") : undefined}
+        cancelLabel={request().failures.size > 0 ? text("close_3fd47edc") : undefined}
+        error={request().batch ? null : request().failures.get(request().targets[0].id)?.message}
         showCloseButton={false} busy={props.deletion.busy()} onClose={props.deletion.close}
         onConfirm={() => { void props.deletion.confirm() }} />
     )}</Show>

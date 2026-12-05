@@ -1415,7 +1415,7 @@ export const uiZhCn = {
   "session_delete_confirmed_targets": "待删除会话",
   "session_delete_batch_removed": "已删除 {{count, number}} 项",
   "session_delete_retry": "重试删除",
-  "session_delete_selection_changed": "会话或连接已变化，请重新选择要删除的会话。",
+  "session_delete_selection_changed": "所选会话或连接已变化。",
   "delete_72f49a52": "确定删除「",
   "this_cannot_be_undone_34ac3fa2": "」?此操作无法撤销。",
   "delete_2f9daa82": "删除",

@@ -33,7 +33,7 @@ test("retains a Session and reports the error when the Host refuses deletion", a
   })).toEqual({ retained: true, error: true })
 })
 
-const verifyBatchDeletion = async (page: Page, info: TestInfo, secondOutcome: "refused" | "disappeared") => {
+const verifyBatchDeletion = async (page: Page, info: TestInfo, secondOutcome: "refused" | "disappeared" | "cleanup-pending") => {
   const at = "2026-12-05T00:00:00Z"
   const first = { id: "all-surface-session", title: "First selected Session" }
   const second = { id: "second-to-delete", title: "Second selected Session" }
@@ -51,10 +51,11 @@ const verifyBatchDeletion = async (page: Page, info: TestInfo, secondOutcome: "r
   })
   const runtime = await installArtifactRuntime(page, standaloneScenario)
   const refusal = "The Host refused the second Session"
+  const cleanupPending = "Session removed; browser data cleanup incomplete. Retry deletion for the listed session IDs."
   const attempts: string[] = []
   const deleted = new Set<string>()
   let sendDeletion: (() => void) | undefined
-  if (secondOutcome === "disappeared") {
+  if (secondOutcome !== "refused") {
     await page.routeWebSocket(/.*/, (socket) => {
       socket.onMessage((raw) => {
         const frame = JSON.parse(String(raw)) as { type?: string; ch?: string; since?: number }
@@ -88,6 +89,11 @@ const verifyBatchDeletion = async (page: Page, info: TestInfo, secondOutcome: "r
       if (session.id === first.id) await firstReceipt
       if (secondOutcome === "refused" && session.id === second.id && attempts.filter((id) => id === second.id).length === 1) {
         return route.fulfill({ status: 503, json: { error: refusal } })
+      }
+      if (secondOutcome === "cleanup-pending" && session.id === second.id) {
+        return route.fulfill({ status: 500, json: {
+          error: { message: cleanupPending }, browser_cleanup_pending_session_ids: [session.id],
+        } })
       }
       deleted.add(session.id)
       return route.fulfill({ status: 204 })
@@ -145,17 +151,30 @@ const verifyBatchDeletion = async (page: Page, info: TestInfo, secondOutcome: "r
   } finally {
     acknowledgeFirst()
   }
-  const failure = secondOutcome === "refused" ? refusal : "This session or connection changed. Select the session again to delete it."
+  const failure = {
+    refused: refusal,
+    disappeared: "This session or connection changed after selection.",
+    "cleanup-pending": cleanupPending,
+  }[secondOutcome]
   await expect(dialog.getByRole("alert")).toHaveText(failure)
   await expect(dialog.getByRole("status")).toHaveText("Deleted 1")
   await expect(targets.getByRole("listitem")).toHaveCount(1)
   await expect(targets).toContainText(second.title)
   await expect(row(first.id)).toHaveCount(0)
   await expect(row(unaffected.id)).toHaveCount(1)
-  if (secondOutcome === "disappeared") {
-    await dialog.getByRole("button", { name: "Retry deletion", exact: true }).click()
+  const retry = dialog.getByRole("button", { name: "Retry deletion", exact: true })
+  if (secondOutcome !== "refused") {
+    await expect(retry).toHaveCount(0)
+    if (secondOutcome === "cleanup-pending") {
+      await expect(row(second.id)).toHaveCount(1)
+      await expect.poll(() => sendDeletion !== undefined).toBe(true)
+      sendDeletion?.()
+      await expect(row(second.id)).toHaveCount(0)
+    }
     await expect(dialog.getByRole("alert")).toHaveText(failure)
-    expect(attempts).toEqual([first.id])
+    await dialog.getByRole("button", { name: "Close", exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(attempts).toEqual(secondOutcome === "disappeared" ? [first.id] : [first.id, second.id])
     expect(runtime.pageErrors).toEqual([])
     return
   }
@@ -164,7 +183,7 @@ const verifyBatchDeletion = async (page: Page, info: TestInfo, secondOutcome: "r
   const failureScreenshot = info.outputPath("selected-sessions-partial-failure.png")
   await dialog.screenshot({ path: failureScreenshot, animations: "disabled" })
   await info.attach("selected-sessions-partial-failure", { path: failureScreenshot, contentType: "image/png" })
-  await dialog.getByRole("button", { name: "Retry deletion", exact: true }).click()
+  await retry.click()
   await expect(dialog).toHaveCount(0)
   expect(attempts).toEqual([first.id, second.id, second.id])
   await expect(row(second.id)).toHaveCount(0)
@@ -178,4 +197,8 @@ test("confirms the exact selection and retries only the refused Session", async 
 
 test("skips a selected Session deleted elsewhere while waiting for the previous receipt", async ({ page }, info) => {
   await verifyBatchDeletion(page, info, "disappeared")
+})
+
+test("preserves the cleanup error for an already removed Session", async ({ page }, info) => {
+  await verifyBatchDeletion(page, info, "cleanup-pending")
 })

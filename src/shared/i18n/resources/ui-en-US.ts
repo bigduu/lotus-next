@@ -1417,7 +1417,7 @@ export const uiEnUs = {
   "session_delete_confirmed_targets": "Sessions to delete",
   "session_delete_batch_removed": "Deleted {{count, number}}",
   "session_delete_retry": "Retry deletion",
-  "session_delete_selection_changed": "This session or connection changed. Select the session again to delete it.",
+  "session_delete_selection_changed": "This session or connection changed after selection.",
   "delete_72f49a52": "Delete “",
   "this_cannot_be_undone_34ac3fa2": "”? This cannot be undone.",
   "delete_2f9daa82": "Delete",
