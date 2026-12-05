@@ -1,4 +1,4 @@
-import { apiClient } from "../api";
+import { apiClient, isApiError } from "../api";
 import type {
   DailyMetrics,
   ForwardEndpointMetrics,
@@ -65,13 +65,14 @@ export class MetricsService {
     return apiClient.get<SessionMetrics[]>(`metrics/sessions${queryString}`);
   }
 
-  async getSessionDetail(sessionId: string): Promise<SessionDetail | null> {
+  async getSessionDetail(sessionId: string, signal?: AbortSignal): Promise<SessionDetail | null> {
     try {
       return await apiClient.get<SessionDetail>(
         `metrics/sessions/${encodeURIComponent(sessionId)}`,
+        { signal },
       );
     } catch (error) {
-      if (error instanceof Error && error.message.includes("not found")) {
+      if (isApiError(error) && error.status === 404) {
         return null;
       }
       throw error;
