@@ -4,6 +4,17 @@ const record = (value: unknown) => value && typeof value === "object" && !Array.
   ? value as Record<string, unknown> : undefined
 const label = (value: unknown) => typeof value === "string" && value.trim() ? value : undefined
 
+/** A durable input envelope distinguishes a submission from a generated User row. */
+export function hasUserInputEnvelope(id: string, sessionId: string, metadata?: Record<string, unknown>): boolean {
+  const envelope = record(metadata?.session_message)
+  if (envelope?.id !== id || envelope.target_session_id !== sessionId) return false
+  const source = record(envelope.source)
+  const body = record(envelope.body)
+  return (source?.type === "user" && envelope.kind === "user_input" && body?.type === "content")
+    || (source?.type === "runtime" && source.subsystem === "chat" && envelope.kind === "runtime_instruction"
+      && body?.type === "runtime_instruction" && body.instruction === "root_chat_turn_v1")
+}
+
 function discussionDelivery(body: Record<string, unknown>): SessionDelivery {
   // Stored discussion mentions put the attributed post on the second line of
   // their provider presentation. Validate its identity against the envelope.
