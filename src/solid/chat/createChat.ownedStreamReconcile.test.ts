@@ -87,6 +87,7 @@ beforeEach(() => {
   vi.spyOn(agentClient, "sendMessage").mockResolvedValue({ session_id: id, status: "started" })
   vi.spyOn(agentClient, "execute").mockResolvedValue(started)
   vi.spyOn(agentClient, "getSession").mockResolvedValue(detail())
+  vi.spyOn(agentClient, "getHistory").mockResolvedValue({ session_id: id, messages: [], is_delta: false, truncated: false, cursor_found: false })
   vi.spyOn(agentClient, "getPendingQuestion").mockResolvedValue(absent)
   vi.spyOn(agentClient, "getRunningSessions").mockResolvedValue({ sessions: [] })
   vi.spyOn(agentClient, "stopGeneration").mockResolvedValue(undefined)
@@ -309,12 +310,20 @@ describe("Solid owned streams without a terminal frame", () => {
     publish({ isRunning: false })
     vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "queued-user" })
     const chat = await submit()
+    // The missing cursor has a compact 200 response. It must not trigger a full-page read or clear the pending bubble.
+    const baseline = history().mock.calls.length
+    await advance(5_000)
+    expect(history()).toHaveBeenCalledTimes(baseline)
+    expect(chat.sending).toBe(true)
+    vi.mocked(agentClient.getHistory).mockResolvedValueOnce({ session_id: id, cursor_found: true, is_delta: true, truncated: false,
+      messages: [{ id: "queued-answer", role: "assistant", content: "Recovered answer", created_at: at }] })
     history().mockImplementationOnce(async () => publish({ messages: [
       { id: "queued-user", role: "user", content: "inspect the worktree", createdAt: at },
       { id: "queued-answer", role: "assistant", type: "text", content: "Recovered answer", createdAt: at },
     ] }))
-    await advance(5_000)
+    await advance(10_000)
     expect(chat.sending).toBe(false)
+    expect(history()).toHaveBeenCalledTimes(baseline + 1)
     const count = history().mock.calls.length
     await advance(30_000)
     expect(history()).toHaveBeenCalledTimes(count)
@@ -325,7 +334,7 @@ describe("Solid owned streams without a terminal frame", () => {
     publish({ isRunning: false, historyWindow: { startIndex: 205, beforeMessageId: "page-start", messageIds: ["latest"] },
       messages: [{ id: "latest", role: "assistant", type: "text", content: "A later turn", createdAt: at }] })
     vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "paged-user" })
-    const cursor = vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce({ session_id: id, is_delta: false, truncated: true,
+    const cursor = vi.mocked(agentClient.getHistory).mockResolvedValueOnce({ session_id: id, is_delta: false, truncated: true,
       messages: [{ id: "unrelated", role: "assistant", content: "Different answer", created_at: at }] })
       .mockResolvedValueOnce({ session_id: id, is_delta: true, truncated: false,
         messages: [{ id: "paged-answer", role: "assistant", content: "Answer for the cursor", created_at: at }] })
@@ -334,7 +343,7 @@ describe("Solid owned streams without a terminal frame", () => {
     expect(chat.sending).toBe(true)
     await advance(10_000)
     expect(chat.sending).toBe(false)
-    expect(cursor.mock.calls.map(([target, since]) => [target, since])).toEqual([[id, "paged-user"], [id, "paged-user"]])
+    expect(cursor.mock.calls.map(([target, since]) => [target, since])).toEqual([[id, { requireCursor: "paged-user" }], [id, { requireCursor: "paged-user" }]])
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 

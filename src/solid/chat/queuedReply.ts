@@ -1,7 +1,12 @@
-import { agentClient } from "@services/chat/AgentService"
+import { agentClient, type ChatResponse } from "@services/chat/AgentService"
 import { mapHistoryMessagesToUi } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
 import { appStore } from "@shared/store/appStore/state"
 import type { ChatItem } from "@shared/types/chatMessages"
+
+export function queuedInputId(receipt?: ChatResponse): string | undefined {
+  if (!receipt || receipt.run_id || (receipt.status !== "queued" && receipt.status !== "accepted")) return undefined
+  return typeof receipt.message_id === "string" ? receipt.message_id.trim() || undefined : undefined
+}
 
 export function hasSubmittedReply(messages: ChatItem["messages"], messageId: string): boolean {
   const user = messages.findLastIndex((message) => message.id === messageId && message.role === "user")
@@ -17,23 +22,18 @@ function hasFinalAnswerBeforeNextInput(messages: ChatItem["messages"], start: nu
   return false
 }
 
-// A long tool turn can push the user outside the visible page. The cursor
-// starts immediately after that input and leaves the viewport in place.
-async function readClippedReply(sessionId: string, messageId: string, signal: AbortSignal): Promise<boolean> {
-  const state = appStore.getState()
-  const chat = state.chats.find((item) => item.id === sessionId)
-  if (!chat?.historyWindow?.beforeMessageId || chat.messages.some((message) => message.id === messageId)) return false
-  const binding = state.managedHistoryBindings[sessionId]
+// The cursor can be absent until the background owner admits this message to its transcript.
+// A required cursor cannot fall back to a cold session snapshot.
+async function readCursorReply(sessionId: string, messageId: string, signal: AbortSignal): Promise<boolean> {
+  const binding = appStore.getState().managedHistoryBindings[sessionId]
   if (binding && binding.status !== "active") return false
   const current = () => !signal.aborted && appStore.getState().managedHistoryBindings[sessionId] === binding
   const history = binding
     ? (await (await import("@services/supervisorScope/managedSessions")).readBoundHistoryRefreshingMetadata(
-        binding.selection, current, { sinceMessageId: messageId, signal })).history
-    : await agentClient.getHistory(sessionId, messageId, signal)
-  if (!current() || history.session_id !== sessionId) return false
-  const rows = mapHistoryMessagesToUi(sessionId, history.messages)
-  return history.is_delta === true && history.truncated === false
-    ? hasFinalAnswerBeforeNextInput(rows, 0) : hasSubmittedReply(rows, messageId)
+        binding.selection, current, { sinceMessageId: messageId, requireCursor: true, signal })).history
+    : await agentClient.getHistory(sessionId, { requireCursor: messageId }, signal)
+  if (!current() || history.session_id !== sessionId || history.cursor_found === false || history.is_delta !== true || history.truncated !== false) return false
+  return hasFinalAnswerBeforeNextInput(mapHistoryMessagesToUi(sessionId, history.messages), 0)
 }
 
 /** The account feed normally supplies the answer. Recover a missed update while this pane still owns the receipt. */
@@ -59,11 +59,12 @@ export function waitForQueuedReply(sessionId: string, messageId: string, signal:
     let delay = 5_000
     const recover = async () => {
       try {
-        await Promise.all([
-          appStore.getState().loadChatHistory(sessionId, { mode: "monotonic", signal }),
-          recoverInteraction(),
-        ])
-        if (!done && await readClippedReply(sessionId, messageId, signal)) finish(true)
+        const [found] = await Promise.all([readCursorReply(sessionId, messageId, signal), recoverInteraction()])
+        if (found && !done) {
+          // A missed feed update needs one normal hydration to publish the actual reply.
+          await appStore.getState().loadChatHistory(sessionId, { mode: "monotonic", throwOnError: true, signal })
+          finish(true)
+        }
       }
       catch { /* The feed or a later read can still deliver this input's reply. */ }
       if (done) return

@@ -262,7 +262,11 @@ describe("createChat single-request acknowledgement", () => {
     expect(original.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     expect(replay).toEqual(original)
     expect(replay.execution).toMatchObject({ model })
-    expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)
+    expect(agentClient.subscribeToEvents).not.toHaveBeenCalled()
+    expect(chat.sending).toBe(true)
+    await settleChat(() => publishMessages(id, [user("saved-input", "same input"),
+      { id: "saved-reply", role: "assistant", type: "text", content: "Recovered reply", createdAt: timestamp }]))
+    expect(chat.sending).toBe(false)
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 

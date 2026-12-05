@@ -1,4 +1,4 @@
-import { hasSubmittedReply, waitForQueuedReply } from "./queuedReply"
+import { hasSubmittedReply, queuedInputId, waitForQueuedReply } from "./queuedReply"
 import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
@@ -1536,8 +1536,7 @@ export function createChat(
         }
       }
 
-      const queuedMessageId = !receiptRunId && (opts?.chatReceipt?.status === "queued" || opts?.chatReceipt?.status === "accepted")
-        ? opts.acknowledgedMessageId : undefined
+      const queuedMessageId = queuedInputId(opts?.chatReceipt)
       if (queuedMessageId) {
         // The agent channel replays the previous run until the background owner starts this input.
         // With no run identity, only the canonical answer to the acknowledged message can settle it.
@@ -2892,6 +2891,7 @@ export function createChat(
               .refreshChatsNow()
               .catch((err) => console.warn("[createChat] acknowledged session refresh failed", err))
           }
+          if (queuedInputId(chatReceipt)) return
           await appStore.getState().loadChatHistory(acknowledgedSessionId, { mode: "monotonic" })
           clearPendingOperation(operation.id)
         })().catch((err) => {

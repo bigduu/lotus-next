@@ -794,6 +794,8 @@ export interface HistoryResponse {
     has_pending_question: boolean;
     has_pending_approval: boolean;
   };
+  /** An approximate history snapshot cannot satisfy a required input cursor. */
+  cursor_found?: boolean;
   is_delta?: boolean;
   truncated?: boolean;
   compression_events?: Array<{
@@ -2421,13 +2423,14 @@ export class AgentClient {
   /**
    * Get chat history
    */
-  async getHistory(sessionId: string, sinceMessageId?: string, signal?: AbortSignal, page?: HistoryPageRequest): Promise<HistoryResponse> {
+  async getHistory(sessionId: string, cursor?: string | { requireCursor: string }, signal?: AbortSignal, page?: HistoryPageRequest): Promise<HistoryResponse> {
+    const sinceMessageId = typeof cursor === "string" ? cursor : cursor?.requireCursor;
     debugLog("[AgentClient]", "history.request", { sessionId, sinceMessageId });
     // Delta mode: when a cursor is supplied, the backend returns only messages
     // appended after it (`is_delta: true`), so a client that already has most
     // of the history only transfers the tail.
     const path = `history/${encodeURIComponent(sessionId)}`;
-    const query = sinceMessageId ? `since_message_id=${encodeURIComponent(sinceMessageId)}`
+    const query = sinceMessageId ? `since_message_id=${encodeURIComponent(sinceMessageId)}${typeof cursor === "object" ? "&require_cursor=true" : ""}`
       : page?.before_message_id ? `limit=${page.limit}&before_message_id=${encodeURIComponent(page.before_message_id)}` : undefined;
     // Keep the initial request on the same route and let older Bamboo versions
     // ignore the new representation preference.

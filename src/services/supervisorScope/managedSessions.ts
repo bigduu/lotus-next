@@ -212,6 +212,7 @@ interface BoundHistoryOptions {
   clearReadback?: boolean
   page?: HistoryPageRequest
   sinceMessageId?: string
+  requireCursor?: true
   signal?: AbortSignal
 }
 
@@ -221,7 +222,8 @@ export const managedSessionsClient = {
     if (!reference(selection.supervisor) || !sameTarget(selection.target, decodedTarget(selection.target))) return invalid()
     const body = options?.clearReadback ? { ...selection, clear_readback: true }
       : options?.page ? { ...selection, query: options.page }
-        : options?.sinceMessageId ? { ...selection, query: { since_message_id: options.sinceMessageId } } : selection
+        : options?.sinceMessageId ? { ...selection, query: { since_message_id: options.sinceMessageId,
+          ...(options.requireCursor ? { require_cursor: true } : {}) } } : selection
     const result = record(await apiClient.postOnce<unknown>(
       `supervisor/default/sessions/${encodeURIComponent(selection.target.session_id)}/history`, body,
       { cache: "no-store", ...(options?.signal ? { signal: options.signal } : {}) },
