@@ -123,7 +123,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [workflowSession, setWorkflowSession] = createSignal<string | null>(null)
   const [containerWidth, setContainerWidth] = createSignal(window.innerWidth)
   const sidebarWidth = createStoredPanelWidth("lotus_next_sidebar_w", 288, () => ({ min: 220, max: 420 }))
-  const desktopSidebar = () => containerWidth() >= 768 && !sidebarCollapsed()
+  const mobileSidebar = () => containerWidth() < 768
+  const desktopSidebar = () => !mobileSidebar() && !sidebarCollapsed()
   const projectWorkDocked = () => containerWidth() - (desktopSidebar() ? sidebarWidth.width() + 1 : 0) >= MIN_PROJECT_WORK_SPLIT_WIDTH
   const projectWorkFull = () => Boolean(projectWork()) && !projectWorkDocked()
   const chatPageVisible = () => !settingsOpen() && !projectWorkFull()
@@ -326,6 +327,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const workbenchVisible = () => !projectWork() && workbenchState().open
   let sidebarLauncher: HTMLButtonElement | undefined
+  const dismissSidebar = () => {
+    if (mobileSidebar() && sidebarOpen()) sidebarLauncher?.focus({ preventScroll: true })
+    setSidebarOpen(false)
+  }
   let workbenchLauncher: HTMLButtonElement | undefined
   const compactHeader = () => environment.layoutWidth() < 512
   const headerWorkspace = () => environment.layoutWidth() >= 640 ? displayWorkspace() : null
@@ -978,13 +983,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           workbenchMaxWidth={workbenchWidth.maxWidth()} containerWidth={containerWidth()}
           suspended={settingsOpen() || paletteOpen()} scopeKey={workbench.key()}
           sidebar={<Sidebar
-          open={sidebarOpen()} collapsed={sidebarCollapsed()} width="100%"
+          open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarCollapsed()} width="100%"
           booted={chat.booted} chats={chat.chats} currentSessionId={currentSession()} viewingSessionId={viewingSession()}
           projects={projects()} sections={sections} ownerAccess={props.ownerAccess}
           suspended={settingsOpen() || paletteOpen() || projectsOpen() || !!projectToEdit()}
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
           activityUnconfirmed={activityUnconfirmed()}
-          onClose={() => setSidebarOpen(false)} onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
+          onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar} onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
           onSelect={select} onNewChat={newChat}
           onOpenProjectManager={() => setProjectsOpen(true)} onOpenProjectManagerChat={openProjectManagerChat}
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
@@ -1135,7 +1140,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </Show>
           <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
             <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarCollapsed() ? "" : "md:hidden"}
-              aria-label={text("menu_4ce4cafd")} onClick={() => {
+              aria-label={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
+              aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
+              onClick={() => {
                 setSidebarOpen(true); setSidebarCollapsed(false)
               }}>
               <PanelLeftOpen class="size-4" />

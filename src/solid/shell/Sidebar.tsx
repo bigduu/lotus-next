@@ -7,6 +7,7 @@ import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
 import { confirmedProjectRevision } from "@shared/store/appStore/slices/projectSlice"
 import { openLocalFolder } from "@shared/utils/openExternalLink"
+import { isCommandComposing } from "@/lib/commandComposition"
 import { groupChats, groupChatsByProject, type ChatGroup } from "@/lib/groupChats"
 import {
   createProjectSection, getProjectSections, getSessionSection, LEGACY_PROJECT_SECTION_ID, readPinnedProjectIds, readProjectDisclosures,
@@ -44,6 +45,7 @@ const StaticDropTarget: SidebarDragParts["Target"] = (props) => <div {...omit(pr
 
 type Props = {
   open: boolean
+  mobile: boolean
   collapsed: boolean
   width: number | string
   booted: boolean
@@ -57,6 +59,7 @@ type Props = {
   isRunning: (chat: ChatItem) => boolean
   activityUnconfirmed?: boolean
   onClose: () => void
+  onDismiss: () => void
   onToggleCollapse: () => void
   onSelect: (id: string) => void | Promise<void>
   onNewChat: (projectId?: string | null, sectionId?: string | null) => void
@@ -139,6 +142,24 @@ function Disclosure(props: {
 export function Sidebar(props: Props) {
   const text = createUiText()
   const locale = createUiLocale()
+  let drawer: HTMLElement | undefined
+  const drawerOpen = () => props.mobile && props.open
+  const drawerClosed = () => props.mobile && !props.open
+  const dismissOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || isCommandComposing(event)
+      || !drawerOpen() || props.suspended) return
+    event.preventDefault()
+    event.stopPropagation()
+    props.onDismiss()
+  }
+  createEffect(drawerOpen, (open) => {
+    if (!open) return
+    requestAnimationFrame(() => {
+      if (drawerOpen() && !props.suspended && drawer?.isConnected && !drawer.contains(document.activeElement)) {
+        drawer.focus({ preventScroll: true })
+      }
+    })
+  })
   const priorityPrefix = `${PRIORITY_KEY}.${encodeURIComponent(getBackendStorageScope())}:`
   const [search, setSearch] = createSignal("")
   const [grouping, setGrouping] = createSignal(readGrouping())
@@ -730,10 +751,14 @@ export function Sidebar(props: Props) {
     <>
       <Show when={props.open}>
         <button type="button" class="fixed inset-0 z-40 bg-black/50 md:hidden"
-          aria-label={text("close_3fd47edc")} onClick={props.onClose} />
+          aria-label={text("close_3fd47edc")} onClick={props.onDismiss} onKeyDown={dismissOnEscape} />
       </Show>
       <aside
+        ref={(element) => { drawer = element }}
         data-slot="sidebar"
+        inert={drawerClosed()}
+        tabindex={props.mobile ? -1 : undefined}
+        onKeyDown={dismissOnEscape}
         style={{
           "--sidebar-w": typeof props.width === "number" ? `${props.width}px` : props.width,
           color: "var(--sidebar-foreground)",

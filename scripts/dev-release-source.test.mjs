@@ -207,6 +207,13 @@ describe("publication trusts normal protected Dev admission", () => {
     const historical = readFileSync("scripts/fixtures/ci-dev-feature-v1.yml", "utf8")
     expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40) })
   })
+  it("retains Dev source acceptance for the previous package uploader", () => {
+    const historical = workflow.replaceAll(
+      "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0",
+      "actions/upload-artifact@v5",
+    )
+    expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40) })
+  })
   it.each([
     ["unmerged PR", x => { x.pr.merged = false }], ["open PR", x => { x.pr.state = "open" }],
     ["Main PR", x => { x.pr.base.ref = "main" }], ["foreign base", x => { x.pr.base.repo.full_name = "other/lotus-next" }],
@@ -236,6 +243,7 @@ describe("publication trusts normal protected Dev admission", () => {
     ["forged package result", s => s.replace("REAL_BAMBOO_PACKAGE_RESULT: ${{ needs.real-bamboo-package.result }}", "REAL_BAMBOO_PACKAGE_RESULT: success")],
     ["forged surface result", s => s.replace("REAL_BAMBOO_SURFACE_RESULT: ${{ needs.real-bamboo-surface.result }}", "REAL_BAMBOO_SURFACE_RESULT: success")],
     ["fake package guard", s => s.replace("run: node scripts/feature-bamboo-package.mjs guard", "run: echo success")],
+    ["unreviewed package uploader", s => s.replaceAll("actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f", `actions/upload-artifact@${"e".repeat(40)}`)],
     ["fake local surface", s => s.replace("feature-bamboo-package.mjs surface ${{ matrix.mode }}", "feature-bamboo-package.mjs surface local")],
     ["unbound package download", s => s.replace("FEATURE_PACKAGE_ARTIFACT_ID: ${{ needs.real-bamboo-package.outputs.artifact_id }}", "FEATURE_PACKAGE_ARTIFACT_ID: 42")],
     ["missing HTTPS matrix mode", s => s.replace("          - remote\n", "")],
