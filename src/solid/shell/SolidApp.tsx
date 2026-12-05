@@ -84,7 +84,7 @@ import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBro
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
 import { ProjectManagerModal } from "./ProjectManagerModal"
 import { WorkspacePicker } from "./WorkspacePicker"
-import { Onboarding } from "./Onboarding"
+import { finishOnboarding, initialOnboardingStep, Onboarding, type OnboardingStep } from "./Onboarding"
 import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { ProjectWorkPane } from "../project-work/ProjectWorkPane"
 import { createSubagentFileChanges } from "../workbench/review/createSubagentFileChanges"
@@ -130,6 +130,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [pickedWorktree, setPickedWorktree] = createSignal<{ projectId: string; path: string } | null>(null)
   const [draftEpoch, setDraftEpoch] = createSignal(0)
   const [sidebarOpen, setSidebarOpen] = createSignal(false)
+  const [onboardingStep, setOnboardingStep] = createSignal(initialOnboardingStep())
+  let onboardingVisit = 0
+  const guideNeedsFirstMessage = () => onboardingStep() === "composer" || onboardingStep() === "conversation"
+  const [composerReady, setComposerReady] = createSignal(false)
   const sidebarCollapsed = createStoreSelector(uiLayoutStore, (layout) => layout.sidebar.collapsed)
   const [paletteOpen, setPaletteOpen] = createSignal(false)
   const [workflowSession, setWorkflowSession] = createSignal<string | null>(null)
@@ -160,6 +164,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [image, setImage] = createSignal<string | null>(null)
   const [connectionLost, setConnectionLost] = createSignal(false)
   const chat = createChat(undefined, undefined, { pageVisible: chatPageVisible })
+  const visibleOnboardingStep = () => chat.booted && chatPageVisible() ? onboardingStep() : null
   const composerRunning = createMemo(() => chat.currentChat?.isRunning === true
     || (chat.sending && (chat.streaming !== null || chat.liveAnswerCommitted)) || transcriptWorkWait(chat).monitoredCommand)
   const guidanceQueue = createGuidanceQueue(() => chat.currentSessionId, composerRunning, () => chat.messages)
@@ -379,6 +384,22 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const dismissSidebar = () => {
     if (mobileSidebar() && sidebarOpen()) sidebarLauncher?.focus({ preventScroll: true })
     setSidebarOpen(false)
+  }
+  const showOnboardingStep = (step: OnboardingStep) => {
+    setOnboardingStep(step)
+    requestAnimationFrame(() => shell.querySelector<HTMLElement>("#first-conversation-guide-title")?.focus({ preventScroll: true }))
+  }
+  const focusSessionNavigation = (target: "sidebar-navigation" | "sidebar-new-session") => {
+    openSidebar()
+    requestAnimationFrame(() => {
+      if (chatPageVisible() && (desktopSidebar() || sidebarOpen())) {
+        document.getElementById(target)?.focus({ preventScroll: true })
+      }
+    })
+  }
+  const dismissOnboarding = () => {
+    finishOnboarding()
+    setOnboardingStep(null)
   }
   let workbenchLauncher: HTMLButtonElement | undefined
   const compactHeader = () => environment.layoutWidth() < 512
@@ -1069,6 +1090,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
           onEditProject={setProjectToEdit}
           onOpenWorktrees={() => setWorktreeManager("open")}
+          onOpenOnboarding={chat.booted && chatPageVisible() ? () => {
+            dismissSidebar()
+            onboardingVisit += 1
+            showOnboardingStep("composer")
+          } : undefined}
           onOpenSettings={openSettings}
           onMoveToSection={(projectId, sessionId, sectionId) => {
             void sections.update(projectId, (previous) =>
@@ -1235,7 +1261,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <PanelLeftOpen class="size-4" />
             </Button>
             <div class={compactHeader() ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 items-center gap-2"}>
-              <h1 ref={animateTitle} data-session-title="" class="min-w-0 flex-1 truncate text-sm font-medium">
+              <h1 ref={animateTitle} data-session-title="" tabindex={-1} class="min-w-0 flex-1 truncate text-sm font-medium">
                 {chat.currentChat?.title || text("new_session_c57c30bc")}
               </h1>
               <Show when={projectDream.running}>
@@ -1417,11 +1443,29 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={currentSession()} keyed>
             {(sessionId) => <SessionVersionMigrationGate sessionId={sessionId} state={chat.executionCompatibility} />}
           </Show>
-          <Show when={showHome() && needsModelSetup()}>
+          <Show when={showHome() && needsModelSetup() && visibleOnboardingStep() !== "conversation"}>
             <div class="flex items-center justify-between gap-3 border-t px-4 py-2">
               <p class="text-sm text-muted-foreground">{text("model_setup_for_first_message")}</p>
               <Button size="sm" onClick={openModelSetup}>{text("model_setup_open")}</Button>
             </div>
+          </Show>
+          <Show when={visibleOnboardingStep()}>
+            {(step) => <Onboarding step={step()} composerReady={composerReady()} hasSession={Boolean(currentSession())}
+              needsModelSetup={Boolean(needsModelSetup())} onConfigureModel={openModelSetup}
+              onShowComposer={() => {
+                setOnboardingStep("conversation")
+                focusComposer()
+              }}
+              onShowNewSession={() => focusSessionNavigation("sidebar-new-session")}
+              onNext={() => showOnboardingStep("sessions")}
+              onShowSessions={() => {
+                dismissOnboarding()
+                focusSessionNavigation("sidebar-navigation")
+              }}
+              onSkip={() => {
+                dismissOnboarding()
+                shell.querySelector<HTMLElement>("[data-session-title]")?.focus({ preventScroll: true })
+              }} />}
           </Show>
           <ComposerPanel chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()}
@@ -1437,13 +1481,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession(id) }}
             onOpenSideChat={sideChatScope() ? openSideChat : undefined}
             registerImageDrop={(handler) => { addDroppedImages = handler }}
+            onEditorReadyChange={setComposerReady}
             onSubmitMessage={() => {
               if (!settingsOpen()) setFollowRequest({ view: sessionView() })
             }}
             onModelFailureChange={(active) => { modelFailureScope = active ? sessionView() : null }}
             onPreviewImage={setImage} onAttachmentsChange={setDraftAttachments} captureSessionCreated={() => {
               const intent = newSession()
-              return (id) => sessionCreated(id, intent)
+              const guideAtSubmission = guideNeedsFirstMessage() ? onboardingVisit : null
+              return (id) => {
+                sessionCreated(id, intent)
+                if (guideAtSubmission === onboardingVisit && guideNeedsFirstMessage() && currentSession() === id) {
+                  setOnboardingStep("sessions")
+                }
+              }
             }} />
           </div>
           </div>
@@ -1478,7 +1529,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             onClose={() => setWorkflowSession(null)} />
         </Loading>}
       </Show>
-      <Onboarding />
       <Show when={workspaceOpen()}>
         <WorkspacePicker current={displayWorkspace()} locked={Boolean(chat.currentChat?.config?.workspacePath)}
           onClose={() => setWorkspaceOpen(false)}

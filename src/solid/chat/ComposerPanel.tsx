@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { DialogLayerMount } from "../ui/layer-scope"
 import { composerControlClassName, composerIconButtonClassName } from "@/lib/composer/composerStyles"
 import { createStoreSelector } from "../state/createStoreSelector"
-import type { ComposerFocusSnapshot } from "../composer/ComposerEditor"
+import type { ComposerFocusSnapshot, ComposerInputHandle } from "../composer/ComposerEditor"
 import { isSessionExecutionBlocked } from "@services/chat/sessionExecutionCompatibility"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { GuidanceQueueControls, GuidanceTimingControl } from "./guidance/GuidanceQueueControls"
@@ -78,6 +78,7 @@ export function ComposerPanel(props: {
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
+  onEditorReadyChange?: (ready: boolean) => void
   onSubmitMessage?: () => void
   onModelFailureChange?: (active: boolean) => void
   pageVisible?: boolean
@@ -217,6 +218,10 @@ export function ComposerPanel(props: {
     openWorkflowRuns: props.onOpenWorkflowRuns,
     openSideChat: () => props.onOpenSideChat,
   })
+  const setInputRef = (handle: ComposerInputHandle | null) => {
+    commands.setInputRef(handle)
+    props.onEditorReadyChange?.(handle !== null)
+  }
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
   const loopStatus = createSessionLoopStatus(featureSessionId, running,
     supportsAutomaticSessionLoopStatus(useBambooVersion()), getBackendStorageScope())
@@ -391,7 +396,7 @@ export function ComposerPanel(props: {
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
-      if (!key && submission.projectId) sessionCreated(result.sessionId)
+      if (!key) sessionCreated(result.sessionId)
       if (origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
       if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
@@ -542,7 +547,7 @@ export function ComposerPanel(props: {
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
               placeholder={text(queuedSend() ? "type_a_message_to_add_to_the_queue_38c6f67b" : "send_a_message_ae2f86f0")}
-              inputRef={commands.setInputRef}
+              inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
               onChange={(content) => editDraft(entry.key, content)}
