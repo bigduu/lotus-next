@@ -26,16 +26,18 @@ export function CommandPalette(props: {
       { key: "new", label: text("new_conversation_6897a8ef"), icon: Plus, run: props.onNewChat },
       { key: "settings", label: text("system_settings_68ea5dd4"), icon: Settings, run: props.onSettings },
     ]
-    const sessions = props.chats
-      .filter((chat) => chat.kind !== "child" && !chat.parentSessionId)
-      .filter((chat) => !value || chat.title?.toLowerCase().includes(value))
-      .slice(0, 50)
-      .map((chat) => ({
+    const sessions: Item[] = []
+    for (const chat of props.chats) {
+      if (chat.kind === "child" || chat.parentSessionId) continue
+      if (value && !chat.title?.toLowerCase().includes(value)) continue
+      sessions.push({
         key: `session:${chat.id}`,
         label: chat.title || text("new_session_c57c30bc"),
         icon: MessageSquare,
         run: () => props.onSelect(chat.id),
-      }))
+      })
+      if (sessions.length === 50) break
+    }
     return [...actions.filter((item) => !value || item.label.toLowerCase().includes(value)), ...sessions]
   })
 
