@@ -111,6 +111,26 @@ async function args(value: string) {
 }
 
 describe("Workflow Run loading boundary", () => {
+  it("receives Escape on the panel when initial focus on Close has not landed", async () => {
+    const opener = document.body.appendChild(document.createElement("button"))
+    opener.focus()
+    const focus = HTMLElement.prototype.focus
+    const delayedClose = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options) {
+      if (!this.matches('[data-slot="responsive-dialog-close"]')) focus.call(this, options)
+    })
+    try {
+      const { close, unmount } = await mount()
+      expect(document.activeElement).toBe(body())
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+      expect(close).toHaveBeenCalledOnce()
+      unmount()
+      await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+    } finally {
+      delayedClose.mockRestore()
+      opener.remove()
+    }
+  })
+
   it("shows the focused, dismissable shell during loading and never mounts content after close", async () => {
     const pending = deferred<Awaited<ReturnType<WorkflowRunsContentLoader>>>()
     const loadContent = vi.fn(() => pending.promise)
