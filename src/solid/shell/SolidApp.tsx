@@ -1,8 +1,9 @@
-import { BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightOpen, RotateCcw, Server, WifiOff, Workflow } from "@lucide/solid"
+import { BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { agentClient } from "@services/chat/AgentService"
 import { feedConnectionIdentity } from "@services/chat/v2Stream"
+import { getBackendStorageScope } from "@services/api"
 import { getErrorMessage } from "@services/api/errors"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { DISCUSSIONS_FEATURE, discussionsService, type DiscussionBinding, type DiscussionMember } from "@services/discussions"
@@ -38,6 +39,7 @@ import { ComposerPanel } from "../chat/ComposerPanel"
 import { createGuidanceQueue } from "../chat/guidance/createGuidanceQueue"
 import { transcriptWorkWait } from "../chat/status/transcriptWorkWait"
 import { ConversationClearDialog } from "../chat/ConversationClearDialog"
+import { createProjectDream } from "../chat/createProjectDream"
 import { createEnvironment } from "../chat/environment/createEnvironment"
 import { EnvironmentCard, EnvironmentLauncher } from "../chat/environment/Environment"
 import { collectEnvironmentSources, environmentPathName } from "../chat/environment/environmentSources"
@@ -254,6 +256,22 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (value.ifVacant && (currentNotice() || modelFailureScope === scope)) return
     setNotice({ id: ++noticeId, message: value.text, kind: value.error ? "error" : "info", details: value.details, scope })
   }
+  const projectDream = createProjectDream(() => {
+    const visit = sessionView()
+    const session = chat.currentChat
+    const projectId = session?.config.projectId
+    if (!session || session.id !== visit.id || !projectId?.trim()) return null
+    return { backend: getBackendStorageScope(), visit, sessionId: session.id, projectId }
+  }, (outcome) => {
+    if (outcome.kind === "failed") {
+      reportMessageNotice({ text: text("project_dream_failed"), error: true, details: outcome.details })
+    } else {
+      reportMessageNotice({
+        text: text(outcome.kind === "updated" ? "project_dream_updated" : "project_dream_unchanged"),
+        error: false,
+      })
+    }
+  })
   const [forking, setForking] = createSignal<ReturnType<typeof sessionView> | null>(null)
   const showHome = () => !currentSession() && !chat.sending && !chat.pendingUserText
     && chat.pendingUserImages.length === 0 && chat.pendingUserMessages.length === 0
@@ -1218,6 +1236,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <h1 ref={animateTitle} data-session-title="" class="min-w-0 flex-1 truncate text-sm font-medium">
                 {chat.currentChat?.title || text("new_session_c57c30bc")}
               </h1>
+              <Show when={projectDream.running}>
+                <span role="status" class="min-w-0 truncate text-xs text-muted-foreground" title={text("project_dream_running")}>
+                  {text("project_dream_running")}
+                </span>
+              </Show>
               <Show when={remotePlacement()}>{(placement) => (
                 <Badge variant="outline" class={`${compactHeader() ? "max-w-full self-start" : "max-w-[min(9rem,50%)]"} min-w-0 shrink border-transparent bg-blue-500/15 px-1.5 font-normal text-blue-600 dark:text-blue-400`}
                   title={text("running_on_caee1687", { v0: placement().kind, v1: placement().host })}>
@@ -1299,6 +1322,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   <DropdownMenuItem onSelect={() => { if (chat.currentChat?.id === id) setSessionToClear(chat.currentChat) }}>
                     <RotateCcw />{text("conversation_clear_action")}
                   </DropdownMenuItem>
+                  <Show when={projectDream.sessionId === id}>
+                    <DropdownMenuItem disabled={projectDream.running} onSelect={() => { void projectDream.run(id) }}>
+                      <Sparkles />{text(projectDream.running ? "project_dream_running" : "project_dream_run")}
+                    </DropdownMenuItem>
+                  </Show>
                   <DropdownMenuItem onSelect={() => { if (currentSession() === id) setWorkflowSession(id) }}>
                     <BookText />{text("workflow_run_title")}
                   </DropdownMenuItem>
