@@ -11,7 +11,7 @@ const selection = { repository: "/repo/zenith", root, name: "first-chat", branch
 const sectionInZenith = { id: "section:00000000-0000-4000-8000-0000000000a1", name: "Section chat" }
 
 async function install(page: Page, mode: "success" | "bind-conflict" | "uncertain" | "delayed" | "chat-delayed" | "chat-unconfirmed" = "success",
-  options: { section?: { id: string; name: string }; projectDefault?: boolean; defaultRoot?: string | null } = {}) {
+  options: { section?: { id: string; name: string }; projectDefault?: boolean; defaultRoot?: string | null; ownedCheckout?: boolean } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -36,6 +36,7 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
   const preferenceWrites: Array<{ enabled: boolean; revision: string | undefined }> = []
   const sourceLookups: string[] = []
   const destination = options.defaultRoot === undefined ? root : options.defaultRoot
+  let createdPath: string | undefined
   let releaseCreate = () => {}
   const createGate = new Promise<void>((resolve) => { releaseCreate = resolve })
   let releaseChat = () => {}
@@ -70,16 +71,24 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
         order.push("create")
         if (mode === "uncertain") return route.fulfill({ status: 400, json: { error: "checkout failed after branch registration" } })
         if (mode === "delayed") await createGate
-        return route.fulfill({ status: 201, json: { path: `${create.root}/${create.name}` } })
+        createdPath = `${create.root}/${create.name}`
+        return route.fulfill({ status: 201, json: { path: createdPath } })
       }
-      if (url.searchParams.get("sources_only") === "true") sourceLookups.push(project.id)
+      const sourcesOnly = url.searchParams.get("sources_only") === "true"
+      if (sourcesOnly) sourceLookups.push(project.id)
+      const worktrees = options.ownedCheckout && createdPath && !sourcesOnly ? [{
+        path: createdPath, project_owned: true, openable: true, branch: selection.branch, head: "abc123",
+        locked: false, prunable: false, dirty: false, error: null, occupied: false, sessions: [],
+      }] : []
+      if (worktrees.length) order.push("ownership")
       return route.fulfill({ json: { project_id: project.id, default_root: destination,
-        repositories: [{ path: "/repo/zenith", error: null, worktrees: [] }] } })
+        repositories: [{ path: "/repo/zenith", error: null, worktrees }] } })
     }
     if (path === "/api/v1/projects/project-a/workspaces") {
       const binding = request.postDataJSON() as { path: string }
       bindings.push({ body: binding, revision: request.headers()["if-match"] })
       order.push("bind")
+      if (options.ownedCheckout) return route.fulfill({ status: 409, json: { error: "Workspace already belongs to this Project" } })
       if (mode === "bind-conflict" && bindings.length === 1) {
         project = { ...project, revision: 2 }
         return route.fulfill({ status: 412, json: { error: "Project revision changed" } })
@@ -188,6 +197,23 @@ test("new-chat mode is draft-only, then creates, binds and sends the explicit wo
   expect(state.chats[0].session_id).toBeUndefined()
   expect(state.order).toEqual(["create", "bind", "chat", "execute"])
   expect(state.sidebarWrites).toEqual([])
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+test("first send uses an owned worktree acknowledged by path without adding a binding", async ({ page }) => {
+  const ownedRoot = "/repo/zenith/worktrees"
+  const state = await install(page, "success", { projectDefault: true, defaultRoot: ownedRoot, ownedCheckout: true })
+  await newProjectChat(page)
+  await submit(page)
+
+  await expect.poll(() => state.bindings.length + state.executes.length).toBe(1)
+  expect(state.bindings).toEqual([])
+  expect(state.creates).toEqual([expect.objectContaining({ repository: selection.repository, root: ownedRoot })])
+  const created = state.creates[0] as { root: string; name: string }
+  expect(state.chats).toEqual([expect.objectContaining({
+    project_id: "project-a", workspace_path: `${created.root}/${created.name}`,
+  })])
+  expect(state.order).toEqual(["create", "ownership", "chat", "execute"])
   expect(state.observation.pageErrors).toEqual([])
 })
 
