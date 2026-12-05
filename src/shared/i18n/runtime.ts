@@ -1,4 +1,5 @@
 import i18n from "i18next";
+import { discussionGuestUi } from "./resources/discussionGuestUi";
 import { loadBaseResource, type EnUsTranslation, type ZhCnTranslation } from "./resources";
 import {
   APP_LOCALE_STORAGE_KEY,
@@ -4522,7 +4523,6 @@ const localeResourceBuilders: Partial<Record<AppLocale, () => Promise<Translatio
   },
 };
 
-const baseLocales = new Set<AppLocale>(["en-US", "zh-CN"]);
 const localeResourceCache = new Map<AppLocale, Promise<TranslationResource>>();
 
 const loadLocaleResource = (locale: AppLocale): Promise<TranslationResource> => {
@@ -4532,8 +4532,8 @@ const loadLocaleResource = (locale: AppLocale): Promise<TranslationResource> => 
   }
 
   const promise = (async () => {
-    if (baseLocales.has(locale)) {
-      const baseResource = await loadBaseResource(locale as "en-US" | "zh-CN");
+    if (locale === "en-US" || locale === "zh-CN") {
+      const baseResource = await loadBaseResource(locale);
       return baseResource as TranslationResource;
     }
 
@@ -4542,7 +4542,8 @@ const loadLocaleResource = (locale: AppLocale): Promise<TranslationResource> => 
       throw new Error(`No i18n resource loader registered for locale: ${locale}`);
     }
 
-    return builder();
+    const resource = await builder();
+    return { translation: deepMerge(resource.translation, { ui: discussionGuestUi[locale] }) };
   })();
 
   localeResourceCache.set(locale, promise);
