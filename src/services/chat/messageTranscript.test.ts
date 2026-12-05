@@ -79,6 +79,34 @@ describe("message-only transcript merge", () => {
     expect(state.needsReconcile).toBe(true)
   })
 
+  it("keeps byte offsets exact across appends, empty deltas, split surrogate pairs and replay", () => {
+    let state = emptyMessageTranscript()
+    let version = 0
+    const append = (offset: number, content: string) => {
+      state = applyMessageChannelEvent(state, {
+        type: "delta", version: ++version, message_id: "a", offset, content, created_at: createdAt,
+      })
+    }
+    append(0, "中")
+    append(3, "\ud83d")
+    append(6, "")
+    append(6, "\udc69")
+    append(7, "xy")
+    append(3, "👩")
+    append(8, "y")
+    expect(state.live[0]?.content).toBe("中👩xy")
+    expect(state.needsReconcile).toBe(false)
+    append(3, "错")
+    expect(state.needsReconcile).toBe(true)
+    expect(state.live[0]?.content).toBe("中👩xy")
+    state = applyMessageChannelEvent(state, {
+      type: "snapshot", version: ++version, history_committed: false,
+      messages: [{ id: "a", content: "new", created_at: createdAt }],
+    })
+    append(3, "!")
+    expect(state.live[0]?.content).toBe("new!")
+  })
+
   it("flags a missing byte range instead of guessing at lost content", () => {
     let state = applyMessageChannelEvent(emptyMessageTranscript(), {
       type: "started",
