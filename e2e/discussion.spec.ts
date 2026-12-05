@@ -88,9 +88,8 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   const privatePosts: unknown[] = []
   await page.route("**/api/v1/chat", route => {
     privatePosts.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: review.id, status: "success" } })
+    return route.fulfill({ json: { session_id: review.id, status: "started" } })
   })
-  await page.route(`**/api/v1/execute/${review.id}`, route => route.fulfill({ json: { session_id: review.id, status: "started" } }))
   await page.route(`**/api/v1/respond/${review.id}/pending`, route => route.fulfill({ json: { has_pending_question: false } }))
 
   let binding: DiscussionBinding | undefined

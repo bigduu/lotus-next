@@ -39,11 +39,8 @@ for (const mode of ["using the guide", "directly", "with Settings open"] as cons
       received = route.request().postDataJSON()
       await receipt
       acknowledgeSession()
-      return route.fulfill({ json: { session_id: sessionId, message_id: "first-message", status: "success" } })
+      return route.fulfill({ json: { session_id: sessionId, message_id: "first-message", status: "started" } })
     })
-    await page.route(`**/api/v1/execute/${sessionId}`, (route) =>
-      route.fulfill({ json: { session_id: sessionId, status: "started", events_url: "/v2/stream" } }),
-    )
     await page.goto(standaloneScenario.entryUrl)
     await expect(heading(page, "Find the composer")).toBeVisible()
     const showComposer = action(page, "Show composer")

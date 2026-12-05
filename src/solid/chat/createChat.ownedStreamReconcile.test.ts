@@ -78,7 +78,7 @@ beforeEach(() => {
     loadChatHistory: vi.fn(async () => {}),
     refreshChatsNow: vi.fn(async () => publish({ isRunning: false })),
   }, true)
-  vi.spyOn(agentClient, "sendMessage").mockResolvedValue({ session_id: id, status: "success" })
+  vi.spyOn(agentClient, "sendMessage").mockResolvedValue({ session_id: id, status: "started" })
   vi.spyOn(agentClient, "execute").mockResolvedValue(started)
   vi.spyOn(agentClient, "getSession").mockResolvedValue(detail())
   vi.spyOn(agentClient, "getPendingQuestion").mockResolvedValue(absent)
@@ -133,14 +133,16 @@ describe("Solid owned streams without a terminal frame", () => {
     expect(read()).toHaveBeenCalledTimes(count)
   })
 
-  it("does not read an idle pre-start summary until Execute acknowledges admission", async () => {
+  it("does not read an idle pre-start summary until Chat acknowledges admission", async () => {
     const execution = deferred<ExecuteResponse>()
-    vi.mocked(agentClient.execute).mockReturnValueOnce(execution.promise)
-    const { chat, controller } = await start()
+    vi.mocked(agentClient.sendMessage).mockReturnValueOnce(execution.promise)
+    const starting = start()
+    await settleChat()
     await advance(15_000)
     expect(read()).not.toHaveBeenCalled()
-    expect(controller.signal.aborted).toBe(false)
+    expect(subscriptions()).toHaveLength(0)
     await settleChat(() => execution.resolve(started))
+    const { chat, controller } = await starting
     await advance(7_000)
     expect(controller.signal.aborted).toBe(true)
     expect(chat.sending).toBe(false)
@@ -209,7 +211,7 @@ describe("Solid owned streams without a terminal frame", () => {
       await expect(chat.send("How is the work going?")).resolves.toMatchObject({ kind: "accepted" })
     })
     expect(agentClient.sendMessage).toHaveBeenCalledTimes(2)
-    expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
   it("passively observes a parent that resumes after its child-wait suspension", async () => {
@@ -222,7 +224,7 @@ describe("Solid owned streams without a terminal frame", () => {
       appStore.getState().markForceSubscribe(id)
     })
     expect(subscriptions()).toHaveLength(2)
-    expect(agentClient.execute).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     await settleChat(() => subscriptions()[1][1].onToken?.("The background result is ready."))
     await advance(20)
     expect(chat.streaming).toBe("The background result is ready.")
@@ -274,6 +276,22 @@ describe("Solid owned streams without a terminal frame", () => {
     expect(controller.signal.aborted).toBe(false)
     expect(chat.sending).toBe(true)
     expect(chat.sendFailure).toBeNull()
+  })
+
+  it("recovers a completed Actor answer published before the subscription attaches", async () => {
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "completed",
+      run_id: "fast-run", message_id: "fast-user" })
+    history().mockImplementation(async () => publish({ messages: [
+      { id: "fast-user", role: "user", content: "inspect the worktree", createdAt: at },
+      { id: "fast-assistant", role: "assistant", type: "text", content: "Already finished", createdAt: at },
+    ] }))
+    const { chat, controller } = await start()
+    await advance(0)
+    expect(controller.signal.aborted).toBe(true)
+    expect(chat.sending).toBe(false)
+    expect(chat.sendFailure).toBeNull()
+    expect(chat.messages.filter((message) => message.id === "fast-assistant")).toHaveLength(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
   it("settles a successfully persisted reply without a false interruption", async () => {

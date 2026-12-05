@@ -60,7 +60,10 @@ async function fixture(page: Page, initial: Mode, running = false) {
     if (path === "/api/v1/chat" && request.method() === "POST") {
       if (mode === "submit-refusal") { mode = "version-conflict"; return route.fulfill({ status: 409, json: refusal() }) }
       saved.push({ id: "accepted-continuation", role: "user", content: request.postDataJSON().message, created_at: at })
-      return route.fulfill({ status: 201, json: { session_id: sid, message_id: "accepted-continuation", ingress_seq: 1, status: "success" } })
+      const failed = mode === "execute-refusal"
+      if (failed) mode = "version-conflict"
+      return route.fulfill({ status: 201, json: { session_id: sid, message_id: "accepted-continuation", ingress_seq: 1,
+        ...(failed ? { status: "start_failed", start_error: { http_status: 409, code: "session_execution_incompatible", message: "Execution compatibility conflict" } } : { status: "started" }) } })
     }
     if (running && path === "/api/v1/execute/defaults") {
       return route.fulfill({ json: { upstream_retry: { supported_modes: [] } } })
@@ -68,10 +71,6 @@ async function fixture(page: Page, initial: Mode, running = false) {
     if (running && path === `/api/v1/stop/${sid}` && request.method() === "POST") {
       stops.push(sid)
       return route.fulfill({ status: 204 })
-    }
-    if (path === `/api/v1/execute/${sid}`) {
-      if (mode === "execute-refusal") { mode = "version-conflict"; return route.fulfill({ status: 409, json: refusal() }) }
-      return route.fulfill({ json: { status: "started", session_id: sid } })
     }
     return route.fallback()
   })
@@ -92,7 +91,7 @@ for (const mode of ["compatible", "legacy", "missing"] as const) {
     await f.input.fill("Continue the existing session")
     await page.getByRole("button", { name: "Send message", exact: true }).click()
     await expect.poll(() => f.count("/api/v1/chat")).toBe(1)
-    await expect.poll(() => f.count(`/api/v1/execute/${sid}`)).toBe(1)
+    expect(f.count(`/api/v1/execute/${sid}`)).toBe(0)
     expect(f.writes.find((entry) => entry.path === "/api/v1/chat")!.body).toMatchObject({ session_id: sid, message: "Continue the existing session" })
     expect(f.count("/api/v1/sessions")).toBe(0)
     expect(f.runtime.pageErrors).toEqual([])
@@ -116,7 +115,7 @@ test("compatibility fixture: detail read error is distinct from a conflict and p
   await expect(page.getByText("State unavailable", { exact: true })).toHaveCount(0)
   expect(f.writes).toEqual([])
   await page.getByRole("button", { name: "Send message", exact: true }).click()
-  await expect.poll(() => f.count(`/api/v1/execute/${sid}`)).toBe(1)
+  expect(f.count(`/api/v1/execute/${sid}`)).toBe(0)
   expect(f.count("/api/v1/chat")).toBe(1)
   expect(f.count("/api/v1/sessions")).toBe(0)
   expect(f.runtime.pageErrors).toEqual([])
@@ -150,7 +149,7 @@ test("compatibility fixture: typed submit conflict retains draft and only an exp
   expect(f.count("/api/v1/chat")).toBe(1)
   await expect(page.getByRole("button", { name: "Send message", exact: true })).toBeEnabled()
   await f.input.press("Enter")
-  await expect.poll(() => f.count(`/api/v1/execute/${sid}`)).toBe(1)
+  expect(f.count(`/api/v1/execute/${sid}`)).toBe(0)
   expect(f.count("/api/v1/chat")).toBe(2)
   expect(f.count("/api/v1/sessions")).toBe(0)
   expect(f.runtime.pageErrors).toEqual([])
@@ -163,7 +162,7 @@ test("compatibility fixture: typed execute refusal preserves the acknowledged me
   await expect(page.locator('[data-session-execution-blocked="true"]')).toBeVisible()
   await expect(page.getByText("This message is saved before execution refusal", { exact: true }).first()).toBeVisible()
   await expect(page.getByText("Existing history remains readable", { exact: true })).toBeVisible()
-  expect(f.count("/api/v1/chat")).toBe(1); expect(f.count(`/api/v1/execute/${sid}`)).toBe(1)
+  expect(f.count("/api/v1/chat")).toBe(1); expect(f.count(`/api/v1/execute/${sid}`)).toBe(0)
   expect(f.runtime.pageErrors).toEqual([])
 })
 

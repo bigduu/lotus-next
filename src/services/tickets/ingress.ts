@@ -1,4 +1,4 @@
-import { isSessionExecutionBlocked, observeSessionExecutionConflict } from "@services/chat/sessionExecutionCompatibility"
+import { isSessionExecutionBlocked, observeSessionExecutionConflict, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility"
 import { uiText } from "@shared/i18n/text"
 import { apiClient, getErrorMessage, isApiError } from "@services/api"
 import { agentClient, type ChatRequest, type ChatResponse } from "@services/chat/AgentService"
@@ -131,7 +131,6 @@ export function createTicketIngressOperations(
     const operationId = ++sequence
     let replay = false
     let deliveryId: string | undefined
-    let activation: Promise<boolean> | undefined
     const releaseAdmission = () => { admittedSessions.delete(sessionId); notifyIngress() }
     admittedSessions.add(sessionId)
     notifyIngress()
@@ -161,16 +160,23 @@ export function createTicketIngressOperations(
       deliveryId = saved.id
       // No text/image/credential bytes in the reload receipt.
       sessionStorage.setItem(receiptKey(sessionId), JSON.stringify(saved))
-      const response = await apiClient.postOnce<ChatResponse>("chat", { ...restored, message_id: saved.id, correlation_id: restored.correlation_id ?? saved.id })
+      const response = await apiClient.postOnce<ChatResponse>("chat", { ...restored, message_id: saved.id, correlation_id: restored.correlation_id ?? saved.id }, { headers: { "Idempotency-Key": saved.id } })
       if (response.session_id !== sessionId || response.message_id !== saved.id
         || !Number.isSafeInteger(response.ingress_seq) || (response.ingress_seq ?? 0) < 1) throw new Error(uiText("ticket_no_persistence_confirmation_was_received_for__9144eecb"))
       if (readReceipt(sessionId)?.id !== saved.id) throw new Error(uiText("ticket_the_message_receipt_has_changed_refresh_and_c_5517657b"))
-      const acknowledged: Delivery = { ...saved, phase: "activation" }
-      sessionStorage.setItem(receiptKey(sessionId), JSON.stringify(acknowledged))
-      notifyIngress()
-      // Persistence acknowledges the composer. Activation owns its separate
-      // recovery receipt and admission lock until the start request settles.
-      activation = execute(sessionId, acknowledged)
+      if (response.status === "start_failed") {
+        if (response.start_error?.code === "session_execution_incompatible")
+          void readSessionExecutionDetail(sessionId).catch(() => {})
+        sessionStorage.setItem(receiptKey(sessionId), JSON.stringify({ ...saved, phase: "activation" }))
+        const savedMessage = uiText("ticket_message_saved_but_start_is_not_confirmed_you__c27c17c7")
+        updateError(captured, sessionId, response.start_error?.message ? `${savedMessage} ${response.start_error.message}` : savedMessage)
+      } else {
+        if (!["started", "already_running", "completed", "accepted", "queued"].includes(response.status)) {
+          throw new Error(uiText("ticket_no_persistence_confirmation_was_received_for__9144eecb"))
+        }
+        clearOwnedReceipt(sessionId, saved.id)
+      }
+      void appStore.getState().loadChatHistory(sessionId).catch(() => {})
       return { kind: "accepted", operationId, sessionId, navigated: false }
     } catch (failure) {
       const compatibilityConflict = observeSessionExecutionConflict(sessionId, failure)
@@ -181,8 +187,7 @@ export function createTicketIngressOperations(
       updateError(captured, sessionId, getErrorMessage(failure) + uiText("ticket__draft_preserved_retrying_will_use_the_same_m_0c9ddb59"))
       return { kind: "unconfirmed", operationId }
     } finally {
-      if (activation) void activation.then(releaseAdmission, releaseAdmission)
-      else releaseAdmission()
+      releaseAdmission()
     }
   }
   const retryExecute = async () => {

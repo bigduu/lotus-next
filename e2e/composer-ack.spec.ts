@@ -42,7 +42,7 @@ async function fixture(page: Page, blank: boolean, refuseFirst = false) {
       await firstReceipt
       if (refuseFirst) return route.fulfill({ status: 400, json: { error: "Fixture acknowledgement unavailable" } })
     }
-    return route.fulfill({ json: { session_id: id, message_id: `ack-${posts.length}`, status: "success" } })
+    return route.fulfill({ json: { session_id: id, message_id: `ack-${posts.length}`, status: "started", run_id: `run-${posts.length}` } })
   })
   await page.route(`**/api/v1/execute/${id}`, (route) => {
     executes += 1
@@ -196,7 +196,8 @@ test("retains a refused new-chat draft, image and template and returns focus for
   await expect(draftImage(page, "pending.png")).toBeVisible()
   expect(state.executes).toBe(0)
   await page.keyboard.press("Enter")
-  await expect.poll(() => state.executes).toBe(1)
+  expect(state.executes).toBe(0)
+  await expect.poll(() => state.posts.length).toBe(2)
   expect(state.posts[1]).toMatchObject(state.posts[0])
   await expectComposerText(editor, "")
   await expect(draftImage(page, "pending.png")).toHaveCount(0)
@@ -230,7 +231,7 @@ for (const edits of [false, true]) {
     } finally {
       state.release()
     }
-    await expect.poll(() => state.executes).toBe(1)
+    expect(state.executes).toBe(0)
     if (edits) {
       await expectComposerText(editor, "A replacement draft")
       await expect(surface(page).getByText("/next-skill", { exact: true })).toBeVisible()
@@ -261,7 +262,7 @@ test("moves only the newer draft into the new session after its first message is
   } finally {
     state.release()
   }
-  await expect.poll(() => state.executes).toBe(1)
+  expect(state.executes).toBe(0)
   await expect(page.getByTestId("home-dashboard")).toHaveCount(0)
   await expect(page.locator("[data-pending-user-message]")).toHaveText("First request with a held receipt")
   await expectComposerText(editor, "Next draft after acknowledgement")

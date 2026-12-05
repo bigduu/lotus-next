@@ -50,11 +50,8 @@ for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "
       session.is_running = true
       const id = `user-${admissions}`
       history.push({ id, role: "user", content: route.request().postDataJSON().message, created_at: session.updated_at })
-      return route.fulfill({ json: { session_id: session.id, status: "success", message_id: id } })
-    })
-    await page.route("**/api/v1/execute/all-surface-session", (route) => {
       executions++
-      return route.fulfill({ json: { session_id: session.id, status: "started", run_id: `run-${executions}` } })
+      return route.fulfill({ json: { session_id: session.id, status: "started", message_id: id, run_id: `run-${executions}` } })
     })
     await page.goto(standaloneScenario.entryUrl, { waitUntil: "domcontentloaded" })
     const input = page.getByRole("textbox", { name: "消息", exact: true })

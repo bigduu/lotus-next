@@ -34,7 +34,7 @@ function deferred<T>() {
 }
 
 function acknowledge(sessionId: string, messageId?: string): ChatResponse {
-  return { session_id: sessionId, message_id: messageId, status: "success" }
+  return { session_id: sessionId, message_id: messageId, status: "started" }
 }
 
 function session(id: string, messages: Message[] = []): ChatItem {
@@ -108,7 +108,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-describe("createChat exact two-phase acknowledgement", () => {
+describe("createChat single-request acknowledgement", () => {
   it("subscribes to a started local chat without executing it and replaces a replayed preview", async () => {
     const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
     const sessionId = `local-chat-${messageId}`
@@ -122,9 +122,12 @@ describe("createChat exact two-phase acknowledgement", () => {
     })
     const { chat } = await mount()
     await settleChat(async () => {
-      await expect(chat.send("start local", { thinkingMode: "standard" })).resolves.toMatchObject({
+      await expect(chat.send("start local", { thinkingMode: "standard", liveBootstrapResume: true })).resolves.toMatchObject({
         kind: "accepted", sessionId,
       })
+    })
+    expect(vi.mocked(agentClient.sendMessage).mock.calls[0][0]).toMatchObject({
+      localMessageId: expect.any(String), execution: { live_bootstrap_resume: true },
     })
     expect(agentClient.execute).not.toHaveBeenCalled()
     expect(agentClient.subscribeToEvents).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(Object), expect.any(AbortController))
@@ -229,6 +232,55 @@ describe("createChat exact two-phase acknowledgement", () => {
     expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps the live retry opt-in when a negotiated local submission falls back to an Actor", async () => {
+    const id = "remote-actor"
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, message_id: "stored-user",
+      status: "already_running", run_id: "remote-run" })
+    const { chat } = await mount(null)
+    await settleChat(async () => {
+      expect((await chat.send("first message", { liveBootstrapResume: true })).kind).toBe("accepted")
+    })
+    const sent = vi.mocked(agentClient.sendMessage).mock.calls[0][0]
+    expect(sent.localMessageId).toBeTruthy()
+    expect(sent.execution).toEqual({ live_bootstrap_resume: true })
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledExactlyOnceWith(id, expect.any(Object), expect.any(AbortController))
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("reuses the Actor request key after a lost receipt and observes the accepted input once", async () => {
+    const id = "actor-lost-receipt"
+    appStore.setState({ chats: [session(id)] })
+    const sendMessage = vi.mocked(agentClient.sendMessage)
+    sendMessage.mockRejectedValueOnce(new Error("response lost"))
+      .mockResolvedValueOnce({ session_id: id, message_id: "saved-input", status: "accepted" })
+    const { chat } = await mount(id)
+    await settleChat(async () => { expect((await chat.send("same input")).kind).toBe("unconfirmed") })
+    await settleChat(async () => { expect((await chat.send("same input")).kind).toBe("accepted") })
+    const [original, replay] = sendMessage.mock.calls.map(([request]) => request)
+    expect(original.idempotencyKey).toBeTruthy()
+    expect(replay).toEqual(original)
+    expect(replay.execution).toMatchObject({ model })
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("resumes a saved Actor input after startup failure without resubmitting or truncating", async () => {
+    const id = "actor-start-failure"
+    appStore.setState({ chats: [session(id)] })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, message_id: "saved-once",
+      status: "start_failed", start_error: { http_status: 503, message: "Provider unavailable" } })
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, handlers) => { handlers.onComplete?.(undefined) })
+    const { chat } = await mount(id)
+    await settleChat(async () => { expect((await chat.send("saved instruction")).kind).toBe("accepted") })
+    expect(chat.pendingUserText).toBe("saved instruction")
+    expect(chat.sendFailure).toMatchObject({ kind: "generation-failed", message: "Provider unavailable" })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    await settleChat(() => chat.retry())
+    expect(agentClient.execute).toHaveBeenCalledTimes(1)
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+    expect(agentClient.truncateSessionMessages).not.toHaveBeenCalled()
+  })
+
   it("synchronously fences duplicate sends while the first POST is pending", async () => {
     const receipt = deferred<ChatResponse>()
     vi.mocked(agentClient.sendMessage).mockReturnValueOnce(receipt.promise)
@@ -243,7 +295,7 @@ describe("createChat exact two-phase acknowledgement", () => {
       await expect(first).resolves.toMatchObject({ kind: "accepted", sessionId: "session-one" })
     })
     expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
-    expect(agentClient.execute).toHaveBeenCalledExactlyOnceWith("session-one", model, undefined, undefined, modelRef)
+    expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
   it("routes a main-pane new session through the global session store", async () => {
@@ -256,7 +308,7 @@ describe("createChat exact two-phase acknowledgement", () => {
     })
     expect(select).toHaveBeenCalledExactlyOnceWith(target)
     expect(appStore.getState().currentSessionId).toBe(target)
-    expect(agentClient.execute).toHaveBeenCalledExactlyOnceWith(target, model, undefined, undefined, modelRef)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(agentClient.subscribeToEvents).toHaveBeenCalledExactlyOnceWith(target, expect.any(Object), expect.any(AbortController))
   })
 
@@ -284,7 +336,7 @@ describe("createChat exact two-phase acknowledgement", () => {
     })
     expect(select).not.toHaveBeenCalled()
     expect(agentClient.subscribeToEvents).not.toHaveBeenCalled()
-    expect(agentClient.execute).toHaveBeenCalledExactlyOnceWith(target, model, undefined, undefined, modelRef)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(appStore.getState().currentSessionId).toBeNull()
   })
 
@@ -302,7 +354,7 @@ describe("createChat exact two-phase acknowledgement", () => {
     })
     expect(onSessionCreated).not.toHaveBeenCalled()
     expect(agentClient.subscribeToEvents).not.toHaveBeenCalled()
-    expect(agentClient.execute).toHaveBeenCalledExactlyOnceWith(target, model, undefined, undefined, modelRef)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(chat.currentSessionId).toBe("different-session")
     expect(chat.sending).toBe(false)
     expect(chat.submissionPending).toBe(false)
@@ -498,7 +550,7 @@ describe("createChat interrupted continuation", () => {
     const continuation = chat.resumeInterrupted()
     await expect(chat.resumeInterrupted()).resolves.toBe(false)
     await settleChat()
-    expect(continueExecution).toHaveBeenCalledExactlyOnceWith(`execute/${id}`, { resume_interrupted: true })
+    expect(continueExecution).toHaveBeenCalledExactlyOnceWith("chat", { action: "resume", session_id: id, execution: { resume_interrupted: true } })
     expect(agentClient.sendMessage).not.toHaveBeenCalled()
     expect(agentClient.truncateSessionMessages).not.toHaveBeenCalled()
     expect(chat.pendingUserText).toBeNull()
@@ -600,7 +652,7 @@ describe("Solid image attachment visibility", () => {
     hydrateUserImageTurn(sid, "", `${remaining}-legacy-user`)
     await settleChat()
     expect(pane.chat.pendingUserMessages).toHaveLength(0)
-    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(2); expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(2); expect(agentClient.execute).not.toHaveBeenCalled()
   })
   it("does not replay an unconfirmed image POST after an older legacy ACK becomes canonical", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
@@ -617,14 +669,14 @@ describe("Solid image attachment visibility", () => {
     await settleChat()
     await settleChat(async () => { secondAck.reject(new NetworkRequestError()); expect((await sending).kind).toBe("unconfirmed") })
     expect(pane.chat.pendingUserMessages).toHaveLength(0)
-    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(2); expect(agentClient.execute).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(2); expect(agentClient.execute).not.toHaveBeenCalled()
     await settleChat(async () => { await pane.chat.send("", { images: [{ ...image, name: "second.gif" }] }) })
     expect(pane.chat.pendingUserMessages).toHaveLength(1)
     expect(pane.chat.pendingUserImages[0]?.name).toBe("second.gif")
     hydrateUserImageTurn(sid, "", "explicit-retry-user")
     await settleChat()
     expect(pane.chat.pendingUserMessages).toHaveLength(0)
-    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(3); expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(3); expect(agentClient.execute).not.toHaveBeenCalled()
   })
   it.each([
     { newSession: false, caption: "" }, { newSession: false, caption: "late caption" },
@@ -649,15 +701,15 @@ describe("Solid image attachment visibility", () => {
     expect(pane.chat.pendingUserMessages).toHaveLength(0)
     expect(created).not.toHaveBeenCalled(); expect(select).not.toHaveBeenCalled()
     expect(vi.mocked(agentClient.subscribeToEvents)).not.toHaveBeenCalled()
-    expect(agentClient.execute).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(agentClient.execute).mock.calls[0][0]).toBe(a)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(vi.mocked(agentClient.sendMessage).mock.calls[0][0].session_id).toBe(newSession ? undefined : a)
     await settleChat(() => pane.rebind(a))
     expect(pane.chat.pendingUserMessages).toHaveLength(1)
     expect(pane.chat.pendingUserMessages[0]).toMatchObject({ text: caption, images: [{ name: "late.gif" }] })
     hydrateUserImageTurn(a, caption, "late-exact-ack")
     await settleChat(() => pane.rebind(a))
     expect(pane.chat.pendingUserMessages).toHaveLength(0)
-    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(1); expect(agentClient.execute).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(1); expect(agentClient.execute).not.toHaveBeenCalled()
   })
   it.each([
     { nextImage: false, firstHydrated: 1 }, { nextImage: true, firstHydrated: 1 },
@@ -686,7 +738,7 @@ describe("Solid image attachment visibility", () => {
     hydrateUserImageTurn(sid, firstHydrated === 1 ? "second caption" : "first caption", `ack-${firstHydrated === 1 ? 2 : 1}`)
     await settleChat()
     expect(pane.chat.pendingUserMessages).toHaveLength(0)
-    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(2); expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(2); expect(agentClient.execute).not.toHaveBeenCalled()
   })
   it.each([false, true])("keeps A's delayed image after B sends (B image=%s), retiring each exact acknowledgement independently", async (bHasImage) => {
     const a = "image-a", b = "image-b", firstRead = deferred<void>()
@@ -725,7 +777,7 @@ describe("Solid image attachment visibility", () => {
     expect(pane.chat.pendingUserText).toBeNull()
     expect(pane.chat.pendingUserImages).toHaveLength(0)
     expect(vi.mocked(agentClient.sendMessage)).toHaveBeenCalledTimes(2)
-    expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(agentClient.execute).not.toHaveBeenCalled()
   })
   it.each(["", "caption with image"])("retains acknowledged pending image metadata until exact history hydration (%s)", async (text) => {
     const sid = "image-pending-session", history = deferred<void>()

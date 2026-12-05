@@ -25,10 +25,8 @@ test("sending from older history follows the latest until the reader scrolls awa
     submitCount += 1
     expect(route.request().postDataJSON()).toMatchObject({ session_id: sessionId, message })
     await receipt
-    await route.fulfill({ json: { session_id: sessionId, message_id: "new-message", status: "success" } })
+    await route.fulfill({ json: { session_id: sessionId, message_id: "new-message", status: "started" } })
   })
-  await page.route(`**/api/v1/execute/${sessionId}`, (route) =>
-    route.fulfill({ json: { session_id: sessionId, status: "started" } }))
   await page.goto(standaloneScenario.entryUrl)
 
   const editor = page.getByRole("textbox", { name: "Messages", exact: true })
@@ -89,8 +87,7 @@ test("home-to-chat follows streaming and late layout, pauses for reading, and re
     json: { sessions: [session], total: 1, limit: 200, offset: 0 },
   }))
   await page.route("**/api/v1/sessions/all-surface-session", (route) => route.fulfill({ json: { session } }))
-  await page.route("**/api/v1/chat", (route) => route.fulfill({ json: { session_id: session.id, status: "success" } }))
-  await page.route("**/api/v1/execute/all-surface-session", (route) => {
+  await page.route("**/api/v1/chat", (route) => {
     session.is_running = true
     session.last_run_status = "running"
     return route.fulfill({ json: { status: "started", session_id: session.id } })

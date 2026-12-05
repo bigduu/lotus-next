@@ -49,11 +49,8 @@ test("switches the next chat's Project without changing the draft or manually pi
   const chats: Array<Record<string, unknown>> = []
   await page.route("**/api/v1/chat", (route) => {
     chats.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success", message_id: "new-project-user" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started", run_id: "new-project-run", message_id: "new-project-user" } })
   })
-  await page.route(`**/api/v1/execute/${sessionId}`, (route) => route.fulfill({
-    json: { session_id: sessionId, status: "started", events_url: "/v2/stream", run_id: "new-project-run" },
-  }))
   await enterBlankChat(page)
   const workspaces = page.getByRole("button", { name: "选择工作目录", exact: true })
   const editor = messages(page)
@@ -107,7 +104,7 @@ for (const [configured, label] of [[undefined, "自动"], ["max", "最大"], ["n
     } }))
     await page.route("**/api/v1/chat", (route) => {
       chats.push(route.request().postDataJSON())
-      return route.fulfill({ json: { session_id: sessionId, status: "success", message_id: "effort-user" } })
+      return route.fulfill({ json: { session_id: sessionId, status: "started", message_id: "effort-user" } })
     })
     await enterBlankChat(page)
     if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
@@ -145,7 +142,7 @@ test("invalidates the first send if the user leaves while execution capability i
   const chats: unknown[] = []
   await page.route("**/api/v1/chat", (route) => {
     chats.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started" } })
   })
   try {
     await enterBlankChat(page)

@@ -41,15 +41,14 @@ async function fixture(page: Page, options: Options = {}) {
     if (path === `/api/v1/actors/${sid}/snapshot`) return route.fulfill({ json: actorSnapshotFixture(sid, 0) })
     if (path === `/api/v1/task/${sid}`) return route.fulfill({ json: { session_id: sid, items: [] } })
     if (path === `/api/v1/respond/${sid}/pending`) return route.fulfill({ json: { has_pending_question: false } })
-    if (path === "/api/v1/chat" && req.method() === "POST") return route.fulfill({ json: { session_id: sid, message_id: "synthetic-user", status: "success" } })
     if (path === `/api/v1/execute/${sid}/retry` && req.method() === "GET") return route.fulfill({ json: activeRun && offer
       ? { session_id: sid, run_id: activeRun, status: "retry_waiting", expires_in_ms: options.expires ?? 300000, confirming: false }
       : { session_id: sid, status: "unavailable" } })
-    if (path === `/api/v1/execute/${sid}` && req.method() === "POST") {
+    if (path === "/api/v1/chat" && req.method() === "POST") {
       const run = req.headers()["bamboo-run-id"]
-      if (!run) {
+      if (req.postDataJSON().action !== "resume") {
         activeRun = originalRun; session.is_running = true; session.last_run_status = "running"
-        return route.fulfill({ status: 202, json: { session_id: sid, status: "started", run_id: activeRun, events_url: `/api/v1/events/${sid}` } })
+        return route.fulfill({ status: 202, json: { session_id: sid, status: "started", message_id: "synthetic-user", run_id: activeRun, stream_url: `/api/v1/events/${sid}` } })
       }
       if (run !== activeRun) return route.fulfill({ status: 409, json: { session_id: sid, error: { code: "retry_state_changed" } } })
       if (options.refuseConfirmation) {
@@ -75,13 +74,13 @@ async function fixture(page: Page, options: Options = {}) {
     const input = page.getByRole("textbox", { name: "Messages", exact: true }).first()
     await input.fill("Synthetic follow-up")
     await page.getByRole("button", { name: "Send message", exact: true }).click()
-    await expect.poll(() => writes.filter((entry) => entry.path === `/api/v1/execute/${sid}`).length).toBe(1)
+    await expect.poll(() => writes.filter((entry) => entry.path === "/api/v1/chat").length).toBe(1)
   }
   return { runtime, writes, cancelledRuns, start, get reads() { return reads },
     withdraw() { supported = false }, replaceRun(id: string) { activeRun = id } }
 }
 const action = (page: Page) => page.getByRole("button", { name: "Retry connection until stopped", exact: true })
-const executeWrites = <T extends { path: string }>(entries: T[]) => entries.filter((entry) => entry.path === `/api/v1/execute/${sid}`)
+const executeWrites = <T extends { path: string }>(entries: T[]) => entries.filter((entry) => entry.path === "/api/v1/chat")
 
 for (const width of [1440, 390, 320]) test(`confirms and Stops the original waiting run at ${width}px`, async ({ page }, info) => {
   await page.setViewportSize({ width, height: 900 })
@@ -91,18 +90,18 @@ for (const width of [1440, 390, 320]) test(`confirms and Stops the original wait
   expect(waitingStop).not.toBeNull()
   expect(waitingStop!.x + waitingStop!.width).toBeLessThanOrEqual(width)
   await page.screenshot({ path: info.outputPath(`live-waiting-${width}.png`), animations: "disabled" })
-  expect(executeWrites(f.writes)[0]).toMatchObject({ body: { live_bootstrap_resume: true } })
+  expect(executeWrites(f.writes)[0]).toMatchObject({ body: { execution: { live_bootstrap_resume: true } } })
   await action(page).click()
   await expect(page.getByText("Continuous connection retries were requested for this run.", { exact: false })).toBeVisible()
   expect(executeWrites(f.writes)).toHaveLength(2)
-  expect(executeWrites(f.writes)[1]).toEqual({ path: `/api/v1/execute/${sid}`, body: { upstream_retry: { mode: "until_cancelled" } }, run: originalRun })
+  expect(executeWrites(f.writes)[1]).toEqual({ path: "/api/v1/chat", body: { action: "resume", session_id: sid, execution: { upstream_retry: { mode: "until_cancelled" } } }, run: originalRun })
   await expect(page.getByText("Earlier completed reply", { exact: true })).toBeVisible()
   await expect(page.locator("html")).toHaveJSProperty("scrollWidth", width)
   await page.screenshot({ path: info.outputPath(`live-continued-${width}.png`), animations: "disabled" })
   await page.getByRole("status").getByRole("button", { name: "Stop generation", exact: true }).click()
   await expect.poll(() => f.cancelledRuns).toEqual([originalRun])
   expect(f.writes.at(-1)).toEqual({ path: `/api/v1/stop/${sid}`, body: null, run: originalRun })
-  expect(f.writes.filter((entry) => entry.path === "/api/v1/chat")).toHaveLength(1)
+  expect(f.writes.filter((entry) => entry.path === "/api/v1/chat" && !(entry.body as {action?:string})?.action)).toHaveLength(1)
   expect(f.runtime.clientFrames.filter((frame) => !!frame && typeof frame === "object" && "type" in frame && frame.type === "stop")).toEqual([])
   expect(f.runtime.pageErrors).toEqual([])
 })
@@ -145,7 +144,7 @@ test("an older producer does not expose live retry or opt in its initial run", a
   const f = await fixture(page, { supported: false, error: true })
   await expect(page.getByRole("button", { name: "Retry generation", exact: true })).toBeVisible()
   await expect(action(page)).toHaveCount(0); await f.start()
-  expect(executeWrites(f.writes)[0].body).not.toHaveProperty("live_bootstrap_resume")
+  expect(executeWrites(f.writes)[0].body).not.toHaveProperty("execution.live_bootstrap_resume")
   await expect(action(page)).toHaveCount(0)
 })
 test("withdrawn live capability prevents a confirmation write", async ({ page }) => {

@@ -56,7 +56,7 @@ test("keeps a pending submission distinct from a running generation", async ({ p
     expect(route.request().postDataJSON()).toMatchObject({ session_id: id, message: "An unacknowledged draft" })
     operations.push("submit")
     await receipt
-    return route.fulfill({ json: { session_id: id, message_id: "pending-message", status: "success" } })
+    return route.fulfill({ json: { session_id: id, message_id: "pending-message", status: "started", run_id: "accepted-run" } })
   })
   await page.route(`**/api/v1/execute/${id}`, (route) => {
     operations.push("execute")
@@ -81,7 +81,7 @@ test("keeps a pending submission distinct from a running generation", async ({ p
   } finally {
     release()
   }
-  await expect.poll(() => operations).toEqual(["submit", "execute"])
+  await expect.poll(() => operations).toEqual(["submit"])
   await expect(pending).toHaveCount(0)
   await expect(stop).toBeEnabled()
 
@@ -95,7 +95,7 @@ test("keeps a pending submission distinct from a running generation", async ({ p
   await expect(page.getByRole("heading", { name: "Start a new task", exact: true })).toBeVisible()
   await expect(stop).toHaveCount(0)
   await expect(send).toBeVisible()
-  expect(operations).toEqual(["submit", "execute"])
+  expect(operations).toEqual(["submit"])
   expect(observation.errorResponses).toEqual([])
   expect(observation.pageErrors).toEqual([])
 })

@@ -854,9 +854,10 @@ const prepareRuntimeTls = async (state: RuntimeState): Promise<void> => {
   state.tlsEnabled = true;
 };
 
-const createBambooConfig = (
+export const createBambooConfig = (
   fakeApiKey: string,
   tlsEnabled: boolean,
+  providerPort = PROVIDER_CONTAINER_PORT,
 ): Record<string, unknown> => ({
   setup: {
     completed: true,
@@ -879,7 +880,7 @@ const createBambooConfig = (
       provider_type: "openai",
       label: "Lotus real Bamboo E2E",
       api_key: fakeApiKey,
-      base_url: `http://127.0.0.1:${PROVIDER_CONTAINER_PORT}/v1`,
+      base_url: `http://127.0.0.1:${providerPort}/v1`,
       model: REAL_BAMBOO_MODEL,
       fast_model: REAL_BAMBOO_MODEL,
       enabled: true,

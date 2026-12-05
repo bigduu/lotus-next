@@ -73,7 +73,7 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
     }
     if (path === "/api/v1/chat" && request.method() === "POST") {
       chats.push(request.postDataJSON())
-      return route.fulfill({ json: { session_id: "all-surface-session", status: "success" } })
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
     }
     await route.fallback()
   })

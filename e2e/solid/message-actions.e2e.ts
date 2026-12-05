@@ -50,7 +50,8 @@ async function prepare(page: Page, baseURL: string, modelChoice = false) {
     const requested = new URL(route.request().url()).pathname.split("/").at(-1)
     return route.fulfill({ json: { session_id: requested, messages: requested === id ? messages : [] } })
   })
-  await page.route(`**/api/v1/execute/${id}`, (route) => {
+  await page.route("**/api/v1/chat", (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({action: "resume", session_id: id})
     requests.push({ path: "execute" })
     return route.fulfill({ json: { session_id: id, status: "started", run_id: "solid-message-actions-run" } })
   })

@@ -21,7 +21,7 @@ const model = "test-model"
 const modelRef = { provider: "test-provider", model }
 const providerSnapshot = () => providerStore.getState().providerSnapshot!
 const submit = () => vi.mocked(agentClient.sendMessage)
-const ack = (id: string): ChatResponse => ({ session_id: id, status: "success" })
+const ack = (id: string): ChatResponse => ({ session_id: id, status: "started" })
 const fenceRoot = (enabled = false) => beginRootModeOperation("root-session", 0, "a".repeat(64), enabled)
 
 function offerTemplate(text: string) {
@@ -57,7 +57,7 @@ describe("Solid send admission and Root mode", () => {
 
     expect(providerStore.getState().catalog).toBeNull()
     expect(submit()).toHaveBeenCalledWith(expect.objectContaining({ model: customRef.model, model_ref: customRef }))
-    expect(agentClient.execute).toHaveBeenCalledWith("custom-session", customRef.model, undefined, undefined, customRef)
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: customRef.model, reasoning_effort: undefined, model_ref: customRef })
   })
 
   it.each([["custom-model", "custom-model"], ["foreign-cached-model", "test-model"]])("uses saved instance admission without role defaults for selected %s", async (selected, expectedModel) => {
@@ -72,7 +72,7 @@ describe("Solid send admission and Root mode", () => {
     await settleChat(async () => { await pane.chat.send("start from the first provider") })
     const expectedRef = { provider: "test-provider", model: expectedModel }
     expect(submit()).toHaveBeenCalledWith(expect.objectContaining({ model: expectedModel, model_ref: expectedRef }))
-    expect(agentClient.execute).toHaveBeenCalledWith("instance-only-session", expectedModel, undefined, undefined, expectedRef)
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: expectedModel, reasoning_effort: undefined, model_ref: expectedRef })
   })
 
   it("revalidates a disabled draft provider at submission and freezes the fallback for execute", async () => {
@@ -95,7 +95,7 @@ describe("Solid send admission and Root mode", () => {
     providerStore.setState({ providerSnapshot: { ...snapshot } })
     await pane.rebind(null)
     await settleChat(async () => { response.resolve(ack("switched-session")); await sending })
-    expect(agentClient.execute).toHaveBeenCalledWith("switched-session", expectedRef.model, undefined, undefined, expectedRef)
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: expectedRef.model, reasoning_effort: undefined, model_ref: expectedRef })
   })
 
   it.each(["empty", "disabled", "missing"] as const)("blocks a new chat when saved admission is %s", async (mode) => {
@@ -279,9 +279,7 @@ describe("Solid send admission and Root mode", () => {
     await settleChat(async () => { outcome = await sending; await Promise.resolve() })
     expect(outcome).toMatchObject({ kind: "accepted", sessionId: "root-session" })
     expect(agentClient.execute).not.toHaveBeenCalled()
-    expect(pane.chat.sendFailure).toMatchObject({
-      kind: "generation-failed", message: expect.stringContaining("消息已保存"),
-    })
+    expect(pane.chat.sendFailure).toBeNull()
     expect(history()).toHaveBeenCalledWith("root-session", { mode: "monotonic" })
   })
 
@@ -297,9 +295,7 @@ describe("Solid send admission and Root mode", () => {
     await settleChat(async () => { expect((await sending).kind).toBe("accepted") })
     expect(agentClient.execute).not.toHaveBeenCalled()
     await pane.rebind("root-session")
-    expect(pane.chat.sendFailure).toMatchObject({
-      kind: "generation-failed", message: expect.stringContaining("消息已保存"),
-    })
+    expect(pane.chat.sendFailure).toBeNull()
   })
 
   it("records the selected model only after the submission is acknowledged", async () => {
@@ -381,8 +377,8 @@ describe("Solid send admission and Root mode", () => {
       navigated: false,
     })
     expect(peekPendingTemplatePrompt()).toBeNull()
-    expect(agentClient.execute).toHaveBeenCalledTimes(1)
-    expect(agentClient.execute).toHaveBeenCalledWith("detached-session", "test-model", undefined, undefined, { provider: "test-provider", model: "test-model" })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: "test-model", reasoning_effort: undefined, model_ref: { provider: "test-provider", model: "test-model" } })
     expect(vi.mocked(agentClient.subscribeToEvents)).not.toHaveBeenCalled()
     expect(appStore.getState().selectSession).not.toHaveBeenCalled()
   })
@@ -470,13 +466,7 @@ describe("Solid send admission and Root mode", () => {
       } else {
         expect(serialized.reasoning_effort).toBe(expectedWireEffort)
       }
-      expect(agentClient.execute).toHaveBeenCalledWith(
-        "new-reasoning-session",
-        "gpt-5.6-sol",
-        expectedWireEffort,
-        undefined,
-        { provider: "instance-openai", model: "gpt-5.6-sol" },
-      )
+      expect(submit().mock.calls[0][0]).toMatchObject({ model: "gpt-5.6-sol", reasoning_effort: expectedWireEffort, model_ref: { provider: "instance-openai", model: "gpt-5.6-sol" } })
     },
   )
   it.each([
@@ -515,13 +505,7 @@ describe("Solid send admission and Root mode", () => {
       })
 
       expect(submit().mock.calls[0][0].reasoning_effort).toBe(expectedWireEffort)
-      expect(agentClient.execute).toHaveBeenCalledWith(
-        "new-split-session",
-        "gpt-5.6-sol",
-        expectedWireEffort,
-        undefined,
-        { provider: "instance-openai", model: "gpt-5.6-sol" },
-      )
+      expect(submit().mock.calls[0][0]).toMatchObject({ model: "gpt-5.6-sol", reasoning_effort: expectedWireEffort, model_ref: { provider: "instance-openai", model: "gpt-5.6-sol" } })
     },
   )
   it("uses the authoritative Chat preference instead of the compatibility provider", async () => {
@@ -569,13 +553,7 @@ describe("Solid send admission and Root mode", () => {
         model_ref: { provider: "instance-openai", model: "gpt-authoritative" },
       }),
     )
-    expect(agentClient.execute).toHaveBeenCalledWith(
-      "provider-session",
-      "gpt-authoritative",
-      "max",
-      undefined,
-      { provider: "instance-openai", model: "gpt-authoritative" },
-    )
+    expect(submit().mock.calls[0][0].execution).toMatchObject({ model: "gpt-authoritative", reasoning_effort: "max", model_ref: { provider: "instance-openai", model: "gpt-authoritative" } })
   })
   it("keeps an existing child session bound to its own provider and model", async () => {
     const sessionId = "child-session"
@@ -618,12 +596,6 @@ describe("Solid send admission and Root mode", () => {
         model_ref: { provider: "easycli", model: "gpt-5.6-luna" },
       }),
     )
-    expect(agentClient.execute).toHaveBeenCalledWith(
-      sessionId,
-      "gpt-5.6-luna",
-      "max",
-      undefined,
-      { provider: "easycli", model: "gpt-5.6-luna" },
-    )
+    expect(submit().mock.calls[0][0].execution).toMatchObject({ model: "gpt-5.6-luna", reasoning_effort: "max", model_ref: { provider: "easycli", model: "gpt-5.6-luna" } })
   })
 })

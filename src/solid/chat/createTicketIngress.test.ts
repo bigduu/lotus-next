@@ -1,7 +1,7 @@
 import { clearSessionCompatibilityObservations, observeSessionExecutionConflict } from "@services/chat/sessionExecutionCompatibility"
 import { createRoot, createSignal, flush } from "solid-js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { ApiError, apiClient, RequestTimeoutError } from "@services/api"
+import { ApiError, apiClient } from "@services/api"
 import { beginRootModeOperation, finishRootModeOperation } from "@/lib/rootModeTransitionState"
 import { agentClient, type ChatRequest, type ChatResponse } from "@services/chat/AgentService"
 import { hasPendingTicketIngress } from "@services/tickets/ingress"
@@ -45,7 +45,7 @@ beforeEach(() => {
   } } })
   vi.mocked(apiClient.postOnce).mockImplementation(async (_path, value) => {
     const sent = value as ChatRequest
-    return { session_id: sent.session_id, message_id: sent.message_id, ingress_seq: 1, status: "queued" } as ChatResponse
+    return { session_id: sent.session_id, message_id: sent.message_id, ingress_seq: 1, status: "started", run_id: "ticket-run" } as ChatResponse
   })
   vi.mocked(agentClient.execute).mockResolvedValue({ session_id: "ticket-root", status: "already_running", events_url: "/events" })
 })
@@ -55,6 +55,16 @@ const navigate = (sessionId: string) => settle(() => {
   else owner = createOwner(sessionId)
 })
 const mount = () => navigate("ticket-root")
+
+function failStartOnce() {
+  const post = vi.mocked(apiClient.postOnce)
+  const accepted = post.getMockImplementation()!
+  post.mockImplementationOnce(async (...args) => ({
+    ...await accepted(...args) as ChatResponse,
+    status: "start_failed",
+    start_error: { message: "Activation unavailable", http_status: 503 },
+  }))
+}
 
 it("retains an uncertain exact Human identity across remount and refuses a changed instruction", async () => {
   await mount()
@@ -70,7 +80,7 @@ it("retains an uncertain exact Human identity across remount and refuses a chang
   await settle(async () => { expect((await ingress.send(request)).kind).toBe("accepted") })
   expect(vi.mocked(apiClient.postOnce).mock.calls[1][1]).toEqual(first)
   expect(sessionStorage.getItem("lotus-next.ticket-human.ticket-root")).toBeNull()
-  expect(agentClient.execute).toHaveBeenCalledTimes(1)
+  expect(agentClient.execute).not.toHaveBeenCalled()
 })
 
 it("restores exact non-content references after reload even if the request has closed", async () => {
@@ -96,43 +106,30 @@ it("does not send when the recovery receipt cannot be persisted", async () => {
   storage.mockRestore()
 })
 
-it("acknowledges a saved Human message while activation is pending and keeps its admission locked", async () => {
-  let confirm!: (value: Awaited<ReturnType<typeof agentClient.execute>>) => void
-  vi.mocked(agentClient.execute).mockReturnValueOnce(new Promise((resolve) => { confirm = resolve }))
+it("locks admission until the combined chat receipt is known", async () => {
   await mount()
-  let accepted: Awaited<ReturnType<typeof ingress.send>> | undefined
-  await settle(async () => { void ingress.send(request).then((result) => { accepted = result }) })
-  try {
-    expect(accepted).toMatchObject({ kind: "accepted", sessionId: "ticket-root" })
-    expect(ingress.busy).toBe(true)
-    expect(ingress.starting).toBe(true)
-    expect(ingress.error).toBeNull()
-    expect(ingress.canRetryStart).toBe(false)
-    expect(JSON.parse(sessionStorage.getItem("lotus-next.ticket-human.ticket-root")!).phase).toBe("activation")
-    await settle(async () => { expect((await ingress.send({ ...request, message: "next instruction" })).kind).toBe("busy") })
-    expect(apiClient.postOnce).toHaveBeenCalledTimes(1)
-    expect(agentClient.execute).toHaveBeenCalledTimes(1)
-  } finally {
-    await settle(async () => { confirm({ session_id: "ticket-root", status: "started", events_url: "/events" }) })
-  }
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const post = vi.mocked(apiClient.postOnce)
+  const accepted = post.getMockImplementation()!
+  post.mockImplementationOnce(async (...args) => { await gate; return accepted(...args) })
+  let sending!: ReturnType<typeof ingress.send>
+  await settle(() => { sending = ingress.send(request) })
+  expect(ingress.busy).toBe(true)
+  expect(ingress.canRetryStart).toBe(false)
+  await settle(async () => { expect((await ingress.send({ ...request, message: "next instruction" })).kind).toBe("busy") })
+  const sent = post.mock.calls[0][1] as ChatRequest
+  expect(post).toHaveBeenCalledExactlyOnceWith("chat", sent, { headers: { "Idempotency-Key": sent.message_id } })
+  await settle(async () => { release(); expect((await sending).kind).toBe("accepted") })
+  expect(agentClient.execute).not.toHaveBeenCalled()
   expect(ingress.busy).toBe(false)
-  expect(ingress.starting).toBe(false)
   expect(hasPendingTicketIngress("ticket-root")).toBe(false)
 })
 
-it("shows an unconfirmed start only after the activation request times out and retries only activation", async () => {
-  let reject!: (failure: Error) => void
-  vi.mocked(agentClient.execute).mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail }))
+it("recovers a saved message whose activation failed by retrying activation only", async () => {
+  failStartOnce()
   await mount()
-  let sending!: ReturnType<typeof ingress.send>
-  await settle(async () => { sending = ingress.send(request) })
-  expect(ingress.starting).toBe(true)
-  expect(ingress.error).toBeNull()
-  expect(ingress.canRetryStart).toBe(false)
-  await settle(async () => {
-    reject(new RequestTimeoutError())
-    expect((await sending).kind).toBe("accepted")
-  })
+  await settle(async () => { expect((await ingress.send(request)).kind).toBe("accepted") })
   expect(ingress.starting).toBe(false)
   expect(ingress.error).not.toBeNull()
   expect(ingress.canRetryStart).toBe(true)
@@ -143,7 +140,7 @@ it("shows an unconfirmed start only after the activation request times out and r
   await settle(async () => { expect((await ingress.send(request)).kind).toBe("blocked") })
   await settle(async () => { expect(await ingress.retryExecute()).toBe(true) })
   expect(apiClient.postOnce).toHaveBeenCalledTimes(1)
-  expect(agentClient.execute).toHaveBeenCalledTimes(2)
+  expect(agentClient.execute).toHaveBeenCalledTimes(1)
   expect(ingress.error).toBeNull()
   expect(hasPendingTicketIngress("ticket-root")).toBe(false)
 })
@@ -169,6 +166,7 @@ it("admits one delivery across two panes before an asynchronous digest and retai
 
 it("retains the original delivery when activation recovery cannot be persisted after acknowledgement", async () => {
   await mount()
+  failStartOnce()
   const normal = sessionStorage.setItem.bind(sessionStorage)
   const storage = vi.spyOn(sessionStorage, "setItem")
     .mockImplementationOnce(normal)
@@ -199,7 +197,7 @@ it("rechecks the Root fence after chat acknowledgement and before every activati
   let fence!: NonNullable<ReturnType<typeof beginRootModeOperation>>
   vi.mocked(apiClient.postOnce).mockImplementationOnce(async (...args) => {
     fence = beginRootModeOperation("ticket-root", 1, "birth", true)!
-    return normal(...args)
+    return { ...await normal(...args) as ChatResponse, status: "start_failed", start_error: { message: "Try again", http_status: 503 } }
   })
   await settle(async () => { expect((await ingress.send(request)).kind).toBe("accepted") })
   expect(agentClient.execute).not.toHaveBeenCalled()
@@ -226,14 +224,15 @@ const activationReceipt = (sessionId: string) => sessionStorage.setItem(`lotus-n
 
 it("isolates a late A activation from B recovery and its own pending activation", async () => {
   activationReceipt("B")
+  activationReceipt("ticket-root")
   let releaseA!: (value: Awaited<ReturnType<typeof agentClient.execute>>) => void
   let releaseB!: (value: Awaited<ReturnType<typeof agentClient.execute>>) => void
   vi.mocked(agentClient.execute)
     .mockReturnValueOnce(new Promise((resolve) => { releaseA = resolve }))
     .mockReturnValueOnce(new Promise((resolve) => { releaseB = resolve }))
   await navigate("ticket-root")
-  let sending!: ReturnType<typeof ingress.send>
-  await settle(async () => { sending = ingress.send(request) })
+  let sending!: ReturnType<typeof ingress.retryExecute>
+  await settle(async () => { sending = ingress.retryExecute() })
   await navigate("B")
   expect(activeRecoverySession()).toBe("B")
   let retrying!: ReturnType<typeof ingress.retryExecute>
@@ -242,7 +241,7 @@ it("isolates a late A activation from B recovery and its own pending activation"
   const error = ingress.error
   await settle(async () => {
     releaseA({ session_id: "ticket-root", status: "already_running", events_url: "/events" })
-    expect((await sending).kind).toBe("accepted")
+    expect(await sending).toBe(true)
   })
   expect(activeRecoverySession()).toBe("B")
   expect(ingress.error).toBe(error)
@@ -256,7 +255,7 @@ it("isolates a late A activation from B recovery and its own pending activation"
   expect(activeRecoverySession()).toBeNull()
   expect(ingress.busy).toBe(false)
   expect(hasPendingTicketIngress("B")).toBe(false)
-  expect(apiClient.postOnce).toHaveBeenCalledTimes(1)
+  expect(apiClient.postOnce).not.toHaveBeenCalled()
 })
 
 it("isolates a late A ingress error from the newly selected B recovery view", async () => {
@@ -277,11 +276,12 @@ it("isolates a late A ingress error from the newly selected B recovery view", as
 
 it("refreshes the owned receipt and admission after navigating A to B to A", async () => {
   activationReceipt("B")
+  activationReceipt("ticket-root")
   let release!: (value: Awaited<ReturnType<typeof agentClient.execute>>) => void
   vi.mocked(agentClient.execute).mockReturnValueOnce(new Promise((resolve) => { release = resolve }))
   await navigate("ticket-root")
-  let sending!: ReturnType<typeof ingress.send>
-  await settle(async () => { sending = ingress.send(request) })
+  let sending!: ReturnType<typeof ingress.retryExecute>
+  await settle(async () => { sending = ingress.retryExecute() })
   await navigate("B"); expect(activeRecoverySession()).toBe("B")
   expect(ingress.starting).toBe(false)
   expect(ingress.canRetryStart).toBe(true)
@@ -292,7 +292,7 @@ it("refreshes the owned receipt and admission after navigating A to B to A", asy
   expect(ingress.error).toBeNull()
   await settle(async () => {
     release({ session_id: "ticket-root", status: "already_running", events_url: "/events" })
-    expect((await sending).kind).toBe("accepted")
+    expect(await sending).toBe(true)
   })
   expect(activeRecoverySession()).toBeNull()
   expect(ingress.error).toBeNull()
@@ -301,12 +301,12 @@ it("refreshes the owned receipt and admission after navigating A to B to A", asy
   expect(hasPendingTicketIngress("ticket-root")).toBe(false)
   await navigate("B")
   expect(activeRecoverySession()).toBe("B")
-  expect(apiClient.postOnce).toHaveBeenCalledTimes(1)
+  expect(apiClient.postOnce).not.toHaveBeenCalled()
 })
 
 it.each(["started", "already_running", "completed"] as const)("retains activation recovery when a %s acknowledgement belongs to another session", async (status) => {
   await mount()
-  vi.mocked(agentClient.execute).mockResolvedValueOnce({ session_id: "other-session", status, events_url: "/events" })
+  failStartOnce()
   await settle(async () => { expect((await ingress.send(request)).kind).toBe("accepted") })
   const receipt = sessionStorage.getItem("lotus-next.ticket-human.ticket-root")
   expect(receipt).not.toBeNull()
@@ -317,7 +317,7 @@ it.each(["started", "already_running", "completed"] as const)("retains activatio
   unmount(); await mount()
   await settle(async () => { expect(await ingress.retryExecute()).toBe(true) })
   expect(apiClient.postOnce).toHaveBeenCalledTimes(1)
-  expect(agentClient.execute).toHaveBeenCalledTimes(3)
+  expect(agentClient.execute).toHaveBeenCalledTimes(2)
   expect(hasPendingTicketIngress("ticket-root")).toBe(false)
 })
 
@@ -332,9 +332,10 @@ it("blocks Human ingress before submission for an explicit compatibility conflic
   expect(sessionStorage.getItem("lotus-next.ticket-human.ticket-root")).toBeNull()
 })
 it("preserves acknowledged Human ingress when activation has a typed version conflict and never retries it", async () => {
-  await mount(); vi.mocked(agentClient.execute).mockRejectedValueOnce(versionRefusal())
+  await mount(); failStartOnce(); vi.mocked(agentClient.execute).mockRejectedValueOnce(versionRefusal())
   await settle(async () => { expect((await ingress.send(request)).kind).toBe("accepted") })
   expect(activeRecoverySession()).toBe("ticket-root")
+  await settle(async () => { expect(await ingress.retryExecute()).toBe(false) })
   expect(ingress.canRetryStart).toBe(false)
   await settle(async () => { expect(await ingress.retryExecute()).toBe(false) })
   expect(apiClient.postOnce).toHaveBeenCalledTimes(1); expect(agentClient.execute).toHaveBeenCalledTimes(1)

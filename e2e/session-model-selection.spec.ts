@@ -58,7 +58,7 @@ test("an existing session saves a different provider before the next request", a
   const executeRequests: Array<Record<string, unknown>> = []
   await page.route("**/api/v1/chat", async (route) => {
     chatRequests.push(route.request().postDataJSON() as Record<string, unknown>)
-    await route.fulfill({ json: { session_id: session.id, status: "success" } })
+    await route.fulfill({ json: { session_id: session.id, status: "started" } })
   })
   await page.route("**/api/v1/execute/all-surface-session", async (route) => {
     executeRequests.push(route.request().postDataJSON() as Record<string, unknown>)
@@ -99,12 +99,12 @@ test("an existing session saves a different provider before the next request", a
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("Continue with the selected model")
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
     await expect.poll(() => chatRequests.length).toBe(1)
-    await expect.poll(() => executeRequests.length).toBe(1)
+    expect(executeRequests).toHaveLength(0)
     expect(chatRequests[0]).toMatchObject({
       session_id: session.id, model: "grok-4.7",
       model_ref: { provider: "other-provider", model: "grok-4.7" },
     })
-    expect(executeRequests[0]).toMatchObject({
+    expect(chatRequests[0].execution).toMatchObject({
       model: "grok-4.7", model_ref: { provider: "other-provider", model: "grok-4.7" },
     })
     await testInfo.attach("session-model-selected", {
