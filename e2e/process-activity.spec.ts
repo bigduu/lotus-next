@@ -729,10 +729,11 @@ test("completed history merges tools and reasoning while preserving each assista
   const divider = transcript.locator("[data-turn-toggle]")
   await expect(divider).toHaveCount(1)
   await expect(divider).toHaveAttribute("aria-expanded", "false")
-  // The folded middle stays mounted for disclosure; only the conclusion is visible.
+  // The divider and final answer mount before the reader requests any detailed rows.
   await expect(divider).toHaveAccessibleName("处理了 14秒 · 3 次工具调用")
   const fold = transcript.locator("[data-turn-collapse]")
   await expect(fold.locator(".turn-collapse-content")).toHaveAttribute("inert", "")
+  await expect(fold.locator("[data-process-activity], [data-message-row]")).toHaveCount(0)
   const visibleAssistantBodies = transcript.locator('[data-message-role="assistant"]:visible')
   await expect(visibleAssistantBodies).toHaveCount(1)
   await expect(visibleAssistantBodies).toContainText(secondBody)
@@ -793,6 +794,12 @@ test("completed history merges tools and reasoning while preserving each assista
   await expect(fold.locator(`[data-message-row="saved-body-one"]`)).toContainText(firstBody)
   await expect(fold.locator('[data-message-role="assistant"]')).toHaveCount(1)
   await expect(fold.locator("[data-message-actions]")).toHaveCount(0)
+  const inspected = await firstThoughts.first().elementHandle()
+  await divider.click()
+  await expect(fold.locator(".turn-collapse-content")).toHaveAttribute("inert", "")
+  await divider.press("Enter")
+  await expect(firstThoughts.first()).toBeVisible()
+  expect(await firstThoughts.first().evaluate((region, previous) => region === previous, inspected)).toBe(true)
   expect(observation.pageErrors).toEqual([])
   expect(observation.consoleErrors).toEqual([])
 })
@@ -849,7 +856,7 @@ test("saved background progress stays visible on reload until the final answer",
   await expect(fold).toHaveCount(1)
   await expect(divider).toHaveCount(1)
   await expect(divider).toHaveAttribute("aria-expanded", "false")
-  await expect(fold.locator('[data-message-row="background-progress"]')).toHaveCount(1)
+  await expect(fold.locator('[data-message-row="background-progress"]')).toHaveCount(0)
   await expect(transcript.getByText(finalBody, { exact: true })).toBeVisible()
   await testInfo.attach("Progress folded after the final reply", {
     body: await page.screenshot({ animations: "disabled" }),

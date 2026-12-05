@@ -1781,6 +1781,8 @@ export const uiZhCn = {
   "session_task_dag_blocked": "受阻",
   "session_task_dag_cycle": "任务依赖形成了环，已按列表显示。",
   "evaluating_task_progress_602a2eb0": "正在评估任务进度…",
+  "last_task_evaluation": "最近一次任务评估",
+  "task_evaluation_based_on_earlier_state": "基于先前任务状态的评估",
   "no_tasks_yet_da968898": "暂无任务",
   "advanced_details_d305be8b": "高级信息",
   "config_148d195e": "配置",
