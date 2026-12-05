@@ -71,9 +71,8 @@ async function setup(page: Page, messages: typeof initialHistory = initialHistor
     if (pathname === "/api/v1/chat") {
       history.push({ id: "u2", role: "user", content: route.request().postDataJSON().message, created_at: at(60) })
       session.is_running = true; session.last_run_status = "running"
-      return route.fulfill({ json: { session_id: sessionId, status: "success", message_id: "u2" } })
+      return route.fulfill({ json: { session_id: sessionId, status: "started", message_id: "u2" } })
     }
-    if (pathname === `/api/v1/execute/${sessionId}`) return route.fulfill({ json: { status: "started", session_id: sessionId } })
     if (pathname === `/api/v1/task/${sessionId}`) return route.fulfill({ json: { session_id: sessionId, items: [] } })
     await route.fallback()
   })

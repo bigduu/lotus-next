@@ -32,7 +32,7 @@ const mocks = {
     => Promise<{ sessions: Array<Pick<RunningSessionsResponse["sessions"][number], "session_id" | "run_id">> }>>(),
   subscribeToEvents: vi.fn<(id: string, handlers: SubscriptionHandlers, controller: AbortController, observation?: Observation) => Promise<void>>(),
   execute: vi.fn<(...args: Parameters<typeof agentClient.execute>) => Promise<Partial<ExecuteResponse>>>(),
-  sendMessage: vi.fn<(...args: Parameters<typeof agentClient.sendMessage>) => Promise<Pick<ChatResponse, "session_id">>>(),
+  sendMessage: vi.fn<(...args: Parameters<typeof agentClient.sendMessage>) => Promise<Pick<ChatResponse, "session_id"> & Partial<ChatResponse>>>(),
   truncateSessionMessages: vi.fn<(...args: Parameters<typeof agentClient.truncateSessionMessages>) => Promise<void>>(),
   stopGeneration: vi.fn<typeof agentClient.stopGeneration>(),
 }
@@ -102,7 +102,7 @@ beforeEach(() => {
   mocks.truncateSessionMessages.mockResolvedValue(undefined)
   vi.spyOn(apiClient, "get").mockImplementation((path, options) => mocks.apiGet(path, options) as Promise<never>)
   vi.spyOn(agentClient, "execute").mockImplementation(async (...args) => await mocks.execute(...args) as ExecuteResponse)
-  vi.spyOn(agentClient, "sendMessage").mockImplementation(async (...args) => ({ status: "success", ...await mocks.sendMessage(...args) }))
+  vi.spyOn(agentClient, "sendMessage").mockImplementation(async (...args) => ({ status: "started", ...await mocks.sendMessage(...args) }))
   vi.spyOn(agentClient, "subscribeToEvents").mockImplementation((id, handlers, controller, observation) =>
     observation ? mocks.subscribeToEvents(id, handlers as SubscriptionHandlers, controller!, observation)
       : mocks.subscribeToEvents(id, handlers as SubscriptionHandlers, controller!))
@@ -216,27 +216,27 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(hook.chat.messages.some((message) => "content" in message && message.content === "Synthetic stale answer")).toBe(false)
     expect(hook.chat.streaming).not.toBe("Synthetic stale answer")
   })
-  it("carries the negotiated live bootstrap opt-in only on the initial Execute", async () => {
+  it("sends the negotiated live bootstrap opt-in in the initial Chat", async () => {
     const target = "live-initial-execute"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "live-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "live-run" })
     mocks.subscribeToEvents.mockReturnValue(pendingForever())
     const hook = await mountPane(target)
     await settleChat(async () => { await hook.chat.send("one synthetic request", { liveBootstrapResume: true }) })
-    expect(mocks.execute).toHaveBeenCalledExactlyOnceWith(target, "test-model", undefined, undefined, undefined, undefined, true)
+    expect(mocks.sendMessage.mock.calls[0][0].execution).toMatchObject({model: "test-model", live_bootstrap_resume: true})
+    expect(mocks.execute).not.toHaveBeenCalled()
     expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
     expect(mocks.truncateSessionMessages).not.toHaveBeenCalled()
   })
   it("does not add live bootstrap opt-in to an ordinary send when not negotiated", async () => {
     const target = "live-initial-unsupported"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "ordinary-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "ordinary-run" })
     mocks.subscribeToEvents.mockReturnValue(pendingForever())
     const hook = await mountPane(target)
     await settleChat(async () => { await hook.chat.send("one synthetic request") })
-    expect(mocks.execute).toHaveBeenCalledExactlyOnceWith(target, "test-model", undefined, undefined, undefined)
+    expect(mocks.sendMessage.mock.calls[0][0].execution).not.toHaveProperty("live_bootstrap_resume")
+    expect(mocks.execute).not.toHaveBeenCalled()
   })
   it("negotiates once, fences duplicate clicks and executes without Chat or truncate", async () => {
     const cap=deferred<unknown>();mocks.apiGet.mockReturnValue(cap.promise)
@@ -386,7 +386,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(hook.chat.streamPhase).toBeNull()
     await settleChat(async () => { sub.resolve(); await request })
   })
-  it("keeps a guarded ordinary Stop on its own pending Execute ACK", async () => {
+  it("does not dispatch Stop while Chat is outstanding, then stops its acknowledged run", async () => {
     allow()
     const target = "guarded-ordinary-pending"
     const prior = beginContinuousRetryFence(backendScope, target)!
@@ -394,24 +394,25 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
     mocks.sendMessage.mockResolvedValue({ session_id: target })
     const ack = deferred<{ session_id: string; status: "started"; run_id: string }>()
-    mocks.execute.mockReturnValue(ack.promise); mocks.stopGeneration.mockResolvedValue(undefined)
+    mocks.sendMessage.mockReturnValue(ack.promise); mocks.stopGeneration.mockResolvedValue(undefined)
     mocks.subscribeToEvents.mockImplementation((_sid: string, _h: SubscriptionHandlers, controller: AbortController) => {
       const sub = deferred<void>(); controller.signal.addEventListener("abort", () => sub.resolve(), { once: true }); return sub.promise
     })
     const hook = await mountPane(target)
-    await settleChat(async () => { await hook.chat.send("ordinary follow-up") })
+    await settleChat(async () => { void hook.chat.send("ordinary follow-up") })
     await settleChat(async () => { hook.chat.stop(); await Promise.resolve(); await Promise.resolve() })
     expect(mocks.stopGeneration).not.toHaveBeenCalled()
     await settleChat(async () => { ack.resolve({ session_id: target, status: "started", run_id: "new-ordinary-run" }); for (let i=0;i<8;i++) await Promise.resolve() })
+    expect(mocks.stopGeneration).not.toHaveBeenCalled()
+    await settleChat(() => { hook.chat.stop() })
     expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(target, "new-ordinary-run")
   })
   it("does not let an old unguarded pane stop a newer continuous run", async () => {
     allow()
     const target = "unguarded-older-pane"
     seedChats([{ id: target, messages: [], lastRunStatus: "error", config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockResolvedValueOnce({ session_id: target, status: "started", run_id: "ordinary-old" })
-      .mockResolvedValueOnce({ session_id: target, status: "started", run_id: "continuous-new" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "ordinary-old" })
+    mocks.execute.mockResolvedValueOnce({ session_id: target, status: "started", run_id: "continuous-new" })
     mocks.stopGeneration.mockResolvedValue(undefined)
     mocks.subscribeToEvents.mockImplementation((_sid: string, _h: SubscriptionHandlers, controller: AbortController) => {
       const sub = deferred<void>(); controller.signal.addEventListener("abort", () => sub.resolve(), { once: true }); return sub.promise
@@ -430,13 +431,12 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     const prior = beginContinuousRetryFence(backendScope, target)!
     expect(confirmContinuousRetryFence(prior, "previous-run")).toBe(true)
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }, { id: "other", messages: [] }])
-    const chatAck = deferred<{ session_id: string }>(); mocks.sendMessage.mockReturnValue(chatAck.promise)
-    mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "detached-new" })
+    const chatAck = deferred<ChatResponse>(); mocks.sendMessage.mockReturnValue(chatAck.promise)
     mocks.stopGeneration.mockResolvedValue(undefined)
     const hook = await mountPane(target); let sending!: Promise<SendSubmissionResult>
     await settleChat(() => { sending = hook.chat.send("follow-up before leaving") })
     await settleChat(async () => { hook.chat.select("other") }); await hook.rebind("other")
-    await settleChat(async () => { chatAck.resolve({ session_id: target }); await sending; await Promise.resolve() })
+    await settleChat(async () => { chatAck.resolve({ session_id: target, status: "started", run_id: "detached-new" }); await sending; await Promise.resolve() })
     await hook.rebind(target)
     await settleChat(async () => { hook.chat.stop(); for (let i=0;i<8;i++) await Promise.resolve() })
     expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(target, "detached-new")
@@ -467,14 +467,14 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     mocks.sendMessage.mockResolvedValue({ session_id: target }); mocks.stopGeneration.mockResolvedValue(undefined)
     const firstAck = deferred<{ session_id: string; status: "started"; run_id: string }>()
     const secondAck = deferred<{ session_id: string; status: "started"; run_id: string }>()
-    mocks.execute.mockReturnValueOnce(firstAck.promise).mockReturnValueOnce(secondAck.promise)
+    mocks.sendMessage.mockReturnValueOnce(firstAck.promise).mockReturnValueOnce(secondAck.promise)
     mocks.subscribeToEvents.mockImplementation((_sid: string, _h: SubscriptionHandlers, controller: AbortController) => {
       const sub = deferred<void>(); controller.signal.addEventListener("abort", () => sub.resolve(), { once: true }); return sub.promise
     })
     const first = await mountPane(target)
     const second = await mountPane(target)
-    await settleChat(async () => { await first.chat.send("first turn") })
-    await settleChat(async () => { await second.chat.send("later turn") })
+    await settleChat(async () => { void first.chat.send("first turn") })
+    await settleChat(async () => { void second.chat.send("later turn") })
     await settleChat(async () => { firstAck.resolve({ session_id: target, status: "started", run_id: "ordinary-first" }); await Promise.resolve() })
     await settleChat(async () => { secondAck.resolve({ session_id: target, status: "started", run_id: "ordinary-second" }); await Promise.resolve(); await Promise.resolve() })
     expect(readContinuousRetryFence(backendScope, target)).toEqual({ kind: "confirmed", runId: "ordinary-second" })
@@ -484,12 +484,13 @@ describe("Solid continuous upstream retry and exact Stop", () => {
   it("keeps unguarded ordinary chat working when browser storage writes are blocked", async () => {
     const target = "ordinary-storage-write-blocked"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target }); mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "ordinary-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "ordinary-run" })
     mocks.stopGeneration.mockResolvedValue(undefined); mocks.subscribeToEvents.mockReturnValue(pendingForever())
     const blocked = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("write blocked") })
     const hook = await mountPane(target)
     await settleChat(async () => { await hook.chat.send("ordinary message"); await Promise.resolve() })
-    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    expect(mocks.execute).not.toHaveBeenCalled()
     await settleChat(async () => { hook.chat.stop(); await Promise.resolve() })
     expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(target)
     blocked.mockRestore()
@@ -498,12 +499,13 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     allow()
     const target = "ordinary-storage-read-blocked"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target }); mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "known-ordinary-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "known-ordinary-run" })
     mocks.stopGeneration.mockResolvedValue(undefined); mocks.subscribeToEvents.mockReturnValue(pendingForever())
     const hook = await mountPane(target)
     const blocked = vi.spyOn(sessionStorage, "getItem").mockImplementation(() => { throw new Error("read blocked") })
     await settleChat(async () => { await hook.chat.send("ordinary message"); await Promise.resolve() })
-    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(mocks.sendMessage).toHaveBeenCalledTimes(1)
+    expect(mocks.execute).not.toHaveBeenCalled()
     expect(hook.chat.upstreamRetryStatus).toBe("identity_unsaved")
     await settleChat(async () => { hook.chat.stop(); for (let i=0;i<8;i++) await Promise.resolve() })
     expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(target, "known-ordinary-run")
@@ -513,7 +515,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     allow()
     const target = "exact-capable-ordinary"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target }); mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "ordinary-exact" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "ordinary-exact" })
     mocks.stopGeneration.mockResolvedValue(undefined); mocks.subscribeToEvents.mockReturnValue(pendingForever())
     const hook = await mountPane(target)
     await settleChat(async () => { await hook.chat.send("ordinary message"); await Promise.resolve() })
@@ -591,11 +593,12 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     mocks.stopGeneration.mockResolvedValue(undefined)
     const ordinary = deferred<{ session_id: string; status: "started"; run_id: string }>()
     const retry = deferred<{ session_id: string; status: "started"; run_id: string }>()
-    mocks.execute.mockReturnValueOnce(ordinary.promise).mockReturnValueOnce(retry.promise)
+    mocks.sendMessage.mockReturnValueOnce(ordinary.promise)
+    mocks.execute.mockReturnValueOnce(retry.promise)
     mocks.subscribeToEvents.mockImplementation(abortableSubscription)
     const first = await mountPane(id)
     const second = await mountPane(id)
-    await settleChat(async () => { await first.chat.send("one synthetic message") })
+    await settleChat(async () => { void first.chat.send("one synthetic message") })
     let request!: Promise<void>
     await settleChat(async () => { request = second.chat.retry(undefined, options); await Promise.resolve() })
     await settleChat(async () => { ordinary.resolve({ session_id: id, status: "started", run_id: "earlier-owned-run" }); await Promise.resolve() })
@@ -612,8 +615,8 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     const id = "resume-refused-preserve-successor"
     seedChats([{ id, messages: [], lastRunStatus: "error", config: { model: "test-model" } }])
     const retry = deferred<{ session_id: string; status: "started"; run_id: string }>()
-    mocks.execute.mockReturnValueOnce(retry.promise).mockResolvedValueOnce({ session_id: id, status: "started", run_id: "successor-owned-run" })
-    mocks.sendMessage.mockResolvedValue({ session_id: id })
+    mocks.execute.mockReturnValueOnce(retry.promise)
+    mocks.sendMessage.mockResolvedValue({ session_id: id, status: "started", run_id: "successor-owned-run" })
     mocks.stopGeneration.mockResolvedValue(undefined)
     mocks.subscribeToEvents.mockImplementation(abortableSubscription)
     const first = await mountPane(id)
@@ -710,24 +713,22 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(confirmContinuousRetryFence(prior, "previous-run")).toBe(true)
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
     mocks.sendMessage.mockResolvedValue({ session_id: target }); const ack = deferred<{session_id:string;status:"started";run_id:string}>()
-    mocks.execute.mockReturnValue(ack.promise); mocks.subscribeToEvents.mockReturnValue(pendingForever())
+    mocks.sendMessage.mockReturnValue(ack.promise); mocks.subscribeToEvents.mockReturnValue(pendingForever())
     const hook = await mountPane(target)
-    await settleChat(async () => { await hook.chat.send("follow-up") })
+    await settleChat(async () => { void hook.chat.send("follow-up") })
     const blocked = vi.spyOn(sessionStorage, "setItem").mockImplementation(() => { throw new Error("write blocked") })
     await settleChat(async () => { ack.resolve({session_id:target,status:"started",run_id:"new-run"}); await Promise.resolve(); await Promise.resolve() })
     expect(hook.chat.upstreamRetryStatus).toBe("identity_unsaved")
     blocked.mockRestore()
   })
-  it.each(["completed", "already_running"] as const)("streams before Execute reports %s and stops the observed Root", async (status) => {
+  it.each(["completed", "already_running"] as const)("observes the Root after a %s receipt without a known run ID", async (status) => {
     allow()
     const target = `inbox-stop-${status}`
     const prior = beginOrdinaryRetryFence(backendScope, target, { ensureGuard: true })
     if (prior.kind !== "reserved") throw new Error("Previous run was not reserved")
     expect(confirmContinuousRetryFence(prior.reservation, "previous-run")).toBe(true)
-    const ack = deferred<{ session_id: string; status: typeof status }>()
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockReturnValue(ack.promise)
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status })
     mocks.stopGeneration.mockResolvedValue(undefined)
     mocks.subscribeToEvents.mockImplementation(abortableSubscription)
 
@@ -739,12 +740,11 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     const handlers = mocks.subscribeToEvents.mock.lastCall![1] as SubscriptionHandlers
     await settleChat(async () => {
       handlers.onExecutionStarted("inbox-run")
-      handlers.onToken("Output before Execute acknowledges")
+      handlers.onToken("Output after chat acknowledgement")
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     })
-    expect(hook.chat.streaming).toBe("Output before Execute acknowledges")
+    expect(hook.chat.streaming).toBe("Output after chat acknowledgement")
 
-    await settleChat(async () => { ack.resolve({ session_id: target, status }) })
     await settleChat(async () => { hook.chat.stop(); hook.chat.stop() })
     await settleChat()
 
@@ -758,8 +758,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     allow()
     const target = "already-running-receipt"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockResolvedValue({ session_id: target, status: "already_running", run_id: "acknowledged-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "already_running", run_id: "acknowledged-run" })
     mocks.getRunningSessions.mockResolvedValue({ sessions: [{ session_id: target, run_id: "successor-run" }] })
     mocks.stopGeneration.mockResolvedValue(undefined)
     mocks.subscribeToEvents.mockImplementation(abortableSubscription)
@@ -842,13 +841,11 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(hook.chat.upstreamRetryStatus).toBe("stop_unconfirmed")
   })
 
-  it("does not use a non-start Execute receipt that arrives after the Stop click", async () => {
+  it("stops the stream-observed run when an accepted replay has no run identity", async () => {
     allow()
     const target = "later-nonstart-receipt"
-    const ack = deferred<{ session_id: string; status: "already_running"; run_id: string }>()
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockReturnValue(ack.promise)
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "accepted" })
     mocks.subscribeToEvents.mockImplementation(abortableSubscription)
     mocks.stopGeneration.mockResolvedValue(undefined)
     const hook = await mountPane(target)
@@ -858,7 +855,6 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     await settleChat(async () => {
       handlers.onExecutionStarted("observed-run")
       hook.chat.stop()
-      ack.resolve({ session_id: target, status: "already_running", run_id: "successor-run" })
     })
     await settleChat()
     expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(target, "observed-run")
@@ -871,8 +867,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     const stopReceipt = deferred<void>()
     const text = "Partial answer before a tool"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "owned-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "owned-run" })
     mocks.stopGeneration.mockReturnValue(stopReceipt.promise)
     mocks.subscribeToEvents.mockImplementation(abortableSubscription)
     const hook = await mountPane(target)
@@ -937,8 +932,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     else mocks.apiGet.mockResolvedValue({ model: null, system_prompt: "", base_system_prompt: "", default_session_permission_mode: "default" })
     const target = `stop-reconcile-${kind}-${rejected}`
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target })
-    mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "owned-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "owned-run" })
     if (rejected) mocks.stopGeneration.mockRejectedValue(new Error("synthetic stop failure"))
     else mocks.stopGeneration.mockResolvedValue(undefined)
     mocks.subscribeToEvents.mockImplementation((_sid: string, _handlers: SubscriptionHandlers, controller: AbortController) => {
@@ -983,7 +977,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     allow()
     const target = "first-ordinary-reload"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target }); mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "first-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "first-run" })
     mocks.subscribeToEvents.mockReturnValue(pendingForever()); const hook = await mountPane(target)
     await settleChat(async () => { await hook.chat.send("ordinary message"); await Promise.resolve(); await Promise.resolve() })
     expect(readContinuousRetryFence(backendScope, target)).toEqual({kind:"confirmed",runId:"first-run"})
@@ -992,7 +986,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     mocks.apiGet.mockResolvedValue({ upstream_retry:{supported_modes:"until_cancelled"} })
     const target = "malformed-capability"
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
-    mocks.sendMessage.mockResolvedValue({ session_id: target }); mocks.execute.mockResolvedValue({ session_id: target, status: "started", run_id: "known-run" })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "known-run" })
     mocks.stopGeneration.mockResolvedValue(undefined); mocks.subscribeToEvents.mockReturnValue(pendingForever())
     const hook = await mountPane(target)
     await settleChat(async () => { await hook.chat.send("ordinary message"); await Promise.resolve() })
@@ -1010,7 +1004,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
       const sub = deferred<void>(); controller.signal.addEventListener("abort", () => sub.resolve(), { once: true }); return sub.promise
     })
     startObserving(target); const observer = await mountPane(target); stopObserving(target)
-    mocks.sendMessage.mockResolvedValue({session_id:target}); mocks.execute.mockResolvedValue({session_id:target,status:"started",run_id:"new-run"})
+    mocks.sendMessage.mockResolvedValue({session_id:target,status:"started",run_id:"new-run"})
     const blocked = vi.spyOn(sessionStorage,"setItem").mockImplementation(() => {throw new Error("write blocked")})
     const newer = await mountPane(target)
     await settleChat(async () => {await newer.chat.send("new turn"); await Promise.resolve()}); blocked.mockRestore()
@@ -1025,12 +1019,12 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     mocks.sendMessage.mockResolvedValue({session_id:target}); mocks.stopGeneration.mockResolvedValue(undefined)
     const earlier = deferred<{session_id:string;status:"started";run_id:string}>()
     const later = deferred<{session_id:string;status:"already_running";run_id:string}>()
-    mocks.execute.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(later.promise)
+    mocks.sendMessage.mockReturnValueOnce(earlier.promise).mockReturnValueOnce(later.promise)
     mocks.subscribeToEvents.mockImplementation((_sid: string, _h: SubscriptionHandlers, controller: AbortController) => {
       const sub=deferred<void>();controller.signal.addEventListener("abort",()=>sub.resolve(),{once:true});return sub.promise
     })
     const first=await mountPane(target);const second=await mountPane(target)
-    await settleChat(async()=>{await first.chat.send("first turn")});await settleChat(async()=>{await second.chat.send("later turn")})
+    await settleChat(async()=>{void first.chat.send("first turn")});await settleChat(async()=>{void second.chat.send("later turn")})
     await settleChat(async()=>{earlier.resolve({session_id:target,status:"started",run_id:"earlier-run"});await Promise.resolve()})
     await settleChat(async()=>{later.resolve({session_id:target,status:"already_running",run_id:"not-an-owned-receipt"});for(let i=0;i<8;i++)await Promise.resolve()})
     expect(readContinuousRetryFence(backendScope,target)).toEqual({kind:"confirmed",runId:"earlier-run"})
@@ -1143,9 +1137,8 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     allow()
     const oldOrdinaryAck = deferred<{ session_id: string; status: "started"; run_id: string }>()
     mocks.execute.mockResolvedValueOnce({ session_id: sid, status: "started", run_id: "first-continuous-run" })
-      .mockReturnValueOnce(oldOrdinaryAck.promise)
       .mockResolvedValueOnce({ session_id: sid, status: "started", run_id: "new-continuous-run" })
-    mocks.sendMessage.mockResolvedValue({ session_id: sid })
+    mocks.sendMessage.mockReturnValueOnce(oldOrdinaryAck.promise)
     mocks.stopGeneration.mockResolvedValue(undefined)
     mocks.subscribeToEvents.mockImplementation((_sessionId: string, _handlers: SubscriptionHandlers, controller: AbortController) => {
       const subscription = deferred<void>()
@@ -1158,11 +1151,11 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     await settleChat(async () => { first.chat.select("other"); await firstRequest })
     await first.rebind("other")
     await first.rebind(sid)
-    await settleChat(async () => { await first.chat.send("ordinary attempt") })
+    await settleChat(async () => { void first.chat.send("ordinary attempt") })
     const second = await mountPane(sid)
     let secondRequest!: Promise<void>
     await settleChat(async () => { secondRequest = second.chat.retry(undefined, options); await Promise.resolve(); await Promise.resolve() })
-    expect(mocks.execute).toHaveBeenCalledTimes(3)
+    expect(mocks.execute).toHaveBeenCalledTimes(2)
     await settleChat(async () => { oldOrdinaryAck.resolve({ session_id: sid, status: "started", run_id: "older-ordinary-run" }); await Promise.resolve() })
     await settleChat(async () => { second.chat.stop(); await secondRequest })
     expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(sid, "new-continuous-run")
@@ -1176,8 +1169,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
       return firstSubscription.promise
     }).mockReturnValue(pendingForever())
     mocks.execute.mockResolvedValueOnce({ session_id: sid, status: "started", run_id: "old-continuous-run" })
-      .mockResolvedValueOnce({ session_id: sid, status: "started", run_id: "new-ordinary-run" })
-    mocks.sendMessage.mockResolvedValue({ session_id: sid })
+    mocks.sendMessage.mockResolvedValue({ session_id: sid, status: "started", run_id: "new-ordinary-run" })
     mocks.stopGeneration.mockResolvedValue(undefined)
     const hook = await persisted()
     let request!: Promise<void>
@@ -1197,7 +1189,7 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(hook.chat.upstreamRetryStatus).toBeNull()
     mocks.sendMessage.mockResolvedValue({session_id:sid});mocks.subscribeToEvents.mockReturnValue(pendingForever())
     await settleChat(async()=>{await hook.chat.send("a later instruction")})
-    expect(mocks.execute.mock.calls.at(-1)).toHaveLength(5)
-    expect(mocks.execute.mock.calls.at(-1)?.[0]).toBe(sid)
+    expect(mocks.execute).toHaveBeenCalledTimes(1)
+    expect(mocks.sendMessage.mock.lastCall?.[0].execution).not.toHaveProperty("upstream_retry")
   })
 })

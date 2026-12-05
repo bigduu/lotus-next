@@ -191,13 +191,10 @@ async function prepare(page: Page, options: {
       expect(body).toMatchObject({ session_id: primary, message: prompts[index] })
       const messageId = `user-${index + 1}`
       histories[primary].push(item(messageId, "user", prompts[index]))
-      return route.fulfill({ json: { session_id: primary, status: "success", message_id: messageId } })
-    }
-    if (method === "POST" && path === `/api/v1/execute/${primary}`) {
       running = true
       const runId = `synthetic-run-${executions.length + 1}`
       executions.push(runId)
-      return route.fulfill({ json: { status: "started", session_id: primary, run_id: runId } })
+      return route.fulfill({ json: { status: "started", session_id: primary, run_id: runId, message_id: messageId } })
     }
     return route.fallback()
   })
@@ -894,8 +891,7 @@ test("completed answers survive compression, stale history, follow-ups, session 
 
   expect(f.executions).toEqual(["synthetic-run-1", "synthetic-run-2", "synthetic-run-3"])
   expect(f.writes.filter(({ path }) => path === "/api/v1/chat")).toHaveLength(3)
-  expect(f.writes.filter(({ path }) => path === `/api/v1/execute/${primary}`)).toHaveLength(3)
-  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat" && path !== `/api/v1/execute/${primary}`)).toEqual([])
+  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat")).toEqual([])
   expect(f.observation.pageErrors).toEqual([])
   expect(f.observation.consoleErrors).toEqual([])
   expect(f.observation.failedRequests).toEqual([])
@@ -1007,8 +1003,7 @@ test("completed answers remain outside folded tool activity after compression an
   for (const toggle of await turns.all()) await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await page.screenshot({ path: info.outputPath("folded-activity-after-canonical.png"), animations: "disabled" })
   expect(f.writes.filter(({ path }) => path === "/api/v1/chat")).toHaveLength(2)
-  expect(f.writes.filter(({ path }) => path === `/api/v1/execute/${primary}`)).toHaveLength(2)
-  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat" && path !== `/api/v1/execute/${primary}`)).toEqual([])
+  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat")).toEqual([])
   expect(f.observation.pageErrors).toEqual([])
   expect(f.observation.consoleErrors).toEqual([])
   expect(f.observation.failedRequests).toEqual([])

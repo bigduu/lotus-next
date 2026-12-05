@@ -1,3 +1,4 @@
+import { newChatRequestId } from "@services/chat/requestId"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { createEffect, createMemo, createSignal, onSettled, untrack, type Accessor } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
@@ -94,6 +95,7 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
   const [loadedFiles, setLoadedFiles] = createSignal<{ path: string; files: WorkspaceFileEntry[] } | null>(null)
   const [localBusy, setLocalBusy] = createSignal(false)
   const version = createExternalSnapshot(subscribeOperations, () => operationsRevision)
+  const goalSubmissions = new WeakMap<ReturnType<typeof scope>, { revision: Draft["contentRevision"]; model: string; key: string }>()
   let inputHandle: ComposerInputHandle | null = null
   let mounted = true
   onSettled(() => () => { mounted = false })
@@ -282,16 +284,22 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
       dismiss()
       return "handled"
     }
-    const model = chat.currentChat?.config?.model
+    const model = chat.currentChat?.config?.model ?? ""
     dismiss()
     void run(id, async () => {
+      let submission = goalSubmissions.get(origin)
+      if (!resume && (!submission || submission.revision !== draft.contentRevision || submission.model !== model)) {
+        submission = { revision: draft.contentRevision, model, key: newChatRequestId() }
+        goalSubmissions.set(origin, submission)
+      }
       const response = resume ? await agentClient.resumeGoal(id) : await agentClient.sendMessage({
-        message: command.message, session_id: id, model: model ?? "",
+        message: command.message, session_id: id, model, idempotencyKey: submission?.key,
       })
       const goal = response.goal_command
       if (response.session_id !== id || !goal || typeof goal.action !== "string" || typeof goal.should_execute !== "boolean") {
         throw new Error("Goal command was not acknowledged")
       }
+      goalSubmissions.delete(origin)
       recordSessionUserInput(id)
       clear(origin.key, draft.contentRevision)
       const labels = {
@@ -304,16 +312,8 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
       if ((goal.action === "status" || goal.action === "on_no_prompt") && mounted && scope() === origin) options.openGoal?.(id)
       try { await appStore.getState().loadChatHistory(id) }
       catch { /* The acknowledgement already confirms the persisted Goal. */ }
-      if (!goal.should_execute) return
-      if (getRootModeFenceState(id) !== "clear") {
-        report(uiText("root_permissions_are_unconfirmed_the_goal_was_saved_but_bd40481a"), true, undefined, origin)
-        return
-      }
-      if (isSessionExecutionBlocked(id)) return
-      try { await agentClient.execute(id, model) }
-      catch (error) {
-        observeSessionExecutionConflict(id, error)
-        report(uiText("goal_saved_send_a_message_to_continue_ba844fbc"), true, getErrorMessage(error), origin)
+      if (response.status === "start_failed") {
+        report(uiText("goal_saved_send_a_message_to_continue_ba844fbc"), true, response.start_error?.message, origin)
       }
     }).catch((error) => {
       observeSessionExecutionConflict(id, error)

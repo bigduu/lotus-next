@@ -9,15 +9,15 @@ it("adds continuous mode only to the explicitly selected Execute", async () => {
   await agentClient.execute("session-1")
   await agentClient.execute("child-session")
   expect(api.post.mock.calls).toEqual([
-    ["execute/session-1",{upstream_retry:{mode:"until_cancelled"}}],
-    ["execute/session-1",{}],["execute/child-session",{}],
+    ["chat",{action:"resume",session_id:"session-1",execution:{upstream_retry:{mode:"until_cancelled"}}}],
+    ["chat",{action:"resume",session_id:"session-1",execution:{}}],["chat",{action:"resume",session_id:"child-session",execution:{}}],
   ])
 })
 it("opts a single initial execution into the negotiated live bootstrap offer", async () => {
   await agentClient.execute("session-1", undefined, undefined, undefined, undefined, undefined, true)
   await agentClient.execute("session-1")
   expect(api.post.mock.calls).toEqual([
-    ["execute/session-1", { live_bootstrap_resume: true }], ["execute/session-1", {}],
+    ["chat", { action: "resume", session_id: "session-1", execution: { live_bootstrap_resume: true } }], ["chat", { action: "resume", session_id: "session-1", execution: {} }],
   ])
 })
 it("uses only the exact-run Stop header even with a live socket", async () => {

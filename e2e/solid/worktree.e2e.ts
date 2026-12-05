@@ -49,11 +49,8 @@ test("Solid Lotus prepares a project worktree before sending the first message",
   await page.route("**/api/v1/chat", (route) => {
     if (route.request().method() !== "POST") return route.fallback()
     events.push({ operation: "send", body: route.request().postDataJSON() })
-    return route.fulfill({ json: { session_id: "solid-worktree-session", status: "success" } })
+    return route.fulfill({ json: { session_id: "solid-worktree-session", status: "started", run_id: "solid-worktree-run" } })
   })
-  await page.route("**/api/v1/execute/solid-worktree-session", (route) => route.fulfill({
-    json: { session_id: "solid-worktree-session", status: "started", run_id: "solid-worktree-run" },
-  }))
 
   await page.goto(entryUrl)
   if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()

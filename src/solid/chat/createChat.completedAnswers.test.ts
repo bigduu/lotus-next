@@ -4,7 +4,7 @@ import { appStore, initializeStore } from "@shared/store/appStore/state"
 import { invalidateCompletedAnswers } from "@/lib/completedAnswerHandoffRegistry"
 import { settleChat } from "./chatInteractionTestHarness"
 import { appendPersistedUser, assistant, deferred, feedMessages, feedSessions, history, queueStream,
-  savedSession, session, startedRun, useChatStreamFixture, user, type Chat } from "./chatStreamTestHarness"
+  savedSession, session, useChatStreamFixture, user, type Chat } from "./chatStreamTestHarness"
 
 vi.mock("@shared/store/appStore/state", async (original) => ({
   ...await original<typeof import("@shared/store/appStore/state")>(),
@@ -39,14 +39,14 @@ function finish(stream: ReturnType<typeof queueStream>, text = answer, replay = 
   })
 }
 
-async function completed(compressed: boolean, mode: "main" | "bound" = "bound") {
+async function completed(compressed: boolean, mode: "main" | "bound" = "bound", runId?: string) {
   const sid = `synthetic-answer-handoff-${compressed}-${mode}`
   appStore.setState({ currentSessionId: sid })
   feedSessions([session(sid, [
     user("previous-user", "Synthetic old request"),
     assistant("previous-answer", "Synthetic old answer", compressed, "2026-10-27T00:00:01Z"),
   ])])
-  const first = queueStream(sid, "current-user")
+  const first = queueStream(sid, "current-user", runId)
   const pane = await mount(mode === "main" ? undefined : sid)
   await send(pane.chat, firstRequest)
   await settleChat(() => appendPersistedUser(sid, firstRequest, "current-user"))
@@ -219,7 +219,7 @@ describe("Solid completed answer followed by another turn", () => {
     })
     await settleChat(() => { void pane.chat.regenerate() })
     expect(agentClient.truncateSessionMessages).toHaveBeenCalledExactlyOnceWith(sid, { mode: "after_last_user" })
-    expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(agentClient.execute).toHaveBeenCalledTimes(1)
     expect(visibleAnswers(pane.chat)).not.toContain(answer)
     await finish(first)
     expect(visibleAnswers(pane.chat)).not.toContain(answer)
@@ -280,11 +280,9 @@ describe("Solid completed answer followed by another turn", () => {
   })
 
   it("shows one final body in two panes when the same run identity is confirmed", async () => {
-    const id = "synthetic-answer-handoff-true-bound"
-    vi.mocked(agentClient.execute).mockResolvedValue(startedRun(id, "same-confirmed-run"))
-    const { pane, sid } = await completed(true)
+    const { pane, sid } = await completed(true, "bound", "same-confirmed-run")
     const observer = await mount(sid)
-    const second = queueStream(sid, "current-user")
+    const second = queueStream(sid, "current-user", "same-confirmed-run")
     await send(observer.chat, firstRequest)
     await settleChat(async () => {
       second.handlers.onToken(answer)
@@ -302,13 +300,10 @@ describe("Solid completed answer followed by another turn", () => {
   })
 
   it("does not let one saved answer confirm two distinct runs with the same user and text", async () => {
-    const id = "synthetic-answer-handoff-true-bound"
-    vi.mocked(agentClient.execute).mockResolvedValueOnce(startedRun(id, "first-run"))
-    const { pane, sid } = await completed(true)
+    const { pane, sid } = await completed(true, "bound", "first-run")
     pane.unmount()
     const next = await mount(sid)
-    const second = queueStream(sid, "current-user")
-    vi.mocked(agentClient.execute).mockResolvedValueOnce(startedRun(sid, "second-run"))
+    const second = queueStream(sid, "current-user", "second-run")
     await send(next.chat, firstRequest)
     await finish(second)
     next.unmount()

@@ -80,7 +80,7 @@ describe("Solid session execution compatibility v1", () => {
       await expect(chat.send("continue normally")).resolves.toMatchObject({ kind: "accepted", sessionId: id })
     })
     expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
-    expect(agentClient.execute).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
   it("records a typed submit refusal once and recovers only after a fresh compatible detail", async () => {
@@ -110,9 +110,9 @@ describe("Solid session execution compatibility v1", () => {
   it("keeps an acknowledged message when execute returns typed conflict and prevents retry", async () => {
     const id = "compatibility-execute-refusal"
     feedSessions([session(id)])
-    getDetail().mockResolvedValue(detail(id, "compatible"))
-    queueStream(id, "accepted-before-conflict")
-    vi.mocked(agentClient.execute).mockRejectedValueOnce(conflict(id))
+    getDetail().mockResolvedValueOnce(detail(id, "compatible")).mockResolvedValue(detail(id, "conflict"))
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, message_id: "accepted-before-conflict", status: "start_failed",
+      start_error: { http_status: 409, code: "session_execution_incompatible", message: "Session execution incompatible" } })
     const { chat } = await mount(id)
     await settleChat(async () => {
       await expect(chat.send("already saved", { images: [image] })).resolves.toMatchObject({ kind: "accepted", sessionId: id })
@@ -122,7 +122,7 @@ describe("Solid session execution compatibility v1", () => {
     expect(chat.pendingUserImages[0]?.name).toBe(image.name)
     expect(chat.sendFailure?.kind).toBe("generation-failed")
     await settleChat(() => chat.retry())
-    expect(agentClient.execute).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
     expect(agentClient.truncateSessionMessages).not.toHaveBeenCalled()
   })

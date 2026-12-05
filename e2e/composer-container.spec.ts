@@ -74,10 +74,8 @@ test("short windows keep the editor and Send reachable with multiple image attac
   await page.route("**/api/v1/chat", (route) => {
     if (route.request().method() !== "POST") return route.fallback()
     submissions.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started", run_id: "short-composer-run" } })
   })
-  await page.route(`**/api/v1/execute/${sessionId}`, (route) =>
-    route.fulfill({ json: { session_id: sessionId, status: "started", run_id: "short-composer-run" } }))
   await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
   const composer = page.locator("[data-composer-column]")

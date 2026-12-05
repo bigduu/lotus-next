@@ -308,15 +308,62 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  bamboo-candidate:
+    name: Prepare pinned Bamboo candidate
+    needs: source
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    env:
+      BAMBOO_E2E_REVISION: 0ccde9758fa825d5f9350d2fbf706e2510323f0d
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      binary_sha256: ${{ steps.build.outputs.sha256 }}
+      producer_attempt: ${{ steps.attempt.outputs.value }}
+    steps:
+      - name: Check out the actual PR merge snapshot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out the paired Bamboo revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bigduu/Bamboo-agent
+          ref: ${{ env.BAMBOO_E2E_REVISION }}
+          path: .e2e-bamboo
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build the exact Bamboo candidate
+        id: build
+        run: node scripts/feature-bamboo-candidate.mjs build .e2e-bamboo "${RUNNER_TEMP}/feature-bamboo-candidate"
+      - name: Record the Bamboo candidate producer attempt
+        id: attempt
+        run: echo "value=${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: Upload the verified Bamboo candidate
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: feature-bamboo-candidate
+          path: ${{ runner.temp }}/feature-bamboo-candidate/
+          if-no-files-found: error
+          retention-days: 14
+
   real-bamboo:
     name: Real Bamboo / Node 24
-    needs: [source, verify]
+    needs: [source, verify, bamboo-candidate]
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     env:
-      BAMBOO_E2E_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
-      BAMBOO_E2E_HOST_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
+      BAMBOO_E2E_REVISION: 0ccde9758fa825d5f9350d2fbf706e2510323f0d
+      BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
+      BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
 
     steps:
       - name: Check out Lotus Next
@@ -349,6 +396,12 @@ jobs:
         with:
           name: browser-input-node-24
 
+      - name: Restore the pinned Bamboo candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.bamboo-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/feature-bamboo-candidate
+
       - name: Check the exact artifact source and inventory
         run: node scripts/browser-shards.mjs check-source
 
@@ -361,10 +414,10 @@ jobs:
       - name: Prepare the fixed verification browser
         run: node scripts/verification-browser.mjs prepare "${GITHUB_WORKSPACE}" "${RUNNER_TEMP}/verification-browser"
 
-      - name: Verify a real chat round trip with the pinned published Bamboo
+      - name: Verify a real chat round trip with the pinned Bamboo candidate
         env:
           BAMBOO_E2E_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
-          BAMBOO_E2E_HOST_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
+          BAMBOO_E2E_CANDIDATE_DIR: ${{ runner.temp }}/feature-bamboo-candidate
         run: node node_modules/@playwright/test/cli.js test --config="${RUNNER_TEMP}/verification-browser/real-bamboo.config.mjs"
 
       - name: Upload the verification browser identity
@@ -389,7 +442,7 @@ jobs:
 
   real-bamboo-surface:
     name: Real Bamboo ${{ matrix.mode }} / Node 24
-    needs: [source, verify, real-bamboo-package]
+    needs: [source, verify, real-bamboo-package, bamboo-candidate]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -402,8 +455,9 @@ jobs:
       actions: read
       contents: read
     env:
-      BAMBOO_E2E_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
-      BAMBOO_E2E_HOST_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
+      BAMBOO_E2E_REVISION: 0ccde9758fa825d5f9350d2fbf706e2510323f0d
+      BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
+      BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
       FEATURE_PACKAGE_ARTIFACT_ID: ${{ needs.real-bamboo-package.outputs.artifact_id }}
       FEATURE_PACKAGE_ARTIFACT_DIGEST: ${{ needs.real-bamboo-package.outputs.artifact_digest }}
       FEATURE_PACKAGE_PRODUCER_ATTEMPT: ${{ needs.real-bamboo-package.outputs.producer_attempt }}
@@ -442,6 +496,12 @@ jobs:
       - name: Check the exact artifact source and inventory
         run: node scripts/browser-shards.mjs check-source
 
+      - name: Restore the pinned Bamboo candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.bamboo-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/feature-bamboo-candidate
+
       - name: Restore the original feature source receipt
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -467,7 +527,7 @@ jobs:
         env:
           FEATURE_RECEIPT_PATH: ${{ runner.temp }}/accepted-feature-source/feature-source.json
           BAMBOO_E2E_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
-          BAMBOO_E2E_HOST_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
+          BAMBOO_E2E_CANDIDATE_DIR: ${{ runner.temp }}/feature-bamboo-candidate
         run: node scripts/feature-bamboo-package.mjs surface ${{ matrix.mode }} "${RUNNER_TEMP}/feature-bamboo-package" "${RUNNER_TEMP}/verification-browser"
 
       - name: Upload the verification browser identity
@@ -499,7 +559,7 @@ jobs:
   feature-acceptance:
     name: Feature acceptance
     if: ${{ always() }}
-    needs: [source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]
+    needs: [source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]
     runs-on: ubuntu-latest
     steps:
       - name: Require admitted feature source
@@ -535,6 +595,7 @@ jobs:
           REAL_BAMBOO_PACKAGE_RESULT: ${{ needs.real-bamboo-package.result }}
           REAL_BAMBOO_SURFACE_RESULT: ${{ needs.real-bamboo-surface.result }}
           NATIVE_ACTOR_RESULT: ${{ needs.native-actor.result }}
+          BAMBOO_CANDIDATE_RESULT: ${{ needs.bamboo-candidate.result }}
           FEATURE_RECEIPT_PATH: ${{ runner.temp }}/accepted-feature-source/feature-source.json
           FEATURE_ACCEPTANCE_PATH: ${{ runner.temp }}/feature-acceptance.json
         run: node scripts/feature-acceptance.mjs summarize

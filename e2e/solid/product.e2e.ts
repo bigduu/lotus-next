@@ -58,11 +58,8 @@ for (const mode of ["idle", "running", "monitoring"] as const) {
       submissions.push(body);
       return route.fulfill(queued
         ? { status: 202, json: { id: body.id, activation_pending: false } }
-        : { json: { session_id: id, status: "success" } });
+        : { json: { session_id: id, status: "started", run_id: "solid-run-1" } });
     });
-    await page.route(`**/api/v1/execute/${id}`, (route) => route.fulfill({
-      json: { session_id: id, status: "started", run_id: "solid-run-1" },
-    }));
     await page.goto(entryUrl);
     await expect(page.getByRole("heading", { name: session.title })).toBeVisible();
     await expect(page.locator("[data-virtual-history]")).toContainText("Existing Solid history");

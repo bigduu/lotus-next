@@ -77,6 +77,17 @@ it created. CI runs this single desktop lane once on Node 24; it does not repeat
 it across the mock suite's viewport/runtime matrix. It runs on every feature PR
 using the already verified Node 24 `dist`; it does not rebuild that output.
 
+To exercise the same chat and reload assertions with a development Bamboo build,
+provide its executable and source revision. This starts Bamboo on loopback with a
+temporary data directory, a deterministic provider and the current Lotus build.
+The test records the executable SHA-256 in its evidence.
+
+```sh
+LOTUS_REAL_CHAT_BINARY=/absolute/path/to/bamboo \
+  LOTUS_REAL_BAMBOO_REVISION="$(git -C /path/to/bamboo rev-parse HEAD)" \
+  npm run test:e2e:chat-pair
+```
+
 The feature package producer packs the already-built current-source artifact
 once without a new Vite build. Independently rerunnable local HTTP and HTTPS/WSS
 matrix jobs verify and reuse that same run-bound tarball. The chat/runtime job

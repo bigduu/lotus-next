@@ -118,7 +118,7 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
     if (route.request().method() !== "POST") return route.fallback()
     const body = route.request().postDataJSON() as { message?: string }
     chatMessages.push(body.message ?? "")
-    return route.fulfill({ json: { session_id: "all-surface-session", status: "success" } })
+    return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
   })
   await page.route("**/api/v1/execute/all-surface-session", (route) => {
     executeCalls.push(route.request().method())
@@ -164,7 +164,7 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
     await expectComposerText(composer, "请模型处理当前网页弹窗")
     await composer.press("Enter")
     await expect.poll(() => chatMessages).toEqual(["请模型处理当前网页弹窗"])
-    await expect.poll(() => executeCalls).toEqual(["POST"])
+    expect(executeCalls).toEqual([])
     await expect(modal).toBeVisible()
     await expect(page.getByText("消息已发送，但生成中断")).toHaveCount(0)
   }

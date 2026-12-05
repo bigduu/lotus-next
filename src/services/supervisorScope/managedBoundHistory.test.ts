@@ -45,6 +45,15 @@ it("keeps a forward delta inside the exact bound request", async () => {
     { ...select(), query: { since_message_id: "previous" } }, { cache: "no-store" })
   expect(apiClient.get).not.toHaveBeenCalled()
 })
+it("keeps a missing required cursor bound to the selected target without fetching a full history", async () => {
+  const miss = { ...bound(), cursor_found: false, is_delta: false, truncated: false, messages: [] }
+  vi.mocked(apiClient.postOnce).mockResolvedValue(miss)
+  const signal = new AbortController().signal
+  await expect(managedSessionsClient.readBoundHistory(select(), { sinceMessageId: "queued", requireCursor: true, signal })).resolves.toEqual(miss)
+  expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("supervisor/default/sessions/root-a/history",
+    { ...select(), query: { since_message_id: "queued", require_cursor: true } }, { cache: "no-store", signal })
+  expect(apiClient.get).not.toHaveBeenCalled()
+})
 it.each([
   { current_user_target: { ...select().target, authority_sha256: "f".repeat(64) } },
   { current_user_target: { ...select().target, ancestry_sha256: "f".repeat(64) } },

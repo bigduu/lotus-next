@@ -140,11 +140,8 @@ async function fixture(page: Page, baseURL: string | undefined, mode: Mode) {
     }
     if (path === `/api/v1/history/${id}` && method === "GET") return route.fulfill({ json: { session_id: id, messages: history } })
     if (path === "/api/v1/chat" && method === "POST") return route.fulfill({ status: 201, json: {
-      session_id: id, message_id: "continued", ingress_seq: 1, status: "success",
+      session_id: id, message_id: "continued", ingress_seq: 1, status: "started", run_id: "legacy-continuation",
     } })
-    if (path === `/api/v1/execute/${id}` && method === "POST") {
-      return route.fulfill({ json: { status: "started", session_id: id, run_id: "legacy-continuation" } })
-    }
     return route.fallback()
   })
   await page.goto(entry.href)
@@ -293,7 +290,7 @@ for (const mode of ["current", "busy", "unsupported"] as const) {
     const priorWrites = f.mutations.length
     await input(page).fill("Continue this compatible session")
     await send(page).click()
-    await expect.poll(() => f.mutations.slice(priorWrites).map((entry) => entry.path)).toEqual(["/api/v1/chat", `/api/v1/execute/${id}`])
+    await expect.poll(() => f.mutations.slice(priorWrites).map((entry) => entry.path)).toEqual(["/api/v1/chat"])
     expect(f.mutations[priorWrites].body).toMatchObject({ session_id: id, message: "Continue this compatible session",
       model: f.session.model, model_ref: f.session.model_ref })
     expect(f.posts).toEqual([])

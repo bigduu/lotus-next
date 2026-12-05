@@ -60,7 +60,7 @@ function failRun(stream: ReturnType<typeof queueStream>) {
 
 function expectNoReplay() {
   expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
-  expect(agentClient.execute).toHaveBeenCalledTimes(1)
+  expect(agentClient.execute).not.toHaveBeenCalled()
   expect(apiClient.post).not.toHaveBeenCalled()
   expect(agentClient.truncateSessionMessages).not.toHaveBeenCalled()
 }
@@ -262,7 +262,7 @@ describe("Solid tool-stream terminal evidence", () => {
     if (scenario === "current-window") expect(calls(pane)).toEqual([])
     else expect(calls(pane)[0]?.output).toBe(result)
     expect(agentClient.sendMessage).toHaveBeenCalledTimes(2)
-    expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(2)
     expect(apiClient.post).not.toHaveBeenCalled()
     expect(agentClient.truncateSessionMessages).not.toHaveBeenCalled()
@@ -332,7 +332,7 @@ describe("Solid tool-stream terminal evidence", () => {
     expect(next.controller.signal.aborted).toBe(true)
     expect(calls(pane)).toEqual([])
     expect(agentClient.sendMessage).toHaveBeenCalledTimes(2)
-    expect(agentClient.execute).toHaveBeenCalledTimes(2)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(apiClient.post).not.toHaveBeenCalled()
     expect(agentClient.truncateSessionMessages).not.toHaveBeenCalled()
   })

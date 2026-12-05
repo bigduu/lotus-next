@@ -496,6 +496,7 @@ export interface AccountStreamHandlers {
 }
 
 export interface ChatRequest {
+  execution?: ExecuteRequest;
   message: string;
   message_id?: string;
   thread_id?: string;
@@ -538,6 +539,9 @@ export interface ChatResponse {
   session_id: string;
   status: string;
   stream_url?: string;
+  run_id?: string;
+  sync?: ExecuteSyncInfo;
+  start_error?: { message: string; http_status: number; code?: string };
   /** Present when the message was a /goal control command handled server-side. */
   goal_command?: GoalCommandResponse | null;
 }
@@ -795,6 +799,8 @@ export interface HistoryResponse {
     has_pending_question: boolean;
     has_pending_approval: boolean;
   };
+  /** An approximate history snapshot cannot satisfy a required input cursor. */
+  cursor_found?: boolean;
   is_delta?: boolean;
   truncated?: boolean;
   compression_events?: Array<{
@@ -1494,7 +1500,7 @@ export class AgentClient {
   /**
    * Send a chat message and get session ID
    */
-  async sendMessage({ localMessageId, ...request }: ChatRequest & { localMessageId?: string }): Promise<ChatResponse> {
+  async sendMessage({ localMessageId, idempotencyKey, ...request }: ChatRequest & { localMessageId?: string; idempotencyKey?: string }): Promise<ChatResponse> {
     if (isGoalResumeCommand(request.message)) {
       throw new Error("Goal resume must use the dedicated session operation.");
     }
@@ -1512,10 +1518,11 @@ export class AgentClient {
     });
     let response: ChatResponse;
     try {
-      response = localMessageId
-        ? await apiClient.post<ChatResponse>("chat", request, {
-            headers: { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": localMessageId },
-          })
+      const headers: Record<string, string> | undefined = localMessageId
+        ? { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": localMessageId }
+        : idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
+      response = headers
+        ? await apiClient.post<ChatResponse>("chat", request, { headers })
         : await apiClient.post<ChatResponse>("chat", request);
     } catch (error) {
       // Bamboo rejects an Unassigned new session before persistence when its
@@ -1525,10 +1532,11 @@ export class AgentClient {
       // boundary or replaying ambiguous failures.
       const ownerProjectId = projectOwnerRetryId(request, error);
       if (!ownerProjectId) throw error;
-      response = await apiClient.post<ChatResponse>("chat", {
-        ...request,
-        project_id: ownerProjectId,
-      });
+      const owned = { ...request, project_id: ownerProjectId };
+      const originalKey = idempotencyKey ?? localMessageId;
+      response = originalKey
+        ? await apiClient.post<ChatResponse>("chat", owned, { headers: { "Idempotency-Key": `${originalKey}-project` } })
+        : await apiClient.post<ChatResponse>("chat", owned);
     }
     if (response?.status === "local_started" && (
       !localMessageId || response.message_id !== localMessageId
@@ -1545,7 +1553,7 @@ export class AgentClient {
   }
 
   /**
-   * Execute agent for a session (idempotent)
+   * Resume pending work without appending a user message.
    * Returns status: started | already_running | completed | error | cancelled
    */
   async execute(
@@ -1581,7 +1589,7 @@ export class AgentClient {
       provider: payload.provider ?? null,
       clientSync: summarizeClientSync(payload.client_sync),
     });
-    const response = await apiClient.post<ExecuteResponse>(`execute/${sessionId}`, payload);
+    const response = await apiClient.post<ExecuteResponse>("chat", { action: "resume", session_id: sessionId, execution: payload });
     debugLog("[AgentClient]", "execute.response", {
       sessionId,
       status: response.status,
@@ -1631,8 +1639,8 @@ export class AgentClient {
 
   /** Start from this session's saved context without appending a message. */
   async resumeInterruptedSession(sessionId: string): Promise<ExecuteResponse> {
-    const response = await apiClient.postOnce<ExecuteResponse>(`execute/${encodeURIComponent(sessionId)}`, {
-      resume_interrupted: true,
+    const response = await apiClient.postOnce<ExecuteResponse>("chat", {
+      action: "resume", session_id: sessionId, execution: { resume_interrupted: true },
     });
     if (response?.session_id !== sessionId || !isRetryRunId(response.run_id)
       || (response.status !== "started" && response.status !== "already_running")) {
@@ -2430,13 +2438,14 @@ export class AgentClient {
   /**
    * Get chat history
    */
-  async getHistory(sessionId: string, sinceMessageId?: string, signal?: AbortSignal, page?: HistoryPageRequest): Promise<HistoryResponse> {
+  async getHistory(sessionId: string, cursor?: string | { requireCursor: string }, signal?: AbortSignal, page?: HistoryPageRequest): Promise<HistoryResponse> {
+    const sinceMessageId = typeof cursor === "string" ? cursor : cursor?.requireCursor;
     debugLog("[AgentClient]", "history.request", { sessionId, sinceMessageId });
     // Delta mode: when a cursor is supplied, the backend returns only messages
     // appended after it (`is_delta: true`), so a client that already has most
     // of the history only transfers the tail.
     const path = `history/${encodeURIComponent(sessionId)}`;
-    const query = sinceMessageId ? `since_message_id=${encodeURIComponent(sinceMessageId)}`
+    const query = sinceMessageId ? `since_message_id=${encodeURIComponent(sinceMessageId)}${typeof cursor === "object" ? "&require_cursor=true" : ""}`
       : page?.before_message_id ? `limit=${page.limit}&before_message_id=${encodeURIComponent(page.before_message_id)}` : undefined;
     // Keep the initial request on the same route and let older Bamboo versions
     // ignore the new representation preference.
