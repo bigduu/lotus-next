@@ -324,6 +324,8 @@ export const uiZhCn = {
   "project_work_controls_user_acceptance": "用户验收保留证据和未验证事项，不代表自动化测试已通过。",
   "project_work_controls_acceptance_confirmation": "我以用户身份验收此精确提交，并确认其中列出的未验证事项。",
   "project_work_controls_accepted_by_user": "已由用户验收，已记录证据和未验证事项继续保留。",
+  "project_work_acceptance_recorded": "Bamboo 已记录验收。重新加载工作以确认当前状态。",
+  "project_work_acceptance_unsettled": "本次提交仍有执行结果未经 Bamboo 确认。",
   "project_work_controls_priorities_low": "低",
   "project_work_controls_priorities_medium": "中",
   "project_work_controls_priorities_high": "高",

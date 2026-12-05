@@ -20,6 +20,7 @@ import { createProjectWorkBoard } from "./createProjectWorkBoard"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
 import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
+import { ProjectWorkAcceptance } from "./ProjectWorkAcceptance"
 import { projectWorkControlsCopy } from "./projectWorkControlsCopy"
 import { ContextRevision, WorkDetails, type OpenWorkSession } from "./WorkDetails"
 
@@ -96,6 +97,11 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const rows = () => page()?.data.rows ?? []
   const unplaced = createMemo(() => rows().filter((row) => row.stage === null))
   const selected = createMemo(() => rows().find((row) => row.ticket.id === selectedId()))
+  const acceptanceTarget = createMemo(() => {
+    const ticket = selected()?.ticket
+    return !props.controls?.owner && props.ownerAccess && props.project.status === "active"
+      && ticket?.kind === "work" && (ticket.state === "submitted" || ticket.state === "accepted") ? ticket.id : null
+  })
   const bindingTarget = () => {
     const session = props.executionSession
     return props.ownerAccess && props.project.status === "active"
@@ -386,7 +392,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
         </Show>
       </div>
       <Show when={board.busy()}><p role="status" class="mt-3 text-sm">{text("project_work_loading")}</p></Show>
-      <Show when={detailKey()} keyed>{(_scope) => (
+      <Show when={!!detailKey()}>
         <div class="min-w-0 space-y-3" data-project-work-task-detail="" role="group" aria-label={selected()!.ticket.contract.title}
           tabindex={-1} onKeyDown={(event) => {
           if (event.key === "Escape" && !event.defaultPrevented && !isCommandComposing(event)) {
@@ -395,37 +401,45 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             closeDetails()
           }
         }}>
-          <Show when={!bindingToRecover() && (canBind() || matchingBinding())}>
-            <div class="mb-3 grid gap-2">
-              <Show when={matchingBinding()?.status === "dispatched"} fallback={
-                <Show when={canBind()}>
-                  <Button type="button" class="justify-self-start" disabled={board.busy() || binding()?.status === "sending"} onClick={bindSession}>
-                    {text(retryableBinding() ? "retry_b8784c8d" : "project_work_bind_and_start")}
-                  </Button>
-                </Show>
-              }>
-                <p role="status" class="text-sm">{text("project_work_bind_dispatched")}</p>
+          <Show when={detailKey()} keyed>{(_scope) => (
+            <>
+              <Show when={!bindingToRecover() && (canBind() || matchingBinding())}>
+                <div class="mb-3 grid gap-2">
+                  <Show when={matchingBinding()?.status === "dispatched"} fallback={
+                    <Show when={canBind()}>
+                      <Button type="button" class="justify-self-start" disabled={board.busy() || binding()?.status === "sending"} onClick={bindSession}>
+                        {text(retryableBinding() ? "retry_b8784c8d" : "project_work_bind_and_start")}
+                      </Button>
+                    </Show>
+                  }>
+                    <p role="status" class="text-sm">{text("project_work_bind_dispatched")}</p>
+                  </Show>
+                  <Show when={matchingBinding()?.error}>{(error) => (
+                    <p role="alert" class="text-sm text-destructive">{error()}</p>
+                  )}</Show>
+                </div>
               </Show>
-              <Show when={matchingBinding()?.error}>{(error) => (
-                <p role="alert" class="text-sm text-destructive">{error()}</p>
+              <WorkDetails row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
+                canHandoff={props.ownerAccess && page()?.codex_handoff_available === true}
+                onOpenSession={props.onOpenSession} onClose={closeDetails} />
+              <Show when={staleControls()}>
+                <p role="status" class="text-sm text-muted-foreground">{text("project_work_controls_unavailable_context")}</p>
+              </Show>
+              <Show when={planning()}>{(controls) => (
+                <ProjectWorkPlanningControls {...controls()} owner={props.ownerAccess && controls().owner}
+                  command={commandAtSnapshot(controls().command, selected()!, page()!.snapshot)} copy={controlsCopy()} />
               )}</Show>
-            </div>
-          </Show>
-          <WorkDetails row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
-            canHandoff={props.ownerAccess && page()?.codex_handoff_available === true}
-            onOpenSession={props.onOpenSession} onClose={closeDetails} />
-          <Show when={staleControls()}>
-            <p role="status" class="text-sm text-muted-foreground">{text("project_work_controls_unavailable_context")}</p>
-          </Show>
-          <Show when={planning()}>{(controls) => (
-            <ProjectWorkPlanningControls {...controls()} owner={props.ownerAccess && controls().owner}
-              command={commandAtSnapshot(controls().command, selected()!, page()!.snapshot)} copy={controlsCopy()} />
+              <Show when={ownerControls()}>{(controls) => (
+                <ProjectWorkOwnerControls {...controls()} owner={props.ownerAccess && controls().owner} commands={ownerCommands()} copy={controlsCopy()} />
+              )}</Show>
+            </>
           )}</Show>
-          <Show when={ownerControls()}>{(controls) => (
-            <ProjectWorkOwnerControls {...controls()} owner={props.ownerAccess && controls().owner} commands={ownerCommands()} copy={controlsCopy()} />
+          <Show when={acceptanceTarget()} keyed>{(workId) => (
+            <ProjectWorkAcceptance ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}
+              onRefresh={() => board.refreshLoaded(() => selectedId() === workId)} />
           )}</Show>
         </div>
-      )}</Show>
+      </Show>
     </div>
   )
 }
