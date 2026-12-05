@@ -728,11 +728,11 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     return refreshPromise;
   },
 
-  loadChats: async (preferredSessionId) => {
+  loadChats: async (preferredSessionId, providerReady) => {
     debugLog("[ChatSlice]", "loadChats.start", {});
     // First send admits a draft with its current model and workspace. Creating
     // a Root during bootstrap can persist a missing model before setup finishes.
-    const sessions = await listAllSessionPages({ kind: "root" });
+    const [sessions] = await Promise.all([listAllSessionPages({ kind: "root" }), providerReady]);
 
     const chats = sessions.map(sessionSummaryToChatItem);
     const currentSessionId = sessions.find((session) => session.id === preferredSessionId)?.id
