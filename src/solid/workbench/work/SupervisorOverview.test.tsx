@@ -44,7 +44,7 @@ async function open(snapshot: TicketSnapshot, connected = true, running = false)
       state: applyTicketSnapshot(null, snapshot), connected, negotiated: true, availability: { kind: "ready" },
       refreshing: false, canRefresh: true, initializing: false, initializationError: null, canInitialize: false,
       initialize: async () => false, error: null, busy: {}, uncertain: {}, respond: async () => false,
-      refresh: async () => {}, canRespond: false, canSendIngress: false,
+      refresh: async () => {}, canRespond: false, canSendIngress: false, canConfigureTokenLimits: false,
       answerDraft: () => "", setAnswerDraft: () => {},
     }} />, host)
   })
