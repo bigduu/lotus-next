@@ -63,7 +63,11 @@ const gate = () => {
   return { promise, release }
 }
 
-async function prepare(page: Page, options: { waitingForCommand?: boolean; commandStop?: "cancelled" | "unavailable"; commandOutput?: "test" | "script" | "legacy" } = {}) {
+async function prepare(page: Page, options: {
+  waitingForCommand?: boolean
+  commandStop?: "cancelled" | "unavailable"
+  commandOutput?: "test" | "script" | "legacy" | "unconfirmed"
+} = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
@@ -132,15 +136,17 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     if (options.commandOutput && method === "GET"
       && path === `/api/v1/sessions/${primary}/runs/${monitoredRun}/background-commands/${monitoredHandle}`) {
       commandReadBirths.push(request.headers()["bamboo-session-created-at"])
+      const unconfirmed = options.commandOutput === "unconfirmed"
       return route.fulfill({ json: {
         schema_version: 1, session_id: primary, session_created_at: at, run_id: monitoredRun,
         command_id: monitoredHandle, observed_at: at,
         ...(invocation ? { invocation } : {}),
         observation: {
-          status: commandFailed ? "failed" : "running", exit_code: commandFailed ? 7 : null,
-          output: commandFailed ? commandLog : "checking build cache",
+          status: commandFailed ? "failed" : unconfirmed ? "unconfirmed" : "running",
+          exit_code: commandFailed ? 7 : null,
+          output: commandFailed || unconfirmed ? commandLog : "checking build cache",
           last_output_at: at, finished_at: commandFailed ? at : null,
-          output_truncated: false, error: commandFailed ? commandFailure : null,
+          output_truncated: false, error: commandFailed || unconfirmed ? commandFailure : null,
         },
       } })
     }
@@ -549,6 +555,16 @@ test("server-projected command wait keeps observation active and shows the right
   await expect.poll(() => f.channels.has(`agent.${primary}`)).toBe(true)
   expect(f.executions).toEqual([])
   await page.screenshot({ path: info.outputPath("waiting-for-command.png") })
+})
+
+test("an unconfirmed background command still shows the captured output and error", async ({ page }) => {
+  await prepare(page, { commandOutput: "unconfirmed" })
+  await page.getByRole("button", { name: "查看命令输出", exact: true }).click()
+  const detail = page.getByRole("dialog", { name: "命令详情" })
+  await expect(detail.getByRole("status")).toHaveText("命令状态待确认")
+  await expect(detail.getByText(commandFailure, { exact: true })).toBeVisible()
+  await expect(detail.locator("[data-background-command-output]")).toHaveText(commandLog)
+  await expect(detail.getByText("确认时间", { exact: true })).toHaveCount(0)
 })
 
 test("a background command exposes its saved failure after the reader reconnects and reloads", async ({ page }, info) => {

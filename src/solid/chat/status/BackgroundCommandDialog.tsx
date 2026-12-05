@@ -33,7 +33,7 @@ export function BackgroundCommandDialog(props: {
   const timestamps = createMemo(() => {
     const snapshotValue = snapshot()
     return [
-      { label: "background_command_observation_confirmed_at", at: snapshotValue?.observedAt },
+      { label: "background_command_observation_confirmed_at", at: snapshotValue?.status === "unconfirmed" ? null : snapshotValue?.observedAt },
       { label: "background_command_observation_output_at", at: snapshotValue?.lastOutputAt },
       { label: "background_command_observation_finished_at", at: snapshotValue?.finishedAt },
     ] as const
@@ -54,6 +54,14 @@ export function BackgroundCommandDialog(props: {
         const details = current.invocation
         if (details) setInvocation((previous) => previous ?? details)
         if (current.status === "unconfirmed") {
+          if (current.output || current.error) {
+            setSnapshot((previous) => current.output || !previous?.output ? current : {
+              ...current,
+              output: previous.output,
+              outputTruncated: previous.outputTruncated,
+              lastOutputAt: previous.lastOutputAt,
+            })
+          }
           setUnconfirmed(true)
         } else {
           setSnapshot(current)
@@ -104,7 +112,7 @@ export function BackgroundCommandDialog(props: {
                 <Show when={current().exitCode !== null}>
                   <span class="text-muted-foreground">{text("background_command_observation_exit", { code: current().exitCode ?? "" })}</span>
                 </Show>
-                <Show when={unconfirmed()}>
+                <Show when={unconfirmed() && current().status !== "unconfirmed"}>
                   <span class="basis-full text-xs text-muted-foreground">{text("background_command_observation_cached")}</span>
                 </Show>
               </div>
