@@ -34,7 +34,7 @@ type AgentAvailabilitySlice = {
 
 type SessionIndexSyncSlice = {
   refreshSessionsIndex: () => Promise<void>;
-  startSessionsIndexSync: () => void;
+  startSessionsIndexSync: (initialLoad?: Promise<void>) => void;
 };
 
 const agentClient = AgentClient.getInstance();
@@ -143,12 +143,17 @@ export const appStore = createStore<AppState>()(
         }
       },
 
-      startSessionsIndexSync: () => {
+      startSessionsIndexSync: (initialLoad) => {
         if (sessionsIndexSyncTimer) {
           return;
         }
 
-        void get().refreshSessionsIndex();
+        if (initialLoad) {
+          // The foreground read owns restoration. Recover promptly if it fails.
+          void initialLoad.catch(() => get().refreshSessionsIndex());
+        } else {
+          void get().refreshSessionsIndex();
+        }
 
         sessionsIndexSyncTimer = setInterval(() => {
           void get().refreshSessionsIndex();
@@ -264,7 +269,8 @@ const bootstrapCritical = async (force: boolean = false, preferredSessionId?: st
   }
   isInitialized = true;
 
-  if (import.meta.env.MODE !== "test") {
+  const live = import.meta.env.MODE !== "test";
+  if (live) {
     // Primary real-time channel: one resumable account change-feed that pushes
     // cross-session updates (created/deleted/cleared/title/pinned/message/task)
     // and drives agent availability from its connection state.
@@ -272,30 +278,21 @@ const bootstrapCritical = async (force: boolean = false, preferredSessionId?: st
     // Retained as a low-frequency self-healing fallback alongside the feed —
     // recovers from any missed window without the old high-frequency polling.
     appStore.getState().startAgentHealthCheck();
-    appStore.getState().startSessionsIndexSync();
   }
 
-  // Load provider state first so defaults (including default model) are available
-  // before any session operations that may depend on them.
-  //
-  // Skip network-backed provider bootstrap in unit tests. Those tests commonly
-  // stub only the specific bootstrap dependencies they care about, and they
-  // should not hang on unrelated provider settings retries.
+  // Reading membership is independent of provider settings. The session loader
+  // waits for those defaults before selecting a session or replaying its state.
   const isVitestRuntime =
     typeof globalThis !== "undefined" &&
     "__vitest_worker__" in (globalThis as Record<string, unknown>);
-  if (!isVitestRuntime) {
-    try {
-      await providerStore.getState().loadProviderInstances();
-    } catch {
+  const providerReady = isVitestRuntime ? undefined
+    : providerStore.getState().loadProviderInstances().catch(() => {
       // The provider store owns the explicit unavailable/incompatible state.
-      // Bootstrap continues so Settings can surface that state without a
-      // legacy request, fabricated provider, or noisy unhandled error.
-    }
-  }
+    });
 
-  // An empty session list opens the new-chat draft.
-  await appStore.getState().loadChats(preferredSessionId);
+  const initialLoad = appStore.getState().loadChats(preferredSessionId, providerReady);
+  if (live) appStore.getState().startSessionsIndexSync(initialLoad);
+  await initialLoad;
 
   isCriticalDone = true;
 };
