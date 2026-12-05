@@ -1,5 +1,6 @@
 import { apiClient } from "@services/api"
 import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
+import { backgroundCommandSummary, type BackgroundCommandSummary } from "@/lib/chat/runtimeNotices"
 
 export type BackgroundCommandRef = {
   sessionId: string
@@ -11,6 +12,12 @@ export type BackgroundCommandRef = {
 const statuses = ["running", "finishing", "completed", "failed", "stopped", "unconfirmed"] as const
 export type BackgroundCommandStatus = typeof statuses[number]
 
+export type BackgroundCommandInvocation = {
+  summary: BackgroundCommandSummary
+  command: string
+  script: { path: string | null; content: string; truncated: boolean } | null
+}
+
 export type BackgroundCommandSnapshot = {
   status: BackgroundCommandStatus
   observedAt: string
@@ -20,6 +27,7 @@ export type BackgroundCommandSnapshot = {
   output: string
   outputTruncated: boolean
   error: string | null
+  invocation: BackgroundCommandInvocation | null
 }
 
 const validInstant = (value: unknown): value is string =>
@@ -27,6 +35,19 @@ const validInstant = (value: unknown): value is string =>
 const nullableInstant = (value: unknown): value is string | null => value === null || validInstant(value)
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value)
   ? value as Record<string, unknown> : {}
+const maxSourceLength = 65536
+
+function readInvocation(value: unknown): BackgroundCommandInvocation | null {
+  const invocation = record(value)
+  const summary = backgroundCommandSummary(invocation.summary)
+  if (!summary || typeof invocation.command !== "string" || !invocation.command.trim()
+    || invocation.command.length > maxSourceLength) return null
+  const { path, content, truncated } = record(invocation.script)
+  const script = (path === null || typeof path === "string" && path.length <= maxSourceLength)
+    && typeof content === "string" && content.length <= maxSourceLength && typeof truncated === "boolean"
+    ? { path, content, truncated } : null
+  return { summary, command: invocation.command, script }
+}
 
 export function validBackgroundCommandIdentity(commandId: string | undefined, runId: string | undefined): boolean {
   return !!commandId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(commandId)
@@ -52,6 +73,7 @@ export function readBackgroundCommandSnapshot(value: unknown, expected: Backgrou
   return {
     status, observedAt: envelope.observed_at, lastOutputAt: body.last_output_at, finishedAt: body.finished_at,
     exitCode: body.exit_code, output: body.output, outputTruncated: body.output_truncated, error: body.error,
+    invocation: readInvocation(envelope.invocation),
   }
 }
 

@@ -14,6 +14,22 @@ const otherAnswer = "Synthetic other session answer."
 const monitoredHandle = "e9511561-7f99-4389-a7de-0c9e7a39ffe7"
 const monitoredRun = "fixture-background-run"
 const commandFailure = "fatal: artifact download failed"
+const testInvocation = {
+  summary: { kind: "test", name: "npm run test:unit" },
+  command: "npm run test:unit -- --grep " + "lifecycle_case".repeat(8),
+  script: null,
+}
+const scriptPath = "./scripts/check-artifact.sh"
+const scriptInvocation = {
+  summary: { kind: "script", name: "check-artifact.sh" },
+  command: "bash " + scriptPath + " --format=json",
+  script: {
+    path: scriptPath,
+    content: ["#!/usr/bin/env bash", "set -euo pipefail", "artifact_sha256=" + "192fa87c".repeat(12),
+      'printf "Checking artifact %s\\n" "$artifact_sha256"'].join("\n"),
+    truncated: false,
+  },
+}
 const commandLog = ["Downloading build artifact…", `sha256:${"192fa87c".repeat(12)}`].join("\n")
 
 type FixtureMessage = {
@@ -47,7 +63,7 @@ const gate = () => {
   return { promise, release }
 }
 
-async function prepare(page: Page, options: { waitingForCommand?: boolean; commandStop?: "cancelled" | "unavailable"; commandOutput?: boolean } = {}) {
+async function prepare(page: Page, options: { waitingForCommand?: boolean; commandStop?: "cancelled" | "unavailable"; commandOutput?: "test" | "script" | "legacy" } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
@@ -56,6 +72,7 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
   })
   const observation = await installArtifactRuntime(page, standaloneScenario)
   let waitingForCommand = Boolean(options.waitingForCommand || options.commandStop || options.commandOutput)
+  const invocation = options.commandOutput === "test" ? testInvocation : options.commandOutput === "script" ? scriptInvocation : null
   let commandFailed = false, allowWelcome = true, heldWelcome: WebSocketRoute | undefined
   const commandReadBirths: (string | undefined)[] = []
   const histories: Record<string, FixtureMessage[]> = {
@@ -66,7 +83,8 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     histories[primary].push({
       ...item("command-wait", "assistant", "A command was transferred to background monitoring."),
       metadata: { runtime_kind: "background_exec_wait", source: "runtime", exec_session_id: monitoredHandle,
-        ...(options.commandOutput ? { run_id: monitoredRun } : {}) },
+        ...(options.commandOutput ? { run_id: monitoredRun } : {}),
+        ...(invocation ? { background_exec_summary: invocation.summary } : {}) },
     })
   }
   let running = false, socket: WebSocketRoute | undefined, seq = 0, feedSeq = 0, subscriptions = 0
@@ -117,6 +135,7 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
       return route.fulfill({ json: {
         schema_version: 1, session_id: primary, session_created_at: at, run_id: monitoredRun,
         command_id: monitoredHandle, observed_at: at,
+        ...(invocation ? { invocation } : {}),
         observation: {
           status: commandFailed ? "failed" : "running", exit_code: commandFailed ? 7 : null,
           output: commandFailed ? commandLog : "checking build cache",
@@ -534,16 +553,24 @@ test("server-projected command wait keeps observation active and shows the right
 
 test("a background command exposes its saved failure after the reader reconnects and reloads", async ({ page }, info) => {
   if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
-  const f = await prepare(page, { commandOutput: true })
-  const inspect = page.getByRole("button", { name: "查看命令输出", exact: true })
+  const f = await prepare(page, { commandOutput: "script" })
+  const inspect = page.getByRole("button", { name: "查看命令详情 · check-artifact.sh", exact: true })
   await expect(inspect).toHaveCount(1)
+  await expect(inspect.getByText("脚本", { exact: true })).toBeVisible()
   await inspect.click()
   const detail = page.getByRole("dialog", { name: "命令详情" })
+  const command = detail.locator("[data-background-command-invocation]")
+  const script = detail.locator("[data-background-command-script]")
+  await expect(command).toHaveText(scriptInvocation.command)
+  await expect(script).toBeHidden()
+  await detail.getByText("脚本内容", { exact: true }).click()
+  await expect(script).toHaveText(scriptInvocation.script.content)
   await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
 
   await f.disconnectCommandReader()
   await expect(detail.getByText("上次确认的结果", { exact: true })).toBeVisible()
   await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
+  await expect(script).toHaveText(scriptInvocation.script.content)
   f.failCommandWhileAway()
   f.reconnectCommandReader()
   await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
@@ -552,24 +579,57 @@ test("a background command exposes its saved failure after the reader reconnects
   await expect(page.getByText("思考中…", { exact: true })).toHaveCount(0)
   const output = detail.locator("[data-background-command-output]")
   await expect(output).toHaveText(commandLog)
-  expect(await output.evaluate((element) => element.scrollWidth)).toBe(await output.evaluate((element) => element.clientWidth))
+  for (const block of [command, output, script]) {
+    expect(await block.evaluate((element) => element.scrollWidth)).toBe(await block.evaluate((element) => element.clientWidth))
+  }
   const dialogBox = await detail.boundingBox()
   const outputBox = await output.boundingBox()
   expect(outputBox!.x - dialogBox!.x).toBeGreaterThanOrEqual(12)
   expect(dialogBox!.x + dialogBox!.width - outputBox!.x - outputBox!.width).toBeGreaterThanOrEqual(12)
   await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
   await expect(detail.getByText("上次确认的结果", { exact: true })).toHaveCount(0)
-  await page.screenshot({ path: info.outputPath("background-command-exit-error.png"), animations: "disabled", scale: "css" })
+  await page.screenshot({ path: info.outputPath("background-script-details.png"), animations: "disabled", scale: "css" })
 
   await detail.getByRole("button", { name: "关闭", exact: true }).click()
   await expect(inspect).toBeFocused()
   await page.reload()
   await inspect.click()
   await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
+  await expect(command).toHaveText(scriptInvocation.command)
+  await detail.getByText("脚本内容", { exact: true }).click()
+  await expect(script).toHaveText(scriptInvocation.script.content)
   expect(f.commandReadBirths.length).toBeGreaterThanOrEqual(3)
   expect([...new Set(f.commandReadBirths)]).toEqual([at])
   expect(f.executions).toEqual([])
 })
+
+for (const kind of ["test", "legacy"] as const) {
+  test("a background command card opens the recorded details (" + kind + ")", async ({ page }, info) => {
+    if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
+    const f = await prepare(page, { commandOutput: kind })
+    const title = kind === "test" ? testInvocation.summary.name : "后台命令"
+    const inspect = page.getByRole("button", { name: "查看命令详情 · " + title, exact: true })
+    await expect(inspect.locator("[data-background-command-name]")).toHaveText(title)
+    if (kind === "test") {
+      await expect(inspect.getByText("测试", { exact: true })).toBeVisible()
+      await page.screenshot({ path: info.outputPath("background-test-card.png"), animations: "disabled", scale: "css" })
+    }
+    expect(f.commandReadBirths).toHaveLength(0)
+    await inspect.click()
+    const detail = page.getByRole("dialog", { name: "命令详情" })
+    await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
+    const command = detail.locator("[data-background-command-invocation]")
+    if (kind === "test") {
+      await expect(command).toHaveText(testInvocation.command)
+      expect(await command.evaluate((element) => element.scrollWidth)).toBe(await command.evaluate((element) => element.clientWidth))
+    } else {
+      await expect(command).toHaveCount(0)
+    }
+    await expect(detail.getByText("脚本内容", { exact: true })).toHaveCount(0)
+    await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
+    expect(f.executions).toEqual([])
+  })
+}
 
 for (const outcome of ["cancelled", "unavailable"] as const) {
   test(`stopping a monitored command handles a service response of ${outcome}`, async ({ page }, info) => {
