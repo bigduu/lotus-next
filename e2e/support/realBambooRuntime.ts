@@ -99,6 +99,7 @@ const PROVIDER_CONTAINER_PORT = 18_080;
 const PRIMARY_PROJECT_CONTAINER_PATH = "/data/bamboo/workspaces/primary";
 const SECONDARY_PROJECT_CONTAINER_PATH = "/data/bamboo/workspaces/secondary";
 const UI_PROJECT_CONTAINER_PATH = "/data/bamboo/workspaces/ui-primary";
+const DREAM_PROJECT_CONTAINER_PATH = "/data/bamboo/workspaces/dream";
 const COMMAND_BUFFER_BYTES = 256 * 1024 * 1024;
 const READY_TIMEOUT_MS = 90_000;
 const PROVIDER_READY_TIMEOUT_MS = 15_000;
@@ -129,6 +130,7 @@ const EXPORTED_ENVIRONMENT_KEYS = [
   "LOTUS_REAL_BAMBOO_SESSION_ID",
   "LOTUS_REAL_BAMBOO_MEMORY_SESSION_ID",
   "LOTUS_REAL_BAMBOO_UI_SESSION_ID",
+  "LOTUS_REAL_BAMBOO_DREAM_PROJECT_PATH",
   "LOTUS_REAL_BAMBOO_OTHER_PROJECT_SESSION_ID",
   "LOTUS_REAL_PROVIDER_OBSERVATIONS_PATH",
   "LOTUS_REAL_PROVIDER_API_KEY",
@@ -944,17 +946,21 @@ const prepareProjectWorkspaces = async (state: RuntimeState): Promise<void> => {
   const primary = path.join(projectWorkspacesRoot, "primary");
   const secondary = path.join(projectWorkspacesRoot, "secondary");
   const uiPrimary = path.join(projectWorkspacesRoot, "ui-primary");
+  const dream = path.join(projectWorkspacesRoot, "dream");
   await mkdir(primary, { recursive: true, mode: 0o700 });
   await mkdir(secondary, { recursive: true, mode: 0o700 });
   await mkdir(uiPrimary, { recursive: true, mode: 0o700 });
+  await mkdir(dream, { recursive: true, mode: 0o700 });
   await chmod(projectWorkspacesRoot, 0o700);
   await chmod(primary, 0o700);
   await chmod(secondary, 0o700);
   await chmod(uiPrimary, 0o700);
+  await chmod(dream, 0o700);
   await applyContainerOwnership(state, projectWorkspacesRoot);
   await applyContainerOwnership(state, primary);
   await applyContainerOwnership(state, secondary);
   await applyContainerOwnership(state, uiPrimary);
+  await applyContainerOwnership(state, dream);
 };
 
 const publishedBambooPort = async (containerId: string): Promise<number> => {
@@ -2344,6 +2350,7 @@ const globalSetup = async (): Promise<() => Promise<void>> => {
     process.env.LOTUS_REAL_BAMBOO_SESSION_ID = state.sessionId;
     process.env.LOTUS_REAL_BAMBOO_MEMORY_SESSION_ID = state.memorySessionId;
     process.env.LOTUS_REAL_BAMBOO_UI_SESSION_ID = state.uiSessionId;
+    process.env.LOTUS_REAL_BAMBOO_DREAM_PROJECT_PATH = DREAM_PROJECT_CONTAINER_PATH;
     process.env.LOTUS_REAL_BAMBOO_OTHER_PROJECT_SESSION_ID =
       state.otherProjectSessionId;
     process.env.LOTUS_REAL_PROVIDER_OBSERVATIONS_PATH =

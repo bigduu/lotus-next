@@ -334,6 +334,12 @@ class ProviderHandler(BaseHTTPRequestHandler):
         stream = isinstance(body, dict) and body.get("stream") is True
         user_marker_present = contains_marker(body, self.user_marker)
         smoke_marker_present = contains_marker(body, self.smoke_marker)
+        messages = body.get("messages", []) if isinstance(body, dict) else []
+        dream_fixture = isinstance(messages, list) and any(
+            isinstance(message, dict) and message.get("role") == "system"
+            and contains_marker(message.get("content"), "You are Bamboo's background Dream consolidator.")
+            for message in messages
+        ) and contains_marker(messages, "Lotus Project Dream E2E")
         self.observations.append(
             method="POST",
             request_path=request_path,
@@ -349,7 +355,7 @@ class ProviderHandler(BaseHTTPRequestHandler):
         if (
             model != MODEL
             or not stream
-            or not (user_marker_present or smoke_marker_present)
+            or not (user_marker_present or smoke_marker_present or dream_fixture)
         ):
             self._send_json(
                 422,
@@ -366,7 +372,6 @@ class ProviderHandler(BaseHTTPRequestHandler):
         # The permission acceptance scenario uses the same isolated provider
         # and safe observation schema. It emits one harmless exec_command call;
         # Bamboo, not this fixture, owns the approval/execution decision.
-        messages = body.get("messages", [])
         last_user = next(
             (
                 message
@@ -385,7 +390,15 @@ class ProviderHandler(BaseHTTPRequestHandler):
             "role": "assistant", "content": self.assistant_marker
         }
         finish_reason = "stop"
-        if permission_scenario:
+        if dream_fixture:
+            delta["content"] = (
+                "## Current durable context\n- The Project Dream browser fixture completed.\n\n"
+                "## Cross-session patterns\n- None\n\n"
+                "## Active threads to remember\n- None\n\n"
+                "## Stable constraints and preferences\n- None\n\n"
+                "## Open risks or questions\n- None"
+            )
+        elif permission_scenario:
             has_tool_result = any(
                 isinstance(message, dict)
                 and message.get("role") == "tool"
