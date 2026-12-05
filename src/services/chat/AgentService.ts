@@ -2409,7 +2409,7 @@ export class AgentClient {
    */
   async deleteSession(sessionId: string): Promise<void> {
     const encodedSessionId = encodeURIComponent(sessionId);
-    await apiClient.delete(`sessions/${encodedSessionId}`);
+    await apiClient.deleteOnce(`sessions/${encodedSessionId}`);
   }
 
   /**

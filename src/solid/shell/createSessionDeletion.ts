@@ -59,7 +59,7 @@ export function createSessionDeletion() {
       for (const target of request.targets) {
         const store = appStore.getState()
         const latest = store.chats.find((chat) => chat.id === target.id)
-        if (getBackendStorageScope() !== request.scope || (latest && (!eligible(latest) || birth(latest) !== target.birth))) {
+        if (getBackendStorageScope() !== request.scope || !latest || !eligible(latest) || birth(latest) !== target.birth) {
           failures.set(target.id, text("session_delete_selection_changed"))
           continue
         }

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page, type TestInfo } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { DEFAULT_SUPERVISOR_SESSION_ID } from "../src/lib/supervisor.js"
 
@@ -33,7 +33,7 @@ test("retains a Session and reports the error when the Host refuses deletion", a
   })).toEqual({ retained: true, error: true })
 })
 
-test("confirms the exact selection and retries only the refused Session", async ({ page }, info) => {
+const verifyBatchDeletion = async (page: Page, info: TestInfo, secondOutcome: "refused" | "disappeared") => {
   const at = "2026-12-05T00:00:00Z"
   const first = { id: "all-surface-session", title: "First selected Session" }
   const second = { id: "second-to-delete", title: "Second selected Session" }
@@ -53,6 +53,25 @@ test("confirms the exact selection and retries only the refused Session", async 
   const refusal = "The Host refused the second Session"
   const attempts: string[] = []
   const deleted = new Set<string>()
+  let sendDeletion: (() => void) | undefined
+  if (secondOutcome === "disappeared") {
+    await page.routeWebSocket(/.*/, (socket) => {
+      socket.onMessage((raw) => {
+        const frame = JSON.parse(String(raw)) as { type?: string; ch?: string; since?: number }
+        if (frame.type === "hello") socket.send(JSON.stringify({ type: "welcome" }))
+        if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong" }))
+        if (frame.type === "subscribe" && frame.ch === "feed") {
+          sendDeletion = () => {
+            deleted.add(second.id)
+            const seq = (frame.since ?? 0) + 1
+            socket.send(JSON.stringify({ ch: "feed", seq, delivery: "live", event: {
+              seq, ts: at, session_id: second.id, event: { type: "session_deleted" },
+            } }))
+          }
+        }
+      })
+    })
+  }
   let acknowledgeFirst!: () => void
   const firstReceipt = new Promise<void>((resolve) => { acknowledgeFirst = resolve })
   await page.route("**/api/v1/**", async (route) => {
@@ -67,8 +86,8 @@ test("confirms the exact selection and retries only the refused Session", async 
     if (session && method === "DELETE") {
       attempts.push(session.id)
       if (session.id === first.id) await firstReceipt
-      if (session.id === second.id && attempts.filter((id) => id === second.id).length === 1) {
-        return route.fulfill({ status: 409, json: { error: refusal } })
+      if (secondOutcome === "refused" && session.id === second.id && attempts.filter((id) => id === second.id).length === 1) {
+        return route.fulfill({ status: 503, json: { error: refusal } })
       }
       deleted.add(session.id)
       return route.fulfill({ status: 204 })
@@ -101,9 +120,11 @@ test("confirms the exact selection and retries only the refused Session", async 
   await expect(targets).toContainText(first.title)
   await expect(targets).toContainText(second.title)
   await expect(targets).not.toContainText(unaffected.title)
-  const confirmationScreenshot = info.outputPath("selected-sessions-confirmation.png")
-  await dialog.screenshot({ path: confirmationScreenshot, animations: "disabled" })
-  await info.attach("selected-sessions-confirmation", { path: confirmationScreenshot, contentType: "image/png" })
+  if (secondOutcome === "refused") {
+    const screenshot = info.outputPath("selected-sessions-confirmation.png")
+    await dialog.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("selected-sessions-confirmation", { path: screenshot, contentType: "image/png" })
+  }
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(dialog).toHaveCount(0)
   expect(attempts).toEqual([])
@@ -116,16 +137,29 @@ test("confirms the exact selection and retries only the refused Session", async 
     await expect.poll(() => attempts).toEqual([first.id])
     await expect(row(first.id)).toHaveCount(1)
     await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled()
+    if (secondOutcome === "disappeared") {
+      await expect.poll(() => sendDeletion !== undefined).toBe(true)
+      sendDeletion?.()
+      await expect(row(second.id)).toHaveCount(0)
+    }
   } finally {
     acknowledgeFirst()
   }
-  await expect(dialog.getByRole("alert")).toHaveText(refusal)
+  const failure = secondOutcome === "refused" ? refusal : "This session or connection changed. Select the session again to delete it."
+  await expect(dialog.getByRole("alert")).toHaveText(failure)
   await expect(dialog.getByRole("status")).toHaveText("Deleted 1")
   await expect(targets.getByRole("listitem")).toHaveCount(1)
   await expect(targets).toContainText(second.title)
   await expect(row(first.id)).toHaveCount(0)
-  await expect(row(second.id)).toHaveCount(1)
   await expect(row(unaffected.id)).toHaveCount(1)
+  if (secondOutcome === "disappeared") {
+    await dialog.getByRole("button", { name: "Retry deletion", exact: true }).click()
+    await expect(dialog.getByRole("alert")).toHaveText(failure)
+    expect(attempts).toEqual([first.id])
+    expect(runtime.pageErrors).toEqual([])
+    return
+  }
+  await expect(row(second.id)).toHaveCount(1)
   expect(attempts).toEqual([first.id, second.id])
   const failureScreenshot = info.outputPath("selected-sessions-partial-failure.png")
   await dialog.screenshot({ path: failureScreenshot, animations: "disabled" })
@@ -136,4 +170,12 @@ test("confirms the exact selection and retries only the refused Session", async 
   await expect(row(second.id)).toHaveCount(0)
   await expect(row(unaffected.id)).toHaveCount(1)
   expect(runtime.pageErrors).toEqual([])
+}
+
+test("confirms the exact selection and retries only the refused Session", async ({ page }, info) => {
+  await verifyBatchDeletion(page, info, "refused")
+})
+
+test("skips a selected Session deleted elsewhere while waiting for the previous receipt", async ({ page }, info) => {
+  await verifyBatchDeletion(page, info, "disappeared")
 })
