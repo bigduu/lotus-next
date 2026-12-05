@@ -17,7 +17,7 @@ export type RunDiagnosticsSubject = Readonly<{
   localOperationId: number | null
   failureKind: "generation-failed" | "submission-unconfirmed"
   diagnosticId: string | null
-  /** Private equality binding only; never rendered or exported. */
+  /** Raw terminal error for receipt matching and projecting a safe summary. */
   errorBinding?: string | null
   liveDiagnostic?: import("@services/chat/runDiagnostic").PublicRunDiagnostic | null
 }>
