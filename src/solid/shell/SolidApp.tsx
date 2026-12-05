@@ -131,6 +131,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [draftEpoch, setDraftEpoch] = createSignal(0)
   const [sidebarOpen, setSidebarOpen] = createSignal(false)
   const [onboardingStep, setOnboardingStep] = createSignal(initialOnboardingStep())
+  let onboardingVisit = 0
+  const guideNeedsFirstMessage = () => onboardingStep() === "composer" || onboardingStep() === "conversation"
   const [composerReady, setComposerReady] = createSignal(false)
   const sidebarCollapsed = createStoreSelector(uiLayoutStore, (layout) => layout.sidebar.collapsed)
   const [paletteOpen, setPaletteOpen] = createSignal(false)
@@ -1090,6 +1092,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           onOpenWorktrees={() => setWorktreeManager("open")}
           onOpenOnboarding={chat.booted && chatPageVisible() ? () => {
             dismissSidebar()
+            onboardingVisit += 1
             showOnboardingStep("composer")
           } : undefined}
           onOpenSettings={openSettings}
@@ -1485,10 +1488,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             onModelFailureChange={(active) => { modelFailureScope = active ? sessionView() : null }}
             onPreviewImage={setImage} onAttachmentsChange={setDraftAttachments} captureSessionCreated={() => {
               const intent = newSession()
-              const guidingFirstMessage = visibleOnboardingStep() === "conversation"
+              const guideAtSubmission = guideNeedsFirstMessage() ? onboardingVisit : null
               return (id) => {
                 sessionCreated(id, intent)
-                if (guidingFirstMessage && visibleOnboardingStep() === "conversation" && currentSession() === id) {
+                if (guideAtSubmission === onboardingVisit && guideNeedsFirstMessage() && currentSession() === id) {
                   setOnboardingStep("sessions")
                 }
               }

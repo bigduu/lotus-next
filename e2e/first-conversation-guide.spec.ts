@@ -29,48 +29,65 @@ async function installFirstRun(page: Page, { restored = false, modelReady = true
   return { runtime, acknowledgeSession: () => { sessionPresent = true } }
 }
 
-test("guides a keyboard user through the composer submission and Session navigation", async ({ page }, info) => {
-  const { runtime, acknowledgeSession } = await installFirstRun(page)
-  let received: unknown
-  let acknowledge!: () => void
-  const receipt = new Promise<void>((resolve) => { acknowledge = resolve })
-  await page.route("**/api/v1/chat", async (route) => {
-    received = route.request().postDataJSON()
-    await receipt
-    acknowledgeSession()
-    return route.fulfill({ json: { session_id: sessionId, message_id: "first-message", status: "success" } })
+for (const mode of ["using the guide", "directly", "with Settings open"] as const) {
+  test(`advances to Session navigation after the first send ${mode}`, async ({ page }, info) => {
+    const { runtime, acknowledgeSession } = await installFirstRun(page)
+    let received: unknown
+    let acknowledge!: () => void
+    const receipt = new Promise<void>((resolve) => { acknowledge = resolve })
+    await page.route("**/api/v1/chat", async (route) => {
+      received = route.request().postDataJSON()
+      await receipt
+      acknowledgeSession()
+      return route.fulfill({ json: { session_id: sessionId, message_id: "first-message", status: "success" } })
+    })
+    await page.route(`**/api/v1/execute/${sessionId}`, (route) =>
+      route.fulfill({ json: { session_id: sessionId, status: "started", events_url: "/v2/stream" } }),
+    )
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(heading(page, "Find the composer")).toBeVisible()
+    const showComposer = action(page, "Show composer")
+    await expect(showComposer).toBeEnabled()
+    if (mode === "using the guide") {
+      await info.attach("first-conversation-guide", {
+        body: await page.screenshot({ animations: "disabled" }),
+        contentType: "image/png",
+      })
+    }
+    if (mode !== "directly") {
+      await showComposer.press("Enter")
+      await expect(composer(page)).toBeFocused()
+      await expect(heading(page, "Start a conversation")).toBeVisible()
+    }
+    await composer(page).fill("Hello from the first conversation guide")
+    try {
+      await composer(page).press("Enter")
+      await expect.poll(() => received).toMatchObject({ message: "Hello from the first conversation guide" })
+      expect(received).not.toHaveProperty("session_id")
+      const beforeAcknowledgement = mode === "directly" ? "Find the composer" : "Start a conversation"
+      await expect(heading(page, beforeAcknowledgement)).toBeVisible()
+      if (mode === "with Settings open") {
+        const menu = action(page, "Menu")
+        if (await menu.isVisible()) await menu.click()
+        await sidebar(page).getByRole("button", { name: "System Settings", exact: true }).click()
+        await expect(heading(page, "System Settings")).toBeVisible()
+      }
+    } finally {
+      acknowledge()
+    }
+    if (mode === "with Settings open") {
+      await expect.poll(() => page.evaluate(() => localStorage.getItem("lotus_next_last_session"))).toBe(sessionId)
+      await action(page, "Back to chat").click()
+    }
+    await expect(heading(page, "Find your sessions")).toBeVisible()
+    await expect(page.getByRole("banner").getByRole("heading", { name: sessionTitle })).toBeVisible()
+    await action(page, "Show sessions").press("Enter")
+    await expect(sidebar(page)).toBeFocused()
+    await expect(sidebar(page).getByRole("button", { name: sessionTitle, exact: true })).toBeInViewport()
+    await expect(heading(page, "Find your sessions")).toHaveCount(0)
+    expect(runtime.pageErrors).toEqual([])
   })
-  await page.route(`**/api/v1/execute/${sessionId}`, (route) =>
-    route.fulfill({ json: { session_id: sessionId, status: "started", events_url: "/v2/stream" } }),
-  )
-  await page.goto(standaloneScenario.entryUrl)
-  await expect(heading(page, "Find the composer")).toBeVisible()
-  const showComposer = action(page, "Show composer")
-  await expect(showComposer).toBeEnabled()
-  await info.attach("first-conversation-guide", {
-    body: await page.screenshot({ animations: "disabled" }),
-    contentType: "image/png",
-  })
-  await showComposer.press("Enter")
-  await expect(composer(page)).toBeFocused()
-  await expect(heading(page, "Start a conversation")).toBeVisible()
-  await composer(page).fill("Hello from the first conversation guide")
-  try {
-    await composer(page).press("Enter")
-    await expect.poll(() => received).toMatchObject({ message: "Hello from the first conversation guide" })
-    expect(received).not.toHaveProperty("session_id")
-    await expect(heading(page, "Start a conversation")).toBeVisible()
-  } finally {
-    acknowledge()
-  }
-  await expect(heading(page, "Find your sessions")).toBeVisible()
-  await expect(page.getByRole("banner").getByRole("heading", { name: sessionTitle })).toBeVisible()
-  await action(page, "Show sessions").press("Enter")
-  await expect(sidebar(page)).toBeFocused()
-  await expect(sidebar(page).getByRole("button", { name: sessionTitle, exact: true })).toBeInViewport()
-  await expect(heading(page, "Find your sessions")).toHaveCount(0)
-  expect(runtime.pageErrors).toEqual([])
-})
+}
 
 test("shows the existing New Session control without leaving a restored session", async ({ page }, info) => {
   const { runtime } = await installFirstRun(page, { restored: true })
