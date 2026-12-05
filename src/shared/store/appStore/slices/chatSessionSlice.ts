@@ -11,7 +11,7 @@ import {
   type HistoryPageRequest,
   type HistoryResponse,
 } from "@services/chat/AgentService";
-import { ApiError } from "@services/api";
+import { ApiError, getBackendStorageScope } from "@services/api";
 import { getApiErrorCode } from "@services/api/errors";
 import { ConversationClearError, readClearedConversation, requestConversationClear } from "@services/chat/conversationClear";
 import { isWorkChildSessionId, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility";
@@ -276,12 +276,14 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
   },
 
   deleteSession: async (sessionId) => {
+    const scope = getBackendStorageScope();
+    const original = get().chats.find((chat) => chat.id === sessionId);
+    const createdAt = original?.createdAtExact ?? original?.createdAt;
+    await agentClient.deleteSession(sessionId);
+    if (getBackendStorageScope() !== scope) return;
+    const current = get().chats.find((chat) => chat.id === sessionId);
+    if (current && (current.createdAtExact ?? current.createdAt) !== createdAt) return;
     get().invalidateSessionNavigation(sessionId);
-    try {
-      await agentClient.deleteSession(sessionId);
-    } catch (error) {
-      console.error(`[ChatSlice] Failed to delete backend session ${sessionId}:`, error);
-    }
 
     const removedIds = get().chats
       .filter((chat) => chat.id === sessionId || chat.rootSessionId === sessionId)

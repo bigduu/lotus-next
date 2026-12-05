@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { NO_PROJECT_GROUP_KEY, type ProjectManifest } from "@services/project"
@@ -35,6 +35,7 @@ import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
 import { SessionRow } from "./SessionRow"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
+import type { SessionDeletion } from "./createSessionDeletion"
 
 const GROUPING_KEY = "lotus.sidebar.grouping-mode.v1"
 const PRIORITY_KEY = "lotus.sidebar.priority.v1"
@@ -78,6 +79,7 @@ type Props = {
   onCopySessionId: (id: string) => void
   onClear: (chat: ChatItem) => void
   onDelete: (chat: ChatItem) => void
+  deletion?: SessionDeletion
   onOpenProjectManager: () => void
   onOpenProjectManagerChat: (projectId: string) => Promise<void>
   activeProjectWorkId?: string
@@ -150,6 +152,7 @@ function Disclosure(props: {
 export function Sidebar(props: Props) {
   const text = createUiText()
   const locale = createUiLocale()
+  const selecting = () => props.deletion?.selection() != null
   let drawer: HTMLElement | undefined
   const drawerOpen = () => props.mobile && props.open
   const drawerClosed = () => props.mobile && !props.open
@@ -497,7 +500,7 @@ export function Sidebar(props: Props) {
   }
   const sectionUnavailable = (id: string) => props.projects[id]?.status !== "active"
     || props.projects[id]?.sidebar === undefined || props.sections.busy().has(id)
-  const dragDisabled = (id: string) => !props.ownerAccess || !!query() || !!props.suspended || sectionUnavailable(id)
+  const dragDisabled = (id: string) => selecting() || !props.ownerAccess || !!query() || !!props.suspended || sectionUnavailable(id)
   const showDragHandle = (id: string) => !query() && props.projects[id]?.status === "active"
     && props.projects[id]?.sidebar !== undefined
   const moves = createSidebarProjectDragMoves({
@@ -546,6 +549,12 @@ export function Sidebar(props: Props) {
             const current = sessionProject()
             return current ? getSessionSection(props.sections.preferences(), current.id, entry().id, current.section) : bucket.section?.id
           }
+          const selection = () => {
+            const deletion = props.deletion
+            if (deletion?.selection()) {
+              return { checked: deletion.isSelected(entry()), toggle: () => deletion.toggle(entry()) }
+            }
+          }
           return (
             <SessionRow
               chat={entry()}
@@ -574,6 +583,7 @@ export function Sidebar(props: Props) {
               onCopySessionId={() => props.onCopySessionId(entry().id)}
               onClear={() => props.onClear(entry())}
               onDelete={() => props.onDelete(entry())}
+              selection={selection()}
             />
           )
         }}</For>
@@ -891,12 +901,28 @@ export function Sidebar(props: Props) {
               aria-label={text("discussion_create")} title={text("discussion_create")} disabled={navigation().sending}
               onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
           )}</Show>
+          <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (
+            <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
+              aria-label={text("session_delete_start_selection")} title={text("session_delete_start_selection")}
+              onClick={deletion().startSelection}><ListChecks class="size-4" aria-hidden="true" /></Button>
+          )}</Show>
           <Button size="sm" variant="ghost" class="text-muted-foreground" onClick={changeGrouping}
             aria-label={projectMode() ? text("switch_to_recent_view_fce00dbe") : text("switch_to_project_view_43561b9a")}>
             {projectMode() ? <CalendarDays class="size-4" /> : <FolderClosed class="size-4" />}
             {projectMode() ? text("recent_997a5e6e") : text("project_79f326be")}
           </Button>
         </div>
+        <Show when={props.deletion?.selection()}>{(selection) => (
+          <div class="flex flex-wrap items-center gap-1 px-3">
+            <Button type="button" size="sm" variant="outline" disabled={!selection().targets.length}
+              onClick={() => { if (props.deletion?.openBatch()) props.onDismiss() }}>
+              {text("session_delete_review_selection", { count: selection().targets.length })}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => props.deletion?.cancelSelection()}>
+              {text("session_delete_cancel_selection")}
+            </Button>
+          </div>
+        )}</Show>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
           <Show when={priorityChats().length > 0}>
             <section aria-label={text("sidebar_priority")} class="mb-2">
