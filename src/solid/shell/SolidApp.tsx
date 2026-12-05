@@ -162,6 +162,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const projects = createStoreSelector(appStore, (state) => state.projects)
   const sections = createProjectSections(projects, appStore.getState)
   const availability = createStoreSelector(appStore, (state) => state.agentAvailability)
+  const activityUnconfirmed = createStoreSelector(appStore, (state) => state.pendingSessionActivityRefresh !== null)
   const executions = createStoreSelector(appStore, (state) => state.executionBySession)
   const backgroundBash = createStoreSelector(appStore, (state) => state.backgroundBash)
   const theme = createStoreSelector(themeStore, (state) => state)
@@ -1037,6 +1038,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           projects={projects()} sections={sections} ownerAccess={props.ownerAccess}
           suspended={settingsOpen() || paletteOpen() || projectsOpen() || !!projectToEdit()}
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
+          activityUnconfirmed={activityUnconfirmed()}
           onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar} onToggleCollapse={() => setSidebarCollapsed((value) => !value)}
           onSelect={select} onNewChat={newChat}
           onOpenProjectManager={() => setProjectsOpen(true)} onOpenProjectManagerChat={openProjectManagerChat}
@@ -1351,6 +1353,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </Loading>}>
           <Show when={sessionView()} keyed>{(session) => (
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue}
+              activityUnconfirmed={activityUnconfirmed()}
               canWithdrawGuidance={!composerUsesSemanticIngress()} theme={theme().themeMode}
               pageVisible={chatPageVisible()} onOpenActor={selectWorkbenchActor}
               onOpenLink={openLink} onPreviewImage={setImage}

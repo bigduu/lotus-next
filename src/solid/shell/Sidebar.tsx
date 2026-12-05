@@ -58,6 +58,7 @@ type Props = {
   ownerAccess: boolean
   suspended?: boolean
   isRunning: (chat: ChatItem) => boolean
+  activityUnconfirmed?: boolean
   onClose: () => void
   onDismiss: () => void
   onToggleCollapse: () => void
@@ -553,6 +554,7 @@ export function Sidebar(props: Props) {
               active={props.currentSessionId === entry().id}
               unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
               running={running()}
+              activityUnconfirmed={props.activityUnconfirmed}
               projectId={sessionProjectId()}
               sectionId={sessionSection()}
               sections={sessionSections()}
@@ -720,6 +722,7 @@ export function Sidebar(props: Props) {
               <Show when={hasManagerEntry(current()) && (!query() || matchesManager(current()))}>
                 <ProjectManagerEntry projectId={current().id} sessionId={managerId()}
                   active={managerActive()} running={runningIds().has(managerId() ?? "")}
+                  activityUnconfirmed={props.activityUnconfirmed}
                   unread={managerUnread()}
                   disabled={!props.booted || !!props.suspended}
                   onOpen={() => props.onOpenProjectManagerChat(current().id)} />
@@ -832,6 +835,7 @@ export function Sidebar(props: Props) {
           <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
             unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
             busy={supervisorOpening()} running={Boolean(supervisor() && props.isRunning(supervisor()!))}
+            activityUnconfirmed={props.activityUnconfirmed}
             disabled={!props.booted || supervisorOpening()}
             onSelect={() => { void openSupervisor() }}
             onRename={props.onRename} onClear={props.onClear} />
