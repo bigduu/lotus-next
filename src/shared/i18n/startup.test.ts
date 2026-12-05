@@ -96,6 +96,30 @@ it("keeps a later Hindi selection when an earlier French overlay finishes slowly
   expect(localStorage.getItem(APP_LOCALE_STORAGE_KEY)).toBe("hi-IN")
 })
 
+it("requests the selected Chinese resource while the English fallback is still loading", async () => {
+  const resources = await import("./resources")
+  useFreshI18n()
+  let release!: () => void
+  const english = new Promise<void>((resolve) => { release = resolve })
+  const requested = vi.fn()
+  vi.doMock("./resources", () => ({
+    ...resources,
+    loadBaseResource: async (locale: "en-US" | "zh-CN") => {
+      requested(locale)
+      if (locale === "en-US") await english
+      return resources.loadBaseResource(locale)
+    },
+  }))
+  localStorage.setItem(APP_LOCALE_STORAGE_KEY, "zh-CN")
+  const application = await import("./runtime")
+  try {
+    await vi.waitFor(() => expect(requested.mock.calls).toEqual([["en-US"], ["zh-CN"]]))
+  } finally { release() }
+  await application.i18nReady
+  expect(application.default.language).toBe("zh-CN")
+  expect(application.default.hasResourceBundle("en-US", "translation")).toBe(true)
+})
+
 it("starts in English after a selected Chinese bundle fails, preserving the saved choice for retry", async () => {
   const resources = await import("./resources")
   useFreshI18n()
