@@ -166,7 +166,7 @@ it("keeps the open tail outside a turn fold until a saved summary and retains th
   const divider = settled.find((item) => item.kind === "collapsedTurn")!
   expect(divider).toMatchObject({ key: "collapsed-turn-final", toolCalls: 1,
     items: [{ kind: "msg", m: intermediate }, { kind: "process" }] })
-  expect(divider.turnStats.durationMs).toBe(55_000)
+  expect(divider.durationMs).toBe(65_000)
   const activity = divider.items.find((item) => item.kind === "process")!
   expect(itemTimestamp(activity, "last")! - itemTimestamp(activity)!).toBe(45_000)
   expect(activity.parts.filter((part) => part.kind === "reasoning")).toEqual([
@@ -185,15 +185,16 @@ it("keeps the open tail outside a turn fold until a saved summary and retains th
 it("shows reported zero for a final reply at the start of the history page", () => {
   const entries = historyEntries([
     { id: "first-answer", role: "assistant", phase: "final_answer", content: "Completed", created_at: at,
-      metadata: { turn_stats: { duration_ms: 0, total_tokens: 0 } } },
+      metadata: { turn_stats: { completed_at: at, total_tokens: 0 } } },
+    { id: "next-user", role: "user", content: "Continue", created_at: at },
     { id: "progress", role: "assistant", phase: "commentary", content: "Still working", created_at: at,
-      metadata: { turn_stats: { duration_ms: 5_000, total_tokens: 200 } } },
+      metadata: { turn_stats: { completed_at: at, total_tokens: 200 } } },
     { id: "later-answer", role: "assistant", phase: "final_answer", content: "Done", created_at: at,
-      metadata: { turn_stats: { duration_ms: -1, total_tokens: "200" } } },
+      metadata: { turn_stats: { completed_at: "invalid", total_tokens: "200" } } },
   ])
-  expect(entries[0]?.item).toMatchObject({ turnStats: { durationMs: 0, totalTokens: 0 } })
-  expect(entries[1]?.item).not.toHaveProperty("turnStats")
-  expect(entries[2]?.item).not.toHaveProperty("turnStats")
+  expect(entries[0]?.item).toMatchObject({ totalTokens: 0 })
+  expect(entries[2]?.item).not.toHaveProperty("totalTokens")
+  expect(entries[3]?.item).not.toHaveProperty("totalTokens")
 })
 
 it("does not turn a saved tool round active just because an inactive text tail is still retained", () => {

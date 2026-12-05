@@ -1397,9 +1397,9 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 && previousImages.every((image, index) => image.url === nextImages[index].url);
               const retainImages = previousImages.length > nextImages.length
                 && nextImages.every((image, index) => image.url === previousImages[index].url);
-              const statsEnriched = (previous.turnStats?.durationMs === undefined && next.turnStats?.durationMs !== undefined)
+              const statsEnriched = (previous.turnStats?.completedAt === undefined && next.turnStats?.completedAt !== undefined)
                 || (previous.turnStats?.totalTokens === undefined && next.turnStats?.totalTokens !== undefined);
-              const retainStats = (previous.turnStats?.durationMs !== undefined && next.turnStats?.durationMs === undefined)
+              const retainStats = (previous.turnStats?.completedAt !== undefined && next.turnStats?.completedAt === undefined)
                 || (previous.turnStats?.totalTokens !== undefined && next.turnStats?.totalTokens === undefined);
               if (textEnriched || imagesEnriched || statsEnriched) assistantEnriched = true;
               return retainText || retainImages || retainStats ? {
@@ -1409,7 +1409,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 ...(retainStats ? {
                   phase: "final_answer" as const,
                   turnStats: {
-                    durationMs: next.turnStats?.durationMs ?? previous.turnStats?.durationMs,
+                    completedAt: next.turnStats?.completedAt ?? previous.turnStats?.completedAt,
                     totalTokens: next.turnStats?.totalTokens ?? previous.turnStats?.totalTokens,
                   },
                 } : {}),

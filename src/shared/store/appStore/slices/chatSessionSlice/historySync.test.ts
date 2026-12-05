@@ -100,10 +100,11 @@ afterEach(() => {
 describe("terminal history synchronization", () => {
   it("hydrates completed turn stats on the existing reply and preserves them through stale appends", async () => {
     const store = harness();
+    const completedAt = "2026-09-19T12:00:04.500Z";
     const reported = {
       ...committedHistory,
       messages: committedHistory.messages.map((message) => message.id === "assistant-final"
-        ? { ...message, phase: "final_answer" as const, metadata: { turn_stats: { duration_ms: 4_500, total_tokens: 1_234 } } }
+        ? { ...message, phase: "final_answer" as const, metadata: { turn_stats: { completed_at: completedAt, total_tokens: 1_234 } } }
         : message),
     };
     const appended: HistoryResponse = {
@@ -118,9 +119,9 @@ describe("terminal history synchronization", () => {
     await store.getState().loadChatHistory("session-1");
     expect(stats()).not.toHaveProperty("turnStats");
     await store.getState().loadChatHistory("session-1", { mode: "monotonic" });
-    expect(stats()).toMatchObject({ turnStats: { durationMs: 4_500, totalTokens: 1_234 } });
+    expect(stats()).toMatchObject({ turnStats: { completedAt, totalTokens: 1_234 } });
     await store.getState().loadChatHistory("session-1", { mode: "monotonic" });
-    expect(stats()).toMatchObject({ phase: "final_answer", turnStats: { durationMs: 4_500, totalTokens: 1_234 } });
+    expect(stats()).toMatchObject({ phase: "final_answer", turnStats: { completedAt, totalTokens: 1_234 } });
     expect(store.getState().chats[0].messages.at(-1)?.id).toBe("next-user");
   });
 

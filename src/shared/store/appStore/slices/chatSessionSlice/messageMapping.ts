@@ -64,12 +64,12 @@ export function assistantHistoryText(
 
 function mapTurnStats(value: unknown): TurnStats | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { duration_ms, total_tokens } = value as { duration_ms?: unknown; total_tokens?: unknown };
-  const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0
-    ? value : undefined;
-  const durationMs = count(duration_ms);
-  const totalTokens = count(total_tokens);
-  if (durationMs !== undefined || totalTokens !== undefined) return { durationMs, totalTokens };
+  const { completed_at, total_tokens } = value as { completed_at?: unknown; total_tokens?: unknown };
+  const completedAt = typeof completed_at === "string" && Number.isFinite(Date.parse(completed_at))
+    ? completed_at : undefined;
+  const totalTokens = typeof total_tokens === "number" && Number.isSafeInteger(total_tokens) && total_tokens >= 0
+    ? total_tokens : undefined;
+  if (completedAt !== undefined || totalTokens !== undefined) return { completedAt, totalTokens };
   return undefined;
 }
 

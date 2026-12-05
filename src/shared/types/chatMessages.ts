@@ -113,7 +113,7 @@ export interface UserFileReferenceMessage extends BaseMessage {
 }
 
 export interface TurnStats {
-  durationMs?: number;
+  completedAt?: string;
   totalTokens?: number;
 }
 

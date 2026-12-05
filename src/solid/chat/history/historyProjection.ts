@@ -1,6 +1,6 @@
 import { runtimeNoticeFromMetadata } from "@/lib/chat/runtimeNotices"
 import { isCompletedAnswerHandoff } from "@/lib/completedAnswerHandoff"
-import { messageOccurrenceKey, type Message, type TurnStats, type UserMessage } from "@shared/types/chatMessages"
+import { messageOccurrenceKey, type Message, type UserMessage } from "@shared/types/chatMessages"
 
 import type { createUiText } from "../../shell/uiText"
 import type { LiveSegment } from "../createChat"
@@ -84,9 +84,10 @@ export type TurnCollapseItem = {
   items: RenderItem[]
   lastIndex: number
   toolCalls: number
-  turnStats: TurnStats
+  durationMs?: number
+  totalTokens?: number
 }
-export type RenderItem = { kind: "msg"; m: Message; streaming?: boolean; turnStats?: TurnStats } | ProcessItem
+export type RenderItem = { kind: "msg"; m: Message; streaming?: boolean; totalTokens?: number } | ProcessItem
 export type DisplayItem = RenderItem | TurnCollapseItem
 
 function appendProcessPart(items: RenderItem[], key: string, part: ProcessPart): ProcessItem {
@@ -226,6 +227,7 @@ export function buildDisplayItems(
 ): DisplayItem[] {
   const replacements = new Map<number, DisplayItem>()
   let boundary = 0
+  let userSentAt: number | null = null
   for (let index = 0; index <= items.length; index += 1) {
     const next = items[index]
     const nextIsUser = next?.kind === "msg" && next.m.role === "user"
@@ -236,7 +238,8 @@ export function buildDisplayItems(
     const recorded = summary >= 0 && !runtimeNotice && isRecordedFinal(conclusion)
     if (next && !nextIsUser && !recorded) continue
 
-    const anchor = items[boundary]
+    const startedAt = userSentAt
+    if (nextIsUser) userSentAt = itemTimestamp(next)
     const first = boundary + 1
     boundary = nextIsUser ? index : summary
     // A committed answer closes its own reply even if an internal wake
@@ -244,30 +247,25 @@ export function buildDisplayItems(
     if (runtimeNotice || !isFinalAssistantResponse(conclusion)) continue
     if (!next && !collapseLastTurn && !recorded) continue
     const message = conclusion.m
-    const turnStats: TurnStats = message.role === "assistant" && message.type === "text" ? { ...message.turnStats } : {}
+    const closesUserTurn = (nextIsUser || !next) && !isCompletedAnswerHandoff(message)
+    const stats = closesUserTurn && message.role === "assistant" && message.type === "text" ? message.turnStats : undefined
     const middle = items.slice(first, summary)
     if (!middle.some((item) => item.kind === "process")) {
-      if (isCompletedAnswerHandoff(conclusion.m)) continue
-      if (anchor?.kind === "msg" && anchor.m.role === "user" && (nextIsUser || collapseLastTurn)) {
-        turnStats.durationMs ??= elapsedBetween(itemTimestamp(anchor), itemTimestamp(conclusion))
-      }
-      if (turnStats.durationMs !== undefined || turnStats.totalTokens !== undefined) {
-        replacements.set(summary, { ...conclusion, turnStats })
+      if (stats?.totalTokens !== undefined) {
+        replacements.set(summary, { ...conclusion, totalTokens: stats.totalTokens })
       }
       continue
     }
-    if (turnStats.durationMs === undefined) {
-      const startedAt = middle.map((item) => itemTimestamp(item)).find((timestamp) => timestamp !== null) ?? null
-      const finishedAt = [...middle].reverse().map((item) => itemTimestamp(item, "last")).find((timestamp) => timestamp !== null) ?? null
-      turnStats.durationMs = elapsedBetween(startedAt, finishedAt)
-    }
+    const finishedAt = stats?.completedAt ? Date.parse(stats.completedAt)
+      : closesUserTurn && (nextIsUser || collapseLastTurn) ? itemTimestamp(conclusion) : null
     replacements.set(first, {
       kind: "collapsedTurn",
       key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
       items: middle,
       lastIndex: summary - 1,
       toolCalls: toolCallCount(middle),
-      turnStats,
+      durationMs: elapsedBetween(startedAt, finishedAt),
+      totalTokens: stats?.totalTokens,
     })
   }
   if (!replacements.size) return items
