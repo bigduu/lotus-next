@@ -166,7 +166,7 @@ it("keeps the open tail outside a turn fold until a saved summary and retains th
   const divider = settled.find((item) => item.kind === "collapsedTurn")!
   expect(divider).toMatchObject({ key: "collapsed-turn-final", toolCalls: 1,
     items: [{ kind: "msg", m: intermediate }, { kind: "process" }] })
-  expect(divider.finishedAt! - divider.startedAt!).toBe(55_000)
+  expect(divider.durationMs).toBe(65_000)
   const activity = divider.items.find((item) => item.kind === "process")!
   expect(itemTimestamp(activity, "last")! - itemTimestamp(activity)!).toBe(45_000)
   expect(activity.parts.filter((part) => part.kind === "reasoning")).toEqual([
@@ -180,6 +180,44 @@ it("keeps the open tail outside a turn fold until a saved summary and retains th
   ]), false)
   expect(next.find((item) => item.kind === "collapsedTurn")?.key).toBe(divider.key)
   expect(next.at(-1)).toMatchObject({ m: { id: "next-answer", content: "Next response" } })
+})
+
+it("keeps a completed turn's stats when background work follows", () => {
+  const user: Message = { id: "user", role: "user", content: "Start the work", createdAt: at }
+  const tool = (id: string, createdAt: string): Message => ({
+    id, role: "assistant", type: "tool_call", createdAt,
+    toolCalls: [{ toolCallId: id, toolName: "Read", parameters: {} }],
+  })
+  const final: Message = {
+    id: "final", role: "assistant", type: "text", phase: "final_answer", content: "Work complete",
+    createdAt: "2026-11-08T06:50:20Z",
+    turnStats: { completedAt: "2026-11-08T06:50:26Z", totalTokens: 1234 },
+  }
+  const turn = [user, tool("read", "2026-11-08T06:50:10Z"), final]
+  const before = buildDisplayItems(buildRenderItems(turn), true)
+  expect(before[1]).toMatchObject({ kind: "collapsedTurn", durationMs: 26_000, totalTokens: 1234 })
+
+  const after = buildDisplayItems(buildRenderItems([...turn, tool("background-read", "2026-11-08T06:51:00Z"), {
+    ...final, id: "background", content: "Background work complete", createdAt: "2026-11-08T06:51:10Z",
+    turnStats: { completedAt: "2026-11-08T06:51:15Z", totalTokens: 560 },
+  }]), false)
+  expect(after[1]).toEqual(before[1])
+  expect(after[3]).toMatchObject({ kind: "collapsedTurn", durationMs: undefined, totalTokens: 560 })
+})
+
+it("shows reported zero for a final reply at the start of the history page", () => {
+  const entries = historyEntries([
+    { id: "first-answer", role: "assistant", phase: "final_answer", content: "Completed", created_at: at,
+      metadata: { turn_stats: { completed_at: at, total_tokens: 0 } } },
+    { id: "next-user", role: "user", content: "Continue", created_at: at },
+    { id: "progress", role: "assistant", phase: "commentary", content: "Still working", created_at: at,
+      metadata: { turn_stats: { completed_at: at, total_tokens: 200 } } },
+    { id: "later-answer", role: "assistant", phase: "final_answer", content: "Done", created_at: at,
+      metadata: { turn_stats: { completed_at: "invalid", total_tokens: "200" } } },
+  ])
+  expect(entries[0]?.item).toMatchObject({ totalTokens: 0 })
+  expect(entries[2]?.item).not.toHaveProperty("totalTokens")
+  expect(entries[3]?.item).not.toHaveProperty("totalTokens")
 })
 
 it("does not turn a saved tool round active just because an inactive text tail is still retained", () => {
