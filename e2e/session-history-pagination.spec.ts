@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import { readFile } from "node:fs/promises"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { expectComposerText } from "./support/composer.js"
 
 const id = "long-transcript"
 const at = "2026-11-23T00:00:00Z"
@@ -17,9 +18,10 @@ async function prepareHistory(page: Page, paginated: boolean, options: {
   phone?: boolean
   olderResources?: Promise<void>
   toolPageBoundaries?: boolean
+  sparseSentText?: boolean
 } = {}) {
-  const { phone, olderResources, toolPageBoundaries } = options
-  const total = toolPageBoundaries ? 305 : olderResources ? 105 : paginated ? 2005 : 2
+  const { phone, olderResources, toolPageBoundaries, sparseSentText } = options
+  const total = toolPageBoundaries || sparseSentText ? 305 : olderResources ? 105 : paginated ? 2005 : 2
   await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
   const observation = await installArtifactRuntime(page, standaloneScenario)
   const messages = Array.from({ length: total }, (_, index) => {
@@ -28,6 +30,7 @@ async function prepareHistory(page: Page, paginated: boolean, options: {
       content: index === 1904 ? archivedContent : `Transcript message ${index}`,
       created_at: at, ...(index === 1904 ? { compressed: true, compressed_by_event_id: "compact-1" } : {}),
     }
+    if (sparseSentText && index >= 40) return { ...row, role: "assistant" }
     if (toolPageBoundaries) {
       const toolId = `page-tool-${Math.floor(index / 100)}`
       if (index % 100 === 5) return { ...row, role: "assistant", content: "", tool_calls: [
@@ -155,6 +158,34 @@ test("keeps the unpaged transcript when the producer ignores the initial page pr
   expect(calls[0]?.accept).toBe("application/json; bamboo-history-limit=100")
   await expect(page.getByRole("button", { name: olderLabel, exact: true })).toHaveCount(0)
   expect(calls.every((call) => call.before === null)).toBe(true)
+})
+
+test("recalls recent sent text from older pages without expanding the open transcript", async ({ page }, testInfo) => {
+  const { calls, observation } = await prepareHistory(page, true, {
+    phone: testInfo.project.name === "phone-chromium", sparseSentText: true,
+  })
+  await expect(page.getByText("Transcript message 304", { exact: true })).toBeVisible()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const trigger = page.getByRole("button", { name: "已发送文本历史", exact: true })
+  const menu = page.getByRole("menu", { name: "已发送文本历史", exact: true })
+  const items = menu.getByRole("menuitem")
+  const scroller = page.locator("[data-chat-body] [data-history-viewport]")
+  const before = await scroller.evaluate((element) => element.scrollTop)
+
+  await expect(trigger).toBeEnabled()
+  expect(calls.every((call) => call.before === null)).toBe(true)
+  await trigger.press("ArrowDown")
+  await expect(items).toHaveCount(20)
+  await expect(items.first()).toHaveText("Transcript message 39")
+  await expect(items.last()).toHaveText("Transcript message 20")
+  expect(calls.flatMap((call) => call.before ? [call.before] : [])).toEqual([cursorAt(205), cursorAt(105)])
+  await expect(scroller.getByText("Transcript message 39", { exact: true })).toHaveCount(0)
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBe(before)
+  await page.keyboard.press("Home")
+  await expect(items.first()).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expectComposerText(editor, "Transcript message 39")
+  expect(observation.pageErrors).toEqual([])
 })
 
 test("exports unopened compressed history without expanding the displayed transcript", async ({ page }, testInfo) => {

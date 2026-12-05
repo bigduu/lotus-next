@@ -103,6 +103,7 @@ export interface UserMessage extends BaseMessage {
   inReplyTo?: string;
   correlationId?: string;
   delivery?: SessionDelivery;
+  submittedByUser?: true;
 }
 
 export interface UserFileReferenceMessage extends BaseMessage {

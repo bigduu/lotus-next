@@ -1033,7 +1033,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
 
   reconcileClearedConversation: (sessionId) => reconcileClear(sessionId, true),
 
-  readHistoryPrefix: async (sessionId, window, isOriginCurrent, originSignal) => {
+  readHistoryPrefix: async (sessionId, window, isOriginCurrent, originSignal, selection) => {
     const initial = get();
     const chat = initial.chats.find((item) => item.id === sessionId);
     const binding = initial.managedHistoryBindings[sessionId];
@@ -1069,14 +1069,17 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       const pages: Message[][] = [];
       let start = window.startIndex;
       let cursor = window.beforeMessageId;
-      while (cursor) {
+      let remaining = selection?.limit ?? Infinity;
+      while (cursor && remaining > 0) {
         assertCurrent();
         const response = await readPage({ ...RECENT_HISTORY_PAGE, before_message_id: cursor });
         assertCurrent();
         if (response.session_id !== sessionId) throw new Error("History session mismatch");
         const earlier = readHistoryWindow(sessionId, response);
         if (!earlier || !isEarlierHistoryPage(earlier.window, start)) throw changed();
-        pages.push(earlier.messages);
+        const messages = selection ? earlier.messages.filter(selection.include).slice(-remaining) : earlier.messages;
+        if (messages.length) pages.push(messages);
+        remaining -= messages.length;
         start = earlier.window.startIndex;
         cursor = earlier.window.beforeMessageId;
       }
