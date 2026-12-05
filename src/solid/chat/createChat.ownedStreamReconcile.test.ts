@@ -1,5 +1,6 @@
 import { createRoot } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { apiClient } from "@services/api"
 import { agentClient, type ExecuteResponse, type GetSessionResponse, type SessionSummary } from "@services/chat/AgentService"
 import { clearSessionCompatibilityObservations } from "@services/chat/sessionExecutionCompatibility"
 import { appStore } from "@shared/store/appStore/state"
@@ -334,6 +335,52 @@ describe("Solid owned streams without a terminal frame", () => {
     await advance(10_000)
     expect(chat.sending).toBe(false)
     expect(cursor.mock.calls.map(([target, since]) => [target, since])).toEqual([[id, "paged-user"], [id, "paged-user"]])
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it.each(["permission", "clarification"] as const)("handles the queued input's %s and rejects a stale question without completing its turn", async (kind) => {
+    publish({ isRunning: false, lastRunStatus: "completed" })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "queued-user" })
+    const chat = await submit()
+    const pending = vi.mocked(agentClient.getPendingQuestion)
+    const old = { ...question, tool_call_id: "old-call" }
+    pending.mockResolvedValue(old)
+    await settleChat(() => appStore.getState().setPendingQuestion(id, { question: old.question,
+      options: old.options, allowCustom: true, toolCallId: old.tool_call_id }))
+    expect(chat.pendingQuestion?.tool_call_id).toBe("old-call")
+    const obsoleteAction = chat.answerQuestion
+    // This can also occur with a missing feed update while the question remains open in another split pane.
+    pending.mockResolvedValue(absent)
+    await settleChat(() => appStore.getState().clearPendingQuestion(id))
+    expect(chat.sending).toBe(true)
+    const callId = "queued-call"
+    const typed = kind === "permission" ? { ...question, interaction_kind: "permission" as const,
+      tool_call_id: callId, permission_request: { session_id: id, request_id: callId, request_generation: "queued-generation",
+        policy_revision: 4, tool_name: "shell", permission_type: "execute_command", resource: "build",
+        operation_summary: "Run the build", allowed_decisions: ["allow_once" as const] } } : { ...question, tool_call_id: callId }
+    pending.mockResolvedValue(typed)
+    await advance(5_000)
+    expect(chat.pendingQuestion?.tool_call_id).toBe(callId)
+    const permission = vi.spyOn(agentClient, "submitPermissionDecision").mockResolvedValue({ replayed: false,
+      autoResumeStatus: "already_running", continuationConfirmed: true })
+    const response = vi.spyOn(apiClient, "post").mockResolvedValue({ success: true, auto_resume_status: "already_running" })
+    await settleChat(() => obsoleteAction("main"))
+    expect(permission).not.toHaveBeenCalled()
+    expect(response).not.toHaveBeenCalled()
+    pending.mockResolvedValue(absent)
+    await settleChat(() => chat.answerQuestion(kind === "permission" ? "allow_once" : "main"))
+    if (kind === "permission") expect(permission).toHaveBeenCalledExactlyOnceWith(id, { request_id: callId,
+      request_generation: "queued-generation", expected_policy_revision: 4, decision: "allow_once" })
+    else expect(response).toHaveBeenCalledExactlyOnceWith(`respond/${id}`, { response: "main", expected_tool_call_id: callId })
+    expect(chat.pendingQuestion).toBeNull()
+    expect(chat.sending).toBe(true)
+    await settleChat(() => publish({ messages: [
+      { id: "queued-user", role: "user", content: "inspect the worktree", createdAt: at },
+      { id: "queued-answer", role: "assistant", type: "text", content: "Finished after the decision", createdAt: at },
+    ] }))
+    expect(chat.sending).toBe(false)
+    expect(subscriptions()).toHaveLength(0)
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 

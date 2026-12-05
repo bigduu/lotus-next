@@ -1541,8 +1541,13 @@ export function createChat(
       if (queuedMessageId) {
         // The agent channel replays the previous run until the background owner starts this input.
         // With no run identity, only the canonical answer to the acknowledged message can settle it.
+        const recoverInteraction = async () => {
+          const scope = navigationRef.current
+          if (ownsRunEvent() && scope.sessionId === runSid && !questionStateRef.current.question && !questionSubmitRef.current)
+            await reconcileQuestion(scope)
+        }
         try {
-          if (await waitForQueuedReply(runSid, queuedMessageId, ac.signal) && ownsRunEvent()) {
+          if (await waitForQueuedReply(runSid, queuedMessageId, ac.signal, recoverInteraction) && ownsRunEvent()) {
             if (opts?.pendingOperationId !== undefined) clearPendingOperation(opts.pendingOperationId)
             stopStream(null, operationId)
           }

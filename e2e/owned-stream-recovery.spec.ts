@@ -11,6 +11,11 @@ for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "
     let admissions = 0
     let executions = 0
     let sequence = 0
+    const turnWrites: string[] = []
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname
+      if (request.method() === "POST" && /\/(chat|execute)(?:\/|$)/.test(path)) turnWrites.push(path)
+    })
     await page.routeWebSocket(/.*/, (webSocket) => {
       socket = webSocket
       webSocket.onMessage((raw) => {
@@ -76,8 +81,7 @@ for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "
       await expect(page.getByText("本次检查结束", { exact: true })).toBeVisible()
       await expect(stop).toBeHidden()
       await expect(page.getByRole("alert")).toHaveCount(0)
-      const turns = observation.httpRequests.filter(({ method, url }) => method === "POST" && /\/(chat|execute)(?:\/|$)/.test(new URL(url).pathname))
-      expect(turns.map(({ url }) => new URL(url).pathname)).toEqual(["/api/v1/chat"])
+      expect(turnWrites).toEqual(["/api/v1/chat"])
       expect(subscribed).toBe(false)
       return
     }

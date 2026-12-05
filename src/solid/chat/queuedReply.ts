@@ -37,7 +37,7 @@ async function readClippedReply(sessionId: string, messageId: string, signal: Ab
 }
 
 /** The account feed normally supplies the answer. Recover a missed update while this pane still owns the receipt. */
-export function waitForQueuedReply(sessionId: string, messageId: string, signal: AbortSignal): Promise<boolean> {
+export function waitForQueuedReply(sessionId: string, messageId: string, signal: AbortSignal, recoverInteraction: () => Promise<void>): Promise<boolean> {
   const messages = (state: ReturnType<typeof appStore.getState>) => state.chats.find((chat) => chat.id === sessionId)?.messages
   const present = (current: ReturnType<typeof messages>) => current !== undefined && hasSubmittedReply(current, messageId)
   if (signal.aborted) return Promise.resolve(false)
@@ -59,7 +59,10 @@ export function waitForQueuedReply(sessionId: string, messageId: string, signal:
     let delay = 5_000
     const recover = async () => {
       try {
-        await appStore.getState().loadChatHistory(sessionId, { mode: "monotonic", signal })
+        await Promise.all([
+          appStore.getState().loadChatHistory(sessionId, { mode: "monotonic", signal }),
+          recoverInteraction(),
+        ])
         if (!done && await readClippedReply(sessionId, messageId, signal)) finish(true)
       }
       catch { /* The feed or a later read can still deliver this input's reply. */ }
