@@ -1,6 +1,6 @@
 import { runtimeNoticeFromMetadata } from "@/lib/chat/runtimeNotices"
 import { isCompletedAnswerHandoff } from "@/lib/completedAnswerHandoff"
-import { messageOccurrenceKey, type Message, type UserMessage } from "@shared/types/chatMessages"
+import { messageOccurrenceKey, type AssistantTextMessage, type Message, type UserMessage } from "@shared/types/chatMessages"
 
 import type { createUiText } from "../../shell/uiText"
 import type { LiveSegment } from "../createChat"
@@ -209,7 +209,7 @@ function isFinalAssistantResponse(item: RenderItem | undefined): item is Extract
   return Boolean(messageText(item.m).trim() || images?.length)
 }
 
-function isRecordedFinal(item: DisplayItem | undefined): boolean {
+function isRecordedFinal(item: DisplayItem | undefined): item is { kind: "msg"; m: AssistantTextMessage & { phase: "final_answer" } } {
   return item?.kind === "msg" && item.m.role === "assistant" && item.m.type === "text"
     && item.m.phase === "final_answer"
 }
@@ -235,11 +235,12 @@ export function buildDisplayItems(
     const conclusion = items[summary]
     // Background wait notices can carry a final phase in persisted history.
     const runtimeNotice = conclusion?.kind === "msg" && messageRuntimeNotice(conclusion.m)
-    const recorded = summary >= 0 && !runtimeNotice && isRecordedFinal(conclusion)
+    const recorded = !runtimeNotice && isRecordedFinal(conclusion)
     if (next && !nextIsUser && !recorded) continue
 
     const startedAt = userSentAt
     if (nextIsUser) userSentAt = itemTimestamp(next)
+    else if (recorded) userSentAt = null
     const first = boundary + 1
     boundary = nextIsUser ? index : summary
     // A committed answer closes its own reply even if an internal wake
@@ -247,8 +248,7 @@ export function buildDisplayItems(
     if (runtimeNotice || !isFinalAssistantResponse(conclusion)) continue
     if (!next && !collapseLastTurn && !recorded) continue
     const message = conclusion.m
-    const closesUserTurn = (nextIsUser || !next) && !isCompletedAnswerHandoff(message)
-    const stats = closesUserTurn && message.role === "assistant" && message.type === "text" ? message.turnStats : undefined
+    const stats = recorded ? conclusion.m.turnStats : undefined
     const middle = items.slice(first, summary)
     if (!middle.some((item) => item.kind === "process")) {
       if (stats?.totalTokens !== undefined) {
@@ -257,7 +257,7 @@ export function buildDisplayItems(
       continue
     }
     const finishedAt = stats?.completedAt ? Date.parse(stats.completedAt)
-      : closesUserTurn && (nextIsUser || collapseLastTurn) ? itemTimestamp(conclusion) : null
+      : isCompletedAnswerHandoff(message) ? null : itemTimestamp(conclusion)
     replacements.set(first, {
       kind: "collapsedTurn",
       key: `collapsed-turn-${messageOccurrenceKey(conclusion.m)}`,
