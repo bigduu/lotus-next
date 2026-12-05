@@ -87,6 +87,16 @@ export function DiscussionChannel(props: {
         setMessages(previous => [...previous, ...page.messages])
         if (cursor >= page.last_sequence) break
       } while (!controller.signal.aborted)
+      const observedBinding = props.binding
+      const roster = members()
+      if (observedBinding.can_manage_members &&
+          (observedBinding.local_members.length !== roster.length || roster.some(member => !sessionLink(member.id)))) {
+        const bindings = await discussionsService.list(controller.signal)
+        const current = bindings.find(binding => binding.group_id === groupId)
+        if (current && !controller.signal.aborted && revision === rosterRevision && observedBinding === props.binding) {
+          props.onBindingChange(current)
+        }
+      }
     } catch (error) {
       if (!controller.signal.aborted) setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
     } finally {

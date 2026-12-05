@@ -313,8 +313,22 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await roster.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
   await expect(add.getByRole("option", { name: review.title })).toHaveCount(1)
   await add.getByRole("button", { name: "取消", exact: true }).click()
-  await showSidebar(surface)
-  await surface.getByRole("button", { name: review.title, exact: true }).click()
+  if (capture) {
+    await membersButton.click()
+    await expect(roster.getByText(reviewer.name, { exact: true })).toHaveCount(0)
+    if (!binding) throw new Error("The local discussion was not created")
+    const rejoined = { ...reviewer, id: "reviewer-rejoined" }
+    members.push(rejoined)
+    binding.local_members.push({ member_id: rejoined.id, session_id: review.id, session_birth: birth })
+    const openMember = roster.getByRole("button", { name: `打开 ${reviewer.name} 的会话` })
+    await expect(openMember).toBeVisible()
+    await expect(roster.getByRole("button", { name: `设置 ${reviewer.name} 的角色` })).toBeVisible()
+    await expect(roster.getByRole("button", { name: `移出 ${reviewer.name}` })).toBeVisible()
+    await openMember.click()
+  } else {
+    await showSidebar(surface)
+    await surface.getByRole("button", { name: review.title, exact: true }).click()
+  }
   await expect(privateChat.getByText(privateRequest)).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 }
