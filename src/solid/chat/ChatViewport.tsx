@@ -118,12 +118,14 @@ export function ChatViewport(props: {
     setCommandSelection(undefined)
     if (trigger) queueMicrotask(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }) })
   }
+  const observingRun = () => {
+    if (props.chat.streamPhase !== "streaming") return false
+    const session = props.chat.currentChat
+    return session?.isRunning || !isTerminalRunStatus(session?.lastRunStatus)
+  }
   const live = createMemo(() => {
     renderProbe.count("app.MessageList")
-    const session = props.chat.currentChat
-    const observing = props.chat.streamPhase === "streaming"
-      && (session?.isRunning || !isTerminalRunStatus(session?.lastRunStatus))
-    const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || observing)
+    const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || observingRun())
     return buildLiveItems(
       props.chat.transcriptLiveSegments, props.chat.streaming, props.chat.streamingReasoning,
       !showCommandWait() && (generating || wait().yielded),
