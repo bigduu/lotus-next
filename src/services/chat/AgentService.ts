@@ -14,6 +14,7 @@ import { apiClient } from "../api";
 import { isApiError } from "../api/errors";
 import { readSessionLoopStatus, type SessionLoopCommand, type SessionLoopStatus } from "./sessionLoop";
 import { isGoalResumeCommand } from "./goalCommand";
+import { isLocalTextChatId } from "./localTextChat";
 import * as v2Stream from "./v2Stream";
 import type { FeedSubscription } from "./v2Stream";
 import type { UserMessage } from "@shared/types/chatMessages";
@@ -26,6 +27,7 @@ const MODEL_MAINTENANCE_TIMEOUT_MS = 310_000;
 export type AgentEventType =
   | "token"
   | "reasoning_token"
+  | "local_chat_snapshot"
   | "tool_token"
   | "tool_start"
   | "tool_complete"
@@ -1287,6 +1289,7 @@ export interface SessionPinnedUpdatedEvent {
 
 export interface AgentEventHandlers {
   onToken?: (content: string) => void;
+  onLocalChatSnapshot?: (text: string, reasoning: string) => void;
   onReasoningToken?: (content: string) => void;
   onToolToken?: (toolCallId: string, content: string) => void;
   onToolStart?: (toolCallId: string, toolName: string, args: Record<string, unknown>) => void;
@@ -1499,7 +1502,19 @@ export class AgentClient {
     });
     let response: ChatResponse;
     try {
-      response = await apiClient.post<ChatResponse>("chat", request);
+      const localTextChat = request.session_id
+        ? isLocalTextChatId(request.session_id)
+        : request.thinking_mode !== "ultra" && request.root_orchestration_only !== true
+          && !!request.model_ref
+          && !request.project_id && !request.workspace_path
+          && !request.images?.length && !request.selected_skill_ids?.length
+          && !request.message.trimStart().startsWith("/");
+      response = localTextChat && typeof globalThis.crypto?.randomUUID === "function"
+        ? await apiClient.post<ChatResponse>("chat", {
+            ...request,
+            message_id: request.message_id ?? globalThis.crypto.randomUUID(),
+          }, { headers: { "Bamboo-Chat-Mode": "local-jsonl" } })
+        : await apiClient.post<ChatResponse>("chat", request);
     } catch (error) {
       // Bamboo rejects an Unassigned new session before persistence when its
       // explicit Workspace is already registered to a Project. The structured
@@ -2100,6 +2115,9 @@ export class AgentClient {
         break;
       case "reasoning_token":
         handlers.onReasoningToken?.(event.content || "");
+        break;
+      case "local_chat_snapshot":
+        handlers.onLocalChatSnapshot?.(event.content || "", event.reasoning || "");
         break;
       case "tool_token":
         handlers.onToolToken?.(event.tool_call_id || "", event.content || "");

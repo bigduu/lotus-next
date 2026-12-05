@@ -109,6 +109,73 @@ afterEach(async () => {
 })
 
 describe("createChat exact two-phase acknowledgement", () => {
+  it("subscribes to a started local chat without executing it and replaces a replayed preview", async () => {
+    const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const sessionId = `local-chat-${messageId}`
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({
+      session_id: sessionId, message_id: messageId, status: "local_started",
+    })
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(async () => {
+      await expect(chat.send("start local", { thinkingMode: "standard" })).resolves.toMatchObject({
+        kind: "accepted", sessionId,
+      })
+    })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledExactlyOnceWith(sessionId, expect.any(Object), expect.any(AbortController))
+    await settleChat(async () => {
+      handlers?.onToken?.("first")
+      handlers?.onLocalChatSnapshot?.("first replay", "thought")
+      handlers?.onToken?.(" tail")
+    })
+    await vi.waitFor(() => expect(chat.streaming).toBe("first replay tail"))
+    expect(chat.streamingReasoning).toBe("thought")
+  })
+
+  it("closes a local turn once history is visible without waiting for a disk receipt", async () => {
+    const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const id = `local-chat-${messageId}`
+    const input = user(messageId, "start local")
+    const answer: Message = { id: "answer", role: "assistant", type: "text", phase: "final_answer",
+      content: "A complete reply", createdAt: timestamp }
+    const running: SessionSummary = {
+      id, kind: "root", root_session_id: id, spawn_depth: 0, title: id, title_version: 0, pinned: false,
+      model, created_at: timestamp, updated_at: timestamp, last_activity_at: timestamp,
+      message_count: 1, has_attachments: false, is_running: true, activity: "running",
+    }
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, message_id: messageId, status: "local_started" })
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(async () => {
+      await expect(chat.send(input.content, { thinkingMode: "standard" })).resolves.toMatchObject({ kind: "accepted" })
+    })
+    await settleChat(() => {
+      appStore.setState({ chats: [{ ...session(id, [input]), kind: "root", isRunning: true }] })
+      appStore.getState().applySessionSummary(id, running)
+    })
+    vi.mocked(agentClient.getSession).mockResolvedValue({ session: {
+      ...running, message_count: 2, is_running: false, activity: "idle", last_run_status: "completed",
+    } })
+    vi.mocked(appStore.getState().loadChatHistory).mockImplementationOnce(async () => publishMessages(id, [input, answer]))
+    await settleChat(() => {
+      handlers?.onLocalChatSnapshot?.(answer.content, "")
+      handlers?.onComplete?.(undefined)
+    })
+    await vi.waitFor(() => expect(chat).toMatchObject({ sending: false, streaming: null }))
+    expect(chat.messages).toEqual([input, answer])
+    expect(appStore.getState().executionBySession[id]?.phase).toBe("completed")
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)
+  })
+
   it("synchronously fences duplicate sends while the first POST is pending", async () => {
     const receipt = deferred<ChatResponse>()
     vi.mocked(agentClient.sendMessage).mockReturnValueOnce(receipt.promise)

@@ -70,6 +70,89 @@ async function openNewChat(page: Page) {
   await expect(page.getByRole("banner").getByRole("heading", { name: "新会话", exact: true })).toBeVisible()
 }
 
+test("a local text chat streams and follows up without Actor authority", async ({ page }) => {
+  const sessionId = "local-chat-0d2777fa-b630-47f8-852d-1182216d8427"
+  const channel = `agent.${sessionId}`
+  const userText = "Say one local hello"
+  const followup = "Remember the local hello"
+  const leadingText = "Hello from the"
+  const assistantText = `${leadingText} JSONL chat.`
+  const createdAt = "2026-09-03T00:00:00.000Z"
+  let messageId = ""
+  let complete: (() => void) | undefined
+  let saved = false
+  let executes = 0
+  const sent: Array<{ message: string; session_id?: string }> = []
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], { sessionId, bootstrapRequestState: "local_bypass" })
+  await page.route(`**/api/v1/sessions/${sessionId}`, (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    return route.fulfill({ json: { session: {
+      id: sessionId, kind: "root", title: userText, created_at: createdAt, updated_at: createdAt,
+      model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
+      thinking_mode: "standard", root_orchestration_only: false, live_model_selection: false,
+      is_running: false,
+    } } })
+  })
+  await page.route("**/api/v1/chat", (route) => {
+    expect(route.request().headers()["bamboo-chat-mode"]).toBe("local-jsonl")
+    const request = route.request().postDataJSON()
+    sent.push({ message: request.message, session_id: request.session_id })
+    messageId = request.message_id
+    expect(messageId).toMatch(/^[0-9a-f-]{36}$/)
+    return route.fulfill({ json: { session_id: sessionId, message_id: messageId, status: "local_started" } })
+  })
+  await page.route("**/api/v1/execute/**", (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    executes += 1
+    return route.fulfill({ status: 400, json: { error: "The turn already started" } })
+  })
+  await page.route(`**/api/v1/history/${sessionId}*`, (route) => route.fulfill({
+    json: { session_id: sessionId, messages: [
+      ...(messageId ? [{ id: messageId, role: "user", content: userText, created_at: createdAt }] : []),
+      ...(saved ? [{ id: "saved-reply", role: "assistant", content: assistantText, created_at: createdAt }] : []),
+    ] },
+  }))
+  await page.routeWebSocket("**/v2/stream*", (socket) => {
+    socket.onMessage((raw) => {
+      const frame = JSON.parse(raw.toString())
+      if (frame.type === "hello") socket.send(JSON.stringify({ type: "welcome" }))
+      if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong" }))
+      if (frame.type !== "subscribe" || frame.ch !== channel || !messageId) return
+      let seq = 0
+      const event = (value: object) => socket.send(JSON.stringify({ ch: channel, seq: ++seq, event: value }))
+      event({ type: "execution_started", session_id: sessionId, run_id: messageId, started_at: createdAt })
+      event({ type: "local_chat_snapshot", content: leadingText, reasoning: "" })
+      complete = () => {
+        saved = true
+        event({ type: "token", content: " JSONL chat." })
+        event({ type: "session_history_committed", session_id: sessionId })
+        event({ type: "complete" })
+        socket.send(JSON.stringify({ ch: channel, seq: ++seq, control: { type: "terminal", reason: "complete" } }))
+      }
+    })
+  })
+
+  await page.goto(standaloneScenario.entryUrl)
+  await openNewChat(page)
+  await input(page).fill(userText)
+  await send(page).click()
+  await expect(page.getByText(leadingText, { exact: true })).toBeVisible()
+  expect(saved).toBe(false)
+  complete?.()
+  await expect(page.getByText(assistantText, { exact: true })).toBeVisible()
+  await input(page).fill(followup)
+  await send(page).click()
+  await expect.poll(() => sent).toEqual([
+    { message: userText, session_id: undefined },
+    { message: followup, session_id: sessionId },
+  ])
+  expect(executes).toBe(0)
+})
+
 test("retains a refused new-chat draft, image and template and returns focus for an explicit retry", async ({ page }) => {
   const state = await fixture(page, true, true)
   const raw = "  preserve this exact new draft  "
