@@ -4,6 +4,8 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, Match, omi
 
 import "@/shared/theme/process-activity.css"
 import { cn } from "@/lib/utils"
+import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
+import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
 
 import { createUiText } from "../../shell/uiText"
@@ -26,6 +28,7 @@ type RowActions = {
   sideChat?: SideChatSources
   messageActions?: ReturnType<typeof createMessageActions>
   afterProcess?: (key: string) => JSX.Element
+  onInspectBackgroundCommand?: (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => void
 }
 
 type ReasoningPart = Extract<ProcessPart, { kind: "reasoning" }>
@@ -290,6 +293,12 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
   </Show>
   const runtimeNotice = createMemo(() => messageRuntimeNotice(props.item.m))
+  const noticeTitle = () => text("runtime_notice_background_exec_title_1b8a7ef0")
+  const noticeIcon = () => (
+    <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground" aria-hidden="true">
+      <Terminal class="size-4" />
+    </span>
+  )
   return (
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
@@ -302,19 +311,33 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                 onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
             }>
               {(notice) => (
-                <div data-runtime-notice={notice().runtimeKind}
-                  class="flex items-start gap-2.5 rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground">
-                  <Terminal class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <div class="min-w-0 flex-1">
-                    <div class="font-medium text-foreground">{text("runtime_notice_background_exec_title_1b8a7ef0")}</div>
-                    <div class="mt-0.5">{text("runtime_notice_background_exec_body_c90c9f52")}</div>
-                    <Show when={notice().execSessionId}>{(handle) => (
-                      <div class="mt-1 break-all font-mono text-xs opacity-70">
-                        {text("runtime_notice_background_exec_handle_0f9a6d34", { v0: handle() })}
+                <Show when={props.onInspectBackgroundCommand && validBackgroundCommandIdentity(notice().execSessionId, notice().runId)}
+                  fallback={
+                    <div data-runtime-notice={notice().runtimeKind}
+                      class="flex items-start gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5">
+                      {noticeIcon()}
+                      <div class="min-w-0 flex-1 text-sm">
+                        <p class="font-medium">{noticeTitle()}</p>
+                        <Show when={notice().execSessionId}>{(handle) => (
+                          <p class="mt-0.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                            {text("runtime_notice_background_exec_handle_0f9a6d34", { v0: handle() })}
+                          </p>
+                        )}</Show>
                       </div>
-                    )}</Show>
-                  </div>
-                </div>
+                    </div>
+                  }>
+                  <button type="button" data-runtime-notice={notice().runtimeKind}
+                    aria-label={text("background_command_inspect")} aria-haspopup="dialog"
+                    class="flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-start transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={(event) => props.onInspectBackgroundCommand?.(notice(), event.currentTarget)}>
+                    {noticeIcon()}
+                    <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                      <span class="block text-sm font-medium">{noticeTitle()}</span>
+                      <span class="mt-0.5 block text-xs text-muted-foreground">{text("background_command_inspect")}</span>
+                    </span>
+                    <ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                </Show>
               )}
             </Show>
           </div>
