@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 import { appStore, selectSessionById, type AppState } from "@shared/store/appStore/state"
+import type { HistoryPrefixSelection } from "@shared/store/appStore/slices/chatSessionSlice/types"
 import type { Message } from "@shared/types/chatMessages"
 import { createStoreSelector } from "../../state/createStoreSelector"
 
@@ -7,6 +8,7 @@ interface Options {
   sessionId: Accessor<string | null>
   connectionScope: Accessor<string | null>
   enabled: Accessor<boolean>
+  selection?: Accessor<HistoryPrefixSelection>
 }
 
 interface Boundary {
@@ -23,6 +25,7 @@ interface Boundary {
 interface Request {
   boundary: Boundary
   scope: string | null
+  selection: HistoryPrefixSelection | undefined
 }
 
 interface Result {
@@ -63,7 +66,7 @@ function sameBoundary(previous: Boundary | null, next: Boundary | null): boolean
     && previous.invalidated === next.invalidated && previous.binding === next.binding && previous.clear === next.clear)
 }
 
-/** Read the omitted prefix for workbench consumers without prepending to the chat viewport. */
+/** Read omitted history without prepending to the chat viewport. */
 export function createHistoryPrefix(options: Options): Accessor<HistoryPrefix> {
   const boundary = createStoreSelector(appStore, (state) => readBoundary(state, options.sessionId()), sameBoundary)
   const [result, setResult] = createSignal<Result | null>(null)
@@ -74,11 +77,11 @@ export function createHistoryPrefix(options: Options): Accessor<HistoryPrefix> {
   const request = createMemo<Request | null>(() => {
     const current = boundary()
     return options.enabled() && current?.beforeMessageId && !current.invalidated
-      ? { boundary: current, scope: options.connectionScope() }
+      ? { boundary: current, scope: options.connectionScope(), selection: options.selection?.() }
       : null
   }, {
     equals: (previous, next) => previous === next || Boolean(previous && next
-      && previous.scope === next.scope && previous.boundary === next.boundary),
+      && previous.scope === next.scope && previous.boundary === next.boundary && previous.selection === next.selection),
   })
 
   createEffect(request, (reading) => {
@@ -97,7 +100,7 @@ export function createHistoryPrefix(options: Options): Accessor<HistoryPrefix> {
       return
     }
 
-    void state.readHistoryPrefix(sessionId, window, isCurrent, controller.signal).then(
+    void state.readHistoryPrefix(sessionId, window, isCurrent, controller.signal, reading.selection).then(
       (messages) => { if (isCurrent()) setResult({ request: reading, messages }) },
       () => { if (isCurrent()) setResult({ request: reading, messages: null }) },
     )

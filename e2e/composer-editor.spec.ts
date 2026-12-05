@@ -14,7 +14,7 @@ type ChatRequest = { session_id?: string; message: string; images?: Array<{ base
 async function openComposer(
   page: Page,
   history: readonly unknown[] = [],
-  options?: { selectRoot?: boolean },
+  options?: { selectRoot?: boolean; otherHistory?: readonly unknown[]; scheduled?: boolean; createdAt?: string },
 ) {
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -25,8 +25,10 @@ async function openComposer(
   const sessions = [mainId, sideId].map((id, index) => ({
     id, title: index ? "Other composer draft" : "Composer editor acceptance", kind: "root", title_version: 1,
     root_session_id: id, parent_session_id: null, spawn_depth: 0, pinned: false,
+    ...(id === mainId && options?.scheduled ? { created_by_schedule_id: "fixture-schedule" } : {}),
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
-    created_at: at, updated_at: at, last_activity_at: at, message_count: 0,
+    created_at: id === mainId ? options?.createdAt ?? at : at,
+    updated_at: at, last_activity_at: at, message_count: 0,
     workspace_path: workspace, permission_mode: "default", bypass_permissions: false,
     is_running: false, last_run_status: "completed", subagent_count: 0,
     root_orchestration_only: false, thinking_mode: "standard", root_mode_transition_epoch: 0,
@@ -52,7 +54,9 @@ async function openComposer(
     }
     for (const session of sessions) {
       if (path === `/api/v1/sessions/${session.id}`) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
-      if (path === `/api/v1/history/${session.id}`) return route.fulfill({ json: { session_id: session.id, messages: session.id === mainId ? history : [] } })
+      if (path === `/api/v1/history/${session.id}`) return route.fulfill({ json: {
+        session_id: session.id, messages: session.id === mainId ? history : options?.otherHistory ?? [],
+      } })
       if (path === `/api/v1/task/${session.id}`) return route.fulfill({ json: { session_id: session.id, items: [] } })
       if (path === `/api/v1/respond/${session.id}/pending`) return route.fulfill({ json: { has_pending_question: false } })
       if (path === `/api/v1/execute/${session.id}`) return route.fulfill({ json: { status: "started", session_id: session.id } })
@@ -617,4 +621,197 @@ test("dropping an image over history adds it once and Enter submits the image-on
   await expect(page.getByRole("article").getByRole("img", { name: "only-image.png", exact: true })).toBeVisible()
   expect(observation.errorResponses).toEqual([])
   expect(observation.pageErrors).toEqual([])
+})
+
+test("recalls bounded sent text by keyboard, restores the exact draft, and sends only on request", async ({ page, isMobile }, testInfo) => {
+  const sent = (id: string, content: string, role = "user") => ({ id, content, role, created_at: at })
+  const previous = "Keep the previous line\n  and its indentation."
+  const latest = "The latest submitted text"
+  const draft = "  An unfinished draft\nsecond line  "
+  const imagePart = { type: "image_url", image_url: { url: `data:image/png;base64,${pixel}` } }
+  const { editor, chats, observation } = await openComposer(page, [
+    ...Array.from({ length: 24 }, (_, index) => sent(`old-${index}`, `Older request ${index}`)),
+    sent("previous", previous),
+    { ...sent("latest", latest), content_parts: [imagePart] },
+    { ...sent("only-image", ""), content_parts: [imagePart] },
+    sent("assistant", "An assistant reply", "assistant"),
+    { ...sent("incoming", "Text from a peer"), metadata: { session_message: {
+      id: "incoming", kind: "peer_message", source: { type: "session", session_id: sideId },
+      body: { type: "content", text: "Text from a peer" },
+    } } },
+  ])
+  const trigger = page.getByRole("button", { name: "Sent text history", exact: true })
+  const menu = page.getByRole("menu", { name: "Sent text history", exact: true })
+  const items = menu.getByRole("menuitem")
+  const composer = page.locator("[data-composer-surface]")
+  const liveImage = composer.getByAltText("current-draft.png", { exact: true })
+  await editor.fill(draft)
+  await editor.press("ArrowUp")
+  await editor.dispatchEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, isComposing: true })
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "current-draft.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64"),
+  })
+  await expect(liveImage).toBeVisible()
+  await expect(trigger).toBeEnabled()
+  await trigger.press("ArrowDown")
+  await expect(menu).toBeVisible()
+  await expect(items).toHaveCount(20)
+  await expect(items.nth(0)).toHaveText(latest)
+  await expect(items.nth(1)).toHaveText("Keep the previous line and its indentation.")
+  await expect(items.last()).toHaveText("Older request 6")
+  await expect(items.first()).toBeFocused()
+  await testInfo.attach("sent-text-history", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await expectComposerText(editor, draft)
+
+  await trigger.press("ArrowDown")
+  await expect(items.first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(items.nth(1)).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(editor).toBeFocused()
+  await expectComposerText(editor, previous)
+  await editor.fill("An edit to the recalled message")
+  const choose = isMobile ? "tap" : "click"
+  await trigger[choose]()
+  await menu.getByRole("menuitem", { name: latest, exact: true })[choose]()
+  await expectComposerText(editor, latest)
+  await expect(liveImage).toBeVisible()
+  await expect(composer.locator("[data-composer-attachments] img")).toHaveCount(1)
+  await trigger.click()
+  await menu.getByRole("menuitem", { name: "Restore previous draft", exact: true }).click()
+  await expectComposerText(editor, draft)
+  await expect(liveImage).toBeVisible()
+  expect(chats).toHaveLength(0)
+
+  await trigger.click()
+  await menu.getByRole("menuitem", { name: latest, exact: true }).click()
+  await expect(editor).toBeFocused()
+  await expectComposerText(editor, latest)
+  await page.keyboard.press("Shift+Enter")
+  await page.keyboard.insertText("An explicit follow-up")
+  await expectComposerText(editor, `${latest}\nAn explicit follow-up`)
+  await editor.press("Enter")
+  await expect.poll(() => chats).toEqual([expect.objectContaining({
+    session_id: mainId,
+    message: `${latest}\nAn explicit follow-up`,
+    images: [expect.objectContaining({ name: "current-draft.png", base64: pixel })],
+  })])
+  await expectComposerText(editor, "")
+  await trigger.click()
+  await expect(menu.getByRole("menuitem", { name: "Restore previous draft", exact: true })).toHaveCount(0)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("keeps sent text and the restorable draft in their active session", async ({ page }) => {
+  const { editor, chats } = await openComposer(page,
+    [{ id: "main-sent", role: "user", content: "Sent in the first session", created_at: at }],
+    { otherHistory: [{ id: "other-sent", role: "user", content: "Sent in the other session", created_at: at }] },
+  )
+  const trigger = page.getByRole("button", { name: "Sent text history", exact: true })
+  const menu = page.getByRole("menu", { name: "Sent text history", exact: true })
+  const items = menu.getByRole("menuitem")
+  await editor.fill("Draft in the first session")
+  await trigger.click()
+  await expect(items).toHaveText(["Sent in the first session"])
+  await items.first().click()
+  await expectComposerText(editor, "Sent in the first session")
+  await selectSession(page, "Other composer draft")
+  await expectComposerText(editor, "")
+  await editor.fill("Draft in the other session")
+  await trigger.click()
+  await expect(items).toHaveText(["Sent in the other session"])
+  await items.first().click()
+  await expectComposerText(editor, "Sent in the other session")
+  await selectSession(page, "Composer editor acceptance")
+  await expectComposerText(editor, "Sent in the first session")
+  await trigger.click()
+  await expect(items).toHaveText(["Restore previous draft", "Sent in the first session"])
+  await menu.getByRole("menuitem", { name: "Restore previous draft", exact: true }).click()
+  await expectComposerText(editor, "Draft in the first session")
+  await selectSession(page, "Other composer draft")
+  await expectComposerText(editor, "Sent in the other session")
+  await trigger.click()
+  await expect(items).toHaveText(["Restore previous draft", "Sent in the other session"])
+  await menu.getByRole("menuitem", { name: "Restore previous draft", exact: true }).click()
+  await expectComposerText(editor, "Draft in the other session")
+  expect(chats).toHaveLength(0)
+})
+
+test("recovers the original local draft after reloading a recalled edit", async ({ page }) => {
+  await installBodhiComposerHost(page)
+  const sent = "A previously sent request"
+  const original = "  Unsent work\nwith its original spacing  "
+  const { editor, chats } = await openComposer(page,
+    [{ id: "sent-before-reload", role: "user", content: sent, created_at: at }], { selectRoot: true },
+  )
+  const trigger = page.getByRole("button", { name: "Sent text history", exact: true })
+  const entry = page.getByRole("menuitem", { name: sent, exact: true })
+  await editor.fill(original)
+  for (const edit of [null, ""]) {
+    await trigger.click()
+    await entry.click()
+    await expectComposerText(editor, sent)
+    if (edit !== null) await editor.fill(edit)
+    await page.reload()
+    await selectSession(page, "Composer editor acceptance")
+    await expectComposerText(editor, original)
+  }
+  expect(chats).toHaveLength(0)
+  await trigger.click()
+  await entry.click()
+  await expectComposerText(editor, sent)
+  await editor.press("Enter")
+  await expect.poll(() => chats.map((message) => message.message)).toEqual([sent])
+  await expectComposerText(editor, "")
+  await page.reload()
+  await selectSession(page, "Composer editor acceptance")
+  await expectComposerText(editor, "")
+})
+
+test("scheduled sessions offer submitted follow-ups and omit the automatic task text", async ({ page }) => {
+  const task = { id: "scheduled-task", role: "user", content: "Automatically started task", created_at: at }
+  const sent = (id: string, content: string, rootChat = false) => ({
+    id, role: "user", content, created_at: at,
+    metadata: { session_message: {
+      id, target_session_id: mainId,
+      ...(rootChat ? {
+        kind: "runtime_instruction", source: { type: "runtime", subsystem: "chat" },
+        body: { type: "runtime_instruction", instruction: "root_chat_turn_v1", content: { text: content } },
+      } : { kind: "user_input", source: { type: "user" }, body: { type: "content", text: content } }),
+    } },
+  })
+  const history = [task]
+  const { editor, chats } = await openComposer(page, history, { scheduled: true })
+  const trigger = page.getByRole("button", { name: "Sent text history", exact: true })
+  await expect(page.locator('[data-message-row="scheduled-task"]')).toBeVisible()
+  await expect(trigger).toBeDisabled()
+  history.push(sent("follow-up", "A follow-up from the user"), sent("new-system-prompt", "A follow-up with a custom prompt", true))
+  await page.reload()
+  await expect(trigger).toBeEnabled()
+  await trigger.click()
+  const items = page.getByRole("menu", { name: "Sent text history" }).getByRole("menuitem")
+  await expect(items).toHaveText(["A follow-up with a custom prompt", "A follow-up from the user"])
+  await items.last().click()
+  await expectComposerText(editor, "A follow-up from the user")
+  expect(chats).toHaveLength(0)
+})
+
+test("recalls only this session's text after copying earlier conversation history", async ({ page }) => {
+  const sent = (id: string, content: string, fraction: string) => ({
+    id, content, role: "user", created_at: `2026-10-06T00:00:00.${fraction}Z`,
+  })
+  const { editor, chats } = await openComposer(page, [
+    sent("inherited-scheduled-task", "Copied scheduled task", "000000001"),
+    sent("inherited-user", "Copied follow-up", "000000002"),
+    sent("submitted-after-copy", "Follow-up sent here", "000000004"),
+  ], { createdAt: "2026-10-06T00:00:00.000000003Z" })
+  await page.getByRole("button", { name: "Sent text history", exact: true }).click()
+  const items = page.getByRole("menu", { name: "Sent text history" }).getByRole("menuitem")
+  await expect(items).toHaveText(["Follow-up sent here"])
+  await items.first().click()
+  await expectComposerText(editor, "Follow-up sent here")
+  expect(chats).toHaveLength(0)
 })
