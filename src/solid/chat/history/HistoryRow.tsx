@@ -293,7 +293,11 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
   </Show>
   const runtimeNotice = createMemo(() => messageRuntimeNotice(props.item.m))
-  const noticeTitle = () => text("runtime_notice_background_exec_title_1b8a7ef0")
+  const noticeTitle = () => {
+    const summary = runtimeNotice()?.summary
+    return summary?.name ?? text(summary?.kind === "test" ? "background_command_test_title"
+      : summary?.kind === "script" ? "background_command_script_title" : "runtime_notice_background_exec_title_1b8a7ef0")
+  }
   const noticeIcon = () => (
     <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground" aria-hidden="true">
       <Terminal class="size-4" />
@@ -327,13 +331,19 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                     </div>
                   }>
                   <button type="button" data-runtime-notice={notice().runtimeKind}
-                    aria-label={text("background_command_inspect")} aria-haspopup="dialog"
+                    aria-label={text("background_command_inspect_named", { name: noticeTitle() })} aria-haspopup="dialog"
                     class="flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-start transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={(event) => props.onInspectBackgroundCommand?.(notice(), event.currentTarget)}>
                     {noticeIcon()}
                     <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                      <span class="block text-sm font-medium">{noticeTitle()}</span>
-                      <span class="mt-0.5 block text-xs text-muted-foreground">{text("background_command_inspect")}</span>
+                      <span data-background-command-name="" class="block text-sm font-medium">{noticeTitle()}</span>
+                      <span class="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                        <Show when={notice().summary?.name && notice().summary?.kind !== "command"}>
+                          <span>{text(notice().summary?.kind === "test" ? "background_command_test_title" : "background_command_script_title")}</span>
+                          <span aria-hidden="true">·</span>
+                        </Show>
+                        <span>{text("background_command_inspect")}</span>
+                      </span>
                     </span>
                     <ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   </button>
