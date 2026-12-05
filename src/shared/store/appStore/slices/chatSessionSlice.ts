@@ -276,12 +276,8 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
   },
 
   deleteSession: async (sessionId) => {
+    await agentClient.deleteSession(sessionId);
     get().invalidateSessionNavigation(sessionId);
-    try {
-      await agentClient.deleteSession(sessionId);
-    } catch (error) {
-      console.error(`[ChatSlice] Failed to delete backend session ${sessionId}:`, error);
-    }
 
     const removedIds = get().chats
       .filter((chat) => chat.id === sessionId || chat.rootSessionId === sessionId)

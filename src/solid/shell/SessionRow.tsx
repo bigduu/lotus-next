@@ -40,6 +40,7 @@ export function SessionRow(props: {
   onCopySessionId: () => void
   onClear: () => void
   onDelete: () => void
+  selection?: { checked: boolean; toggle: () => void }
 }) {
   const text = createUiText()
   const unreadId = createUniqueId()
@@ -47,7 +48,7 @@ export function SessionRow(props: {
   const failureId = createUniqueId()
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
-  const context = createSidebarContextMenu()
+  const context = createSidebarContextMenu(() => !props.selection)
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let internalPointer = false
@@ -110,13 +111,13 @@ export function SessionRow(props: {
       <div
         data-sidebar-session={props.priority ? undefined : props.chat.id}
         data-session-project={props.priority ? undefined : props.projectId}
-        draggable={props.priority ? "false" : "true"}
+        draggable={props.priority || props.selection ? "false" : "true"}
         ref={(row) => row.addEventListener("pointerdown", (event) => {
           dragged = false
           internalPointer = event.target instanceof Element && event.target.closest("[data-sidebar-drag-handle]") !== null
         }, { capture: true })}
         onDragStart={(event) => {
-          if (internalPointer) {
+          if (internalPointer || props.selection) {
             event.preventDefault()
             return
           }
@@ -137,9 +138,15 @@ export function SessionRow(props: {
         <button
           type="button"
           data-sidebar-session-shortcut={props.priority ? props.chat.id : undefined}
-          aria-current={props.active ? "page" : undefined}
+          role={props.selection ? "checkbox" : undefined}
+          aria-checked={props.selection ? (props.selection.checked ? "true" : "false") : undefined}
+          aria-current={!props.selection && props.active ? "page" : undefined}
           aria-describedby={description()}
           onClick={(event) => {
+            if (props.selection) {
+              props.selection.toggle()
+              return
+            }
             if (dragged && event.detail !== 0) {
               event.preventDefault()
               return
@@ -151,6 +158,12 @@ export function SessionRow(props: {
             (props.active || props.unread) && "font-medium",
           )}
         >
+          <Show when={props.selection}>{(selection) => (
+            <span aria-hidden="true" class={cn("flex size-4 shrink-0 items-center justify-center rounded border",
+              selection().checked && "border-primary bg-primary text-primary-foreground")}>
+              <Show when={selection().checked}><Check class="size-3" /></Show>
+            </span>
+          )}</Show>
           <span title={failureDetail()} data-session-run-failure={runFailed() ? "" : undefined}
             class="relative flex size-3.5 shrink-0 items-center justify-center">
             {running() ? (
@@ -180,14 +193,14 @@ export function SessionRow(props: {
             <WorktreeStateBadge merge={merge()} running={running()} />
           </span>
         )}</Show>
-        {props.dragHandle}
-        <DropdownMenu open={context.open()} onOpenChange={context.setOpen}>
+        <Show when={!props.selection}>{props.dragHandle}</Show>
+        <DropdownMenu open={!props.selection && context.open()} onOpenChange={context.setOpen}>
           <DropdownMenuTrigger
             ref={context.triggerRef}
             aria-haspopup="menu"
             aria-label={text("session_actions_e6f6d875")}
             style={props.active ? { opacity: "1" } : undefined}
-            class="mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring hover:text-foreground opacity-100 data-[state=open]:opacity-100 focus-within:opacity-100 md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100"
+            class={cn("mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring hover:text-foreground opacity-100 data-[state=open]:opacity-100 focus-within:opacity-100 md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100", props.selection && "hidden")}
           >
             <MoreHorizontal class="size-4" />
           </DropdownMenuTrigger>

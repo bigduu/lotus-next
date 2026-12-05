@@ -29,7 +29,7 @@ import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
-import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
+import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
@@ -60,6 +60,8 @@ import type { SettingsTab } from "../settings/SettingsPage"
 import { SettingsFrame } from "./SettingsFrame"
 import { Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
+import { createSessionDeletion } from "./createSessionDeletion"
+import { SessionDeletionDialog } from "./SessionDeletionDialog"
 import { ExternalLinkDialog } from "./ExternalLinkDialog"
 import { createProjectSections } from "./createProjectSections"
 import { createSessionDrop } from "./createSessionDrop"
@@ -157,9 +159,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return id
   }
   const [newSession, setNewSession] = createSignal<SectionIntent | null>(null)
-  const [sessionToDelete, setSessionToDelete] = createSignal<ChatItem | null>(null)
+  const deletion = createSessionDeletion()
   const [sessionToClear, setSessionToClear] = createSignal<ChatItem | null>(null)
-  const [confirmationBusy, setConfirmationBusy] = createSignal(false)
   const [link, setLink] = createSignal<{ url: string; sessionId: string | null; navigation: number } | null>(null)
   const [image, setImage] = createSignal<string | null>(null)
   const [connectionLost, setConnectionLost] = createSignal(false)
@@ -1041,20 +1042,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       }).catch(openError)
     }
   }
-  const confirmDeletion = async () => {
-    const session = sessionToDelete()
-    if (!session || confirmationBusy()) return
-    setConfirmationBusy(true)
-    try {
-      await appStore.getState().deleteSession(session.id)
-      setSessionToDelete(null)
-    } catch (error) {
-      openError(error)
-    } finally {
-      setConfirmationBusy(false)
-    }
-  }
-
   return (
     <div class="relative flex h-full min-h-0 flex-col bg-background text-foreground">
       <div role="status" aria-live="polite" class="pointer-events-none fixed inset-x-0 top-0 z-[140]">
@@ -1113,7 +1100,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           }}
           onCopySessionId={copySessionId}
           onClear={setSessionToClear}
-          onDelete={setSessionToDelete}
+          onDelete={deletion.openSingle}
+          deletion={deletion}
           onError={openError}
         />}
         workbench={<Show when={!activeDiscussion() && (workbenchState().open || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
@@ -1575,24 +1563,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={sessionToClear()} keyed>{(session) => (
         <ConversationClearDialog sessionId={session.id} title={session.title || session.id} onClose={() => setSessionToClear(null)} />
       )}</Show>
-      <ResponsiveDialog open={sessionToDelete() !== null} onOpenChange={(open) => {
-        if (!open && !confirmationBusy()) setSessionToDelete(null)
-      }}>
-        <ResponsiveDialogContent class="p-5" showCloseButton={false} dismissable={!confirmationBusy()}>
-          <ResponsiveDialogTitle>{text("delete_session_d51250d1")}</ResponsiveDialogTitle>
-          <ResponsiveDialogDescription class="mt-2">
-            {text("delete_session_description", { title: sessionToDelete()?.title ?? "" })}
-          </ResponsiveDialogDescription>
-          <div class="mt-5 flex justify-end gap-2">
-            <Button variant="secondary" disabled={confirmationBusy()} onClick={() => setSessionToDelete(null)}>
-              {text("cancel_2cd0f3be")}
-            </Button>
-            <Button variant="destructive" disabled={confirmationBusy()} onClick={() => { void confirmDeletion() }}>
-              {text("delete_2f9daa82")}
-            </Button>
-          </div>
-        </ResponsiveDialogContent>
-      </ResponsiveDialog>
+      <SessionDeletionDialog deletion={deletion} />
       <Show when={link()} keyed>{(origin) => <ExternalLinkDialog url={origin.url}
         onClose={() => { if (link() === origin) setLink(null) }}
         onOpenInApp={browserEnabled() && currentSession() ? openLinkInBrowser : undefined} />}</Show>

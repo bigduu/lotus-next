@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { NO_PROJECT_GROUP_KEY, type ProjectManifest } from "@services/project"
@@ -35,6 +35,7 @@ import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
 import { SessionRow } from "./SessionRow"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
+import type { SessionDeletion } from "./createSessionDeletion"
 
 const GROUPING_KEY = "lotus.sidebar.grouping-mode.v1"
 const PRIORITY_KEY = "lotus.sidebar.priority.v1"
@@ -78,6 +79,7 @@ type Props = {
   onCopySessionId: (id: string) => void
   onClear: (chat: ChatItem) => void
   onDelete: (chat: ChatItem) => void
+  deletion?: SessionDeletion
   onOpenProjectManager: () => void
   onOpenProjectManagerChat: (projectId: string) => Promise<void>
   activeProjectWorkId?: string
@@ -150,6 +152,7 @@ function Disclosure(props: {
 export function Sidebar(props: Props) {
   const text = createUiText()
   const locale = createUiLocale()
+  const selecting = () => props.deletion?.selection() != null
   let drawer: HTMLElement | undefined
   const drawerOpen = () => props.mobile && props.open
   const drawerClosed = () => props.mobile && !props.open
@@ -497,7 +500,7 @@ export function Sidebar(props: Props) {
   }
   const sectionUnavailable = (id: string) => props.projects[id]?.status !== "active"
     || props.projects[id]?.sidebar === undefined || props.sections.busy().has(id)
-  const dragDisabled = (id: string) => !props.ownerAccess || !!query() || !!props.suspended || sectionUnavailable(id)
+  const dragDisabled = (id: string) => selecting() || !props.ownerAccess || !!query() || !!props.suspended || sectionUnavailable(id)
   const showDragHandle = (id: string) => !query() && props.projects[id]?.status === "active"
     && props.projects[id]?.sidebar !== undefined
   const moves = createSidebarProjectDragMoves({
@@ -546,6 +549,12 @@ export function Sidebar(props: Props) {
             const current = sessionProject()
             return current ? getSessionSection(props.sections.preferences(), current.id, entry().id, current.section) : bucket.section?.id
           }
+          const selection = () => {
+            const deletion = props.deletion
+            if (deletion?.selection()) {
+              return { checked: deletion.isSelected(entry()), toggle: () => deletion.toggle(entry()) }
+            }
+          }
           return (
             <SessionRow
               chat={entry()}
@@ -574,6 +583,7 @@ export function Sidebar(props: Props) {
               onCopySessionId={() => props.onCopySessionId(entry().id)}
               onClear={() => props.onClear(entry())}
               onDelete={() => props.onDelete(entry())}
+              selection={selection()}
             />
           )
         }}</For>
@@ -877,6 +887,25 @@ export function Sidebar(props: Props) {
             </Show>
           </div>
         </div>
+        <Show when={props.booted && (rootChats().length > 0 || selecting()) && props.deletion}>{(deletion) => (
+          <div class="px-3">
+            <Show when={deletion().selection()} fallback={
+              <Button type="button" variant="ghost" size="sm" class="text-muted-foreground" onClick={deletion().startSelection}>
+                <ListChecks aria-hidden="true" />{text("session_delete_start_selection")}
+              </Button>
+            }>{(selection) => (
+              <div class="flex flex-wrap items-center gap-1">
+                <Button type="button" size="sm" variant="outline" disabled={!selection().targets.length}
+                  onClick={() => { if (deletion().openBatch()) props.onDismiss() }}>
+                  {text("session_delete_review_selection", { count: selection().targets.length })}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={deletion().cancelSelection}>
+                  {text("session_delete_cancel_selection")}
+                </Button>
+              </div>
+            )}</Show>
+          </div>
+        )}</Show>
         <div class="flex items-center gap-2 px-3">
           <span class="relative min-w-0 flex-1 text-xs font-medium text-muted-foreground">
             <span class={props.sections.busy().size ? "invisible" : undefined}>
