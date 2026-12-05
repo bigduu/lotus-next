@@ -8,7 +8,7 @@ import {
   AssistantToolResultMessage,
   MessageImage,
 } from "@shared/types/chat";
-import { sessionDeliveryFromHistory } from "@/lib/chat/sessionDelivery";
+import { hasUserInputEnvelope, sessionDeliveryFromHistory } from "@/lib/chat/sessionDelivery";
 import { parseSessionPermissionMode, type HistoryResponse, type SessionSummary } from "@services/chat/AgentService";
 import { permissionHistoryFromMetadata } from "@services/chat/permissionDecision";
 import { apiClient } from "@services/api";
@@ -277,6 +277,7 @@ export const mapHistoryMessagesToUi = (
         isCompressed: Boolean(msg.compressed),
         compressedEventId: msg.compressed_by_event_id,
         ...(delivery ? { delivery } : {}),
+        ...(hasUserInputEnvelope(msg.id, sessionId, msg.metadata) ? { submittedByUser: true } : {}),
         ...mapMessageReferences(msg),
       };
       append(user);

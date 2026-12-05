@@ -29,6 +29,7 @@ import type { createChat } from "./createChat"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
 import { NewChatProjectControl, NewChatPromptControl } from "./ComposerDraftControls"
+import { ComposerInputHistory } from "./ComposerInputHistory"
 import { NewSessionPermissionControl, PermissionModeControl } from "./permissions/PermissionModeControl"
 import { createNewChatWorktree } from "../workspace/createNewChatWorktree"
 import { NewChatWorktreeControl } from "../workspace/NewChatWorktreeControl"
@@ -46,6 +47,8 @@ import { createComposerDraftRecovery, type ComposerDraftMode } from "./createCom
 import { LiveBootstrapRetryNotice } from "./status/live-retry/LiveBootstrapRetryNotice"
 
 type Chat = ReturnType<typeof createChat>
+type DraftIdentity = { key: string }
+type RecalledDraft = { text: string; revision: number }
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
 export function ComposerPanel(props: {
@@ -87,11 +90,17 @@ export function ComposerPanel(props: {
   const [moreOpen, setMoreOpen] = createSignal(false)
   const [moreLayer, setMoreLayer] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true })
   const draftKey = () => props.chat.currentSessionId ?? ""
+  const [recalledDrafts, setRecalledDrafts] = createSignal<ReadonlyMap<string, RecalledDraft>>(new Map())
+  const ownedRecall = (key: string, revision: number) => {
+    const saved = recalledDrafts().get(key)
+    return saved?.revision === revision ? saved : undefined
+  }
   const draftRecovery = createComposerDraftRecovery(
     useComposerDraftOrigin(),
     () => props.chat.currentSessionId,
     () => props.rootAuthority.isRoot && !props.rootAuthority.unsafe ? props.rootAuthority.authority?.birthToken : undefined,
     () => props.reference ? "work" : props.draftRecoveryMode,
+    (id, revision) => ownedRecall(id, revision)?.text,
   )
   const focusEditor = () => {
     if (props.pageVisible !== false) surface.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')?.focus()
@@ -221,9 +230,52 @@ export function ComposerPanel(props: {
     setAttachments(change)
   }
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
-  const draftIdentity = createMemo(() => ({ key: draftKey() }), {
+  const draftIdentity = createMemo<DraftIdentity>(() => ({ key: draftKey() }), {
     equals: (previous, next) => previous?.key === next.key,
   })
+  createEffect(inputs, (current) => {
+    const saved = recalledDrafts()
+    if (!saved.size) return
+    // An acknowledgement or an edit in another pane invalidates the saved draft.
+    const expired = Array.from(saved).filter(([key, draft]) => current[key]?.contentRevision !== draft.revision)
+    if (!expired.length) return
+    const next = new Map(saved)
+    for (const [key] of expired) next.delete(key)
+    setRecalledDrafts(next)
+  })
+
+  const rememberDraft = (key: string, draft?: RecalledDraft) => {
+    const next = new Map(recalledDrafts())
+    if (draft) next.set(key, draft)
+    else next.delete(key)
+    setRecalledDrafts(next)
+  }
+  const editDraft = (key: string, content: string) => {
+    const store = appStore.getState()
+    const saved = ownedRecall(key, store.inputStates[key]?.contentRevision ?? 0)
+    draftRecovery.noteEditorInput(key, content)
+    store.setInputContent(key, content)
+    if (saved) rememberDraft(key, { ...saved, revision: appStore.getState().getInputState(key).contentRevision })
+  }
+  const changeHistoryDraft = (identity: DraftIdentity, selection?: string): boolean => {
+    if (draftIdentity() !== identity || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false
+    const store = appStore.getState()
+    const key = identity.key
+    const current = store.getInputState(key)
+    const saved = ownedRecall(key, current.contentRevision)
+    const content = selection ?? saved?.text
+    if (content === undefined) return false
+    if (content !== current.content) {
+      draftRecovery.noteEditorInput(key, content)
+      if (!store.setInputContentIfRevision(key, current.contentRevision, content)) return false
+      if (selection !== undefined) rememberDraft(key, {
+        text: saved?.text ?? current.content,
+        revision: appStore.getState().getInputState(key).contentRevision,
+      })
+    }
+    if (selection === undefined) rememberDraft(key)
+    return true
+  }
 
   onSettled(() => subscribeDraftCompletionEnabled(() => setPredict(getDraftCompletionEnabled())))
   const completion = createMemo(() => predict() && !running() && !props.chat.sending
@@ -493,10 +545,7 @@ export function ComposerPanel(props: {
               inputRef={commands.setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
-              onChange={(content) => {
-                draftRecovery.noteEditorInput(entry.key, content)
-                appStore.getState().setInputContent(entry.key, content)
-              }}
+              onChange={(content) => editDraft(entry.key, content)}
               onSubmit={() => { void send() }}
               onAddFiles={(files) => { void addFiles(files) }}
               onSuggestionChange={commands.setFileSuggestion}
@@ -515,6 +564,21 @@ export function ComposerPanel(props: {
             style={{ flex: compactToolbar() ? "1 0 100%" : "1 1 auto" }}>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
               {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}
+            </Show>
+            <Show when={props.chat.currentSessionId ? draftIdentity() : null} keyed>
+              {(entry) => {
+                const session = createMemo(() => {
+                  const current = props.chat.currentChat
+                  return current?.id === entry.key ? current : null
+                })
+                return <ComposerInputHistory
+                  session={session()}
+                  canRestore={Boolean(ownedRecall(entry.key, inputs()[entry.key]?.contentRevision ?? 0))}
+                  onSelect={(content) => changeHistoryDraft(entry, content)}
+                  onRestore={() => changeHistoryDraft(entry)}
+                  focusEditor={() => { if (draftIdentity() === entry) focusEditor() }}
+                />
+              }}
             </Show>
             <Show when={compactToolbar()} fallback={secondaryControls()}>
               <Popover placement="top-start" open={moreOpen()} onOpenChange={setMoreOpen}>
