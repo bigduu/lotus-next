@@ -194,6 +194,7 @@ test("opens the saved default prompt preset once and restores focus after Escape
   await expect(trigger).toBeVisible()
   await trigger.press("Enter")
   await expect(page.getByRole("menuitem")).toHaveText(["Bodhi"])
+  await expect(page.getByRole("menuitem", { name: "Bodhi", exact: true })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("menuitem")).toHaveCount(0)
   if (compact) await expect(more).toBeVisible()

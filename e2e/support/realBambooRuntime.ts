@@ -25,6 +25,12 @@ import { featureCandidateRun, readFeatureCandidate } from "../../scripts/feature
 
 export const REAL_BAMBOO_REVISION = "4786b7db862cabbebce49e288da62b284ccf5b72";
 
+export function expectedRealBambooRevision(environment: NodeJS.ProcessEnv = process.env): string {
+  return environment.BAMBOO_E2E_CANDIDATE_DIR
+    ? featureCandidateRun(environment).sourceRevision
+    : REAL_BAMBOO_REVISION;
+}
+
 // Published executable identity from Bamboo v2026.10.19. Browser-host sources
 // still come from the same verified Git checkout; Cargo is not rerun here.
 export const REAL_BAMBOO_BINARY = Object.freeze({

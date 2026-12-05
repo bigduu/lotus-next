@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { FEATURE_BAMBOO_HOST_REVISION, REAL_BAMBOO_REVISION } from "./support/realBambooRuntime.ts";
+import { expectedRealBambooRevision, FEATURE_BAMBOO_HOST_REVISION } from "./support/realBambooRuntime.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -105,9 +105,7 @@ test("isolated Bamboo runtime exposes the canonical contract", async () => {
   const sessionId = requiredEnvironment("LOTUS_REAL_BAMBOO_SESSION_ID");
   const revision = requiredEnvironment("LOTUS_REAL_BAMBOO_REVISION");
   const paired = Boolean(process.env.BAMBOO_E2E_CANDIDATE_DIR);
-  const expectedRevision = paired
-    ? requiredEnvironment("BAMBOO_E2E_REVISION")
-    : REAL_BAMBOO_REVISION;
+  const expectedRevision = expectedRealBambooRevision();
   const observationsPath = requiredEnvironment(
     "LOTUS_REAL_PROVIDER_OBSERVATIONS_PATH",
   );
