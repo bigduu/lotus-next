@@ -162,6 +162,34 @@ describe("createChat exact two-phase acknowledgement", () => {
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
+  it("reattaches a passive local chat to the next run while its status stays running", async () => {
+    const first = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const sessionId = `local-chat-${first}`
+    appStore.setState({
+      currentSessionId: sessionId,
+      chats: [{ ...session(sessionId), kind: "root", isRunning: true, localTextChat: true }],
+    })
+    appStore.getState().markForceSubscribe(sessionId)
+    let handlers: AgentEventHandlers | undefined
+    vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce(async (_id, callbacks, controller) => {
+      handlers = callbacks
+      await new Promise<void>((resolve) => controller?.signal.addEventListener("abort", () => resolve(), { once: true }))
+    })
+    const { chat } = await mount()
+    await settleChat(() => {
+      handlers?.onExecutionStarted?.(first)
+      handlers?.onLocalChatSnapshot?.("Previous preview", "")
+    })
+    await vi.waitFor(() => expect(chat.streaming).toBe("Previous preview"))
+    await settleChat(() => {
+      handlers?.onExecutionStarted?.("9e8a582e-9f57-494b-9134-aef970a0e542")
+      handlers?.onLocalChatSnapshot?.("Successor preview", "")
+    })
+    await vi.waitFor(() => expect(chat.streaming).toBe("Successor preview"))
+    expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
   it("closes a local turn once history is visible without waiting for a disk receipt", async () => {
     const messageId = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
     const id = `local-chat-${messageId}`

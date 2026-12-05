@@ -1321,17 +1321,21 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                       <ListChecks />{text("project_work_bind_session")}
                     </DropdownMenuItem>
                   </Show>
-                  <DropdownMenuItem onSelect={() => { if (chat.currentChat?.id === id) setSessionToClear(chat.currentChat) }}>
-                    <RotateCcw />{text("conversation_clear_action")}
-                  </DropdownMenuItem>
+                  <Show when={!chat.currentChat?.localTextChat}>
+                    <DropdownMenuItem onSelect={() => { if (chat.currentChat?.id === id) setSessionToClear(chat.currentChat) }}>
+                      <RotateCcw />{text("conversation_clear_action")}
+                    </DropdownMenuItem>
+                  </Show>
                   <Show when={projectDream.sessionId === id}>
                     <DropdownMenuItem disabled={projectDream.running} onSelect={() => { void projectDream.run(id) }}>
                       <Sparkles />{text(projectDream.running ? "project_dream_running" : "project_dream_run")}
                     </DropdownMenuItem>
                   </Show>
-                  <DropdownMenuItem onSelect={() => { if (currentSession() === id) setWorkflowSession(id) }}>
-                    <BookText />{text("workflow_run_title")}
-                  </DropdownMenuItem>
+                  <Show when={!chat.currentChat?.localTextChat}>
+                    <DropdownMenuItem onSelect={() => { if (currentSession() === id) setWorkflowSession(id) }}>
+                      <BookText />{text("workflow_run_title")}
+                    </DropdownMenuItem>
+                  </Show>
                   <Show when={chat.messages.length !== 0}>
                     <DropdownMenuItem onSelect={() => { void exportConversation("markdown") }}>
                       <Download />{text("export_as_markdown_ac8b027c")}

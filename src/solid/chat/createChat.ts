@@ -1754,6 +1754,26 @@ export function createChat(
         reconcileTimer = setTimeout(() => { void reconcileOwnedRun() }, 5_000)
       }
 
+      const replaceLocalPreview = (text: string, reasoning: string) => {
+        resetLivePublish()
+        resetOutputRate()
+        streamBufRef.current = ""
+        reasonBufRef.current = ""
+        setStreamingText("")
+        setStreamingReasoningText(null)
+        pushReasoning(reasoning)
+        pushToken(text)
+      }
+      const observeLocalRun = (runId: string) => {
+        startEventRunId = runId
+        publishRunIdentity(runId)
+        streamUserMessageIdRef.current = runId
+        streamInputMessageIdRef.current = runId
+        paneStopFencesRef.current.set(runSid, {
+          sessionId: runSid, operationId,
+          stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, runId, onDispatched)),
+        })
+      }
       const observation = runBeforeAttachment ? {
         beforeAttachment: runBeforeAttachment,
         acceptRunId: (runId: string) => {
@@ -1765,7 +1785,16 @@ export function createChat(
         {
           onExecutionStarted: (runId) => {
             if (!ownsRunEvent() || !isRetryRunId(runId)) return
-            if (localTextRun && startEventRunId && runId !== startEventRunId) {
+            if (localTextRun && !opts?.startedRunId) {
+              if (startEventRunId && startEventRunId !== runId) {
+                replaceLocalPreview("", "")
+                void appStore.getState().loadChatHistory(runSid, { mode: "monotonic" })
+                  .catch((error) => console.warn("[createChat] passive local turn history refresh failed", error))
+              }
+              observeLocalRun(runId)
+              return
+            }
+            if (opts?.startedRunId && runId !== opts.startedRunId) {
               // This session channel now belongs to a different turn.
               // Fetch the acknowledged turn from history before observing it.
               setStreamPhaseState("finalizing")
@@ -1795,23 +1824,8 @@ export function createChat(
           onLocalChatSnapshot: (text, reasoning) => {
             if (!ownsOutput()) return
             localTextRun = true
-            if (!opts?.startedRunId && startEventRunId) {
-              const runId = startEventRunId
-              streamUserMessageIdRef.current = runId
-              streamInputMessageIdRef.current = runId
-              paneStopFencesRef.current.set(runSid, {
-                sessionId: runSid, operationId,
-                stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, runId, onDispatched)),
-              })
-            }
-            resetLivePublish()
-            resetOutputRate()
-            streamBufRef.current = ""
-            reasonBufRef.current = ""
-            setStreamingText("")
-            setStreamingReasoningText(null)
-            pushReasoning(reasoning)
-            pushToken(text)
+            if (!opts?.startedRunId && startEventRunId) observeLocalRun(startEventRunId)
+            replaceLocalPreview(text, reasoning)
           },
           onReasoningToken: (content) => {
             if (!ownsOutput()) return
