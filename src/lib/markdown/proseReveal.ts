@@ -13,10 +13,35 @@ const SKIP_TAGS = new Set([
   "a", "code", "pre", "svg", "math", "annotation", "table", "button",
   "input", "textarea", "select", "kbd", "samp", "sup",
 ])
+type LeafCuts = { value: string; ends: number[] }
+
+// A cut is recorded only after seeing the following grapheme. The last
+// grapheme can still absorb a combining mark or another emoji on append.
+function chunkEnds(value: string, limit: number, segmenter: Intl.Segmenter, previous?: LeafCuts): number[] {
+  if (!limit || value.length <= REVEAL_CHUNK_SIZE) return []
+  const known = previous && value.startsWith(previous.value) ? previous.ends : []
+  if (known.length >= limit) return known.length === limit ? known : known.slice(0, limit)
+  const from = known.at(-1) ?? 0
+  if (value.length - from <= REVEAL_CHUNK_SIZE) return known
+
+  const ends = known.slice()
+  let graphemes = 0
+  for (const { index } of segmenter.segment(value.slice(from))) {
+    if (graphemes === REVEAL_CHUNK_SIZE) {
+      ends.push(from + index)
+      if (ends.length === limit) break
+      graphemes = 0
+    }
+    graphemes += 1
+  }
+  return ends
+}
+
 /** Only the existing sanitized HAST is decorated; Markdown parsing stays upstream. */
 export function createRevealPlugin(name: string) {
   let committedText: string | null = null
   let pendingText = ""
+  let previousCuts: (LeafCuts | undefined)[] = []
   const segmenter = typeof Intl.Segmenter === "function"
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null
 
@@ -46,37 +71,31 @@ export function createRevealPlugin(name: string) {
     const canReveal = committedText !== null && text.startsWith(committedText)
     const finalLeaf = leaves.findLast((leaf) => leaf.node.value?.trim())
     let budget = MAX_REVEAL_CHUNKS
-    const replacements = leaves.map((leaf) => {
-      if (!leaf.safe || !leaf.node.value?.trim()) return null
-      const chunks: { value: string; start: number; reveal: boolean }[] = []
-      let value = ""
+    const nextCuts: (LeafCuts | undefined)[] = []
+    const replacements = leaves.map((leaf, index) => {
+      const value = leaf.node.value
+      if (!leaf.safe || !value?.trim()) return null
+      const ends = chunkEnds(value, budget, segmenter, previousCuts[index])
+      if (ends.length) nextCuts[index] = { value, ends }
+
       let start = 0
-      let length = 0
-      for (const segment of segmenter.segment(leaf.node.value)) {
-        if (length === REVEAL_CHUNK_SIZE && budget > 0) {
-          chunks.push({ value, start, reveal: canReveal && leaf.start + start >= prefix })
-          budget -= 1
-          start += value.length
-          value = ""
-          length = 0
-        }
-        value += segment.segment
-        length += 1
-      }
-      if (value) {
-        chunks.push({ value, start, reveal: budget > 0 && canReveal && leaf.start + start >= prefix })
+      return [...ends, value.length].map((end): HastNode => {
+        const reveal = budget > 0 && canReveal && leaf.start + start >= prefix
+        const chunk = value.slice(start, end)
+        start = end
         budget = Math.max(0, budget - 1)
-      }
-      return chunks.map((chunk, index): HastNode => ({
-        type: "element", tagName: "span",
-        properties: {
-          "data-assistant-reveal-chunk": "true",
-          "data-assistant-reveal": chunk.reveal ? "true" : undefined,
-          "data-assistant-reveal-tail": leaf === finalLeaf && index === chunks.length - 1 ? "true" : undefined,
-        },
-        children: [{ type: "text", value: chunk.value }],
-      }))
+        return {
+          type: "element", tagName: "span",
+          properties: {
+            "data-assistant-reveal-chunk": "true",
+            "data-assistant-reveal": reveal ? "true" : undefined,
+            "data-assistant-reveal-tail": leaf === finalLeaf && end === value.length ? "true" : undefined,
+          },
+          children: [{ type: "text", value: chunk }],
+        }
+      })
     })
+    previousCuts = nextCuts
     // Reverse order keeps each original sibling index valid.
     for (let index = leaves.length - 1; index >= 0; index -= 1) {
       const replacement = replacements[index]
