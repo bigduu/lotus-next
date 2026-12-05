@@ -51,7 +51,7 @@ function unmount() {
   dispose = undefined
 }
 
-async function start() {
+async function submit() {
   const chat = createRoot((cleanup) => {
     dispose = cleanup
     return createChat(() => id)
@@ -63,6 +63,11 @@ async function start() {
   await settleChat(async () => {
     await expect(chat.send("inspect the worktree")).resolves.toMatchObject({ kind: "accepted", sessionId: id })
   })
+  return chat
+}
+
+async function start() {
+  const chat = await submit()
   const subscription = subscriptions()[0]
   expect(subscription?.[2]).toBeInstanceOf(AbortController)
   return { chat, handlers: subscription[1], controller: subscription[2]! }
@@ -276,6 +281,60 @@ describe("Solid owned streams without a terminal frame", () => {
     expect(controller.signal.aborted).toBe(false)
     expect(chat.sending).toBe(true)
     expect(chat.sendFailure).toBeNull()
+  })
+
+  it.each(["queued", "accepted"])("waits for the exact %s input despite an older terminal and a newer user's answer", async (status) => {
+    const oldAnswer = { id: "old-answer", role: "assistant", type: "text", content: "Earlier reply", createdAt: at } as const
+    const input = { id: "new-user", role: "user", content: "inspect the worktree", createdAt: at } as const
+    publish({ isRunning: false, lastRunStatus: "completed", messages: [oldAnswer] })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status, message_id: input.id })
+    const chat = await submit()
+    expect(subscriptions()).toHaveLength(0)
+    await settleChat(() => publish({ messages: [oldAnswer, input,
+      { ...oldAnswer, id: "comment", phase: "commentary" }, { ...input, id: "other-user" }, { ...oldAnswer, id: "other-answer" },
+    ] }))
+    await advance(12_000)
+    expect(chat.sending).toBe(true)
+    expect(chat.sendFailure).toBeNull()
+    const answer = { ...oldAnswer, id: "new-answer", content: "This input's reply", phase: "final_answer" as const }
+    await settleChat(() => publish({ messages: [oldAnswer, input, answer] }))
+    expect(chat.sending).toBe(false)
+    expect(chat.messages.filter((message) => message.id === answer.id)).toHaveLength(1)
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("recovers a queued input after a missed feed change and releases its fallback reader", async () => {
+    publish({ isRunning: false })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "queued-user" })
+    const chat = await submit()
+    history().mockImplementationOnce(async () => publish({ messages: [
+      { id: "queued-user", role: "user", content: "inspect the worktree", createdAt: at },
+      { id: "queued-answer", role: "assistant", type: "text", content: "Recovered answer", createdAt: at },
+    ] }))
+    await advance(5_000)
+    expect(chat.sending).toBe(false)
+    const count = history().mock.calls.length
+    await advance(30_000)
+    expect(history()).toHaveBeenCalledTimes(count)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("uses the submitted cursor when a long queued tool turn has paged out its input", async () => {
+    publish({ isRunning: false, historyWindow: { startIndex: 205, beforeMessageId: "page-start", messageIds: ["latest"] },
+      messages: [{ id: "latest", role: "assistant", type: "text", content: "A later turn", createdAt: at }] })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "paged-user" })
+    const cursor = vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce({ session_id: id, is_delta: false, truncated: true,
+      messages: [{ id: "unrelated", role: "assistant", content: "Different answer", created_at: at }] })
+      .mockResolvedValueOnce({ session_id: id, is_delta: true, truncated: false,
+        messages: [{ id: "paged-answer", role: "assistant", content: "Answer for the cursor", created_at: at }] })
+    const chat = await submit()
+    await advance(5_000)
+    expect(chat.sending).toBe(true)
+    await advance(10_000)
+    expect(chat.sending).toBe(false)
+    expect(cursor.mock.calls.map(([target, since]) => [target, since])).toEqual([[id, "paged-user"], [id, "paged-user"]])
+    expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
   it("recovers a completed Actor answer published before the subscription attaches", async () => {

@@ -177,6 +177,18 @@ describe("Solid Goal command admission", () => {
     expect(pane.draft().content).toBe("")
   })
 
+  it("accepts a queued Goal and observes history without sending another request", async () => {
+    const pane = await mount()
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: mainId, status: "queued", message_id: "goal-user",
+      goal_command: { action: "set", should_execute: true } })
+    await pane.write("/goal 完成测试")
+    expect(await pane.submit()).toBe("handled")
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(appStore.getState().loadChatHistory).toHaveBeenCalledWith(mainId)
+    expect(pane.commands.notice?.error).toBe(false)
+  })
+
   it.each([true, false])("uses the dedicated resume endpoint and retains a failed command (%s)", async (supported) => {
     if (!supported) vi.mocked(agentClient.resumeGoal).mockRejectedValueOnce(new ApiError("Missing route", 404, "Not Found"))
     const pane = await mount()

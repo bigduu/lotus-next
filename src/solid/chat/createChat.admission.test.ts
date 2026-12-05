@@ -359,7 +359,7 @@ describe("Solid send admission and Root mode", () => {
       }),
     )
   })
-  it("commits an acknowledged template and starts generation after the submitting pane unmounts", async () => {
+  it.each(["started", "queued"])("keeps an admitted %s turn after the submitting pane unmounts", async (status) => {
     const acknowledgement = deferred<ChatResponse>()
     const templatePrompt = offerTemplate("Detached template")
     submit().mockReturnValueOnce(acknowledgement.promise)
@@ -368,7 +368,7 @@ describe("Solid send admission and Root mode", () => {
     pane.unmount()
     let result: SendSubmissionResult | undefined
     await settleChat(async () => {
-      acknowledgement.resolve(ack("detached-session"))
+      acknowledgement.resolve({ ...ack("detached-session"), status, message_id: "detached-user" })
       result = await sending
     })
     expect(result).toMatchObject({

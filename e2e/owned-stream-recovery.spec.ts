@@ -1,7 +1,7 @@
 import { expect, test, type WebSocketRoute } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
-for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "resumed"] as const) {
+for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "resumed", "queued"] as const) {
   test(`an owned run recovers without a terminal control (${outcome})`, async ({ page }, testInfo) => {
     await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
     const observation = await installArtifactRuntime(page, standaloneScenario)
@@ -34,7 +34,10 @@ for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "
       permission_mode: "default", root_orchestration_only: false, thinking_mode: "standard",
       root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64), reasoning_effort: "medium",
     }
-    const history: unknown[] = []
+    const history: unknown[] = outcome === "queued" ? [
+      { id: "old-user", role: "user", content: "上次输入", created_at: session.created_at },
+      { id: "old-answer", role: "assistant", content: "上次回答", created_at: session.created_at },
+    ] : []
     await page.route("**/api/v1/sessions?*", (route) => route.fulfill({
       json: { sessions: [session], total: 1, limit: 200, offset: 0 },
     }))
@@ -47,9 +50,10 @@ for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "
     }))
     await page.route("**/api/v1/chat", (route) => {
       admissions++
-      session.is_running = true
+      session.is_running = outcome !== "queued"
       const id = `user-${admissions}`
       history.push({ id, role: "user", content: route.request().postDataJSON().message, created_at: session.updated_at })
+      if (outcome === "queued") return route.fulfill({ json: { session_id: session.id, status: "queued", message_id: id, sync: { need_sync: false } } })
       executions++
       return route.fulfill({ json: { session_id: session.id, status: "started", message_id: id, run_id: `run-${executions}` } })
     })
@@ -59,8 +63,25 @@ for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "
     await expect(page.getByRole("combobox", { name: "权限模式", exact: true })).toBeEnabled()
     await input.fill("检查工作树状态")
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
-    await expect.poll(() => subscribed).toBe(true)
     const stop = page.getByRole("button", { name: "停止生成", exact: true })
+    if (outcome === "queued") {
+      await expect(page.getByText("检查工作树状态", { exact: true })).toBeVisible()
+      socket!.send(JSON.stringify({ ch: `agent.${session.id}`, seq: 1, event: { type: "complete" } }))
+      await expect(page.getByText("上次回答", { exact: true })).toBeVisible()
+      await expect(stop).toBeVisible()
+      history.push({ id: "queued-answer", role: "assistant", phase: "final_answer", content: "本次检查结束", created_at: session.updated_at })
+      socket!.send(JSON.stringify({ ch: "feed", seq: 1, event: {
+        seq: 1, ts: session.updated_at, session_id: session.id, event: { type: "message_appended", message_id: "queued-answer", role: "assistant" },
+      } }))
+      await expect(page.getByText("本次检查结束", { exact: true })).toBeVisible()
+      await expect(stop).toBeHidden()
+      await expect(page.getByRole("alert")).toHaveCount(0)
+      const turns = observation.httpRequests.filter(({ method, url }) => method === "POST" && /\/(chat|execute)(?:\/|$)/.test(new URL(url).pathname))
+      expect(turns.map(({ url }) => new URL(url).pathname)).toEqual(["/api/v1/chat"])
+      expect(subscribed).toBe(false)
+      return
+    }
+    await expect.poll(() => subscribed).toBe(true)
     await expect(stop).toBeVisible()
     socket!.send(JSON.stringify({ ch: `agent.${session.id}`, seq: ++sequence,
       event: { type: "token", content: "正在检查，尚未完成。" } }))

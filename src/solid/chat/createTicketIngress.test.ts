@@ -66,6 +66,17 @@ function failStartOnce() {
   }))
 }
 
+it("accepts a queued Ticket instruction without starting or retrying the previous run", async () => {
+  await mount()
+  vi.mocked(apiClient.postOnce).mockImplementationOnce(async (_path, value) => ({
+    session_id: request.session_id, status: "queued", message_id: (value as ChatRequest).message_id, ingress_seq: 2,
+  }))
+  await settle(async () => { expect((await ingress.send(request)).kind).toBe("accepted") })
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(1)
+  expect(agentClient.execute).not.toHaveBeenCalled()
+  expect(ingress.activationPending).toBe(false)
+})
+
 it("retains an uncertain exact Human identity across remount and refuses a changed instruction", async () => {
   await mount()
   vi.mocked(apiClient.postOnce).mockRejectedValueOnce(new Error("lost acknowledgement"))

@@ -1,3 +1,4 @@
+import { hasSubmittedReply, waitForQueuedReply } from "./queuedReply"
 import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
@@ -1535,6 +1536,20 @@ export function createChat(
         }
       }
 
+      const queuedMessageId = !receiptRunId && (opts?.chatReceipt?.status === "queued" || opts?.chatReceipt?.status === "accepted")
+        ? opts.acknowledgedMessageId : undefined
+      if (queuedMessageId) {
+        // The agent channel replays the previous run until the background owner starts this input.
+        // With no run identity, only the canonical answer to the acknowledged message can settle it.
+        try {
+          if (await waitForQueuedReply(runSid, queuedMessageId, ac.signal) && ownsRunEvent()) {
+            if (opts?.pendingOperationId !== undefined) clearPendingOperation(opts.pendingOperationId)
+            stopStream(null, operationId)
+          }
+        } finally { releaseSubscription() }
+        return
+      }
+
       const refreshLocalRunStatus = () => localTextRun ? agentClient.getSession(runSid).then(({ session }) => {
         if (!ownsStream() || session.id !== runSid || getBackendStorageScope() !== backendScope) return
         appStore.setState((state) => mergeSessionsList(state, [session], { kind: "upsert" }))
@@ -1740,18 +1755,8 @@ export function createChat(
             && tail.id !== streamBaselineMessageIdRef.current && tail.content.trim() === finalText
           // A fast Actor can finish before the subscription sees any tokens.
           // Only a reply following this exact submitted input proves completion.
-          let hasReply = false
           const anchor = opts?.chatReceipt && streamUserMessageIdRef.current
-          if (anchor && !durableReply && session.last_run_status === "completed") {
-            const userIndex = history.findLastIndex((message) => message.role === "user" && message.id === anchor)
-            if (userIndex >= 0) {
-              for (let index = userIndex + 1; index < history.length; index++) {
-                const message = history[index]
-                if (message.role === "user") break
-                if (message.role === "assistant" && message.type === "text" && message.content.trim()) { hasReply = true; break }
-              }
-            }
-          }
+          const hasReply = anchor && !durableReply && session.last_run_status === "completed" && hasSubmittedReply(history, anchor)
           if (firstIdle && !hasReply && !durableReply) {
             delay = 2_000
             return
@@ -2741,6 +2746,7 @@ export function createChat(
           startedRunId = acknowledgedMessageId
         } else if (["started", "already_running", "completed", "accepted", "queued"].includes(res.status)) {
           if (res.run_id != null && !isRetryRunId(res.run_id)) throw new Error("Chat returned an invalid run identity.")
+          if (res.status === "queued" && !res.run_id && !acknowledgedMessageId) throw new Error("Queued chat response is missing its input identity.")
           chatReceipt = res
         } else if (res.status === "start_failed") {
           if (res.start_error?.code === "session_execution_incompatible")
