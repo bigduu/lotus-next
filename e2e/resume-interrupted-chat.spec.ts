@@ -89,7 +89,9 @@ test("resumes an interrupted conversation without adding a user message", async 
   await input.fill("A new follow-up would be sent as a message.")
   await expect(send).toBeEnabled()
   await expect(play).toHaveCount(0)
-  await input.fill("")
+  await input.press("ControlOrMeta+a")
+  await input.press("Backspace")
+  await expect(input).toHaveText("")
   await expect(play).toBeEnabled()
   await page.locator('input[type="file"]').setInputFiles({
     name: "resume-fixture.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
