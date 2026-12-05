@@ -1,3 +1,4 @@
+import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
 import { uiText } from "@shared/i18n/text"
@@ -2712,22 +2713,18 @@ export function createChat(
             ...(opts?.liveBootstrapResume ? { live_bootstrap_resume: true } : {}),
           }
         }
-        if (typeof globalThis.crypto?.randomUUID === "function") {
-          const backend = getBackendStorageScope()
-          const navigationEpoch = operation.originNavigationEpoch
-          const previous = unconfirmedSend
-          // Compare wire content only after an ambiguous submission. Successful sends
-          // serialize their attachments once in the transport.
-          const sameAttempt = previous?.backend === backend && previous.navigationEpoch === navigationEpoch
-            && JSON.stringify(previous.request) === JSON.stringify(request)
-          const id = sameAttempt ? previous.id : globalThis.crypto.randomUUID()
-          unconfirmedSend = { backend, navigationEpoch, request, id }
-        } else {
-          unconfirmedSend = null
-        }
+        const backend = getBackendStorageScope()
+        const navigationEpoch = operation.originNavigationEpoch
+        const previous = unconfirmedSend
+        // Compare wire content only after an ambiguous submission. Successful sends
+        // serialize their attachments once in the transport.
+        const sameAttempt = previous?.backend === backend && previous.navigationEpoch === navigationEpoch
+          && JSON.stringify(previous.request) === JSON.stringify(request)
+        const id = sameAttempt ? previous.id : newChatRequestId()
+        unconfirmedSend = { backend, navigationEpoch, request, id }
         const submit = () => agentClient.sendMessage({
           ...request,
-          ...(unconfirmedSend ? local ? { localMessageId: unconfirmedSend.id } : { idempotencyKey: unconfirmedSend.id } : {}),
+          ...(local ? { localMessageId: id } : { idempotencyKey: id }),
         })
         if (startSid && !local) registeredStop = {}
         const res = startSid && registeredStop

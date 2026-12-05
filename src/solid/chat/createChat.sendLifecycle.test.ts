@@ -106,6 +106,7 @@ afterEach(async () => {
   for (const dispose of scopes.splice(0)) dispose()
   await settleChat()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe("createChat single-request acknowledgement", () => {
@@ -247,7 +248,8 @@ describe("createChat single-request acknowledgement", () => {
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
-  it("reuses the Actor request key after a lost receipt and observes the accepted input once", async () => {
+  it.each([true, false])("reuses the Actor request key after a lost receipt (native randomUUID=%s)", async (nativeUuid) => {
+    if (!nativeUuid) vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) })
     const id = "actor-lost-receipt"
     appStore.setState({ chats: [session(id)] })
     const sendMessage = vi.mocked(agentClient.sendMessage)
@@ -257,7 +259,7 @@ describe("createChat single-request acknowledgement", () => {
     await settleChat(async () => { expect((await chat.send("same input")).kind).toBe("unconfirmed") })
     await settleChat(async () => { expect((await chat.send("same input")).kind).toBe("accepted") })
     const [original, replay] = sendMessage.mock.calls.map(([request]) => request)
-    expect(original.idempotencyKey).toBeTruthy()
+    expect(original.idempotencyKey).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
     expect(replay).toEqual(original)
     expect(replay.execution).toMatchObject({ model })
     expect(agentClient.subscribeToEvents).toHaveBeenCalledTimes(1)

@@ -1,3 +1,4 @@
+import { newChatRequestId } from "../chat/requestId"
 import { isSessionExecutionBlocked, observeSessionExecutionConflict, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility"
 import { uiText } from "@shared/i18n/text"
 import { apiClient, getErrorMessage, isApiError } from "@services/api"
@@ -152,7 +153,7 @@ export function createTicketIngressOperations(
         return { kind: "blocked" }
       }
       if (!canSend() || getRootModeFenceState(sessionId) !== "clear" || isSessionExecutionBlocked(sessionId)) return { kind: "blocked" }
-      const saved = prior ?? { fingerprint, fingerprint_version: 2 as const, id: crypto.randomUUID(), references: {
+      const saved = prior ?? { fingerprint, fingerprint_version: 2 as const, id: newChatRequestId(), references: {
         ...(request.thread_id ? { thread_id: request.thread_id } : {}),
         ...(request.in_reply_to ? { in_reply_to: request.in_reply_to } : {}),
         ...(request.correlation_id ? { correlation_id: request.correlation_id } : {}),

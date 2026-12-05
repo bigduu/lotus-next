@@ -1,3 +1,4 @@
+import { newChatRequestId } from "@services/chat/requestId"
 import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { createEffect, createMemo, createSignal, onSettled, untrack, type Accessor } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
@@ -287,9 +288,8 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     dismiss()
     void run(id, async () => {
       let submission = goalSubmissions.get(origin)
-      if (!resume && (!submission || submission.revision !== draft.contentRevision || submission.model !== model)
-          && typeof globalThis.crypto?.randomUUID === "function") {
-        submission = { revision: draft.contentRevision, model, key: globalThis.crypto.randomUUID() }
+      if (!resume && (!submission || submission.revision !== draft.contentRevision || submission.model !== model)) {
+        submission = { revision: draft.contentRevision, model, key: newChatRequestId() }
         goalSubmissions.set(origin, submission)
       }
       const response = resume ? await agentClient.resumeGoal(id) : await agentClient.sendMessage({
