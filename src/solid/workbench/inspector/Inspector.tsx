@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import { ArrowRight, Copy, FileDiff, FolderGit2, X } from "@lucide/solid"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
+import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { cn } from "@/lib/utils"
 import { isDefaultSupervisor } from "@/lib/supervisor"
@@ -14,6 +15,7 @@ import { ActorSnapshotPanel } from "./ActorSnapshotPanel"
 import { createManagedNavigation } from "./createManagedNavigation"
 import { GoalSection } from "./GoalSection"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
+import { SessionMetricsDetails } from "./SessionMetricsDetails"
 import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDetails"
 
 export interface InspectorProps {
@@ -52,6 +54,10 @@ function InspectorContent(props: InspectorProps) {
     return id ? byId().find((item) => item.id === id) : currentChat()
   })
   const config = () => chat()?.config
+  const runActive = createStoreSelector(appStore, (state) => {
+    const id = sessionId()
+    return id !== null && isBusyPhase(state.executionBySession[id]?.phase)
+  })
   const rootId = () => chat()?.kind === "root" ? chat()!.id : chat()?.rootSessionId ?? null
   const descendants = createMemo(() => byId().find((item) => item.id === rootId())?.subagentCount ?? null)
   const liveUsage = createStoreSelector(appStore, (state) => state.tokenUsages)
@@ -146,6 +152,9 @@ function InspectorContent(props: InspectorProps) {
           </Show>
         </section>
       </Show>
+      <Show when={sessionId()}>{(id) => (
+        <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
+      )}</Show>
       <details class="rounded-lg border p-3">
         <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground">{text("advanced_details_d305be8b")}</summary>
         <div class="mt-3 space-y-3">
