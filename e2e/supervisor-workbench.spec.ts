@@ -100,12 +100,13 @@ test("Supervisor floating overview opens focused Work details and preserves draf
   })
   await page.goto(standaloneScenario.entryUrl)
   const childCard = page.locator(`[data-subagent-id="${childId}"]`).first()
-  await expect(childCard).toHaveAttribute("data-subagent-status", "done")
   // The finished first turn folds its spawn record behind the turn divider;
   // open that fold before exercising the nested child card.
   const turnDivider = page.locator("[data-turn-toggle]").first()
   await expect(turnDivider).toHaveAttribute("aria-expanded", "false")
+  await expect(childCard).toHaveCount(0)
   await turnDivider.click()
+  await expect(childCard).toHaveAttribute("data-subagent-status", "done")
   await expect(childCard.getByRole("button", { name: "打开 核对证据 的会话" })).toBeVisible()
   const childOrigin = () => childCard.evaluate((node) => node.closest("[data-history-entry-key]")?.getAttribute("data-history-entry-key"))
   await expect.poll(childOrigin).toBe("collapsed-turn-sup-answer")

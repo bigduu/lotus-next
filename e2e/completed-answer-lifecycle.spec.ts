@@ -965,6 +965,7 @@ test("completed answers remain outside folded tool activity after compression an
   const f = await prepare(page)
   const transcript = page.locator("[data-message-list-content]").first()
   const process = transcript.locator("[data-process-activity]")
+  const activities = transcript.locator("[data-turn-toggle], [data-process-activity]:not([inert] *)")
   for (let index = 0; index < 2; index++) {
     await page.getByRole("textbox", { name: "消息", exact: true }).fill(prompts[index])
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
@@ -980,7 +981,7 @@ test("completed answers remain outside folded tool activity after compression an
     }
     f.emit({ type: "tool_start", tool_call_id: `tool-${index + 1}`, tool_name: "Read",
       arguments: { file_path: "/synthetic/example.txt" } })
-    await expect(process).toHaveCount(index + 1)
+    await expect(activities).toHaveCount(index + 1)
     await expect(process.last().locator("[data-process-toggle]")).toHaveAttribute("aria-expanded", "false")
     f.emit({ type: "tool_complete", tool_call_id: `tool-${index + 1}`, result: { success: true, result: "Synthetic tool result" } })
     f.emit({ type: "token", content: answers[index] })
@@ -988,7 +989,7 @@ test("completed answers remain outside folded tool activity after compression an
     f.persistTool(index + 1)
     f.complete()
     await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeVisible({ timeout: 15_000 })
-    await expect(process).toHaveCount(index + 1)
+    await expect(activities).toHaveCount(index + 1)
     await expectAnswers(page, answers.slice(0, index + 1))
     for (const toggle of await process.locator("[data-process-toggle]").all()) await expect(toggle).toHaveAttribute("aria-expanded", "false")
   }
@@ -998,10 +999,12 @@ test("completed answers remain outside folded tool activity after compression an
   f.notifyCanonical("answer-2")
   await expect(transcript.locator('[data-message-row="answer-1"]')).toContainText(answers[0])
   await expect(transcript.locator('[data-message-row="answer-2"]')).toContainText(answers[1])
-  await expect(process).toHaveCount(2)
+  const turns = transcript.locator("[data-turn-toggle]")
+  await expect(turns).toHaveCount(2)
+  await expect(process).toHaveCount(0)
   await expectAnswers(page, answers.slice(0, 2))
   await expect(transcript.locator('[data-message-row^="completed-answer-handoff-"]')).toHaveCount(0)
-  for (const toggle of await process.locator("[data-process-toggle]").all()) await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  for (const toggle of await turns.all()) await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await page.screenshot({ path: info.outputPath("folded-activity-after-canonical.png"), animations: "disabled" })
   expect(f.writes.filter(({ path }) => path === "/api/v1/chat")).toHaveLength(2)
   expect(f.writes.filter(({ path }) => path === `/api/v1/execute/${primary}`)).toHaveLength(2)
