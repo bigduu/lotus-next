@@ -38,6 +38,10 @@ export interface VirtualHistoryProps<T extends HistoryEntry> {
   onScroll?: () => void
 }
 
+function readingBounds(row: HTMLElement) {
+  return (row.querySelector("[data-history-reading-content]") ?? row).getBoundingClientRect()
+}
+
 /** Shared viewport for visible history rows, with app-owned message rendering. */
 export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProps<T>) {
   const [viewport, setViewport] = createSignal<HTMLDivElement | null>(null)
@@ -242,7 +246,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         }
         const row = history.querySelector<HTMLElement>(`[data-index="${index}"]`)
         if (row?.dataset.historyEntryKey === anchor.key) {
-          const top = row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientTop
+          const top = readingBounds(row).top - viewport.getBoundingClientRect().top - viewport.clientTop
           const delta = top + anchor.offset
           // A fresh virtualizer has estimates for off-screen rows. Reconcile
           // the measured anchor after they mount instead of retaining the
@@ -281,7 +285,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   function* readingAnchors(): Generator<HistoryReadingAnchor> {
     const top = scroller.getBoundingClientRect().top + scroller.clientTop
     for (const row of history.querySelectorAll<HTMLElement>("[data-history-entry-key]")) {
-      const bounds = row.getBoundingClientRect()
+      const bounds = readingBounds(row)
       const key = row.dataset.historyEntryKey
       if (key && bounds.bottom > top) yield { key, offset: top - bounds.top }
     }
