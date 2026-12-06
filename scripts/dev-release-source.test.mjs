@@ -1,8 +1,8 @@
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { execFileSync, spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
-import { delimiter, join, resolve } from "node:path"
-import { describe, expect, it } from "vitest"
+import { delimiter, join } from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { acceptanceJobNames, devFeatureJobNames, verifyDevAcceptance, verifyProtectedDevMerge,
   versionTagOwner, verifyVersionTagRuleset, readOwnedVersionTag, claimVersionTag, assertUnclaimedTagRetry } from "./release-source.mjs"
 
@@ -313,40 +313,63 @@ describe("split Dev feature receipt", () => {
   })
 })
 
-describe("protected Dev publication CLI", () => {
+// The shallow-history case can run two CLI processes with a 10 s deadline each.
+describe("protected Dev publication CLI", { timeout: 30_000 }, () => {
+  let seedRepo
+  let history
+  const git = (repo, ...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
+
+  beforeAll(() => {
+    seedRepo = realpathSync(mkdtempSync(join(tmpdir(), "lotus-dev-merge-seed-")))
+    mkdirSync(join(seedRepo, "scripts"))
+    mkdirSync(join(seedRepo, ".github", "workflows"), { recursive: true })
+    git(seedRepo, "init", "--quiet", "--initial-branch=dev")
+    git(seedRepo, "config", "user.name", "Dev source policy")
+    git(seedRepo, "config", "user.email", "dev-source@example.invalid")
+    cpSync("scripts/release-source.mjs", join(seedRepo, "scripts/release-source.mjs"))
+    cpSync(".github/workflows/ci.yml", join(seedRepo, ".github/workflows/ci.yml"))
+    writeFileSync(join(seedRepo, "package.json"), JSON.stringify({ name: "@bigduu/lotus-next", version: "0.0.0" }))
+    git(seedRepo, "add", ".")
+    git(seedRepo, "commit", "--quiet", "-m", "Dev base")
+    const base = git(seedRepo, "rev-parse", "HEAD")
+    git(seedRepo, "checkout", "--quiet", "-b", "feature")
+    writeFileSync(join(seedRepo, "feature.txt"), "feature\n")
+    git(seedRepo, "add", ".")
+    git(seedRepo, "commit", "--quiet", "-m", "Feature head")
+    const head = git(seedRepo, "rev-parse", "HEAD")
+    git(seedRepo, "checkout", "--quiet", "dev")
+    git(seedRepo, "merge", "--quiet", "--no-ff", "feature", "-m", "Normal Dev merge")
+    const source = git(seedRepo, "rev-parse", "HEAD")
+    const tree = git(seedRepo, "rev-parse", "HEAD^{tree}")
+    git(seedRepo, "commit", "--quiet", "--allow-empty", "-m", "Later trusted controller")
+    const controller = git(seedRepo, "rev-parse", "HEAD")
+    history = { base, head, source, tree, controller }
+  })
+
+  afterAll(() => {
+    if (seedRepo) rmSync(seedRepo, { recursive: true, force: true })
+  })
+
   const runSource = (change) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "lotus-dev-merge-trust-"))), repo = join(root, "repo"), bin = join(root, "bin")
-    mkdirSync(repo); mkdirSync(bin); mkdirSync(join(repo, "scripts")); mkdirSync(join(repo, ".github", "workflows"), { recursive: true })
-    const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
     try {
-      git("init", "--quiet", "--initial-branch=dev"); git("config", "user.name", "Dev source policy")
-      git("config", "user.email", "dev-source@example.invalid")
-      writeFileSync(join(repo, "scripts/release-source.mjs"), readFileSync(resolve("scripts/release-source.mjs")))
-      writeFileSync(join(repo, ".github/workflows/ci.yml"), readFileSync(".github/workflows/ci.yml"))
-      writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "@bigduu/lotus-next", version: "0.0.0" }))
-      git("add", "."); git("commit", "--quiet", "-m", "Dev base")
-      const base = git("rev-parse", "HEAD")
-      git("checkout", "--quiet", "-b", "feature"); writeFileSync(join(repo, "feature.txt"), "feature\n")
-      git("add", "."); git("commit", "--quiet", "-m", "Feature head")
-      const head = git("rev-parse", "HEAD")
-      git("checkout", "--quiet", "dev"); git("merge", "--quiet", "--no-ff", "feature", "-m", "Normal Dev merge")
-      const source = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}")
-      git("commit", "--quiet", "--allow-empty", "-m", "Later trusted controller")
-      const controller = git("rev-parse", "HEAD")
+      cpSync(seedRepo, repo, { recursive: true })
+      mkdirSync(bin)
+      const { base, head, source, tree, controller } = history
       if (change?.startsWith("shallow ")) {
         // Model checkout@v7's shallow boundary at the accepted merge: Git's
         // history display hides its parents even though the commit object has them.
         writeFileSync(join(repo, ".git", "shallow"), `${source}\n`)
-        expect(git("show", "-s", "--format=%P", source)).toBe("")
+        expect(git(repo, "show", "-s", "--format=%P", source)).toBe("")
       }
       const owner = versionTagOwner({ LOTUS_NEXT_RELEASE_VERSION: "2026.10.30", EXPECTED_SOURCE_SHA_INPUT: source,
         GITHUB_RUN_ID: "99", GITHUB_WORKFLOW_SHA: controller })
       const reserve = ["new tag", "lost ref response", "registry published", "registry unknown"].includes(change)
-      if (!reserve) git("tag", "-a", "lotus-next-v2026.10.30", source, "-m", JSON.stringify(owner))
-      git("remote", "add", "origin", repo)
+      if (!reserve) git(repo, "tag", "-a", "lotus-next-v2026.10.30", source, "-m", JSON.stringify(owner))
+      git(repo, "remote", "add", "origin", repo)
       const pr = { number: 450, state: "closed", merged: true, merged_at: "2020-01-01T00:00:00Z", merge_commit_sha: source,
         base: { ref: "dev", sha: base, repo: { full_name: "bigduu/lotus-next" } }, head: { sha: head, repo: { full_name: "bigduu/lotus-next" } } }
-      const object = reserve ? "a".repeat(40) : git("rev-parse", "refs/tags/lotus-next-v2026.10.30")
+      const object = reserve ? "a".repeat(40) : git(repo, "rev-parse", "refs/tags/lotus-next-v2026.10.30")
       const routes = { "rulesets/7": tagRule(),
         "git/ref/tags/lotus-next-v2026.10.30": { ref: "refs/tags/lotus-next-v2026.10.30", object: { type: "tag", sha: object } },
         [`git/tags/${object}`]: { sha: object, tag: "lotus-next-v2026.10.30", object: { type: "commit", sha: source }, message: JSON.stringify(owner) },
@@ -412,6 +435,7 @@ globalThis.fetch=async(url,options)=>{if(url!=='https://registry.npmjs.org/@bigd
           SOURCE_TAG_RESERVE: String(reserve), SOURCE_LOST_REF: String(change === "lost ref response"),
           SOURCE_REGISTRY_STATUS: change === "registry published" ? "200" : change === "registry unknown" ? "503" : "404",
           SOURCE_API_LOG: calls, SOURCE_API_ROUTES: JSON.stringify(routes) } })
+      if (result.error) throw result.error
       return { ...result, source, controller, tree, receipt: result.status === 0 ? JSON.parse(readFileSync(output, "utf8")) : null,
         calls: readFileSync(calls, "utf8").trim().split("\n") }
     } finally { rmSync(root, { recursive: true, force: true }) }
