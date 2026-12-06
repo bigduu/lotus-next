@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { getApiErrorCode, isApiError } from "@services/api/errors"
 import { agentClient, type CreateSessionRequest } from "@services/chat/AgentService"
 import { discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionSettings } from "@services/discussions"
@@ -56,21 +56,21 @@ export function DiscussionDialog(props: {
   const sectionAvailable = () => !sectionId() || sections().some(section => section.id === sectionId())
   let pendingCreate: { key: string; id: string } | undefined
 
-  createEffect(() => {
-    if (!props.autoParticipation || !props.binding || !props.member) return
-    const { group_id } = props.binding
-    const memberId = props.member.id
+  createEffect(() => props.autoParticipation && props.binding && props.member
+    ? { groupId: props.binding.group_id, memberId: props.member.id }
+    : null, scope => {
+    if (!scope) return
     const controller = new AbortController()
-    onCleanup(() => controller.abort())
     void discussionsService.list(controller.signal).then(bindings => {
       if (controller.signal.aborted) return
-      const link = bindings.find(binding => binding.group_id === group_id)
-        ?.local_members.find(member => member.member_id === memberId)
+      const link = bindings.find(binding => binding.group_id === scope.groupId)
+        ?.local_members.find(member => member.member_id === scope.memberId)
       if (link) setMemberParticipation(link.auto_participate === true)
       else setError(text("discussion_read_failed"))
     }).catch(failure => {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : text("discussion_read_failed"))
     })
+    return () => controller.abort()
   })
 
   const action = () => text(props.member ? "discussion_edit_role" : props.binding ? "discussion_add_local_agent" : "discussion_create")
