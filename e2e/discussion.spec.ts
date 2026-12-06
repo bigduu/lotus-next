@@ -42,6 +42,7 @@ async function showSidebar(surface: Page | FrameLocator) {
 }
 
 async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: ArtifactScenario) {
+  const multipleMentions = !scenario.embedded
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -53,7 +54,8 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
     const { pathname, searchParams } = new URL(route.request().url())
     if (pathname === "/api/v1/sessions") {
       const sessions = searchParams.get("kind") === "child" ? [] : [implementation, review]
-      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: [feature] } })
+      const features = multipleMentions ? [feature, "agent_discussion_multi_mentions_v1"] : [feature]
+      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features } })
     }
     const session = [implementation, review].find(entry => pathname === `/api/v1/sessions/${entry.id}`)
     if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
@@ -101,6 +103,7 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
     const message = {
       sequence, created_at: `2026-12-05T05:${20 + sequence}:00Z`, author: { ...author }, kind, post,
       mention_name: members.find(member => member.id === post.mention)?.name,
+      mention_members: post.mentions?.map(id => ({ ...members.find(member => member.id === id)! })),
     }
     messages.push(message)
     return message
@@ -196,18 +199,38 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await expect(history.getByText(implementer.name, { exact: true })).toBeVisible()
   await expect(history.getByText(reviewer.name, { exact: true })).toBeVisible()
 
-  await channel.getByRole("button", { name: "点名成员" }).click()
-  await expect(surface.getByRole("menuitem", { name: `@${implementer.name}` })).toBeVisible()
-  await surface.getByRole("menuitem", { name: `@${reviewer.name}` }).click()
   const draft = channel.getByRole("textbox", { name: "讨论消息" })
   const message = "请优先检查重复游标，确保翻页能结束。"
+  if (multipleMentions) {
+    await draft.fill("@")
+    const suggestions = channel.getByRole("listbox", { name: "点名成员" })
+    await expect(suggestions.getByRole("option")).toHaveCount(2)
+    if (testInfo.project.name === "desktop-chromium") {
+      await testInfo.attach("Discussion member and role suggestions", { body: await page.screenshot(), contentType: "image/png" })
+    }
+    await draft.fill("@检查空页")
+    await expect(suggestions.getByRole("option")).toHaveCount(1)
+    await expect(suggestions.getByRole("option")).toContainText(reviewer.name)
+    await draft.press("Enter")
+    await expect(draft).toHaveValue("")
+    await draft.fill("请＠实现游标")
+    await suggestions.getByRole("option").click()
+    await expect(draft).toHaveValue("请")
+    await expect(channel.getByRole("button", { name: `移除对 ${reviewer.name} 的点名` })).toBeVisible()
+    await expect(channel.getByRole("button", { name: `移除对 ${implementer.name} 的点名` })).toBeVisible()
+  } else {
+    await channel.getByRole("button", { name: "点名成员" }).click()
+    await expect(surface.getByRole("menuitem", { name: `@${implementer.name}` })).toBeVisible()
+    await surface.getByRole("menuitem", { name: `@${reviewer.name}` }).click()
+  }
+  const directedMessage = multipleMentions ? `@${reviewer.name} @${implementer.name} ${message}` : `@${reviewer.name} ${message}`
   await draft.fill(message)
   await channel.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect(channel.getByRole("alert")).toBeVisible()
   await expect(draft).toHaveValue(message)
   await channel.getByRole("button", { name: "发送消息", exact: true }).click()
   const myMessage = history.locator('[data-discussion-message="3"]')
-  await expect(myMessage).toContainText(`@${reviewer.name} ${message}`)
+  await expect(myMessage).toContainText(directedMessage)
   await expect.poll(() => myMessage.evaluate(row => {
     const message = row.querySelector("p")!.getBoundingClientRect()
     const bounds = row.getBoundingClientRect()
@@ -216,7 +239,8 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await expect(history.locator('[data-discussion-message="1"] p')).not.toHaveClass(/user-message-surface/)
   expect(posts).toHaveLength(2)
   expect(posts[1]).toEqual(posts[0])
-  expect(posts[1]?.mention).toBe(reviewer.id)
+  if (multipleMentions) expect(posts[1]).toMatchObject({ mention: null, mentions: [reviewer.id, implementer.id] })
+  else expect(posts[1]?.mention).toBe(reviewer.id)
   await expect(history).toContainText("复核完成。")
   await expect(history).not.toContainText(privateRequest)
 
@@ -306,7 +330,7 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await confirm.getByRole("button", { name: "移出讨论组", exact: true }).click()
   await expect(confirm).toBeHidden()
   await expect(history.getByText("复核完成。", { exact: false })).toBeVisible()
-  await expect(myMessage).toContainText(`@${reviewer.name} ${message}`)
+  await expect(myMessage).toContainText(directedMessage)
   await membersButton.click()
   await expect(roster.getByText(reviewer.name, { exact: true })).toHaveCount(0)
   await roster.getByRole("button", { name: "添加本机 Agent", exact: true }).click()

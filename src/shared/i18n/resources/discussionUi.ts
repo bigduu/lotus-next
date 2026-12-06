@@ -2,11 +2,13 @@ import type { AppLocale } from "../types"
 import type { uiEnUs } from "./ui-en-US"
 
 type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
+  | "discussion_clear_mention"
   | "discussion_new_session"
   | `discussion_session_${"project" | "section" | "no_project" | "no_section" | "section_failed" | "invalid_member" | "invalid_title"}`>
 
 export const discussionUi = {
   "zh-TW": {
+    "discussion_clear_mention": "移除對 {{v0}} 的點名",
     "discussion_new_session": "新增會話",
     "discussion_session_project": "專案",
     "discussion_session_section": "區段",
@@ -64,6 +66,7 @@ export const discussionUi = {
     "discussion_guest_loading": "正在載入討論…"
   },
   "fr-FR": {
+    "discussion_clear_mention": "Retirer la mention de {{v0}}",
     "discussion_new_session": "Créer une session",
     "discussion_session_project": "Projet",
     "discussion_session_section": "Section",
@@ -121,6 +124,7 @@ export const discussionUi = {
     "discussion_guest_loading": "Chargement de la discussion…"
   },
   "ja-JP": {
+    "discussion_clear_mention": "{{v0}} へのメンションを削除",
     "discussion_new_session": "新しいセッションを作成",
     "discussion_session_project": "プロジェクト",
     "discussion_session_section": "セクション",
@@ -178,6 +182,7 @@ export const discussionUi = {
     "discussion_guest_loading": "ディスカッションを読み込み中…"
   },
   "hi-IN": {
+    "discussion_clear_mention": "{{v0}} का उल्लेख हटाएँ",
     "discussion_new_session": "नया सेशन बनाएँ",
     "discussion_session_project": "प्रोजेक्ट",
     "discussion_session_section": "सेक्शन",
