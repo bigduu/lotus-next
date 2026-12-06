@@ -201,7 +201,7 @@ function search(value: string) {
 
 function defaultProps(): Props {
   return {
-    open: false, onClose: vi.fn(), collapsed: false, onToggleCollapse: vi.fn(), width: 288,
+    open: false, mobile: false, onClose: vi.fn(), onDismiss: vi.fn(), collapsed: false, onToggleCollapse: vi.fn(), width: 288,
     chats: Array.from({ length: 7 }, (_, index) => chat(`day-${index}`, 5 - index)),
     booted: true, currentSessionId: "day-0", viewingSessionId: "day-0", onNewChat: vi.fn(), onSelect: vi.fn(),
     onRename: vi.fn(), onDelete: vi.fn(), onTogglePin: vi.fn(), onCopySessionId: vi.fn(), onOpenSettings: vi.fn(),

@@ -72,7 +72,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
             <span class="font-normal text-muted-foreground" title={name()}>{` · ${name()}`}</span>
           )}</Show>
         </h2>
-        <p id="project-work-description" class="sr-only">{text("project_work_readonly")}</p>
+        <p id="project-work-description" class="sr-only">{text(props.executionSession ? "project_work_bind_session" : "project_work_readonly")}</p>
       </header>
       <Show when={props.metadataError}><p role="alert" class="px-4 pt-3 text-sm text-destructive">{props.metadataError}</p></Show>
       <Show when={board()} fallback={(
@@ -86,7 +86,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
           <Show when={loadAttempt()} keyed>{(_attempt) => (
             <Errored fallback={loadError}>
               <Dynamic component={Board()} project={props.project!} ownerAccess={props.ownerAccess}
-                controls={props.controls} onOpenSession={props.onOpenSession} />
+                controls={props.controls} onOpenSession={props.onOpenSession} executionSession={props.executionSession} />
             </Errored>
           )}</Show>
         )}</Show>

@@ -31,8 +31,7 @@ async function openProcessFixture(page: Page, messages: readonly unknown[] = [],
       return route.fulfill({ json: { sessions: children ? [] : [fixtureSession], total: children ? 0 : 1, limit: 200, offset: 0 } })
     }
     if (pathname === `/api/v1/sessions/${sessionId}`) return route.fulfill({ json: { session: fixtureSession }, headers: { ETag: '"1"' } })
-    if (pathname === "/api/v1/chat") return route.fulfill({ json: { session_id: sessionId, status: "success" } })
-    if (pathname === `/api/v1/execute/${sessionId}`) {
+    if (pathname === "/api/v1/chat") {
       fixtureSession.is_running = true
       fixtureSession.last_run_status = "running"
       return route.fulfill({ json: { status: "started", session_id: sessionId } })
@@ -118,6 +117,112 @@ function deferred() {
   let resolve!: () => void
   const promise = new Promise<void>((release) => { resolve = release })
   return { promise, resolve }
+}
+
+for (const recordedFinal of [false, true]) {
+  test(`long history stays steady through Thinking and user hydration (recorded final: ${recordedFinal})`, async ({ page }, info) => {
+    const history = [
+      ...Array.from({ length: 80 }, (_, index) => ({
+        id: `prefix-${index}`, role: index % 2 ? "assistant" : "user",
+        content: `Saved message ${index}. ` + "More detail. ".repeat(index % 8), created_at: at,
+      })),
+      { id: "previous-user", role: "user", content: "Check these details.", created_at: at },
+      { id: "previous-progress", role: "assistant", content: "Intermediate paragraph.\n\n".repeat(9), created_at: at },
+      { id: "previous-tool", role: "assistant", content: "", created_at: at,
+        tool_calls: [{ id: "read-1", function: { name: "Read", arguments: "{}" } }] },
+      { id: "previous-result", role: "tool", tool_call_id: "read-1", content: "Done", created_at: at },
+      { id: "previous-answer", role: "assistant", content: "Previous answer.", created_at: at,
+        ...(recordedFinal ? { phase: "final_answer" } : {}) },
+    ]
+    const user = { id: "new-user", role: "user", created_at: at,
+      content: "Follow up on these details in the long conversation. ".repeat(9).trim() }
+    const observation = await openProcessFixture(page, history, true)
+    const receipt = deferred()
+    const checkpoint = deferred()
+    let submitted = false
+    await page.route("**/api/v1/chat", async (route) => {
+      submitted = true
+      await receipt.promise
+      await route.fulfill({ json: { session_id: sessionId, status: "started", message_id: user.id } })
+    })
+    await page.route(`**/api/v1/history/${sessionId}*`, async (route) => {
+      if (submitted) await checkpoint.promise
+      await route.fulfill({ json: { session_id: sessionId, messages: submitted ? [...history, user] : history } })
+    })
+    let agent: WebSocketRoute | undefined
+    let seq = 0
+    await page.routeWebSocket(/.*/, (socket) => socket.onMessage((raw) => {
+      const frame = JSON.parse(String(raw))
+      if (frame.type === "hello") socket.send(JSON.stringify({ type: "welcome" }))
+      if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong" }))
+      if (frame.type === "subscribe" && frame.ch === `agent.${sessionId}`) agent = socket
+    }))
+    const emit = (type: string, content: string) => agent!.send(JSON.stringify({ ch: `agent.${sessionId}`, seq: ++seq, event: { type, content } }))
+
+    await page.goto(standaloneScenario.entryUrl)
+    const viewport = page.locator("[data-chat-body] [data-history-viewport]")
+    const fold = viewport.locator('[data-turn-collapse="collapsed-turn-previous-answer"] [data-turn-toggle]')
+    const thought = viewport.locator('[data-expansion-key="activity-live-0"] [data-process-brief]')
+    await expect(fold).toBeInViewport()
+    try {
+      await page.getByRole("textbox", { name: "消息", exact: true }).fill(user.content)
+      await page.getByRole("button", { name: "发送消息", exact: true }).click()
+      await expect.poll(() => submitted).toBe(true)
+      await expect(thought).toHaveText("思考中…")
+      await expect(fold).toHaveAttribute("aria-expanded", "false")
+      receipt.resolve()
+      await expect(viewport.locator("[data-pending-user-message]")).toBeVisible()
+      await expect.poll(() => !!agent).toBe(true)
+      // The composer switches to its running controls at admission.
+      await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()
+      await expect.poll(() => viewport.evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight)).toBeLessThanOrEqual(2)
+
+      // Sample every frame across reasoning updates and the pending-to-saved
+      // replacement. An eventual-position assertion misses a one-frame bounce.
+      const trace = await viewport.evaluateHandle((element) => {
+        const bounds = () => {
+          const rows = element.querySelectorAll('[data-pending-user-message] article, [data-message-row="new-user"] article')
+          if (rows.length !== 1) return null
+          const rect = rows[0].getBoundingClientRect()
+          return [rect.width, rect.height, element.getBoundingClientRect().bottom - rect.bottom]
+        }
+        const initial = bounds()!
+        let frames = 0, missing = 0, maxShift = 0, raf = 0
+        const sample = () => {
+          const row = bounds()
+          frames += 1
+          if (!row) missing += 1
+          else maxShift = Math.max(maxShift, ...row.map((value, index) => Math.abs(value - initial[index])))
+          raf = requestAnimationFrame(sample)
+        }
+        sample()
+        return { stop() { cancelAnimationFrame(raf); return { frames, missing, maxShift } } }
+      })
+      emit("reasoning_token", "First thought.")
+      await expect(thought).toHaveText("First thought.")
+      emit("reasoning_token", "\n" + "Thinking through this step. ".repeat(24))
+      await expect(thought).toHaveText("Thinking through this step.")
+      checkpoint.resolve()
+      await expect(viewport.locator('[data-message-row="new-user"]')).toContainText(user.content)
+      await expect(viewport.locator("[data-pending-user-message]")).toHaveCount(0)
+      emit("reasoning_token", "\nAnother check.")
+      await expect(thought).toHaveText("Another check.")
+      const screenshot = info.outputPath("thinking.png")
+      await page.screenshot({ path: screenshot })
+      await info.attach("Thinking with a reconciled user message", { path: screenshot, contentType: "image/png" })
+      const result = await trace.evaluate((probe) => probe.stop())
+      expect(result.frames).toBeGreaterThan(1)
+      expect(result.missing).toBe(0)
+      expect(result.maxShift).toBeLessThanOrEqual(2)
+      await expect(fold).toHaveAttribute("aria-expanded", "false")
+      emit("token", "First visible reply.")
+      await expect(viewport.getByText("First visible reply.", { exact: true })).toBeInViewport()
+      expect(observation.pageErrors).toEqual([])
+    } finally {
+      receipt.resolve()
+      checkpoint.resolve()
+    }
+  })
 }
 
 async function observeSubmittedUser(transcript: Locator, persistedMessageId: string) {
@@ -207,7 +312,7 @@ for (const receiptHasMessageId of [true, false]) {
         await submissionAck.promise
         admitted = true
         await route.fulfill({ json: {
-          session_id: sessionId, status: "success",
+          session_id: sessionId, status: "started",
           ...(receiptHasMessageId ? { message_id: admittedId } : {}),
         } })
       })
@@ -551,6 +656,50 @@ for (const reducedMotion of [false, true]) {
   })
 }
 
+test("user-to-final duration and tokens stay with the completed turn after reload", async ({ page }, testInfo) => {
+  const history = [
+    { id: "old-user", role: "user", content: "Earlier request", created_at: at },
+    { id: "old-reply", role: "assistant", phase: "final_answer", content: "Earlier reply",
+      created_at: "2026-10-06T00:00:02.000Z" },
+    { id: "tool-user", role: "user", content: "Read the result", created_at: at },
+    { id: "tool-call", role: "assistant", content: "", created_at: "2026-10-06T00:00:04.000Z",
+      tool_calls: [{ id: "read", function: { name: "Read", arguments: "{}" } }] },
+    { id: "tool-result", role: "tool", tool_call_id: "read", content: "Read complete.",
+      created_at: "2026-10-06T00:00:09.000Z" },
+    { id: "tool-reply", role: "assistant", phase: "final_answer", content: "The result is ready.",
+      created_at: "2026-10-06T00:00:12.000Z",
+      metadata: { turn_stats: { completed_at: "2026-10-06T00:00:26.000Z", total_tokens: 1_234 } } },
+    { id: "direct-user", role: "user", content: "Confirm it", created_at: "2026-10-06T00:00:41.000Z" },
+    { id: "direct-reply", role: "assistant", phase: "final_answer", content: "Confirmed.",
+      created_at: "2026-10-06T00:00:45.000Z",
+      metadata: { turn_stats: { completed_at: "2026-10-06T00:00:50.000Z", total_tokens: 320 } } },
+  ]
+  const observation = await openProcessFixture(page, history, true)
+  await page.goto(standaloneScenario.entryUrl)
+  const transcript = page.locator("[data-message-list-content]").first()
+  const divider = transcript.locator("[data-turn-toggle]")
+  const stats = (id: string) => transcript.locator(`[data-message-row="${id}"] [data-turn-stats]`)
+  const expectStats = async () => {
+    await expect(divider).toHaveAccessibleName("处理了 26秒 · 1 次工具调用 · 1,234 个 token")
+    await expect(stats("direct-reply")).toHaveText("320 个 token")
+    await expect(stats("old-reply")).toHaveCount(0)
+    await expect(stats("tool-reply")).toHaveCount(0)
+  }
+
+  await expectStats()
+  await divider.click()
+  await expect(divider).toHaveAttribute("aria-expanded", "true")
+  await expectStats()
+  await page.reload()
+  await expect(divider).toHaveAttribute("aria-expanded", "false")
+  await expectStats()
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.consoleErrors).toEqual([])
+  await testInfo.attach("Turn duration and token totals", {
+    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+  })
+})
+
 test("completed history merges tools and reasoning while preserving each assistant body", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" })
   const firstReasoning = "Saved initial reasoning remains complete."
@@ -580,10 +729,11 @@ test("completed history merges tools and reasoning while preserving each assista
   const divider = transcript.locator("[data-turn-toggle]")
   await expect(divider).toHaveCount(1)
   await expect(divider).toHaveAttribute("aria-expanded", "false")
-  // The folded middle stays mounted for disclosure; only the conclusion is visible.
-  await expect(divider).toHaveAccessibleName("处理了 12秒 · 3 次工具调用")
+  // The divider and final answer mount before the reader requests any detailed rows.
+  await expect(divider).toHaveAccessibleName("处理了 14秒 · 3 次工具调用")
   const fold = transcript.locator("[data-turn-collapse]")
   await expect(fold.locator(".turn-collapse-content")).toHaveAttribute("inert", "")
+  await expect(fold.locator("[data-process-activity], [data-message-row]")).toHaveCount(0)
   const visibleAssistantBodies = transcript.locator('[data-message-role="assistant"]:visible')
   await expect(visibleAssistantBodies).toHaveCount(1)
   await expect(visibleAssistantBodies).toContainText(secondBody)
@@ -610,8 +760,7 @@ test("completed history merges tools and reasoning while preserving each assista
   const processes = transcript.locator("[data-process-activity]")
   await expect(processes).toHaveCount(2)
   for (let index = 0; index < 2; index += 1) {
-    // Timestamped turns expose each activity's own elapsed label.
-    await expect(processes.nth(index).locator("[data-process-toggle]")).toHaveAccessibleName(/处理了 \d+秒/)
+    await expect(processes.nth(index).locator("[data-process-toggle]")).toHaveAccessibleName("处理过程")
     await expect(processes.nth(index).locator("[data-process-toggle]")).toHaveAttribute("aria-expanded", "false")
   }
   await expect(processes.first().locator("[data-process-brief]")).toHaveText(secondReasoning)
@@ -645,6 +794,12 @@ test("completed history merges tools and reasoning while preserving each assista
   await expect(fold.locator(`[data-message-row="saved-body-one"]`)).toContainText(firstBody)
   await expect(fold.locator('[data-message-role="assistant"]')).toHaveCount(1)
   await expect(fold.locator("[data-message-actions]")).toHaveCount(0)
+  const inspected = await firstThoughts.first().elementHandle()
+  await divider.click()
+  await expect(fold.locator(".turn-collapse-content")).toHaveAttribute("inert", "")
+  await divider.press("Enter")
+  await expect(firstThoughts.first()).toBeVisible()
+  expect(await firstThoughts.first().evaluate((region, previous) => region === previous, inspected)).toBe(true)
   expect(observation.pageErrors).toEqual([])
   expect(observation.consoleErrors).toEqual([])
 })
@@ -701,7 +856,7 @@ test("saved background progress stays visible on reload until the final answer",
   await expect(fold).toHaveCount(1)
   await expect(divider).toHaveCount(1)
   await expect(divider).toHaveAttribute("aria-expanded", "false")
-  await expect(fold.locator('[data-message-row="background-progress"]')).toHaveCount(1)
+  await expect(fold.locator('[data-message-row="background-progress"]')).toHaveCount(0)
   await expect(transcript.getByText(finalBody, { exact: true })).toBeVisible()
   await testInfo.attach("Progress folded after the final reply", {
     body: await page.screenshot({ animations: "disabled" }),

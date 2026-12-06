@@ -74,12 +74,6 @@ export function createInlineActorStatus(options: {
     renderProbe.count("subagent.place")
     return placeSubAgents(origins(), view().agents, firstMessageAt())
   })
-  const [expanded, setExpanded] = createSignal<ReadonlySet<string>>(new Set())
-  const toggle = (id: string) => setExpanded((prior) => {
-    const next = new Set(prior)
-    if (!next.delete(id)) next.add(id)
-    return next
-  })
   const deferredNotice = createMemo(() => {
     const { error, gapReason } = state()
     return visibleSnapshot() && (error || gapReason) ? rootId() : null
@@ -96,5 +90,5 @@ export function createInlineActorStatus(options: {
     return state().error || (state().gapReason
       ? text("agent_structure_cannot_be_confirmed_right_now_reload_st_2ba610a7") : null)
   })
-  return { groups, expanded, toggle, error, refresh }
+  return { groups, error, refresh }
 }

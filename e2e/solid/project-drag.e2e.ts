@@ -111,6 +111,11 @@ async function gestureDrop(
 ) {
   await grip.scrollIntoViewIfNeeded()
   await expect(target).toBeVisible()
+  if (touch) {
+    // Start with the destination away from the edge of the scrollable drawer.
+    await target.evaluate((element) => element.scrollIntoView({ block: "center", behavior: "instant" }))
+    await expect(grip).toBeInViewport()
+  }
   const start = (await grip.boundingBox())!
   const end = (await target.boundingBox())!
   const from = { x: start.x + start.width / 2, y: start.y + start.height / 2 }
@@ -124,6 +129,10 @@ async function gestureDrop(
       for (let step = 1; step <= 10; step += 1) await session.send("Input.dispatchTouchEvent", {
         type: "touchMove",
         touchPoints: touchPoint(from.x + (to.x - from.x) * step / 10, from.y + (to.y - from.y) * step / 10),
+      })
+      const liveTarget = (await target.boundingBox())!
+      await session.send("Input.dispatchTouchEvent", { type: "touchMove",
+        touchPoints: touchPoint(liveTarget.x + liveTarget.width / 2, liveTarget.y + liveTarget.height * relativeY),
       })
       await expect(bucket).toHaveAttribute("data-drop-active", "true")
       await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
@@ -211,9 +220,8 @@ for (const { label, projectId, sectionId, recent, older, queued } of [
       await acknowledged.promise
       return route.fulfill(queued
         ? { status: 202, json: { id: body.id, activation_pending: false } }
-        : { status: 201, json: { session_id: recent, message_id: "submitted-input", status: "success" } })
+        : { status: 201, json: { session_id: recent, message_id: "submitted-input", status: "started", run_id: "fixture-run" } })
     })
-    await page.route(`**/api/v1/execute/${recent}`, (route) => route.fulfill({ json: { status: "started", session_id: recent, run_id: "fixture-run" } }))
 
     try {
       await page.goto(entryUrl)

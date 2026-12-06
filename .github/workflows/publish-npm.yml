@@ -59,13 +59,13 @@ jobs:
 
     steps:
       - name: Check out exact publication control source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Set up current npm
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -99,7 +99,7 @@ jobs:
 
       - name: Upload the run-bound release source receipt
         id: receipt
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-source-receipt-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-source-receipt.json
@@ -154,7 +154,7 @@ jobs:
           NODE
 
       - name: Check out exact source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.source_sha }}
           persist-credentials: false
@@ -168,7 +168,7 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=all)"
 
       - name: Set up publishing Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
@@ -249,7 +249,7 @@ jobs:
           cp -- "${PACKED_FILENAME}" "${RUNNER_TEMP}/pack.json" "${RUNNER_TEMP}/release-package/"
 
       - name: Retain the original final tarball and pack identity
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: frontend-release-${{ github.run_id }}
           path: ${{ runner.temp }}/release-package
@@ -271,24 +271,24 @@ jobs:
       LOTUS_NEXT_EXPECTED_SOURCE_REVISION: ${{ needs.preflight.outputs.source_sha }}
     steps:
       - name: Check out only the original publication controls
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.preflight.outputs.workflow_sha }}
           persist-credentials: false
       - name: Set up publishing Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
           scope: "@bigduu"
           package-manager-cache: false
       - name: Download the original final tarball
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: frontend-release-${{ github.run_id }}
           path: ${{ runner.temp }}/release-package
       - name: Download the run-bound release source receipt
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.preflight.outputs.source_receipt_artifact_id }}
           path: ${{ runner.temp }}/accepted-source
@@ -317,6 +317,8 @@ jobs:
           const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/accepted-source/release-source-receipt.json"))
           for (const [key, value] of Object.entries({ sourceSha: process.env.LOTUS_NEXT_EXPECTED_SOURCE_REVISION,
             version: process.env.LOTUS_NEXT_RELEASE_VERSION, workflowSha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID })) assert.equal(source[key], value)
+          assert.match(source.npmTag, /^(?:latest|chat-cutover-[0-9]+-[0-9]+-[0-9]+)$/)
+          appendFileSync(process.env.GITHUB_ENV, `LOTUS_NEXT_NPM_DIST_TAG=${source.npmTag}\n`)
           assert.ok(Number(source.runAttempt) > 0 && Number(source.runAttempt) <= Number(process.env.GITHUB_RUN_ATTEMPT))
           NODE
       - name: Verify the exact local tarball
@@ -354,16 +356,23 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; const source=JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/fresh-release-source-receipt.json")); assert.equal(source.npmTag, process.env.LOTUS_NEXT_NPM_DIST_TAG)'
           if npm view "@bigduu/lotus-next@${LOTUS_NEXT_RELEASE_VERSION}" dist --json > "${RUNNER_TEMP}/existing-version.json" 2> "${RUNNER_TEMP}/publish-vacancy.err"; then
             echo "Verify the existing version against the original tarball below."
           else
             grep -q E404 "${RUNNER_TEMP}/publish-vacancy.err"
             test -n "${NODE_AUTH_TOKEN}"
-            npm publish "${PACKED_FILENAME}" --ignore-scripts --provenance --access public
+            npm publish "${PACKED_FILENAME}" --ignore-scripts --provenance --access public --tag "${LOTUS_NEXT_NPM_DIST_TAG}"
           fi
 
       - name: Wait for the immutable registry version
         run: node scripts/wait-for-registry-version.mjs "@bigduu/lotus-next" "${LOTUS_NEXT_RELEASE_VERSION}"
+
+      - name: Verify the paired package tag in the registry
+        run: |
+          if [[ "${LOTUS_NEXT_NPM_DIST_TAG}" != latest ]]; then
+            test "$(npm view "@bigduu/lotus-next@${LOTUS_NEXT_NPM_DIST_TAG}" version --prefer-online)" = "${LOTUS_NEXT_RELEASE_VERSION}"
+          fi
 
       - name: Download and verify the registry copy
         env:
@@ -487,7 +496,7 @@ jobs:
           NODE
 
       - name: Upload the verified publication source receipt
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: publication-source-receipt
           path: ${{ runner.temp }}/publication-source-receipt.json

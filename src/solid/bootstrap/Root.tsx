@@ -1,4 +1,5 @@
-import { createContext, createSignal, Match, onSettled, Switch, useContext } from "solid-js"
+import { lazy, createContext, createSignal, Match, onSettled, Switch, useContext } from "solid-js"
+import { readGuestDiscussionUrl } from "@services/discussionGuests"
 import type { JSX } from "@solidjs/web"
 import { Loader2 } from "@lucide/solid"
 import i18n, { i18nReady } from "@shared/i18n/runtime"
@@ -19,12 +20,27 @@ import { ComposerDraftOriginContext } from "./composerDraftOrigin"
 
 const OwnerAccessContext = createContext(false)
 const BambooVersionContext = createContext<string | null>(null)
+const BambooCapabilitiesContext = createContext<readonly string[]>([])
 
 export const useOwnerAccess = () => useContext(OwnerAccessContext)
 export const useBambooVersion = () => useContext(BambooVersionContext)
+export const useBambooCapabilities = () => useContext(BambooCapabilitiesContext)
+
+const GuestDiscussion = lazy(
+  () => i18nReady.then(() => import("../shell/GuestDiscussion")),
+  { export: "GuestDiscussion" },
+)
 
 /** Load this root after the canonical runtime is installed by the entry point. */
 export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) {
+  const url = new URL(window.location.href)
+  if (url.searchParams.get("discussion") === "guest") {
+    return <GuestDiscussion address={readGuestDiscussionUrl(url)} />
+  }
+  return <OwnerRoot renderApp={props.renderApp} />
+}
+
+function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) {
   const runtime = getRuntimeConfig()
   const sidecarStartup = runtime.host.capabilities.sidecarBackend
   const [view, setView] = createSignal<RootView>({ kind: "loading" })
@@ -35,6 +51,7 @@ export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Elem
   }
   const [draftOrigin, setDraftOrigin] = createSignal<string | null>(null)
   const [bambooVersion, setBambooVersion] = createSignal<string | null>(null)
+  const [capabilities, setCapabilities] = createSignal<readonly string[]>([])
   const endDraftScope = () => {
     setDraftOrigin(null)
     discardComposerDrafts()
@@ -48,8 +65,9 @@ export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Elem
       }
       setView(next)
     },
-    onReadyRequestState: (state, version) => {
+    onReadyRequestState: (state, version, advertised) => {
       setBambooVersion(version ?? null)
+      setCapabilities(advertised)
       const origin = resolveComposerDraftOrigin(
         state, runtime.endpointSource === "tauri-sidecar", window.location, Boolean(window.opener) || window.top !== window,
       )
@@ -132,9 +150,11 @@ export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Elem
         {(current) => (
           <OwnerAccessContext value={current.ownerAccess}>
             <BambooVersionContext value={bambooVersion()}>
-              <ComposerDraftOriginContext value={draftOrigin}>
-                {props.renderApp(current.ownerAccess)}
-              </ComposerDraftOriginContext>
+              <BambooCapabilitiesContext value={capabilities()}>
+                <ComposerDraftOriginContext value={draftOrigin}>
+                  {props.renderApp(current.ownerAccess)}
+                </ComposerDraftOriginContext>
+              </BambooCapabilitiesContext>
             </BambooVersionContext>
           </OwnerAccessContext>
         )}

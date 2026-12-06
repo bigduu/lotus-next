@@ -1,7 +1,7 @@
 import { Monitor, Moon, Sun } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { changeLocale } from "@shared/i18n/runtime"
-import { isSupportedAppLocale } from "@shared/i18n/types"
+import { APP_LOCALE_NATIVE_NAMES, isSupportedAppLocale, SUPPORTED_APP_LOCALES } from "@shared/i18n/types"
 import { themeStore } from "@shared/store/themeState"
 import { experienceModeStore } from "@shared/store/experienceModeState"
 import { getUserMessageColors, USER_MESSAGE_COLOR_PRESETS } from "@shared/theme/userMessageColors"
@@ -77,12 +77,9 @@ export function SettingsGeneral(props: { ownerAccess: boolean }) {
                 void changeLocale(next, { persist: true }).catch(() => setLanguageError(true))
               }}
             >
-              <option value="en-US">English</option>
-              <option value="zh-CN">简体中文</option>
-              <option value="zh-TW">繁體中文</option>
-              <option value="fr-FR">Français</option>
-              <option value="ja-JP">日本語</option>
-              <option value="hi-IN">हिन्दी</option>
+              <For each={SUPPORTED_APP_LOCALES}>{language =>
+                <option value={language}>{APP_LOCALE_NATIVE_NAMES[language]}</option>
+              }</For>
             </select>
             {languageError() && <p role="alert" class="mt-2 text-xs text-destructive">{uiText("language_load_failed")}</p>}
           </div>

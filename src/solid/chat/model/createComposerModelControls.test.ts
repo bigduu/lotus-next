@@ -30,13 +30,13 @@ function savedChat(id = "session-1", fields: Partial<ChatItem> = {}): ChatItem {
   }
 }
 
-function mountModels(initial: ChatItem | null = null) {
+function mountModels(initial: ChatItem | null = null, liveModelSelection = false) {
   const [current, setCurrent] = createSignal(initial)
   const sessionId = () => current()?.id ?? null
   const id = initial?.id
   if (id && initial?.kind === "root") {
     vi.spyOn(agentClient, "getSession").mockResolvedValue({ session: {
-      id, kind: "root", root_orchestration_only: false, thinking_mode: "standard",
+      id, kind: "root", live_model_selection: liveModelSelection, root_orchestration_only: false, thinking_mode: "standard",
       root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64), is_running: initial.isRunning,
     } } as Awaited<ReturnType<typeof agentClient.getSession>>)
   }
@@ -121,7 +121,7 @@ it("saves a same-name model from a different provider and locks admission until 
   const saving = controls.chooseModel(selected)
   flush()
   try {
-    expect(save).toHaveBeenCalledExactlyOnceWith(chat.id, selected)
+    expect(save).toHaveBeenCalledExactlyOnceWith(chat.id, selected, false)
     expect(controls.model).toBe("same-model")
     expect(controls.modelProvider).toBe("first")
     expect(controls.modelDisabled).toBe(true)
@@ -180,7 +180,7 @@ it.each(["empty", "unavailable"] as const)("omits model options when admission i
   expect(controls.modelGroups).toEqual([])
 })
 
-it("does not write a model choice during an active run", async () => {
+it("keeps running model controls locked for older hosts", async () => {
   const draftModel = { provider: "first", model: "first-model" }
   appStore.setState({ selectedModel: draftModel })
   const save = vi.spyOn(appStore.getState(), "changeSessionModel").mockResolvedValue(undefined)
@@ -190,6 +190,28 @@ it("does not write a model choice during an active run", async () => {
   await controls.chooseModel({ provider: "first", model: "second-model" })
   expect(save).not.toHaveBeenCalled()
   expect(appStore.getState().selectedModel).toEqual(draftModel)
+})
+
+it.each(["child", undefined] as const)("reads an active child capability once when its listed kind is %s", async (kind) => {
+  const chat = savedChat("active-child", { kind, isRunning: true })
+  const detail = vi.spyOn(agentClient, "getSession").mockResolvedValue({ session: {
+    id: chat.id, kind: "child", live_model_selection: true, is_running: true,
+  } } as Awaited<ReturnType<typeof agentClient.getSession>>)
+  const { controls, setCurrent } = mountModels(chat)
+  await vi.waitFor(() => expect(controls.modelDisabled).toBe(false))
+  setCurrent({ ...chat, title: "new title" })
+  flush()
+  expect(detail).toHaveBeenCalledOnce()
+})
+
+it("saves a different model while an active host supports live selection", async () => {
+  const model = { provider: "first", model: "second-model" }
+  const save = vi.spyOn(appStore.getState(), "changeSessionModel").mockResolvedValue(undefined)
+  admit([provider("first", ["first-model", "second-model"])])
+  const { controls } = mountModels(savedChat("running", { isRunning: true }), true)
+  await vi.waitFor(() => expect(controls.modelDisabled).toBe(false))
+  await controls.chooseModel(model)
+  expect(save).toHaveBeenCalledExactlyOnceWith("running", model, true)
 })
 
 it("discards an old model error after navigation away and back to the same session", async () => {
@@ -204,10 +226,11 @@ it("discards an old model error after navigation away and back to the same sessi
   const { controls, setCurrent } = mountModels(origin)
   const changing = controls.chooseModel(desired)
   flush()
-  expect(save).toHaveBeenCalledExactlyOnceWith("A", desired)
+  expect(save).toHaveBeenCalledExactlyOnceWith("A", desired, false)
   expect(controls.busy).toBe(true)
   setCurrent(savedChat("B", { kind: "child" }))
   flush()
+  expect(controls.pendingSessionId).toBe("A")
   setCurrent(origin)
   flush()
   reject(new Error("A's old model save failed"))

@@ -50,7 +50,8 @@ async function prepare(page: Page, baseURL: string, modelChoice = false) {
     const requested = new URL(route.request().url()).pathname.split("/").at(-1)
     return route.fulfill({ json: { session_id: requested, messages: requested === id ? messages : [] } })
   })
-  await page.route(`**/api/v1/execute/${id}`, (route) => {
+  await page.route("**/api/v1/chat", (route) => {
+    expect(route.request().postDataJSON()).toMatchObject({action: "resume", session_id: id})
     requests.push({ path: "execute" })
     return route.fulfill({ json: { session_id: id, status: "started", run_id: "solid-message-actions-run" } })
   })
@@ -146,6 +147,166 @@ test("regenerates only the latest reply after a truncate receipt for the exact s
     { path: "execute" },
   ])
   expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("reviews feedback on an earlier answer and retains both answers after the explicit retry", async ({ page, baseURL, isMobile }, testInfo) => {
+  const fixture = await prepare(page, baseURL!)
+  const alternative = "已按所选回答给出另一版"
+  const alternativeId = "feedback-alternative-answer"
+  const requestId = "feedback-retry-request"
+  fixture.messages.push(
+    { id: "next-question", role: "user", content: "另一个问题", created_at: "2026-09-03T00:00:01Z" },
+    { id: "next-answer", role: "assistant", content: "与重试无关的回答", phase: "final_answer", created_at: "2026-09-03T00:00:02Z" },
+  )
+  await page.route("**/api/v1/chat", async (route) => {
+    const body = route.request().postDataJSON()
+    fixture.requests.push({ path: "chat", body })
+    fixture.messages.push(
+      { id: requestId, role: "user", content: body.message, created_at: "2026-09-03T00:00:03Z" },
+      { id: alternativeId, role: "assistant", content: alternative, phase: "final_answer", created_at: "2026-09-03T00:00:04Z" },
+    )
+    await route.fulfill({ json: { session_id: id, status: "completed", message_id: requestId, run_id: "feedback-retry-run" } })
+  })
+  await page.reload()
+  const editor = page.locator("#lotus-message-input")
+  await editor.fill("保留普通草稿")
+  await (await openMenu(page, answer)).getByRole("menuitem", { name: "反馈并重试" }).click()
+  const dialog = page.getByRole("dialog", { name: "重试这条回答" })
+  await expect(dialog.getByRole("blockquote")).toContainText("保留 Markdown")
+  await expect(dialog).not.toContainText("与重试无关的回答")
+  const improvement = dialog.getByRole("button", { name: "需改进", exact: true })
+  await improvement.click()
+  await expect(improvement).toHaveAttribute("aria-pressed", "true")
+  await dialog.getByRole("textbox", { name: "补充说明（可选）" }).fill("请用两句简短的话。")
+  expect(fixture.requests).toEqual([])
+  await testInfo.attach("answer-feedback-review", { body: await page.screenshot(), contentType: "image/png" })
+  const confirm = dialog.getByRole("button", { name: "重试回答", exact: true })
+  if (isMobile) await confirm.click()
+  else {
+    await confirm.focus()
+    await confirm.press("Enter")
+  }
+  await expect(dialog).toBeHidden()
+  await expect(editor).toBeFocused()
+  await expect(page.locator(`[data-message-row="${alternativeId}"]`)).toContainText(alternative)
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  await expect(editor).toContainText("保留普通草稿")
+  expect(fixture.requests).toEqual([{ path: "chat", body: expect.objectContaining({
+    session_id: id, message: expect.stringContaining(`原回答 ID ${answer}`),
+  }) }])
+  const request = fixture.requests[0].body as { message: string }
+  expect(request.message).toContain("这条回答需要改进。")
+  expect(request.message).toContain("请用两句简短的话。")
+  expect(request.message).not.toContain("与重试无关的回答")
+
+  await page.reload()
+  await expect(page.locator(`[data-message-row="${alternativeId}"]`)).toContainText(alternative)
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("cancels without a write and retries an unconfirmed unrated request with the same identity", async ({ page, baseURL, isMobile }) => {
+  const fixture = await prepare(page, baseURL!)
+  const ids: Array<string | undefined> = []
+  let admit = false
+  await page.route("**/api/v1/chat", async (route) => {
+    const body = route.request().postDataJSON()
+    ids.push(route.request().headers()["idempotency-key"])
+    fixture.requests.push({ path: "chat", body })
+    if (!admit) return route.fulfill({ status: 503, json: { message: "Unavailable for this request" } })
+    return route.fulfill({ json: { session_id: id, status: "completed", message_id: "unrated-retry", run_id: "unrated-retry-run" } })
+  })
+  const open = async () => (await openMenu(page, answer)).getByRole("menuitem", { name: "反馈并重试" }).click()
+  const dialog = page.getByRole("dialog", { name: "重试这条回答" })
+  const note = dialog.getByRole("textbox", { name: "补充说明（可选）" })
+  await open()
+  await dialog.getByRole("button", { name: "有帮助", exact: true }).click()
+  await note.fill("丢弃这条说明")
+  if (isMobile) await dialog.getByRole("button", { name: "取消", exact: true }).click()
+  else await note.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(actions(page, answer).getByRole("button", { name: "更多消息操作" })).toBeFocused()
+  expect(fixture.requests).toEqual([])
+
+  await open()
+  await expect(dialog.getByRole("button", { pressed: true })).toHaveCount(0)
+  await expect(note).toHaveValue("")
+  await note.fill("从另一个角度回答。")
+  const retry = dialog.getByRole("button", { name: "重试回答", exact: true })
+  await retry.click()
+  await expect(dialog.getByRole("alert")).toContainText("暂未收到服务器确认")
+  await expect(note).toHaveValue("从另一个角度回答。")
+  await expect(note).toHaveJSProperty("readOnly", true)
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  expect(fixture.requests).toHaveLength(1)
+  const first = fixture.requests[0].body as { session_id: string; message: string }
+  expect(first.session_id).toBe(id)
+  expect(first.message).toContain("从另一个角度回答。")
+  expect(first.message).not.toContain("丢弃这条说明")
+  expect(first.message).not.toContain("有用的部分")
+  expect(first.message).not.toContain("需要改进")
+  expect(ids[0]).toBeTruthy()
+
+  admit = true
+  await retry.click()
+  await expect(dialog).toBeHidden()
+  expect(fixture.requests).toEqual([fixture.requests[0], fixture.requests[0]])
+  expect(ids).toEqual([ids[0], ids[0]])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("waits for the new model to be saved before admitting an answer retry", async ({ page, baseURL }) => {
+  const fixture = await prepare(page, baseURL!, true)
+  let acknowledge!: () => void
+  const pendingModel = new Promise<void>((resolve) => { acknowledge = resolve })
+  await page.route(`**/api/v1/sessions/${id}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    const body = route.request().postDataJSON()
+    fixture.requests.push({ path: "model", body })
+    await pendingModel
+    fixture.sessions[0] = { ...fixture.sessions[0], model: body.model, model_ref: body.model_ref }
+    return route.fulfill({ status: 204 })
+  })
+  await page.route("**/api/v1/chat", async (route) => {
+    fixture.requests.push({ path: "chat", body: route.request().postDataJSON() })
+    return route.fulfill({ json: { session_id: id, status: "completed", message_id: "new-model-retry", run_id: "new-model-retry-run" } })
+  })
+  try {
+    await page.getByTestId("model-effort-picker").click()
+    await page.getByTestId("model-picker-model").click()
+    await page.getByRole("button", { name: "alternate-model", exact: true }).click()
+    await expect.poll(() => fixture.requests.map((request) => request.path)).toEqual(["model"])
+    await expect((await openMenu(page, answer)).getByRole("menuitem", { name: "反馈并重试" })).toBeDisabled()
+    expect(fixture.requests).toHaveLength(1)
+  } finally {
+    acknowledge()
+  }
+  await page.getByRole("menuitem", { name: "反馈并重试" }).click()
+  await page.getByRole("dialog", { name: "重试这条回答" }).getByRole("button", { name: "重试回答", exact: true }).click()
+  await expect.poll(() => fixture.requests).toEqual([
+    { path: "model", body: expect.objectContaining({ model_ref: { provider: "fixture-provider", model: "alternate-model" } }) },
+    { path: "chat", body: expect.objectContaining({ session_id: id, model_ref: { provider: "fixture-provider", model: "alternate-model" } }) },
+  ])
+})
+
+test("keeps the earlier attempt unconfirmed when its request settings change", async ({ page, baseURL }) => {
+  const fixture = await prepare(page, baseURL!)
+  await page.route("**/api/v1/chat", (route) => {
+    fixture.requests.push({ path: "chat", body: route.request().postDataJSON() })
+    return route.abort("failed")
+  })
+  await (await openMenu(page, answer)).getByRole("menuitem", { name: "反馈并重试" }).click()
+  const dialog = page.getByRole("dialog", { name: "重试这条回答" })
+  const retry = dialog.getByRole("button", { name: "重试回答", exact: true })
+  await retry.click()
+  await expect(dialog.getByRole("alert")).toContainText("暂未收到服务器确认")
+  expect(fixture.requests).toHaveLength(1)
+  await page.evaluate(() => localStorage.setItem("bamboo_system_prompt_enhancement", "Use short sentences."))
+  await retry.click()
+  await expect(dialog.getByRole("alert")).toContainText("请先在会话中确认上一次提交的结果")
+  expect(fixture.requests).toHaveLength(1)
+  await expect(retry).toBeDisabled()
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
 })
 
 test("deletes exactly the selected message and reloads the resulting history", async ({ page, baseURL }) => {

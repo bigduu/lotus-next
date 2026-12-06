@@ -5,7 +5,7 @@ import { cn } from "../../lib/utils"
 import { createElementVirtualizer } from "./createElementVirtualizer"
 
 const INITIAL_RECT = { width: 1024, height: 720 }
-const HISTORY_ROW_GAP = 8
+export const HISTORY_ROW_GAP = 8
 const STABLE_LAYOUT_FRAMES = 3
 
 export interface HistoryReadingAnchor {
@@ -38,21 +38,27 @@ export interface VirtualHistoryProps<T extends HistoryEntry> {
   onScroll?: () => void
 }
 
+function readingBounds(row: HTMLElement) {
+  return (row.querySelector("[data-history-reading-content]") ?? row).getBoundingClientRect()
+}
+
 /** Shared viewport for visible history rows, with app-owned message rendering. */
 export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProps<T>) {
   const [viewport, setViewport] = createSignal<HTMLDivElement | null>(null)
   const [scrollMargin, setScrollMargin] = createSignal(0)
   const [outsideHistory, setOutsideHistory] = createSignal(0)
   const [prepend, setPrepend] = createSignal<{ entries: readonly T[]; anchors: HistoryReadingAnchor[] } | null>(null)
+  const [initialAnchorRestored, setInitialAnchorRestored] = createSignal(false)
+  const restoringInitialAnchor = () => !!props.initialReadingAnchor && !initialAnchorRestored()
   const [initialBottom, setInitialBottom] = createSignal<"pending" | "aligning" | "ready">(
     untrack(() => props.initialContentReady && props.followingLatest && !props.initialReadingAnchor ? "pending" : "ready"),
   )
-  const preparingInitialHistory = () => initialBottom() === "aligning" && !!props.initialContentReady && props.followingLatest
+  const preparingInitialHistory = () => (initialBottom() === "aligning" && !!props.initialContentReady && props.followingLatest)
+    || (restoringInitialAnchor() && props.entries.length > 0 && !props.followingLatest)
   let scroller!: HTMLDivElement
   let prefix!: HTMLDivElement
   let history!: HTMLDivElement
   let suffix!: HTMLDivElement
-  let restored = false
   const preserveReading = () => props.preserveOnPrepend && !props.followingLatest
   const endPadding = () => preserveReading() ? outsideHistory() : 0
 
@@ -64,6 +70,17 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     return {
       count: entries.length,
       getScrollElement: () => element,
+      // Seed the first virtual window at the reading destination. A cached
+      // visit can render its rows before TanStack binds the scroll element.
+      initialOffset: () => {
+        const initialAnchor = props.initialReadingAnchor
+        const target = initialAnchor ? entries.findIndex((entry) => entry.key === initialAnchor.key) : -1
+        if (target < 0 && !props.followingLatest) return 0
+        const end = target < 0 ? entries.length : target
+        let offset = target >= 0 && initialAnchor ? initialAnchor.offset : 0
+        for (let i = 0; i < end; i++) offset += estimate(entries[i]) + HISTORY_ROW_GAP
+        return offset
+      },
       getItemKey: (index) => entries[index]?.key ?? index,
       estimateSize: (index) => entries[index] ? estimate(entries[index]) : 0,
       scrollMargin: scrollMargin(),
@@ -86,11 +103,24 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     }
   })
 
-  createEffect(() => props.followingLatest, (following) => {
-    // The sticky viewport owns end alignment while following. Deferring a
-    // second correction here can replay it after the reader scrolls away.
-    virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = following ? () => false : undefined
+  createEffect(() => props.followingLatest || restoringInitialAnchor(), (aligning) => {
+    // The bottom follower and the initial anchor restorer each own scrollTop
+    // while aligning. A deferred size correction would replay after either finishes.
+    virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = aligning ? () => false : undefined
   })
+
+  const measureRow = (element: HTMLDivElement | null) => {
+    virtualizer.measureRow(element)
+    const instance = virtualizer.instance
+    // TanStack defers new measurements while scrolling. A pinned transcript
+    // also generates scroll events, but needs the saved bubble's actual height
+    // in the same commit that removes its equally tall pending bubble.
+    if (!element || !props.followingLatest || !instance.isScrolling) return
+    const index = instance.indexFromElement(element)
+    if (!instance.itemSizeCache.has(instance.options.getItemKey(index))) {
+      instance.resizeItem(index, instance.options.measureElement(element, undefined, instance))
+    }
+  }
 
   onSettled(() => {
     const reportElement = props.onScrollElement
@@ -107,15 +137,8 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     registerCapture?.(() => {
       const entries = props.entries
       if (!entries.length) return
-      const top = scroller.getBoundingClientRect().top + scroller.clientTop
-      const anchors: HistoryReadingAnchor[] = []
       // Completing a partial turn can fold or rekey the first visible row.
-      // Keep the offsets of the nearby rows as fallbacks.
-      for (const row of history.querySelectorAll<HTMLElement>("[data-history-entry-key]")) {
-        const bounds = row.getBoundingClientRect()
-        const key = row.dataset.historyEntryKey
-        if (key && bounds.bottom > top) anchors.push({ key, offset: top - bounds.top })
-      }
+      const anchors = [...readingAnchors()]
       setPrepend(anchors.length ? { entries, anchors } : null)
     })
     const measureLayout = () => {
@@ -133,6 +156,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     observer?.observe(prefix)
     observer?.observe(suffix)
     return () => {
+      if (scroller.isConnected && scroller.clientHeight) reportReadingAnchor()
       observer?.disconnect()
       registerScroll?.(null)
       registerCapture?.(null)
@@ -191,14 +215,14 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       return { entries, viewport: viewport(), rebasing, initialAnchor: props.initialReadingAnchor }
     },
     ({ entries, viewport, rebasing, initialAnchor }) => {
-      if (!viewport || (!rebasing && (!initialAnchor || !entries.length || restored))) return
+      if (!viewport || (!rebasing && (!initialAnchor || !entries.length || initialAnchorRestored()))) return
       const view = viewport.ownerDocument.defaultView
       if (!view) return
       const indexes = new Map(entries.map((entry, index) => [entry.key, index]))
       const anchor = rebasing ? rebasing.anchors.find(({ key }) => indexes.has(key)) : initialAnchor
       const index = anchor && indexes.get(anchor.key)
       if (!anchor || index == null) {
-        restored = true
+        setInitialAnchorRestored(true)
         if (rebasing) setPrepend(null)
         else props.onMissingReadingAnchor?.()
         return
@@ -208,7 +232,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       let attempts = 0
       let stableFrames = 0
       const finish = () => {
-        restored = true
+        setInitialAnchorRestored(true)
         if (rebasing) setPrepend(null)
         listeners.abort()
         view.cancelAnimationFrame(frame)
@@ -222,7 +246,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         }
         const row = history.querySelector<HTMLElement>(`[data-index="${index}"]`)
         if (row?.dataset.historyEntryKey === anchor.key) {
-          const top = row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - viewport.clientTop
+          const top = readingBounds(row).top - viewport.getBoundingClientRect().top - viewport.clientTop
           const delta = top + anchor.offset
           // A fresh virtualizer has estimates for off-screen rows. Reconcile
           // the measured anchor after they mount instead of retaining the
@@ -258,16 +282,24 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     },
   )
 
+  function* readingAnchors(): Generator<HistoryReadingAnchor> {
+    const top = scroller.getBoundingClientRect().top + scroller.clientTop
+    for (const row of history.querySelectorAll<HTMLElement>("[data-history-entry-key]")) {
+      const bounds = readingBounds(row)
+      const key = row.dataset.historyEntryKey
+      if (key && bounds.bottom > top) yield { key, offset: top - bounds.top }
+    }
+  }
+
   const reportReadingAnchor = () => {
     const report = props.onReadingAnchor
-    if (!report || preparingInitialHistory() || (props.initialReadingAnchor && !restored) || prepend()) return
-    if (scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) {
+    if (!report || preparingInitialHistory() || restoringInitialAnchor() || prepend()) return
+    if (props.followingLatest || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2) {
       report(null)
       return
     }
-    const row = virtualizer.instance.getVirtualItemForOffset(scroller.scrollTop)
-    const key = row && props.entries[row.index]?.key
-    if (row && key) report({ key, offset: Math.max(0, scroller.scrollTop - row.start) })
+    const anchor = readingAnchors().next().value
+    if (anchor) report(anchor)
   }
 
   return (
@@ -292,7 +324,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
           style={{ height: `${Math.max(0, virtualizer.totalSize() - endPadding())}px` }}
         >
           <For each={virtualizer.items()} keyed={(row) => row.key}>{(row) => (
-            <HistoryRow row={row} scrollMargin={scrollMargin} measure={virtualizer.measureRow}>
+            <HistoryRow row={row} scrollMargin={scrollMargin} measure={measureRow}>
               {props.renderEntry(() => props.entries[row().index])}
             </HistoryRow>
           )}</For>

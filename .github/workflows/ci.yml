@@ -23,14 +23,14 @@ jobs:
       tested_tree: ${{ steps.source.outputs.tested_tree }}
     steps:
       - name: Check out the actual PR merge snapshot
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
 
       - name: Set up source verification Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -41,8 +41,16 @@ jobs:
           FEATURE_RECEIPT_PATH: ${{ runner.temp }}/feature-source.json
         run: node scripts/feature-acceptance.mjs source
 
+      - name: Check source documentation admission
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -B scripts/test_check_source_documentation.py
+          python3 -B scripts/check_source_documentation.py "$PR_BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD_SHA"
+
       - name: Preserve the run-bound feature source
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: feature-source
           overwrite: true
@@ -63,12 +71,12 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -95,7 +103,7 @@ jobs:
 
       - name: Share the verified exact-source artifact and inventory
         if: matrix.node == 24
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: browser-input-node-${{ matrix.node }}
           overwrite: true
@@ -124,12 +132,12 @@ jobs:
 
     steps:
       - name: Check out exact source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -139,7 +147,7 @@ jobs:
         run: npm ci
 
       - name: Restore the verified artifact and inventory for this Node lane
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: browser-input-node-${{ matrix.node }}
 
@@ -176,7 +184,7 @@ jobs:
 
       - name: Upload the independent shard receipt
         if: ${{ always() }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: browser-receipt-node-${{ matrix.node }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: browser-shard.json
@@ -185,7 +193,7 @@ jobs:
 
       - name: Upload browser evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-report-node-${{ matrix.node }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: |
@@ -202,18 +210,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out exact source
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           package-manager-cache: false
 
       - name: Collect independent shard receipts across attempts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: browser-receipt-*
           path: browser-receipts
@@ -226,7 +234,7 @@ jobs:
         run: node scripts/browser-shards.mjs summarize
 
       - name: Upload the complete browser summary
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: browser-summary-attempt-${{ github.run_attempt }}
           path: browser-summary.json
@@ -247,14 +255,14 @@ jobs:
       producer_attempt: ${{ steps.attempt.outputs.value }}
     steps:
       - name: Check out the actual PR merge snapshot
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -269,7 +277,7 @@ jobs:
         run: npm ci
 
       - name: Restore the verified Node 24 artifact and inventory
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: browser-input-node-24
 
@@ -277,7 +285,7 @@ jobs:
         run: node scripts/browser-shards.mjs check-source
 
       - name: Restore the original feature source receipt
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: feature-source
           path: ${{ runner.temp }}/accepted-feature-source
@@ -293,33 +301,80 @@ jobs:
 
       - name: Upload the original test package
         id: upload
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: real-bamboo-test-package
           path: ${{ runner.temp }}/feature-bamboo-package/
           if-no-files-found: error
           retention-days: 14
 
+  bamboo-candidate:
+    name: Prepare pinned Bamboo candidate
+    needs: source
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    env:
+      BAMBOO_E2E_REVISION: 0ccde9758fa825d5f9350d2fbf706e2510323f0d
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      binary_sha256: ${{ steps.build.outputs.sha256 }}
+      producer_attempt: ${{ steps.attempt.outputs.value }}
+    steps:
+      - name: Check out the actual PR merge snapshot
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check out the paired Bamboo revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bigduu/Bamboo-agent
+          ref: ${{ env.BAMBOO_E2E_REVISION }}
+          path: .e2e-bamboo
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build the exact Bamboo candidate
+        id: build
+        run: node scripts/feature-bamboo-candidate.mjs build .e2e-bamboo "${RUNNER_TEMP}/feature-bamboo-candidate"
+      - name: Record the Bamboo candidate producer attempt
+        id: attempt
+        run: echo "value=${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: Upload the verified Bamboo candidate
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: feature-bamboo-candidate
+          path: ${{ runner.temp }}/feature-bamboo-candidate/
+          if-no-files-found: error
+          retention-days: 14
+
   real-bamboo:
     name: Real Bamboo / Node 24
-    needs: [source, verify]
+    needs: [source, verify, bamboo-candidate]
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
     env:
-      BAMBOO_E2E_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
-      BAMBOO_E2E_HOST_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
+      BAMBOO_E2E_REVISION: 0ccde9758fa825d5f9350d2fbf706e2510323f0d
+      BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
+      BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
 
     steps:
       - name: Check out Lotus Next
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
 
       - name: Check out the paired Bamboo revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bigduu/Bamboo-agent
           ref: ${{ env.BAMBOO_E2E_REVISION }}
@@ -327,7 +382,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -337,9 +392,15 @@ jobs:
         run: npm ci
 
       - name: Restore the verified Node 24 artifact and inventory
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: browser-input-node-24
+
+      - name: Restore the pinned Bamboo candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.bamboo-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/feature-bamboo-candidate
 
       - name: Check the exact artifact source and inventory
         run: node scripts/browser-shards.mjs check-source
@@ -353,15 +414,15 @@ jobs:
       - name: Prepare the fixed verification browser
         run: node scripts/verification-browser.mjs prepare "${GITHUB_WORKSPACE}" "${RUNNER_TEMP}/verification-browser"
 
-      - name: Verify a real chat round trip with the pinned published Bamboo
+      - name: Verify a real chat round trip with the pinned Bamboo candidate
         env:
           BAMBOO_E2E_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
-          BAMBOO_E2E_HOST_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
+          BAMBOO_E2E_CANDIDATE_DIR: ${{ runner.temp }}/feature-bamboo-candidate
         run: node node_modules/@playwright/test/cli.js test --config="${RUNNER_TEMP}/verification-browser/real-bamboo.config.mjs"
 
       - name: Upload the verification browser identity
         if: ${{ always() }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: real-bamboo-verification-browser-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verification-browser/browser-identity.json
@@ -370,7 +431,7 @@ jobs:
 
       - name: Upload real Bamboo browser evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-report-real-bamboo-node-24-attempt-${{ github.run_attempt }}
           path: |
@@ -381,7 +442,7 @@ jobs:
 
   real-bamboo-surface:
     name: Real Bamboo ${{ matrix.mode }} / Node 24
-    needs: [source, verify, real-bamboo-package]
+    needs: [source, verify, real-bamboo-package, bamboo-candidate]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -394,22 +455,23 @@ jobs:
       actions: read
       contents: read
     env:
-      BAMBOO_E2E_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
-      BAMBOO_E2E_HOST_REVISION: 4786b7db862cabbebce49e288da62b284ccf5b72
+      BAMBOO_E2E_REVISION: 0ccde9758fa825d5f9350d2fbf706e2510323f0d
+      BAMBOO_CANDIDATE_PRODUCER_ATTEMPT: ${{ needs.bamboo-candidate.outputs.producer_attempt }}
+      BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}
       FEATURE_PACKAGE_ARTIFACT_ID: ${{ needs.real-bamboo-package.outputs.artifact_id }}
       FEATURE_PACKAGE_ARTIFACT_DIGEST: ${{ needs.real-bamboo-package.outputs.artifact_digest }}
       FEATURE_PACKAGE_PRODUCER_ATTEMPT: ${{ needs.real-bamboo-package.outputs.producer_attempt }}
 
     steps:
       - name: Check out Lotus Next
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
 
       - name: Check out the paired Bamboo revision
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bigduu/Bamboo-agent
           ref: ${{ env.BAMBOO_E2E_REVISION }}
@@ -417,7 +479,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -427,15 +489,21 @@ jobs:
         run: npm ci
 
       - name: Restore the verified Node 24 artifact and inventory
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: browser-input-node-24
 
       - name: Check the exact artifact source and inventory
         run: node scripts/browser-shards.mjs check-source
 
+      - name: Restore the pinned Bamboo candidate
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.bamboo-candidate.outputs.artifact_id }}
+          path: ${{ runner.temp }}/feature-bamboo-candidate
+
       - name: Restore the original feature source receipt
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: feature-source
           path: ${{ runner.temp }}/accepted-feature-source
@@ -459,12 +527,12 @@ jobs:
         env:
           FEATURE_RECEIPT_PATH: ${{ runner.temp }}/accepted-feature-source/feature-source.json
           BAMBOO_E2E_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
-          BAMBOO_E2E_HOST_SOURCE_DIR: ${{ github.workspace }}/.e2e-bamboo
+          BAMBOO_E2E_CANDIDATE_DIR: ${{ runner.temp }}/feature-bamboo-candidate
         run: node scripts/feature-bamboo-package.mjs surface ${{ matrix.mode }} "${RUNNER_TEMP}/feature-bamboo-package" "${RUNNER_TEMP}/verification-browser"
 
       - name: Upload the verification browser identity
         if: ${{ always() }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: real-bamboo-${{ matrix.mode }}-verification-browser-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verification-browser/browser-identity.json
@@ -473,7 +541,7 @@ jobs:
 
       - name: Upload real Bamboo browser evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: playwright-report-real-bamboo-${{ matrix.mode }}-node-24-attempt-${{ github.run_attempt }}
           path: |
@@ -491,24 +559,29 @@ jobs:
   feature-acceptance:
     name: Feature acceptance
     if: ${{ always() }}
-    needs: [source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]
+    needs: [source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]
     runs-on: ubuntu-latest
     steps:
+      - name: Require admitted feature source
+        env:
+          SOURCE_RESULT: ${{ needs.source.result }}
+        run: test "$SOURCE_RESULT" = success
+
       - name: Check out the actual PR merge snapshot
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
           persist-credentials: false
 
       - name: Set up acceptance verification Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
 
       - name: Restore the original source receipt across attempts
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: feature-source
           path: ${{ runner.temp }}/accepted-feature-source
@@ -522,12 +595,13 @@ jobs:
           REAL_BAMBOO_PACKAGE_RESULT: ${{ needs.real-bamboo-package.result }}
           REAL_BAMBOO_SURFACE_RESULT: ${{ needs.real-bamboo-surface.result }}
           NATIVE_ACTOR_RESULT: ${{ needs.native-actor.result }}
+          BAMBOO_CANDIDATE_RESULT: ${{ needs.bamboo-candidate.result }}
           FEATURE_RECEIPT_PATH: ${{ runner.temp }}/accepted-feature-source/feature-source.json
           FEATURE_ACCEPTANCE_PATH: ${{ runner.temp }}/feature-acceptance.json
         run: node scripts/feature-acceptance.mjs summarize
 
       - name: Preserve complete feature acceptance
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: feature-acceptance
           overwrite: true

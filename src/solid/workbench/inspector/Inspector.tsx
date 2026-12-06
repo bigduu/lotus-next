@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import { ArrowRight, Copy, FileDiff, FolderGit2, X } from "@lucide/solid"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
+import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { cn } from "@/lib/utils"
 import { isDefaultSupervisor } from "@/lib/supervisor"
@@ -14,6 +15,7 @@ import { ActorSnapshotPanel } from "./ActorSnapshotPanel"
 import { createManagedNavigation } from "./createManagedNavigation"
 import { GoalSection } from "./GoalSection"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
+import { SessionMetricsDetails } from "./SessionMetricsDetails"
 import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDetails"
 
 export interface InspectorProps {
@@ -30,13 +32,14 @@ export interface InspectorProps {
   selectedActorId?: string | null
 }
 
-const taskStatus: Record<string, { icon: string; class: string }> = {
-  pending: { icon: "○", class: "text-muted-foreground" },
-  in_progress: { icon: "◐", class: "text-primary" },
-  completed: { icon: "✓", class: "text-emerald-500" },
-  skipped: { icon: "–", class: "text-muted-foreground" },
-  failed: { icon: "✗", class: "text-destructive" },
-}
+const taskStatus = {
+  pending: { icon: "○", class: "text-muted-foreground", label: "session_task_dag_pending" },
+  in_progress: { icon: "◐", class: "text-primary", label: "ticket_in_progress_5026a63b" },
+  completed: { icon: "✓", class: "text-emerald-500", label: "completed_f28461bb" },
+  blocked: { icon: "!", class: "text-destructive", label: "session_task_dag_blocked" },
+  skipped: { icon: "–", class: "text-muted-foreground", label: "skipped_71e95b28" },
+  failed: { icon: "✗", class: "text-destructive", label: "failed_28384d7a" },
+} as const
 
 export function Inspector(props: InspectorProps) {
   return <Show when={props.open}><InspectorContent {...props} /></Show>
@@ -52,14 +55,29 @@ function InspectorContent(props: InspectorProps) {
     return id ? byId().find((item) => item.id === id) : currentChat()
   })
   const config = () => chat()?.config
+  const runActive = createStoreSelector(appStore, (state) => {
+    const id = sessionId()
+    return id !== null && isBusyPhase(state.executionBySession[id]?.phase)
+  })
   const rootId = () => chat()?.kind === "root" ? chat()!.id : chat()?.rootSessionId ?? null
   const descendants = createMemo(() => byId().find((item) => item.id === rootId())?.subagentCount ?? null)
   const liveUsage = createStoreSelector(appStore, (state) => state.tokenUsages)
   const taskLists = createStoreSelector(appStore, (state) => state.taskLists)
+  const taskListVersion = createStoreSelector(appStore, (state) => {
+    const id = sessionId()
+    return id ? state.taskListVersions[id] : undefined
+  })
   const evaluations = createStoreSelector(appStore, (state) => state.evaluationStates)
   const usage = () => (sessionId() ? liveUsage()[sessionId()!] : undefined) ?? config()?.tokenUsage
   const taskList = () => sessionId() ? taskLists()[sessionId()!] : undefined
   const evaluation = () => sessionId() ? evaluations()[sessionId()!] : undefined
+  const evaluationReason = () => evaluation()?.isEvaluating ? null : evaluation()?.reasoning
+  const evaluationUsesEarlierTaskState = () => {
+    // Applying an evaluation can itself advance the version of its input.
+    const generation = evaluation()?.generation
+    const version = taskListVersion()
+    return generation !== undefined && version !== undefined && generation < version
+  }
   const providerState = createStoreSelector(providerStore, (state) => state)
   const provider = createMemo(() => {
     const id = config()?.model_ref?.provider
@@ -104,18 +122,26 @@ function InspectorContent(props: InspectorProps) {
       <Show when={sessionId()} keyed>{(id) => <GoalSection sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
       <section class="rounded-lg border p-3">
         <div class="mb-2 text-xs font-medium text-muted-foreground">{text("task_list_a4ea7d95")}</div>
-        <Show when={evaluation()?.isEvaluating} fallback={
-          <Show when={evaluation()?.reasoning}><p class="mb-2 rounded bg-muted/60 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">{evaluation()?.reasoning}</p></Show>
-        }><p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="size-1.5 animate-pulse rounded-full bg-primary" />{text("evaluating_task_progress_602a2eb0")}</p></Show>
+        <Show when={evaluation()?.isEvaluating}>
+          <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="size-1.5 animate-pulse rounded-full bg-primary" />{text("evaluating_task_progress_602a2eb0")}</p>
+        </Show>
         <Show when={taskList()?.items.length} fallback={<p class="text-xs text-muted-foreground">{text("no_tasks_yet_da968898")}</p>}>
           <ul class="space-y-1.5"><For each={taskList()?.items ?? []} keyed={(task) => task.id}>{(task) => {
             const status = () => taskStatus[task().status] ?? taskStatus.pending
             return <li class="flex gap-2 text-sm">
-              <span class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
+              <span role="img" aria-label={text(status().label)} title={text(status().label)}
+                class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
               <span class={cn("leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}</span>
             </li>
           }}</For></ul>
         </Show>
+        <Show when={evaluationReason()}>{(reasoning) => (
+          <div class="mt-2 rounded bg-muted/60 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+            <h3 class="font-medium">{text(evaluationUsesEarlierTaskState()
+              ? "task_evaluation_based_on_earlier_state" : "last_task_evaluation")}</h3>
+            <p>{reasoning()}</p>
+          </div>
+        )}</Show>
       </section>
       <Show when={props.historyStatus || groups().length || canReviewSubagents()}>
         <section class="rounded-lg border p-3">
@@ -146,6 +172,9 @@ function InspectorContent(props: InspectorProps) {
           </Show>
         </section>
       </Show>
+      <Show when={sessionId()}>{(id) => (
+        <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
+      )}</Show>
       <details class="rounded-lg border p-3">
         <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground">{text("advanced_details_d305be8b")}</summary>
         <div class="mt-3 space-y-3">

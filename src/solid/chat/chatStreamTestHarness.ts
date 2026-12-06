@@ -51,12 +51,12 @@ export const feedMessages = (id: string, messages: Message[]) => patchSession(id
 export const appendPersistedUser = (id: string, content: string, messageId: string) =>
   feedMessages(id, [...savedSession(id).messages, user(messageId, content)])
 
-export function queueStream(sessionId: string, messageId: string | null = `${sessionId}-user`) {
+export function queueStream(sessionId: string, messageId: string | null = `${sessionId}-user`, runId?: string) {
   const subscription = deferred<void>()
   let handlers!: Required<AgentEventHandlers>
   let controller!: AbortController
   vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({
-    session_id: sessionId, status: "success", ...(messageId === null ? {} : { message_id: messageId }),
+    session_id: sessionId, status: "started", run_id: runId, ...(messageId === null ? {} : { message_id: messageId }),
   })
   vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce((id, supplied, ac) => {
     expect(id).toBe(sessionId)

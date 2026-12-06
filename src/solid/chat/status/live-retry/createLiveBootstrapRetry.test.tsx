@@ -81,7 +81,7 @@ it("negotiates, observes and confirms only the same owned live run", async () =>
   expect(hook.current.canPrepare).toBe(true)
   expect(hook.current.offer?.status).toBe("waiting")
   await applyChanges(hook.current.confirm)
-  expect(mocks.postOnce).toHaveBeenCalledExactlyOnceWith("execute/s", {upstream_retry:{mode:"until_cancelled"}}, {headers:{"Bamboo-Run-Id":"run-a"}})
+  expect(mocks.postOnce).toHaveBeenCalledExactlyOnceWith("chat", {action:"resume",session_id:"s",execution:{upstream_retry:{mode:"until_cancelled"}}}, {headers:{"Bamboo-Run-Id":"run-a"}})
   expect(hook.current.offer?.status).toBe("continued")
   await applyChanges(hook.current.confirm)
   expect(mocks.postOnce).toHaveBeenCalledTimes(1)
@@ -92,7 +92,7 @@ it("lets the user confirm and then Stop the same offered run through the visible
   expect(buttons).toHaveLength(2)
   await applyChanges(() => { buttons[0]!.click() })
   expect(hook.current.offer?.status).toBe("continued")
-  expect(mocks.postOnce).toHaveBeenCalledExactlyOnceWith("execute/s", {upstream_retry:{mode:"until_cancelled"}}, {headers:{"Bamboo-Run-Id":"run-a"}})
+  expect(mocks.postOnce).toHaveBeenCalledExactlyOnceWith("chat", {action:"resume",session_id:"s",execution:{upstream_retry:{mode:"until_cancelled"}}}, {headers:{"Bamboo-Run-Id":"run-a"}})
   const stop = [...document.querySelectorAll("button")]
   expect(stop).toHaveLength(1)
   await applyChanges(() => { stop[0]!.click() })

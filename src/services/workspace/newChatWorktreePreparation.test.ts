@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { ApiError, NetworkRequestError, RequestTimeoutError } from "@services/api/errors"
 import type { ProjectManifest } from "@services/project/types"
-import type { WorktreeRepository } from "./WorktreeService"
+import type { GitWorktree, WorktreeRepository } from "./WorktreeService"
 import { NewChatWorktreePreparation } from "./newChatWorktreePreparation"
 
 const selection = { repository: "/repo", root: "/trees", name: "task", branch: "task-branch" }
@@ -20,6 +20,11 @@ function deferred<T>() {
 const source = (repoPath: string): WorktreeRepository => ({ path: repoPath, error: null, worktrees: [] })
 const inventory = (repositories = [source("/repo")], defaultRoot: string | null = "/trees") => ({
   project_id: "p1", default_root: defaultRoot, repositories,
+})
+const ownedWorktree = (ownedPath: string, availability: Partial<GitWorktree> = {}): GitWorktree => ({
+  path: ownedPath, project_owned: true, openable: true, branch: "chat/task", head: "abc123",
+  locked: false, prunable: false, dirty: false, error: null, occupied: false, sessions: [],
+  ...availability,
 })
 
 function setup(projectId: string | null = "p1", automatic = false) {
@@ -43,7 +48,7 @@ describe("new-chat worktree preparation", () => {
     context.list.mockResolvedValueOnce(inventory(repositories))
     await expect(context.ledger.prepare(() => true, true)).resolves.toBe(path)
     const request = context.create.mock.calls[0][1]
-    expect(context.list).toHaveBeenCalledExactlyOnceWith("p1", { sourcesOnly: true })
+    expect(context.list).toHaveBeenNthCalledWith(1, "p1", { sourcesOnly: true })
     expect(request).toMatchObject({ repository: expected, root: "/trees", name: expect.stringMatching(/^chat-\d{8}-[a-z0-9]{6}$/) })
     expect(request.branch).toBe(`chat/${request.name}`)
     expect(context.bindWorkspace).toHaveBeenCalledExactlyOnceWith("p1", 1, { path })
@@ -83,15 +88,92 @@ describe("new-chat worktree preparation", () => {
     context.create.mockResolvedValueOnce({ path, project_owned_at_revision: 1 })
     context.getProject.mockResolvedValueOnce({ ...project(), new_chat_worktree: true }).mockResolvedValueOnce(project(revision))
     context.list.mockResolvedValueOnce(inventory()).mockResolvedValueOnce(inventory([
-      { ...source("/repo"), worktrees: [{
-        path, project_owned: true, openable: true, branch: "chat/task", head: "abc123",
-        locked: false, prunable: false, dirty: false, error: null, occupied: false, sessions: [],
-      }] },
+      { ...source("/repo"), worktrees: [ownedWorktree(path)] },
     ]))
     await expect(context.ledger.prepare(() => true, true)).resolves.toBe(path)
     expect(context.list).toHaveBeenCalledTimes(revision === 1 ? 1 : 2)
     expect(context.bindWorkspace).not.toHaveBeenCalled()
   })
+
+  it.each([
+    { repository: "/Q/repo", workspace_bindings: [{ path: "/Q/repo" }], openable: true },
+    { repository: "/P/repo", workspace_bindings: [], openable: undefined },
+  ])("uses inventory ownership for a path-only create acknowledgement from $repository", async ({ repository, workspace_bindings, openable }) => {
+    const context = setup()
+    const ownedPath = "/P/worktrees/task"
+    context.ledger.select({ ...selection, repository, root: "/P/worktrees" })
+    context.getProject.mockResolvedValue({ ...project(7), project_path: "/P", workspace_bindings })
+    context.create.mockResolvedValueOnce({ path: ownedPath })
+    context.list.mockResolvedValueOnce(inventory([
+      { ...source(repository), worktrees: [ownedWorktree(ownedPath, { openable })] },
+    ]))
+    context.bindWorkspace.mockRejectedValueOnce(new ApiError("Workspace is already owned by this Project", 409, "Conflict"))
+
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(ownedPath)
+    expect(context.list).toHaveBeenCalledExactlyOnceWith("p1")
+    expect(context.bindWorkspace).not.toHaveBeenCalled()
+    expect(context.create).toHaveBeenCalledExactlyOnceWith("p1", { ...selection, repository, root: "/P/worktrees" })
+  })
+
+  it.each([false, undefined])("keeps the CAS binding fallback when the exact inventory entry reports ownership %s", async (project_owned) => {
+    const context = setup()
+    context.getProject.mockResolvedValueOnce(project(1)).mockResolvedValueOnce(project(7))
+    context.list.mockResolvedValueOnce(inventory([
+      { ...source("/repo"), worktrees: [ownedWorktree(`${path}-other`), ownedWorktree(path, { project_owned })] },
+    ]))
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(path)
+    expect(context.list).toHaveBeenCalledExactlyOnceWith("p1")
+    expect(context.bindWorkspace).toHaveBeenCalledExactlyOnceWith("p1", 7, { path })
+  })
+
+  it("uses the binding fallback when a matching inventory entry belongs to a different Project", async () => {
+    const context = setup()
+    context.list.mockResolvedValueOnce({
+      ...inventory([{ ...source("/repo"), worktrees: [ownedWorktree(path)] }]), project_id: "p2",
+    })
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(path)
+    expect(context.bindWorkspace).toHaveBeenCalledExactlyOnceWith("p1", 1, { path })
+  })
+
+  it("retries failed ownership discovery without creating or binding the acknowledged checkout again", async () => {
+    const context = setup()
+    context.list.mockRejectedValueOnce(new NetworkRequestError()).mockResolvedValueOnce(inventory([
+      { ...source("/repo"), worktrees: [ownedWorktree(path)] },
+    ]))
+    await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind: "failed" })
+    expect(context.ledger.path).toBe(path)
+    expect(context.bindWorkspace).not.toHaveBeenCalled()
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(path)
+    expect(context.create).toHaveBeenCalledTimes(1)
+    expect(context.bindWorkspace).not.toHaveBeenCalled()
+  })
+
+  it("retains the acknowledged checkout when the user leaves while reading its ownership", async () => {
+    const context = setup()
+    const reply = deferred<ReturnType<typeof inventory>>()
+    context.list.mockReturnValueOnce(reply.promise)
+    let current = true
+    const admission = context.ledger.prepare(() => current).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(context.list).toHaveBeenCalledOnce())
+    current = false
+    reply.resolve(inventory())
+    await expect(admission).resolves.toMatchObject({ kind: "context-changed" })
+    expect(context.ledger.path).toBe(path)
+    expect(context.create).toHaveBeenCalledTimes(1)
+    expect(context.bindWorkspace).not.toHaveBeenCalled()
+  })
+
+  it.each([{ openable: false }, { path_encoding: "escaped" as const }])(
+    "reports an owned but unusable checkout (%o) without trying to bind it", async (availability) => {
+      const context = setup()
+      context.list.mockResolvedValueOnce(inventory([
+        { ...source("/repo"), worktrees: [ownedWorktree(path, availability)] },
+      ]))
+      await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind: "failed" })
+      expect(context.ledger.path).toBe(path)
+      expect(context.bindWorkspace).not.toHaveBeenCalled()
+    },
+  )
 
   it("creates once with frozen config, tolerates omitted bindings, and binds using a fresh revision", async () => {
     const context = setup()

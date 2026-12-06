@@ -200,12 +200,20 @@ describe("publication trusts normal protected Dev admission", () => {
       head: { sha: "f".repeat(40), repo: { full_name: "bigduu/lotus-next" } } },
     merged: { sha: "d".repeat(40), parents: [{ sha: "b".repeat(40) }, { sha: "f".repeat(40) }], tree: { sha: "c".repeat(40) } } })
   const verify = (x, ci = workflow) => verifyProtectedDevMerge(x.source, x.pr, x.merged, ci)
+  const candidate = /^      BAMBOO_E2E_REVISION: ([0-9a-f]{40})$/m.exec(workflow)[1]
   it("accepts a normal merged Dev source without claiming a historical CI snapshot or attempt", () => {
-    expect(verify(fixture())).toEqual({ sourceTree: "c".repeat(40) })
+    expect(verify(fixture())).toEqual({ sourceTree: "c".repeat(40), bambooCandidate: candidate })
   })
   it("also accepts the unchanged complete historical Dev graph", () => {
     const historical = readFileSync("scripts/fixtures/ci-dev-feature-v1.yml", "utf8")
     expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40) })
+  })
+  it("retains Dev source acceptance for the previous package uploader", () => {
+    const historical = workflow.replace(
+      /(?<=name: Upload the original test package\n        id: upload\n        uses: )actions\/upload-artifact@[^\n]+/,
+      "actions/upload-artifact@v5",
+    )
+    expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40), bambooCandidate: candidate })
   })
   it.each([
     ["unmerged PR", x => { x.pr.merged = false }], ["open PR", x => { x.pr.state = "open" }],
@@ -230,12 +238,17 @@ describe("publication trusts normal protected Dev admission", () => {
     ["conditional owner", s => s.replace("  real-bamboo:\n", "  real-bamboo:\n    if: false\n")],
     ["ignored failure", s => s.replace("  verify:\n", "  verify:\n    continue-on-error: true\n")],
     ["missing aggregate always", s => s.replace("    name: Feature acceptance\n    if: ${{ always() }}", "    name: Feature acceptance\n    if: success()")],
-    ["missing runtime need", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]", "[source, verify, browser-summary, native-actor]")],
+    ["missing runtime need", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]", "[source, verify, browser-summary, native-actor, bamboo-candidate]")],
     ["missing browser need", s => s.replace("needs: [verify, browser]", "needs: [verify]")],
-    ["missing package owner", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]", "[source, verify, browser-summary, real-bamboo, real-bamboo-surface, native-actor]")],
+    ["missing package owner", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]", "[source, verify, browser-summary, real-bamboo, real-bamboo-surface, native-actor, bamboo-candidate]")],
+    ["forged candidate result", s => s.replace("BAMBOO_CANDIDATE_RESULT: ${{ needs.bamboo-candidate.result }}", "BAMBOO_CANDIDATE_RESULT: success")],
+    ["unbound candidate artifact", s => s.replace("artifact-ids: ${{ needs.bamboo-candidate.outputs.artifact_id }}", "artifact-ids: 42")],
+    ["unbound candidate hash", s => s.replace("BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}", "BAMBOO_CANDIDATE_SHA256: fake")],
+    ["different source and executable", s => s.replace(`BAMBOO_E2E_REVISION: ${candidate}`, `BAMBOO_E2E_REVISION: ${"e".repeat(40)}`)],
     ["forged package result", s => s.replace("REAL_BAMBOO_PACKAGE_RESULT: ${{ needs.real-bamboo-package.result }}", "REAL_BAMBOO_PACKAGE_RESULT: success")],
     ["forged surface result", s => s.replace("REAL_BAMBOO_SURFACE_RESULT: ${{ needs.real-bamboo-surface.result }}", "REAL_BAMBOO_SURFACE_RESULT: success")],
     ["fake package guard", s => s.replace("run: node scripts/feature-bamboo-package.mjs guard", "run: echo success")],
+    ["unreviewed package uploader", s => s.replaceAll("actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f", `actions/upload-artifact@${"e".repeat(40)}`)],
     ["fake local surface", s => s.replace("feature-bamboo-package.mjs surface ${{ matrix.mode }}", "feature-bamboo-package.mjs surface local")],
     ["unbound package download", s => s.replace("FEATURE_PACKAGE_ARTIFACT_ID: ${{ needs.real-bamboo-package.outputs.artifact_id }}", "FEATURE_PACKAGE_ARTIFACT_ID: 42")],
     ["missing HTTPS matrix mode", s => s.replace("          - remote\n", "")],
@@ -265,7 +278,8 @@ describe("split Dev feature receipt", () => {
     const run = { id: 10, run_attempt: 2, workflow_id: 1, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: head,
       repository: { full_name: "bigduu/lotus-next" }, head_repository: { full_name: "bigduu/lotus-next" }, status: "completed", conclusion: "success" }
     const steps = { "Node 22": ["Verify Node 22 Unit compatibility"], "Node 24": ["Verify architecture, build, and package contents"],
-      "Real Bamboo / Node 24": ["Verify a real chat round trip with the pinned published Bamboo"],
+      "Real Bamboo / Node 24": ["Verify a real chat round trip with the pinned Bamboo candidate"],
+      "Prepare pinned Bamboo candidate": ["Build the exact Bamboo candidate", "Upload the verified Bamboo candidate"],
       "Prepare real Bamboo test package": ["Pack the exact-source test artifact", "Upload the original test package"],
       "Real Bamboo local / Node 24": ["Verify the current source artifact on the selected browser surface"],
       "Real Bamboo remote / Node 24": ["Verify the current source artifact on the selected browser surface"],
@@ -279,7 +293,7 @@ describe("split Dev feature receipt", () => {
     const receipt = { schemaVersion: 2, kind: "lotus-feature-acceptance/v2", source: { repository: "bigduu/lotus-next", pullRequest: 482,
       baseRef: "dev", headSha: head, baseSha: base, runId: "10", sourceRunAttempt: 1, testedSnapshot: snapshot, testedTree: tree },
       gates: { source: "success", verify: "success", browser: "success", realBamboo: "success", realBambooPackage: "success",
-        realBambooSurface: "success", nativeActor: "success" }, acceptanceRunAttempt: 2 }
+        realBambooSurface: "success", nativeActor: "success", bambooCandidate: "success" }, acceptanceRunAttempt: 2 }
     const merged = { sha: source, parents: [{ sha: base }, { sha: head }], tree: { sha: tree } }
     const tested = { ...clone(merged), sha: snapshot }
     return { source, pr, run, jobs, receipt, merged, tested }
@@ -288,7 +302,7 @@ describe("split Dev feature receipt", () => {
   it("accepts earlier successful siblings and the original package with a later HTTPS result", () => {
     expect(() => verify(fixture())).not.toThrow()
   })
-  it.each(["Prepare real Bamboo test package", "Real Bamboo / Node 24", "Real Bamboo local / Node 24", "Real Bamboo remote / Node 24"])(
+  it.each(["Prepare pinned Bamboo candidate", "Prepare real Bamboo test package", "Real Bamboo / Node 24", "Real Bamboo local / Node 24", "Real Bamboo remote / Node 24"])(
     "rejects an incomplete split owner: %s", name => {
       const x = fixture(); x.jobs.jobs.find(job => job.name === name).conclusion = "skipped"
       expect(() => verify(x)).toThrow()

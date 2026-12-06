@@ -1,17 +1,21 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
 import { ArrowDown, LoaderCircle } from "@lucide/solid"
 import type { SideChatQuote } from "@services/chat/sideChat"
+import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@services/chat/backgroundCommand"
+import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { appStore } from "@shared/store/appStore/state"
+import { isTerminalRunStatus } from "@shared/store/appStore/slices/executionStateSlice/reducer"
 import type { UserMessage } from "@shared/types/chatMessages"
 import { renderProbe } from "@/lib/renderProbe"
 import { BrandMark } from "../ui/brand-mark"
 import { Button } from "../ui/button"
-import { VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
+import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
 import { createUiText } from "../shell/uiText"
-import { MessageBody } from "./MessageBody"
+import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
 import { RenderHistoryRow } from "./history/HistoryRow"
+import { HistoryTimestamp, historyTimestamps } from "./history/HistoryTimestamp"
 import { createSideChatSources } from "./history/SideChatSourceActions"
 import { createHistoryReveal, type HistoryRevealRequest } from "./history/createHistoryReveal"
 import { createStickyHistoryFollow } from "./history/createStickyHistoryFollow"
@@ -19,9 +23,11 @@ import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItem
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
+import { AnswerRetryDialog } from "./message-actions/AnswerRetryDialog"
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { placeTimelineAttachments, type TimelineAttachment, type TimelineHistoryEntry } from "./interactions/timelineAttachments"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
+import { BackgroundCommandDialog } from "./status/BackgroundCommandDialog"
 
 type Chat = ReturnType<typeof createChat>
 
@@ -42,6 +48,8 @@ export function ChatViewport(props: {
   rootAuthority?: ReturnType<typeof createRootModeAuthority>
   onMessageNotice?: (notice: MessageNotice) => void
   onForking?: (active: boolean) => void
+  canRetryAnswer?: boolean
+  onAnswerRetryFocus?: () => void
   attachments?: readonly TimelineAttachment[]
   pageVisible?: boolean
   onOpenActor?: (id: string) => void
@@ -52,7 +60,11 @@ export function ChatViewport(props: {
   const queue = props.guidanceQueue
   const [loadingEarlier, setLoadingEarlier] = createSignal(false)
   const [earlierError, setEarlierError] = createSignal(false)
-  const sticky = createStickyHistoryFollow(untrack(() => !props.initialReadingAnchor))
+  const [commandSelection, setCommandSelection] = createSignal<{ reference: BackgroundCommandRef; trigger: HTMLButtonElement }>()
+  // This visit publishes new positions to the session map. Only its entry
+  // position should restore the main transcript.
+  const initialReadingAnchor = untrack(() => props.initialReadingAnchor)
+  const sticky = createStickyHistoryFollow(!initialReadingAnchor)
   const [aligningSource, setAligningSource] = createSignal(false)
   const [openKeys, setOpenKeys] = createSignal<ReadonlySet<string>>(new Set())
   const disclosure = {
@@ -87,9 +99,37 @@ export function ChatViewport(props: {
   })
   const wait = createMemo(() => transcriptWorkWait(props.chat))
   const showCommandWait = () => !props.chat.streaming && wait().command
+  const inspectionScope = () => {
+    const session = props.chat.currentChat
+    return session?.id === props.chat.currentSessionId && session.createdAtExact ? session : null
+  }
+  const selectedCommand = () => {
+    const selection = commandSelection()
+    const session = inspectionScope()
+    return selection && session?.id === selection.reference.sessionId
+      && session.createdAtExact === selection.reference.createdAt ? selection : undefined
+  }
+  const openCommand = (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => {
+    const session = inspectionScope()
+    const { execSessionId, runId } = notice
+    if (!session?.createdAtExact || !execSessionId || !runId || !validBackgroundCommandIdentity(execSessionId, runId)) return
+    setCommandSelection({ reference: {
+      sessionId: session.id, createdAt: session.createdAtExact, runId, commandId: execSessionId,
+    }, trigger })
+  }
+  const closeCommand = () => {
+    const trigger = commandSelection()?.trigger
+    setCommandSelection(undefined)
+    if (trigger) queueMicrotask(() => { if (trigger.isConnected) trigger.focus({ preventScroll: true }) })
+  }
+  const observingRun = () => {
+    if (props.chat.streamPhase !== "streaming") return false
+    const session = props.chat.currentChat
+    return session?.isRunning || !isTerminalRunStatus(session?.lastRunStatus)
+  }
   const live = createMemo(() => {
     renderProbe.count("app.MessageList")
-    const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || props.chat.streamPhase === "streaming")
+    const generating = !props.chat.liveAnswerCommitted && (props.chat.sending || observingRun())
     return buildLiveItems(
       props.chat.transcriptLiveSegments, props.chat.streaming, props.chat.streamingReasoning,
       !showCommandWait() && (generating || wait().yielded),
@@ -100,17 +140,27 @@ export function ChatViewport(props: {
     session: () => props.chat.currentChat, chats: () => props.chat.chats, active: () => props.pageVisible !== false,
     history: rendering, live, messages: () => props.chat.messages,
   })
-  const afterProcess = (key: string) => <InlineActorGroup agents={actorStatus.groups().byOrigin.get(key)}
-    status={actorStatus} onOpen={props.onOpenActor} />
-  const tailCanFold = createMemo(() => !props.chat.sending && !wait().yielded && live().length === 0)
+  const afterProcess = (key: string) => <InlineActorGroup agents={actorStatus.groups().byOrigin.get(key)} onOpen={props.onOpenActor} />
+  const tailCanFold = createMemo(() => props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded && live().length === 0))
   const entries = createMemo(() => buildHistoryEntries(buildDisplayItems(rendering(), tailCanFold())))
+  const timestamps = createMemo(() => historyTimestamps(entries()))
+  const [historyNow, setHistoryNow] = createSignal(Date.now())
+  onSettled(() => {
+    const timer = window.setInterval(() => setHistoryNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  })
   const timeline = createMemo(() => placeTimelineAttachments(entries(), props.attachments))
   const sourceKeys = createMemo(() => props.onAskSideChat
-    ? collectSideChatSourceKeys(entries(), !props.chat.sending && !wait().yielded) : new Set<string>())
+    ? collectSideChatSourceKeys(entries(), props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded)) : new Set<string>())
   const sideChat = createSideChatSources(() => viewport, sourceKeys, () => props.onAskSideChat)
   const messageActions = createMessageActions({
     chat: props.chat, entries, viewport: () => viewport,
     rootAuthority: () => props.rootAuthority, onNotice: () => props.onMessageNotice, onForking: () => props.onForking,
+    canRetryAnswer: () => props.canRetryAnswer === true,
+    onAnswerRetryAccepted: () => {
+      sticky.resume()
+      props.onAnswerRetryFocus?.()
+    },
   })
   const pending = createMemo(() => props.chat.pendingUserMessages.map((entry) => ({
     operationId: entry.operationId,
@@ -127,7 +177,9 @@ export function ChatViewport(props: {
   }
 
   onSettled(() => () => loadRequest?.controller.abort())
-  createEffect(() => [entries(), pending(), live(), timeline(), visibleQueue()] as const, sticky.follow)
+  // Removing a pending bubble can clamp scrollTop before the virtual row is
+  // measured. Restore the bottom after this DOM commit, before the next paint.
+  createEffect(() => [timeline(), pending(), live(), visibleQueue()] as const, () => queueMicrotask(sticky.align))
   createEffect(() => props.followRequest, (request) => {
     if (request) sticky.resume()
   })
@@ -191,7 +243,7 @@ export function ChatViewport(props: {
         followingLatest={sticky.following()}
         initialContentReady={emptyTranscript() || props.chat.sending || props.pageVisible === false
           ? undefined : savedHistoryContentReady}
-        initialReadingAnchor={props.initialReadingAnchor}
+        initialReadingAnchor={initialReadingAnchor}
         onReadingAnchor={props.onReadingAnchor}
         onMissingReadingAnchor={sticky.resume}
         registerScrollToEntry={(scroll) => { scrollToEntry = scroll ?? undefined }}
@@ -231,18 +283,28 @@ export function ChatViewport(props: {
           return <Show when={attachment()} fallback={
             <Show when={item()}>{(message) => (
               <div class="w-full">
-                <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
-                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess} />
+                <Show when={timestamps().get(entry().key)}>
+                  {(time) => <HistoryTimestamp time={time()} now={historyNow()} />}
+                </Show>
+                <div data-history-reading-content="">
+                  <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
+                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess}
+                    onInspectBackgroundCommand={inspectionScope() ? openCommand : undefined} />
+                </div>
               </div>
             )}</Show>
           }>{(card) => <>{card().render()}</>}</Show>
         }}
         after={
           <div class="w-full">
-            <For each={pending()} keyed={(entry) => entry.operationId}>{(entry) => (
-              <div data-pending-user-message="" data-pending-operation={entry().operationId}>
-                <MessageBody message={entry().message} theme={props.theme}
-                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+            <For each={pending()} keyed={(entry) => entry.operationId}>{(entry, index) => (
+              <div data-pending-user-message="" data-pending-operation={entry().operationId}
+                class={userMessageLayout(Boolean(props.onAskSideChat && entry().message.content.trim()))}
+                style={{ "padding-top": index() || timeline().entries.length ? `${HISTORY_ROW_GAP}px` : undefined }}>
+                <div class="col-start-2 min-w-0">
+                  <MessageBody message={entry().message} theme={props.theme}
+                    onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+                </div>
               </div>
             )}</For>
             <For each={live()} keyed={renderItemKey}>{(item) => (
@@ -289,6 +351,10 @@ export function ChatViewport(props: {
         }
       />
       <InlineActorNotice status={actorStatus} />
+      <AnswerRetryDialog controller={messageActions} />
+      <Show when={selectedCommand()} keyed>{(selection) => (
+        <BackgroundCommandDialog reference={selection.reference} onClose={closeCommand} />
+      )}</Show>
       <Show when={messageActions.notice}>
         {(notice) => <div class="chat-column pointer-events-none absolute inset-x-0 bottom-3 z-10">
           <p role={notice().error ? "alert" : "status"} class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">

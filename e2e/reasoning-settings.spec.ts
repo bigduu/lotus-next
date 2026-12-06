@@ -99,10 +99,8 @@ test("Chat preferences save Ultra orchestration and keep the model effort on new
   })
   await page.route("**/api/v1/chat", (route) => {
     chats.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: "all-surface-session", status: "success" } })
+    return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
   })
-  await page.route("**/api/v1/execute/all-surface-session", (route) =>
-    route.fulfill({ json: { status: "started", session_id: "all-surface-session" } }))
   const openMenuOnPhone = async () => {
     if ((page.viewportSize()?.width ?? 0) < 768) {
       await page.getByRole("button", { name: "菜单", exact: true }).click()

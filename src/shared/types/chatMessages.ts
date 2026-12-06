@@ -89,6 +89,12 @@ export interface SystemMessage extends BaseMessage {
   content: string;
 }
 
+export type SessionDelivery = (
+  | { kind: "session" | "child"; sessionId: string }
+  | { kind: "discussion"; groupTitle?: string; agentName?: string }
+  | { kind: "runtime" }
+) & { displayText?: string };
+
 export interface UserMessage extends BaseMessage {
   role: "user";
   content: string;
@@ -96,6 +102,8 @@ export interface UserMessage extends BaseMessage {
   threadId?: string;
   inReplyTo?: string;
   correlationId?: string;
+  delivery?: SessionDelivery;
+  submittedByUser?: true;
 }
 
 export interface UserFileReferenceMessage extends BaseMessage {
@@ -105,11 +113,18 @@ export interface UserFileReferenceMessage extends BaseMessage {
   displayText: string;
 }
 
+export interface TurnStats {
+  completedAt?: string;
+  totalTokens?: number;
+}
+
 export interface AssistantTextMessage extends BaseMessage {
   role: "assistant";
   type: "text";
   content: string;
+  images?: MessageImage[];
   phase?: "commentary" | "final_answer";
+  turnStats?: TurnStats;
   model?: string;
   finishReason?: "stop" | "length" | "error";
   tokenUsage?: { promptTokens: number; completionTokens: number };
@@ -192,6 +207,10 @@ export type Message =
   | WorkflowResultMessage
   | SystemMessage;
 
+export function isDeliveredMessage(message: Message): message is UserMessage & { delivery: SessionDelivery } {
+  return message.role === "user" && "delivery" in message && Boolean(message.delivery);
+}
+
 /** Keep distinct visible occurrences separate without rewriting Bamboo IDs. */
 export const messageOccurrenceKey = (message: Message): string => message.historyIndex === undefined
   ? message.id : `history-${message.historyIndex}:${message.id}`;
@@ -207,6 +226,7 @@ export interface ChatHistoryWindow {
 
 export interface ChatItem {
   id: string;
+  localTextChat?: boolean;
   historyWindow?: ChatHistoryWindow;
   // Backend session metadata (V2).
   kind?: "root" | "child";

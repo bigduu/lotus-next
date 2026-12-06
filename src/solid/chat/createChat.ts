@@ -1,9 +1,11 @@
+import { hasSubmittedReply, queuedInputId, waitForQueuedOutcome } from "./queuedReply"
+import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
 import { uiText } from "@shared/i18n/text"
 import type { ChatItem, UserMessage } from "@shared/types/chatMessages"
 import { createOutputRate, createSessionExecutionCompatibility } from "./observation"
-import { isSessionExecutionBlocked, observeSessionExecutionConflict } from "@services/chat/sessionExecutionCompatibility"
+import { isSessionExecutionBlocked, observeSessionExecutionConflict, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility"
 import { createEffect, createMemo, createSignal, onSettled, untrack } from "solid-js"
 import { shallow } from "zustand/vanilla/shallow"
 import { createStoreSelector } from "@/solid/state/createStoreSelector"
@@ -15,16 +17,20 @@ import {
   selectShouldObserve,
 } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
+import { mergeSessionsList } from "@shared/store/appStore/slices/chatSessionSlice/refreshChats"
 import { recordUsedModel } from "@shared/utils/usedModels"
 import {
   agentClient,
+  type ChatRequest,
+  type ChatResponse,
   type PendingQuestionResponse,
   type PermissionDecisionChoice,
   type PermissionDecisionRequest,
   type ReasoningEffort,
   type SessionPermissionMode,
-  type ExecuteResponse,
+  type SessionSummary,
 } from "@services/chat/AgentService"
+import { canStartLocalTextChat, isLocalTextChatId } from "@services/chat/localTextChat"
 import { permissionDecisionFor } from "@services/chat/permissionDecision"
 import {
   deliverSessionNotification, observeBackgroundShells, recordBackgroundShellOutcome,
@@ -136,6 +142,7 @@ const isUnpreparedContinuousRetryRefusal = (error: unknown, sessionId: string): 
 }
 
 export type GenerationFailure = {
+  startFailed?: boolean
   diagnostic?: Readonly<PublicRunDiagnostic>
   kind: "generation-failed"
   operationId: number
@@ -155,7 +162,7 @@ const toFailureMessage = (error: unknown): string | undefined => {
 export type SendSubmissionResult =
   | { kind: "accepted"; operationId: number; sessionId: string; navigated: boolean }
   | { kind: "unconfirmed"; operationId: number; rejectionCode?: SubmissionRejectionCode }
-  | { kind: "blocked" }
+  | { kind: "blocked"; reason?: "unconfirmed-request-changed" }
   | { kind: "busy" }
   | { kind: "ignored" }
 
@@ -166,6 +173,8 @@ type ActiveSendOperation = {
   originNavigationEpoch: number
   acknowledgedSessionId?: string
   pendingOperationId?: number
+  /** History present when a new user input was submitted. Reruns continue the existing turn. */
+  baselineMessageIds?: ReadonlySet<string>
 }
 
 /** A single live (in-run) tool invocation, streamed over the agent channel. */
@@ -436,6 +445,8 @@ export function createChat(
   const [sending, setSending] = createSignal(false)
   const { rate: outputRate, record: recordOutput, reset: resetOutputRate } = createOutputRate(sid, () => (sending() || currentChat()?.isRunning === true) && streamSid() === sid())
   const [submissionPending, setSubmissionPending] = createSignal(false)
+  const [modelSelectionSession, setModelSelectionSession] = createSignal<string | null>(null)
+  const modelSelectionPending = () => Boolean(modelSelectionSession() && modelSelectionSession() === sid())
   const [sendFailures, setSendFailures] = createSignal<ReadonlyMap<string | null, SendFailure>>(new Map())
   const [pendingApproval, setPendingApproval] = createSignal<PendingApproval | null>(null)
   const [approvalSubmission, setApprovalSubmission] = createSignal<{
@@ -448,6 +459,14 @@ export function createChat(
   const [owned, setOwned] = createSignal(false)
   const operationSequenceRef = cell(0)
   const activeSendRef = cell<ActiveSendOperation | null>(null)
+  let unconfirmedSend: {
+    backend: string
+    navigationEpoch: number
+    request: ChatRequest
+    id: string
+    operationId: number
+    local: boolean
+  } | null = null
   // A pane that started a run retains that identity even if another pane
   // later starts a successor in the same session.
   const paneStopFencesRef = cell<Map<string, ContinuousStopFence>>(new Map())
@@ -724,6 +743,13 @@ export function createChat(
     .filter((entry) => !hydratedPending().has(entry.operationId))
     .map(({ operationId, text, images }) => ({ operationId, text, images })))
   const visiblePending = createMemo(() => pendingUserMessages().at(-1) ?? null)
+  const historyPrecedesNewTurn = createMemo(() => {
+    if (!sending()) return false
+    const operation = activeSendRef.current
+    if (!operation?.baselineMessageIds || operation.originSessionId !== sid()) return false
+    const lastUser = canonicalMessages().findLast((message) => message.role === "user")
+    return !lastUser || operation.baselineMessageIds.has(lastUser.id)
+  })
   const pendingUserText = createMemo(() => visiblePending()?.text ?? null)
   const pendingUserImages = createMemo(() => visiblePending()?.images ?? EMPTY_PENDING_IMAGES)
   const sendFailure = createMemo(() => sendFailures().get(sid() ?? null) ?? null)
@@ -1093,9 +1119,10 @@ export function createChat(
     store.selectSession(id)
     // A cached transcript can already match an older summary. Only a new
     // history read can confirm what this visit showed.
-    void store.loadChatHistory(id, { throwOnError: true }).then(() => {
+    return store.loadChatHistory(id, { throwOnError: true }).then(() => {
       setSelectionHistory((current) => current === visit ? null : current)
-    }, () => { /* Keep waiting for fresh history for this visit. */ })
+      return true
+    }, () => false)
   }
 
   // Restored ordinary identities are scoped to this tab's same generation.
@@ -1120,15 +1147,15 @@ export function createChat(
 
   // Give every ordinary start a pane-owned identity before its ACK. A guarded
   // session reserves a unique persistent generation before the request is sent.
-  const startOrdinaryExecution = (
+  const startOrdinaryExecution = <R extends Pick<ChatResponse, "session_id" | "status" | "run_id">>(
     runSid: string,
     operationId: number,
-    execute: () => Promise<ExecuteResponse>,
+    execute: () => Promise<R>,
     getObservedRunId?: () => string | null,
   ) => {
     const backendScope = getBackendStorageScope()
-    // Reserve synchronously: an acknowledged user message must dispatch its
-    // Execute before send() resolves, without awaiting a capability request.
+    // Reserve before dispatch. A delayed acknowledgement must not replace
+    // the Stop identity of a newer turn started by another pane.
     const reservation = beginOrdinaryRetryFence(backendScope, runSid, { ensureGuard: true })
     if (reservation.kind === "unavailable" && mountedRef.current && navigationRef.current.sessionId === runSid)
       setUpstreamRetryFeedback({ sessionId: runSid, operationId, status: "identity_unsaved" })
@@ -1150,7 +1177,7 @@ export function createChat(
         if (observedRunId && receiptRunId != null && observedRunId !== receiptRunId)
           throw new Error("Execution identity changed")
         const runId = receiptRunId ?? observedRunId
-        if ((ack.status === "completed" || ack.status === "already_running") && isRetryRunId(runId)) {
+        if (["already_running", "completed", "accepted", "queued"].includes(ack.status) && isRetryRunId(runId)) {
           return stopExactContinuousRun(runSid, runId, onDispatched, isCurrent)
         }
         if (priorStop) return priorStop.stop(onDispatched)
@@ -1173,7 +1200,7 @@ export function createChat(
     paneStopFencesRef.current.set(runSid, ownFence)
     void execution.then((ack) => {
       if (ack?.session_id !== runSid) return
-      if (ack.status === "already_running" || ack.status === "completed") acknowledgedRunId = ack.run_id ?? undefined
+      if (["already_running", "completed", "accepted", "queued"].includes(ack.status)) acknowledgedRunId = ack.run_id ?? undefined
       if (reservation.kind !== "reserved") return
       if (ack.status === "started") {
         const saved = ack.run_id == null
@@ -1182,9 +1209,13 @@ export function createChat(
         if ((!saved || !isRetryRunId(ack.run_id)) && continuousStopFences.get(runSid) === ownFence
             && paneStopFencesRef.current.get(runSid) === ownFence && mountedRef.current && navigationRef.current.sessionId === runSid)
           setUpstreamRetryFeedback({ sessionId: runSid, operationId, status: "identity_unsaved" })
-      } else if (ack.status === "already_running" || ack.status === "completed" || ack.status === "error" || ack.status === "cancelled") {
+      } else if (ack.status === "already_running" || ack.status === "completed" || ack.status === "error" || ack.status === "cancelled"
+          || ack.status === "start_failed" || ack.status === "accepted" || ack.status === "queued") {
         const restored = restoreConfirmedUnstartedRetryFence(reservation.reservation)
         const canObserve = getObservedRunId && (ack.status === "already_running" || ack.status === "completed")
+        // Replayed ingress can observe an exact run. An older pane receipt is
+        // insufficient to stop a run for this replay.
+        if (ack.status === "accepted" || ack.status === "queued") return
         if (restored && continuousStopFences.get(runSid) === ownFence && paneStopFencesRef.current.get(runSid) === ownFence) {
           const previous = readOrdinaryRetryFence(backendScope, runSid)
           if (previous?.started) {
@@ -1222,15 +1253,18 @@ export function createChat(
     }) }
   }
 
-  // Execute a session + subscribe to its token stream. Shared by send (after a
-  // new user message) and by regenerate / retry / edit (after a truncate).
+  // Observe an admitted turn or resume the prepared turn for retry, edit, and regeneration.
   const runStream = async (
       runSid: string,
       opts?: {
         resume?: boolean
+        /** An admitted local text turn owns execution before its send ACK. */
+        startedRunId?: string
+        /** Actor notification returned by the same request that submitted the message. */
+        chatReceipt?: ChatResponse
+        registeredStop?: { readObservedRunId?: () => string | null }
         resumeInterrupted?: boolean
         upstreamRetry?: UpstreamRetrySelection
-        liveBootstrapResume?: boolean
         operationId?: number
         pendingOperationId?: number
         /** Exact chat ACK identity; missing ids leave failed tool evidence unconfirmed. */
@@ -1241,7 +1275,7 @@ export function createChat(
         modelSelection?: { model: string; modelRef?: ProviderModelRef }
       },
     ) => {
-      if (!opts?.resume && isSessionExecutionBlocked(runSid)) throw new Error(uiText("session_compatibility_execution_blocked"))
+      if (!opts?.resume && !opts?.chatReceipt && !opts?.startedRunId && isSessionExecutionBlocked(runSid)) throw new Error(uiText("session_compatibility_execution_blocked"))
       const operationId = opts?.operationId ?? operationSequenceRef.current + 1
       const backendScope = getBackendStorageScope()
       const reservation = !opts?.resume && opts?.upstreamRetry
@@ -1251,12 +1285,20 @@ export function createChat(
         throw new Error(uiText("upstream_retry_identity_unavailable"))
       }
       operationSequenceRef.current = Math.max(operationSequenceRef.current, operationId)
-      let startEventRunId: string | null = null
+      const receiptRunId = opts?.startedRunId ?? opts?.chatReceipt?.run_id
+      let startEventRunId: string | null = receiptRunId ?? null
       let activeSnapshotRunId: string | null = null
       let observeAttachedRun = false
       const getObservedRunId = () => startEventRunId ?? activeSnapshotRunId
+      if (opts?.registeredStop) opts.registeredStop.readObservedRunId = getObservedRunId
       const paneFence = paneStopFencesRef.current.get(runSid)
-      if (opts?.resume && (!paneFence || paneFence.observation)) {
+      if (opts?.startedRunId) {
+        const runId = opts.startedRunId
+        paneStopFencesRef.current.set(runSid, {
+          sessionId: runSid, operationId,
+          stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, runId, onDispatched)),
+        })
+      } else if (opts?.resume && (!paneFence || paneFence.observation)) {
         const existing = continuousStopFences.get(runSid)
         const ordinary = readOrdinaryRetryFence(backendScope, runSid)
         const saved = readContinuousRetryFence(backendScope, runSid)
@@ -1281,8 +1323,9 @@ export function createChat(
         answerLease.runId = runId
         if (answerLeaseRef.current === answerLease) answerLeaseRef.touch()
       }
+      if (receiptRunId) publishRunIdentity(receiptRunId)
       noteSessionOperation(runSid, operationId)
-      setUpstreamRetryFeedback(null)
+      setUpstreamRetryFeedback((current) => current?.sessionId === runSid && current.operationId === operationId ? current : null)
       streamOperationRef.current = operationId
       setLiveHistoryCommitted(false)
       const baselineMessages = appStore
@@ -1333,6 +1376,8 @@ export function createChat(
       subscribedSidRef.current = runSid
       const ownsRunEvent = () => ownsStream() && !ac.signal.aborted && mountedRef.current && !terminal.settlement
       let observedOutput = false
+      let localTextRun = opts?.startedRunId !== undefined || appStore.getState().chats
+        .some((chat) => chat.id === runSid && chat.localTextChat)
       const ownsOutput = () => {
         if (!ownsRunEvent()) return false
         observedOutput = true
@@ -1378,7 +1423,7 @@ export function createChat(
         return { previous, next }
       }
       let executeAcknowledged = false
-      let confirmedRunId: string | null = null
+      let confirmedRunId: string | null = receiptRunId ?? null
       let reconcileTimer: ReturnType<typeof setTimeout> | undefined
       const clearReconcileTimer = () => clearTimeout(reconcileTimer)
       let subscriptionOpen = true
@@ -1394,7 +1439,7 @@ export function createChat(
       ac.signal.addEventListener("abort", clearReconcileTimer, { once: true })
       // On resume (after answering a question/permission) the backend already
       // continues the suspended run — only subscribe, don't kick a fresh execute.
-      if (!opts?.resume) {
+      if (!opts?.resume && !opts?.startedRunId) {
         const profile = readExecutionProfile(runSid)
         const executeReasoningEffort = Object.prototype.hasOwnProperty.call(
           opts ?? {},
@@ -1402,7 +1447,7 @@ export function createChat(
         )
           ? opts?.reasoningEffort ?? undefined
           : profile.reasoningEffort
-        if (getRootModeFenceState(runSid) !== "clear") {
+        if (!opts?.chatReceipt && getRootModeFenceState(runSid) !== "clear") {
           if (reservation) discardUnsentContinuousRetryFence(reservation)
           throw new Error(uiText("the_root_permission_change_is_unconfirmed_your_message__64f12563"))
         }
@@ -1411,13 +1456,13 @@ export function createChat(
         let ownFence: ContinuousStopFence | null = null
         let previousFence: ContinuousStopFence | undefined
         let previousPaneFence: ContinuousStopFence | undefined
-        const execution = opts?.upstreamRetry
-          ? agentClient.execute(runSid, executeModel || undefined, executeReasoningEffort, undefined, executeModelRef, opts.upstreamRetry)
+        const execution = opts?.chatReceipt && opts.registeredStop
+          ? Promise.resolve(opts.chatReceipt)
+          : opts?.upstreamRetry ? agentClient.execute(runSid, executeModel || undefined, executeReasoningEffort, undefined, executeModelRef, opts.upstreamRetry)
           : startOrdinaryExecution(runSid, operationId, () => {
+            if (opts?.chatReceipt) return Promise.resolve(opts.chatReceipt)
             if (opts?.resumeInterrupted) return agentClient.resumeInterruptedSession(runSid)
-            return opts?.liveBootstrapResume
-              ? agentClient.execute(runSid, executeModel || undefined, executeReasoningEffort, undefined, executeModelRef, undefined, true)
-              : agentClient.execute(runSid, executeModel || undefined, executeReasoningEffort, undefined, executeModelRef)
+            return agentClient.execute(runSid, executeModel || undefined, executeReasoningEffort, undefined, executeModelRef)
           }, getObservedRunId)
         if (opts?.upstreamRetry) {
           setUpstreamRetryFeedback({ sessionId: runSid, operationId, status: "requesting" })
@@ -1500,13 +1545,21 @@ export function createChat(
         }
       }
 
+      const refreshLocalRunStatus = () => localTextRun ? agentClient.getSession(runSid).then(({ session }) => {
+        if (!ownsStream() || session.id !== runSid || getBackendStorageScope() !== backendScope) return
+        appStore.setState((state) => mergeSessionsList(state, [session], { kind: "upsert" }))
+      }).catch((error) => console.warn("[createChat] local turn status refresh failed", error)) : undefined
+
       const settleCompleted = (historyReady = false): void => {
         if (!ownsStream() || terminal.settlement) return
         updateCompression(compressionRunEnded)
         setStreamPhaseState("finalizing")
         terminal.settlement = (async () => {
-          // Freeze the fully-streamed text in place while persisted history
-          // loads, so terminal delivery never flashes an empty assistant row.
+          // Local text replies and their terminal status are available before
+          // the account feed's disk receipt. Refresh the status before the
+          // passive observer can reattach to this already completed turn.
+          const status = refreshLocalRunStatus()
+          // Freeze the fully-streamed text until history takes over the row.
           const finalText = flushBufferedText()
           const acknowledgedMessageId = streamUserMessageIdRef.current
           const observedChat = appStore.getState().chats.find((chat) => chat.id === runSid)
@@ -1548,6 +1601,7 @@ export function createChat(
               console.warn("[createChat] terminal history hydration failed", err)
             }
           }
+          if (status) await status
           if (!ownsStream()) return
           if (!answerLease.valid) { stopStream(null, operationId); return }
           if (opts?.pendingOperationId !== undefined) {
@@ -1591,6 +1645,7 @@ export function createChat(
           message: toFailureMessage(error),
         })
         terminal.settlement = (async () => {
+          const status = refreshLocalRunStatus()
           let historyLoaded = historyReady
           if (!historyReady) {
             try {
@@ -1600,6 +1655,7 @@ export function createChat(
               console.warn("[createChat] failed-generation history hydration failed", err)
             }
           }
+          if (status) await status
           if (!ownsStream()) return
           if (historyLoaded && opts?.pendingOperationId !== undefined) {
             clearPendingOperation(opts.pendingOperationId)
@@ -1614,6 +1670,7 @@ export function createChat(
         flushBufferedText()
         updateCompression((previous) => compressionRunEnded(previous, true))
         terminal.settlement = (async () => {
+          const status = refreshLocalRunStatus()
           let historyLoaded = historyReady
           if (!historyReady) {
             try {
@@ -1623,6 +1680,7 @@ export function createChat(
               console.warn("[createChat] cancelled-generation history hydration failed", err)
             }
           }
+          if (status) await status
           if (!ownsStream()) return
           if (historyLoaded && opts?.pendingOperationId !== undefined) {
             clearPendingOperation(opts.pendingOperationId)
@@ -1631,11 +1689,45 @@ export function createChat(
         })()
       }
 
+      const settleSessionFailure = async (session: SessionSummary, historyReady: boolean) => {
+        const decoder = session.last_run_diagnostic == null ? null : await import("@services/chat/runDiagnostic").catch(() => null)
+        if (!ownsRunEvent()) return
+        const message = toFailureMessage(session.last_run_error)
+        const diagnostic = decoder && message ? decoder.decodeRunDiagnostic(session.last_run_diagnostic, runSid, message) : null
+        settleFailed(historyReady, session.last_run_error, diagnostic)
+      }
+
+      const queuedMessageId = queuedInputId(opts?.chatReceipt)
+      if (queuedMessageId) {
+        // The agent channel can replay the predecessor before the queued input starts.
+        const recoverInteraction = async () => {
+          const scope = navigationRef.current
+          if (ownsRunEvent() && scope.sessionId === runSid && !questionStateRef.current.question && !questionSubmitRef.current)
+            await reconcileQuestion(scope)
+        }
+        try {
+          const outcome = await waitForQueuedOutcome(runSid, queuedMessageId, ac.signal, recoverInteraction)
+          if (!outcome || !ownsRunEvent() || getBackendStorageScope() !== backendScope) return
+          if (outcome.kind === "completed") {
+            settleCompleted(true)
+          } else {
+            appStore.setState((state) => mergeSessionsList(state, [outcome.session], { kind: "upsert" }))
+            if (outcome.kind === "cancelled") settleCancelled()
+            else await settleSessionFailure(outcome.session, false)
+          }
+          await terminal.settlement
+        } finally {
+          releaseSubscription()
+          ac.abort()
+        }
+        return
+      }
+
       // A fenced-out runner can disappear without publishing either a semantic
       // terminal or a WS terminal control. Owned sends must reconcile too:
       // their `sending` flag otherwise prevents the passive recovery effect.
-      // Start only after execute acknowledges admission, and confirm idle twice
-      // with fresh detail reads so a stale pre-start summary cannot stop a run.
+      // A confirmed terminal receipt can settle on the first canonical read.
+      // Otherwise confirm idle twice to rule out a stale pre-start summary.
       let observedIdle = false
       const canReconcile = () => ownsStream() && subscriptionOpen && !ac.signal.aborted && !terminal.settlement
       const reconcileOwnedRun = async () => {
@@ -1650,8 +1742,9 @@ export function createChat(
             observedIdle = false
             return
           }
-          if (!observedIdle) {
-            observedIdle = true
+          const firstIdle = !observedIdle
+          observedIdle = true
+          if (firstIdle && opts?.chatReceipt?.status !== "completed") {
             delay = 2_000
             return
           }
@@ -1682,25 +1775,28 @@ export function createChat(
           // A failed read cannot confirm completion. A canonical run error can
           // still settle while its terminal tool evidence remains available.
           if (!historyReady && session.last_run_status !== "error") return
-          const tail = appStore.getState().chats.find((chat) => chat.id === runSid)
-            ?.messages?.findLast((message) => message.role !== "system")
+          const history = appStore.getState().chats.find((chat) => chat.id === runSid)?.messages ?? []
+          const tail = history.findLast((message) => message.role !== "system")
           // `last_run_status` can be left over from an earlier run when final
           // persistence was fenced out. Require this run's durable text too.
           const finalText = streamBufRef.current.trim()
           const durableReply = finalText && tail?.role === "assistant" && tail.type === "text"
             && tail.id !== streamBaselineMessageIdRef.current && tail.content.trim() === finalText
+          // A fast Actor can finish before the subscription sees any tokens.
+          // Only a reply following this exact submitted input proves completion.
+          const anchor = opts?.chatReceipt && streamUserMessageIdRef.current
+          const hasReply = anchor && !durableReply && session.last_run_status === "completed" && hasSubmittedReply(history, anchor)
+          if (firstIdle && !hasReply && !durableReply) {
+            delay = 2_000
+            return
+          }
           if (session.last_run_status === "cancelled") settleCancelled(true)
           // Waiting for children or background work leaves the agent channel
           // open. Settle this pane's response after confirmed suspension so the
           // composer can send again; this never stops the backend task.
           else if (session.last_run_status === "suspended"
-              || session.last_run_status === "completed" && durableReply) settleCompleted(true)
-          else {
-            const decoder = session.last_run_diagnostic == null ? null : await import("@services/chat/runDiagnostic").catch(() => null)
-            const message = toFailureMessage(session.last_run_error)
-            const diagnostic = decoder && message ? decoder.decodeRunDiagnostic(session.last_run_diagnostic, runSid, message) : null
-            settleFailed(historyReady, session.last_run_error, diagnostic)
-          }
+              || session.last_run_status === "completed" && (durableReply || hasReply)) settleCompleted(true)
+          else await settleSessionFailure(session, historyReady)
           ac.abort()
         } catch (err) {
           observedIdle = false
@@ -1711,10 +1807,30 @@ export function createChat(
           }
         }
       }
-      if (!opts?.resume) {
-        reconcileTimer = setTimeout(() => { void reconcileOwnedRun() }, 5_000)
+      if (!opts?.resume && !opts?.startedRunId) {
+        reconcileTimer = setTimeout(() => { void reconcileOwnedRun() }, opts?.chatReceipt?.status === "completed" ? 0 : 5_000)
       }
 
+      const replaceLocalPreview = (text: string, reasoning: string) => {
+        resetLivePublish()
+        resetOutputRate()
+        streamBufRef.current = ""
+        reasonBufRef.current = ""
+        setStreamingText("")
+        setStreamingReasoningText(null)
+        pushReasoning(reasoning)
+        pushToken(text)
+      }
+      const observeLocalRun = (runId: string) => {
+        startEventRunId = runId
+        publishRunIdentity(runId)
+        streamUserMessageIdRef.current = runId
+        streamInputMessageIdRef.current = runId
+        paneStopFencesRef.current.set(runSid, {
+          sessionId: runSid, operationId,
+          stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, runId, onDispatched)),
+        })
+      }
       const observation = runBeforeAttachment ? {
         beforeAttachment: runBeforeAttachment,
         acceptRunId: (runId: string) => {
@@ -1725,9 +1841,49 @@ export function createChat(
         runSid,
         {
           onExecutionStarted: (runId) => {
-            if (ownsRunEvent() && !observedOutput && !startEventRunId && isRetryRunId(runId)) startEventRunId = runId
+            if (!ownsRunEvent() || !isRetryRunId(runId)) return
+            if (localTextRun && !opts?.startedRunId) {
+              if (startEventRunId && startEventRunId !== runId) {
+                replaceLocalPreview("", "")
+                void appStore.getState().loadChatHistory(runSid, { mode: "monotonic" })
+                  .catch((error) => console.warn("[createChat] passive local turn history refresh failed", error))
+              }
+              observeLocalRun(runId)
+              return
+            }
+            if (receiptRunId && runId !== receiptRunId) {
+              // This session channel now belongs to a different turn.
+              // Fetch the acknowledged turn from history before observing it.
+              setStreamPhaseState("finalizing")
+              terminal.settlement = (async () => {
+                try {
+                  await Promise.all([
+                    appStore.getState().loadChatHistory(runSid, { mode: "monotonic", throwOnError: true }),
+                    refreshLocalRunStatus(),
+                  ])
+                  if (!ownsStream()) return
+                  if (opts?.pendingOperationId !== undefined) clearPendingOperation(opts.pendingOperationId)
+                } catch (error) {
+                  console.warn("[createChat] superseded turn history refresh failed", error)
+                } finally {
+                  if (paneStopFencesRef.current.get(runSid)?.operationId === operationId) {
+                    paneStopFencesRef.current.delete(runSid)
+                  }
+                  stopStream(null, operationId)
+                }
+              })()
+              ac.abort()
+              return
+            }
+            if (!observedOutput && !startEventRunId) startEventRunId = runId
           },
           onToken: (content) => { if (ownsOutput()) pushToken(content) },
+          onLocalChatSnapshot: (text, reasoning) => {
+            if (!ownsOutput()) return
+            localTextRun = true
+            if (!opts?.startedRunId && startEventRunId) observeLocalRun(startEventRunId)
+            replaceLocalPreview(text, reasoning)
+          },
           onReasoningToken: (content) => {
             if (!ownsOutput()) return
             setUpstreamRetryNotice(null)
@@ -1798,18 +1954,20 @@ export function createChat(
           onTaskListItemProgress: (delta) => {
             appStore.getState().updateTaskListDelta(delta.session_id, delta)
           },
-          onTaskEvaluationStarted: (evalSid) => {
+          onTaskEvaluationStarted: (evalSid, _itemsCount, generation) => {
             appStore.getState().setEvaluationState(evalSid, {
               isEvaluating: true,
               reasoning: null,
               timestamp: Date.now(),
+              generation,
             })
           },
-          onTaskEvaluationCompleted: (evalSid, updatesCount, reasoning) => {
+          onTaskEvaluationCompleted: (evalSid, updatesCount, reasoning, generation) => {
             appStore.getState().setEvaluationState(evalSid, {
               isEvaluating: false,
               reasoning: updatesCount > 0 ? reasoning : null,
               timestamp: Date.now(),
+              generation,
             })
           },
           onGoalStatusChanged: ({ session_id, goal_state }) => {
@@ -2395,13 +2553,14 @@ export function createChat(
   }
 
   const retry = async (failure?: GenerationFailure, options?: { upstreamRetry?: UpstreamRetrySelection }) => {
-    const sessionId = readSessionId()
+      const sessionId = readSessionId()
+      if (appStore.getState().chats.some((chat) => chat.id === (failure?.sessionId ?? sessionId) && chat.localTextChat)) return
       const upstreamRetry = options?.upstreamRetry
-      const prepare = async (sessionId: string) => {
+      const prepare = async (sessionId: string, startFailed = false) => {
         if (upstreamRetry) {
           if (!await supportsContinuousUpstreamRetry()) throw new Error(uiText("upstream_retry_unavailable"))
-          // Resume Execute only. No Chat, truncate, or tool replay.
-        } else await agentClient.truncateSessionMessages(sessionId, { mode: "error_retry" })
+          // The server resumes the admitted turn with the selected retry policy.
+        } else if (!startFailed) await agentClient.truncateSessionMessages(sessionId, { mode: "error_retry" })
       }
       const currentFailure = getSendFailure(sessionId ?? null)
       const target = failure ?? (currentFailure?.kind === "generation-failed" ? currentFailure : undefined)
@@ -2412,7 +2571,7 @@ export function createChat(
           expectedFailureOperationId: target.operationId,
           pendingOperationId: target.pendingOperationId,
           preserveFailureOnPrepareError: true,
-          prepare: () => prepare(target.sessionId),
+          prepare: () => prepare(target.sessionId, target.startFailed),
         })
         return
       }
@@ -2466,8 +2625,10 @@ export function createChat(
         permissionMode?: SessionPermissionMode
         /** Frozen picker value for this new-session submission. */
         reasoningSelection?: ReasoningEffortSelection
-        /** Optional first-send preparation fence, including null → null navigation. */
+        /** Optional submission fence, including null → null navigation. */
         isOriginCurrent?: () => boolean
+        /** Continue only the same unconfirmed wire request and identity. */
+        retryUnconfirmedOperationId?: number
         /** This Root's initial execution opted into a negotiated live offer. */
         liveBootstrapResume?: boolean
       },
@@ -2502,27 +2663,38 @@ export function createChat(
         : opts?.reasoningSelection === "auto"
           ? undefined
           : opts?.reasoningSelection ?? defaultReasoningEffort
+      const baselineMessageIds = new Set(
+        (selectSessionById(startSid ?? null)(appStore.getState())?.messages ?? []).map((message) => message.id),
+      )
       const operation: ActiveSendOperation = {
         id: operationSequenceRef.current + 1,
         phase: "submitting",
         originSessionId: startSid,
         originNavigationEpoch: navigationRef.current.epoch,
+        baselineMessageIds,
       }
-      const baselineMessageIds = new Set(
-        (selectSessionById(startSid ?? null)(appStore.getState())?.messages ?? []).map((message) => message.id),
-      )
       operationSequenceRef.current = operation.id
-      noteSessionOperation(startSid, operation.id)
       activeSendRef.current = operation
       if (mountedRef.current) {
         setSending(true)
         setSubmissionPending(true)
       }
-      clearSendFailure(startSid)
+      const releaseSubmission = () => {
+        if (activeSendRef.current?.id === operation.id) activeSendRef.current = null
+        if (mountedRef.current) {
+          setSubmissionPending(false)
+          setSending(false)
+        }
+      }
+      const retryUnconfirmed = opts?.retryUnconfirmedOperationId
 
       const templatePrompt = !startSid ? opts?.templatePrompt ?? null : null
       let acknowledgedSessionId: string
       let acknowledgedMessageId: string | null = null
+      let startedRunId: string | undefined
+      let chatReceipt: ChatResponse | undefined
+      let registeredStop: { readObservedRunId?: () => string | null } | undefined
+      let startError: string | undefined
       try {
         // Client-side prompt enhancement (OS info + operational guidance + the
         // user's own enhancement text), recomputed per send like lotus does.
@@ -2540,7 +2712,7 @@ export function createChat(
             templatePrompt?.prompt,
           )
         }
-        const res = await agentClient.sendMessage({
+        const request: ChatRequest = {
           message: body,
           session_id: startSid ?? undefined,
           model: submittedModel,
@@ -2550,7 +2722,7 @@ export function createChat(
           reasoning_effort: !startSid ? submittedReasoningEffort : undefined,
           enhance_prompt: enhancePrompt || undefined,
           system_prompt: systemPrompt,
-          selected_skill_ids: opts?.skillIds?.length ? opts.skillIds : undefined,
+          selected_skill_ids: opts?.skillIds?.length ? [...opts.skillIds] : undefined,
           root_orchestration_only: !startSid
             ? submittedThinkingMode === undefined ? opts?.rootOrchestrationOnly : submittedThinkingMode === "ultra"
             : undefined,
@@ -2568,22 +2740,72 @@ export function createChat(
           // Initial permission mode for a NEW session; existing sessions keep
           // their stored mode (PATCH is the only change path).
           permission_mode: !startSid && opts?.permissionMode ? opts.permissionMode : undefined,
+        }
+        const local = startSid ? isLocalTextChatId(startSid) : canStartLocalTextChat(request)
+        if (local && opts?.liveBootstrapResume) {
+          // A negotiated local request can be admitted by an Actor instead.
+          request.execution = { live_bootstrap_resume: true }
+        } else if (!local) {
+          request.execution = {
+            model: submittedModel || undefined, model_ref: submittedModelRef, provider: submittedModelRef?.provider,
+            reasoning_effort: submittedReasoningEffort,
+            ...(opts?.liveBootstrapResume ? { live_bootstrap_resume: true } : {}),
+          }
+        }
+        const backend = getBackendStorageScope()
+        const navigationEpoch = operation.originNavigationEpoch
+        const previous = unconfirmedSend
+        // Compare wire content only after an ambiguous submission. Successful sends
+        // serialize their attachments once in the transport.
+        const sameAttempt = previous !== null && previous.backend === backend && previous.navigationEpoch === navigationEpoch
+          && previous.local === local
+          && JSON.stringify(previous.request) === JSON.stringify(request)
+        if (retryUnconfirmed !== undefined && (!sameAttempt || previous.operationId !== retryUnconfirmed)) {
+          releaseSubmission()
+          return { kind: "blocked", reason: "unconfirmed-request-changed" }
+        }
+        const id = sameAttempt ? previous.id : newChatRequestId()
+        noteSessionOperation(startSid, operation.id)
+        clearSendFailure(startSid)
+        unconfirmedSend = { backend, navigationEpoch, request, id, operationId: operation.id, local }
+        const submit = () => agentClient.sendMessage({
+          ...request,
+          ...(local ? { localMessageId: id } : { idempotencyKey: id }),
         })
+        if (startSid && !local) registeredStop = {}
+        const res = startSid && registeredStop
+          ? await startOrdinaryExecution(startSid, operation.id, submit, () => registeredStop?.readObservedRunId?.() ?? null)
+          : await submit()
         acknowledgedSessionId =
           typeof res?.session_id === "string" ? res.session_id.trim() : ""
         if (!acknowledgedSessionId || (startSid && acknowledgedSessionId !== startSid)) {
           throw new Error("The chat submission response did not acknowledge the expected session.")
         }
         acknowledgedMessageId = typeof res.message_id === "string" && res.message_id.trim() ? res.message_id.trim() : null
+        if (res.status === "local_started") {
+          if (!isRetryRunId(acknowledgedMessageId)) throw new Error("The local chat response is missing its run identity.")
+          startedRunId = acknowledgedMessageId
+        } else if (["started", "already_running", "completed", "accepted", "queued"].includes(res.status)) {
+          if (res.run_id != null && !isRetryRunId(res.run_id)) throw new Error("Chat returned an invalid run identity.")
+          if (res.status === "queued" && !res.run_id && !acknowledgedMessageId) throw new Error("Queued chat response is missing its input identity.")
+          chatReceipt = res
+        } else if (res.status === "start_failed") {
+          if (res.start_error?.code === "session_execution_incompatible")
+            void readSessionExecutionDetail(acknowledgedSessionId).catch(() => {})
+          startError = res.start_error?.message || uiText("operation_failed_0c3b4cf7")
+        } else {
+          throw new Error("The server did not confirm the submitted chat turn.")
+        }
+        unconfirmedSend = null
         recordUsedModel(submittedModel, submittedModelRef?.provider)
       } catch (err) {
         console.error("[createChat] message submission was not acknowledged", err)
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
-        if (activeSendRef.current?.id === operation.id) activeSendRef.current = null
+        releaseSubmission()
+        if (retryUnconfirmed !== undefined && unconfirmedSend?.operationId !== operation.id)
+          return { kind: "blocked", reason: "unconfirmed-request-changed" }
         if (mountedRef.current) {
-          setSubmissionPending(false)
-          setSending(false)
           setPendingState((current) => {
             if (!startSid || !current.claimed.has(startSid) || [...current.entries.values()].some((entry) => entry.sid === startSid)) return current
             const claimed = new Map(current.claimed)
@@ -2631,6 +2853,12 @@ export function createChat(
         }) }))
       }
 
+      if (startError) {
+        publishSendFailure({
+          kind: "generation-failed", operationId: operation.id, sessionId: acknowledgedSessionId,
+          pendingOperationId: operation.id, startFailed: true, message: startError,
+        })
+      }
       let navigated = false
       const stillAtOrigin =
         mountedRef.current &&
@@ -2646,31 +2874,6 @@ export function createChat(
           setSending(false)
         }
         if (activeSendRef.current?.id === operation.id) activeSendRef.current = null
-        if (isSessionExecutionBlocked(acknowledgedSessionId)) {
-          publishSendFailure({ kind: "generation-failed", operationId: operation.id, sessionId: acknowledgedSessionId,
-            message: uiText("session_compatibility_execution_blocked") })
-        } else if (getRootModeFenceState(acknowledgedSessionId) !== "clear") {
-          publishSendFailure({
-            kind: "generation-failed",
-            operationId: operation.id,
-            sessionId: acknowledgedSessionId,
-            message: uiText("the_root_permission_change_is_unconfirmed_your_message__64f12563"),
-          })
-        } else {
-          void startOrdinaryExecution(acknowledgedSessionId, operation.id, () => opts?.liveBootstrapResume
-            ? agentClient.execute(acknowledgedSessionId, submittedModel || undefined, submittedReasoningEffort, undefined, submittedModelRef, undefined, true)
-            : agentClient.execute(acknowledgedSessionId, submittedModel || undefined, submittedReasoningEffort, undefined, submittedModelRef))
-            .catch((err) => {
-              observeSessionExecutionConflict(acknowledgedSessionId, err)
-              console.warn("[createChat] detached generation start failed", err)
-              publishSendFailure({
-                kind: "generation-failed",
-                operationId: operation.id,
-                sessionId: acknowledgedSessionId,
-                message: toFailureMessage(err),
-              })
-            })
-        }
         if (acknowledgedSessionId !== startSid) {
           void appStore
             .getState()
@@ -2691,18 +2894,18 @@ export function createChat(
           }
         }
 
-        // Start execute + the exact session subscription before resolving the
-        // acknowledgement to the composer. Session-list/history hydration is
-        // auxiliary and must never prevent an acknowledged message from running.
-        void runStream(acknowledgedSessionId, {
+        // Chat already owns the turn. Attach before starting auxiliary history reads.
+        const stream = startError ? Promise.resolve() : runStream(acknowledgedSessionId, {
           operationId: operation.id,
           pendingOperationId: operation.pendingOperationId,
           acknowledgedMessageId,
-          liveBootstrapResume: opts?.liveBootstrapResume,
+          startedRunId,
+          chatReceipt,
+          registeredStop,
           reasoningEffort: submittedReasoningEffort ?? null,
           modelSelection: { model: submittedModel, modelRef: submittedModelRef },
         })
-          .catch((err) => {
+        void stream.catch((err) => {
             console.error("[createChat] acknowledged generation failed", err)
             publishSendFailure({
               kind: "generation-failed",
@@ -2725,6 +2928,7 @@ export function createChat(
               .refreshChatsNow()
               .catch((err) => console.warn("[createChat] acknowledged session refresh failed", err))
           }
+          if (queuedInputId(chatReceipt)) return
           await appStore.getState().loadChatHistory(acknowledgedSessionId, { mode: "monotonic" })
           clearPendingOperation(operation.id)
         })().catch((err) => {
@@ -2961,7 +3165,7 @@ export function createChat(
   ) => {
     const current = questionStateRef.current
     const { scope, question } = current
-    if (!scope.sessionId || isSessionExecutionBlocked(scope.sessionId) || !ownsQuestionScope(scope) || !question
+    if (modelSelectionPending() || !scope.sessionId || isSessionExecutionBlocked(scope.sessionId) || !ownsQuestionScope(scope) || !question
         || questionSubmitRef.current || current.loading || current.submitting) return
     const key = questionKey(question)
     if (!displayedScope || !sameQuestionScope(displayedScope, scope) || displayedKey !== key) return
@@ -3051,7 +3255,7 @@ export function createChat(
 
   const respondApproval = async (approved: boolean) => {
       const pa = pendingApproval()
-      if (!pa || isSessionExecutionBlocked(pa.childSessionId) || approvalSubmitRef.current) return
+      if (modelSelectionPending() || !pa || isSessionExecutionBlocked(pa.childSessionId) || approvalSubmitRef.current) return
       approvalSubmitRef.current = pa
       setApprovalSubmission({ request: pa, submitting: true, error: null })
       try {
@@ -3106,6 +3310,7 @@ export function createChat(
     get pendingUserText() { return pendingUserText() },
     get pendingUserImages() { return pendingUserImages() },
     get pendingUserMessages() { return pendingUserMessages() },
+    get historyPrecedesNewTurn() { return historyPrecedesNewTurn() },
     executionCompatibility,
     get sending() { return sending() },
     get submissionPending() { return submissionPending() },
@@ -3134,6 +3339,8 @@ export function createChat(
     get questionCanRetry() { return !!visibleQuestionState()?.retry },
     refreshQuestion,
     get retryQuestion() { return questionActions().retry },
+    get modelSelectionPending() { return modelSelectionPending() },
+    setModelSelectionSession,
     get pendingApproval() { return pendingApproval() },
     get approvalSubmitting() { return approvalSubmission()?.submitting ?? false },
     get approvalError() { return approvalSubmission()?.request === pendingApproval() ? approvalSubmission()?.error ?? null : null },

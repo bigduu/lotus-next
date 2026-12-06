@@ -1,9 +1,10 @@
 import { createMemo, createSignal, onSettled, Show, untrack } from "solid-js"
 import { getRuntimeConfig } from "@/runtime/runtimeConfig"
-import { createRunDiagnostics, downloadRunDiagnostics, type DiagnosticEvidence } from "@/lib/runDiagnostics"
+import { createRunDiagnostics, downloadRunDiagnostics, serializeRunDiagnostics, type DiagnosticEvidence } from "@/lib/runDiagnostics"
 import type { RunDiagnosticsSubject } from "@/lib/runDiagnosticId"
 import { agentClient } from "@services/chat/AgentService"
 import { inspectCanonicalDiagnostic } from "@services/chat/runDiagnostic"
+import { copyText } from "@shared/utils/clipboard"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import {
@@ -42,16 +43,30 @@ export function RunDiagnosticsDialogContent(props: {
   const [evidence, setEvidence] = createSignal<DiagnosticEvidence & { revision: number }>({
     diagnostic: subject.liveDiagnostic ?? null, source: "live_event", canonicalStatus: "not_checked", revision: 0,
   })
-  const [outcome, setOutcome] = createSignal<"requested" | "failed" | null>(null)
+  const [outcome, setOutcome] = createSignal<{ role: "status" | "alert"; key: Parameters<typeof text>[0] } | null>(null)
   let revision = 0
   let reading = false
+  let copying = false
   let active = true
-  onSettled(() => () => { active = false })
 
+  const { sessionId, errorBinding } = subject
   const isCurrent = () => active && props.isCurrent()
   const report = createMemo(() => createRunDiagnostics(subject, subject.sessionId, getRuntimeConfig(), collectedAt, evidence()))
   const detail = () => report()?.diagnostic
-  const notProvided = () => text("run_diagnostics_not_provided")
+  const preview = createMemo(() => {
+    const value = report()
+    return value ? serializeRunDiagnostics(value) : null
+  })
+  const canRead = !!sessionId && !!errorBinding && subject.failureKind === "generation-failed"
+  const canExport = () => report() !== null && evidence().canonicalStatus !== "loading"
+  const canExportCurrent = () => isCurrent() && canExport() && evidence().revision === revision
+
+  onSettled(() => {
+    const canRestoreSavedError = subject.localOperationId === null || subject.diagnosticId !== null
+    if (canRead && canRestoreSavedError && detail()?.structured_details === "not_provided") void refresh()
+    return () => { active = false }
+  })
+
   const sourceLabel = () => {
     const status = evidence().canonicalStatus
     if (status === "changed") return "run_diagnostics_changed"
@@ -60,31 +75,42 @@ export function RunDiagnosticsDialogContent(props: {
     if (detail()?.source === "canonical_read") return "run_diagnostics_canonical"
     return detail()?.source === "live_event" ? "run_diagnostics_live" : "run_diagnostics_legacy"
   }
-  const stage = () => {
-    const value = detail()?.failure_stage
-    return value ? text(stageLabels[value]) : notProvided()
-  }
   const attempts = () => {
     const value = detail()
-    if (value?.attempt == null) return notProvided()
+    if (value?.attempt == null) return null
     return value.retry_mode === "until_cancelled" ? text("run_diagnostics_continuous_attempts", { count: value.attempt })
       : `${value.attempt} / ${value.attempt_limit}`
-  }
-  const stopReason = () => {
-    const value = detail()?.retry_stop_reason
-    return value ? text(stopLabels[value]) : notProvided()
   }
 
   const save = () => {
     const value = report()
-    if (!value || !isCurrent() || evidence().revision !== revision) return
-    try { downloadRunDiagnostics(value); setOutcome("requested") }
-    catch { setOutcome("failed") }
+    if (!value || !canExportCurrent()) return
+    try {
+      downloadRunDiagnostics(value)
+      setOutcome({ role: "status", key: "run_diagnostics_download_requested" })
+    } catch {
+      setOutcome({ role: "alert", key: "run_diagnostics_download_failed" })
+    }
+  }
+
+  const copy = async () => {
+    const value = preview()
+    if (!value || copying || !canExportCurrent()) return
+    const requestedRevision = revision
+    copying = true
+    setOutcome(null)
+    try {
+      await copyText(value)
+      if (isCurrent() && revision === requestedRevision) setOutcome({ role: "status", key: "run_diagnostics_copied" })
+    } catch {
+      if (isCurrent() && revision === requestedRevision) setOutcome({ role: "alert", key: "run_diagnostics_copy_failed" })
+    } finally {
+      copying = false
+    }
   }
 
   async function refresh() {
-    const { sessionId, errorBinding } = subject
-    if (!sessionId || !errorBinding || reading || !isCurrent()) return
+    if (!canRead || reading || !isCurrent()) return
     reading = true
     const replace = (next: Pick<DiagnosticEvidence, "diagnostic" | "canonicalStatus">) => {
       setEvidence({ ...next, source: "canonical_read", revision: ++revision })
@@ -107,40 +133,50 @@ export function RunDiagnosticsDialogContent(props: {
     <ResponsiveDialogContent class="gap-3 overflow-y-auto p-4 sm:max-w-lg sm:pb-4">
       <ResponsiveDialogTitle>{text("run_diagnostics_title")}</ResponsiveDialogTitle>
       <ResponsiveDialogDescription>{text("run_diagnostics_privacy")}</ResponsiveDialogDescription>
-      <dl class="grid grid-cols-2 gap-2 text-sm">
-        <dt>{text("run_diagnostics_id")}</dt><dd class="break-all font-mono text-xs">{detail()?.diagnostic_id ?? notProvided()}</dd>
-        <dt>{text("run_diagnostics_stage")}</dt><dd>{stage()}</dd>
-        <Show when={detail()?.kind === "stream_timeout"} fallback={<>
-          <dt>{text("run_diagnostics_attempts")}</dt><dd>{attempts()}</dd>
-          <dt>{text("run_diagnostics_stop_reason")}</dt><dd>{stopReason()}</dd>
-        </>}>
-          <dt>{text("run_diagnostics_deadline")}</dt><dd>{detail()?.deadline_ms} ms</dd>
-          <dt>{text("run_diagnostics_transport_gap")}</dt><dd>{detail()?.last_transport_ms_ago} ms</dd>
-          <dt>{text("run_diagnostics_semantic_gap")}</dt>
-          <dd>{detail()?.semantic_output_started ? `${detail()?.last_semantic_ms_ago} ms` : text("run_diagnostics_output_not_started")}</dd>
-          <dt>{text("run_diagnostics_retry_safety")}</dt>
-          <dd>{text(detail()?.retry_safe ? "run_diagnostics_retry_safe" : "run_diagnostics_retry_unsafe")}</dd>
-        </Show>
-      </dl>
+      <Show when={report()}>{(value) =>
+        <dl class="grid grid-cols-2 gap-2 text-sm">
+          <dt class="col-span-2 font-medium">{text("run_diagnostics_error")}</dt>
+          <dd class="col-span-2 break-words">{value().error}</dd>
+          <Show when={detail()?.diagnostic_id}>{(id) => <>
+            <dt>{text("run_diagnostics_id")}</dt><dd class="break-all font-mono text-xs">{id()}</dd>
+          </>}</Show>
+          <Show when={detail()?.failure_stage}>{(stage) => <>
+            <dt>{text("run_diagnostics_stage")}</dt><dd>{text(stageLabels[stage()])}</dd>
+          </>}</Show>
+          <Show when={detail()?.kind === "stream_timeout"}>
+            <dt>{text("run_diagnostics_deadline")}</dt><dd>{detail()?.deadline_ms} ms</dd>
+            <dt>{text("run_diagnostics_transport_gap")}</dt><dd>{detail()?.last_transport_ms_ago} ms</dd>
+            <dt>{text("run_diagnostics_semantic_gap")}</dt>
+            <dd>{detail()?.semantic_output_started ? `${detail()?.last_semantic_ms_ago} ms` : text("run_diagnostics_output_not_started")}</dd>
+            <dt>{text("run_diagnostics_retry_safety")}</dt>
+            <dd>{text(detail()?.retry_safe ? "run_diagnostics_retry_safe" : "run_diagnostics_retry_unsafe")}</dd>
+          </Show>
+          <Show when={attempts()}>{(count) => <>
+            <dt>{text("run_diagnostics_attempts")}</dt><dd>{count()}</dd>
+          </>}</Show>
+          <Show when={detail()?.retry_stop_reason}>{(reason) => <>
+            <dt>{text("run_diagnostics_stop_reason")}</dt><dd>{text(stopLabels[reason()])}</dd>
+          </>}</Show>
+        </dl>
+      }</Show>
       <p role={evidence().canonicalStatus === "changed" ? "alert" : "status"} class="text-xs text-muted-foreground">
         {text(sourceLabel())}
       </p>
-      <pre aria-label={text("run_diagnostics_preview")} class="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded border p-2 text-xs">
-        {JSON.stringify(report(), null, 2)}
-      </pre>
-      <Show when={outcome()}>
-        <p role={outcome() === "failed" ? "alert" : "status"} class="text-sm">
-          {text(outcome() === "failed" ? "run_diagnostics_download_failed" : "run_diagnostics_download_requested")}
-        </p>
-      </Show>
+      <Show when={preview()}>{(json) =>
+        <pre aria-label={text("run_diagnostics_preview")} class="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded border p-2 text-xs">{json()}</pre>
+      }</Show>
+      <Show when={outcome()}>{(feedback) =>
+        <p role={feedback().role} class="text-sm">{text(feedback().key)}</p>
+      }</Show>
       <div class="flex flex-wrap justify-end gap-2">
         <Button type="button" size="sm" variant="secondary" onClick={props.onClose}>{text("close_3fd47edc")}</Button>
-        <Show when={subject.sessionId !== null && subject.errorBinding}>
+        <Show when={canRead}>
           <Button type="button" size="sm" variant="outline" disabled={evidence().canonicalStatus === "loading"} onClick={() => void refresh()}>
             {text("run_diagnostics_read")}
           </Button>
         </Show>
-        <Button type="button" size="sm" disabled={!report()} onClick={save}>{text("run_diagnostics_download")}</Button>
+        <Button type="button" size="sm" variant="outline" disabled={!canExport()} onClick={() => void copy()}>{text("run_diagnostics_copy")}</Button>
+        <Button type="button" size="sm" disabled={!canExport()} onClick={save}>{text("run_diagnostics_download")}</Button>
       </div>
     </ResponsiveDialogContent>
   </ResponsiveDialog>

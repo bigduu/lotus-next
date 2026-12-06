@@ -7,8 +7,10 @@ import {
   AssistantToolCallMessage,
   AssistantToolResultMessage,
   MessageImage,
+  type TurnStats,
 } from "@shared/types/chat";
-import { parseSessionPermissionMode, type SessionSummary } from "@services/chat/AgentService";
+import { hasUserInputEnvelope, sessionDeliveryFromHistory } from "@/lib/chat/sessionDelivery";
+import { parseSessionPermissionMode, type HistoryResponse, type SessionSummary } from "@services/chat/AgentService";
 import { permissionHistoryFromMetadata } from "@services/chat/permissionDecision";
 import { apiClient } from "@services/api";
 import { getDefaultSystemPrompts } from "@shared/utils/defaultSystemPrompts";
@@ -49,6 +51,28 @@ const resolveImageUrlForRender = (rawUrl: string): string => {
   );
 };
 
+export function assistantHistoryText(
+  message: Pick<HistoryResponse["messages"][number], "content" | "content_parts">,
+): string {
+  const scalar = typeof message.content === "string" ? message.content : "";
+  if (scalar.trim() || !Array.isArray(message.content_parts)) return scalar;
+  const parts = message.content_parts.flatMap((part) =>
+    part?.type === "text" && typeof part.text === "string" && part.text.trim() ? [part.text] : [],
+  );
+  return parts.length ? parts.join("\n\n") : scalar;
+}
+
+function mapTurnStats(value: unknown): TurnStats | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { completed_at, total_tokens } = value as { completed_at?: unknown; total_tokens?: unknown };
+  const completedAt = typeof completed_at === "string" && Number.isFinite(Date.parse(completed_at))
+    ? completed_at : undefined;
+  const totalTokens = typeof total_tokens === "number" && Number.isSafeInteger(total_tokens) && total_tokens >= 0
+    ? total_tokens : undefined;
+  if (completedAt !== undefined || totalTokens !== undefined) return { completedAt, totalTokens };
+  return undefined;
+}
+
 const normalizeToolName = (name: string | undefined | null): string | undefined => {
   if (typeof name !== "string") return undefined;
   const trimmed = name.trim();
@@ -88,6 +112,7 @@ export const sessionSummaryToChatItem = (s: SessionSummary): ChatItem => {
   const tokenUsage = mapTokenBudgetUsage(s.token_usage);
   return {
     id: s.id,
+    localTextChat: s.chat_transport === "local-jsonl" || undefined,
     kind: s.kind,
     parentSessionId: s.parent_session_id ?? null,
     rootSessionId: s.root_session_id,
@@ -255,6 +280,7 @@ export const mapHistoryMessagesToUi = (
         });
       }
 
+      const delivery = sessionDeliveryFromHistory(msg.id, msg.metadata);
       const user: UserMessage = {
         role: "user",
         id: msg.id,
@@ -263,6 +289,8 @@ export const mapHistoryMessagesToUi = (
         images: images.length ? images : undefined,
         isCompressed: Boolean(msg.compressed),
         compressedEventId: msg.compressed_by_event_id,
+        ...(delivery ? { delivery } : {}),
+        ...(hasUserInputEnvelope(msg.id, sessionId, msg.metadata) ? { submittedByUser: true } : {}),
         ...mapMessageReferences(msg),
       };
       append(user);
@@ -328,6 +356,21 @@ export const mapHistoryMessagesToUi = (
         continue;
       }
 
+      const images: MessageImage[] = [];
+      for (const part of Array.isArray(msg.content_parts) ? msg.content_parts : []) {
+        if (part?.type !== "image_url" || typeof part.image_url?.url !== "string") continue;
+        const rawUrl = part.image_url.url.trim();
+        if (!rawUrl) continue;
+        const ref = parseBambooAttachmentUrl(rawUrl);
+        images.push({
+          id: `${msg.id}-image-${images.length}`,
+          url: resolveImageUrlForRender(rawUrl),
+          name: ref ? `attachment-${ref.attachmentId}` : "image",
+          size: 0,
+          type: "image/*",
+        });
+      }
+
       // Runtime-authored notices carry identifying metadata (e.g.
       // `runtime_kind: "background_exec_wait"` + `exec_session_id`) that the
       // message renderer needs to present a localized status card instead of
@@ -343,13 +386,16 @@ export const mapHistoryMessagesToUi = (
           ? { reasoning: msg.reasoning }
           : {}),
       };
+      const turnStats = msg.phase === "final_answer" ? mapTurnStats(runtimeMetadata.turn_stats) : undefined;
       const asst: AssistantTextMessage = {
         role: "assistant",
         type: "text",
         id: msg.id,
         createdAt,
-        content: msg.content || "",
+        content: assistantHistoryText(msg),
+        ...(images.length ? { images } : {}),
         ...(msg.phase === "final_answer" || msg.phase === "commentary" ? { phase: msg.phase } : {}),
+        ...(turnStats ? { turnStats } : {}),
         metadata: Object.keys(metadata).length ? metadata : undefined,
         isCompressed: Boolean(msg.compressed),
         compressedEventId: msg.compressed_by_event_id,

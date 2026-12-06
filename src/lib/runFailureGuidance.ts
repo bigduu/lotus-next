@@ -4,6 +4,16 @@ export type RunFailureGuidance = {
   action: string
 }
 
+const terminalFailure = (detail: string) => detail.replace(/^Turn \d+ failed terminally: /i, "")
+
+/** Read the status from a known provider error prefix without exposing its response body. */
+export function runFailureHttpStatus(detail: string): number | null {
+  const failure = terminalFailure(detail).replace(/^(?:LLM (?:error|overflow): )?(?:API error: )?/i, "")
+  const status = failure.match(/^(?:(?:Anthropic|Gemini) API error: |Bodhi\/(?:OpenAI|Anthropic|Gemini) proxy )?HTTP ([1-5]\d{2})\b/i)?.[1]
+    ?? failure.match(/^Anthropic upstream request failed \(HTTP ([1-5]\d{2})\):/i)?.[1]
+  return status ? Number(status) : null
+}
+
 /** Explain known run failures without hiding the original diagnostic. */
 export function describeRunFailure(detail: string | null): RunFailureGuidance | null {
   if (!detail) return null
@@ -22,18 +32,16 @@ export function describeRunFailure(detail: string | null): RunFailureGuidance | 
     }
   }
 
-  const failure = detail.replace(/^Turn \d+ failed terminally: /i, "")
-  const providerFailure = failure.replace(/^(?:LLM (?:error|overflow): )?(?:API error: )?/i, "")
-  const status = providerFailure.match(/^(?:(?:Anthropic|Gemini) API error: |Bodhi\/(?:OpenAI|Anthropic|Gemini) proxy )?HTTP (400|401|403)\b/i)?.[1]
-    ?? providerFailure.match(/^Anthropic upstream request failed \(HTTP (400|401|403)\):/i)?.[1]
-  if (status === "401" || status === "403" || /^(?:LLM error: )?Authentication error:/i.test(failure)) {
+  const failure = terminalFailure(detail)
+  const status = runFailureHttpStatus(detail)
+  if (status === 401 || status === 403 || /^(?:LLM error: )?Authentication error:/i.test(failure)) {
     return {
       title: uiText("run_failure_model_access_rejected"),
       action: uiText("run_failure_model_access_rejected_action"),
     }
   }
 
-  if (status === "400") {
+  if (status === 400) {
     return {
       title: uiText("run_failure_model_request_rejected"),
       action: uiText("run_failure_model_request_rejected_action"),

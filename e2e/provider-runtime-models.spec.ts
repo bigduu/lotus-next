@@ -415,7 +415,7 @@ for (const typedDefault of [true, false]) {
     const executeRequests: Array<Record<string, unknown>> = []
     await page.route("**/api/v1/chat", async (route) => {
       chatRequests.push(route.request().postDataJSON() as Record<string, unknown>)
-      await route.fulfill({ json: { session_id: "all-surface-session", status: "success" } })
+      await route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
     })
     await page.route("**/api/v1/execute/all-surface-session", async (route) => {
       executeRequests.push(route.request().postDataJSON() as Record<string, unknown>)
@@ -436,13 +436,11 @@ for (const typedDefault of [true, false]) {
     await page.getByRole("textbox", { name: "消息", exact: true }).fill("Use my selected custom relay model")
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
     await expect.poll(() => chatRequests.length).toBe(1)
-    await expect.poll(() => executeRequests.length).toBe(1)
+    expect(executeRequests).toHaveLength(0)
     expect(chatRequests[0].session_id).toBeUndefined()
-    for (const request of [chatRequests[0], executeRequests[0]]) {
-      expect(request).toMatchObject({
-        model: custom, model_ref: { provider: "second-provider", model: custom },
-      })
-    }
+    expect(chatRequests[0]).toMatchObject({
+      model: custom, model_ref: { provider: "second-provider", model: custom },
+    })
     expect(observation.httpRequests.some((request) => request.url.endsWith("/provider-catalog/fetch-models"))).toBe(false)
     expect(observation.pageErrors).toEqual([])
     expect(observation.errorResponses).toEqual([])

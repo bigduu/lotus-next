@@ -24,6 +24,7 @@ export function createThinkingMode(input: {
   ordinarySelection: Accessor<ReasoningEffortSelection>
   root: ReturnType<typeof createRootModeAuthority>
   disabled: Accessor<boolean>
+  running?: Accessor<boolean>
   defaultChatUltra: Accessor<boolean>
 }) {
   const { sessionId, draftKey, ordinarySelection, root, disabled, defaultChatUltra } = input
@@ -63,7 +64,9 @@ export function createThinkingMode(input: {
     return Boolean(sessionId() && !root.child && prior.key === key() && prior.version !== completion())
   }
   const blocked = () => Boolean(sessionId() && !root.child && (root.loading || root.unsafe || root.confirmed === null))
-  const controlDisabled = () => disabled() || busy() || blocked() || syncing() || Boolean(root.authority?.isRunning)
+  const running = () => Boolean(input.running?.() || root.authority?.isRunning)
+  const controlDisabled = () => root.localText || disabled() || busy() || blocked() || syncing()
+    || running() && (!root.liveModelSelection || selected() === true)
   createEffect(
     () => [sessionId(), key(), completion(), root.child] as const,
     ([id, scopeKey, version, child]) => {
@@ -81,7 +84,7 @@ export function createThinkingMode(input: {
   const choose = async (selection: ThinkingPickerSelection) => {
     const scope = captureScope()
     const id = sessionId()
-    if (controlDisabled() || active.has(scope.key) || selection === "ultra" && !root.isRoot) return
+    if (controlDisabled() || active.has(scope.key) || selection === "ultra" && (!root.isRoot || running())) return
     const current = () => mounted && captureScope() === scope
     const report = (message: string) => { if (current()) setFailure({ scope, message }) }
     setFailure(null)
@@ -103,7 +106,11 @@ export function createThinkingMode(input: {
     const wasUltra = initial?.thinkingMode === "ultra"
     const child = root.child
     try {
-      if (!child) {
+      if (!child && running()) {
+        const proof = await root.refresh(id)
+        if (!current() || !proof || !root.liveModelSelection || proof.birthToken !== birthToken
+          || proof.thinkingMode !== "standard" || root.unsafe) return
+      } else if (!child) {
         const result = await root.change(selection === "ultra")
         if (!current()) return
         const proof = result.authority
@@ -121,7 +128,7 @@ export function createThinkingMode(input: {
         }
         if (selection === "ultra") return
         exitedUltra = wasUltra
-        if (proof.isRunning) throw new Error(uiText("the_session_is_running_wait_for_it_to_finish_before_sel_d3b71735"))
+        if (proof.isRunning && !root.liveModelSelection) throw new Error(uiText("the_session_is_running_wait_for_it_to_finish_before_sel_d3b71735"))
       }
       if (selection === "ultra") return
       await appStore.getState().changeSessionReasoningEffort(id, selection === "auto" ? null : selection)
@@ -165,6 +172,7 @@ export function createThinkingMode(input: {
     get busy() { return busy() },
     get blocked() { return blocked() || syncing() },
     get disabled() { return controlDisabled() },
+    get allowUltra() { return !root.localText && root.isRoot && (!running() || syncing() || selected() !== false) },
     get error() {
       const local = failure()
       if (local?.scope === captureScope()) return local.message

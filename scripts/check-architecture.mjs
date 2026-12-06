@@ -18,6 +18,24 @@ const applicationDocuments = new Map([
 const httpOwner = "src/services/api/transport.ts";
 const apiCompositionOwner = "src/services/api/index.ts";
 const apiClientOwner = "src/services/api/client.ts";
+const notificationEditor = "src/solid/settings/notifications/ChannelsSection.tsx";
+const notificationService = "src/services/notification/notificationChannelsApi.ts";
+const notificationClientModules = new Set(["../api/index.ts"]);
+const notificationClientImports = new Set(["apiClient", "getErrorMessage", "isApiError", "isRequestError"]);
+const notificationDependencies = new Map([
+  [notificationEditor, new Set([
+    "solid-js", "@services/notification/notificationChannelsApi", "../../shell/uiText",
+    "../../ui/button", "../../ui/input", "../../ui/select", "../../ui/switch",
+  ])],
+  [notificationService, new Set([
+    ...notificationClientModules, "@shared/i18n/text", "@/lib/maskedSettingsValue.ts",
+  ])],
+]);
+const notificationRoutes = new Map([
+  ["get", "bamboo/config/notifications"],
+  ["putOnce", "bamboo/config/notifications"],
+  ["post", "notifications/test"],
+]);
 const viteConfiguration = "vite.config.ts";
 const browserHttpTransportFactory = "createBrowserHttpTransport";
 const httpTransportType = "HttpTransport";
@@ -88,7 +106,7 @@ const providerEndpointDebt = new Map([
       "https://api.moonshot.cn/v1",
     ]),
   ],
-  ["src/shared/i18n/runtime.ts", new Set(["https://api.openai.com/v1"])],
+  ["src/shared/i18n/resources/ja-JP.ts", new Set(["https://api.openai.com/v1"])],
   [
     "src/shared/i18n/resources/en-US.ts",
     new Set(["https://api.openai.com/v1", "https://api.anthropic.com/v1"]),
@@ -185,7 +203,7 @@ const expectedInventory = {
   },
   "provider-endpoint-debt": {
     "src/lib/providerPresets.ts": 4,
-    "src/shared/i18n/runtime.ts": 1,
+    "src/shared/i18n/resources/ja-JP.ts": 1,
     "src/shared/i18n/resources/en-US.ts": 2,
     "src/shared/i18n/resources/zh-CN.ts": 2,
   },
@@ -1534,9 +1552,39 @@ const analyzeSource = (file, source) => {
     if (resolvesOutsideSource(file, moduleName)) {
       report(node, "production source cannot import an unverified module outside src/");
     }
+    const allowed = notificationDependencies.get(file);
+    if (!allowed) return;
+    if (!ts.isImportDeclaration(node) || !allowed.has(moduleName)) {
+      report(node, "notification channels may use only their dedicated service and approved dependencies");
+      return;
+    }
+    if (file === notificationService && notificationClientModules.has(moduleName)) {
+      const clause = node.importClause;
+      const bindings = clause?.namedBindings;
+      if (clause?.name || !bindings || !ts.isNamedImports(bindings) ||
+          bindings.elements.some((binding) => binding.propertyName || !notificationClientImports.has(binding.name.text))) {
+        report(node, "notification service must import the canonical API client and error helpers directly");
+      }
+    }
+  };
+
+  const checkNotificationRequest = (node) => {
+    if (!ts.isIdentifier(node) || node.text !== "apiClient") return;
+    const declaration = typeChecker.getSymbolAtLocation(node)?.declarations?.[0];
+    if (!declaration || !ts.isImportSpecifier(declaration) || declaration.name === node ||
+        !canonicalNamedImport(declaration.name, "apiClient", notificationClientModules)) return;
+    const access = node.parent;
+    const call = access.parent;
+    const directCall = (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
+      access.expression === node && ts.isCallExpression(call) && call.expression === access;
+    const expectedRoute = directCall ? notificationRoutes.get(resolvedPropertyName(access)) : undefined;
+    if (!expectedRoute || resolveStaticString(call.arguments[0]) !== expectedRoute) {
+      report(node, "notification service must use GET and PUT-once on bamboo/config/notifications or POST on notifications/test");
+    }
   };
 
   const visit = (node) => {
+    if (file === notificationService) checkNotificationRequest(node);
     if (
       file !== runtimeContract &&
       ts.isInterfaceDeclaration(node) &&

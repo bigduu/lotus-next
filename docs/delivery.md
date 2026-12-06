@@ -137,9 +137,11 @@ out the actual PR merge snapshot consistently in every source test job:
    the already-built test artifact once; both surfaces verify the original
    same-run ZIP digest, producer attempt, source receipt, tarball and identity.
    The matrix uses `fail-fast: false` so one failure does not cancel the other.
-   The pinned published Bamboo executable and its same-source, compatibility-checked
-   browser host drive the original round trip, packed loopback and HTTPS/WSS
-   surfaces. CI records the source identities and the host file hash. These
+   The Chat cutover builds a pinned Bamboo executable once in the feature run.
+   The original round trip, packed loopback and HTTPS/WSS surfaces download that
+   artifact by ID. Each verifies the Bamboo commit and tree, Lotus merge
+   snapshot, run, producer attempt, ELF architecture and executable SHA-256.
+   The browser host comes from the same Bamboo checkout. These
    use isolated data and deterministic
    providers, not the user's live Bamboo instance. Install OS dependencies and
    the Playwright FFmpeg recorder while using the pinned verification browser;
@@ -177,6 +179,16 @@ release cut. The publisher verifies D's PR/parents/tree and trusts Dev's enforce
 feature acceptance; it does not reconstruct M or an original run/attempt after
 their evidence expires. The publication receipt records only the source and
 publication identities actually checked.
+
+While the accepted source uses the paired Bamboo candidate, the publisher
+assigns a version-specific `chat-cutover-VERSION` npm tag. Bamboo consumes the
+verified package by exact version. The publisher checks the tag and immutable
+registry bytes after upload. The published-Bamboo workflow uses `latest`.
+
+After protected Main admits the paired `2026.12.5` release, dispatch
+`promote-paired-npm-tag.yml` from protected Dev with the merged Main PR number.
+It verifies the Main merge, original publisher provenance and registry archive,
+then selects the existing version as `latest` and verifies both dist-tags.
 
 The formal artifact must identify the commit actually built from the frozen
 release. A later main merge is separate promotion evidence. Equal source trees

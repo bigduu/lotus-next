@@ -40,7 +40,7 @@ function goalAck(action: string, shouldExecute = false): ChatResponse {
 }
 
 async function mount(options: {
-  newChat?: boolean; attachments?: boolean; running?: boolean; thinkingMode?: "standard" | "ultra"; sessionId?: string
+  newChat?: boolean; attachments?: boolean; running?: boolean; sessionId?: string
 } = {}) {
   const initial = options.newChat ? null : options.sessionId ?? mainId
   const [id, setId] = createSignal<string | null>(initial)
@@ -63,7 +63,7 @@ async function mount(options: {
     const model = createComposerCommands({
       chat, draftKey: key, inputId: "command-editor", workspacePath,
       running, blocked: () => false, hasAttachments: () => options.attachments === true,
-      queueBusy: () => false, queuePending: () => false, thinkingMode: () => options.thinkingMode ?? "standard", openGoal, openWorkflowRuns, onLoopStatus,
+      queueBusy: () => false, queuePending: () => false, openGoal, openWorkflowRuns, onLoopStatus,
     })
     createEffect(() => model.slashQuery, (query) => { observedMenus.push(query) })
     return model
@@ -172,9 +172,21 @@ describe("Solid Goal command admission", () => {
     const message = "/goal 完成测试并说明结果"
     await pane.write(message)
     expect(await pane.submit()).toBe("handled")
-    expect(agentClient.sendMessage).toHaveBeenCalledExactlyOnceWith({ session_id: mainId, model: "", message })
+    expect(agentClient.sendMessage).toHaveBeenCalledExactlyOnceWith({ session_id: mainId, model: "", message, idempotencyKey: expect.any(String) })
     expect(agentClient.execute).not.toHaveBeenCalled()
     expect(pane.draft().content).toBe("")
+  })
+
+  it("accepts a queued Goal and observes history without sending another request", async () => {
+    const pane = await mount()
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: mainId, status: "queued", message_id: "goal-user",
+      goal_command: { action: "set", should_execute: true } })
+    await pane.write("/goal 完成测试")
+    expect(await pane.submit()).toBe("handled")
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(1)
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(appStore.getState().loadChatHistory).toHaveBeenCalledWith(mainId)
+    expect(pane.commands.notice?.error).toBe(false)
   })
 
   it.each([true, false])("uses the dedicated resume endpoint and retains a failed command (%s)", async (supported) => {
@@ -208,6 +220,10 @@ describe("Solid Goal command admission", () => {
     expect(await pane.submit()).toBe("handled")
     expect(pane.draft().content).toBe("/goal 保留草稿")
     expect(pane.commands.notice).toMatchObject({ error: true, detail: "offline" })
+    const original = vi.mocked(agentClient.sendMessage).mock.calls[0][0]
+    expect(original.idempotencyKey).toBeTruthy()
+    expect(await pane.submit()).toBe("handled")
+    expect(vi.mocked(agentClient.sendMessage).mock.calls[1][0]).toEqual(original)
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
@@ -216,18 +232,15 @@ describe("Solid Goal command admission", () => {
     const pane = await mount()
     await pane.write("/goal off")
     expect(await pane.submit()).toBe("handled")
-    expect(agentClient.sendMessage).toHaveBeenCalledExactlyOnceWith({ session_id: mainId, model: "", message: "/goal off" })
+    expect(agentClient.sendMessage).toHaveBeenCalledExactlyOnceWith({ session_id: mainId, model: "", message: "/goal off", idempotencyKey: expect.any(String) })
     expect(agentClient.execute).not.toHaveBeenCalled()
     expect(pane.draft().content).toBe("")
     expect(pane.commands.notice?.message).toBe(uiText("goal_paused_c6289896"))
   })
 
-  it("executes a Goal submitted during a live turn only after its acknowledgement", async () => {
+  it("acknowledges a Goal submitted during a live turn with a single request", async () => {
     const receipt = deferred<ChatResponse>()
     vi.mocked(agentClient.sendMessage).mockReturnValueOnce(receipt.promise)
-    vi.mocked(agentClient.execute).mockResolvedValueOnce({
-      session_id: mainId, status: "already_running", events_url: "/v2/stream",
-    })
     const pane = await mount({ running: true })
     await pane.write("/goal 完成新的目标")
     try {
@@ -238,7 +251,7 @@ describe("Solid Goal command admission", () => {
     } finally {
       await settleChat(() => receipt.resolve(goalAck("set_prompt", true)))
     }
-    expect(agentClient.execute).toHaveBeenCalledExactlyOnceWith(mainId, undefined)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(pane.draft().content).toBe("")
   })
 
@@ -253,7 +266,7 @@ describe("Solid Goal command admission", () => {
     expect(pane.commands.notice?.message).toBe(uiText("the_root_permission_change_is_unconfirmed_sending_and_e_a75a6b4f"))
   })
 
-  it("does not execute a saved Goal if another tab fences the Session before its history follow-up", async () => {
+  it("preserves a saved Goal receipt if another tab fences the Session before its history follow-up", async () => {
     const history = deferred<void>()
     vi.mocked(appStore.getState().loadChatHistory).mockReturnValueOnce(history.promise)
     vi.mocked(agentClient.sendMessage).mockResolvedValueOnce(goalAck("set", true))
@@ -269,7 +282,7 @@ describe("Solid Goal command admission", () => {
       await settleChat(() => history.resolve())
     }
     expect(agentClient.execute).not.toHaveBeenCalled()
-    expect(pane.commands.notice?.message).toBe(uiText("root_permissions_are_unconfirmed_the_goal_was_saved_but_bd40481a"))
+    expect(pane.commands.notice?.message).toBe(uiText("goal_set_724a547c"))
   })
 
   it("a cached Goal submit callback cannot bypass a later explicit compatibility refusal", async () => {
@@ -350,25 +363,6 @@ describe("Solid Session loop commands", () => {
     expect(pane.commands.notice?.message).toBe(uiText("session_loop_adaptive_scheduled"))
     expect(pane.draft().content).toBe("")
     expect(agentClient.sendMessage).not.toHaveBeenCalled()
-  })
-
-  it("allows status and stop in Ultra while keeping start and resume in Standard", async () => {
-    const pane = await mount({ thinkingMode: "ultra" })
-    for (const action of ["status", "stop"] as const) {
-      await pane.write(`/loop ${action}`)
-      expect(await pane.submit()).toBe("handled")
-      expect(agentClient.applySessionLoop).toHaveBeenLastCalledWith(mainId, { action })
-      expect(pane.draft().content).toBe("")
-    }
-    for (const command of ["/loop 5m check", "/loop check the build", "/loop resume"]) {
-      await pane.write(command)
-      expect(await pane.submit()).toBe("handled")
-      expect(pane.commands.notice?.message).toBe(uiText("session_loop_standard_only"))
-      expect(pane.draft().content).toBe(command)
-    }
-    expect(agentClient.applySessionLoop).toHaveBeenCalledTimes(2)
-    expect(agentClient.sendMessage).not.toHaveBeenCalled()
-    expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
   it.each([

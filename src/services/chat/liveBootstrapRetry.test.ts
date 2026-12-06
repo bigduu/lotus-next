@@ -50,7 +50,7 @@ describe("live bootstrap retry API", () => {
   it("confirms only the exact run with the one allowed request field", async () => {
     api.postOnce.mockResolvedValue({ session_id: "session/a", run_id: "run-1", status: "retry_continuing" })
     await confirmLiveBootstrapOffer("session/a", "run-1")
-    expect(api.postOnce).toHaveBeenCalledExactlyOnceWith("execute/session%2Fa", { upstream_retry: { mode: "until_cancelled" } },
+    expect(api.postOnce).toHaveBeenCalledExactlyOnceWith("chat", { action: "resume", session_id: "session/a", execution: { upstream_retry: { mode: "until_cancelled" } } },
       { headers: { "Bamboo-Run-Id": "run-1" } })
   })
   it.each([

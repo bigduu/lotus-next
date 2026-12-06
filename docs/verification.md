@@ -77,6 +77,17 @@ it created. CI runs this single desktop lane once on Node 24; it does not repeat
 it across the mock suite's viewport/runtime matrix. It runs on every feature PR
 using the already verified Node 24 `dist`; it does not rebuild that output.
 
+To exercise the same chat and reload assertions with a development Bamboo build,
+provide its executable and source revision. This starts Bamboo on loopback with a
+temporary data directory, a deterministic provider and the current Lotus build.
+The test records the executable SHA-256 in its evidence.
+
+```sh
+LOTUS_REAL_CHAT_BINARY=/absolute/path/to/bamboo \
+  LOTUS_REAL_BAMBOO_REVISION="$(git -C /path/to/bamboo rev-parse HEAD)" \
+  npm run test:e2e:chat-pair
+```
+
 The feature package producer packs the already-built current-source artifact
 once without a new Vite build. Independently rerunnable local HTTP and HTTPS/WSS
 matrix jobs verify and reuse that same run-bound tarball. The chat/runtime job
@@ -157,4 +168,4 @@ The [pre-cutover verification guide](https://github.com/bigduu/lotus-next/blob/d
 retains the original candidate-graph and binding details for historical recovery.
 See [delivery.md](delivery.md) for the current source, retry and promotion gates.
 
-The initial bundle-size baseline is recorded in [`docs/bundle-baseline.md`](bundle-baseline.md). It is an observation gate, not a size-budget change.
+The [bundle budget](../scripts/bundle-budget.mjs) defines the startup limits. Its [tests](../scripts/bundle-budget.test.mjs) cover the artifact checks.

@@ -6,6 +6,7 @@ import { effectiveStatus, type TicketState } from "@services/tickets/state"
 import type { AssignmentState, IngressPreview, PendingIngressMessage, PendingRequest, ScopeBinding, WorkView } from "@services/tickets/types"
 import { ticketWorkStatusLabel, workExecutionRecord } from "@services/tickets/ticketWorkLabels"
 import { createUiLocale, createUiText } from "../../shell/uiText"
+import { WorkTokenLimitsSettings } from "./WorkTokenLimitsSettings"
 import type { TicketWorkController } from "./createTicketWork"
 
 const requestLabels = {
@@ -222,7 +223,14 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
     </Show>
     <div class="flex items-center justify-between gap-3">
       <strong>{text("ticket_work_overview_223a6f34")}</strong>
-      <button type="button" class="text-xs underline" disabled={props.controller.refreshing} onClick={() => void props.controller.refresh()}>{text("refresh_aee88743")}</button>
+      <div class="flex flex-wrap justify-end gap-3">
+        <Show when={props.state.current.snapshot.authority_epoch} keyed>{(authorityEpoch) =>
+          <WorkTokenLimitsSettings binding={binding()} authorityEpoch={authorityEpoch}
+            works={Object.values(props.state.works).map((view) => view.ticket)}
+            canEdit={props.controller.canConfigureTokenLimits} />
+        }</Show>
+        <button type="button" class="text-xs underline" disabled={props.controller.refreshing} onClick={() => void props.controller.refresh()}>{text("refresh_aee88743")}</button>
+      </div>
     </div>
     <p class="my-2 text-xs text-muted-foreground">{text("ticket_work_count", { count: overview().work_count })} · {text("ticket_question_count", { count: overview().open_questions })} · {text("ticket_approval_count", { count: overview().open_approvals })} · {text("ticket_acceptance_count", { count: overview().needs_acceptance })}</p>
     <p class="my-2 text-xs text-muted-foreground">{text("supervisor_work_management_scope")}</p>

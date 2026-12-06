@@ -35,12 +35,14 @@ async function fixture(page: Page, blank: boolean, refuseFirst = false) {
   let release!: () => void
   const firstReceipt = new Promise<void>((resolve) => { release = resolve })
   await page.route("**/api/v1/chat", async (route) => {
-    posts.push(route.request().postDataJSON())
+    const request = route.request().postDataJSON()
+    expect(request).not.toHaveProperty("message_id")
+    posts.push(request)
     if (posts.length === 1) {
       await firstReceipt
       if (refuseFirst) return route.fulfill({ status: 400, json: { error: "Fixture acknowledgement unavailable" } })
     }
-    return route.fulfill({ json: { session_id: id, message_id: `ack-${posts.length}`, status: "success" } })
+    return route.fulfill({ json: { session_id: id, message_id: `ack-${posts.length}`, status: "started", run_id: `run-${posts.length}` } })
   })
   await page.route(`**/api/v1/execute/${id}`, (route) => {
     executes += 1
@@ -69,6 +71,101 @@ async function openNewChat(page: Page) {
   await newSession.click()
   await expect(page.getByRole("banner").getByRole("heading", { name: "新会话", exact: true })).toBeVisible()
 }
+
+test("a local text chat reuses a lost acknowledgement and streams without Actor authority", async ({ page }) => {
+  let sessionId = ""
+  const userText = "Say one local hello"
+  const followup = "Remember the local hello"
+  const leadingText = "Hello from the"
+  const assistantText = `${leadingText} JSONL chat.`
+  const createdAt = "2026-09-03T00:00:00.000Z"
+  let messageId = ""
+  let complete: (() => void) | undefined
+  let saved = false
+  let executes = 0
+  const sent: Array<{ message: string; session_id?: string; messageId: string }> = []
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
+  await page.route("**/api/v1/sessions/local-chat-*", (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    return route.fulfill({ json: { session: {
+      id: sessionId, kind: "root", title: userText, created_at: createdAt, updated_at: createdAt,
+      model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
+      thinking_mode: "standard", root_orchestration_only: false, live_model_selection: false, chat_transport: "local-jsonl",
+      is_running: false,
+    } } })
+  })
+  await page.route("**/api/v1/chat", (route) => {
+    expect(route.request().headers()["bamboo-chat-mode"]).toBe("local-jsonl")
+    const request = route.request().postDataJSON()
+    const candidate = route.request().headers()["bamboo-chat-message-id"]
+    expect(candidate).toMatch(/^[0-9a-f-]{36}$/)
+    expect(request).not.toHaveProperty("message_id")
+    sent.push({ message: request.message, session_id: request.session_id, messageId: candidate })
+    if (sent.length === 1) {
+      sessionId = `local-chat-${candidate}`
+      messageId = candidate
+      return route.abort("connectionclosed")
+    }
+    return route.fulfill({ json: { session_id: sessionId, message_id: candidate, status: "local_started" } })
+  })
+  await page.route("**/api/v1/execute/**", (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    executes += 1
+    return route.fulfill({ status: 400, json: { error: "The turn already started" } })
+  })
+  await page.route("**/api/v1/history/local-chat-*", (route) => route.fulfill({
+    json: { session_id: sessionId, messages: [
+      ...(messageId ? [{ id: messageId, role: "user", content: userText, created_at: createdAt }] : []),
+      ...(saved ? [{ id: "saved-reply", role: "assistant", content: assistantText, created_at: createdAt }] : []),
+    ] },
+  }))
+  await page.routeWebSocket("**/v2/stream*", (socket) => {
+    socket.onMessage((raw) => {
+      const frame = JSON.parse(raw.toString())
+      if (frame.type === "hello") socket.send(JSON.stringify({ type: "welcome" }))
+      if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong" }))
+      const channel = `agent.${sessionId}`
+      if (frame.type !== "subscribe" || frame.ch !== channel || !messageId) return
+      let seq = 0
+      const event = (value: object) => socket.send(JSON.stringify({ ch: channel, seq: ++seq, event: value }))
+      event({ type: "execution_started", session_id: sessionId, run_id: messageId, started_at: createdAt })
+      event({ type: "local_chat_snapshot", content: leadingText, reasoning: "" })
+      complete = () => {
+        saved = true
+        event({ type: "token", content: " JSONL chat." })
+        event({ type: "session_history_committed", session_id: sessionId })
+        event({ type: "complete" })
+        socket.send(JSON.stringify({ ch: channel, seq: ++seq, control: { type: "terminal", reason: "complete" } }))
+      }
+    })
+  })
+
+  await page.goto(standaloneScenario.entryUrl)
+  await openNewChat(page)
+  await input(page).fill(userText)
+  await send(page).click()
+  await expect.poll(() => sent.length).toBe(1)
+  await expect(input(page)).toHaveAttribute("aria-busy", "false")
+  await expectComposerText(input(page), userText)
+  await send(page).click()
+  await expect(page.getByText(leadingText, { exact: true })).toBeVisible()
+  expect(saved).toBe(false)
+  complete?.()
+  await expect(page.getByText(assistantText, { exact: true })).toBeVisible()
+  await input(page).fill(followup)
+  await send(page).click()
+  await expect.poll(() => sent).toEqual([
+    { message: userText, session_id: undefined, messageId },
+    { message: userText, session_id: undefined, messageId },
+    { message: followup, session_id: sessionId, messageId: expect.any(String) },
+  ])
+  expect(sent[2].messageId).not.toBe(messageId)
+  expect(executes).toBe(0)
+})
 
 test("retains a refused new-chat draft, image and template and returns focus for an explicit retry", async ({ page }) => {
   const state = await fixture(page, true, true)
@@ -99,7 +196,8 @@ test("retains a refused new-chat draft, image and template and returns focus for
   await expect(draftImage(page, "pending.png")).toBeVisible()
   expect(state.executes).toBe(0)
   await page.keyboard.press("Enter")
-  await expect.poll(() => state.executes).toBe(1)
+  expect(state.executes).toBe(0)
+  await expect.poll(() => state.posts.length).toBe(2)
   expect(state.posts[1]).toMatchObject(state.posts[0])
   await expectComposerText(editor, "")
   await expect(draftImage(page, "pending.png")).toHaveCount(0)
@@ -133,7 +231,7 @@ for (const edits of [false, true]) {
     } finally {
       state.release()
     }
-    await expect.poll(() => state.executes).toBe(1)
+    expect(state.executes).toBe(0)
     if (edits) {
       await expectComposerText(editor, "A replacement draft")
       await expect(surface(page).getByText("/next-skill", { exact: true })).toBeVisible()
@@ -164,7 +262,7 @@ test("moves only the newer draft into the new session after its first message is
   } finally {
     state.release()
   }
-  await expect.poll(() => state.executes).toBe(1)
+  expect(state.executes).toBe(0)
   await expect(page.getByTestId("home-dashboard")).toHaveCount(0)
   await expect(page.locator("[data-pending-user-message]")).toHaveText("First request with a held receipt")
   await expectComposerText(editor, "Next draft after acknowledgement")
@@ -187,8 +285,11 @@ test("a delayed refusal does not take focus from the replacement chat", async ({
     await openNewChat(page)
     await input(page).fill("Keep the replacement chat's draft")
     await expect(input(page)).toHaveAttribute("aria-busy", "true")
-    const bounds = await search.boundingBox()
-    if (!bounds || bounds.x < 0) await page.getByRole("button", { name: "菜单", exact: true }).click()
+    const menu = page.getByRole("banner").getByRole("button", { name: "菜单", exact: true })
+    if (await menu.isVisible() && await menu.getAttribute("aria-expanded") === "false") {
+      await menu.click()
+      await expect(menu).toHaveAttribute("aria-expanded", "true")
+    }
     await search.focus()
     await expect(search).toBeFocused()
   } finally {

@@ -1,6 +1,6 @@
 import { createMemo, createSignal, onSettled, type Accessor } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
-import type { Message } from "@shared/types/chatMessages"
+import { isDeliveredMessage, type Message } from "@shared/types/chatMessages"
 import { getApiErrorCode, getErrorMessage, isApiError, isRequestError } from "@services/api/errors"
 import { isSessionExecutionBlocked } from "@services/chat/sessionExecutionCompatibility"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
@@ -12,7 +12,18 @@ import type { createRootModeAuthority } from "../model/createRootModeAuthority"
 
 export type MessageTarget = { key: string; message: Message; text: string }
 type EditDraft = { target: MessageTarget; text: string }
-type Action = "edit" | "fork" | "delete" | "regenerate"
+type Action = "edit" | "fork" | "delete" | "regenerate" | "retryAnswer"
+export type AnswerRating = "helpful" | "needsImprovement"
+type AnswerRetryDraft = {
+  target: MessageTarget
+  sourceId: string
+  excerpt: string
+  rating: AnswerRating | null
+  note: string
+  failure?: "unconfirmed" | "blocked" | "changed"
+  submittedPrompt?: string
+  unconfirmedOperationId?: number
+}
 export type MessageNotice = { text: string; error: boolean; details?: string; ifVacant?: true }
 
 function sameTarget(current: MessageTarget | undefined, expected: MessageTarget): boolean {
@@ -28,6 +39,8 @@ export function createMessageActions(options: {
   rootAuthority: () => ReturnType<typeof createRootModeAuthority> | undefined
   onNotice: () => ((notice: MessageNotice) => void) | undefined
   onForking: () => ((active: boolean) => void) | undefined
+  canRetryAnswer?: () => boolean
+  onAnswerRetryAccepted?: () => void
 }) {
   const text = createUiText()
   const { chat } = options
@@ -46,6 +59,11 @@ export function createMessageActions(options: {
     equals: (previous, next) => previous?.id === next.id && previous?.lifetime === next.lifetime,
   })
   const owns = (origin: ReturnType<typeof session>) => mounted && session() === origin && appStore.getState().currentSessionId === origin.id
+  const [retryDraft, setRetryDraft] = createSignal<(AnswerRetryDraft & { origin: ReturnType<typeof session> }) | null>(null)
+  const answerRetry = () => {
+    const draft = retryDraft()
+    return draft && owns(draft.origin) ? draft : null
+  }
   const managed = createStoreSelector(appStore, (state) => {
     const id = chat.currentSessionId
     return id !== null && Boolean(state.managedHistoryBindings?.[id])
@@ -55,7 +73,7 @@ export function createMessageActions(options: {
     chat.currentChat?.lastRunStatus === "suspended"
   const targets = createMemo(() => {
     const result = new Map<string, MessageTarget>()
-    for (const [key, message] of collectMessageActions(options.entries(), !chat.sending)) {
+    for (const [key, message] of collectMessageActions(options.entries(), chat.historyPrecedesNewTurn || !chat.sending)) {
       result.set(key, { key, message, text: messageText(message) })
     }
     return result
@@ -70,17 +88,25 @@ export function createMessageActions(options: {
     const root = options.rootAuthority()
     return Boolean(root && !root.child && (root.loading || root.unsafe || root.confirmed === null))
   }
+  const supportsAnswerRetry = (target: MessageTarget) => options.canRetryAnswer?.() === true
+    && target.message.role === "assistant" && Boolean(target.text.trim())
+  const readyToGenerate = () => !running() && !chat.pendingQuestion && !chat.pendingApproval
   const permits = (action: Action, target: MessageTarget) => {
     const id = chat.currentSessionId
     if (!id || active !== null || managed() || !sameTarget(targets().get(target.key), target) ||
       uniqueIds().get(target.message.id) !== 1 || chat.executionCompatibility.blocked ||
       isSessionExecutionBlocked(id) || getRootModeFenceState(id) !== "clear" || rootBlocked()) return false
     const message = target.message
+    if (action === "retryAnswer") return chat.currentChat?.id === id && supportsAnswerRetry(target)
+      && !chat.modelSelectionPending && readyToGenerate()
+    if (chat.currentChat?.localTextChat) return false
     if (action === "fork" && message.role === "assistant" && message.type === "text" &&
       typeof message.metadata?.backendMessageId === "string" && message.metadata.backendMessageId !== message.id) return false
     if (action === "edit" || action === "regenerate") {
-      if (running() || chat.pendingQuestion || chat.pendingApproval) return false
-      return action === "edit" ? target.message.role === "user" : latestRegenerable() === target.key
+      if (!readyToGenerate()) return false
+      return action === "edit"
+        ? message.role === "user" && !isDeliveredMessage(message)
+        : latestRegenerable() === target.key
     }
     return true
   }
@@ -89,31 +115,51 @@ export function createMessageActions(options: {
     if (external) external(value)
     else if (mounted) setNotice((previous) => value.ifVacant ? previous ?? value : value)
   }
-  const focusRow = (key: string) => {
+  const focusAfterRender = (focus: () => void) => {
     if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
     focusFrame = requestAnimationFrame(() => {
       focusFrame = undefined
-      if (!mounted) return
-      const row = Array.from(options.viewport()?.querySelectorAll<HTMLElement>("[data-message-occurrence]") ?? [])
-        .find((element) => element.dataset.messageOccurrence === key)
-      if (!row?.isConnected) return
-      const target = row.querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]') ?? row
-      target.focus({ preventScroll: true })
+      if (mounted) focus()
     })
   }
+  const focusRow = (key: string) => focusAfterRender(() => {
+    const row = Array.from(options.viewport()?.querySelectorAll<HTMLElement>("[data-message-occurrence]") ?? [])
+      .find((element) => element.dataset.messageOccurrence === key)
+    if (!row?.isConnected) return
+    const target = row.querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]') ?? row
+    target.focus({ preventScroll: true })
+  })
   const cancelEdit = () => {
     const draft = editing()
     if (!draft) return
     setEditing(null)
     focusRow(draft.target.key)
   }
-  const run = async (action: Action, target: MessageTarget, input?: string) => {
+  const failAnswerRetry = (failure: NonNullable<AnswerRetryDraft["failure"]>, operationId?: number) =>
+    setRetryDraft((draft) => draft ? { ...draft, failure, unconfirmedOperationId: operationId ?? draft.unconfirmedOperationId } : null)
+  const run = async (action: Action, target: MessageTarget, input = "") => {
     const origin = session()
     if (!owns(origin) || !permits(action, target)) return
     active = action
     setActivity(action)
     setNotice(null)
     try {
+      if (action === "retryAnswer") {
+        const result = await chat.send(input, {
+          isOriginCurrent: () => owns(origin),
+          retryUnconfirmedOperationId: answerRetry()?.unconfirmedOperationId,
+        })
+        if (!owns(origin)) return
+        if (result.kind === "accepted") {
+          setRetryDraft(null)
+          focusAfterRender(() => { if (owns(origin)) options.onAnswerRetryAccepted?.() })
+        } else if (result.kind === "unconfirmed") {
+          failAnswerRetry("unconfirmed", result.operationId)
+        } else {
+          failAnswerRetry(result.kind === "blocked" && result.reason === "unconfirmed-request-changed" ? "changed" : "blocked")
+        }
+        return
+      }
       if (action === "fork") {
         options.onForking()?.(true)
         const id = await chat.fork(target.message.id, { isOriginCurrent: () => owns(origin) })
@@ -125,15 +171,19 @@ export function createMessageActions(options: {
         return
       }
       const result = action === "delete" ? await chat.deleteMessage(target.message.id)
-        : action === "regenerate" ? await chat.regenerate() : await chat.editMessage(target.message.id, input ?? "")
+        : action === "regenerate" ? await chat.regenerate() : await chat.editMessage(target.message.id, input)
       if (!result && owns(origin)) {
         if (action === "edit" && sameTarget(targets().get(target.key), target)) {
-          setEditing({ target, text: input ?? "" })
+          setEditing({ target, text: input })
         }
         publish({ text: text("operation_failed_0c3b4cf7"), error: true })
       }
     } catch (error) {
       if (!owns(origin)) return
+      if (action === "retryAnswer") {
+        failAnswerRetry("changed")
+        return
+      }
       let details: string | undefined
       if (action === "fork") {
         const httpError = isApiError(error) ? error : undefined
@@ -167,6 +217,42 @@ export function createMessageActions(options: {
     setEditing(null)
     void run("edit", draft.target, draft.text)
   }
+  const beginAnswerRetry = (target: MessageTarget) => {
+    const origin = session()
+    if (!owns(origin) || !permits("retryAnswer", target)) return
+    const message = target.message
+    const storedId = message.role === "assistant" && message.type === "text" ? message.metadata?.backendMessageId : undefined
+    const sourceId = typeof storedId === "string" && storedId ? storedId : target.message.id
+    const excerptLength = 600
+    const characters = Array.from(target.text.trim().slice(0, (excerptLength + 1) * 2))
+    const excerpt = characters.length > excerptLength ? characters.slice(0, excerptLength).join("") + "…" : characters.join("")
+    setRetryDraft({ target, origin, sourceId, excerpt, rating: null, note: "" })
+  }
+  const updateAnswerRetry = (change: Partial<Pick<AnswerRetryDraft, "rating" | "note">>) => {
+    const draft = answerRetry()
+    if (draft && active !== "retryAnswer" && draft.unconfirmedOperationId === undefined && draft.failure !== "changed")
+      setRetryDraft({ ...draft, ...change, failure: undefined, submittedPrompt: undefined })
+  }
+  const cancelAnswerRetry = () => {
+    const draft = answerRetry()
+    if (!draft || active === "retryAnswer") return
+    setRetryDraft(null)
+    focusRow(draft.target.key)
+  }
+  const submitAnswerRetry = () => {
+    const draft = answerRetry()
+    if (!draft || draft.failure === "changed" || !permits("retryAnswer", draft.target)) return
+    const quote = draft.excerpt.split("\n").map((line) => `> ${line}`).join("\n")
+    const prompt = draft.submittedPrompt ?? [
+      text("answer_retry_request"),
+      text("answer_retry_source_id", { id: draft.sourceId }),
+      quote,
+      draft.rating && text(draft.rating === "helpful" ? "answer_retry_keep_useful" : "answer_retry_needs_revision"),
+      draft.note.trim(),
+    ].filter(Boolean).join("\n\n")
+    setRetryDraft({ ...draft, submittedPrompt: prompt })
+    void run("retryAnswer", draft.target, prompt)
+  }
   return {
     target: (key: string) => targets().get(key),
     isRegenerable: (key: string) => latestRegenerable() === key,
@@ -185,6 +271,13 @@ export function createMessageActions(options: {
     fork: (target: MessageTarget) => { void run("fork", target) },
     remove: (target: MessageTarget) => { void run("delete", target) },
     regenerate: (target: MessageTarget) => { void run("regenerate", target) },
+    supportsAnswerRetry,
+    beginAnswerRetry,
+    updateAnswerRetry,
+    cancelAnswerRetry,
+    submitAnswerRetry,
+    get answerRetry() { return answerRetry() },
+    get retryingAnswer() { return activity() === "retryAnswer" },
     get editing() { return editing() },
     get notice() { return notice() },
   }

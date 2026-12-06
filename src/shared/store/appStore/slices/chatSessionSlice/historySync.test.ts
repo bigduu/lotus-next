@@ -98,6 +98,33 @@ afterEach(() => {
 });
 
 describe("terminal history synchronization", () => {
+  it("hydrates completed turn stats on the existing reply and preserves them through stale appends", async () => {
+    const store = harness();
+    const completedAt = "2026-09-19T12:00:04.500Z";
+    const reported = {
+      ...committedHistory,
+      messages: committedHistory.messages.map((message) => message.id === "assistant-final"
+        ? { ...message, phase: "final_answer" as const, metadata: { turn_stats: { completed_at: completedAt, total_tokens: 1_234 } } }
+        : message),
+    };
+    const appended: HistoryResponse = {
+      ...committedHistory,
+      messages: [...committedHistory.messages,
+        { id: "next-user", role: "user", content: "Next question", created_at: "2026-09-19T12:01:00Z" }],
+    };
+    vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(committedHistory)
+      .mockResolvedValueOnce(reported).mockResolvedValueOnce(appended);
+    const stats = () => store.getState().chats[0].messages.find((message) => message.id === "assistant-final");
+
+    await store.getState().loadChatHistory("session-1");
+    expect(stats()).not.toHaveProperty("turnStats");
+    await store.getState().loadChatHistory("session-1", { mode: "monotonic" });
+    expect(stats()).toMatchObject({ turnStats: { completedAt, totalTokens: 1_234 } });
+    await store.getState().loadChatHistory("session-1", { mode: "monotonic" });
+    expect(stats()).toMatchObject({ phase: "final_answer", turnStats: { completedAt, totalTokens: 1_234 } });
+    expect(store.getState().chats[0].messages.at(-1)?.id).toBe("next-user");
+  });
+
   it("preserves a newer live Goal while applying history and clears it on a later authoritative read", async () => {
     const store = harness();
     const goal = {
@@ -200,16 +227,60 @@ describe("terminal history synchronization", () => {
     expect(store.getState().chats[0].messages.find((message) => message.id === "assistant-final")).toMatchObject({ content: "final" });
   });
   it.each([
-    { label: "text", part: { type: "text" as const, text: "synthetic part" } },
-    { label: "image", part: { type: "image_url" as const, image_url: { url: "https://example.invalid/synthetic.png" } } },
-  ])("treats a parts-only $label assistant as terminal without extra history polls", async ({ part }) => {
+    { label: "text", part: { type: "text" as const, text: "synthetic part" }, expected: { content: "synthetic part" } },
+    { label: "image", part: { type: "image_url" as const, image_url: { url: "bamboo-attachment://session-1/parts.png" } },
+      expected: { content: "", images: [{ url: expect.stringContaining("/sessions/session-1/attachments/parts.png") }] } },
+  ])("loads a parts-only $label assistant as a visible terminal row without extra history polls", async ({ part, expected }) => {
     const history: HistoryResponse = { session_id: "session-1", messages: [
       { id: "parts-answer", role: "assistant", content: "", content_parts: [part], created_at: "" },
     ] };
     expect(hasTerminalAssistantTail(history.messages)).toBe(true);
     const getHistory = vi.spyOn(agentClient, "getHistory").mockResolvedValue(history);
-    await harness().getState().loadChatHistory("session-1", { waitForAssistant: true, retries: 1, retryDelayMs: 1 });
+    const store = harness();
+    await store.getState().loadChatHistory("session-1", { waitForAssistant: true, retries: 1, retryDelayMs: 1 });
     expect(getHistory).toHaveBeenCalledTimes(1);
+    expect(store.getState().chats[0].messages).toMatchObject([
+      { id: "parts-answer", role: "assistant", type: "text", ...expected },
+    ]);
+  });
+  it.each([
+    { body: "", expected: "First paragraph.\n\nSecond paragraph." },
+    { body: "First paragraph.", expected: "First paragraph." },
+  ])("maps ordered text parts with scalar body $body", ({ body, expected }) => {
+    const messages = mapHistoryMessagesToUi("session-1", [{
+      id: "mixed-answer", role: "assistant", content: body, created_at: "",
+      content_parts: [
+        { type: "text", text: "First paragraph." },
+        { type: "text", text: "Second paragraph." },
+      ],
+    }]);
+    expect(messages).toEqual([
+      expect.objectContaining({ id: "mixed-answer", content: expected }),
+    ]);
+  });
+  it("fills an image-only checkpoint at the same message ID and keeps its image through a stale follow-up read", async () => {
+    const row: HistoryResponse["messages"][number] = { id: "parts-image", role: "assistant", content: "", created_at: "" };
+    const empty: HistoryResponse = { session_id: "session-1", messages: [staleToolTail.messages[0], row] };
+    const filled: HistoryResponse = { ...empty, messages: [empty.messages[0], { ...row, content_parts: [
+      { type: "image_url", image_url: { url: "bamboo-attachment://session-1/checkpoint.png" } },
+    ] }] };
+    const followUp: HistoryResponse = { ...empty, messages: [...empty.messages,
+      { id: "parts-follow-up", role: "user", content: "Follow-up", created_at: "" },
+    ] };
+    vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(empty).mockResolvedValueOnce(filled)
+      .mockResolvedValueOnce(followUp).mockResolvedValueOnce(empty);
+    const store = harness();
+    const answer = () => store.getState().chats[0].messages.find((message) => message.id === row.id);
+    const image = { images: [{ url: expect.stringContaining("/sessions/session-1/attachments/checkpoint.png") }] };
+    await store.getState().loadChatHistory("session-1");
+    expect(answer()).not.toHaveProperty("images");
+    await store.getState().loadChatHistory("session-1", { mode: "monotonic" });
+    expect(answer()).toMatchObject(image);
+    await store.getState().loadChatHistory("session-1", { mode: "monotonic" });
+    expect(answer()).toMatchObject(image);
+    expect(store.getState().chats[0].messages.at(-1)?.id).toBe("parts-follow-up");
+    await store.getState().loadChatHistory("session-1", { mode: "replace" });
+    expect(answer()).not.toHaveProperty("images");
   });
   it("does not treat empty parts or a tool-call assistant as a terminal answer", () => {
     const empty: HistoryResponse["messages"][number] = { id: "empty", role: "assistant", content: "", created_at: "",

@@ -66,7 +66,9 @@ const environment = {
 
 describe("feature delivery activation boundary", () => {
   it("recognizes the complete feature graph while preserving historical graph reads", () => {
-    expect(devFeatureJobNames(readFileSync(".github/workflows/ci.yml", "utf8"))).toHaveLength(14)
+    const paired = devFeatureJobNames(readFileSync(".github/workflows/ci.yml", "utf8"))
+    expect(paired).toHaveLength(15)
+    expect(paired).toContain("Prepare pinned Bamboo candidate")
     expect(acceptanceJobNames(shardedWorkflow)).toHaveLength(12)
   })
 })
@@ -114,6 +116,11 @@ describe("candidate Bamboo source bindings", () => {
 
   it("accepts the actual receipt-bound publication workflow with its paired source pins", () => {
     expect(() => verifyCandidateBackendPins(currentCandidate, files)).not.toThrow()
+    const publication = files.publication.replace(
+      "uses: actions/checkout@v7",
+      "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+    )
+    expect(() => verifyCandidateBackendPins(currentCandidate, { ...files, publication })).not.toThrow()
   })
   it("retains the historical publication graph with its Node verification dependency", () => {
     const publication = files.publication
@@ -129,6 +136,7 @@ describe("candidate Bamboo source bindings", () => {
     ["a stale verification dependency", (source) => source.replace("    needs: [preflight]\n", "    needs: [preflight, verify]\n")],
     ["publication before Bamboo acceptance", (source) => source.replace("      - real-bamboo\n", "")],
     ["publication without source authority", (source) => source.replace("      - preflight\n", "")],
+    ["an unreviewed paired checkout", (source) => source.replace("uses: actions/checkout@v7", `uses: actions/checkout@${"f".repeat(40)}`)],
     ["duplicate publication dependency", (source) => source.replace("      - real-bamboo\n", "      - real-bamboo\n      - real-bamboo\n")],
     ["an unknown publication dependency", (source) => source.replace("      - real-bamboo\n", "      - real-bamboo\n      - other\n")],
   ])("rejects a publication graph with %s", (_name, alter) => {

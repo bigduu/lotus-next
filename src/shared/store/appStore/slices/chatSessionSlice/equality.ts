@@ -107,6 +107,7 @@ export const canReuseSessionListChat = (prev: ChatItem, next: ChatItem): boolean
     prev.isRunning === next.isRunning &&
     prev.updatedAt === next.updatedAt &&
     prev.lastActivityAt === next.lastActivityAt &&
+    prev.localTextChat === next.localTextChat &&
     prev.messageCount === next.messageCount &&
     prev.hasAttachments === next.hasAttachments &&
     prev.lastRunStatus === next.lastRunStatus &&

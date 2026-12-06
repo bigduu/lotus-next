@@ -1,0 +1,338 @@
+import { expect, test, type FrameLocator, type Page, type TestInfo } from "@playwright/test"
+import { embeddedScenario, installArtifactRuntime, standaloneScenario, type ArtifactScenario } from "./support/artifactRuntime.js"
+import { openProcessActivities } from "./support/processActivity.js"
+import type { DiscussionBinding, DiscussionMember, DiscussionMessage, DiscussionPost } from "../src/services/discussions.js"
+import type { ProjectManifest } from "../src/services/project/types.js"
+
+const feature = "agent_discussions_v1"
+const title = "分页方案评审"
+const implementer = { id: "implementer", name: "实现 Agent", role: "实现游标分页并维护接口兼容" }
+const reviewer = { id: "reviewer", name: "评审 Agent", role: "检查空页、重复游标和回归风险" }
+const editedRole = "检查边界条件，先复现问题再给结论"
+const birth = "2026-12-05T05:20:00.000Z"
+const project = {
+  id: "knowledge-api", name: "知识库 API", section: null, status: "active", revision: 1, resource_revision: 1,
+  project_path: "/workspace/knowledge-api", project_path_status: "configured", workspace_count: 1,
+  schema_version: 3, workspace_bindings: [], created_at: birth, updated_at: birth,
+  sidebar: { sections: [], session_sections: {}, hidden_legacy: false },
+} satisfies ProjectManifest
+const privateRequest = "请单独复核这里的重复游标检测。"
+const privateFollowUp = "再单独检查最后一页。"
+const deliveredMention = "请检查群里的分页方案。"
+const deliveredPeerMessage = "实现会话已经整理了回归用例。"
+const toolResult = "if (nextCursor === cursor) return { items, nextCursor: null };"
+
+function root(id: string, name: string) {
+  return {
+    id, title: name, kind: "root", root_session_id: id, spawn_depth: 0, project_id: project.id,
+    model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
+    created_at: birth, updated_at: birth, last_activity_at: birth, message_count: 4,
+    is_running: false, last_run_status: "completed", permission_mode: "default",
+    root_orchestration_only: false, thinking_mode: "standard",
+    root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
+  }
+}
+
+const implementation = root("all-surface-session", "实现游标分页")
+const review = root("review-session", "检查分页边界")
+
+async function showSidebar(surface: Page | FrameLocator) {
+  const menu = surface.getByRole("button", { name: "菜单", exact: true })
+  if (await menu.isVisible()) await menu.click()
+}
+
+async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: ArtifactScenario) {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  const observation = await installArtifactRuntime(page, scenario)
+  await page.route(/\/api\/v1\/projects(?:\?|$)/, (route) => route.fulfill({ json: { projects: [project] } }))
+  await page.route(/\/api\/v1\/(?:sessions|history)(?:[/?]|$)/, async route => {
+    const { pathname, searchParams } = new URL(route.request().url())
+    if (pathname === "/api/v1/sessions") {
+      const sessions = searchParams.get("kind") === "child" ? [] : [implementation, review]
+      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: [feature] } })
+    }
+    const session = [implementation, review].find(entry => pathname === `/api/v1/sessions/${entry.id}`)
+    if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
+    if (pathname === `/api/v1/history/${review.id}`) {
+      const post = {
+        group_id: "pagination-room", group_title: title, sequence: 3,
+        author: implementer, author_kind: "agent", text: deliveredMention,
+      }
+      const instruction = "You were mentioned in your discussion.\n" + JSON.stringify(post)
+      return route.fulfill({ json: { session_id: review.id, messages: [
+        { id: "review-user", role: "user", content: privateRequest, created_at: birth },
+        { id: "review-mention", role: "user", content: instruction, created_at: birth, metadata: { session_message: {
+          id: "review-mention", source: { type: "runtime", subsystem: "discussion" }, kind: "runtime_instruction",
+          body: { type: "runtime_instruction", instruction: "discussion_mention_v1",
+            content: { text: instruction }, data: { group_id: post.group_id, sequence: post.sequence } },
+        } } },
+        { id: "review-peer", role: "user", content: "Peer session message.\n" + deliveredPeerMessage,
+          created_at: birth, metadata: { session_message: {
+            id: "review-peer", source: { type: "session", session_id: implementation.id }, kind: "peer_message",
+            body: { type: "content", text: deliveredPeerMessage },
+          } } },
+        {
+          id: "review-read", role: "assistant", content: "", created_at: birth,
+          tool_calls: [{ id: "read-cursor", function: { name: "Read", arguments: JSON.stringify({ file_path: "src/pagination.ts" }) } }],
+        },
+        { id: "review-result", role: "tool", tool_call_id: "read-cursor", content: toolResult, created_at: birth },
+        { id: "review-answer", role: "assistant", content: "我检查了分页终止条件。服务端重复返回同一游标时，这里会正常结束读取。", created_at: birth },
+      ] } })
+    }
+    return route.fallback()
+  })
+  const privatePosts: unknown[] = []
+  await page.route("**/api/v1/chat", route => {
+    privatePosts.push(route.request().postDataJSON())
+    return route.fulfill({ json: { session_id: review.id, status: "started" } })
+  })
+  await page.route(`**/api/v1/respond/${review.id}/pending`, route => route.fulfill({ json: { has_pending_question: false } }))
+
+  let binding: DiscussionBinding | undefined
+  const members: DiscussionMember[] = [implementer]
+  const posts: DiscussionPost[] = []
+  const messages: DiscussionMessage[] = []
+  const addPost = (author: DiscussionMember, kind: DiscussionMessage["kind"], post: DiscussionPost) => {
+    const sequence = messages.length + 1
+    const message = {
+      sequence, created_at: `2026-12-05T05:${20 + sequence}:00Z`, author: { ...author }, kind, post,
+      mention_name: members.find(member => member.id === post.mention)?.name,
+    }
+    messages.push(message)
+    return message
+  }
+  await page.route(/\/api\/v1\/discussions(?:[/?]|$)/, async route => {
+    const request = route.request()
+    const { pathname, searchParams } = new URL(request.url())
+    const ownerPath = "/api/v1/discussions"
+    if (pathname === ownerPath && request.method() === "GET") return route.fulfill({ json: binding ? [binding] : [] })
+    if (pathname === ownerPath) {
+      const create = request.postDataJSON()
+      expect(create).toEqual({ operation_id: expect.any(String), title,
+        settings: { session_id: implementation.id, name: implementer.name, role: implementer.role, wake_on_mention: false } })
+      binding = { group_id: create.operation_id, title, member: implementer, can_add_members: true, can_manage_members: true,
+        local_members: [{ member_id: implementer.id, session_id: implementation.id, session_birth: birth }] }
+      return route.fulfill({ json: binding })
+    }
+    if (!binding) throw new Error("The discussion must be created first")
+    if (pathname === `${ownerPath}/${binding.group_id}/members`) {
+      expect(request.postDataJSON()).toEqual({
+        session_id: review.id, name: reviewer.name, role: reviewer.role, wake_on_mention: true,
+      })
+      binding.local_members.push({ member_id: reviewer.id, session_id: review.id, session_birth: birth })
+      members.push({ ...reviewer })
+      addPost(implementer, "agent", {
+        operation_id: "impl-update", text: "游标分页已接入。原来的页码参数保留，接口调用方式不用改。", mention: null,
+      })
+      addPost(reviewer, "agent", {
+        operation_id: "review-update", text: "我会补查空页和重复游标，确认客户端不会重复请求。", mention: implementer.id,
+      })
+      return route.fulfill({ json: binding })
+    }
+    if (pathname === `${ownerPath}/${binding.group_id}/members/${reviewer.id}`) {
+      const index = members.findIndex(entry => entry.id === reviewer.id)
+      expect(index).toBeGreaterThanOrEqual(0)
+      if (request.method() === "PATCH") {
+        expect(request.postDataJSON()).toEqual({ role: editedRole })
+        members[index] = { ...reviewer, role: editedRole }
+      } else {
+        expect(request.method()).toBe("DELETE")
+        members.splice(index, 1)
+        binding.local_members = binding.local_members.filter(link => link.member_id !== reviewer.id)
+      }
+      return route.fulfill({ json: binding })
+    }
+    if (pathname === `${ownerPath}/${binding.group_id}/messages`) {
+      const post = request.postDataJSON() as DiscussionPost
+      posts.push(post)
+      if (posts.length === 1) return route.fulfill({ status: 503, json: { error: "发送待确认" } })
+      const message = addPost(implementer, "human", post)
+      addPost(reviewer, "agent", {
+        operation_id: "review-reply", text: "复核完成。连续两页拿到同一个游标时，现在会停止翻页。", mention: null,
+      })
+      return route.fulfill({ json: message })
+    }
+    return route.fulfill({ json: { group_id: binding.group_id, title, members,
+      messages: messages.filter(message => message.sequence > Number(searchParams.get("after"))), last_sequence: messages.length } })
+  })
+
+  await page.goto(scenario.entryUrl)
+  const surface = scenario.embedded ? page.frameLocator('iframe[title="Lotus Next embedded surface"]') : page
+  await expect(surface.getByRole("heading", { name: implementation.title })).toBeVisible()
+  await showSidebar(surface)
+  await surface.getByRole("button", { name: "切换为项目视图" }).click()
+  const projectGroup = surface.locator(`[data-sidebar-project="${project.id}"]`)
+  const projectDiscussion = projectGroup.getByRole("button", { name: title, exact: true })
+  await expect(projectGroup.getByRole("button", { name: implementation.title, exact: true })).toBeVisible()
+  await surface.getByRole("button", { name: "创建讨论组", exact: true }).click()
+  const create = surface.getByRole("dialog", { name: "创建讨论组" })
+  const titleInput = create.getByLabel("讨论组名称")
+  await expect(titleInput).toBeFocused()
+  await titleInput.fill(title)
+  await create.getByLabel("本地 Agent 会话").selectOption(implementation.id)
+  await create.getByLabel("成员显示名").fill(implementer.name)
+  await create.getByLabel("Agent 角色与职责").fill(implementer.role)
+  await create.getByRole("button", { name: "创建讨论组", exact: true }).click()
+
+  const channel = surface.getByRole("main", { name: title })
+  const history = channel.getByRole("region", { name: "讨论组消息" })
+  const membersButton = channel.getByRole("button", { name: "讨论组成员与角色" })
+  await expect(channel.getByRole("heading", { name: title })).toBeVisible()
+  await membersButton.click()
+  await surface.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
+  const add = surface.getByRole("dialog", { name: "添加本机 Agent" })
+  await expect(add.getByRole("option", { name: implementation.title })).toHaveCount(0)
+  const sessionInput = add.getByLabel("本地 Agent 会话")
+  await expect(sessionInput).toBeFocused()
+  await sessionInput.selectOption(review.id)
+  await add.getByLabel("成员显示名").fill(reviewer.name)
+  await add.getByLabel("Agent 角色与职责").fill(reviewer.role)
+  await add.getByLabel("被 @ 时唤醒 Agent").check()
+  await add.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
+  await expect(history.getByText(implementer.name, { exact: true })).toBeVisible()
+  await expect(history.getByText(reviewer.name, { exact: true })).toBeVisible()
+
+  await channel.getByRole("button", { name: "点名成员" }).click()
+  await expect(surface.getByRole("menuitem", { name: `@${implementer.name}` })).toBeVisible()
+  await surface.getByRole("menuitem", { name: `@${reviewer.name}` }).click()
+  const draft = channel.getByRole("textbox", { name: "讨论消息" })
+  const message = "请优先检查重复游标，确保翻页能结束。"
+  await draft.fill(message)
+  await channel.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(channel.getByRole("alert")).toBeVisible()
+  await expect(draft).toHaveValue(message)
+  await channel.getByRole("button", { name: "发送消息", exact: true }).click()
+  const myMessage = history.locator('[data-discussion-message="3"]')
+  await expect(myMessage).toContainText(`@${reviewer.name} ${message}`)
+  await expect.poll(() => myMessage.evaluate(row => {
+    const message = row.querySelector("p")!.getBoundingClientRect()
+    const bounds = row.getBoundingClientRect()
+    return bounds.right - message.right < message.left - bounds.left
+  })).toBe(true)
+  await expect(history.locator('[data-discussion-message="1"] p')).not.toHaveClass(/user-message-surface/)
+  expect(posts).toHaveLength(2)
+  expect(posts[1]).toEqual(posts[0])
+  expect(posts[1]?.mention).toBe(reviewer.id)
+  await expect(history).toContainText("复核完成。")
+  await expect(history).not.toContainText(privateRequest)
+
+  const capture = scenario.name === "standalone" && testInfo.project.name === "desktop-chromium"
+  if (capture) {
+    await expect(projectDiscussion).toHaveAttribute("aria-current", "page")
+    await expect(projectGroup.getByRole("button", { name: review.title, exact: true })).toBeVisible()
+    await expect(surface.getByRole("button", { name: title, exact: true })).toHaveCount(1)
+    await testInfo.attach("Lotus project sidebar discussion", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+    await testInfo.attach("Lotus sidebar project detail", { body: await projectGroup.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  }
+  await membersButton.click()
+  const roster = surface.getByRole("dialog", { name: "讨论组成员与角色" })
+  await expect(roster.getByText(reviewer.role)).toBeVisible()
+  if (capture) {
+    await testInfo.attach("Lotus discussion and local agents", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  }
+  await roster.getByRole("button", { name: `打开 ${reviewer.name} 的会话` }).click()
+  await expect(surface.getByRole("heading", { name: review.title })).toBeVisible()
+  await expect(channel).toBeHidden()
+  const privateChat = surface.getByRole("main").filter({ has: surface.getByRole("heading", { name: review.title }) })
+  await expect(privateChat.getByText(privateRequest)).toBeVisible()
+  await expect(privateChat.locator('[data-message-row="review-user"] [data-message-role="user"]')).toHaveClass(/user-message-surface/)
+  const discussionDelivery = privateChat.locator('[data-message-source="discussion"]')
+  await expect(discussionDelivery).toContainText("讨论组点名")
+  await expect(discussionDelivery).toContainText(`#${title} · ${implementer.name}`)
+  await expect(discussionDelivery).toContainText(deliveredMention)
+  await expect(discussionDelivery).not.toHaveClass(/user-message-surface/)
+  await expect(discussionDelivery).not.toContainText("You were mentioned")
+  const peerDelivery = privateChat.locator('[data-message-source="session"]')
+  await expect(peerDelivery).toContainText("来自其他会话")
+  await expect(peerDelivery).toContainText(implementation.id)
+  await expect(peerDelivery).toContainText(deliveredPeerMessage)
+  await expect(peerDelivery).not.toHaveClass(/user-message-surface/)
+  await privateChat.getByRole("button", { name: "1 次工具调用", exact: true }).click()
+  await openProcessActivities(privateChat)
+  const detail = privateChat.locator("[data-tool-call-entry-detail]")
+  await expect(detail).toBeVisible()
+  await expect(detail).toContainText(toolResult)
+  await expect.poll(() => detail.evaluate(element => {
+    const reply = element.closest("main")?.querySelector('[data-message-row="review-answer"]')
+    return !!reply && element.getBoundingClientRect().bottom <= reply.getBoundingClientRect().top
+  })).toBe(true)
+  if (capture) {
+    await testInfo.attach("Lotus agent session with tool call", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  }
+  await privateChat.getByRole("textbox", { name: "消息", exact: true }).fill(privateFollowUp)
+  await privateChat.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect.poll(() => privatePosts).toEqual([expect.objectContaining({ session_id: review.id, message: privateFollowUp })])
+  await showSidebar(surface)
+  if (capture) {
+    await projectGroup.getByRole("button", { name: `${project.name} 3 个会话`, exact: true }).click()
+    await expect(projectDiscussion).toHaveCount(0)
+    const search = surface.getByPlaceholder("搜索会话")
+    await search.fill(title)
+    await expect(projectDiscussion).toBeVisible()
+    await expect(projectGroup.locator("[data-sidebar-session]")).toHaveCount(0)
+    await projectDiscussion.click()
+    await search.clear()
+    await expect(projectDiscussion).toHaveAttribute("aria-current", "page")
+    await surface.getByRole("button", { name: "切换为最近视图" }).click()
+    await expect(surface.getByRole("region", { name: "讨论组", exact: true })
+      .getByRole("button", { name: title, exact: true })).toHaveAttribute("aria-current", "page")
+    await surface.getByRole("button", { name: "切换为项目视图" }).click()
+    await expect(projectDiscussion).toHaveAttribute("aria-current", "page")
+  } else {
+    await projectDiscussion.click()
+  }
+  await expect(history).toContainText(message)
+  await expect(history).not.toContainText(privateFollowUp)
+  expect(posts).toHaveLength(2)
+
+  await membersButton.click()
+  await roster.getByRole("button", { name: `设置 ${reviewer.name} 的角色` }).click()
+  const settingsDialog = surface.getByRole("dialog", { name: "设置讨论组角色" })
+  const roleInput = settingsDialog.getByLabel("Agent 角色与职责")
+  await expect(roleInput).toBeFocused()
+  await expect(roleInput).toHaveValue(reviewer.role)
+  await roleInput.fill(editedRole)
+  await settingsDialog.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(settingsDialog).toBeHidden()
+  await membersButton.click()
+  await expect(roster.getByText(editedRole, { exact: true })).toBeVisible()
+  await expect(roster.getByRole("button", { name: `移出 ${implementer.name}` })).toHaveCount(0)
+  await roster.getByRole("button", { name: `移出 ${reviewer.name}` }).click()
+  const confirm = surface.getByRole("dialog", { name: `移出 ${reviewer.name}？` })
+  await confirm.getByRole("button", { name: "移出讨论组", exact: true }).click()
+  await expect(confirm).toBeHidden()
+  await expect(history.getByText("复核完成。", { exact: false })).toBeVisible()
+  await expect(myMessage).toContainText(`@${reviewer.name} ${message}`)
+  await membersButton.click()
+  await expect(roster.getByText(reviewer.name, { exact: true })).toHaveCount(0)
+  await roster.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
+  await expect(add.getByRole("option", { name: review.title })).toHaveCount(1)
+  await add.getByRole("button", { name: "取消", exact: true }).click()
+  if (capture) {
+    await membersButton.click()
+    await expect(roster.getByText(reviewer.name, { exact: true })).toHaveCount(0)
+    if (!binding) throw new Error("The local discussion was not created")
+    const rejoined = { ...reviewer, id: "reviewer-rejoined" }
+    members.push(rejoined)
+    binding.local_members.push({ member_id: rejoined.id, session_id: review.id, session_birth: birth })
+    const openMember = roster.getByRole("button", { name: `打开 ${reviewer.name} 的会话` })
+    await expect(openMember).toBeVisible()
+    await expect(roster.getByRole("button", { name: `设置 ${reviewer.name} 的角色` })).toBeVisible()
+    await expect(roster.getByRole("button", { name: `移出 ${reviewer.name}` })).toBeVisible()
+    await openMember.click()
+  } else {
+    await showSidebar(surface)
+    await surface.getByRole("button", { name: review.title, exact: true }).click()
+  }
+  await expect(privateChat.getByText(privateRequest)).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+}
+
+for (const scenario of [standaloneScenario, embeddedScenario]) {
+  test(`${scenario.name}: opens a local discussion from the sidebar and sends group and private messages to their own contexts`,
+    ({ page }, testInfo) => exerciseDiscussion(page, testInfo, scenario))
+}

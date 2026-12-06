@@ -6,6 +6,7 @@ import {
 } from "@services/chat/AgentService"
 import { isReasoningEffort } from "@shared/utils/reasoningEffort"
 import { getErrorMessage, isApiError } from "@services/api/errors"
+import { isLocalTextChat } from "@services/chat/localTextChat"
 import { appStore } from "@shared/store/appStore/state"
 import {
   beginRootModeOperation, finishRootModeOperation, readRootModeFence,
@@ -25,6 +26,8 @@ type Outcome = RootModeOperationResponse["status"] | "birth_mismatch"
 export type RootModeChangeResult = { status: Outcome | "unchanged" | "unconfirmed"; authority: RootModeAuthority | null }
 type RecoveryResult = { outcomes: Map<string, Outcome>; authority: RootModeAuthority | null }
 type SavedSelection = {
+  liveModelSelection?: boolean
+  localText?: true
   sessionId: string
   kind: SessionKind | null
   authority: RootModeAuthority | null
@@ -113,6 +116,7 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
     setSaved((previous) => ({
       sessionId: id,
       kind: previous?.sessionId === id ? previous.kind : null,
+      liveModelSelection: previous?.sessionId === id && previous.liveModelSelection,
       authority: previous?.sessionId === id ? previous.authority : null,
       loading: true,
       error: null,
@@ -124,7 +128,14 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
       if (readGeneration !== generation || !ownsSession(id)) return null
       const session = response.session
       if (session.id === id && session.kind === "child") {
-        setSaved({ sessionId: id, kind: "child", authority: null, loading: false, error: null })
+        setSaved({ sessionId: id, kind: "child", liveModelSelection: session.live_model_selection === true, authority: null, loading: false, error: null })
+        return null
+      }
+      if (session.id === id && isLocalTextChat(session)) {
+        setSaved({
+          sessionId: id, kind: "root", localText: true, liveModelSelection: false,
+          authority: null, loading: false, error: null,
+        })
         return null
       }
       if (session.id !== id || session.kind !== "root" || typeof session.root_orchestration_only !== "boolean"
@@ -152,7 +163,7 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
         return null
       }
       setSaved({
-        sessionId: id, kind: "root", authority,
+        sessionId: id, kind: "root", authority, liveModelSelection: session.live_model_selection === true,
         loading: false, error: notice,
       })
       appStore.setState((state) => ({
@@ -249,8 +260,9 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
     return current?.sessionId === sessionId() ? current : null
   })
   const child = () => Boolean(sessionId() && (kind() === "child" || detail()?.kind === "child"))
+  const localText = () => detail()?.localText === true
   const authority = () => detail()?.authority ?? null
-  const confirmed = () => unsafe() || detail()?.loading ? null : authority()?.enabled ?? null
+  const confirmed = () => unsafe() || detail()?.loading ? null : localText() ? false : authority()?.enabled ?? null
   const selected = () => sessionId() ? confirmed() : newSelection()
   const loading = () => Boolean(sessionId() && !child() && (!detail() || detail()?.loading))
 
@@ -310,11 +322,13 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
 
   return {
     get child() { return child() },
+    get localText() { return localText() },
     get unsafe() { return unsafe() },
     get selected() { return selected() },
     get confirmed() { return confirmed() },
     get loading() { return loading() },
     get authority() { return authority() },
+    get liveModelSelection() { return detail()?.liveModelSelection === true },
     get isRoot() { return !sessionId() || !child() && (kind() === "root" || detail()?.kind === "root") },
     get recovering() { return Boolean(recoveringId() && recoveringId() === sessionId()) },
     get recoverable() { return fence().kind === "pending" },

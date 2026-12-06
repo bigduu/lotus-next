@@ -19,6 +19,7 @@ export function createProjectWorkBoard(
     projectId: projectId(), cancelled: includeCancelled(), filter: filter(), owner: owner(), revision: revision(),
   }))
   let active: { scope: ReturnType<typeof scope>; controller: AbortController; paging: boolean; checking: boolean } | undefined
+  let pendingLoadedRefresh: (() => boolean) | undefined
   const current = (read: NonNullable<typeof active>) =>
     read === active && !read.controller.signal.aborted && scope() === read.scope
   const refresh = () => {
@@ -41,8 +42,47 @@ export function createProjectWorkBoard(
             ? text("project_work_unsupported") : getErrorMessage(failure))
         })
         .finally(() => { if (current(read)) setBusy(false) })
-    }
+    } else pendingLoadedRefresh = undefined
     return () => read.controller.abort()
+  })
+  const readLoadedPages = async (
+    read: NonNullable<typeof active>, minimumRows: number, stillCurrent: () => boolean,
+  ) => {
+    const { projectId, cancelled, filter } = read.scope
+    const signal = read.controller.signal
+    let next = await projectBoardClient.page(projectId, cancelled, undefined, signal, filter)
+    // Rebuild the loaded rows from one newer immutable snapshot.
+    while (stillCurrent() && next.next_cursor && next.data.rows.length < minimumRows) {
+      next = await projectBoardClient.page(projectId, cancelled, next, signal, filter)
+    }
+    return next
+  }
+  const refreshLoaded = async (canUpdate: () => boolean) => {
+    if (!owner() || !canUpdate()) return
+    const read = active
+    if (!read || !current(read) || busy()) {
+      pendingLoadedRefresh = canUpdate
+      return
+    }
+    const previous = page()
+    if (!previous) return
+    const stillCurrent = () => current(read) && page() === previous && canUpdate()
+    setBusy(true)
+    try {
+      const next = await readLoadedPages(read, previous.data.rows.length, stillCurrent)
+      if (stillCurrent()) { setPage(next); setError(null) }
+    } catch (failure) {
+      if (stillCurrent()) setError(getErrorMessage(failure))
+    } finally {
+      if (current(read)) setBusy(false)
+    }
+  }
+  createEffect(busy, (loading) => {
+    // Start from the loaded page once the foreground read has published it.
+    if (loading || !pendingLoadedRefresh) return
+    const canUpdate = pendingLoadedRefresh
+    pendingLoadedRefresh = undefined
+    void refreshLoaded(canUpdate)
   })
   const revalidate = async () => {
     const read = active, previous = page()
@@ -52,7 +92,7 @@ export function createProjectWorkBoard(
       && !document.hidden && canRefresh(previous)
     if (!stillCurrent()) return
     read.checking = true
-    const query = read.scope, signal = read.controller.signal
+    const signal = read.controller.signal
     try {
       try {
         const changes = await ticketClient.changes(previous.snapshot.seq, signal)
@@ -62,11 +102,7 @@ export function createProjectWorkBoard(
         if (!isApiError(failure) || ![409, 410].includes(failure.status)) return
       }
       if (!stillCurrent()) return
-      let next = await projectBoardClient.page(query.projectId, query.cancelled, undefined, signal, query.filter)
-      // Rebuild the loaded rows from one newer immutable snapshot before swapping the board.
-      while (stillCurrent() && next.next_cursor && next.data.rows.length < previous.data.rows.length) {
-        next = await projectBoardClient.page(query.projectId, query.cancelled, next, signal, query.filter)
-      }
+      const next = await readLoadedPages(read, previous.data.rows.length, stillCurrent)
       if (stillCurrent()
         && (next.snapshot.authority_epoch !== previous.snapshot.authority_epoch || next.snapshot.seq >= previous.snapshot.seq)) {
         setPage(next)
@@ -123,6 +159,7 @@ export function createProjectWorkBoard(
       return owner() && (active?.scope !== scope() || value)
     },
     refresh,
+    refreshLoaded,
     loadMore,
   }
 }

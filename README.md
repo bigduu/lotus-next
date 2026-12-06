@@ -62,15 +62,7 @@ Open **http://127.0.0.1:9562** when Bamboo is ready. This uses the frontend you 
 
 Lotus Next is the canonical UI used by current Bamboo/Bodhi source consumers. The old Lotus frontend is retained as an explicit rollback path in those consumers, rather than the default production frontend.
 
-Checked on 2026-10-03:
-
-| Layer | Verified identity |
-|---|---|
-| Zenith pin and upstream `main` observed then | `1131c275cb441694a41f996228d9f91473d920f5` |
-| npm `latest` | `@bigduu/lotus-next@2026.9.22`, source `a480e2bb94f5dd08fe4b01b2f8844a2c9ed03245` |
-| Latest public Bodhi installer | `app-v2026.9.20`, locking Lotus Next `2026.9.16` |
-
-The source has changes after the npm artifact, including actor-stream/continuity and workflow-selection work. Those source changes are **not** asserted to be in `2026.9.22` or the desktop installer. Source `package.json` intentionally keeps `0.0.0`; publishing and consumer adoption are separate steps. See the [version audit](docs/readme-audit.md) for evidence.
+The source manifest uses `0.0.0`. For published versions and packaged consumers, see the [npm package](https://www.npmjs.com/package/@bigduu/lotus-next) and [Bodhi releases](https://github.com/bigduu/Bodhi-AI/releases).
 
 ## Runtime and localization
 
@@ -92,7 +84,7 @@ npm run test:e2e:built
 
 `verify` checks types, lint, unit tests, architecture, the build and package contents. The browser suite exercises that output at desktop, tablet and phone viewports. Its deterministic fixtures are separate from the real-Bamboo acceptance lanes; neither is a claim of physical-device or public-network testing.
 
-See [verification and packaging](docs/verification.md) for isolated real-runtime tests, immutable published-artifact checks and manifest verification, and [bundle baseline](docs/bundle-baseline.md) for measured build context. These are contributor checks, not prerequisites for installing Bodhi.
+See [verification and packaging](docs/verification.md) for isolated real-runtime tests, immutable published-artifact checks and manifest verification, and the [executable bundle budget](scripts/bundle-budget.mjs) for startup size limits. These are contributor checks, not prerequisites for installing Bodhi.
 
 ## License
 

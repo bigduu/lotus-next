@@ -132,10 +132,12 @@ export function ChatRunStatus(props: {
           <Show when={generationFailed()} fallback={
             <Button type="button" size="sm" variant="secondary" onClick={props.onContinueEditing}>{text("continue_editing_fd4b9e3b")}</Button>
           }>
-            <Button type="button" size="sm" variant="secondary"
-              disabled={chat.sending || props.retryDisabled || chat.executionCompatibility.blocked} onClick={retry}>
-              <RotateCcw class="size-3.5" />{text("retry_generation_37960b38")}
-            </Button>
+            <Show when={!chat.currentChat?.localTextChat}>
+              <Button type="button" size="sm" variant="secondary"
+                disabled={chat.sending || props.retryDisabled || chat.executionCompatibility.blocked} onClick={retry}>
+                <RotateCcw class="size-3.5" />{text("retry_generation_37960b38")}
+              </Button>
+            </Show>
           </Show>
         </Show>
       </div>

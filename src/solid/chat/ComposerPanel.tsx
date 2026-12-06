@@ -15,19 +15,21 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { DialogLayerMount } from "../ui/layer-scope"
 import { composerControlClassName, composerIconButtonClassName } from "@/lib/composer/composerStyles"
 import { createStoreSelector } from "../state/createStoreSelector"
-import type { ComposerFocusSnapshot } from "../composer/ComposerEditor"
+import type { ComposerFocusSnapshot, ComposerInputHandle } from "../composer/ComposerEditor"
 import { isSessionExecutionBlocked } from "@services/chat/sessionExecutionCompatibility"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { GuidanceQueueControls, GuidanceTimingControl } from "./guidance/GuidanceQueueControls"
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import type { createTicketIngress } from "./createTicketIngress"
 import { createComposerModelControls } from "./model/createComposerModelControls"
+import { RunInteractions, visibleQuestion } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import type { createChat } from "./createChat"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
 import { NewChatProjectControl, NewChatPromptControl } from "./ComposerDraftControls"
+import { ComposerInputHistory } from "./ComposerInputHistory"
 import { NewSessionPermissionControl, PermissionModeControl } from "./permissions/PermissionModeControl"
 import { createNewChatWorktree } from "../workspace/createNewChatWorktree"
 import { NewChatWorktreeControl } from "../workspace/NewChatWorktreeControl"
@@ -45,6 +47,8 @@ import { createComposerDraftRecovery, type ComposerDraftMode } from "./createCom
 import { LiveBootstrapRetryNotice } from "./status/live-retry/LiveBootstrapRetryNotice"
 
 type Chat = ReturnType<typeof createChat>
+type DraftIdentity = { key: string }
+type RecalledDraft = { text: string; revision: number }
 const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export: "ComposerEditor" })
 
 export function ComposerPanel(props: {
@@ -74,6 +78,7 @@ export function ComposerPanel(props: {
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
+  onEditorReadyChange?: (ready: boolean) => void
   onSubmitMessage?: () => void
   onModelFailureChange?: (active: boolean) => void
   pageVisible?: boolean
@@ -86,17 +91,24 @@ export function ComposerPanel(props: {
   const [moreOpen, setMoreOpen] = createSignal(false)
   const [moreLayer, setMoreLayer] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true })
   const draftKey = () => props.chat.currentSessionId ?? ""
+  const [recalledDrafts, setRecalledDrafts] = createSignal<ReadonlyMap<string, RecalledDraft>>(new Map())
+  const ownedRecall = (key: string, revision: number) => {
+    const saved = recalledDrafts().get(key)
+    return saved?.revision === revision ? saved : undefined
+  }
   const draftRecovery = createComposerDraftRecovery(
     useComposerDraftOrigin(),
     () => props.chat.currentSessionId,
     () => props.rootAuthority.isRoot && !props.rootAuthority.unsafe ? props.rootAuthority.authority?.birthToken : undefined,
     () => props.reference ? "work" : props.draftRecoveryMode,
+    (id, revision) => ownedRecall(id, revision)?.text,
   )
   const focusEditor = () => {
     if (props.pageVisible !== false) surface.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')?.focus()
   }
   createEffect(draftKey, () => { setMoreOpen(false) })
   onSettled(() => {
+    let resizeFrame: number | undefined
     let focusFrame: number | undefined
     const measure = () => {
       const width = column.clientWidth
@@ -112,11 +124,19 @@ export function ComposerPanel(props: {
       }
       setCompactToolbar(compact)
     }
-    const observer = new ResizeObserver(measure)
+    // Switching toolbars can resize the observed column during delivery.
+    const observer = new ResizeObserver(() => {
+      if (resizeFrame !== undefined) return
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = undefined
+        measure()
+      })
+    })
     observer.observe(column)
     measure()
     return () => {
       observer.disconnect()
+      if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame)
       if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
     }
   })
@@ -148,8 +168,9 @@ export function ComposerPanel(props: {
   const [worktreeNotice, setWorktreeNotice] = createSignal<{ message: string; isCurrent: () => boolean } | null>(null)
   const queue = props.guidanceQueue
   const queuedSend = () => !props.semantic && Boolean(props.chat.currentSessionId && (running() || queue.hasUnconfirmed))
-  const interactionBlocked = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval ||
-    props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId))
+  const awaitingInteraction = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval)
+  const incompatible = () => props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId)
+  const interactionBlocked = () => awaitingInteraction() || incompatible()
   const [predict, setPredict] = createSignal(getDraftCompletionEnabled())
   const [submitting, setSubmitting] = createSignal(false)
   let active = false
@@ -163,9 +184,12 @@ export function ComposerPanel(props: {
     chat: props.chat,
     draftKey,
     root: props.rootAuthority,
-    disabled: () => interactionBlocked() || running() || submitting() || props.chat.submissionPending ||
+    running: () => running() || awaitingInteraction(),
+    disabled: () => incompatible() || submitting() || props.chat.submissionPending || props.chat.questionSubmitting || props.chat.approvalSubmitting ||
       queue.busy || queue.hasUnconfirmed || props.ingress.busy || props.ingress.pending || commands.busy,
   })
+  createEffect(() => models.pendingSessionId,
+    (id) => { props.chat.setModelSelectionSession?.(id) })
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
     ([, active]) => { props.onModelFailureChange?.(active) })
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
@@ -188,13 +212,16 @@ export function ComposerPanel(props: {
     queueBusy: () => queue.busy || queue.hasUnconfirmed,
     queuePending: () => queue.pending.length > 0,
     compactionWait: () => active || submitting() || models.busy || props.ingress.busy || props.ingress.pending,
-    thinkingMode: () => models.thinkingMode,
     extraSessionRestricted: () => models.root.child || props.semantic,
     onLoopStatus: (status) => { loopStatus.accept(status) },
     openGoal: props.onOpenGoal,
     openWorkflowRuns: props.onOpenWorkflowRuns,
     openSideChat: () => props.onOpenSideChat,
   })
+  const setInputRef = (handle: ComposerInputHandle | null) => {
+    commands.setInputRef(handle)
+    props.onEditorReadyChange?.(handle !== null)
+  }
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
   const loopStatus = createSessionLoopStatus(featureSessionId, running,
     supportsAutomaticSessionLoopStatus(useBambooVersion()), getBackendStorageScope())
@@ -208,9 +235,52 @@ export function ComposerPanel(props: {
     setAttachments(change)
   }
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
-  const draftIdentity = createMemo(() => ({ key: draftKey() }), {
+  const draftIdentity = createMemo<DraftIdentity>(() => ({ key: draftKey() }), {
     equals: (previous, next) => previous?.key === next.key,
   })
+  createEffect(inputs, (current) => {
+    const saved = recalledDrafts()
+    if (!saved.size) return
+    // An acknowledgement or an edit in another pane invalidates the saved draft.
+    const expired = Array.from(saved).filter(([key, draft]) => current[key]?.contentRevision !== draft.revision)
+    if (!expired.length) return
+    const next = new Map(saved)
+    for (const [key] of expired) next.delete(key)
+    setRecalledDrafts(next)
+  })
+
+  const rememberDraft = (key: string, draft?: RecalledDraft) => {
+    const next = new Map(recalledDrafts())
+    if (draft) next.set(key, draft)
+    else next.delete(key)
+    setRecalledDrafts(next)
+  }
+  const editDraft = (key: string, content: string) => {
+    const store = appStore.getState()
+    const saved = ownedRecall(key, store.inputStates[key]?.contentRevision ?? 0)
+    draftRecovery.noteEditorInput(key, content)
+    store.setInputContent(key, content)
+    if (saved) rememberDraft(key, { ...saved, revision: appStore.getState().getInputState(key).contentRevision })
+  }
+  const changeHistoryDraft = (identity: DraftIdentity, selection?: string): boolean => {
+    if (draftIdentity() !== identity || surface.querySelector('[data-composer-editor][data-composing="true"]')) return false
+    const store = appStore.getState()
+    const key = identity.key
+    const current = store.getInputState(key)
+    const saved = ownedRecall(key, current.contentRevision)
+    const content = selection ?? saved?.text
+    if (content === undefined) return false
+    if (content !== current.content) {
+      draftRecovery.noteEditorInput(key, content)
+      if (!store.setInputContentIfRevision(key, current.contentRevision, content)) return false
+      if (selection !== undefined) rememberDraft(key, {
+        text: saved?.text ?? current.content,
+        revision: appStore.getState().getInputState(key).contentRevision,
+      })
+    }
+    if (selection === undefined) rememberDraft(key)
+    return true
+  }
 
   onSettled(() => subscribeDraftCompletionEnabled(() => setPredict(getDraftCompletionEnabled())))
   const completion = createMemo(() => predict() && !running() && !props.chat.sending
@@ -326,7 +396,7 @@ export function ComposerPanel(props: {
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
-      if (!key && submission.projectId) sessionCreated(result.sessionId)
+      if (!key) sessionCreated(result.sessionId)
       if (origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
       if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
@@ -379,7 +449,10 @@ export function ComposerPanel(props: {
     </div>
   )
 
-  return (
+  const pickerInQuestion = () => props.rootAuthority.liveModelSelection && visibleQuestion(props.chat)?.interaction_kind === "clarification"
+  const picker = () => <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
+  return (<>
+    <RunInteractions chat={props.chat} modelPicker={() => <Show when={pickerInQuestion()}>{picker()}</Show>} />
     <div ref={(element) => { column = element }} data-composer-region="" data-composer-column=""
       data-composer-compact={String(compactToolbar())}
       class="chat-column relative min-w-0 shrink-0 pb-3 pt-1">
@@ -390,11 +463,6 @@ export function ComposerPanel(props: {
         <Show when={worktreeNotice()?.isCurrent() && worktreeNotice()} keyed>
           {(notice) => <WorktreePreparationNotice message={notice.message}
             onDismiss={() => setWorktreeNotice(null)} onRestoreFocus={focusEditor} />}
-        </Show>
-        <Show when={commands.selectedSkill && models.thinkingMode === "ultra" && !models.root.child}>
-          <p role="alert" class="mx-2 mb-2 text-xs text-destructive">
-            {text("the_selected_skill_is_incompatible_with_ultra_orchestra_fd2e7fa6")}
-          </p>
         </Show>
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
@@ -479,13 +547,10 @@ export function ComposerPanel(props: {
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
               placeholder={text(queuedSend() ? "type_a_message_to_add_to_the_queue_38c6f67b" : "send_a_message_ae2f86f0")}
-              inputRef={commands.setInputRef}
+              inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
-              onChange={(content) => {
-                draftRecovery.noteEditorInput(entry.key, content)
-                appStore.getState().setInputContent(entry.key, content)
-              }}
+              onChange={(content) => editDraft(entry.key, content)}
               onSubmit={() => { void send() }}
               onAddFiles={(files) => { void addFiles(files) }}
               onSuggestionChange={commands.setFileSuggestion}
@@ -504,6 +569,21 @@ export function ComposerPanel(props: {
             style={{ flex: compactToolbar() ? "1 0 100%" : "1 1 auto" }}>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
               {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}
+            </Show>
+            <Show when={props.chat.currentSessionId ? draftIdentity() : null} keyed>
+              {(entry) => {
+                const session = createMemo(() => {
+                  const current = props.chat.currentChat
+                  return current?.id === entry.key ? current : null
+                })
+                return <ComposerInputHistory
+                  session={session()}
+                  canRestore={Boolean(ownedRecall(entry.key, inputs()[entry.key]?.contentRevision ?? 0))}
+                  onSelect={(content) => changeHistoryDraft(entry, content)}
+                  onRestore={() => changeHistoryDraft(entry)}
+                  focusEditor={() => { if (draftIdentity() === entry) focusEditor() }}
+                />
+              }}
             </Show>
             <Show when={compactToolbar()} fallback={secondaryControls()}>
               <Popover placement="top-start" open={moreOpen()} onOpenChange={setMoreOpen}>
@@ -528,7 +608,7 @@ export function ComposerPanel(props: {
               const id = props.chat.currentSessionId
               if (id) props.onOpenGoal(id)
             }} />
-            <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
+            <Show when={!pickerInQuestion()}>{picker()}</Show>
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactToolbar()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="size-8 rounded-full" type="button"
@@ -568,5 +648,5 @@ export function ComposerPanel(props: {
         </div>
       </div>
     </div>
-  )
+  </>)
 }

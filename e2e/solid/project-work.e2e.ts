@@ -265,3 +265,185 @@ test("Project scan controls live in System Settings and the board shows scoped a
   expect(scanCommands).toEqual(["enable", "pause", "resume", "disable"].map((action) => ({ projectId: project.id, action })))
   expect(observation.pageErrors).toEqual([])
 })
+
+test("an existing Project conversation can be bound to Work and reopened from its assignment", async ({ page, baseURL }, info) => {
+  const entryUrl = new URL("/", baseURL).href
+  const at = "2026-11-09T00:00:00.012345Z"
+  const session = {
+    id: "existing-conversation", title: "Existing planning session", title_version: 1, kind: "root",
+    root_session_id: "existing-conversation", project_id: "binding-project", workspace_path: "/fixture/worktree",
+    created_at: at, updated_at: at, model: "fixture-model", last_run_status: "completed", message_count: 1, is_running: false,
+  }
+  const project = {
+    id: session.project_id, name: "Binding project", status: "active", revision: 3, resource_revision: 1,
+    schema_version: 3, project_path: "/fixture/project", project_path_status: "configured", workspace_count: 1,
+    created_at: at, updated_at: at, workspace_bindings: [{ path: session.workspace_path }],
+    sidebar: { sections: [], session_sections: {}, hidden_legacy: false },
+  }
+  await page.addInitScript((id) => {
+    localStorage.setItem("lotus_next_last_session", id)
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+  }, session.id)
+  const observation = await installArtifactRuntime(page, {
+    ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
+  }, [], { serveStaticFromLocalServer: true })
+  await page.route("**/api/v1/projects", (route) => route.fulfill({ json: { projects: [project] } }))
+  await page.route("**/api/v1/projects/" + project.id, (route) => route.fulfill({ json: project }))
+  await page.route("**/api/v1/projects/" + project.id + "/scan", (route) => route.fulfill({ status: 404, json: { error: "No scan fixture" } }))
+  await page.route("**/api/v1/tickets/sprints/list", (route) => route.fulfill({ status: 404, json: { error: "No sprint fixture" } }))
+  await page.route((url) => url.pathname === "/api/v1/sessions", (route) => {
+    const sessions = new URL(route.request().url()).searchParams.get("kind") === "child" ? [] : [session]
+    return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: ["work_session_binding"] } })
+  })
+  await page.route("**/api/v1/sessions/" + session.id, (route) => route.fulfill({ json: { session } }))
+  await page.route("**/api/v1/history/" + session.id + "**", (route) => route.fulfill({ json: {
+    session_id: session.id, messages: [{ id: "old-message", role: "user", content: "Keep the original planning history", created_at: at }],
+  } }))
+
+  const workId = "existing-work"
+  let committed = false
+  let admitted = false
+  let recordRevision = 7
+  const requests: Record<string, unknown>[] = []
+  const dispatchStarted = Promise.withResolvers<void>()
+  const dispatchReply = Promise.withResolvers<void>()
+  const pageStarted = Promise.withResolvers<void>()
+  const pageReply = Promise.withResolvers<void>()
+  const snapshot = (revision = recordRevision) => ({ commit: "board-" + revision, seq: revision, authority_epoch: 1 })
+  const envelope = (revision = recordRevision) => ({ snapshot: snapshot(revision), index_seq: revision, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null })
+  const ticket = (revision = recordRevision) => ({
+    id: workId, scope_id: "fixture-work-scope", kind: "work", state: revision >= 9 ? "active" : "ready",
+    generation: revision >= 9 ? 1 : 0, record_revision: revision, contract_revision: 1, archived: false, depends_on: [],
+    contract: { title: "Review the existing solution", objective: "Verify the Project worktree", constraints: [], acceptance: [] },
+    active_assignment: revision >= 9 ? "assignment" : null, current_submission: null, accepted_submission: null,
+  })
+  await page.route("**/api/v1/tickets/project-board", async (route) => {
+    const query = route.request().postDataJSON()
+    expect(query).toMatchObject({ project_id: project.id })
+    const offset = query.cursor?.offset ?? 0
+    const cursor = (value: number) => ({ commit: snapshot().commit, offset: value, query_hash: "binding-board" })
+    if (query.cursor) expect(query.cursor).toEqual(cursor(offset))
+    const selected = offset === 100
+    const other = { ...ticket(), id: `other-work-${offset}`, state: "ready", active_assignment: null,
+      contract: { ...ticket().contract, title: offset ? "Last Work" : "Another Work" } }
+    const response = {
+      ...envelope(), bind_execution_session_available: true, next_cursor: offset < 200 ? cursor(offset + 100) : null,
+      data: { project_id: project.id, counts: {
+        todo: committed ? 2 : 3, doing: committed ? 1 : 0, testing: 0, done: 0, cancelled: 0, blocked: 0, total: 3,
+      }, rows: [{ ticket: selected ? ticket() : other, stage: selected && committed ? "doing" : "todo",
+        context: null, adopted_context: null }] },
+    }
+    if (offset === 200 && requests.length === 3 && !committed) {
+      pageStarted.resolve()
+      await pageReply.promise
+    }
+    return route.fulfill({ json: response })
+  })
+  await page.route("**/api/v1/tickets/inspect", (route) => {
+    const query = route.request().postDataJSON()
+    const revision = Number(query.fixed_commit.slice("board-".length))
+    const original = query.ids[0] === workId
+    const visible = original ? ticket(revision) : {
+      ...ticket(revision), id: query.ids[0], state: "ready", generation: 0, active_assignment: null,
+      contract: { ...ticket(revision).contract, title: "Another Work" },
+    }
+    return route.fulfill({ json: {
+      ...envelope(revision), data: [{ ticket: visible, requests: [], submissions: [], assignments: original && revision >= 9 ? [{
+        id: "assignment", work_id: workId, state: revision >= 10 ? "running" : "outcome_unknown", generation: 1, authority_epoch: 1, contract_revision: 1,
+        process_stopped: false, runtime: revision >= 10 ? { session_id: session.id, run_id: "next-run" } : null, workspace: null,
+      }] : [] }],
+    } })
+  })
+  await page.route("**/api/v1/tickets/changes", (route) => route.fulfill({ json: { ...envelope(), data: [] } }))
+  await page.route("**/api/v1/tickets/bind-work-session", async (route) => {
+    const request = route.request().postDataJSON()
+    requests.push(request)
+    if (requests.length === 1) return route.fulfill({ status: 423, json: { error: "Wait for the original Session to finish" } })
+    if (requests.length === 2) {
+      recordRevision++
+      return route.fulfill({ status: 409, json: { error: { message: "revision_conflict", type: "api_error" } } })
+    }
+    if (requests.length === 3) {
+      dispatchStarted.resolve()
+      await dispatchReply.promise
+      committed = true
+      recordRevision++
+      return route.abort("failed")
+    }
+    admitted = requests.length === 5
+    if (admitted) recordRevision++
+    return route.fulfill({ json: {
+      status: "accepted_for_dispatch", receipt: { operation_id: "bind-work-session/" + request.operation_id, ids: { assignment: "assignment" } },
+      errors: [], runtime: [{ observation: admitted
+        ? { status: "pending", session_id: session.id }
+        : { status: "outcome_unknown", reason: "Work was bound but could not confirm the activation" } }],
+    } })
+  })
+
+  await page.goto(entryUrl)
+  const header = page.getByRole("banner")
+  const more = header.getByRole("button", { name: "更多", exact: true })
+  await expect(header).toContainText(session.title)
+  await expect(page.getByText("Keep the original planning history", { exact: true })).toBeVisible()
+  await more.click()
+  await page.getByRole("menuitem", { name: "绑定为 Work 执行会话" }).click()
+  const board = page.getByRole("region", { name: "任务看板 · Binding project" })
+  await expect(board.getByText("选择交给「Existing planning session」执行的 Work。")).toBeVisible()
+  await board.getByRole("button", { name: "加载更多", exact: true }).click()
+  await board.getByRole("button", { name: /Review the existing solution/ }).click()
+  await board.getByRole("button", { name: "绑定并启动", exact: true }).click()
+  await expect(board.getByRole("alert")).toContainText("Wait for the original Session to finish")
+  await board.getByRole("button", { name: "重试", exact: true }).click()
+  await expect(board.getByRole("alert")).toContainText("Work 已更新")
+  await board.getByRole("button", { name: "绑定并启动", exact: true }).click()
+  try {
+    await dispatchStarted.promise
+    await board.getByRole("button", { name: "关闭详情", exact: true }).click()
+    await board.getByRole("button", { name: "加载更多", exact: true }).click()
+    await pageStarted.promise
+    await board.getByRole("button", { name: /Review the existing solution/ }).click()
+    dispatchReply.resolve()
+    await expect(board.getByRole("alert")).toContainText("A network error prevented the request")
+  } finally {
+    dispatchReply.resolve()
+    pageReply.resolve()
+  }
+  await expect(board.getByTestId("assignment-current").getByText("assignment", { exact: true })).toBeVisible()
+  await expect(board.getByRole("button", { name: "打开已核验会话" })).toHaveCount(0)
+  await board.getByRole("button", { name: "关闭详情", exact: true }).click()
+  await board.getByRole("button", { name: /Another Work/ }).click()
+  await expect(board.getByText("请先重试「Review the existing solution」的绑定，再选择其他 Work。")).toBeVisible()
+  await expect(board.getByRole("button", { name: "绑定并启动", exact: true })).toHaveCount(0)
+  await expect(board.getByRole("button", { name: "重试绑定", exact: true })).toBeVisible()
+  await board.getByRole("button", { name: /^(关闭看板|返回聊天)$/ }).click()
+  await expect(board).toBeHidden()
+  await page.reload()
+  await expect(header).toContainText(session.title)
+  await more.click()
+  await page.getByRole("menuitem", { name: "绑定为 Work 执行会话" }).click()
+  await expect(board.getByRole("button", { name: /Review the existing solution/ })).toHaveCount(0)
+  await board.getByRole("button", { name: "重试绑定", exact: true }).click()
+  await expect(board.getByRole("alert")).toContainText("Work was bound but could not confirm the activation")
+  await board.getByRole("button", { name: "加载更多", exact: true }).click()
+  await board.getByRole("button", { name: /Review the existing solution/ }).click()
+  await board.getByRole("button", { name: "重试绑定", exact: true }).click()
+  await expect(board.getByText("Work 已派发到原会话。")).toBeVisible()
+  expect(requests).toHaveLength(5)
+  expect(requests[0]).toMatchObject({
+    project_id: project.id, work_id: workId, expected_record_revision: 7,
+    session_id: session.id, session_created_at: session.created_at, operation_id: expect.any(String),
+  })
+  expect(requests[1]).toEqual(requests[0])
+  expect(requests[2]).toMatchObject({ ...requests[0], expected_record_revision: 8, operation_id: expect.any(String) })
+  expect(requests[2].operation_id).not.toBe(requests[0].operation_id)
+  expect(requests[3]).toEqual(requests[2])
+  expect(requests[4]).toEqual(requests[2])
+  const openSession = board.getByRole("button", { name: "打开已核验会话" })
+  await expect(openSession).toBeVisible()
+  await info.attach("original-execution-session-work", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await openSession.click()
+  await expect(board).toBeHidden()
+  await expect(header).toContainText(session.title)
+  await expect(page.getByText("Keep the original planning history", { exact: true })).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})

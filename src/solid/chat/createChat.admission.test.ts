@@ -4,6 +4,7 @@ import { ApiError } from "@services/api/errors"
 import { agentClient, type ChatResponse, type TruncateSessionMessagesResponse } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
+import { setSystemPromptEnhancement } from "@shared/utils/systemPromptEnhancement"
 import { getUsedModels } from "@shared/utils/usedModels"
 import { beginRootModeOperation, getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { peekPendingTemplatePrompt, setPendingTemplatePrompt } from "@/lib/taskTemplates"
@@ -21,7 +22,7 @@ const model = "test-model"
 const modelRef = { provider: "test-provider", model }
 const providerSnapshot = () => providerStore.getState().providerSnapshot!
 const submit = () => vi.mocked(agentClient.sendMessage)
-const ack = (id: string): ChatResponse => ({ session_id: id, status: "success" })
+const ack = (id: string): ChatResponse => ({ session_id: id, status: "started" })
 const fenceRoot = (enabled = false) => beginRootModeOperation("root-session", 0, "a".repeat(64), enabled)
 
 function offerTemplate(text: string) {
@@ -43,6 +44,34 @@ beforeEach(() => {
 })
 
 describe("Solid send admission and Root mode", () => {
+  it.each([
+    ["root-session", "idempotencyKey"],
+    ["local-chat-c24a7d92-f13d-44fb-a9f7-a31ad90ec217", "localMessageId"],
+  ] as const)("resubmits the exact unconfirmed identity for %s", async (id, identityKey) => {
+    feedSessions([session(id)])
+    const pane = await mount(id)
+    const prompt = "alternatively answer the selected history message"
+    const initial = await pane.chat.send(prompt)
+    if (initial.kind !== "unconfirmed") throw new Error("The fixture should leave the first write unconfirmed")
+    const original = submit().mock.calls[0][0]
+    expect(original[identityKey]).toBeTruthy()
+    expect(await pane.chat.send(prompt, { retryUnconfirmedOperationId: initial.operationId + 1 }))
+      .toEqual({ kind: "blocked", reason: "unconfirmed-request-changed" })
+
+    setSystemPromptEnhancement("Use short sentences.")
+    const retry = () => pane.chat.send(prompt, { retryUnconfirmedOperationId: initial.operationId })
+    expect(await retry()).toEqual({ kind: "blocked", reason: "unconfirmed-request-changed" })
+    await settleChat()
+    expect(submit()).toHaveBeenCalledTimes(1)
+    expect(pane.chat.sendFailure?.operationId).toBe(initial.operationId)
+
+    setSystemPromptEnhancement("")
+    const replay = await retry()
+    expect(replay.kind).toBe("unconfirmed")
+    expect(submit()).toHaveBeenCalledTimes(2)
+    expect(submit().mock.calls[1][0]).toEqual(original)
+  })
+
   it("submits and executes a non-default provider's custom model before catalog metadata loads", async () => {
     const customRef = { provider: "other-provider", model: "vendor:custom-name" }
     providerSnapshot().instances.push({
@@ -57,7 +86,7 @@ describe("Solid send admission and Root mode", () => {
 
     expect(providerStore.getState().catalog).toBeNull()
     expect(submit()).toHaveBeenCalledWith(expect.objectContaining({ model: customRef.model, model_ref: customRef }))
-    expect(agentClient.execute).toHaveBeenCalledWith("custom-session", customRef.model, undefined, undefined, customRef)
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: customRef.model, reasoning_effort: undefined, model_ref: customRef })
   })
 
   it.each([["custom-model", "custom-model"], ["foreign-cached-model", "test-model"]])("uses saved instance admission without role defaults for selected %s", async (selected, expectedModel) => {
@@ -72,7 +101,7 @@ describe("Solid send admission and Root mode", () => {
     await settleChat(async () => { await pane.chat.send("start from the first provider") })
     const expectedRef = { provider: "test-provider", model: expectedModel }
     expect(submit()).toHaveBeenCalledWith(expect.objectContaining({ model: expectedModel, model_ref: expectedRef }))
-    expect(agentClient.execute).toHaveBeenCalledWith("instance-only-session", expectedModel, undefined, undefined, expectedRef)
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: expectedModel, reasoning_effort: undefined, model_ref: expectedRef })
   })
 
   it("revalidates a disabled draft provider at submission and freezes the fallback for execute", async () => {
@@ -95,7 +124,7 @@ describe("Solid send admission and Root mode", () => {
     providerStore.setState({ providerSnapshot: { ...snapshot } })
     await pane.rebind(null)
     await settleChat(async () => { response.resolve(ack("switched-session")); await sending })
-    expect(agentClient.execute).toHaveBeenCalledWith("switched-session", expectedRef.model, undefined, undefined, expectedRef)
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: expectedRef.model, reasoning_effort: undefined, model_ref: expectedRef })
   })
 
   it.each(["empty", "disabled", "missing"] as const)("blocks a new chat when saved admission is %s", async (mode) => {
@@ -279,9 +308,7 @@ describe("Solid send admission and Root mode", () => {
     await settleChat(async () => { outcome = await sending; await Promise.resolve() })
     expect(outcome).toMatchObject({ kind: "accepted", sessionId: "root-session" })
     expect(agentClient.execute).not.toHaveBeenCalled()
-    expect(pane.chat.sendFailure).toMatchObject({
-      kind: "generation-failed", message: expect.stringContaining("消息已保存"),
-    })
+    expect(pane.chat.sendFailure).toBeNull()
     expect(history()).toHaveBeenCalledWith("root-session", { mode: "monotonic" })
   })
 
@@ -297,9 +324,7 @@ describe("Solid send admission and Root mode", () => {
     await settleChat(async () => { expect((await sending).kind).toBe("accepted") })
     expect(agentClient.execute).not.toHaveBeenCalled()
     await pane.rebind("root-session")
-    expect(pane.chat.sendFailure).toMatchObject({
-      kind: "generation-failed", message: expect.stringContaining("消息已保存"),
-    })
+    expect(pane.chat.sendFailure).toBeNull()
   })
 
   it("records the selected model only after the submission is acknowledged", async () => {
@@ -363,7 +388,7 @@ describe("Solid send admission and Root mode", () => {
       }),
     )
   })
-  it("commits an acknowledged template and starts generation after the submitting pane unmounts", async () => {
+  it.each(["started", "queued"])("keeps an admitted %s turn after the submitting pane unmounts", async (status) => {
     const acknowledgement = deferred<ChatResponse>()
     const templatePrompt = offerTemplate("Detached template")
     submit().mockReturnValueOnce(acknowledgement.promise)
@@ -372,7 +397,7 @@ describe("Solid send admission and Root mode", () => {
     pane.unmount()
     let result: SendSubmissionResult | undefined
     await settleChat(async () => {
-      acknowledgement.resolve(ack("detached-session"))
+      acknowledgement.resolve({ ...ack("detached-session"), status, message_id: "detached-user" })
       result = await sending
     })
     expect(result).toMatchObject({
@@ -381,8 +406,8 @@ describe("Solid send admission and Root mode", () => {
       navigated: false,
     })
     expect(peekPendingTemplatePrompt()).toBeNull()
-    expect(agentClient.execute).toHaveBeenCalledTimes(1)
-    expect(agentClient.execute).toHaveBeenCalledWith("detached-session", "test-model", undefined, undefined, { provider: "test-provider", model: "test-model" })
+    expect(agentClient.execute).not.toHaveBeenCalled()
+    expect(submit().mock.calls[0][0]).toMatchObject({ model: "test-model", reasoning_effort: undefined, model_ref: { provider: "test-provider", model: "test-model" } })
     expect(vi.mocked(agentClient.subscribeToEvents)).not.toHaveBeenCalled()
     expect(appStore.getState().selectSession).not.toHaveBeenCalled()
   })
@@ -470,13 +495,7 @@ describe("Solid send admission and Root mode", () => {
       } else {
         expect(serialized.reasoning_effort).toBe(expectedWireEffort)
       }
-      expect(agentClient.execute).toHaveBeenCalledWith(
-        "new-reasoning-session",
-        "gpt-5.6-sol",
-        expectedWireEffort,
-        undefined,
-        { provider: "instance-openai", model: "gpt-5.6-sol" },
-      )
+      expect(submit().mock.calls[0][0]).toMatchObject({ model: "gpt-5.6-sol", reasoning_effort: expectedWireEffort, model_ref: { provider: "instance-openai", model: "gpt-5.6-sol" } })
     },
   )
   it.each([
@@ -515,13 +534,7 @@ describe("Solid send admission and Root mode", () => {
       })
 
       expect(submit().mock.calls[0][0].reasoning_effort).toBe(expectedWireEffort)
-      expect(agentClient.execute).toHaveBeenCalledWith(
-        "new-split-session",
-        "gpt-5.6-sol",
-        expectedWireEffort,
-        undefined,
-        { provider: "instance-openai", model: "gpt-5.6-sol" },
-      )
+      expect(submit().mock.calls[0][0]).toMatchObject({ model: "gpt-5.6-sol", reasoning_effort: expectedWireEffort, model_ref: { provider: "instance-openai", model: "gpt-5.6-sol" } })
     },
   )
   it("uses the authoritative Chat preference instead of the compatibility provider", async () => {
@@ -569,13 +582,7 @@ describe("Solid send admission and Root mode", () => {
         model_ref: { provider: "instance-openai", model: "gpt-authoritative" },
       }),
     )
-    expect(agentClient.execute).toHaveBeenCalledWith(
-      "provider-session",
-      "gpt-authoritative",
-      "max",
-      undefined,
-      { provider: "instance-openai", model: "gpt-authoritative" },
-    )
+    expect(submit().mock.calls[0][0].execution).toMatchObject({ model: "gpt-authoritative", reasoning_effort: "max", model_ref: { provider: "instance-openai", model: "gpt-authoritative" } })
   })
   it("keeps an existing child session bound to its own provider and model", async () => {
     const sessionId = "child-session"
@@ -618,12 +625,6 @@ describe("Solid send admission and Root mode", () => {
         model_ref: { provider: "easycli", model: "gpt-5.6-luna" },
       }),
     )
-    expect(agentClient.execute).toHaveBeenCalledWith(
-      sessionId,
-      "gpt-5.6-luna",
-      "max",
-      undefined,
-      { provider: "easycli", model: "gpt-5.6-luna" },
-    )
+    expect(submit().mock.calls[0][0].execution).toMatchObject({ model: "gpt-5.6-luna", reasoning_effort: "max", model_ref: { provider: "easycli", model: "gpt-5.6-luna" } })
   })
 })

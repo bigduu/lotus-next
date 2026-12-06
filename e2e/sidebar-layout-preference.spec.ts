@@ -1,0 +1,58 @@
+import { expect, test } from "@playwright/test"
+import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+
+test.beforeEach(async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Starts with the desktop sidebar")
+  await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
+  await installArtifactRuntime(page, standaloneScenario)
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+})
+
+test("restores collapsed and expanded desktop sidebars after reload", async ({ page }, info) => {
+  const collapse = page.getByRole("button", { name: "收起侧栏", exact: true })
+  const menu = page.getByRole("banner").getByRole("button", { name: "菜单", exact: true })
+
+  await expect(collapse).toBeVisible()
+  await collapse.click()
+  await expect(menu).toBeVisible()
+  await page.reload()
+  await expect(menu).toBeVisible()
+  await expect(collapse).toBeHidden()
+  await info.attach("Desktop sidebar collapsed after reload", {
+    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+  })
+
+  await menu.click()
+  await expect(collapse).toBeVisible()
+  await page.reload()
+  await expect(collapse).toBeVisible()
+  await expect(menu).toBeHidden()
+  await info.attach("Desktop sidebar expanded after reload", {
+    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+  })
+})
+
+test("the mobile drawer can open without changing the desktop preference", async ({ page }) => {
+  const collapse = page.getByRole("button", { name: "收起侧栏", exact: true })
+  const menu = page.getByRole("banner").getByRole("button", { name: "菜单", exact: true })
+  const sidebar = page.locator('[data-slot="sidebar"]')
+
+  await collapse.click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(menu).toHaveAttribute("aria-expanded", "false")
+  await menu.click()
+  await expect(menu).toHaveAttribute("aria-expanded", "true")
+  await expect(sidebar).toBeInViewport({ ratio: 0.99 })
+  await page.reload()
+  await expect(menu).toHaveAttribute("aria-expanded", "false")
+  await expect(sidebar).toHaveJSProperty("inert", true)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(collapse).toBeHidden()
+  await expect(menu).toBeVisible()
+  await menu.click()
+  await expect(collapse).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(menu).toHaveAttribute("aria-expanded", "false")
+})

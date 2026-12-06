@@ -20,10 +20,13 @@ import type { UserMessage } from "@shared/types/chatMessages";
 
 export type { FeedSubscription } from "./v2Stream";
 
+const MODEL_MAINTENANCE_TIMEOUT_MS = 310_000;
+
 // Agent Event Types (matching Rust backend)
 export type AgentEventType =
   | "token"
   | "reasoning_token"
+  | "local_chat_snapshot"
   | "tool_token"
   | "tool_start"
   | "tool_complete"
@@ -390,6 +393,7 @@ export interface AgentEvent {
   items_count?: number;
   updates_count?: number;
   reasoning?: string;
+  generation?: number;
   // Tool lifecycle events
   elapsed_ms?: number;
   is_mutating?: boolean;
@@ -479,6 +483,10 @@ export function readTaskListDelta(event: AgentEvent): TaskListDelta | null {
   return { session_id, item_id, status, tool_calls_count, version };
 }
 
+function readTaskEvaluationGeneration(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
 /** Callbacks for {@link AgentClient.subscribeToAccountStream}. */
 export interface AccountStreamHandlers {
   onChange: (change: ChangeEvent, delivery?: "live") => void;
@@ -488,6 +496,7 @@ export interface AccountStreamHandlers {
 }
 
 export interface ChatRequest {
+  execution?: ExecuteRequest;
   message: string;
   message_id?: string;
   thread_id?: string;
@@ -530,6 +539,9 @@ export interface ChatResponse {
   session_id: string;
   status: string;
   stream_url?: string;
+  run_id?: string;
+  sync?: ExecuteSyncInfo;
+  start_error?: { message: string; http_status: number; code?: string };
   /** Present when the message was a /goal control command handled server-side. */
   goal_command?: GoalCommandResponse | null;
 }
@@ -787,6 +799,8 @@ export interface HistoryResponse {
     has_pending_question: boolean;
     has_pending_approval: boolean;
   };
+  /** An approximate history snapshot cannot satisfy a required input cursor. */
+  cursor_found?: boolean;
   is_delta?: boolean;
   truncated?: boolean;
   compression_events?: Array<{
@@ -871,6 +885,7 @@ export interface SessionPlacement {
 
 export interface SessionSummary {
   id: string;
+  chat_transport?: "local-jsonl";
   kind: SessionKind;
   title: string;
   title_version: number;
@@ -913,6 +928,7 @@ export interface SessionSummary {
   /** Root mode operation CAS fields; authoritative only on session detail. */
   root_mode_transition_epoch?: number | null;
   root_mode_birth_token?: string | null;
+  live_model_selection?: boolean;
   /**
    * SubAgent profile id for child sessions (e.g. "general-purpose", "plan").
    * Mirrored from the child session's metadata into the global SessionIndexEntry,
@@ -1074,11 +1090,10 @@ export interface PatchSessionRequest {
 export interface RunProjectDreamResponse {
   success: boolean;
   session_id: string;
-  project_key: string;
+  project_id: string;
   dream_generated: boolean;
   used_model?: string;
   session_count?: number;
-  note_path?: string;
   notebook_chars?: number;
   message?: string;
 }
@@ -1285,6 +1300,7 @@ export interface SessionPinnedUpdatedEvent {
 
 export interface AgentEventHandlers {
   onToken?: (content: string) => void;
+  onLocalChatSnapshot?: (text: string, reasoning: string) => void;
   onReasoningToken?: (content: string) => void;
   onToolToken?: (toolCallId: string, content: string) => void;
   onToolStart?: (toolCallId: string, toolName: string, args: Record<string, unknown>) => void;
@@ -1304,8 +1320,13 @@ export interface AgentEventHandlers {
     totalToolCalls: number,
     completedAt?: string,
   ) => void;
-  onTaskEvaluationStarted?: (sessionId: string, itemsCount: number) => void;
-  onTaskEvaluationCompleted?: (sessionId: string, updatesCount: number, reasoning: string) => void;
+  onTaskEvaluationStarted?: (sessionId: string, itemsCount: number, generation?: number) => void;
+  onTaskEvaluationCompleted?: (
+    sessionId: string,
+    updatesCount: number,
+    reasoning: string,
+    generation?: number,
+  ) => void;
   onTokenBudgetUpdated?: (usage: TokenBudgetUsage) => void;
   onContextCompressionStatus?: (phase: string, status: string) => void;
   onContextSummarized?: (summaryInfo: ContextSummaryInfo) => void;
@@ -1479,7 +1500,7 @@ export class AgentClient {
   /**
    * Send a chat message and get session ID
    */
-  async sendMessage(request: ChatRequest): Promise<ChatResponse> {
+  async sendMessage({ localMessageId, idempotencyKey, ...request }: ChatRequest & { localMessageId?: string; idempotencyKey?: string }): Promise<ChatResponse> {
     if (isGoalResumeCommand(request.message)) {
       throw new Error("Goal resume must use the dedicated session operation.");
     }
@@ -1497,7 +1518,12 @@ export class AgentClient {
     });
     let response: ChatResponse;
     try {
-      response = await apiClient.post<ChatResponse>("chat", request);
+      const headers: Record<string, string> | undefined = localMessageId
+        ? { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": localMessageId }
+        : idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
+      response = headers
+        ? await apiClient.post<ChatResponse>("chat", request, { headers })
+        : await apiClient.post<ChatResponse>("chat", request);
     } catch (error) {
       // Bamboo rejects an Unassigned new session before persistence when its
       // explicit Workspace is already registered to a Project. The structured
@@ -1506,10 +1532,17 @@ export class AgentClient {
       // boundary or replaying ambiguous failures.
       const ownerProjectId = projectOwnerRetryId(request, error);
       if (!ownerProjectId) throw error;
-      response = await apiClient.post<ChatResponse>("chat", {
-        ...request,
-        project_id: ownerProjectId,
-      });
+      const owned = { ...request, project_id: ownerProjectId };
+      const originalKey = idempotencyKey ?? localMessageId;
+      response = originalKey
+        ? await apiClient.post<ChatResponse>("chat", owned, { headers: { "Idempotency-Key": `${originalKey}-project` } })
+        : await apiClient.post<ChatResponse>("chat", owned);
+    }
+    if (response?.status === "local_started" && (
+      !localMessageId || response.message_id !== localMessageId
+      || response.session_id !== (request.session_id ?? `local-chat-${localMessageId}`)
+    )) {
+      throw new Error("The local chat did not acknowledge the submitted turn.");
     }
     debugLog("[AgentClient]", "chat.response", {
       requestedSessionId: request.session_id ?? null,
@@ -1520,7 +1553,7 @@ export class AgentClient {
   }
 
   /**
-   * Execute agent for a session (idempotent)
+   * Resume pending work without appending a user message.
    * Returns status: started | already_running | completed | error | cancelled
    */
   async execute(
@@ -1556,7 +1589,7 @@ export class AgentClient {
       provider: payload.provider ?? null,
       clientSync: summarizeClientSync(payload.client_sync),
     });
-    const response = await apiClient.post<ExecuteResponse>(`execute/${sessionId}`, payload);
+    const response = await apiClient.post<ExecuteResponse>("chat", { action: "resume", session_id: sessionId, execution: payload });
     debugLog("[AgentClient]", "execute.response", {
       sessionId,
       status: response.status,
@@ -1606,8 +1639,8 @@ export class AgentClient {
 
   /** Start from this session's saved context without appending a message. */
   async resumeInterruptedSession(sessionId: string): Promise<ExecuteResponse> {
-    const response = await apiClient.postOnce<ExecuteResponse>(`execute/${encodeURIComponent(sessionId)}`, {
-      resume_interrupted: true,
+    const response = await apiClient.postOnce<ExecuteResponse>("chat", {
+      action: "resume", session_id: sessionId, execution: { resume_interrupted: true },
     });
     if (response?.session_id !== sessionId || !isRetryRunId(response.run_id)
       || (response.status !== "started" && response.status !== "already_running")) {
@@ -1862,7 +1895,7 @@ export class AgentClient {
     const encodedSessionId = encodeURIComponent(sessionId);
     // Bamboo bounds summary preparation to five minutes. Allow time for the commit acknowledgement.
     const receipt = await apiClient.postOnce<SessionCompactionReceipt>(
-      `sessions/${encodedSessionId}/compact`, undefined, { logicalTimeoutMs: 310_000 },
+      `sessions/${encodedSessionId}/compact`, undefined, { logicalTimeoutMs: MODEL_MAINTENANCE_TIMEOUT_MS },
     );
     if (receipt?.session_id === sessionId) {
       if (receipt.status === "unchanged") return receipt;
@@ -1882,8 +1915,8 @@ export class AgentClient {
    */
   async runProjectDream(sessionId: string): Promise<RunProjectDreamResponse> {
     const encodedSessionId = encodeURIComponent(sessionId);
-    return apiClient.post<RunProjectDreamResponse>(
-      `sessions/${encodedSessionId}/project-dream/run`,
+    return apiClient.postOnce<RunProjectDreamResponse>(
+      `sessions/${encodedSessionId}/project-dream/run`, undefined, { logicalTimeoutMs: MODEL_MAINTENANCE_TIMEOUT_MS },
     );
   }
 
@@ -2099,6 +2132,9 @@ export class AgentClient {
       case "reasoning_token":
         handlers.onReasoningToken?.(event.content || "");
         break;
+      case "local_chat_snapshot":
+        handlers.onLocalChatSnapshot?.(event.content || "", event.reasoning || "");
+        break;
       case "tool_token":
         handlers.onToolToken?.(event.tool_call_id || "", event.content || "");
         break;
@@ -2153,15 +2189,20 @@ export class AgentClient {
         break;
       case "task_evaluation_started":
         if (event.session_id && event.items_count !== undefined) {
-          handlers.onTaskEvaluationStarted?.(event.session_id, event.items_count);
+          handlers.onTaskEvaluationStarted?.(
+            event.session_id,
+            event.items_count,
+            readTaskEvaluationGeneration(event.generation),
+          );
         }
         break;
       case "task_evaluation_completed":
-        if (event.session_id && event.updates_count !== undefined && event.reasoning) {
+        if (event.session_id && event.updates_count !== undefined && typeof event.reasoning === "string") {
           handlers.onTaskEvaluationCompleted?.(
             event.session_id,
             event.updates_count,
             event.reasoning,
+            readTaskEvaluationGeneration(event.generation),
           );
         }
         break;
@@ -2391,19 +2432,20 @@ export class AgentClient {
    */
   async deleteSession(sessionId: string): Promise<void> {
     const encodedSessionId = encodeURIComponent(sessionId);
-    await apiClient.delete(`sessions/${encodedSessionId}`);
+    await apiClient.deleteOnce(`sessions/${encodedSessionId}`);
   }
 
   /**
    * Get chat history
    */
-  async getHistory(sessionId: string, sinceMessageId?: string, signal?: AbortSignal, page?: HistoryPageRequest): Promise<HistoryResponse> {
+  async getHistory(sessionId: string, cursor?: string | { requireCursor: string }, signal?: AbortSignal, page?: HistoryPageRequest): Promise<HistoryResponse> {
+    const sinceMessageId = typeof cursor === "string" ? cursor : cursor?.requireCursor;
     debugLog("[AgentClient]", "history.request", { sessionId, sinceMessageId });
     // Delta mode: when a cursor is supplied, the backend returns only messages
     // appended after it (`is_delta: true`), so a client that already has most
     // of the history only transfers the tail.
     const path = `history/${encodeURIComponent(sessionId)}`;
-    const query = sinceMessageId ? `since_message_id=${encodeURIComponent(sinceMessageId)}`
+    const query = sinceMessageId ? `since_message_id=${encodeURIComponent(sinceMessageId)}${typeof cursor === "object" ? "&require_cursor=true" : ""}`
       : page?.before_message_id ? `limit=${page.limit}&before_message_id=${encodeURIComponent(page.before_message_id)}` : undefined;
     // Keep the initial request on the same route and let older Bamboo versions
     // ignore the new representation preference.

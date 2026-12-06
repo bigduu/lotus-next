@@ -15,13 +15,18 @@ export function createComposerModelControls(input: {
   chat: ReturnType<typeof createChat>
   draftKey: Accessor<string>
   disabled: Accessor<boolean>
+  running?: Accessor<boolean>
   root: ReturnType<typeof createRootModeAuthority>
 }) {
   const sessionId = () => input.chat.currentSessionId
   const root = input.root
+  const runState = createMemo(() => [
+    sessionId(), Boolean(input.running?.() || input.chat.currentChat?.isRunning), input.chat.currentChat?.kind,
+  ] as const, { equals: (previous, next) => previous[0] === next[0] && previous[1] === next[1] && previous[2] === next[2] })
   createEffect(
-    () => [sessionId(), input.chat.currentChat?.isRunning === true] as const,
-    ([id, running], previous) => {
+    runState,
+    ([id, running, kind], previous) => {
+      if (id && running && kind === "child") { void root.refresh(id, { shareObservation: true }); return }
       if (!id || running || previous?.[0] !== id || !previous[1]) return
       if (untrack(() => !root.child && !root.unsafe)) void root.refresh(id)
     },
@@ -43,22 +48,24 @@ export function createComposerModelControls(input: {
   })
 
   let modelSaveActive = false
-  const [modelSaving, setModelSaving] = createSignal(false)
+  const [modelSavingSession, setModelSavingSession] = createSignal<string | null>(null)
+  const modelSaving = () => modelSavingSession() !== null
   const sessionScope = createMemo(() => ({ id: sessionId(), createdAt: input.chat.currentChat?.createdAtExact }), {
     equals: (previous, next) => previous.id === next.id && previous.createdAt === next.createdAt,
   })
   const [modelError, setModelError] = createSignal<{ scope: ReturnType<typeof sessionScope>; details: string } | null>(null)
   createEffect(sessionScope, () => { setModelError(null) })
+  const running = () => Boolean(input.running?.() || input.chat.currentChat?.isRunning || root.authority?.isRunning)
   const disabled = () => input.disabled() || modelSaving()
-    || input.chat.currentChat?.isRunning === true || root.authority?.isRunning === true
+    || running() && !root.liveModelSelection
     || input.chat.executionCompatibility.blocked
   const thinking = createThinkingMode({
-    sessionId, draftKey: input.draftKey, ordinarySelection, root, disabled,
+    sessionId, draftKey: input.draftKey, ordinarySelection, root, disabled, running,
     defaultChatUltra: () => providerSnapshot()?.features?.chat_ultra_by_default === true,
   })
   const busy = () => modelSaving() || modelSaveActive || thinking.busy
-  const modelDisabled = () => disabled() || thinking.busy || root.unsafe
-  const readOnlyPicker = () => modelSaving() || (root.isRoot && root.unsafe && !disabled())
+  const modelDisabled = () => root.localText || disabled() || thinking.busy || root.unsafe
+  const readOnlyPicker = () => root.localText || modelSaving() || (root.isRoot && root.unsafe && !disabled())
   const rootAdmissionBlocked = () => {
     const id = sessionId()
     return thinking.blocked || Boolean(id && getRootModeFenceState(id) !== "clear")
@@ -102,15 +109,15 @@ export function createComposerModelControls(input: {
     }
     if (getRootModeFenceState(id) !== "clear") return
     modelSaveActive = true
-    setModelSaving(true)
+    setModelSavingSession(id)
     setModelError(null)
     try {
-      await appStore.getState().changeSessionModel(id, admitted)
+      await appStore.getState().changeSessionModel(id, admitted, root.liveModelSelection)
     } catch (error) {
       if (sessionScope() === scope) setModelError({ scope, details: getErrorMessage(error) })
     } finally {
       modelSaveActive = false
-      setModelSaving(false)
+      setModelSavingSession(null)
     }
   }
 
@@ -123,6 +130,7 @@ export function createComposerModelControls(input: {
     get modelDisabled() { return modelDisabled() },
     get readOnlyPicker() { return readOnlyPicker() },
     get busy() { return busy() },
+    get pendingSessionId() { return thinking.busy ? sessionId() : modelSavingSession() },
     get rootAdmissionBlocked() { return rootAdmissionBlocked() },
     get requestValue() { return thinking.requestValue },
     get thinkingMode() { return thinking.thinkingMode },

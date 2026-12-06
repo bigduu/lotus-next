@@ -39,7 +39,7 @@ for (const ackWhileAway of [false, true]) test(`#383 pending images survive anot
     if (path === "/api/v1/chat" && request.method() === "POST") {
       const body = request.postDataJSON(); chats.push(body)
       if (ackWhileAway && body.session_id === a && chats.length === 1) await delayedAck
-      return route.fulfill({ json: { session_id: body.session_id, message_id: `ack-${body.session_id}`, status: "success" } })
+      return route.fulfill({ json: { session_id: body.session_id, message_id: `ack-${body.session_id}`, status: "start_failed", start_error: { message: "Fixture activation unavailable", http_status: 503 } } })
     }
     for (const session of sessions) {
       const id = session.id
@@ -81,17 +81,17 @@ for (const ackWhileAway of [false, true]) test(`#383 pending images survive anot
     await expect.poll(() => chats.length).toBe(1)
     await select("Pending image B")
     releaseAck()
-    await expect.poll(() => executions.length).toBe(1)
+    await expect.poll(() => chats.length).toBe(1)
     await expect(page.locator("[data-pending-user-message]")).toHaveCount(0)
     await select("Pending image A")
   }
-  await expect.poll(() => executions.length).toBe(1)
+  await expect.poll(() => chats.length).toBe(1)
   const pending = page.locator("[data-pending-user-message]")
   await expect(pending.locator("img")).toBeVisible()
   await select("Pending image B")
   await input.fill("B caption")
   await page.getByRole("button", { name: "Send message", exact: true }).click()
-  await expect.poll(() => executions.length).toBe(2)
+  await expect.poll(() => chats.length).toBe(2)
   await expect(pending).toContainText("B caption")
   await expect(pending.locator("img")).toHaveCount(0)
   await select("Pending image A")
@@ -102,7 +102,7 @@ for (const ackWhileAway of [false, true]) test(`#383 pending images survive anot
   await expect.poll(() => connections).toBe(2)
   await expect.poll(() => reads.get(a) ?? 0).toBeGreaterThan(before)
   await expect(pending.locator("img")).toBeVisible()
-  expect(chats).toHaveLength(2); expect(executions).toEqual([a, b])
+  expect(chats).toHaveLength(2); expect(executions).toEqual([])
   await page.screenshot({ path: info.outputPath("cross-session-image-after-reconnect.png"), animations: "disabled" })
   persisted.add(a)
   await socket!.close({ code: 1012, reason: "synthetic reconnect after A canonical ACK arrives" })
@@ -116,7 +116,7 @@ for (const ackWhileAway of [false, true]) test(`#383 pending images survive anot
   await expect.poll(() => connections).toBe(4)
   await expect(page.locator(`[data-message-row="ack-${b}"]`)).toContainText("B caption")
   await expect(pending).toHaveCount(0)
-  expect(chats).toHaveLength(2); expect(executions).toEqual([a, b])
+  expect(chats).toHaveLength(2); expect(executions).toEqual([])
   expect(navigations).toBe(1); expect(runtime.pageErrors).toEqual([])
 })
 
@@ -147,7 +147,7 @@ test("shows every acknowledged message in one session and retires each only when
   const persisted: Array<{ id: string; role: string; content: string; created_at: string }> = []
   await page.route("**/api/v1/chat", (route) => {
     posts.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: id, message_id: `ack-${posts.length}`, status: "success" } })
+    return route.fulfill({ json: { session_id: id, message_id: `ack-${posts.length}`, status: "start_failed", start_error: { message: "Fixture activation unavailable", http_status: 503 } } })
   })
   await page.route(`**/api/v1/execute/${id}`, (route) => {
     executions += 1
@@ -169,7 +169,7 @@ test("shows every acknowledged message in one session and retires each only when
   await editor.fill(second)
   await send.click()
   await expect(pending).toHaveText([first, second])
-  await expect.poll(() => executions).toBe(2)
+  await expect.poll(() => posts.length).toBe(2)
   await expect(editor).toHaveAttribute("aria-busy", "false")
   await expect.poll(() => connections).toBeGreaterThan(0)
   const reconnect = async () => {
@@ -191,6 +191,6 @@ test("shows every acknowledged message in one session and retires each only when
     expect.objectContaining({ session_id: id, message: first }),
     expect.objectContaining({ session_id: id, message: second }),
   ])
-  expect(executions).toBe(2)
+  expect(executions).toBe(0)
   expect(runtime.pageErrors).toEqual([])
 })

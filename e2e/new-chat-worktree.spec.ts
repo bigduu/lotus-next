@@ -11,7 +11,7 @@ const selection = { repository: "/repo/zenith", root, name: "first-chat", branch
 const sectionInZenith = { id: "section:00000000-0000-4000-8000-0000000000a1", name: "Section chat" }
 
 async function install(page: Page, mode: "success" | "bind-conflict" | "uncertain" | "delayed" | "chat-delayed" | "chat-unconfirmed" = "success",
-  options: { section?: { id: string; name: string }; projectDefault?: boolean; defaultRoot?: string | null } = {}) {
+  options: { section?: { id: string; name: string }; projectDefault?: boolean; defaultRoot?: string | null; ownedCheckout?: boolean } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -36,6 +36,7 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
   const preferenceWrites: Array<{ enabled: boolean; revision: string | undefined }> = []
   const sourceLookups: string[] = []
   const destination = options.defaultRoot === undefined ? root : options.defaultRoot
+  let createdPath: string | undefined
   let releaseCreate = () => {}
   const createGate = new Promise<void>((resolve) => { releaseCreate = resolve })
   let releaseChat = () => {}
@@ -70,16 +71,24 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
         order.push("create")
         if (mode === "uncertain") return route.fulfill({ status: 400, json: { error: "checkout failed after branch registration" } })
         if (mode === "delayed") await createGate
-        return route.fulfill({ status: 201, json: { path: `${create.root}/${create.name}` } })
+        createdPath = `${create.root}/${create.name}`
+        return route.fulfill({ status: 201, json: { path: createdPath } })
       }
-      if (url.searchParams.get("sources_only") === "true") sourceLookups.push(project.id)
+      const sourcesOnly = url.searchParams.get("sources_only") === "true"
+      if (sourcesOnly) sourceLookups.push(project.id)
+      const worktrees = options.ownedCheckout && createdPath && !sourcesOnly ? [{
+        path: createdPath, project_owned: true, openable: true, branch: selection.branch, head: "abc123",
+        locked: false, prunable: false, dirty: false, error: null, occupied: false, sessions: [],
+      }] : []
+      if (worktrees.length) order.push("ownership")
       return route.fulfill({ json: { project_id: project.id, default_root: destination,
-        repositories: [{ path: "/repo/zenith", error: null, worktrees: [] }] } })
+        repositories: [{ path: "/repo/zenith", error: null, worktrees }] } })
     }
     if (path === "/api/v1/projects/project-a/workspaces") {
       const binding = request.postDataJSON() as { path: string }
       bindings.push({ body: binding, revision: request.headers()["if-match"] })
       order.push("bind")
+      if (options.ownedCheckout) return route.fulfill({ status: 409, json: { error: "Workspace already belongs to this Project" } })
       if (mode === "bind-conflict" && bindings.length === 1) {
         project = { ...project, revision: 2 }
         return route.fulfill({ status: 412, json: { error: "Project revision changed" } })
@@ -92,7 +101,7 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
       order.push("chat")
       if (mode === "chat-delayed" || mode === "chat-unconfirmed") await chatGate
       if (mode === "chat-unconfirmed") return route.abort("failed")
-      return route.fulfill({ json: { session_id: "all-surface-session", status: "success" } })
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
     }
     if (path === "/api/v1/execute/all-surface-session") {
       executes.push(request.postDataJSON())
@@ -180,14 +189,31 @@ test("new-chat mode is draft-only, then creates, binds and sends the explicit wo
   await page.screenshot({ path: info.outputPath("new-chat-worktree-config.png"), fullPage: true, animations: "disabled" })
   await closeSettings(page)
   await submit(page)
-  await expect.poll(() => state.executes.length).toBe(1)
+  await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([selection])
   expect(state.bindings).toEqual([{ body: { path: target }, revision: '"1"' }])
   expect(state.chats).toHaveLength(1)
   expect(state.chats[0]).toMatchObject({ project_id: "project-a", workspace_path: target })
   expect(state.chats[0].session_id).toBeUndefined()
-  expect(state.order).toEqual(["create", "bind", "chat", "execute"])
+  expect(state.order).toEqual(["create", "bind", "chat"])
   expect(state.sidebarWrites).toEqual([])
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+test("first send uses an owned worktree acknowledged by path without adding a binding", async ({ page }) => {
+  const ownedRoot = "/repo/zenith/worktrees"
+  const state = await install(page, "success", { projectDefault: true, defaultRoot: ownedRoot, ownedCheckout: true })
+  await newProjectChat(page)
+  await submit(page)
+
+  await expect.poll(() => state.bindings.length + state.chats.length).toBe(1)
+  expect(state.bindings).toEqual([])
+  expect(state.creates).toEqual([expect.objectContaining({ repository: selection.repository, root: ownedRoot })])
+  const created = state.creates[0] as { root: string; name: string }
+  expect(state.chats).toEqual([expect.objectContaining({
+    project_id: "project-a", workspace_path: `${created.root}/${created.name}`,
+  })])
+  expect(state.order).toEqual(["create", "ownership", "chat"])
   expect(state.observation.pageErrors).toEqual([])
 })
 
@@ -213,7 +239,7 @@ test("an in-flight worktree keeps the submitted draft and attachments separate f
   await picker.setInputFiles(image("after.png"))
   await expect(page.getByRole("img", { name: "after.png" })).toBeVisible()
   state.releaseCreate()
-  await expect.poll(() => state.executes.length).toBe(1)
+  await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([selection])
   expect(state.bindings).toEqual([{ body: { path: target }, revision: '"1"' }])
   expect(state.chats).toEqual([expect.objectContaining({
@@ -243,7 +269,7 @@ test("binding conflict preserves the draft and reuses the created directory with
   await closeSettings(page)
   expect(state.chats).toEqual([])
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
-  await expect.poll(() => state.executes.length).toBe(1)
+  await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([selection])
   expect(state.bindings.map((entry) => entry.revision)).toEqual(['"1"', '"2"'])
   expect(state.chats[0]).toMatchObject({ workspace_path: target })
@@ -281,7 +307,7 @@ test("current workspace remains the default and sends without worktree side effe
   await expect(workspace).toHaveAttribute("title", "/repo/zenith")
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
   await submit(page, "Keep using the Project workspace")
-  await expect.poll(() => state.executes.length).toBe(1)
+  await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([])
   expect(state.bindings).toEqual([])
   expect(state.chats[0]).toMatchObject({ project_id: "project-a", workspace_path: "/repo/zenith" })
@@ -306,8 +332,8 @@ test("the saved Project default creates and binds a worktree on first send after
   expect(state.creates).toEqual([])
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
   await submit(page)
-  await expect.poll(() => state.executes.length).toBe(1)
-  expect(state.order).toEqual(["create", "bind", "chat", "execute"])
+  await expect.poll(() => state.chats.length).toBe(1)
+  expect(state.order).toEqual(["create", "bind", "chat"])
   expect(state.sourceLookups).toEqual(["project-a"])
   const create = state.creates[0] as { name: string; branch: string }
   expect(create).toMatchObject({ repository: "/repo/zenith", root, name: expect.stringMatching(/^chat-\d{8}-[a-z0-9]{6}$/) })
@@ -333,7 +359,7 @@ test("an unresolved Project default preserves the draft and lets the user opt ou
   await page.getByRole("button", { name: "当前工作区", exact: true }).click()
   await closeSettings(page)
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
-  await expect.poll(() => state.executes.length).toBe(1)
+  await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([])
   expect(state.preferenceWrites).toEqual([])
   expect(state.chats[0]).toMatchObject({ project_id: "project-a", workspace_path: "/repo/zenith", message })
@@ -402,8 +428,7 @@ for (const outcome of ["accepted", "unconfirmed"] as const) {
     state.releaseChat()
 
     await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeEnabled()
-    if (outcome === "accepted") await expect.poll(() => state.executes.length).toBe(1)
-    else expect(state.executes).toEqual([])
+    expect(state.executes).toEqual([])
     await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
     await expectComposerText(editor, "Replacement draft")
     await revealComposerSettings(page)

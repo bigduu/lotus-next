@@ -49,11 +49,8 @@ test("switches the next chat's Project without changing the draft or manually pi
   const chats: Array<Record<string, unknown>> = []
   await page.route("**/api/v1/chat", (route) => {
     chats.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success", message_id: "new-project-user" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started", run_id: "new-project-run", message_id: "new-project-user" } })
   })
-  await page.route(`**/api/v1/execute/${sessionId}`, (route) => route.fulfill({
-    json: { session_id: sessionId, status: "started", events_url: "/v2/stream", run_id: "new-project-run" },
-  }))
   await enterBlankChat(page)
   const workspaces = page.getByRole("button", { name: "选择工作目录", exact: true })
   const editor = messages(page)
@@ -107,7 +104,7 @@ for (const [configured, label] of [[undefined, "自动"], ["max", "最大"], ["n
     } }))
     await page.route("**/api/v1/chat", (route) => {
       chats.push(route.request().postDataJSON())
-      return route.fulfill({ json: { session_id: sessionId, status: "success", message_id: "effort-user" } })
+      return route.fulfill({ json: { session_id: sessionId, status: "started", message_id: "effort-user" } })
     })
     await enterBlankChat(page)
     if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
@@ -145,7 +142,7 @@ test("invalidates the first send if the user leaves while execution capability i
   const chats: unknown[] = []
   await page.route("**/api/v1/chat", (route) => {
     chats.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started" } })
   })
   try {
     await enterBlankChat(page)
@@ -180,7 +177,7 @@ test("invalidates the first send if the user leaves while execution capability i
   }
 })
 
-test("opens the saved default prompt preset once and restores focus after Escape", async ({ page }) => {
+test("opens the saved default prompt preset once and restores focus after Escape", async ({ page }, info) => {
   const observed = await fixture(page)
   await page.route("**/api/v1/prompt-presets", (route) => route.fulfill({
     json: { prompts: [{ id: "general_assistant", name: "Bodhi", content: "Default Bodhi prompt", is_default: true }] },
@@ -188,15 +185,22 @@ test("opens the saved default prompt preset once and restores focus after Escape
   await enterBlankChat(page)
   const column = page.locator("[data-composer-column]")
   const compact = await column.getAttribute("data-composer-compact") === "true"
+  const more = page.getByRole("dialog", { name: "更多", exact: true })
+  if (await more.isVisible()) await page.keyboard.press("Escape")
+  const draft = "Keep this draft when closing the preset menu"
+  await messages(page).fill(draft)
+  await revealComposerSettings(page)
   const trigger = page.getByRole("button", { name: "Bodhi", exact: true })
   await expect(trigger).toBeVisible()
   await trigger.press("Enter")
   await expect(page.getByRole("menuitem")).toHaveText(["Bodhi"])
+  await expect(page.getByRole("menuitem", { name: "Bodhi", exact: true })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("menuitem")).toHaveCount(0)
-  if (compact) await expect(page.getByRole("dialog", { name: "更多" })).toBeVisible()
+  if (compact) await expect(more).toBeVisible()
   await expect(trigger).toBeFocused()
-  await expectComposerText(messages(page), "")
+  await expectComposerText(messages(page), draft)
+  await info.attach("Preset trigger focus after Escape", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
   expect(observed.pageErrors).toEqual([])
   expect(observed.errorResponses).toEqual([])
 })

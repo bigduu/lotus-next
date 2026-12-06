@@ -34,7 +34,7 @@ beforeEach(() => {
 describe("new chat Project admission", () => {
   it("retries once with Bamboo's authoritative Workspace owner", async () => {
     const initial = request();
-    const acknowledgement = { session_id: "session-1", status: "ok" };
+    const acknowledgement = { session_id: "session-1", status: "started" };
     api.post.mockRejectedValueOnce(workspaceConflict()).mockResolvedValueOnce(acknowledgement);
 
     await expect(agentClient.sendMessage(initial)).resolves.toEqual(acknowledgement);
@@ -46,6 +46,15 @@ describe("new chat Project admission", () => {
     expect(api.post).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps a stable Actor key when following a typed Project ownership conflict", async () => {
+    const input = request();
+    api.post.mockRejectedValueOnce(workspaceConflict()).mockResolvedValueOnce({ session_id: "owned", status: "started" });
+    await agentClient.sendMessage({ ...input, idempotencyKey: "original-key" });
+    expect(api.post.mock.calls).toEqual([
+      ["chat", input, { headers: { "Idempotency-Key": "original-key" } }],
+      ["chat", { ...input, project_id: "project-zenith" }, { headers: { "Idempotency-Key": "original-key-project" } }],
+    ]);
+  });
   it.each([
     ["an existing session", request({ session_id: "session-1" })],
     ["an explicit Project", request({ project_id: "project-other" })],

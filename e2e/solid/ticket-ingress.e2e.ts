@@ -69,7 +69,7 @@ test("Solid Supervisor references a Work question without answering it or recove
     if (route.request().method() !== "POST") return route.fallback()
     const body = route.request().postDataJSON()
     messages.push(body)
-    return route.fulfill({ json: { session_id: id, message_id: body.message_id, ingress_seq: 1, status: "success" } })
+    return route.fulfill({ json: { session_id: id, message_id: body.message_id, ingress_seq: 1, status: "started", run_id: "fixture-work-run" } })
   })
   await page.route(`**/api/v1/execute/${id}`, (route) => {
     executions += 1
@@ -100,7 +100,8 @@ test("Solid Supervisor references a Work question without answering it or recove
   await composer.fill("Please describe this question")
   await expect(page.getByRole("button", { name: "发送消息" })).toBeEnabled()
   await composer.press("Enter")
-  await expect.poll(() => executions).toBe(1)
+  await expect.poll(() => messages.length).toBe(1)
+  expect(executions).toBe(0)
   expect(messages).toEqual([expect.objectContaining({
     session_id: id, message: "Please describe this question", thread_id: work.ticket.id,
     in_reply_to: work.requests[0]!.id, message_id: expect.any(String),

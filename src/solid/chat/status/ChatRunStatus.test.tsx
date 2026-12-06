@@ -89,11 +89,18 @@ const button = (host: ParentNode, label: Parameters<typeof uiText>[0]) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find((element) => element.textContent?.trim() === uiText(label))
 const openDialog = () => document.querySelector('[role="dialog"][data-state="open"]')
 const alert = (host: ParentNode) => host.querySelector('[role="alert"]')
+const savedErrorResponse = (id: string, error: string) => Response.json({
+  session: { id, is_running: false, last_run_status: "error", last_run_error: error },
+})
 
 async function openDiagnostic(host: HTMLElement) {
   button(host, "run_diagnostics_open")!.click()
-  flush()
-  return vi.waitFor(() => JSON.parse(openDialog()!.querySelector("pre")!.textContent!))
+  return vi.waitFor(() => {
+    flush()
+    const report = JSON.parse(openDialog()!.querySelector("pre")!.textContent!)
+    expect(report.diagnostic.canonical_status).toBe("not_provided")
+    return report
+  })
 }
 
 it("asks for refresh and reselect only when the currently managed session goes stale", () => {
@@ -114,16 +121,22 @@ it("asks for refresh and reselect only when the currently managed session goes s
   expect(view.fetch).not.toHaveBeenCalled()
 })
 
-it("keeps legacy technical details while exporting no invented retry limit or raw error", async () => {
-  const view = mount(session(from, "error", "legacy upstream error after 1 request(s)."))
+it("summarizes a saved HTTP error and keeps its raw technical details on the run card", async () => {
+  const error = "LLM error: API error: HTTP 401: legacy upstream error after 1 request(s)."
+  const view = mount(session(from, "error", error))
+  view.fetch.mockResolvedValueOnce(savedErrorResponse(from, error))
   expect(view.host.querySelector("details summary")?.textContent).toBe(uiText("technical_details_c26fb419"))
-  expect(view.host.querySelector("details")?.textContent).toContain("legacy upstream error after 1 request(s).")
+  expect(view.host.querySelector("details")?.textContent).toContain(error)
+  expect(view.fetch).not.toHaveBeenCalled()
   const report = await openDiagnostic(view.host)
-  expect(report.diagnostic).toMatchObject({ diagnostic_id: null, attempt: null, attempt_limit: null })
+  expect(report.error).toBe(`${uiText("run_failure_model_access_rejected")} (HTTP 401)`)
+  expect(report.diagnostic).not.toHaveProperty("diagnostic_id")
+  expect(report.diagnostic).not.toHaveProperty("attempt")
+  expect(report.diagnostic).not.toHaveProperty("attempt_limit")
   expect(JSON.stringify(report)).not.toContain("legacy upstream")
   expect(view.retry).not.toHaveBeenCalled()
   expect(view.send).not.toHaveBeenCalled()
-  expect(view.fetch).not.toHaveBeenCalled()
+  expect(view.fetch).toHaveBeenCalledTimes(1)
 })
 
 it.each([
@@ -208,10 +221,13 @@ it.each([
 })
 
 it("closes an old preview on navigation and binds the next preview to its own saved error", async () => {
-  const view = mount(session(from, "error", "PRIVATE_OLD_ERROR. Diagnostic ID: " + oldDiagnostic + "."))
+  const oldError = "PRIVATE_OLD_ERROR. Diagnostic ID: " + oldDiagnostic + "."
+  const newError = "Diagnostic ID: " + newDiagnostic + "."
+  const view = mount(session(from, "error", oldError))
+  view.fetch.mockResolvedValueOnce(savedErrorResponse(from, oldError)).mockResolvedValueOnce(savedErrorResponse(to, newError))
   expect((await openDiagnostic(view.host)).diagnostic.diagnostic_id).toBe(oldDiagnostic)
-  view.update({ currentChat: session(to, "error", "Diagnostic ID: " + newDiagnostic + "."),
-    sendFailure: { kind: "generation-failed", operationId: 1, sessionId: from, message: "Diagnostic ID: " + oldDiagnostic + "." } })
+  view.update({ currentChat: session(to, "error", newError),
+    sendFailure: { kind: "generation-failed", operationId: 1, sessionId: from, message: oldError } })
   expect(openDialog()).toBeNull()
   const report = await openDiagnostic(view.host)
   expect(report.context.session_id).toBe(to)
@@ -219,5 +235,5 @@ it("closes an old preview on navigation and binds the next preview to its own sa
   expect(openDialog()?.textContent).not.toContain(oldDiagnostic)
   expect(view.retry).not.toHaveBeenCalled()
   expect(view.send).not.toHaveBeenCalled()
-  expect(view.fetch).not.toHaveBeenCalled()
+  expect(view.fetch).toHaveBeenCalledTimes(2)
 })

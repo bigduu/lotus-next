@@ -42,7 +42,7 @@ export interface WorkExecutionSettings {
  * (the base interface only carries an index signature for them).
  */
 export interface SystemBambooConfig extends BambooConfig {
-  features?: Partial<WorkFeatureFlags>
+  features?: Partial<WorkFeatureFlags> & { async_message_summary?: boolean }
   memory?: BambooMemoryConfig & { auto_dream_interval_secs?: number }
   hooks?: { image_fallback?: { enabled?: boolean; mode?: string } }
   model_limits?: ModelLimitOverride[]
