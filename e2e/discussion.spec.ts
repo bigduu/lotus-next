@@ -205,6 +205,9 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
     await draft.fill("@")
     const suggestions = channel.getByRole("listbox", { name: "点名成员" })
     await expect(suggestions.getByRole("option")).toHaveCount(2)
+    if (testInfo.project.name === "desktop-chromium") {
+      await testInfo.attach("Discussion member and role suggestions", { body: await page.screenshot(), contentType: "image/png" })
+    }
     await draft.fill("@检查空页")
     await expect(suggestions.getByRole("option")).toHaveCount(1)
     await expect(suggestions.getByRole("option")).toContainText(reviewer.name)

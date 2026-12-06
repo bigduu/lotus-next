@@ -85,7 +85,6 @@ export function DiscussionChannel(props: {
         const page = await discussionsService.read(groupId, cursor, controller.signal)
         if (controller.signal.aborted || revision !== rosterRevision) return
         setMembers(page.members)
-        recipients.keepAvailable(page.members)
         setReady(true)
         setReadError("")
         const last = page.messages.at(-1)
@@ -172,7 +171,6 @@ export function DiscussionChannel(props: {
       rosterRevision += 1
       props.onBindingChange(binding)
       setMembers(previous => previous.filter(entry => entry.id !== member.id))
-      recipients.remove(member.id)
       setRemoval(undefined)
       await refresh()
     } catch (error) {
@@ -325,7 +323,7 @@ export function DiscussionChannel(props: {
       <Show when={readError()}><p role="status" class="pb-2 text-sm text-destructive">{readError()}</p></Show>
       <Show when={actionError()}><p role="alert" class="pb-2 text-sm text-destructive">{actionError()}</p></Show>
       <form class="min-w-0 rounded-2xl border border-input bg-card px-2 pb-2 focus-within:border-ring/50" onSubmit={send}>
-        <DiscussionRecipientChips ids={recipients.ids()} members={members()} disabled={sending()}
+        <DiscussionRecipientChips members={recipients.selected()} disabled={sending()}
           label={name => text("discussion_clear_mention", { v0: name })} onRemove={recipients.remove} />
         <DiscussionMentionInput inputRef={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1}
           label={text("discussion_message")} suggestionLabel={text("discussion_guest_mention")}
@@ -338,7 +336,7 @@ export function DiscussionChannel(props: {
               disabled={sending() || !members().length}><AtSign class="size-4" /></DropdownMenuTrigger>
             <DropdownMenuContent class="max-h-56 max-w-72 overflow-y-auto">
               <For each={members()} keyed={member => member.id}>{member => <DropdownMenuItem onSelect={() => {
-                recipients.add(member().id)
+                recipients.add(member())
                 requestAnimationFrame(() => editor?.focus())
               }}>@{member().name}</DropdownMenuItem>}</For>
             </DropdownMenuContent>

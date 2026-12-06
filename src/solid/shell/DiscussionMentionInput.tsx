@@ -6,29 +6,27 @@ import { cn } from "@/lib/utils"
 import { Textarea } from "../ui/textarea"
 
 export function createDiscussionRecipients(multiple: () => boolean) {
-  const [selection, setSelection] = createSignal<string[]>([])
-  const ids = createMemo(() => multiple() ? selection() : selection().slice(0, 1))
-  const add = (id: string) => setSelection(previous =>
-    multiple() ? (previous.includes(id) ? previous : [...previous, id]) : [id])
-  const remove = (id: string) => setSelection(previous => previous.filter(entry => entry !== id))
-  const keepAvailable = (members: readonly DiscussionMember[]) => setSelection(previous =>
-    previous.every(id => members.some(member => member.id === id))
-      ? previous : previous.filter(id => members.some(member => member.id === id)))
-  return { ids, add, remove, keepAvailable, clear: () => setSelection([]) }
+  // A passive roster refresh cannot change the recipients of an uncertain post.
+  const [selection, setSelection] = createSignal<DiscussionMember[]>([])
+  const selected = createMemo(() => multiple() ? selection() : selection().slice(0, 1))
+  const ids = createMemo(() => selected().map(member => member.id))
+  const add = (member: DiscussionMember) => setSelection(previous => {
+    if (!multiple()) return previous[0]?.id === member.id ? previous : [member]
+    return previous.some(entry => entry.id === member.id) ? previous : [...previous, member]
+  })
+  const remove = (id: string) => setSelection(previous => previous.filter(member => member.id !== id))
+  return { selected, ids, add, remove, clear: () => setSelection(previous => previous.length ? [] : previous) }
 }
 
 export function DiscussionRecipientChips(props: {
-  ids: readonly string[]
   members: readonly DiscussionMember[]
   disabled?: boolean
   label: (name: string) => string
   onRemove: (id: string) => void
 }) {
-  const selected = () => props.ids.map(id => props.members.find(member => member.id === id))
-    .filter((member): member is DiscussionMember => !!member)
-  return <Show when={selected().length}>
+  return <Show when={props.members.length}>
     <div class="flex flex-wrap gap-1 px-2 pt-2">
-      <For each={selected()}>{member =>
+      <For each={props.members}>{member =>
         <button type="button" class="inline-flex max-w-full items-center gap-1.5 rounded-md bg-teal-500/12 px-2 py-1 text-xs font-medium text-teal-800 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-200"
           onClick={() => props.onRemove(member.id)} disabled={props.disabled} aria-label={props.label(member.name)}>
           <span class="truncate">@{member.name}</span><X class="size-3 shrink-0" />
@@ -59,7 +57,7 @@ export function DiscussionMentionInput(props: {
   disabled?: boolean
   inputRef?: (element: HTMLTextAreaElement) => void
   onInput: (value: string) => void
-  onMention: (id: string) => void
+  onMention: (member: DiscussionMember) => void
   onEnter?: (form: HTMLFormElement | null) => void
 }) {
   const listId = createUniqueId()
@@ -85,12 +83,16 @@ export function DiscussionMentionInput(props: {
   }
   const choose = (member: DiscussionMember) => {
     const current = query()
-    if (!current || !editor) return
-    props.onInput(props.value.slice(0, current.start) + props.value.slice(current.caret))
-    props.onMention(member.id)
+    const input = editor
+    if (!current || !input || input.selectionStart !== input.selectionEnd || input.selectionStart !== current.caret) return
+    const value = props.value.slice(0, current.start) + props.value.slice(current.caret)
+    props.onInput(value)
+    props.onMention(member)
     setCaret(undefined)
-    editor.focus()
-    editor.setSelectionRange(current.start, current.start)
+    input.focus()
+    queueMicrotask(() => {
+      if (input.value === value && document.activeElement === input) input.setSelectionRange(current.start, current.start)
+    })
   }
   return <div class="relative min-w-0">
     <Textarea ref={element => { editor = element; props.inputRef?.(element) }}
@@ -99,6 +101,9 @@ export function DiscussionMentionInput(props: {
       aria-activedescendant={suggestions().length ? optionId(selectedIndex()) : undefined}
       placeholder={props.placeholder} value={props.value} disabled={props.disabled}
       onBlur={() => setCaret(undefined)}
+      onSelect={event => {
+        if (event.currentTarget.selectionStart !== event.currentTarget.selectionEnd) setCaret(undefined)
+      }}
       onClick={event => updateCaret(event.currentTarget)}
       onInput={event => {
         props.onInput(event.currentTarget.value)
@@ -113,6 +118,7 @@ export function DiscussionMentionInput(props: {
       }}
       onKeyDown={event => {
         if (isCommandComposing(event)) return
+        if (event.currentTarget.selectionStart !== event.currentTarget.selectionEnd) setCaret(undefined)
         const matches = suggestions()
         if (matches.length) {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {

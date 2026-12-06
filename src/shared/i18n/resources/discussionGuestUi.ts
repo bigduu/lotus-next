@@ -1,10 +1,11 @@
 import type { AppLocale } from "../types"
 import type { uiEnUs } from "./ui-en-US"
 
-type GuestUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`>
+type GuestUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}` | "discussion_clear_mention">
 
 export const discussionGuestUi = {
   "zh-TW": {
+    "discussion_clear_mention": "移除對 {{v0}} 的點名",
     "discussion_guest_invite": "邀請訪客",
     "discussion_guest_invite_hint": "使用一次性連結加入 #{{v0}}，30 分鐘內可兌換。",
     "discussion_guest_permissions": "訪客權限",
@@ -54,6 +55,7 @@ export const discussionGuestUi = {
     "discussion_guest_loading": "正在載入討論…"
   },
   "fr-FR": {
+    "discussion_clear_mention": "Retirer la mention de {{v0}}",
     "discussion_guest_invite": "Inviter des invités",
     "discussion_guest_invite_hint": "Rejoindre #{{v0}} avec un lien à usage unique valable 30 minutes.",
     "discussion_guest_permissions": "Autorisations de l’invité",
@@ -103,6 +105,7 @@ export const discussionGuestUi = {
     "discussion_guest_loading": "Chargement de la discussion…"
   },
   "ja-JP": {
+    "discussion_clear_mention": "{{v0}} へのメンションを削除",
     "discussion_guest_invite": "ゲストを招待",
     "discussion_guest_invite_hint": "#{{v0}} に参加する一回限りのリンクです。有効期限は30分です。",
     "discussion_guest_permissions": "ゲストの権限",
@@ -152,6 +155,7 @@ export const discussionGuestUi = {
     "discussion_guest_loading": "ディスカッションを読み込み中…"
   },
   "hi-IN": {
+    "discussion_clear_mention": "{{v0}} का उल्लेख हटाएँ",
     "discussion_guest_invite": "अतिथियों को आमंत्रित करें",
     "discussion_guest_invite_hint": "#{{v0}} में शामिल होने का एक बार उपयोग होने वाला लिंक 30 मिनट मान्य है।",
     "discussion_guest_permissions": "अतिथि अनुमतियाँ",
