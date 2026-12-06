@@ -19,6 +19,8 @@ can see bypass actors. Select a version with known provenance.
 
 ## Retry and promote
 
+The publisher retries `ETARGET` for the requested version and download `E404`
+for its exact tarball within the same 10-minute readback window.
 Retry the failed publication job in its original run. If the retained package
 or history has expired, use a reviewed recovery for that exact release.
 [Publication retry coverage](../scripts/publish-workflow-policy.test.mjs)
