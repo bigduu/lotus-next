@@ -16,7 +16,8 @@ is a historical snapshot; check the local guide and live workflows for activatio
 - Require the current-head/base `Feature acceptance` check. It joins the Node
   22 Unit lane, Node 24 artifact checks, all four browser shards, the real Bamboo
   round trip, one test-package producer, both packed local/HTTPS surfaces, and
-  native Actor acceptance.
+  native Actor acceptance. The paired Chat workflow also requires the original
+  pinned Bamboo build and its run-bound artifact in all three real-runtime jobs.
   Skipped, failed, cancelled or missing required jobs do not constitute acceptance.
 - CI executes the actual PR merge snapshot. Preserve its base, head, snapshot,
   tree and run/attempt receipt. A feature head, tested merge snapshot, later dev
@@ -34,7 +35,7 @@ is a historical snapshot; check the local guide and live workflows for activatio
 
 ## Delivery activation
 
-Issue #446 owns complete feature acceptance. All fourteen selected jobs and required
+Issue #446 owns complete feature acceptance. All selected jobs and required
 runtime steps must succeed before Dev admission; the actual tested merge and
 admitted Dev tree must match. The publisher trusts that normal protected Dev
 admission. It checks the same-repository merged PR, S's actual parents matching

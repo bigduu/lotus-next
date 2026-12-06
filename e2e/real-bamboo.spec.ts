@@ -748,7 +748,8 @@ const evidenceFor = (
 ): JsonRecord => ({
   bambooRevision: contract.bambooRevision,
   baseOrigin: contract.baseUrl.origin,
-  providerHostExposure: "none",
+  providerHostExposure: process.env.LOTUS_REAL_CHAT_LOCAL_PAIR ? "loopback" : "none",
+  ...(process.env.LOTUS_REAL_CHAT_BINARY_SHA256 ? { developmentBinarySha256: process.env.LOTUS_REAL_CHAT_BINARY_SHA256 } : {}),
   persisted,
   provider: summarizeProviderObservations(providerDocument),
   pages: observations.map((observation) => ({
@@ -1024,7 +1025,8 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
     contract.baseUrl,
   );
   const clientHistoryPath = `/api/v1/history/${encodeURIComponent(contract.sessionId)}`;
-  const executePath = `/api/v1/execute/${encodeURIComponent(contract.sessionId)}`;
+  const turnPaths = new Set(["/api/v1/chat", `/api/v1/execute/${encodeURIComponent(contract.sessionId)}`,
+    `/api/v1/sessions/${encodeURIComponent(contract.sessionId)}/execute`]);
   const pageObservations: PageObservation[] = [];
   let providerDocument: unknown = null;
   let persisted: {
@@ -1110,11 +1112,6 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       .poll(() => successfulResponse(first, "POST", "/api/v1/chat"), {
         message:
           "the visible composer must submit through Bamboo's canonical chat endpoint",
-      })
-      .toBe(true);
-    await expect
-      .poll(() => successfulResponse(first, "POST", executePath), {
-        message: "the acknowledged session must execute through real Bamboo",
       })
       .toBe(true);
     await expect
@@ -1207,13 +1204,12 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       await assertCleanPage(reopened, contract.baseUrl.origin);
       await assertRealAssistantRenderer(reopenedPage, contract.assistantMarker);
 
-      const replayRequests = reopened.requests.filter((request) => {
-        const pathname = new URL(request.url).pathname;
-        return (
-          request.method === "POST" &&
-          (pathname === "/api/v1/chat" || pathname === executePath)
-        );
-      });
+      const turnWrites = (observation: PageObservation) => observation.requests
+        .filter((request) => request.method === "POST")
+        .map((request) => new URL(request.url).pathname)
+        .filter((pathname) => turnPaths.has(pathname));
+      expect(turnWrites(first)).toEqual(["/api/v1/chat"]);
+      const replayRequests = turnWrites(reopened);
       expect(
         replayRequests,
         "rehydration must not submit or execute a second chat turn",
@@ -1628,13 +1624,24 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
       )
       .toBe(createdId);
 
-    await mutateJson(
-      "DELETE",
-      `${instancesPath}/${encodeURIComponent(createdId!)}`,
-    );
+    const createdPath = `${instancesPath}/${encodeURIComponent(createdId!)}`;
+    const paired = Boolean(process.env.BAMBOO_E2E_CANDIDATE_DIR);
+    if (paired) {
+      const deletion = await fetch(new URL(createdPath, contract.baseUrl), {
+        method: "DELETE",
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect(deletion.status).toBe(409);
+      expect(await deletion.json()).toMatchObject({
+        error: { code: "provider_instance_in_use" },
+        reference_paths: ["/defaults/chat"],
+      });
+    } else {
+      await mutateJson("DELETE", createdPath);
+    }
     await selectSettingsCategory(settings, "general", "通用");
     await selectSettingsCategory(settings, "providers", "提供方");
-    await expect(page.getByText(/提供方或模型偏好中有失效引用/)).toBeVisible();
+    if (!paired) await expect(page.getByText(/提供方或模型偏好中有失效引用/)).toBeVisible();
 
     const repairProvider = page.getByRole("combobox", {
       name: "对话(必填)提供方",
@@ -1674,10 +1681,11 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     expect(stringField(repaired, "default_provider_instance_id")).toBe(
       initialDefaultId,
     );
-    expect(asRecord(asRecord(repaired?.defaults)?.chat)).toEqual({
+    expect(asRecord(asRecord(repaired?.defaults)?.chat)).toMatchObject({
       provider: initialDefaultId,
       model: selectedModel,
     });
+    if (paired) await mutateJson("DELETE", createdPath);
 
     await closeSettings(settings);
     await page.waitForLoadState("networkidle");

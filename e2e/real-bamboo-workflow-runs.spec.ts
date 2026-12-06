@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { promisify } from "node:util"
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test"
-import { REAL_BAMBOO_REVISION } from "./support/realBambooRuntime.ts"
+import { expectedRealBambooRevision } from "./support/realBambooRuntime.ts"
 import { restartRealBamboo } from "./support/restartRealBamboo.ts"
 import { observePage } from "./support/pageObservation.ts"
 
@@ -98,7 +98,8 @@ async function start(page: Page, dialog: Locator, sessionId: string, workflowId:
 }
 
 test("session Workflow Run panel executes pinned Sequence and Choice, cancels Retry, and reopens durable state on desktop and phone", async ({ browser }, testInfo) => {
-  expect(required("LOTUS_REAL_BAMBOO_REVISION")).toBe(REAL_BAMBOO_REVISION)
+  const revision = required("LOTUS_REAL_BAMBOO_REVISION")
+  expect(revision).toBe(expectedRealBambooRevision())
   const fixture = await seedWorkflowFixtures()
   const primary = required("LOTUS_REAL_BAMBOO_UI_SESSION_ID"), side = required("LOTUS_REAL_BAMBOO_OTHER_PROJECT_SESSION_ID")
   const primaryFile = `/data/bamboo/workspaces/ui-primary/${fixture.slug}.txt`
@@ -159,7 +160,7 @@ test("session Workflow Run panel executes pinned Sequence and Choice, cancels Re
     expect(workflowRequests.every((request) => new URL(request.url).origin === fixture.baseUrl.origin)).toBe(true)
     expect(workflowRequests.filter((request) => request.method === "POST")).toHaveLength(5)
     expect(workflowRequests.some((request) => request.url.includes("/events"))).toBe(true)
-    await testInfo.attach("Real Workflow API receipt", { body: JSON.stringify({ revision: REAL_BAMBOO_REVISION, restart: fixture.restart, cases }), contentType: "application/json" })
+    await testInfo.attach("Real Workflow API receipt", { body: JSON.stringify({ revision, restart: fixture.restart, cases }), contentType: "application/json" })
   } finally { await observed.stop(); await desktop.close() }
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "dark", locale: "zh-CN" })
   await install(phone, fixture.baseUrl.origin, primary)

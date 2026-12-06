@@ -5,7 +5,7 @@ import { providerStore } from "@shared/store/appStore/slices/providerState"
 import type { AssistantToolResultMessage } from "@shared/types/chatMessages"
 import { settleChat } from "./chatInteractionTestHarness"
 import { appendPersistedUser, assistant, deferred, feedMessages, feedSessions, history, patchSession,
-  queueStream, session, startedRun, useChatStreamFixture, user, type Chat } from "./chatStreamTestHarness"
+  queueStream, session, useChatStreamFixture, user, type Chat } from "./chatStreamTestHarness"
 
 const mount = useChatStreamFixture()
 const at = "2026-09-19T12:00:00Z"
@@ -248,10 +248,9 @@ describe("Solid terminal history settlement", () => {
       instances: [{ id: modelRef.provider, type: "openai", label: "Test", enabled: true, config: { runtime_models: [modelRef.model] } }],
       defaults: { chat: modelRef },
     } }, true)
-    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "success" })
-    vi.mocked(agentClient.execute).mockImplementationOnce(async (sessionId) => {
-      milestones.push(`execute:${sessionId}`)
-      return startedRun(sessionId, "accepted-run")
+    vi.mocked(agentClient.sendMessage).mockImplementationOnce(async () => {
+      milestones.push(`submit:${id}`)
+      return { session_id: id, status: "started", run_id: "accepted-run" }
     })
     vi.mocked(agentClient.subscribeToEvents).mockImplementationOnce((sessionId, _handlers, controller) => {
       milestones.push(`subscribe:${sessionId}`)
@@ -267,9 +266,9 @@ describe("Solid terminal history settlement", () => {
       milestones.push("accepted")
       expect(result).toMatchObject({ kind: "accepted", sessionId: id, navigated: true })
     })
-    expect(milestones.slice(0, 3)).toEqual([`execute:${id}`, `subscribe:${id}`, "accepted"])
+    expect(milestones.slice(0, 3)).toEqual([`submit:${id}`, `subscribe:${id}`, "accepted"])
     expect(onSessionCreated).toHaveBeenCalledExactlyOnceWith(id)
-    expect(agentClient.execute).toHaveBeenCalledWith(id, modelRef.model, undefined, undefined, modelRef)
+    expect(agentClient.execute).not.toHaveBeenCalled()
     expect(refresh()).toHaveBeenCalledTimes(1)
     expect(history()).toHaveBeenCalledWith(id, { mode: "monotonic" })
     expect(pane.chat.sendFailure).toBeNull()

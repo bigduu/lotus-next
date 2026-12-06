@@ -152,9 +152,8 @@ test("a failed source run keeps its completed live tool until canonical history 
     if (path === "/api/v1/chat") {
       session.is_running = true
       history = [{ id: "current-user", role: "user", content: "Perform the synthetic action once.", created_at: at }]
-      return route.fulfill({ json: { session_id: oldId, message_id: "current-user", status: "success" } })
+      return route.fulfill({ json: { session_id: oldId, message_id: "current-user", status: "started", run_id: "current-run" } })
     }
-    if (path === `/api/v1/execute/${oldId}`) return route.fulfill({ json: { session_id: oldId, status: "started", run_id: "current-run" } })
     await route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
@@ -199,7 +198,7 @@ test("a failed source run keeps its completed live tool until canonical history 
   await expect(transcript).toContainText("Canonical checkpoint confirmed.")
   await inspectCompletedTool(transcript)
   await expect(input).toHaveText("Keep this new unsent draft.")
-  expect(writes).toEqual(["POST /api/v1/chat", `POST /api/v1/execute/${oldId}`])
+  expect(writes).toEqual(["POST /api/v1/chat"])
   expect(observation.pageErrors).toEqual([])
   expect(observation.errorResponses.filter((error) => error !== `503 ${standaloneScenario.origin}/api/v1/history/${oldId}`)).toEqual([])
 })

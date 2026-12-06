@@ -16,9 +16,10 @@ export const verifyFeatureSource = (receipt, expected) => {
   return receipt
 }
 
-export const requireFeatureResults = (results) => {
-  assert.deepEqual(Object.keys(results).sort(), [...resultNames].sort(), "Incomplete feature gates")
-  for (const name of resultNames) assert.equal(results[name], "success", `Feature ${name} gate did not succeed`)
+export const requireFeatureResults = (results, candidateRequired = false) => {
+  const required = candidateRequired ? [...resultNames, "bambooCandidate"] : resultNames
+  assert.deepEqual(Object.keys(results).sort(), [...required].sort(), "Incomplete feature gates")
+  for (const name of required) assert.equal(results[name], "success", `Feature ${name} gate did not succeed`)
   return results
 }
 
@@ -33,10 +34,13 @@ const main = () => {
     return
   }
   if (command === "summarize") {
+    const candidateResult = process.env.BAMBOO_CANDIDATE_RESULT
     const gates = requireFeatureResults({ source: process.env.SOURCE_RESULT, verify: process.env.VERIFY_RESULT,
       browser: process.env.BROWSER_RESULT, realBamboo: process.env.REAL_BAMBOO_RESULT,
       realBambooPackage: process.env.REAL_BAMBOO_PACKAGE_RESULT, realBambooSurface: process.env.REAL_BAMBOO_SURFACE_RESULT,
-      nativeActor: process.env.NATIVE_ACTOR_RESULT })
+      nativeActor: process.env.NATIVE_ACTOR_RESULT,
+      bambooCandidate: candidateResult,
+    }, true)
     const source = verifyFeatureSource(JSON.parse(readFileSync(process.env.FEATURE_RECEIPT_PATH, "utf8")), featureSource())
     const receipt = { schemaVersion: 2, kind: "lotus-feature-acceptance/v2", source, gates,
       acceptanceRunAttempt: Number(process.env.GITHUB_RUN_ATTEMPT) }

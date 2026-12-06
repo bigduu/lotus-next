@@ -53,8 +53,7 @@ async function installStreamingRate(page: Page) {
       if (frame.type === "subscribe" && frame.ch === channel) subscribed = true
     })
   })
-  await page.route("**/api/v1/chat", (route) => route.fulfill({ json: { session_id: session, status: "success" } }))
-  await page.route(`**/api/v1/execute/${session}`, (route) => route.fulfill({ json: { status: "started", session_id: session } }))
+  await page.route("**/api/v1/chat", (route) => route.fulfill({ json: { session_id: session, status: "started" } }))
   return {
     waitForSubscription: () => expect.poll(() => subscribed).toBe(true),
     emit: (content: string) => socket!.send(JSON.stringify({ ch: channel, seq: ++seq, event: { type: "token", content } })),

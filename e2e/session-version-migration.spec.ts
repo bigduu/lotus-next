@@ -113,8 +113,7 @@ async function fixture(page: Page, mode: Mode) {
     if (path === `/api/v1/task/${sid}`) return route.fulfill({ json: { session_id: sid, items: [] } })
     if (path === `/api/v1/respond/${sid}/pending`) return route.fulfill({ json: { has_pending_question: false } })
     if (path === "/api/v1/chat" && request.method() === "POST") return route.fulfill({ status: 201,
-      json: { session_id: sid, message_id: "continuation", ingress_seq: 1, status: "success" } })
-    if (path === `/api/v1/execute/${sid}` && request.method() === "POST") return route.fulfill({ json: { status: "started", session_id: sid } })
+      json: { session_id: sid, message_id: "continuation", ingress_seq: 1, status: "started" } })
     return route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
@@ -315,8 +314,8 @@ for (const mode of ["busy", "unsupported"] as const) {
     await screenshot(page, info, `session-migration-${mode}`)
     await page.getByRole("textbox", { name: "Messages", exact: true }).first().fill("Continue the original compatible session")
     await page.getByRole("button", { name: "Send message", exact: true }).click()
-    await expect.poll(() => f.sessionWrites.filter((entry) => entry.path === `/api/v1/execute/${sid}`).length).toBe(1)
-    expect(f.sessionWrites.map((entry) => entry.path)).toEqual(["/api/v1/chat", `/api/v1/execute/${sid}`])
+    await expect.poll(() => f.sessionWrites.filter((entry) => entry.path === "/api/v1/chat").length).toBe(1)
+    expect(f.sessionWrites.map((entry) => entry.path)).toEqual(["/api/v1/chat"])
     expect(f.sessionWrites[0].body).toMatchObject({ session_id: sid, message: "Continue the original compatible session",
       model: f.session.model, model_ref: f.session.model_ref })
     expect(f.posts).toEqual([])

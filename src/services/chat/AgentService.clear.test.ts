@@ -5,6 +5,18 @@ import { agentClient } from "./AgentService"
 
 beforeEach(() => { mock.post.mockReset(); mock.get.mockReset() })
 describe("C1 wire receipt", () => {
+  it("requires an exact cursor only for queued chat observation; ordinary delta sync retains its wire contract", async () => {
+    mock.get.mockResolvedValue({ session_id: "fixture/session", messages: [], is_delta: false, truncated: false, cursor_found: false })
+    const signal = new AbortController().signal
+    const miss = await agentClient.getHistory("fixture/session", { requireCursor: "message/2" }, signal)
+    expect(miss.cursor_found).toBe(false)
+    await agentClient.getHistory("fixture/session", "message/2", signal)
+    expect(mock.get.mock.calls).toEqual([
+      ["history/fixture%2Fsession?since_message_id=message%2F2&require_cursor=true", { cache: "no-store", signal }],
+      ["history/fixture%2Fsession?since_message_id=message%2F2", { cache: "no-store", signal }],
+    ])
+  })
+
   it("sends the existing body-free POST once and requires an exact receipt", async () => {
     mock.post.mockResolvedValue({ success: true, session_id: "fixture/session" })
     await agentClient.clearSession("fixture/session")

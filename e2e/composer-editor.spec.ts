@@ -50,7 +50,7 @@ async function openComposer(
     }
     if (path === "/api/v1/chat" && request.method() === "POST") {
       chats.push(request.postDataJSON() as ChatRequest)
-      return route.fulfill({ json: { session_id: mainId, status: "success" } })
+      return route.fulfill({ json: { session_id: mainId, status: "started" } })
     }
     for (const session of sessions) {
       if (path === `/api/v1/sessions/${session.id}`) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
@@ -59,7 +59,6 @@ async function openComposer(
       } })
       if (path === `/api/v1/task/${session.id}`) return route.fulfill({ json: { session_id: session.id, items: [] } })
       if (path === `/api/v1/respond/${session.id}/pending`) return route.fulfill({ json: { has_pending_question: false } })
-      if (path === `/api/v1/execute/${session.id}`) return route.fulfill({ json: { status: "started", session_id: session.id } })
       if (path === `/api/v1/actors/${session.id}/snapshot`) return route.fulfill({ json: actorSnapshotFixture(session.id, 0) })
     }
     return route.fallback()

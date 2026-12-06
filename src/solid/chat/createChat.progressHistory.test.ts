@@ -89,7 +89,7 @@ it("uses saved progress once while later text and tool output keep streaming", a
   })
   expect(visibleProgress(chat)).toEqual({ bodies: [...progress, progress[0], "Continuing with new evidence."], tools: 3 })
   expect(chat.streamingReasoning).toBe("Check the new result")
-  expect(agentClient.execute).toHaveBeenCalledTimes(1)
+  expect(agentClient.execute).not.toHaveBeenCalled()
 })
 
 it("keeps saved progress handed off while an interjection is waiting for history", async () => {

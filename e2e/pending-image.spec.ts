@@ -31,7 +31,7 @@ async function imageFixture(page: Page) {
     if (path === "/api/v1/chat" && request.method() === "POST") {
       requests.push(request.postDataJSON())
       const messageId = requests.length === 1 ? "accepted-image" : `accepted-image-${requests.length}`
-      return route.fulfill({ json: { session_id: sid, message_id: messageId, ingress_seq: requests.length, status: "success" } })
+      return route.fulfill({ json: { session_id: sid, message_id: messageId, ingress_seq: requests.length, status: "started" } })
     }
     if (path === `/api/v1/history/${sid}`) return route.fulfill({ json: { session_id: sid, messages: history } })
     const attachment = attachments.get(path)
@@ -39,7 +39,6 @@ async function imageFixture(page: Page) {
     if (path === `/api/v1/actors/${sid}/snapshot`) return route.fulfill({ json: actorSnapshotFixture(sid, 0) })
     if (path === `/api/v1/task/${sid}`) return route.fulfill({ json: { session_id: sid, items: [] } })
     if (path === `/api/v1/respond/${sid}/pending`) return route.fulfill({ json: { has_pending_question: false } })
-    if (path === `/api/v1/execute/${sid}`) return route.fulfill({ json: { status: "started", session_id: sid } })
     return route.fallback()
   })
   const open = async () => {

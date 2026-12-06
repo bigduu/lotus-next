@@ -31,8 +31,7 @@ async function openProcessFixture(page: Page, messages: readonly unknown[] = [],
       return route.fulfill({ json: { sessions: children ? [] : [fixtureSession], total: children ? 0 : 1, limit: 200, offset: 0 } })
     }
     if (pathname === `/api/v1/sessions/${sessionId}`) return route.fulfill({ json: { session: fixtureSession }, headers: { ETag: '"1"' } })
-    if (pathname === "/api/v1/chat") return route.fulfill({ json: { session_id: sessionId, status: "success" } })
-    if (pathname === `/api/v1/execute/${sessionId}`) {
+    if (pathname === "/api/v1/chat") {
       fixtureSession.is_running = true
       fixtureSession.last_run_status = "running"
       return route.fulfill({ json: { status: "started", session_id: sessionId } })
@@ -144,7 +143,7 @@ for (const recordedFinal of [false, true]) {
     await page.route("**/api/v1/chat", async (route) => {
       submitted = true
       await receipt.promise
-      await route.fulfill({ json: { session_id: sessionId, status: "success", message_id: user.id } })
+      await route.fulfill({ json: { session_id: sessionId, status: "started", message_id: user.id } })
     })
     await page.route(`**/api/v1/history/${sessionId}*`, async (route) => {
       if (submitted) await checkpoint.promise
@@ -313,7 +312,7 @@ for (const receiptHasMessageId of [true, false]) {
         await submissionAck.promise
         admitted = true
         await route.fulfill({ json: {
-          session_id: sessionId, status: "success",
+          session_id: sessionId, status: "started",
           ...(receiptHasMessageId ? { message_id: admittedId } : {}),
         } })
       })

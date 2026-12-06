@@ -25,11 +25,11 @@ function completeNextObservation() {
 
 async function mountFailedSend(id: string, payload: string) {
   feedSessions([session(id)])
-  queueStream(id, null)
-  execute().mockRejectedValueOnce(new Error("generation did not start"))
+  const stream = queueStream(id, null)
   history().mockRejectedValueOnce(new Error("ack hydration failed"))
   const pane = await mount(id)
   await send(pane.chat, payload)
+  await settleChat(() => { stream.handlers.onError("generation did not start"); stream.subscription.resolve() })
   const failure = pane.chat.sendFailure
   expect(failure).toMatchObject({ kind: "generation-failed", sessionId: id, message: "generation did not start" })
   if (failure?.kind !== "generation-failed") throw new Error("Expected an acknowledged failed generation")
@@ -70,14 +70,14 @@ describe("Solid ordinary retry and Stop", () => {
     const first = pane.chat.retry(failure)
     await pane.chat.retry(failure)
     expect(truncate()).toHaveBeenCalledExactlyOnceWith(id, { mode: "error_retry" })
-    expect(execute()).toHaveBeenCalledTimes(1)
+    expect(execute()).not.toHaveBeenCalled()
     await settleChat(async () => {
       appendPersistedUser(id, payload, "persisted-user")
       truncation.resolve(truncateReceipt(id))
       await first
     })
     expect(truncate()).toHaveBeenCalledTimes(1)
-    expect(execute()).toHaveBeenCalledTimes(2)
+    expect(execute()).toHaveBeenCalledTimes(1)
     expect(execute()).toHaveBeenLastCalledWith(id, "test-model", undefined, undefined, undefined)
     expect(console.error).not.toHaveBeenCalled()
     expect(pane.chat.sendFailure).toBeNull()

@@ -45,15 +45,14 @@ async function fixture(page: Page, baseURL: string | undefined, options: Options
       { id: "original-assistant", role: "assistant", content: "Earlier completed reply", created_at: at }] } })
     if (path === `/api/v1/task/${sid}`) return route.fulfill({ json: { session_id: sid, items: [] } })
     if (path === `/api/v1/respond/${sid}/pending`) return route.fulfill({ json: { has_pending_question: false } })
-    if (path === "/api/v1/chat" && req.method() === "POST") return route.fulfill({ json: { session_id: sid, message_id: "synthetic-user", status: "success" } })
     if (path === `/api/v1/execute/${sid}/retry` && req.method() === "GET") return route.fulfill({ json: activeRun && offer
       ? { session_id: sid, run_id: activeRun, status: "retry_waiting", expires_in_ms: 300000, confirming: false }
       : { session_id: sid, status: "unavailable" } })
-    if (path === `/api/v1/execute/${sid}` && req.method() === "POST") {
+    if (path === "/api/v1/chat" && req.method() === "POST") {
       const run = req.headers()["bamboo-run-id"]
-      if (!run) {
+      if (req.postDataJSON().action !== "resume") {
         activeRun = originalRun; session.is_running = true; session.last_run_status = "running"
-        return route.fulfill({ status: 202, json: { session_id: sid, status: "started", run_id: activeRun, events_url: `/api/v1/events/${sid}` } })
+        return route.fulfill({ status: 202, json: { session_id: sid, status: "started", message_id: "synthetic-user", run_id: activeRun, stream_url: `/api/v1/events/${sid}` } })
       }
       if (run !== activeRun) return route.fulfill({ status: 409, json: { session_id: sid, error: { code: "retry_state_changed" } } })
       if (options.refuseConfirmation) {
@@ -79,27 +78,27 @@ async function fixture(page: Page, baseURL: string | undefined, options: Options
     const input = page.getByRole("textbox", { name: "Messages", exact: true }).first()
     await input.fill("Synthetic follow-up")
     await page.getByRole("button", { name: "Send message", exact: true }).click()
-    await expect.poll(() => writes.filter((entry) => entry.path === `/api/v1/execute/${sid}`).length).toBe(1)
+    await expect.poll(() => writes.filter((entry) => entry.path === "/api/v1/chat").length).toBe(1)
   }
   return { runtime, writes, cancelledRuns, start, get reads() { return reads },
     withdraw() { supported = false },
     holdCapability(promise: Promise<void>) { capabilityHold = promise } }
 }
 const action = (page: Page) => page.getByRole("button", { name: "Retry connection until stopped", exact: true })
-const executeWrites = <T extends { path: string }>(entries: T[]) => entries.filter((entry) => entry.path === `/api/v1/execute/${sid}`)
+const executeWrites = <T extends { path: string }>(entries: T[]) => entries.filter((entry) => entry.path === "/api/v1/chat")
 
 test("Solid live bootstrap retries and stops the exact original run", async ({ page, baseURL }) => {
   const f = await fixture(page, baseURL)
   await f.start()
   await expect(action(page)).toBeEnabled()
-  expect(executeWrites(f.writes)[0]).toMatchObject({ body: { live_bootstrap_resume: true } })
+  expect(executeWrites(f.writes)[0]).toMatchObject({ body: { execution: { live_bootstrap_resume: true } } })
   await action(page).click()
   await expect(page.getByText("Continuous connection retries were requested for this run.", { exact: false })).toBeVisible()
-  expect(executeWrites(f.writes)[1]).toEqual({ path: `/api/v1/execute/${sid}`, body: { upstream_retry: { mode: "until_cancelled" } }, run: originalRun })
+  expect(executeWrites(f.writes)[1]).toEqual({ path: "/api/v1/chat", body: { action: "resume", session_id: sid, execution: { upstream_retry: { mode: "until_cancelled" } } }, run: originalRun })
   await page.getByRole("status").getByRole("button", { name: "Stop generation", exact: true }).click()
   await expect.poll(() => f.cancelledRuns).toEqual([originalRun])
   expect(f.writes.at(-1)).toEqual({ path: `/api/v1/stop/${sid}`, body: null, run: originalRun })
-  expect(f.writes.filter((entry) => entry.path === "/api/v1/chat")).toHaveLength(1)
+  expect(f.writes.filter((entry) => entry.path === "/api/v1/chat" && !(entry.body as {action?:string})?.action)).toHaveLength(1)
   expect(f.runtime.clientFrames.filter((frame) => !!frame && typeof frame === "object" && "type" in frame && frame.type === "stop")).toEqual([])
   expect(f.runtime.pageErrors).toEqual([])
 })
@@ -114,7 +113,7 @@ test("Solid lost confirmation stays unconfirmed after reload without replay", as
   await expect(page.getByText("The continuation result is unconfirmed.", { exact: false })).toBeVisible()
   await expect(action(page)).toHaveCount(0)
   expect(executeWrites(f.writes)).toHaveLength(2)
-  expect(f.writes.filter((entry) => entry.path === "/api/v1/chat")).toHaveLength(1)
+  expect(f.writes.filter((entry) => entry.path === "/api/v1/chat" && !(entry.body as {action?:string})?.action)).toHaveLength(1)
   expect(f.runtime.pageErrors).toEqual([])
 })
 
@@ -147,7 +146,7 @@ test("Solid toolbar Stop invalidates a confirmation still checking its capabilit
     await expect.poll(() => f.cancelledRuns).toEqual([originalRun])
     await expect(action(page)).toHaveCount(0)
     expect(executeWrites(f.writes)).toHaveLength(1)
-    expect(f.writes.filter((entry) => entry.path === "/api/v1/chat")).toHaveLength(1)
+    expect(f.writes.filter((entry) => entry.path === "/api/v1/chat" && !(entry.body as {action?:string})?.action)).toHaveLength(1)
     expect(f.runtime.pageErrors).toEqual([])
   } finally {
     held.resolve()
@@ -158,7 +157,7 @@ test("Solid preserves ordinary generation on an older producer", async ({ page, 
   const f = await fixture(page, baseURL, { supported: false, error: true })
   await expect(page.getByRole("button", { name: "Retry generation", exact: true })).toBeVisible()
   await f.start()
-  expect(executeWrites(f.writes)[0].body).not.toHaveProperty("live_bootstrap_resume")
+  expect(executeWrites(f.writes)[0].body).not.toHaveProperty("execution.live_bootstrap_resume")
   await expect(action(page)).toHaveCount(0)
   expect(f.runtime.pageErrors).toEqual([])
 })

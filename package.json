@@ -35,6 +35,7 @@
     "test:e2e:built": "playwright test --config=playwright.feature.config.ts",
     "test:e2e:solid": "npm run build:solid && playwright test --config=playwright.solid.config.ts",
     "test:e2e:real-bamboo": "npm run build && npm run test:e2e:real-bamboo:built",
+    "test:e2e:chat-pair": "npm run build && playwright test --config=playwright.chat-pair.config.ts",
     "test:e2e:real-bamboo:built": "playwright test --config=playwright.real-bamboo.config.ts",
     "test:e2e:published-bamboo": "node scripts/published-real-bamboo-acceptance.mjs",
     "architecture:check": "node scripts/check-architecture.mjs",

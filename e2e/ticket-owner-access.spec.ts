@@ -32,7 +32,7 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
       expect(route.request().method()).toBe("POST")
       chats.push(route.request().postDataJSON() as Record<string, unknown>)
       await acknowledgement
-      await route.fulfill({ json: { session_id: sessionId, message_id: "ordinary-chat-ack", status: "success" } })
+      await route.fulfill({ json: { session_id: sessionId, message_id: "ordinary-chat-ack", status: "started" } })
     })
     await page.route(`**/api/v1/execute/${sessionId}`, (route) => {
       expect(route.request().method()).toBe("POST")
@@ -65,7 +65,7 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
     }
     await expectComposerText(composer, "")
     await expect(composer).toHaveAttribute("aria-busy", "false")
-    await expect.poll(() => executions.length).toBe(1)
+    expect(executions).toHaveLength(0)
     // History is still empty: the admitted message remains visible while its
     // acknowledged message ID has not appeared in canonical history yet.
     await expect(page.locator('[data-message-role="user"]')).toHaveText(text)
@@ -81,7 +81,7 @@ for (const requestState of ["unauthenticated", "local_bypass", "authenticated"] 
     }
     expect(ticketRequests.every((url) => new URL(url).pathname === "/api/v1/tickets/scope")).toBe(true)
     expect(chats).toHaveLength(1)
-    expect(executions).toHaveLength(1)
+    expect(executions).toHaveLength(0)
     expect(requestUrls.every((url) => new URL(url).origin === scenario.origin)).toBe(true)
     expect(observation.webSocketUrls).toEqual([`${scenario.origin.replace(/^http/, "ws")}/v2/stream`])
     expect(observation.protocolErrors).toEqual([])
@@ -106,34 +106,26 @@ test("clears the saved message before startup settles and preserves the next dra
   await page.route("**/api/v1/tickets/scope", (route) => route.fulfill({ json: scope }))
   await page.route("**/api/v1/tickets/{search,changes}", (route) => route.fulfill({ json: { ...scope.overview, data: [] } }))
 
-  let saves = 0
-  let acknowledge!: () => void
+  let saves = 0, starts = 0
+  let acknowledge!: () => void, confirm!: () => void
   const acknowledgement = new Promise<void>((resolve) => { acknowledge = resolve })
-  await page.route("**/api/v1/chat", async (route) => {
-    saves++
-    const { message_id, session_id } = route.request().postDataJSON()
-    expect(session_id).toBe(sessionId)
-    expect(message_id).toBeTruthy()
-    await acknowledgement
-    return route.fulfill({ json: { session_id, message_id, ingress_seq: 1, status: "queued" } })
-  })
-
-  let refuse!: () => void
-  let confirm!: () => void
-  const refusal = new Promise<void>((resolve) => { refuse = resolve })
   const confirmation = new Promise<void>((resolve) => { confirm = resolve })
-  let starts = 0
-  await page.route(`**/api/v1/execute/${sessionId}`, async (route) => {
-    starts++
-    if (starts === 1) {
-      await refusal
-      await route.fulfill({ status: 503, json: { error: "Activation unavailable" } })
-      return
+  await page.route("**/api/v1/chat", async (route) => {
+    const body = route.request().postDataJSON()
+    expect(body.session_id).toBe(sessionId)
+    if (body.action === "resume") {
+      expect(body).not.toHaveProperty("message")
+      starts++
+      await confirmation
+      return route.fulfill({ status: 202, json: { session_id: sessionId, status: "started" } })
     }
-    await confirmation
-    await route.fulfill({ status: 202, json: { session_id: sessionId, status: "started" } })
+    saves++
+    expect(body.message_id).toBeTruthy()
+    expect(route.request().headers()["idempotency-key"]).toBe(body.message_id)
+    await acknowledgement
+    return route.fulfill({ json: { session_id: sessionId, message_id: body.message_id, ingress_seq: 1,
+      status: "start_failed", start_error: { message: "Activation unavailable", http_status: 503 } } })
   })
-
   await page.goto(standaloneScenario.entryUrl, { waitUntil: "domcontentloaded" })
   await expect(page.getByTestId("ticket-work-status")).toBeVisible()
   const progress = page.getByRole("status").filter({ hasText: /^正在启动$/ })
@@ -148,18 +140,10 @@ test("clears the saved message before startup settles and preserves the next dra
     await expect(composer).toHaveAttribute("aria-busy", "true")
     expect(starts).toBe(0)
     acknowledge()
-    await expect(progress).toBeVisible()
-    await expect.poll(() => starts).toBe(1)
     await expectComposerText(composer, "")
-    await expect(composer).toHaveAttribute("aria-busy", "true")
-    await expect(error).toHaveCount(0)
-    await expect(retry).toHaveCount(0)
-    await testInfo.attach("saved-message-cleared-during-startup", { body: await page.screenshot(), contentType: "image/png" })
+    await expect(error).toBeVisible()
+    await testInfo.attach("saved-message-after-start-failure", { body: await page.screenshot(), contentType: "image/png" })
     await composer.fill("Keep this next instruction")
-    await composer.press("Enter")
-    expect(saves).toBe(1)
-
-    refuse()
     await expect(progress).toHaveCount(0)
     await expect(error).toBeVisible()
     await expectComposerText(composer, "Keep this next instruction")
@@ -176,10 +160,9 @@ test("clears the saved message before startup settles and preserves the next dra
     await expectComposerText(composer, "Keep this next instruction")
     await expect(composer).toHaveAttribute("aria-busy", "false")
     expect(saves).toBe(1)
-    expect(starts).toBe(2)
+    expect(starts).toBe(1)
   } finally {
     acknowledge()
-    refuse()
     confirm()
   }
 })
@@ -212,7 +195,6 @@ test("Enter saves semantic ingress during an existing run without opening the le
     posts.push(request)
     return route.fulfill({ json: { session_id: id, message_id: request.message_id, ingress_seq: 1, status: "queued" } })
   })
-  await page.route(`**/api/v1/execute/${id}`, (route) => route.fulfill({ json: { session_id: id, status: "already_running" } }))
   await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("banner")).toContainText(session.title)
   await expect(page.getByTestId("ticket-work-status")).toBeVisible()
@@ -277,8 +259,6 @@ test("holds negotiating Supervisor drafts and replays only the same uncertain in
     if (posts.length === 1) return route.fulfill({ status: 503, json: { error: { message: "Unknown Human acknowledgement" } } })
     return route.fulfill({ json: { session_id: id, message_id: payload.message_id, ingress_seq: 1, status: "queued" } })
   })
-  await page.route(`**/api/v1/execute/${id}`, (route) =>
-    route.fulfill({ json: { session_id: id, status: "already_running" } }))
   const receipt = () => page.evaluate((id) => sessionStorage.getItem("lotus-next.ticket-human." + id), id)
   const editor = page.getByRole("textbox", { name: "消息", exact: true })
   const send = page.getByRole("button", { name: "发送消息", exact: true })

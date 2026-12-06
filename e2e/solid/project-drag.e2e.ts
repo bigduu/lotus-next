@@ -220,9 +220,8 @@ for (const { label, projectId, sectionId, recent, older, queued } of [
       await acknowledged.promise
       return route.fulfill(queued
         ? { status: 202, json: { id: body.id, activation_pending: false } }
-        : { status: 201, json: { session_id: recent, message_id: "submitted-input", status: "success" } })
+        : { status: 201, json: { session_id: recent, message_id: "submitted-input", status: "started", run_id: "fixture-run" } })
     })
-    await page.route(`**/api/v1/execute/${recent}`, (route) => route.fulfill({ json: { status: "started", session_id: recent, run_id: "fixture-run" } }))
 
     try {
       await page.goto(entryUrl)

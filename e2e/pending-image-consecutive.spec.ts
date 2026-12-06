@@ -35,7 +35,7 @@ test(`#383 consecutive ${legacy ? "legacy image-only ACKs" : "image ACKs"} remai
     if (path === `/api/v1/sessions/${id}`) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
     if (path === "/api/v1/chat" && request.method() === "POST") {
       chats += 1
-      return route.fulfill({ json: { session_id: id, ...(legacy ? {} : { message_id: `ack-${chats}` }), status: "success" } })
+      return route.fulfill({ json: { session_id: id, ...(legacy ? {} : { message_id: `ack-${chats}` }), status: "start_failed", start_error: { message: "Fixture activation unavailable", http_status: 503 } } })
     }
     if (path === `/api/v1/execute/${id}`) {
       executions += 1
@@ -61,7 +61,7 @@ test(`#383 consecutive ${legacy ? "legacy image-only ACKs" : "image ACKs"} remai
     await expect(composer.getByAltText(name, { exact: true })).toBeVisible()
     await textbox.fill(caption(n))
     await page.getByRole("button", { name: "Send message", exact: true }).click()
-    await expect.poll(() => executions).toBe(n)
+    await expect.poll(() => chats).toBe(n)
   }
   const pending = page.locator("[data-pending-user-message]")
   await expect(pending).toHaveCount(2)
@@ -84,7 +84,7 @@ test(`#383 consecutive ${legacy ? "legacy image-only ACKs" : "image ACKs"} remai
   await expect.poll(() => connections).toBe(4)
   await expect(page.locator(`[data-message-row="ack-${last}"] img`)).toBeVisible()
   await expect(pending).toHaveCount(0)
-  expect(chats).toBe(2); expect(executions).toBe(2); expect(navigations).toBe(1)
+  expect(chats).toBe(2); expect(executions).toBe(0); expect(navigations).toBe(1)
   expect(runtime.pageErrors).toEqual([])
 })
 }
