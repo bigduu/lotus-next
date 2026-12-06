@@ -91,7 +91,7 @@ export interface SystemMessage extends BaseMessage {
 
 export type SessionDelivery = (
   | { kind: "session" | "child"; sessionId: string }
-  | { kind: "discussion"; groupTitle?: string; agentName?: string }
+  | { kind: "discussion"; groupTitle?: string; agentName?: string; participation?: "joined" | "message" }
   | { kind: "runtime" }
 ) & { displayText?: string };
 

@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { getApiErrorCode, isApiError } from "@services/api/errors"
 import { agentClient, type CreateSessionRequest } from "@services/chat/AgentService"
 import { discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionSettings } from "@services/discussions"
@@ -25,6 +25,7 @@ export function DiscussionDialog(props: {
   binding?: DiscussionBinding
   member?: DiscussionMember
   sessions: readonly { id: string; title: string }[]
+  autoParticipation: boolean
   projects: Record<string, ProjectManifest>
   sectionPreferences: ProjectSectionPreferences
   currentSession?: string
@@ -40,7 +41,10 @@ export function DiscussionDialog(props: {
   const [name, setName] = createSignal("")
   const [role, setRole] = createSignal(props.member?.role ?? "")
   const [title, setTitle] = createSignal("")
-  const [wake, setWake] = createSignal(false)
+  const [wake, setWake] = createSignal(props.autoParticipation)
+  const [memberParticipation, setMemberParticipation] = createSignal<boolean>()
+  const [participationChange, setParticipationChange] = createSignal<boolean>()
+  const participate = () => participationChange() ?? (props.member ? memberParticipation() === true : true)
   const [projectId, setProjectId] = createSignal("")
   const [sectionId, setSectionId] = createSignal("")
   const [creation, setCreation] = createSignal<SessionCreation>()
@@ -51,6 +55,23 @@ export function DiscussionDialog(props: {
   const sections = () => getProjectSections(props.sectionPreferences, projectId(), props.projects[projectId()]?.section)
   const sectionAvailable = () => !sectionId() || sections().some(section => section.id === sectionId())
   let pendingCreate: { key: string; id: string } | undefined
+
+  createEffect(() => props.autoParticipation && props.binding && props.member
+    ? { groupId: props.binding.group_id, memberId: props.member.id }
+    : null, scope => {
+    if (!scope) return
+    const controller = new AbortController()
+    void discussionsService.list(controller.signal).then(bindings => {
+      if (controller.signal.aborted) return
+      const link = bindings.find(binding => binding.group_id === scope.groupId)
+        ?.local_members.find(member => member.member_id === scope.memberId)
+      if (link) setMemberParticipation(link.auto_participate === true)
+      else setError(text("discussion_read_failed"))
+    }).catch(failure => {
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : text("discussion_read_failed"))
+    })
+    return () => controller.abort()
+  })
 
   const action = () => text(props.member ? "discussion_edit_role" : props.binding ? "discussion_add_local_agent" : "discussion_create")
   const validSession = () => session()
@@ -120,7 +141,8 @@ export function DiscussionDialog(props: {
     setError("")
     try {
       if (props.member && props.binding) {
-        props.onSave(await discussionsService.updateMemberRole(props.binding.group_id, props.member.id, role().trim()))
+        const autoParticipate = props.autoParticipation ? participationChange() : undefined
+        props.onSave(await discussionsService.updateMemberRole(props.binding.group_id, props.member.id, responsibility, autoParticipate))
         return
       }
       const settings: DiscussionSettings = {
@@ -128,6 +150,7 @@ export function DiscussionDialog(props: {
         name: displayName,
         role: responsibility,
         wake_on_mention: wake(),
+        auto_participate: props.autoParticipation ? participate() : undefined,
       }
       if (creation()) setBindingAttempted(true)
       if (props.binding) {
@@ -194,6 +217,14 @@ export function DiscussionDialog(props: {
           <label class={label}>{text("discussion_role")}
             <textarea class={field} required rows={2} maxlength={512} disabled={bindingAttempted()} value={role()} onInput={event => setRole(event.currentTarget.value)} />
           </label>
+          <Show when={props.autoParticipation}>
+            <label class="flex items-start gap-2 text-sm">
+              <input class="mt-0.5" type="checkbox"
+                disabled={bindingAttempted() || (!!props.member && memberParticipation() === undefined)}
+                checked={participate()} onChange={event => setParticipationChange(event.currentTarget.checked)} />
+              {text("discussion_participation_control")}
+            </label>
+          </Show>
           <Show when={!props.member}>
             <label class="flex items-start gap-2 text-sm">
               <input class="mt-0.5" type="checkbox" disabled={bindingAttempted()} checked={wake()} onChange={event => setWake(event.currentTarget.checked)} />{text("discussion_wake")}

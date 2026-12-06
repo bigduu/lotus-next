@@ -82,9 +82,14 @@ export function MessageBody(props: {
           }
           return "sessionId" in source ? source.sessionId : ""
         }
+        const sourceLabel = () => {
+          const source = entry()
+          return text(source.kind === "discussion" && source.participation
+            ? "discussion_participation_delivery" : labels[source.kind])
+        }
         return <div class="mb-1 flex flex-wrap items-center gap-x-2 text-xs leading-5 text-muted-foreground">
           <Inbox class="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-          <span class="font-medium text-foreground">{text(labels[entry().kind])}</span>
+          <span class="font-medium text-foreground">{sourceLabel()}</span>
           <Show when={from()}>{detail => <span class="min-w-0">{detail()}</span>}</Show>
         </div>
       }}</Show>
@@ -92,7 +97,9 @@ export function MessageBody(props: {
         const fileReference = () => "paths" in entry()
         const content = () => {
           const message = entry()
-          return delivery()?.displayText ?? ("paths" in message ? message.displayText : message.content)
+          const source = delivery()
+          if (source?.kind === "discussion" && source.participation === "joined") return text("discussion_participation_joined")
+          return source?.displayText ?? ("paths" in message ? message.displayText : message.content)
         }
         const reference = () => {
           const message = entry()
