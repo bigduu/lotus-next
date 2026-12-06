@@ -20,8 +20,10 @@ let dispose: (() => void) | undefined
 function mount(automaticReads = true, scope?: string) {
   return createRoot((cleanup) => {
     dispose = cleanup
-    const [id, select] = createSignal<string | null>("first")
-    return { view: createSessionLoopStatus(id, () => false, automaticReads, scope), select }
+    const [session, setSession] = createSignal<{ id: string } | null>({ id: "first" })
+    const select = (id: string | null) => setSession(id === null ? null : { id })
+    const [running, setRunning] = createSignal(false)
+    return { view: createSessionLoopStatus(() => session()?.id ?? null, running, automaticReads, scope), select, setRunning }
   })
 }
 
@@ -45,6 +47,43 @@ describe("Loop status observations", () => {
     expect(read).toHaveBeenCalledExactlyOnceWith("other", { action: "status" }, expect.any(AbortSignal))
   })
 
+  it("keeps an in-flight read when the same session record is replaced", async () => {
+    const pending = deferred<SessionLoopStatus>()
+    const read = vi.spyOn(agentClient, "applySessionLoop").mockReturnValue(pending.promise)
+    const { view, select } = mount()
+    await settleChat()
+
+    await settleChat(() => select("first"))
+    expect(read).toHaveBeenCalledExactlyOnceWith("first", { action: "status" }, expect.any(AbortSignal))
+    expect(read.mock.calls[0][2]?.aborted).toBe(false)
+    await settleChat(() => pending.resolve(active))
+    expect(view.snapshot).toEqual({ ...active, stale: false })
+  })
+
+  it("coalesces overlapping refreshes and publishes the trailing observation", async () => {
+    const first = deferred<SessionLoopStatus>()
+    const trailing = deferred<SessionLoopStatus>()
+    const read = vi.spyOn(agentClient, "applySessionLoop")
+      .mockReturnValueOnce(first.promise).mockReturnValue(trailing.promise)
+    const { view, setRunning } = mount()
+    await settleChat()
+
+    await settleChat(() => setRunning(true))
+    await settleChat(() => {
+      setRunning(false)
+      view.refresh()
+      view.refresh()
+    })
+    expect(read).toHaveBeenCalledExactlyOnceWith("first", { action: "status" }, expect.any(AbortSignal))
+    expect(read.mock.calls[0][2]?.aborted).toBe(false)
+
+    await settleChat(() => first.resolve(active))
+    expect(view.snapshot).toBeNull()
+    expect(read).toHaveBeenCalledTimes(2)
+    await settleChat(() => trailing.resolve(stopped))
+    expect(view.snapshot).toEqual({ ...stopped, stale: false })
+  })
+
   it("does not replace a newer command confirmation with an older read", async () => {
     const pending = deferred<SessionLoopStatus>()
     const read = vi.spyOn(agentClient, "applySessionLoop").mockReturnValue(pending.promise)
@@ -52,8 +91,31 @@ describe("Loop status observations", () => {
     await settleChat()
     expect(read).toHaveBeenCalledExactlyOnceWith("first", { action: "status" }, expect.any(AbortSignal))
 
+    await settleChat(() => view.refresh())
     await settleChat(() => view.accept(stopped))
     expect(read.mock.calls[0][2]?.aborted).toBe(true)
+    await settleChat(() => pending.resolve(active))
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(view.snapshot).toEqual({ ...stopped, stale: false })
+  })
+
+  it("starts a fresh read when the page returns before the cancelled read settles", async () => {
+    const pending = deferred<SessionLoopStatus>()
+    const read = vi.spyOn(agentClient, "applySessionLoop")
+      .mockReturnValueOnce(pending.promise).mockResolvedValueOnce(stopped)
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible")
+    const { view } = mount()
+    await settleChat()
+    await settleChat(() => view.refresh())
+
+    await settleChat(() => {
+      visibility.mockReturnValue("hidden")
+      document.dispatchEvent(new Event("visibilitychange"))
+      visibility.mockReturnValue("visible")
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+    expect(read.mock.calls[0][2]?.aborted).toBe(true)
+    expect(read).toHaveBeenCalledTimes(2)
     await settleChat(() => pending.resolve(active))
     expect(view.snapshot).toEqual({ ...stopped, stale: false })
   })
