@@ -180,7 +180,7 @@ export function DiscussionDialog(props: {
                   <select class={field} value={sectionId()} onChange={event => setSectionId(event.currentTarget.value)}>
                     <option value="">{text("discussion_session_no_section")}</option>
                     <Show when={!sectionAvailable()}>
-                      <option value={sectionId()} disabled>{text("sidebar_section_select_target")}</option>
+                      <option value={sectionId()} disabled selected>{text("sidebar_section_select_target")}</option>
                     </Show>
                     <For each={sections()}>{section => <option value={section.id}>{section.name}</option>}</For>
                   </select>
