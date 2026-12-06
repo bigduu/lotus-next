@@ -44,6 +44,7 @@ export function DiscussionDialog(props: {
   const [projectId, setProjectId] = createSignal("")
   const [sectionId, setSectionId] = createSignal("")
   const [creation, setCreation] = createSignal<SessionCreation>()
+  const [bindingAttempted, setBindingAttempted] = createSignal(false)
   const projects = createMemo(() => Object.values(props.projects)
     .filter(project => project.status === "active" && project.project_path_status === "configured")
     .sort((first, second) => second.updated_at.localeCompare(first.updated_at)))
@@ -71,10 +72,13 @@ export function DiscussionDialog(props: {
         sessionId = created.session.id
       } catch (failure) {
         // Keep the same request after an ambiguous failure so Bamboo can replay its receipt.
-        if (isApiError(failure) &&
-            (failure.status === 400 || failure.status === 404 ||
-              (failure.status === 409 && getApiErrorCode(failure)?.startsWith("project_")))) {
-          setCreation(undefined)
+        if (isApiError(failure)) {
+          const code = getApiErrorCode(failure)
+          if (failure.status === 400 || failure.status === 404 ||
+              (failure.status === 409 && code?.startsWith("project_")) ||
+              ["session_create_conflict", "session_create_failed", "session_result_gone"].includes(code ?? "")) {
+            setCreation(undefined)
+          }
         }
         throw failure
       }
@@ -96,6 +100,16 @@ export function DiscussionDialog(props: {
   const submit = async (event: SubmitEvent) => {
     event.preventDefault()
     if (busy() || !ready()) return
+    const displayName = name().trim()
+    const responsibility = role().trim()
+    if (!props.member && !session()) {
+      const encoder = new TextEncoder()
+      if (encoder.encode(displayName).length > 96 || encoder.encode(responsibility).length > 512 ||
+          displayName.includes("\0") || responsibility.includes("\0")) {
+        setError(text("discussion_session_invalid_member"))
+        return
+      }
+    }
     setBusy(true)
     setError("")
     try {
@@ -103,25 +117,15 @@ export function DiscussionDialog(props: {
         props.onSave(await discussionsService.updateMemberRole(props.binding.group_id, props.member.id, role().trim()))
         return
       }
-      const displayName = name().trim()
       const settings: DiscussionSettings = {
         session_id: session() || await createSession(displayName),
         name: displayName,
-        role: role().trim(),
+        role: responsibility,
         wake_on_mention: wake(),
       }
+      if (creation()) setBindingAttempted(true)
       if (props.binding) {
-        const groupId = props.binding.group_id
-        try {
-          props.onSave(await discussionsService.addMember(groupId, settings))
-        } catch (failure) {
-          if (!creation()) throw failure
-          const bindings = await discussionsService.list().catch(() => [])
-          const existing = bindings.find(binding => binding.group_id === groupId &&
-            binding.local_members.some(member => member.session_id === settings.session_id))
-          if (!existing) throw failure
-          props.onSave(existing)
-        }
+        props.onSave(await discussionsService.addMember(props.binding.group_id, settings))
       } else {
         const name = title().trim()
         const key = JSON.stringify([name, settings])
@@ -146,7 +150,7 @@ export function DiscussionDialog(props: {
         <fieldset class="grid min-w-0 gap-3.5" disabled={busy()}>
           <Show when={!props.binding}>
             <label class={label}>{text("discussion_name")}
-              <Input required maxlength={160} value={title()} onInput={event => setTitle(event.currentTarget.value)} />
+              <Input required maxlength={160} disabled={bindingAttempted()} value={title()} onInput={event => setTitle(event.currentTarget.value)} />
             </label>
           </Show>
           <Show when={!props.member}>
@@ -168,7 +172,7 @@ export function DiscussionDialog(props: {
               </label>
               <Show when={projectId()}>
                 <label class={label}>{text("discussion_session_section")}
-                  <select class={field} value={sectionId()} onChange={event => setSectionId(event.currentTarget.value)}>
+                  <select class={field} disabled={bindingAttempted()} value={sectionId()} onChange={event => setSectionId(event.currentTarget.value)}>
                     <option value="">{text("discussion_session_no_section")}</option>
                     <For each={sections()}>{section => <option value={section.id}>{section.name}</option>}</For>
                   </select>
@@ -176,15 +180,15 @@ export function DiscussionDialog(props: {
               </Show>
             </Show>
             <label class={label}>{text("discussion_display_name")}
-              <Input required maxlength={96} value={name()} onInput={event => setName(event.currentTarget.value)} />
+              <Input required maxlength={96} disabled={!!creation()} value={name()} onInput={event => setName(event.currentTarget.value)} />
             </label>
           </Show>
           <label class={label}>{text("discussion_role")}
-            <textarea class={field} required rows={2} maxlength={512} value={role()} onInput={event => setRole(event.currentTarget.value)} />
+            <textarea class={field} required rows={2} maxlength={512} disabled={bindingAttempted()} value={role()} onInput={event => setRole(event.currentTarget.value)} />
           </label>
           <Show when={!props.member}>
             <label class="flex items-start gap-2 text-sm">
-              <input class="mt-0.5" type="checkbox" checked={wake()} onChange={event => setWake(event.currentTarget.checked)} />{text("discussion_wake")}
+              <input class="mt-0.5" type="checkbox" disabled={bindingAttempted()} checked={wake()} onChange={event => setWake(event.currentTarget.checked)} />{text("discussion_wake")}
             </label>
           </Show>
           <div class="flex flex-wrap justify-end gap-2">

@@ -61,6 +61,7 @@ export const uiEnUs = {
   "discussion_session_no_project": "No project",
   "discussion_session_no_section": "No section",
   "discussion_session_section_failed": "The session was created. Try saving its section again.",
+  "discussion_session_invalid_member": "Shorten the name or role. Names allow 96 UTF-8 bytes and roles allow 512.",
   "discussion_display_name": "Member display name",
   "discussion_role": "Agent role and responsibilities",
   "discussion_wake": "Start an agent turn when mentioned",

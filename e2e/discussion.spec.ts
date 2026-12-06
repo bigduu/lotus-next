@@ -1,7 +1,7 @@
 import { expect, test, type FrameLocator, type Page, type TestInfo } from "@playwright/test"
 import { embeddedScenario, installArtifactRuntime, standaloneScenario, type ArtifactScenario } from "./support/artifactRuntime.js"
 import { openProcessActivities } from "./support/processActivity.js"
-import type { DiscussionBinding, DiscussionMember, DiscussionMessage, DiscussionPost } from "../src/services/discussions.js"
+import type { DiscussionBinding, DiscussionMember, DiscussionMessage, DiscussionPost, DiscussionSettings } from "../src/services/discussions.js"
 import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
 
 const feature = "agent_discussions_v1"
@@ -346,6 +346,7 @@ test("creates local Agent sessions with optional Project and Section placement a
   let firstPlacement = true
   const created = new Map<string, Omit<ReturnType<typeof root>, "project_id"> & { project_id: string | null }>()
   const createAttempts: string[] = []
+  const memberRequests = new Map<string, DiscussionSettings>()
   const members: DiscussionMember[] = [implementer]
   const binding: DiscussionBinding = {
     group_id: group, title, member: implementer, can_add_members: true, can_manage_members: true,
@@ -366,6 +367,9 @@ test("creates local Agent sessions with optional Project and Section placement a
       expect(key).toMatch(/^[0-9a-f-]+$/)
       createAttempts.push(key)
       const body = request.postDataJSON() as { title: string; project_id?: string }
+      if (body.title === "保存失败的会话") {
+        return route.fulfill({ status: 500, json: { error: { code: "session_create_failed", message: "Could not save session" } } })
+      }
       const session = created.get(key) ?? {
         ...root("new-session-" + created.size, body.title),
         project_id: body.project_id ?? null,
@@ -404,10 +408,15 @@ test("creates local Agent sessions with optional Project and Section placement a
     }
     if (path === "/api/v1/discussions") return route.fulfill({ json: [binding] })
     if (path === `/api/v1/discussions/${group}/members`) {
-      const settings = request.postDataJSON()
+      const settings = request.postDataJSON() as DiscussionSettings
       const joined = allSessions.find(entry => entry.id === settings.session_id)!
       expect(joined.title).toBe(settings.name)
-      expect(binding.local_members.some(member => member.session_id === joined.id)).toBe(false)
+      const previous = memberRequests.get(joined.id)
+      if (previous) {
+        expect(settings).toEqual(previous)
+        return route.fulfill({ json: binding })
+      }
+      memberRequests.set(joined.id, settings)
       const member = { id: joined.id + "-member", name: settings.name, role: settings.role }
       binding.local_members.push({ member_id: member.id, session_id: joined.id, session_birth: birth })
       members.push(member)
@@ -441,16 +450,34 @@ test("creates local Agent sessions with optional Project and Section placement a
       await expect(sectionSelect).toHaveValue("")
     }
     if (index === 2) await sectionSelect.selectOption(section.id)
-    await dialog.getByLabel("成员显示名").fill(name)
-    await dialog.getByLabel("Agent 角色与职责").fill("检查自己的部分并在群里同步。")
+    const displayName = dialog.getByLabel("成员显示名")
+    const role = dialog.getByLabel("Agent 角色与职责")
+    await displayName.fill(name)
+    await role.fill("检查自己的部分并在群里同步。")
     if (index === 2) {
       await testInfo.attach("New Agent session placement", { body: await page.screenshot(), contentType: "image/png" })
     }
     const submit = dialog.getByRole("button", { name: "添加本机 Agent", exact: true })
+    if (index === 0) {
+      await displayName.fill("测".repeat(33))
+      await submit.click()
+      await expect(dialog.getByRole("alert")).toContainText("请缩短")
+      expect(createAttempts).toHaveLength(0)
+      await displayName.fill("保存失败的会话")
+      await submit.click()
+      await expect(dialog.getByRole("alert")).toBeVisible()
+      await expect(projectSelect).toBeEnabled()
+      await displayName.fill(name)
+    }
     await submit.click()
     if (index !== 1) {
       await expect(dialog.getByRole("alert")).toBeVisible()
       await expect(projectSelect).toBeDisabled()
+      await submit.click()
+    }
+    if (index === 2) {
+      await expect(dialog.getByRole("alert")).toBeVisible()
+      await expect(role).toBeDisabled()
       await submit.click()
     }
     await expect(dialog).toBeHidden()
@@ -458,9 +485,9 @@ test("creates local Agent sessions with optional Project and Section placement a
   }
   const sessions = [...created.values()]
   expect(sessions.map(session => session.project_id)).toEqual([null, project.id, project.id])
-  expect(createAttempts).toHaveLength(4)
-  expect(createAttempts[1]).toBe(createAttempts[0])
-  expect(new Set(createAttempts).size).toBe(3)
+  expect(createAttempts).toHaveLength(5)
+  expect(createAttempts[2]).toBe(createAttempts[1])
+  expect(new Set(createAttempts).size).toBe(4)
   expect(sidebar.session_sections).toEqual({ [sessions[2]!.id]: section.id })
   await rosterButton.click()
   await page.getByRole("button", { name: `打开 ${names[2]} 的会话` }).click()
