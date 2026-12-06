@@ -41,7 +41,8 @@ import type { SessionDeletion } from "./createSessionDeletion"
 const GROUPING_KEY = "lotus.sidebar.grouping-mode.v1"
 const PRIORITY_KEY = "lotus.sidebar.priority.v1"
 const PROJECT_PREVIEW_COUNT = 7
-const DENSE_DATE_GROUP_SIZE = 200
+const FIRST_DATE_GROUP_ROWS = 32
+const DATE_GROUP_ROWS_PER_FRAME = 64
 const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
 type Grouping = "date" | "project"
 
@@ -542,10 +543,26 @@ export function Sidebar(props: Props) {
     const hasPreview = () => projectMode() && bucket.disclosureKey !== undefined && bucket.disclosureKey !== "__pinned" && !query()
       && bucket.chats.length > PROJECT_PREVIEW_COUNT
     const visible = () => hasPreview() && !expanded() ? bucket.chats.slice(0, PROJECT_PREVIEW_COUNT) : bucket.chats
-    const deferActions = createMemo(() => !bucket.priority && !projectMode() && bucket.chats.length > DENSE_DATE_GROUP_SIZE)
+    const [renderedCount, setRenderedCount] = createSignal(FIRST_DATE_GROUP_ROWS)
+    const progressive = () => !projectMode() && !bucket.priority && !query() && !selecting()
+    const rows = createMemo(() => {
+      const chats = visible()
+      return progressive() && chats.length > renderedCount() ? chats.slice(0, renderedCount()) : chats
+    })
+    createEffect(() => [visible().length, progressive(), props.suspended] as const, ([count, staged, suspended]) => {
+      if (!staged || suspended || renderedCount() >= count) return
+      const append = () => {
+        const next = Math.min(count, renderedCount() + DATE_GROUP_ROWS_PER_FRAME)
+        setRenderedCount(next)
+        if (next < count) frame = requestAnimationFrame(append)
+      }
+      // Paint the first viewport before mounting the rest of a large date group.
+      let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(append) })
+      return () => cancelAnimationFrame(frame)
+    })
     return (
       <>
-        <For each={visible()} keyed={(chat) => chat.id}>{(entry) => {
+        <For each={rows()} keyed={(chat) => chat.id}>{(entry) => {
           const running = () => runningIds().has(entry().id)
           const sessionProjectId = () => entry().config?.projectId?.trim() || undefined
           const sessionProject = () => props.projects[sessionProjectId() ?? ""]
@@ -566,7 +583,6 @@ export function Sidebar(props: Props) {
           return (
             <SessionRow
               chat={entry()}
-              deferActions={deferActions()}
               priority={bucket.priority}
               mergeState={mergeStateFor(mergeStates(), entry().config?.workspacePath)}
               active={props.currentSessionId === entry().id}
