@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep implementation plans and dated audits out of newly tracked prose."""
+"""Check prose admission and agent instructions in the tested Git tree."""
 
 import argparse
 import os
@@ -11,7 +11,7 @@ import sys
 
 PROSE_SUFFIXES = frozenset({
     ".adoc", ".asciidoc", ".doc", ".docx", ".markdown", ".md", ".mdown",
-    ".mdwn", ".mdx", ".mkd", ".mkdn", ".odt", ".org", ".pdf", ".rst",
+    ".mdwn", ".mdx", ".mdc", ".mkd", ".mkdn", ".odt", ".org", ".pdf", ".rst",
     ".rtf", ".text", ".txt", ".wiki",
 })
 PROSE_NAMES = frozenset({
@@ -42,7 +42,17 @@ OWNED_DOCUMENTS = (
     "docs/demos/README.md",
     "docs/verification.md",
 )
-OWNED_PATTERNS = ()
+ROOT_INSTRUCTIONS = "AGENTS.md"
+MAX_INSTRUCTION_BYTES = 256
+AGENT_FILENAMES = frozenset({
+    "agents.md", "agents.override.md", "claude.md", "gemini.md", "skill.md", ".cursorrules",
+})
+AGENT_DIRECTORIES = frozenset({
+    (".agents", "rules"), (".agents", "skills"), (".claude", "rules"),
+    (".claude", "skills"), (".codex", "rules"), (".codex", "skills"),
+    (".cursor", "rules"), (".cursor", "skills"), (".github", "instructions"),
+    (".github", "skills"),
+})
 
 
 def git(*args):
@@ -60,13 +70,45 @@ def is_prose(path):
 def is_owned_document(filename, path):
     legal_name = path.stem.upper() if path.suffix.lower() in {".md", ".txt"} else path.name.upper()
     return (
-        path.name in {"AGENTS.md", "CLAUDE.md"}
-        or legal_name in LEGAL_NAMES
+        legal_name in LEGAL_NAMES
         or filename in ROOT_CONTROLS
         or filename in OWNED_DOCUMENTS
         or GITHUB_TEMPLATE.fullmatch(filename) is not None
-        or any(pattern.fullmatch(filename) for pattern in OWNED_PATTERNS)
     )
+
+
+def is_agent_context(path):
+    parts = tuple(part.lower() for part in path.parts)
+    return (
+        parts[-1] in AGENT_FILENAMES
+        or parts[0] == "skills"
+        or parts[-2:] == (".github", "copilot-instructions.md")
+        or any(pair in AGENT_DIRECTORIES for pair in zip(parts, parts[1:]))
+    )
+
+
+def root_instruction_error(base, candidate):
+    changed = git(
+        "diff", "--no-renames", "--no-ext-diff", "--name-only", "-z",
+        base, candidate, "--", ROOT_INSTRUCTIONS,
+    )
+    if not changed:
+        return None
+
+    entry = git("ls-tree", "-lz", candidate, "--", ROOT_INSTRUCTIONS)
+    if not entry:
+        return f"Keep the root {ROOT_INSTRUCTIONS} file."
+
+    mode, kind, oid, size = entry.split(b"\t", 1)[0].split()
+    if mode != b"100644" or kind != b"blob":
+        return f"{ROOT_INSTRUCTIONS} must be a regular, non-executable file."
+    if int(size) > MAX_INSTRUCTION_BYTES:
+        return f"{ROOT_INSTRUCTIONS} uses {int(size)} bytes. Limit it to {MAX_INSTRUCTION_BYTES} UTF-8 bytes."
+    try:
+        git("cat-file", "blob", oid.decode()).decode("utf-8")
+    except UnicodeDecodeError:
+        return f"{ROOT_INSTRUCTIONS} must contain valid UTF-8."
+    return None
 
 
 def rejected_additions(base, candidate):
@@ -80,7 +122,9 @@ def rejected_additions(base, candidate):
         if entry:
             filename = os.fsdecode(entry)
             path = PurePosixPath(filename)
-            if is_prose(path) and not is_owned_document(filename, path):
+            if filename == ROOT_INSTRUCTIONS:
+                continue
+            if is_agent_context(path) or (is_prose(path) and not is_owned_document(filename, path)):
                 rejected.append(filename)
     return rejected
 
@@ -101,12 +145,15 @@ def main():
             parents = git("show", "-s", "--format=%P", candidate).decode().split()
             if parents != [base, commit(args.pr_head)]:
                 parser.error("The checkout does not match the pull request's base and head.")
+        root_error = root_instruction_error(base, candidate)
         rejected = rejected_additions(base, candidate)
     except subprocess.CalledProcessError as error:
         parser.error(f"Cannot inspect the candidate Git tree (Git exit {error.returncode}).")
 
-    if rejected:
-        print("Source documentation admission rejected newly tracked prose:", file=sys.stderr)
+    if root_error or rejected:
+        print("Source documentation admission rejected the candidate:", file=sys.stderr)
+        if root_error:
+            print(f"  {root_error}", file=sys.stderr)
         for filename in rejected:
             print(f"  {filename!r}", file=sys.stderr)
         print(

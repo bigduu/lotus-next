@@ -22,6 +22,7 @@ class SourceDocumentationTest(unittest.TestCase):
         self.repo = Path(temp.name)
         self.git("init", "-q")
         self.git("config", "core.autocrlf", "false")
+        self.add("AGENTS.md", "Work in an isolated checkout.\n")
         self.add("README.md", "Project entry point\n")
         self.add("docs/legacy-plan.md", "Existing prose\n")
         self.base = self.save()
@@ -64,11 +65,67 @@ class SourceDocumentationTest(unittest.TestCase):
     def test_owning_inputs_contributor_controls_assets_and_legal_are_admitted(self):
         for name in (*OWNED_FIXTURES, ".github/ISSUE_TEMPLATE/bug.md",
                      "docs/evidence/schema.json", "assets/demo.png", "vendor/lib/LICENSE.txt",
-                     "feature/AGENTS.md"):
+                     "src/solid/settings/skills/SettingsSkills.tsx"):
             self.add(name)
         self.save()
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_agent_rules_and_skills_use_the_root_only(self):
+        files = (
+            "feature/AGENTS.md", "AGENTS.override.md", "CLAUDE.md", "feature/gemini.md",
+            ".github/copilot-instructions.md", ".github/instructions/source.instructions.md",
+            ".cursorrules", ".cursor/rules/repository.mdc", "feature/.Cursor/RULES/staged.json",
+            ".agents/skills/example/config.json", ".codex/skills/example/config.toml",
+            ".claude/skills/example/config.yaml", ".github/skills/example/config.json",
+            "skills/example/runner.py", "docs/private/SKILL.md",
+        )
+        for name in files:
+            self.add(name)
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for name in files:
+            self.assertIn(repr(name), result.stderr)
+
+    def test_agent_root_limit_counts_utf8_bytes(self):
+        self.add("AGENTS.md", "界" * 85 + "\n")
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.add("AGENTS.md", "界" * 85 + "!\n")
+        self.save()
+        result = self.check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("257 bytes", result.stderr)
+
+    def test_legacy_root_is_tolerated_until_its_next_edit(self):
+        self.add("AGENTS.md", "legacy rule\n" * 100)
+        legacy = self.save()
+        self.add("src/fix.ts")
+        self.save()
+        result = self.check(base=legacy)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.add("AGENTS.md", "updated legacy rule\n" * 100)
+        self.save()
+        self.assertEqual(self.check(base=legacy).returncode, 1)
+
+    def test_agent_root_must_remain_a_plain_utf8_file(self):
+        root = self.repo / "AGENTS.md"
+        root.write_bytes(b"\xff")
+        self.save()
+        self.assertIn("valid UTF-8", self.check().stderr)
+        root.unlink()
+        self.save()
+        self.assertIn("Keep the root AGENTS.md", self.check().stderr)
+        root.symlink_to("README.md")
+        self.save()
+        self.assertIn("regular, non-executable file", self.check().stderr)
+        root.unlink()
+        self.add("AGENTS.md", "Minimal instructions.\n")
+        root.chmod(0o755)
+        self.save()
+        self.assertIn("regular, non-executable file", self.check().stderr)
 
     def test_renamed_or_copied_prose_uses_the_destination(self):
         (self.repo / "docs/legacy-plan.md").rename(self.repo / "docs/new-plan.md")
