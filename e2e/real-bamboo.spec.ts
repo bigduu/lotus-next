@@ -9,6 +9,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { supportsAutomaticSessionLoopStatus } from "../src/services/chat/sessionLoop.ts";
 import { unexpectedFailedRequests } from "./support/failedRequestPolicy.ts";
 import { observePage, type PageObservation, type FrameObservation } from "./support/pageObservation.ts";
 import { restartRealBamboo } from "./support/restartRealBamboo.ts";
@@ -1061,6 +1062,16 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       page.getByRole("button", { name: "模型与推理强度", exact: true })
         .getByText("gpt-4o-mini", { exact: true }),
     ).toBeVisible();
+
+    // Settings hide the chat and cancel any active Loop status read.
+    const server = asRecord(asRecord(first.bootstrapDocuments.at(-1))?.server);
+    if (supportsAutomaticSessionLoopStatus(stringField(server, "version"))) {
+      const loopPath = `/api/v1/sessions/${encodeURIComponent(contract.sessionId)}/loop`;
+      await expect.poll(() => successfulResponse(first, "GET", loopPath), {
+        message: "The initial Loop status must arrive before leaving the chat",
+      }).toBe(true);
+    }
+    await first.drain();
     await page.getByRole("button", { name: "系统设置" }).click();
     const settings = settingsSurface(page);
     await expect(settings).toBeVisible();
