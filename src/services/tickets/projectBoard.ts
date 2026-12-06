@@ -43,6 +43,19 @@ export interface ProjectBoardPlanningQuery {
   priority?: WorkPriority
   overdue_as_of?: string
 }
+export interface WorkPlanningCommand {
+  operation_id: string
+  binding: ScopeBinding
+  expected_seq: number
+  expected_epoch: number
+  operations: [{
+    op: "set_planning_metadata"
+    ticket_id: string
+    expected_record_revision: number
+    priority: WorkPriority
+    expected_completion_at: string | null
+  }]
+}
 export class ProjectBoardPlanningUnavailable extends Error {
   constructor() { super(uiText("project_work_planning_unsupported")) }
 }
@@ -99,6 +112,16 @@ function validateSnapshot(actual: SnapshotRef, expected: SnapshotRef) {
     || !Number.isSafeInteger(actual.authority_epoch) || actual.authority_epoch < 1) {
     throw new Error(uiText("ticket_the_ticket_snapshot_is_inconsistent_refresh_a_4e2cb547"))
   }
+}
+function ownerBindingAt(scope: TicketScope, scopeId: string, snapshot: SnapshotRef): ScopeBinding | null {
+  const binding = scope?.binding
+  const observed = scope?.overview?.snapshot
+  if (scope?.available !== true || scope.readable !== true || scope.mutation_enabled !== true
+    || !binding || !scopeId || binding.scope_id !== scopeId || !binding.supervisor_session_id
+    || !Number.isSafeInteger(binding.binding_revision) || binding.binding_revision < 1
+    || !observed || observed.commit !== snapshot.commit || observed.seq !== snapshot.seq
+    || observed.authority_epoch !== snapshot.authority_epoch) return null
+  return binding
 }
 export function boardCountsKnown(page: ProjectBoardPage) {
   // The board computes full counts before paginating rows. Bamboo marks
@@ -170,14 +193,23 @@ export const projectBoardClient = {
   },
   async acceptanceBinding(scopeId: string, snapshot: SnapshotRef, signal?: AbortSignal): Promise<ScopeBinding | null> {
     const scope = await apiClient.getOnce<TicketScope>("tickets/scope", { signal, cache: "no-store" })
-    const binding = scope?.binding
-    const observed = scope?.overview?.snapshot
-    if (scope?.available !== true || scope.readable !== true || scope.mutation_enabled !== true
-      || !binding || !scopeId || binding.scope_id !== scopeId || !binding.supervisor_session_id
-      || !Number.isSafeInteger(binding.binding_revision) || binding.binding_revision < 1
-      || !observed || observed.commit !== snapshot.commit || observed.seq !== snapshot.seq
-      || observed.authority_epoch !== snapshot.authority_epoch) return null
-    return binding
+    return ownerBindingAt(scope, scopeId, snapshot)
+  },
+  async planningBinding(scopeId: string, snapshot: SnapshotRef, signal?: AbortSignal): Promise<ScopeBinding | null> {
+    const scope = await apiClient.getOnce<TicketScope>("tickets/scope", { signal, cache: "no-store" })
+    const overview = scope?.overview
+    if (scope?.health !== "writable" || scope.capabilities?.ticket_scope_v1 !== true || !overview
+      || !["complete", "authoritative_scope"].includes(overview.coverage) || overview.truncated !== false
+      || overview.omitted_count !== 0 || !Number.isSafeInteger(overview.index_seq) || overview.index_seq < snapshot.seq) return null
+    return ownerBindingAt(scope, scopeId, snapshot)
+  },
+  async setPlanningMetadata(command: WorkPlanningCommand): Promise<{ operationId: string; committedSeq: number }> {
+    const receipt = await apiClient.postOnce<{ operation_id: string; principal: string; committed_seq: number }>("tickets/update", command)
+    if (receipt?.operation_id !== command.operation_id || typeof receipt.principal !== "string" || !receipt.principal.startsWith("user:")
+      || !Number.isSafeInteger(receipt.committed_seq) || receipt.committed_seq <= command.expected_seq) {
+      throw new Error(uiText("project_work_inconsistent"))
+    }
+    return { operationId: receipt.operation_id, committedSeq: receipt.committed_seq }
   },
   async readAcceptance(ticket: ProjectBoardTicket, snapshot: SnapshotRef, signal: AbortSignal): Promise<WorkAcceptanceRead | null> {
     if (ticket.kind !== "work" || ticket.state !== "submitted" || ticket.archived
