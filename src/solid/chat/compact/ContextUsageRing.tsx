@@ -1,5 +1,5 @@
 import { createMemo, Show } from "solid-js"
-import { getPrefixCachePercentage, getPrefixCacheTotalInputTokens, type TokenUsage } from "@shared/types/tokenBudget"
+import { getPrefixCachePercentage, getPrefixCacheTotalInputTokens, getUsagePercentage, type TokenUsage } from "@shared/types/tokenBudget"
 import { uiText } from "@shared/i18n/text"
 import { cn } from "@/lib/utils"
 import { createUiLocale } from "../../shell/uiText"
@@ -12,8 +12,14 @@ export function ContextUsageRing(props: { usage?: TokenUsage | null; onClick: ()
   const text: typeof uiText = (key, values) => uiText(key, { ...values, lng: locale() })
   const display = createMemo(() => {
     const usage = props.usage
-    if (!usage?.maxContextTokens) return undefined
-    const pct = Math.min(100, Math.round(usage.totalTokens / usage.maxContextTokens * 100))
+    if (!usage) return undefined
+    const pressure = usage.contextPressure
+    const windowTokens = pressure?.windowTokens ?? usage.maxContextTokens
+    if (!windowTokens) return undefined
+    const usagePercent = getUsagePercentage(usage)
+    const pct = Math.round(pressure ? usagePercent : Math.min(100, usagePercent))
+    const triggerPercent = pressure && pressure.triggerTokens > 0
+      ? (pressure.triggerTokens / windowTokens) * 100 : undefined
     const prefixCache = usage.prefixCache
     const exactCache = prefixCache ? getPrefixCachePercentage(prefixCache) : undefined
     const cachePct = typeof exactCache === "number" ? Math.round(exactCache) : undefined
@@ -21,7 +27,15 @@ export function ContextUsageRing(props: { usage?: TokenUsage | null; onClick: ()
     const retained = prefixCache?.retainedFromPreviousRound || usage.cacheReadInputTokensRetained
     const cacheLabel = cachePct !== undefined ? `${cachePct}%` : typeof cacheRead === "number" ? "--" : null
     const format = (count: number) => count.toLocaleString(locale())
-    const contextTitle = text("context_tokens_34cb163e", { v0: format(usage.totalTokens), v1: format(usage.maxContextTokens), v2: pct })
+    const formatPercent = (value: number) => value.toLocaleString(locale(), { maximumFractionDigits: 1 })
+    const contextTitle = pressure
+      ? text("context_pressure_estimate", {
+        input: format(pressure.estimatedInputTokens), window: format(windowTokens), usage: formatPercent(usagePercent),
+      })
+      : text("context_tokens_34cb163e", { v0: format(usage.totalTokens), v1: format(windowTokens), v2: pct })
+    const triggerTitle = pressure && triggerPercent !== undefined
+      ? text("context_pressure_trigger", { percent: formatPercent(triggerPercent), tokens: format(pressure.triggerTokens) })
+      : null
     const cacheStatus = text(retained ? "previous_completed_round_836ba413" : "latest_completed_round_fe872c8f")
     const cacheTitle = cachePct !== undefined && prefixCache
       ? text("prefix_cache_detail", {
@@ -33,8 +47,10 @@ export function ContextUsageRing(props: { usage?: TokenUsage | null; onClick: ()
         : null
     return {
       pct,
+      fill: Math.min(100, Math.max(0, usagePercent)),
+      aboveTrigger: triggerPercent === undefined ? pct > 85 : usagePercent >= triggerPercent,
       cacheLabel,
-      title: cacheTitle ? text("context_cache_detail", { context: contextTitle, cache: cacheTitle }) : contextTitle,
+      title: [contextTitle, triggerTitle, cacheTitle].filter(Boolean).join(" · "),
       label: cacheLabel === null ? text("context_usage_06d7b2e3") : text("context_usage_cache_0cd3733a", { v0: cacheLabel }),
     }
   })
@@ -46,8 +62,8 @@ export function ContextUsageRing(props: { usage?: TokenUsage | null; onClick: ()
       <svg width="16" height="16" viewBox="0 0 18 18" class="-rotate-90" aria-hidden="true">
         <circle cx="9" cy="9" r="7" fill="none" stroke-width="2.5" class="stroke-muted" />
         <circle cx="9" cy="9" r="7" fill="none" stroke-width="2.5" stroke-linecap="round"
-          stroke-dasharray={String(circumference)} stroke-dashoffset={String(circumference * (1 - entry().pct / 100))}
-          class={cn("stroke-current transition-all", entry().pct > 85 ? "text-destructive" : entry().pct > 65 ? "text-amber-500" : "text-primary")} />
+          stroke-dasharray={String(circumference)} stroke-dashoffset={String(circumference * (1 - entry().fill / 100))}
+          class={cn("stroke-current transition-all", entry().aboveTrigger ? "text-destructive" : entry().pct > 65 ? "text-amber-500" : "text-primary")} />
       </svg>
       <span class="hidden text-sm tabular-nums sm:inline">{entry().pct}%</span>
       <Show when={entry().cacheLabel}>

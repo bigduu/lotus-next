@@ -42,6 +42,7 @@ let agentHealthCheckTimer: ReturnType<typeof setInterval> | null = null;
 let agentHealthCheckInFlight: Promise<boolean> | null = null;
 let sessionsIndexSyncTimer: ReturnType<typeof setInterval> | null = null;
 let sessionsIndexRefreshInFlight: Promise<void> | null = null;
+let initialSessionsIndexLoad: Promise<void> | null = null;
 const chatLookupCache = new WeakMap<ReadonlyArray<ChatItem>, Map<string, ChatItem>>();
 
 export type AppState = ChatSlice &
@@ -76,7 +77,8 @@ export const appStore = createStore<AppState>()(
       ...createProjectSlice(set, get, api),
       agentAvailability: null,
       setAgentAvailability: (available) => {
-        set({ agentAvailability: available });
+        // A replay can deliver thousands of changes on an already healthy feed.
+        if (available !== get().agentAvailability) set({ agentAvailability: available });
       },
       checkAgentAvailability: async () => {
         if (agentHealthCheckInFlight) {
@@ -129,6 +131,9 @@ export const appStore = createStore<AppState>()(
 
         sessionsIndexRefreshInFlight = (async () => {
           try {
+            // Run one trailing read for changes delivered during restoration.
+            // Explicit refreshes after feed resets have their own path.
+            if (initialSessionsIndexLoad) await initialSessionsIndexLoad.catch(() => undefined);
             await get().refreshChats();
           } catch (e) {
             // Best-effort: backend may be down during startup/restart.
@@ -149,8 +154,14 @@ export const appStore = createStore<AppState>()(
         }
 
         if (initialLoad) {
-          // The foreground read owns restoration. Recover promptly if it fails.
-          void initialLoad.catch(() => get().refreshSessionsIndex());
+          initialSessionsIndexLoad = initialLoad;
+          void initialLoad.then(
+            () => { initialSessionsIndexLoad = null; },
+            () => {
+              initialSessionsIndexLoad = null;
+              void get().refreshSessionsIndex();
+            },
+          );
         } else {
           void get().refreshSessionsIndex();
         }

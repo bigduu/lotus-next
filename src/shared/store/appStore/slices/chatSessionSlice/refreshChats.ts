@@ -2,6 +2,7 @@ import type { StateCreator } from "zustand/vanilla";
 import {
   AgentClient,
   type ListSessionsQuery,
+  type ListSessionsResponse,
   type SessionSummary,
 } from "@services/chat/AgentService";
 import { debugLog } from "@shared/utils/debugFlags";
@@ -16,6 +17,7 @@ const agentClient = AgentClient.getInstance();
 // Complete-index readers can use Bamboo's bounded maximum and still honor a smaller server page.
 const SESSION_INDEX_PAGE_SIZE = 1000;
 const SESSION_INDEX_MAX_UNSTABLE_READS = 2;
+const ROOT_PAGE_REQUESTS_IN_PARALLEL = 4;
 
 export type SessionListScope =
   | { kind: "all" }
@@ -41,6 +43,8 @@ export async function listAllSessionPages(
 ): Promise<SessionSummary[]> {
   let previousCandidateIds: string[] | null = null;
   let unstableReads = 0;
+  const limit = query.limit ?? SESSION_INDEX_PAGE_SIZE;
+  const readPage = (offset: number) => client.listSessions({ ...query, limit, offset });
 
   while (true) {
     const sessionsById = new Map<string, SessionSummary>();
@@ -48,6 +52,8 @@ export async function listAllSessionPages(
     let expectedTotal: number | null = null;
     let snapshotChanged = false;
     let offset = 0;
+    const pagesAhead = new Map<number, ListSessionsResponse>();
+    let parallelRootPages = false;
 
     while (true) {
       if (seenOffsets.has(offset)) {
@@ -55,11 +61,8 @@ export async function listAllSessionPages(
       }
       seenOffsets.add(offset);
 
-      const page = await client.listSessions({
-        ...query,
-        limit: query.limit ?? SESSION_INDEX_PAGE_SIZE,
-        offset,
-      });
+      const page = pagesAhead.get(offset) ?? await readPage(offset);
+      pagesAhead.delete(offset);
       if (!Number.isSafeInteger(page.total) || page.total < 0) {
         throw new Error(`Session pagination returned invalid total ${page.total}`);
       }
@@ -87,6 +90,32 @@ export async function listAllSessionPages(
       if (typeof nextOffset === "number") {
         if (!Number.isSafeInteger(nextOffset) || nextOffset <= offset) {
           throw new Error(`Session pagination did not advance from offset ${offset}`);
+        }
+        if (offset === 0) {
+          parallelRootPages = query.kind === "root" && limit === SESSION_INDEX_PAGE_SIZE
+            && page.offset === 0 && page.limit === limit && page.sessions.length === limit && nextOffset === limit;
+        }
+        // Bamboo's full-size root responses identify numeric offset windows.
+        // Consume them in cursor order. If a Host changes the shape or an
+        // optimistic request fails, resume from its last confirmed cursor.
+        if (parallelRootPages && !snapshotChanged && pagesAhead.size === 0 && nextOffset + limit < page.total) {
+          const offsets: number[] = [];
+          for (let start = nextOffset; start < page.total && offsets.length < ROOT_PAGE_REQUESTS_IN_PARALLEL; start += limit) {
+            offsets.push(start);
+          }
+          const replies = await Promise.allSettled(offsets.map(readPage));
+          for (const [index, reply] of replies.entries()) {
+            const start = offsets[index];
+            const end = Math.min(start + limit, page.total);
+            if (reply.status !== "fulfilled" || reply.value.offset !== start || reply.value.limit !== limit
+              || reply.value.total !== page.total || reply.value.sessions.length !== end - start
+              || (reply.value.next_offset ?? undefined) !== (end < page.total ? end : undefined)) {
+              pagesAhead.clear();
+              parallelRootPages = false;
+              break;
+            }
+            pagesAhead.set(start, reply.value);
+          }
         }
         offset = nextOffset;
         continue;

@@ -51,8 +51,8 @@ async function openSidebar(surface: Surface, phone: boolean) {
 
 test.use({ timezoneId: "Asia/Shanghai" })
 
-test("dense date rows keep their session actions, keyboard focus and touch rename", async ({ page }, info) => {
-  const rows = Array.from({ length: 205 }, (_, index) => {
+test("a 200-session date group keeps its first rows and later session actions usable", async ({ page }, info) => {
+  const rows = Array.from({ length: 200 }, (_, index) => {
     const id = index === 0 ? "all-surface-session" : `dense-${index}`
     return { ...sessions[0], id, root_session_id: id, title: `密集会话 ${index}` }
   })
@@ -70,43 +70,51 @@ test("dense date rows keep their session actions, keyboard focus and touch renam
   await page.goto(standaloneScenario.entryUrl)
   const sidebar = page.locator('[data-slot="sidebar"]')
   if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
+  await expect(sidebar.getByRole("button", { name: "密集会话 0", exact: true })).toBeVisible()
+  await page.keyboard.press("Control+k")
+  const search = page.locator("[data-command-palette]").getByRole("combobox")
+  await expect(search).toBeFocused()
+  await search.fill("密集会话 199")
+  await expect(page.getByRole("option", { name: "密集会话 199", exact: true })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(search).toHaveCount(0)
   await expect(sidebar.locator("[data-sidebar-session]")).toHaveCount(rows.length)
   const row = (index: number) => sidebar.locator(`[data-sidebar-session="dense-${index}"]`)
   const trigger = (index: number) => row(index).getByRole("button", { name: "会话操作", exact: true })
   const menu = page.getByRole("menu")
   if (info.project.name === "phone-chromium") {
-    await trigger(204).tap()
+    await trigger(199).tap()
     await menu.getByRole("menuitem", { name: "重命名", exact: true }).tap()
     const editor = sidebar.getByRole("textbox", { name: "重命名", exact: true })
     await expect(editor).toBeFocused()
-    await expect(editor).toHaveValue("密集会话 204")
+    await expect(editor).toHaveValue("密集会话 199")
     await editor.press("Escape")
   } else {
-    await row(204).getByRole("button", { name: "密集会话 204", exact: true }).focus()
+    await row(199).getByRole("button", { name: "密集会话 199", exact: true }).focus()
     await page.keyboard.press("Tab")
-    await expect(trigger(204)).toBeFocused()
+    await expect(trigger(199)).toBeFocused()
     await page.keyboard.press("ArrowUp")
     await expect(menu.getByRole("menuitem").last()).toBeFocused()
     await page.keyboard.press("Escape")
-    await expect(trigger(204)).toBeFocused()
+    await expect(trigger(199)).toBeFocused()
 
-    const title = row(203).getByRole("button", { name: "密集会话 203", exact: true })
+    const title = row(198).getByRole("button", { name: "密集会话 198", exact: true })
     await title.click({ button: "right" })
     await expect(menu.getByRole("menuitem", { name: "重命名", exact: true })).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(title).toBeFocused()
 
-    await trigger(202).click()
+    await trigger(197).click()
     await expect(menu.getByRole("menuitem", { name: "重命名", exact: true })).toBeInViewport()
     await page.keyboard.press("Escape")
-    await expect(trigger(202)).toBeFocused()
+    await expect(trigger(197)).toBeFocused()
     await title.press("Shift+F10")
     await expect(menu).toBeVisible()
     await page.keyboard.press("Escape")
     await expect(title).toBeFocused()
   }
-  await trigger(201).scrollIntoViewIfNeeded()
-  await trigger(201).evaluate((element: HTMLButtonElement) => element.click())
+  await trigger(196).scrollIntoViewIfNeeded()
+  await trigger(196).evaluate((element: HTMLButtonElement) => element.click())
   await expect(menu.getByRole("menuitem", { name: "重命名", exact: true })).toBeVisible()
   await info.attach("Session actions in a dense date group", {
     body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",

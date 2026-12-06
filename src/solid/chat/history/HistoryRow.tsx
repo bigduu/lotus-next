@@ -29,6 +29,7 @@ type RowActions = {
   messageActions?: ReturnType<typeof createMessageActions>
   afterProcess?: (key: string) => JSX.Element
   onInspectBackgroundCommand?: (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => void
+  revealTurnKey?: string
 }
 
 type ReasoningPart = Extract<ProcessPart, { kind: "reasoning" }>
@@ -165,10 +166,11 @@ function ProcessPreview(props: RowActions & { item: ProcessItem; open: boolean }
   )
 }
 
-function Process(props: RowActions & { item: ProcessItem; live?: boolean }) {
+function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferDetails?: boolean }) {
   const text = createUiText()
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
+  const showDetails = createMemo<boolean>((mounted) => mounted || !props.deferDetails || open())
   let trigger!: HTMLButtonElement
   const count = createMemo(() => toolCallCount([props.item]))
   const label = () => text(props.item.active && props.item.thinking ? "thinking_64088d8c" : "process_activity")
@@ -208,34 +210,36 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean }) {
         <Show when={props.live}><ProcessPreview {...props} open={open()} /></Show>
         <DisclosurePanel id={contentId} data-process-content="" role="region" aria-label={label()} expanded={open()} trigger={() => trigger}
           class="process-activity-content">
-          <div class="process-activity-content-body">
-            <div class="-mx-3.5 flex flex-col gap-2">
-              <For each={props.item.parts} keyed={false}>{(part, index) => {
-                const reasoning = () => {
-                  const value = part()
-                  return value.kind === "reasoning" ? value : undefined
-                }
-                const toolDetails = () => {
-                  const value = part()
-                  return value.kind === "tools" ? value : undefined
-                }
-                return (
-                  <Switch>
-                    <Match when={reasoning()}>{(thought) => (
-                      <Reasoning part={thought()} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
-                    )}</Match>
-                    <Match when={toolDetails()}>{(tools) => (
-                      <div data-expansion-key={`tools-${tools().items[0]?.id}`}>
-                        <ToolActivity part={tools()} groupKey={`${props.item.key}:tools:${index}`}
-                          expandedSingle={count() === 1} active={props.item.active}
-                          disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
-                      </div>
-                    )}</Match>
-                  </Switch>
-                )
-              }}</For>
+          <Show when={showDetails()}>
+            <div class="process-activity-content-body">
+              <div class="-mx-3.5 flex flex-col gap-2">
+                <For each={props.item.parts} keyed={false}>{(part, index) => {
+                  const reasoning = () => {
+                    const value = part()
+                    return value.kind === "reasoning" ? value : undefined
+                  }
+                  const toolDetails = () => {
+                    const value = part()
+                    return value.kind === "tools" ? value : undefined
+                  }
+                  return (
+                    <Switch>
+                      <Match when={reasoning()}>{(thought) => (
+                        <Reasoning part={thought()} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
+                      )}</Match>
+                      <Match when={toolDetails()}>{(tools) => (
+                        <div data-expansion-key={`tools-${tools().items[0]?.id}`}>
+                          <ToolActivity part={tools()} groupKey={`${props.item.key}:tools:${index}`}
+                            expandedSingle={count() === 1} active={props.item.active}
+                            disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
+                        </div>
+                      )}</Match>
+                    </Switch>
+                  )
+                }}</For>
+              </div>
             </div>
-          </div>
+          </Show>
         </DisclosurePanel>
       </Show>
     </div>
@@ -246,12 +250,37 @@ function turnTokenCount(totalTokens: number | undefined, text: ReturnType<typeof
   return totalTokens === undefined ? null : text("turn_token_count", { count: totalTokens })
 }
 
+const FIRST_TURN_DETAIL_ROWS = 4
+const TURN_DETAIL_ROWS_PER_FRAME = 8
+
 function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   const text = createUiText()
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
   // Keep the inspected subtree for closing motion, focus and nested disclosure state.
   const hasOpened = createMemo<boolean>((previous) => previous || open())
+  const [mountedRows, setMountedRows] = createSignal(FIRST_TURN_DETAIL_ROWS)
+  const revealRequested = () => props.revealTurnKey === props.item.key
+  const detailRows = createMemo(() => {
+    const rows = props.item.items
+    return revealRequested() || rows.length <= TURN_DETAIL_ROWS_PER_FRAME ? rows : rows.slice(0, mountedRows())
+  })
+  createEffect(() => [open(), props.item.items.length, revealRequested()] as const, ([expanded, size, reveal]) => {
+    if (reveal || size <= TURN_DETAIL_ROWS_PER_FRAME) {
+      // A direct jump needs the target immediately. Keep those rows once mounted.
+      setMountedRows((count) => Math.max(count, size))
+      return
+    }
+    if (!expanded || mountedRows() >= size) return
+    const append = () => {
+      const count = Math.min(size, mountedRows() + TURN_DETAIL_ROWS_PER_FRAME)
+      setMountedRows(count)
+      if (count < size) frame = requestAnimationFrame(append)
+    }
+    // Give the initial content one paint before preparing the rest.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(append) })
+    return () => cancelAnimationFrame(frame)
+  })
   let trigger!: HTMLButtonElement
   const detail = createMemo(() => {
     const { durationMs, totalTokens, toolCalls } = props.item
@@ -275,7 +304,7 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
       <DisclosurePanel id={contentId} expanded={open()} trigger={() => trigger} class="turn-collapse-content">
         <Show when={hasOpened()}>
           <div class="flex flex-col gap-2 pt-1">
-            <For each={props.item.items} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} />}</For>
+            <For each={detailRows()} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} deferProcessDetails />}</For>
           </div>
         </Show>
       </DisclosurePanel>
@@ -367,7 +396,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   )
 }
 
-export function RenderHistoryRow(props: RowActions & { item: DisplayItem; live?: boolean }) {
+export function RenderHistoryRow(props: RowActions & { item: DisplayItem; live?: boolean; deferProcessDetails?: boolean }) {
   return (
     <Switch>
       <Match when={props.item.kind === "collapsedTurn" ? props.item : undefined}>{(turn) => (
@@ -375,7 +404,7 @@ export function RenderHistoryRow(props: RowActions & { item: DisplayItem; live?:
       )}</Match>
       <Match when={props.item.kind === "process" ? props.item : undefined}>{(process) => (
         <>
-          <Process {...props} item={process()} />
+          <Process {...props} item={process()} deferDetails={props.deferProcessDetails} />
           {props.afterProcess?.(process().key)}
         </>
       )}</Match>

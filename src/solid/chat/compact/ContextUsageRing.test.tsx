@@ -54,6 +54,19 @@ it("keeps the compact badge rate-focused for compatibility payloads", () => {
   expect(view.button().title).toContain("1,500 tokens")
 })
 
+it("shows the backend pressure and trigger against the effective window", () => {
+  const view = mount({ prefixCache, contextPressure: {
+    estimatedInputTokens: 78_990, windowTokens: 96_000, usagePercent: 82.3, triggerTokens: 76_800,
+  } })
+  expect(view.button().textContent).toContain("82%")
+  expect(view.button().title).toContain("78,990")
+  expect(view.button().title).toContain("96,000")
+  expect(view.button().title).toContain("80%")
+  expect(view.button().title).toContain("76,800")
+  expect(view.button().querySelector("circle.text-destructive")).not.toBeNull()
+  expect(view.badge()?.textContent).toBe("Cache 75%")
+})
+
 it("identifies a retained cache value as the previous completed round", () => {
   const view = mount({ prefixCache: {
     inputTokens: 2_000, cacheCreationInputTokens: 0, cacheReadInputTokens: 8_000, retainedFromPreviousRound: true,
