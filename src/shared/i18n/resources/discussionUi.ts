@@ -1,10 +1,22 @@
 import type { AppLocale } from "../types"
 import type { uiEnUs } from "./ui-en-US"
 
-type GuestUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`>
+type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
+  | "discussion_clear_mention"
+  | "discussion_new_session"
+  | `discussion_session_${"project" | "section" | "no_project" | "no_section" | "section_failed" | "invalid_member" | "invalid_title"}`>
 
-export const discussionGuestUi = {
+export const discussionUi = {
   "zh-TW": {
+    "discussion_clear_mention": "移除對 {{v0}} 的點名",
+    "discussion_new_session": "新增會話",
+    "discussion_session_project": "專案",
+    "discussion_session_section": "區段",
+    "discussion_session_no_project": "不指定專案",
+    "discussion_session_no_section": "不指定區段",
+    "discussion_session_section_failed": "會話已建立，請重試儲存區段。",
+    "discussion_session_invalid_member": "請縮短顯示名稱或角色說明。UTF-8 長度上限分別為 96 和 512 位元組。",
+    "discussion_session_invalid_title": "請輸入討論組名稱，UTF-8 長度最多 160 位元組。",
     "discussion_guest_invite": "邀請訪客",
     "discussion_guest_invite_hint": "使用一次性連結加入 #{{v0}}，30 分鐘內可兌換。",
     "discussion_guest_permissions": "訪客權限",
@@ -54,6 +66,15 @@ export const discussionGuestUi = {
     "discussion_guest_loading": "正在載入討論…"
   },
   "fr-FR": {
+    "discussion_clear_mention": "Retirer la mention de {{v0}}",
+    "discussion_new_session": "Créer une session",
+    "discussion_session_project": "Projet",
+    "discussion_session_section": "Section",
+    "discussion_session_no_project": "Sans projet",
+    "discussion_session_no_section": "Sans section",
+    "discussion_session_section_failed": "La session a été créée. Réessayez d’enregistrer sa section.",
+    "discussion_session_invalid_member": "Raccourcissez le nom ou le rôle. Les limites sont de 96 et 512 octets UTF-8.",
+    "discussion_session_invalid_title": "Saisissez un nom de discussion de 160 octets UTF-8 au maximum.",
     "discussion_guest_invite": "Inviter des invités",
     "discussion_guest_invite_hint": "Rejoindre #{{v0}} avec un lien à usage unique valable 30 minutes.",
     "discussion_guest_permissions": "Autorisations de l’invité",
@@ -103,6 +124,15 @@ export const discussionGuestUi = {
     "discussion_guest_loading": "Chargement de la discussion…"
   },
   "ja-JP": {
+    "discussion_clear_mention": "{{v0}} へのメンションを削除",
+    "discussion_new_session": "新しいセッションを作成",
+    "discussion_session_project": "プロジェクト",
+    "discussion_session_section": "セクション",
+    "discussion_session_no_project": "プロジェクトなし",
+    "discussion_session_no_section": "セクションなし",
+    "discussion_session_section_failed": "セッションを作成しました。セクションの保存を再試行してください。",
+    "discussion_session_invalid_member": "名前または役割を短くしてください。上限は UTF-8 でそれぞれ 96 バイトと 512 バイトです。",
+    "discussion_session_invalid_title": "ディスカッション名は UTF-8 で 160 バイト以内で入力してください。",
     "discussion_guest_invite": "ゲストを招待",
     "discussion_guest_invite_hint": "#{{v0}} に参加する一回限りのリンクです。有効期限は30分です。",
     "discussion_guest_permissions": "ゲストの権限",
@@ -152,6 +182,15 @@ export const discussionGuestUi = {
     "discussion_guest_loading": "ディスカッションを読み込み中…"
   },
   "hi-IN": {
+    "discussion_clear_mention": "{{v0}} का उल्लेख हटाएँ",
+    "discussion_new_session": "नया सेशन बनाएँ",
+    "discussion_session_project": "प्रोजेक्ट",
+    "discussion_session_section": "सेक्शन",
+    "discussion_session_no_project": "कोई प्रोजेक्ट नहीं",
+    "discussion_session_no_section": "कोई सेक्शन नहीं",
+    "discussion_session_section_failed": "सेशन बन गया है। उसका सेक्शन सहेजने के लिए फिर कोशिश करें।",
+    "discussion_session_invalid_member": "नाम या भूमिका छोटी करें। UTF-8 में उनकी सीमाएँ क्रमशः 96 और 512 बाइट हैं।",
+    "discussion_session_invalid_title": "चर्चा का नाम UTF-8 में अधिकतम 160 बाइट का रखें।",
     "discussion_guest_invite": "अतिथियों को आमंत्रित करें",
     "discussion_guest_invite_hint": "#{{v0}} में शामिल होने का एक बार उपयोग होने वाला लिंक 30 मिनट मान्य है।",
     "discussion_guest_permissions": "अतिथि अनुमतियाँ",
@@ -200,4 +239,4 @@ export const discussionGuestUi = {
     "discussion_guest_empty": "अभी कोई संदेश नहीं है",
     "discussion_guest_loading": "चर्चा लोड हो रही है…"
   },
-} satisfies Record<Exclude<AppLocale, "en-US" | "zh-CN">, Record<GuestUiKey, string>>
+} satisfies Record<Exclude<AppLocale, "en-US" | "zh-CN">, Record<DiscussionUiKey, string>>

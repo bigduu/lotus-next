@@ -198,6 +198,12 @@ export interface TokenBudgetUsage {
     cache_read_input_tokens: number;
     retained_from_previous_call?: boolean;
   };
+  context_pressure?: {
+    estimated_input_tokens: number;
+    window_tokens: number;
+    usage_percent: number;
+    trigger_tokens: number;
+  };
 }
 
 export type SessionCompactionReceipt =
@@ -1011,6 +1017,7 @@ export interface ListSessionsQuery {
 
 export interface CreateSessionRequest {
   title?: string;
+  project_id?: string;
   system_prompt?: string;
   model?: string;
   model_ref?: { provider: string; model: string };
@@ -1779,7 +1786,10 @@ export class AgentClient {
   /**
    * Create a new backend session (root).
    */
-  async createSession(req: CreateSessionRequest): Promise<CreateSessionResponse> {
+  async createSession(req: CreateSessionRequest, operationId?: string): Promise<CreateSessionResponse> {
+    if (operationId) {
+      return apiClient.postOnce<CreateSessionResponse>("sessions", req, { headers: { "Idempotency-Key": operationId } });
+    }
     return apiClient.post<CreateSessionResponse>("sessions", req);
   }
 
