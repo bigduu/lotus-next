@@ -15,7 +15,7 @@ import { makeAssignmentHealthCopy } from "./assignmentHealthCopy"
 import { CodexWorkHandoff } from "./CodexWorkHandoff"
 import { createAssignmentSessions } from "./createAssignmentSessions"
 
-export type OpenWorkSession = (id: string, verifyAccess: () => Promise<boolean>) => Promise<boolean>
+export type OpenWorkSession = (id: string, verifyAccess: () => Promise<boolean>, isWorkCurrent: () => boolean) => Promise<boolean>
 
 export function ContextRevision(props: { context: Pick<ProjectContext, "project_id" | "project_revision" | "resource_revision"> | null }) {
   const text = createUiText()
@@ -59,23 +59,31 @@ export function WorkDetails(props: {
   let alive = true
   onCleanup(() => { alive = false })
 
+  const scope = createMemo(() => ({
+    id: ticket().id, projectId: props.projectId,
+    snapshot: { commit: props.snapshot.commit, seq: props.snapshot.seq, authority_epoch: props.snapshot.authority_epoch },
+  }))
   const sessions = createAssignmentSessions(() => view()?.assignments, () => ticket().id,
     () => props.projectId, () => Boolean(props.onOpenSession))
   const openSession = async (target: AssignmentSessionTarget) => {
     const navigate = props.onOpenSession
     if (!alive || !navigate || navigating || !navigator.onLine) return
+    const selected = scope()
+    const isWorkCurrent = () => {
+      if (!alive || !navigator.onLine) return false
+      const current = scope()
+      return current.id === selected.id && current.projectId === selected.projectId
+        && current.snapshot.commit === selected.snapshot.commit && current.snapshot.seq === selected.snapshot.seq
+        && current.snapshot.authority_epoch === selected.snapshot.authority_epoch
+    }
     navigating = true
     setOpening(true)
     setNavigationError(null)
-    try { await navigate(target.session_id, () => alive ? sessions.recheck(target) : Promise.resolve(false)) }
-    catch (failure) { if (alive) setNavigationError(getErrorMessage(failure)) }
+    try { await navigate(target.session_id, () => sessions.recheck(target), isWorkCurrent) }
+    catch (failure) { if (isWorkCurrent()) setNavigationError(getErrorMessage(failure)) }
     finally { navigating = false; if (alive) setOpening(false) }
   }
 
-  const scope = createMemo(() => ({
-    id: ticket().id, projectId: props.projectId,
-    snapshot: { commit: props.snapshot.commit, seq: props.snapshot.seq, authority_epoch: props.snapshot.authority_epoch },
-  }))
   createEffect(scope, (query) => {
     const request = new AbortController()
     const current = () => !request.signal.aborted && scope() === query
