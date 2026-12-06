@@ -30,4 +30,16 @@ LOTUS_REAL_CHAT_BINARY=/absolute/path/to/bamboo \
   npm run test:e2e:chat-pair
 ```
 
+Set `LOTUS_REAL_CHAT_BROWSER_EXECUTABLE` to the executable used for the paired
+chat check. To match Feature CI, prepare its pinned browser from a clean
+checkout and use the `executablePath` in the resulting `browser-identity.json`.
+Chromium 157 fixes incorrect abort reports for completed `no-store` response
+streams. [Upstream report](https://github.com/microsoft/playwright/issues/42742)
+
+```sh
+browser_parent="$(mktemp -d)"
+browser_parent="$(cd "$browser_parent" && pwd -P)"
+node scripts/verification-browser.mjs prepare "$PWD" "$browser_parent/verification-browser"
+```
+
 [Published artifact configuration](../scripts/published-real-bamboo-acceptance.mjs) · [Delivery](delivery.md)
