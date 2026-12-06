@@ -41,7 +41,7 @@ export function DiscussionDialog(props: {
   const [name, setName] = createSignal("")
   const [role, setRole] = createSignal(props.member?.role ?? "")
   const [title, setTitle] = createSignal("")
-  const [wake, setWake] = createSignal(false)
+  const [wake, setWake] = createSignal(props.autoParticipation)
   const [participate, setParticipate] = createSignal(!props.member ||
     props.binding?.local_members.find(link => link.member_id === props.member?.id)?.auto_participate === true)
   const [projectId, setProjectId] = createSignal("")
@@ -206,7 +206,7 @@ export function DiscussionDialog(props: {
               {text("discussion_participation_control")}
             </label>
           </Show>
-          <Show when={!props.member && !(props.autoParticipation && participate())}>
+          <Show when={!props.member}>
             <label class="flex items-start gap-2 text-sm">
               <input class="mt-0.5" type="checkbox" disabled={bindingAttempted()} checked={wake()} onChange={event => setWake(event.currentTarget.checked)} />{text("discussion_wake")}
             </label>
