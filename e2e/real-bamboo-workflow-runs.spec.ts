@@ -1,12 +1,10 @@
 import assert from "node:assert/strict"
-import { execFile, spawn } from "node:child_process"
-import { promisify } from "node:util"
+import { spawn } from "node:child_process"
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test"
 import { expectedRealBambooRevision } from "./support/realBambooRuntime.ts"
-import { restartRealBamboo } from "./support/restartRealBamboo.ts"
+import { inspectRealBambooContainers, restartRealBamboo } from "./support/restartRealBamboo.ts"
 import { observePage } from "./support/pageObservation.ts"
 
-const exec = promisify(execFile)
 const required = (name: string) => { const value = process.env[name]; assert.ok(value, `Missing ${name}`); return value }
 type Run = { run_id: string; session_id: string; status: string; workflow_id: string; workflow_revision: number; last_sequence: number;
   steps: Record<string, { id: string; status: string }> }
@@ -14,15 +12,7 @@ type Run = { run_id: string; session_id: string; status: string; workflow_id: st
 /** Seed only this already-owned lane's disposable container, never a host data directory. */
 async function seedWorkflowFixtures() {
   const id = required("LOTUS_REAL_BAMBOO_CONTAINER_ID"), runId = required("LOTUS_REAL_BAMBOO_RUN_ID")
-  assert.match(id, /^[a-f0-9]{64}$/); assert.match(runId, /^[a-f0-9]{32}$/)
-  const inspected = JSON.parse((await exec("docker", ["inspect", "--format",
-    '{"id":{{json .Id}},"labels":{{json .Config.Labels}},"running":{{json .State.Running}},"ports":{{json .NetworkSettings.Ports}}}', id])).stdout)
-  assert.equal(inspected.id, id); assert.equal(inspected.labels["lotus.real-bamboo.run"], runId); assert.equal(inspected.running, true)
-  const bindings = inspected.ports["9562/tcp"]
-  assert.equal(bindings.length, 1); assert.equal(bindings[0].HostIp, "127.0.0.1")
-  assert.match(bindings[0].HostPort, /^\d+$/)
-  const port = Number(bindings[0].HostPort); assert.ok(port > 0 && port <= 65535)
-  const current = new URL(`http://127.0.0.1:${port}`)
+  const { baseUrl: current } = await inspectRealBambooContainers(id, required("LOTUS_REAL_PROVIDER_CONTAINER_ID"), runId)
   const slug = `workflow-ui-${runId}`
   const budgets = { max_concurrency: 1, max_agents: 1, max_steps: 4, max_retries: 2, max_nesting_depth: 2, wall_time_ms: 30000 }
   const read = (stepId: string, pointer = "/file") => ({ id: stepId, type: "tool", tool: "Read", capabilities: ["read"],
@@ -66,7 +56,12 @@ for name in ['ui-primary', 'secondary']:
   await expect.poll(async () => {
     try { return (await fetch(new URL("/readyz", restarted.baseUrl), { signal: AbortSignal.timeout(2000) })).ok } catch { return false }
   }).toBe(true)
-  return { baseUrl: restarted.baseUrl, slug, restart: { startedBefore: restarted.startedBefore, startedAfter: restarted.startedAfter } }
+  return {
+    baseUrl: restarted.baseUrl, slug, restart: {
+      startedBefore: restarted.startedBefore, startedAfter: restarted.startedAfter,
+      origin: restarted.baseUrl.origin, namespacePreserved: true,
+    },
+  }
 }
 async function install(context: BrowserContext, origin: string, sessionId: string) {
   await context.addInitScript(({ appOrigin, id }) => {

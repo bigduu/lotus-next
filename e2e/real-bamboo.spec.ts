@@ -2464,8 +2464,8 @@ test("production Project Dream uses the real Project assigned to the session", a
   await expect(action).toHaveCount(0);
 });
 
-// Keep this last: it restarts the lane's disposable Bamboo process and Docker
-// may assign a new host port. Earlier real-provider evidence is already checked.
+// Keep this last in this suite because it changes persisted MCP settings and
+// restarts the lane's Bamboo process.
 test("MCP JSON import merges, replaces, rolls back and survives a real restart", async ({ browser }, testInfo) => {
   const contract = readRuntimeContract();
   const importPath = "/api/v1/mcp/servers/import";
@@ -2706,7 +2706,10 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     catch { return false; }
   }).toBe(true);
   await testInfo.attach("MCP real restart evidence", {
-    body: JSON.stringify({ startedBefore: restart.startedBefore, startedAfter: restart.startedAfter, loopbackOnly: true }),
+    body: JSON.stringify({
+      startedBefore: restart.startedBefore, startedAfter: restart.startedAfter,
+      origin: restart.baseUrl.origin, loopbackOnly: true, namespacePreserved: true,
+    }),
     contentType: "application/json",
   });
   const restartedServers = await readServers(restart.baseUrl.origin);
@@ -2714,44 +2717,37 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
   expect(asRecord(asRecord(restartedServers[0]!.config)?.transport)).toMatchObject({
     type: "stdio", env: { PERSISTED_TOKEN: "****...****" },
   });
-  // Chromium can report the Docker network change to an existing browser
-  // after Bamboo is ready. Start the phone browser with the pinned launch
-  // options once the restarted runtime is healthy.
-  const phoneBrowser = await browser.browserType().launch(testInfo.project.use.launchOptions);
+  const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", colorScheme: "dark" });
+  const restartedContract = { ...contract, baseUrl: restart.baseUrl };
+  await installSessionEntry(phoneContext, restartedContract);
+  const phone = await phoneContext.newPage();
+  const phoneObservation = observePage(phone, "mcp-phone-after-restart");
   try {
-    const phoneContext = await phoneBrowser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", colorScheme: "dark" });
-    const restartedContract = { ...contract, baseUrl: restart.baseUrl };
-    await installSessionEntry(phoneContext, restartedContract);
-    const phone = await phoneContext.newPage();
-    const phoneObservation = observePage(phone, "mcp-phone-after-restart");
-    try {
-      await phone.goto(restart.baseUrl.href);
-      await expect(phone.getByRole("textbox", { name: "消息", exact: true })).toBeVisible();
-      await assertBootstrap(phoneObservation);
-      await assertLiveSocket(phoneObservation, restart.baseUrl.origin);
-      const settings = await openMcp(phone, true);
-      await readyWithTool(phone, settings, restart.baseUrl.origin, "lotus-import-final");
-      await capture(phone, "phone-persisted-runtime-after-restart");
-      const dialog = await openImport(phone, settings);
-      await dialog.getByRole("textbox", { name: "MCP JSON 配置", exact: true }).fill(JSON.stringify(initial, null, 2));
-      await dialog.getByRole("radio", { name: "Replace（替换全部）", exact: true }).check();
-      await expect(dialog.getByText("lotus-import-final", { exact: true })).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "导入", exact: true })).toBeDisabled();
-      await capture(phone, "phone-replace-confirmation");
-      await dialog.getByRole("button", { name: "取消", exact: true }).press("Enter");
-      await expect(dialog).toHaveCount(0);
-      await expect(settings.getByRole("button", { name: "导入 JSON", exact: true })).toBeFocused();
-      expect(phoneObservation.requests.filter((request) => request.method === "POST" && new URL(request.url).pathname === importPath)).toEqual([]);
-      await assertNoBrowserSecrets(phone);
-      await phone.waitForLoadState("networkidle");
-      await assertCleanPage(phoneObservation, restart.baseUrl.origin);
-    } catch (error) {
-      await capture(phone, "phone-failure");
-      throw error;
-    } finally {
-      await phoneObservation.stop().finally(() => phoneContext.close());
-    }
+    await phone.goto(restart.baseUrl.href);
+    await expect(phone.getByRole("textbox", { name: "消息", exact: true })).toBeVisible();
+    await assertBootstrap(phoneObservation);
+    await assertLiveSocket(phoneObservation, restart.baseUrl.origin);
+    const settings = await openMcp(phone, true);
+    await readyWithTool(phone, settings, restart.baseUrl.origin, "lotus-import-final");
+    await capture(phone, "phone-persisted-runtime-after-restart");
+    const dialog = await openImport(phone, settings);
+    await dialog.getByRole("textbox", { name: "MCP JSON 配置", exact: true }).fill(JSON.stringify(initial, null, 2));
+    await dialog.getByRole("radio", { name: "Replace（替换全部）", exact: true }).check();
+    await expect(dialog.getByText("lotus-import-final", { exact: true })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "导入", exact: true })).toBeDisabled();
+    await capture(phone, "phone-replace-confirmation");
+    await dialog.getByRole("button", { name: "取消", exact: true }).press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(settings.getByRole("button", { name: "导入 JSON", exact: true })).toBeFocused();
+    expect(phoneObservation.requests.filter((request) => request.method === "POST" && new URL(request.url).pathname === importPath)).toEqual([]);
+    await assertNoBrowserSecrets(phone);
+    await phone.waitForLoadState("networkidle");
+    await assertCleanPage(phoneObservation, restart.baseUrl.origin);
+    expect(phoneObservation.requests.filter((request) => request.resourceType === "document")).toHaveLength(1);
+  } catch (error) {
+    await capture(phone, "phone-failure");
+    throw error;
   } finally {
-    await phoneBrowser.close();
+    await phoneObservation.stop().finally(() => phoneContext.close());
   }
 });

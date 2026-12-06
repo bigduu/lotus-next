@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { featureCandidateRun, readFeatureCandidate } from "../../scripts/feature-bamboo-candidate.mjs";
+import { BAMBOO_CONTAINER_PORT, inspectRealBambooContainers } from "./restartRealBamboo.ts";
 
 export const REAL_BAMBOO_REVISION = "4786b7db862cabbebce49e288da62b284ccf5b72";
 
@@ -101,7 +102,6 @@ export const resolveFeatureBrowserHost = (environment: NodeJS.ProcessEnv):
 
 const REAL_BAMBOO_MODEL = "gpt-4o-mini";
 const REAL_BAMBOO_PROVIDER = "e2e-openai";
-const BAMBOO_CONTAINER_PORT = 9562;
 const PROVIDER_CONTAINER_PORT = 18_080;
 const PRIMARY_PROJECT_CONTAINER_PATH = "/data/bamboo/workspaces/primary";
 const SECONDARY_PROJECT_CONTAINER_PATH = "/data/bamboo/workspaces/secondary";
@@ -976,25 +976,6 @@ const prepareProjectWorkspaces = async (state: RuntimeState): Promise<void> => {
   }
 };
 
-const publishedBambooPort = async (containerId: string): Promise<number> => {
-  const { stdout } = await runCommand("docker", [
-    "port",
-    containerId,
-    `${BAMBOO_CONTAINER_PORT}/tcp`,
-  ]);
-  const match = stdout.match(/127\.0\.0\.1:(\d+)/u);
-  if (!match) {
-    throw new Error(
-      `Docker did not publish Bamboo on loopback: ${stdout.trim() || "<empty>"}`,
-    );
-  }
-  const port = Number(match[1]);
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    throw new Error(`Docker reported an invalid Bamboo host port: ${match[1]}`);
-  }
-  return port;
-};
-
 const createPrivateNetwork = async (state: RuntimeState): Promise<void> => {
   if (!state.networkName) {
     throw new Error(
@@ -1018,43 +999,10 @@ const createPrivateNetwork = async (state: RuntimeState): Promise<void> => {
   }
 };
 
-const assertProviderHasNoPublishedPorts = async (
-  containerId: string,
-  bambooContainerId: string,
-): Promise<void> => {
-  const { stdout } = await runCommand("docker", [
-    "container",
-    "inspect",
-    "--format",
-    "{{json .HostConfig.PortBindings}}",
-    containerId,
-  ]);
-  const bindings = stdout.trim();
-  if (bindings !== "null" && bindings !== "{}") {
-    throw new Error(
-      `The deterministic provider must not publish host ports; Docker reported ${bindings || "<empty>"}`,
-    );
-  }
-
-  const { stdout: networkModeOutput } = await runCommand("docker", [
-    "container",
-    "inspect",
-    "--format",
-    "{{.HostConfig.NetworkMode}}",
-    containerId,
-  ]);
-  const networkMode = networkModeOutput.trim();
-  if (networkMode !== `container:${bambooContainerId}`) {
-    throw new Error(
-      `The deterministic provider must share only Bamboo's network namespace; Docker reported ${networkMode || "<empty>"}`,
-    );
-  }
-};
-
 const startProviderContainer = async (state: RuntimeState): Promise<void> => {
   if (
     !state.providerContainerName ||
-    !state.containerId ||
+    !state.networkName ||
     !state.providerObservationsDirectory ||
     !state.providerObservationsPath ||
     !state.runtimeImage ||
@@ -1077,8 +1025,11 @@ const startProviderContainer = async (state: RuntimeState): Promise<void> => {
     state.providerContainerName,
     "--label",
     `lotus.real-bamboo.run=${state.runId}`,
+    // Keep the private network and the published Bamboo port alive across Bamboo restarts.
     "--network",
-    `container:${state.containerId}`,
+    state.networkName,
+    "--publish",
+    `127.0.0.1::${BAMBOO_CONTAINER_PORT}`,
     "--mount",
     `type=bind,source=${state.providerObservationsDirectory},target=/observations`,
     "--env",
@@ -1107,7 +1058,6 @@ const startProviderContainer = async (state: RuntimeState): Promise<void> => {
     );
   }
   state.providerContainerId = containerId;
-  await assertProviderHasNoPublishedPorts(containerId, state.containerId);
 };
 
 const sanitizeProviderObservations = (
@@ -1259,7 +1209,7 @@ const startBambooContainer = async (state: RuntimeState): Promise<string> => {
     !state.runtimeImage ||
     !state.containerName ||
     !state.containerUser ||
-    !state.networkName
+    !state.providerContainerId
   ) {
     throw new Error(
       "Internal error: Bamboo container resources must be recorded before Docker run",
@@ -1275,9 +1225,7 @@ const startBambooContainer = async (state: RuntimeState): Promise<string> => {
     "--label",
     `lotus.real-bamboo.run=${state.runId}`,
     "--network",
-    state.networkName,
-    "--publish",
-    `127.0.0.1::${BAMBOO_CONTAINER_PORT}`,
+    `container:${state.providerContainerId}`,
     "--mount",
     `type=bind,source=${state.runtimeDataRoot},target=/data`,
     "--mount",
@@ -1288,10 +1236,9 @@ const startBambooContainer = async (state: RuntimeState): Promise<string> => {
     "BAMBOO_DATA_DIR=/data/bamboo",
     "--env",
     "BAMBOO_WORKSPACE_ROOT=/data/bamboo/workspaces",
-    // The container must bind 0.0.0.0 so Docker can publish it, but the host
-    // publication above is loopback-only. Match Bamboo's native loopback
-    // posture: the production frontend legitimately bursts API and asset
-    // requests during startup and native loopback binds skip this limiter.
+    // Bamboo binds 0.0.0.0 inside the shared namespace. Docker publishes
+    // its port on host loopback. The frontend bursts API and asset requests
+    // during startup. Bamboo skips this limiter on a native loopback bind.
     "--env",
     "BAMBOO_RATE_LIMIT_PER_SECOND=1000",
     "--env",
@@ -1319,8 +1266,9 @@ const startBambooContainer = async (state: RuntimeState): Promise<string> => {
   }
   state.containerId = containerId;
 
-  const hostPort = await publishedBambooPort(containerId);
-  return `${state.tlsEnabled ? "https" : "http"}://127.0.0.1:${hostPort}`;
+  const { baseUrl } = await inspectRealBambooContainers(containerId, state.providerContainerId, state.runId);
+  if (state.tlsEnabled) baseUrl.protocol = "https:";
+  return baseUrl.origin;
 };
 
 const delay = async (milliseconds: number): Promise<void> =>
@@ -1602,6 +1550,33 @@ const performCleanupRuntime = async (
 ): Promise<string[]> => {
   const errors: string[] = [];
 
+  const containerTarget = state.containerId ?? state.containerName;
+  if (state.containerCreateAttempted && containerTarget) {
+    try {
+      await writeTextEvidence(
+        state,
+        "bamboo-log-tail.txt",
+        await safeContainerLogEvidence(state),
+      );
+    } catch (error) {
+      errors.push(
+        `write Bamboo log evidence: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    const cleanupError = await commandCleanupError("docker", [
+      "rm",
+      "--force",
+      containerTarget,
+    ]);
+    if (cleanupError && !isMissingDockerResource(cleanupError)) {
+      errors.push(
+        `remove container ${containerTarget.slice(0, 64)}: ${cleanupError}`,
+      );
+    }
+    state.containerId = undefined;
+    state.containerName = undefined;
+  }
+
   const providerTarget =
     state.providerContainerId ?? state.providerContainerName;
   if (state.providerContainerCreateAttempted && providerTarget) {
@@ -1655,33 +1630,6 @@ const performCleanupRuntime = async (
     }
     state.providerContainerId = undefined;
     state.providerContainerName = undefined;
-  }
-
-  const containerTarget = state.containerId ?? state.containerName;
-  if (state.containerCreateAttempted && containerTarget) {
-    try {
-      await writeTextEvidence(
-        state,
-        "bamboo-log-tail.txt",
-        await safeContainerLogEvidence(state),
-      );
-    } catch (error) {
-      errors.push(
-        `write Bamboo log evidence: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    const cleanupError = await commandCleanupError("docker", [
-      "rm",
-      "--force",
-      containerTarget,
-    ]);
-    if (cleanupError && !isMissingDockerResource(cleanupError)) {
-      errors.push(
-        `remove container ${containerTarget.slice(0, 64)}: ${cleanupError}`,
-      );
-    }
-    state.containerId = undefined;
-    state.containerName = undefined;
   }
 
   if (
@@ -1852,11 +1800,11 @@ const runtimeSummary = (
     dataMountOwnership: "single harness-created temporary root",
     exposure: `Docker ${state.tlsEnabled ? "TLS" : "HTTP"} port published on 127.0.0.1 only`,
     tlsTermination: state.tlsEnabled ? "Bamboo rustls in-process" : "none",
-    providerTransport: `sibling container sharing Bamboo's network namespace -> 127.0.0.1:${PROVIDER_CONTAINER_PORT}`,
+    providerTransport: `shared provider network namespace -> 127.0.0.1:${PROVIDER_CONTAINER_PORT}`,
     providerHostTcpExposure:
       "none (provider binds container loopback; only Bamboo port 9562 is published)",
-    providerPortBindings: "none (asserted with Docker inspect)",
-    providerNetworkMode: "container:<exact Bamboo container id> (asserted)",
+    bambooPortBinding: "9562/tcp on host loopback in the provider network (asserted with Docker inspect)",
+    bambooNetworkMode: "container:<exact provider container id> (asserted)",
     observationsExposure: "harness-owned bind-mounted JSON file",
     dockerNetworkDedicated: true,
     rateLimitPosture:
@@ -1952,6 +1900,33 @@ const emergencySignalCleanup = (
     }
   }
 
+  const containerTarget =
+    state.containerId ??
+    state.containerName ??
+    `lotus-real-bamboo-e2e-${state.runId}`;
+  if (state.containerCreateAttempted) {
+    const logs = syncDockerResult(["logs", "--tail", "120", containerTarget]);
+    if (logs.ok) {
+      try {
+        writeTextEvidenceSync(
+          state,
+          "bamboo-log-tail.txt",
+          sanitizeBambooLogEvidence(redact(logs.output, secrets)),
+        );
+      } catch (error) {
+        errors.push(
+          `write Bamboo log evidence: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    const cleanupError = syncDockerCleanupError([
+      "rm",
+      "--force",
+      containerTarget,
+    ]);
+    if (cleanupError) errors.push(`remove Bamboo container: ${cleanupError}`);
+  }
+
   const providerTarget =
     state.providerContainerId ??
     state.providerContainerName ??
@@ -1982,33 +1957,6 @@ const emergencySignalCleanup = (
     if (cleanupError) {
       errors.push(`remove provider container: ${cleanupError}`);
     }
-  }
-
-  const containerTarget =
-    state.containerId ??
-    state.containerName ??
-    `lotus-real-bamboo-e2e-${state.runId}`;
-  if (state.containerCreateAttempted) {
-    const logs = syncDockerResult(["logs", "--tail", "120", containerTarget]);
-    if (logs.ok) {
-      try {
-        writeTextEvidenceSync(
-          state,
-          "bamboo-log-tail.txt",
-          sanitizeBambooLogEvidence(redact(logs.output, secrets)),
-        );
-      } catch (error) {
-        errors.push(
-          `write Bamboo log evidence: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-    }
-    const cleanupError = syncDockerCleanupError([
-      "rm",
-      "--force",
-      containerTarget,
-    ]);
-    if (cleanupError) errors.push(`remove Bamboo container: ${cleanupError}`);
   }
 
   if (state.providerObservationsPath) {
@@ -2276,6 +2224,9 @@ const globalSetup = async (): Promise<() => Promise<void>> => {
     advanceStage(state, "creating private Docker network");
     await createPrivateNetwork(state);
 
+    advanceStage(state, "starting loopback provider and its private network namespace");
+    await startProviderContainer(state);
+
     advanceStage(state, "starting Bamboo container");
     state.baseUrl = await startBambooContainer(state);
     const remoteHostname = process.env.LOTUS_REAL_REMOTE_HOSTNAME?.trim();
@@ -2291,9 +2242,6 @@ const globalSetup = async (): Promise<() => Promise<void>> => {
     } else if (remoteHostname) {
       throw new Error("A remote hostname is invalid without Bamboo TLS");
     }
-
-    advanceStage(state, "starting loopback provider sidecar");
-    await startProviderContainer(state);
 
     advanceStage(state, "waiting for loopback provider readiness");
     await waitForProviderReadiness(state);
