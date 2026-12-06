@@ -30,6 +30,7 @@ import { sessionHasLiveWork } from "@/lib/sessionBackgroundTasks"
 import { DEFAULT_SUPERVISOR_SESSION_ID, isDefaultSupervisor } from "@/lib/supervisor"
 import type { ChatItem } from "@shared/types/chatMessages"
 import type { ChatImageAttachment } from "@/lib/chatImageAttachments"
+import type { OpenWorkSession } from "../project-work/WorkDetails"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
@@ -957,11 +958,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (projectWork() === scope) setProjectWorkError(getErrorMessage(error))
     })
   }
-  const openProjectWorkSession = async (id: string, verifyAccess: () => Promise<boolean>) => {
+  const openProjectWorkSession: OpenWorkSession = async (id, verifyAccess, isWorkCurrent) => {
     const scope = projectWork()
     const previousSession = appStore.getState().currentSessionId
     const version = ++navigationVersion
-    const isCurrent = () => scope !== null && projectWork() === scope && version === navigationVersion
+    const isCurrent = () => isWorkCurrent() && scope !== null && projectWork() === scope && version === navigationVersion
       && appStore.getState().currentSessionId === previousSession && !!appStore.getState().projects[scope.id]
     return navigateRecordedSession(id, verifyAccess, {
       isCurrent,
