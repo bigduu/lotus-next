@@ -478,6 +478,7 @@ test("creates local Agent sessions with optional Project and Section placement a
     if (index === 2) {
       await expect(dialog.getByRole("alert")).toBeVisible()
       await expect(role).toBeDisabled()
+      await expect(sectionSelect).toBeEnabled()
       await submit.click()
     }
     await expect(dialog).toBeHidden()

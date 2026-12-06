@@ -49,13 +49,13 @@ export function DiscussionDialog(props: {
     .filter(project => project.status === "active" && project.project_path_status === "configured")
     .sort((first, second) => second.updated_at.localeCompare(first.updated_at)))
   const sections = () => getProjectSections(props.sectionPreferences, projectId(), props.projects[projectId()]?.section)
+  const sectionAvailable = () => !sectionId() || sections().some(section => section.id === sectionId())
   let pendingCreate: { key: string; id: string } | undefined
 
   const action = () => text(props.member ? "discussion_edit_role" : props.binding ? "discussion_add_local_agent" : "discussion_create")
   const validSession = () => session()
     ? sessions().some(entry => entry.id === session())
-    : (creation() || !projectId() || projects().some(project => project.id === projectId())) &&
-      (!sectionId() || sections().some(section => section.id === sectionId()))
+    : (creation() || !projectId() || projects().some(project => project.id === projectId())) && sectionAvailable()
   const ready = () => Boolean(role().trim() && (props.member || (name().trim() && validSession())))
 
   const createSession = async (name: string) => {
@@ -102,10 +102,16 @@ export function DiscussionDialog(props: {
     if (busy() || !ready()) return
     const displayName = name().trim()
     const responsibility = role().trim()
+    const discussionTitle = title().trim()
     if (!props.member && !session()) {
       const encoder = new TextEncoder()
-      if (encoder.encode(displayName).length > 96 || encoder.encode(responsibility).length > 512 ||
-          displayName.includes("\0") || responsibility.includes("\0")) {
+      const invalidText = (value: string, max: number) =>
+        !value || value.includes("\0") || encoder.encode(value).length > max
+      if (!props.binding && invalidText(discussionTitle, 160)) {
+        setError(text("discussion_session_invalid_title"))
+        return
+      }
+      if (invalidText(displayName, 96) || invalidText(responsibility, 512)) {
         setError(text("discussion_session_invalid_member"))
         return
       }
@@ -127,10 +133,9 @@ export function DiscussionDialog(props: {
       if (props.binding) {
         props.onSave(await discussionsService.addMember(props.binding.group_id, settings))
       } else {
-        const name = title().trim()
-        const key = JSON.stringify([name, settings])
+        const key = JSON.stringify([discussionTitle, settings])
         if (pendingCreate?.key !== key) pendingCreate = { key, id: crypto.randomUUID() }
-        props.onSave(await discussionsService.create(pendingCreate.id, name, settings))
+        props.onSave(await discussionsService.create(pendingCreate.id, discussionTitle, settings))
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : text("discussion_write_failed"))
@@ -172,8 +177,11 @@ export function DiscussionDialog(props: {
               </label>
               <Show when={projectId()}>
                 <label class={label}>{text("discussion_session_section")}
-                  <select class={field} disabled={bindingAttempted()} value={sectionId()} onChange={event => setSectionId(event.currentTarget.value)}>
+                  <select class={field} value={sectionId()} onChange={event => setSectionId(event.currentTarget.value)}>
                     <option value="">{text("discussion_session_no_section")}</option>
+                    <Show when={!sectionAvailable()}>
+                      <option value={sectionId()} disabled>{text("sidebar_section_select_target")}</option>
+                    </Show>
                     <For each={sections()}>{section => <option value={section.id}>{section.name}</option>}</For>
                   </select>
                 </label>

@@ -62,6 +62,7 @@ export const uiZhCn = {
   "discussion_session_no_section": "不指定分区",
   "discussion_session_section_failed": "会话已创建，请重试保存分区。",
   "discussion_session_invalid_member": "请缩短显示名或角色说明。UTF-8 长度上限分别为 96 和 512 字节。",
+  "discussion_session_invalid_title": "请输入讨论组名称，UTF-8 长度最多 160 字节。",
   "discussion_display_name": "成员显示名",
   "discussion_role": "Agent 角色与职责",
   "discussion_wake": "被 @ 时唤醒 Agent",
