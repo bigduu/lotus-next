@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, GitFork, MessageSquarePlus, Pencil, RotateCcw, Trash2 } from "@lucide/solid"
+import { Copy, Ellipsis, GitFork, MessageSquarePlus, MessageSquareText, Pencil, RotateCcw, Trash2 } from "@lucide/solid"
 import { createMemo, For, onSettled, Show } from "solid-js"
 import i18n from "@shared/i18n/runtime"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
@@ -103,19 +103,29 @@ export function MessageActions(props: {
             </DropdownMenuItem>
           </Show>
           <Show when={user()} fallback={
-            <Show when={props.controller.isRegenerable(props.target.key)}>
-              <DropdownMenuItem disabled={!props.controller.allows("regenerate", props.target)}
-                onSelect={() => props.controller.regenerate(selected())}>
-                <RotateCcw aria-hidden="true" />{text("regenerate_3221a042")}
-              </DropdownMenuItem>
-            </Show>
+            <>
+              <Show when={props.controller.supportsAnswerRetry(props.target)}>
+                <DropdownMenuItem disabled={!props.controller.allows("retryAnswer", props.target)}
+                  onSelect={() => props.controller.beginAnswerRetry(selected())}>
+                  <MessageSquareText aria-hidden="true" />{text("answer_retry_action")}
+                </DropdownMenuItem>
+              </Show>
+              <Show when={props.controller.isRegenerable(props.target.key)}>
+                <DropdownMenuItem disabled={!props.controller.allows("regenerate", props.target)}
+                  onSelect={() => props.controller.regenerate(selected())}>
+                  <RotateCcw aria-hidden="true" />{text("regenerate_3221a042")}
+                </DropdownMenuItem>
+              </Show>
+            </>
           }>
             <DropdownMenuItem disabled={!props.controller.allows("edit", props.target)}
               onSelect={() => props.controller.beginEdit(selected())}>
               <Pencil aria-hidden="true" />{text("edit_and_resend_f857c444")}
             </DropdownMenuItem>
           </Show>
-          <Show when={user() || props.controller.isRegenerable(props.target.key)}><DropdownMenuSeparator /></Show>
+          <Show when={user() || props.controller.supportsAnswerRetry(props.target) || props.controller.isRegenerable(props.target.key)}>
+            <DropdownMenuSeparator />
+          </Show>
           <DropdownMenuItem variant="destructive" disabled={!props.controller.allows("delete", props.target)}
             onSelect={() => props.controller.remove(selected())}>
             <Trash2 aria-hidden="true" />{text("delete_2f9daa82")}
