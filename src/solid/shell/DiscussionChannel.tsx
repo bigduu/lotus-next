@@ -1,6 +1,6 @@
-import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound, X } from "@lucide/solid"
+import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js"
-import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
+import { discussionMentionNames, discussionServerOrigin, discussionsService, prepareDiscussionPost, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { isApiError } from "@services/api"
 import { DiscussionGuestError, discussionInvitationUrl, type DiscussionGuest, type DiscussionPermissions } from "@services/discussionGuests"
@@ -9,7 +9,7 @@ import { Button } from "../ui/button"
 import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
-import { Textarea } from "../ui/textarea"
+import { createDiscussionRecipients, DiscussionMentionInput, DiscussionRecipientChips } from "./DiscussionMentionInput"
 import { VirtualHistory } from "../history/VirtualHistory"
 import { createStickyHistoryFollow } from "../chat/history/createStickyHistoryFollow"
 import { createUiLocale, createUiText } from "./uiText"
@@ -29,6 +29,7 @@ function Avatar(props: { name: string; human?: boolean; primary?: boolean }) {
 export function DiscussionChannel(props: {
   binding: DiscussionBinding
   guestAccess: boolean
+  multipleMentions: boolean
   sidebarCollapsed: boolean
   onOpenSidebar: () => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
@@ -45,7 +46,7 @@ export function DiscussionChannel(props: {
   const [readError, setReadError] = createSignal("")
   const [actionError, setActionError] = createSignal("")
   const [draft, setDraft] = createSignal("")
-  const [mention, setMention] = createSignal("")
+  const recipients = createDiscussionRecipients(() => props.multipleMentions)
   const [sending, setSending] = createSignal(false)
   const [rosterOpen, setRosterOpen] = createSignal(false)
   const [inviting, setInviting] = createSignal(false)
@@ -68,7 +69,6 @@ export function DiscussionChannel(props: {
   })
   const primary = (id: string) => id === props.binding.member.id
   const sessionLink = (id: string) => props.binding.local_members?.find(link => link.member_id === id)
-  const recipient = createMemo(() => members().find(member => member.id === mention()))
   const controller = new AbortController()
   let cursor = 0
   let pending: DiscussionPost | undefined
@@ -119,11 +119,8 @@ export function DiscussionChannel(props: {
   const send = async (event: SubmitEvent) => {
     event.preventDefault()
     const body = draft().trim()
-    const target = mention() || null
     if (!body || sending()) return
-    if (pending?.text !== body || pending.mention !== target) {
-      pending = { text: body, mention: target, operation_id: crypto.randomUUID() }
-    }
+    pending = prepareDiscussionPost(body, recipients.ids(), pending)
     setSending(true)
     props.onSending(true)
     setActionError("")
@@ -131,7 +128,7 @@ export function DiscussionChannel(props: {
       await discussionsService.post(groupId, pending)
       pending = undefined
       setDraft("")
-      setMention("")
+      recipients.clear()
       sticky.resume()
       await refresh()
     } catch (error) {
@@ -174,7 +171,6 @@ export function DiscussionChannel(props: {
       rosterRevision += 1
       props.onBindingChange(binding)
       setMembers(previous => previous.filter(entry => entry.id !== member.id))
-      if (mention() === member.id) setMention("")
       setRemoval(undefined)
       await refresh()
     } catch (error) {
@@ -277,7 +273,7 @@ export function DiscussionChannel(props: {
         </div></Show>}
         renderEntry={entry => {
           const message = () => entry().message
-          const target = () => message().mention_name ?? members().find(member => member.id === message().post.mention)?.name
+          const targets = () => discussionMentionNames(message(), members())
           const agent = () => message().kind === "agent"
           const mine = () => !agent() && primary(message().author.id)
           const author = () => mine() ? text("discussion_you") : message().author.name
@@ -309,8 +305,9 @@ export function DiscussionChannel(props: {
                 <p class={cn("mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]", mine()
                   ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2 text-base leading-7"
                   : "text-[15px] leading-relaxed")}>
-                  <Show when={target()}>{name => <strong class="rounded bg-teal-500/12 px-1.5 py-0.5 font-medium text-teal-800 dark:text-teal-200">@{name()}</strong>}</Show>
-                  {target() ? " " : ""}{message().post.text}
+                  <For each={targets()}>{name => <>
+                    <strong class="rounded bg-teal-500/12 px-1.5 py-0.5 font-medium text-teal-800 dark:text-teal-200">@{name}</strong>{" "}
+                  </>}</For>{message().post.text}
                 </p>
               </div>
             </div>
@@ -326,26 +323,20 @@ export function DiscussionChannel(props: {
       <Show when={readError()}><p role="status" class="pb-2 text-sm text-destructive">{readError()}</p></Show>
       <Show when={actionError()}><p role="alert" class="pb-2 text-sm text-destructive">{actionError()}</p></Show>
       <form class="min-w-0 rounded-2xl border border-input bg-card px-2 pb-2 focus-within:border-ring/50" onSubmit={send}>
-        <Show when={recipient()}>{member => <div class="px-2 pt-2">
-          <button type="button" class="inline-flex max-w-full items-center gap-1.5 rounded-md bg-teal-500/12 px-2 py-1 text-xs font-medium text-teal-800 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-200"
-            onClick={() => setMention("")} disabled={sending()} aria-label={text("discussion_clear_mention", { v0: member().name })}>
-            <span class="truncate">@{member().name}</span><X class="size-3 shrink-0" />
-          </button>
-        </div>}</Show>
-        <Textarea ref={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1} maxlength={4096} aria-label={text("discussion_message")}
-          placeholder={text("discussion_write_to", { v0: props.binding.title })} value={draft()} onInput={event => setDraft(event.currentTarget.value)} disabled={sending()}
-          onKeyDown={event => {
-            if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return
-            event.preventDefault()
-            event.currentTarget.form?.requestSubmit()
-          }} />
+        <DiscussionRecipientChips members={recipients.selected()} disabled={sending()}
+          label={name => text("discussion_clear_mention", { v0: name })} onRemove={recipients.remove} />
+        <DiscussionMentionInput inputRef={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1}
+          label={text("discussion_message")} suggestionLabel={text("discussion_guest_mention")}
+          placeholder={text("discussion_write_to", { v0: props.binding.title })} value={draft()}
+          members={members()} selected={recipients.ids()} onInput={setDraft} onMention={recipients.add} disabled={sending()}
+          onEnter={form => form?.requestSubmit()} />
         <div class="flex items-center justify-between gap-2 px-1">
           <DropdownMenu placement="top-start">
             <DropdownMenuTrigger as={Button} type="button" size="icon" variant="ghost" class="size-8 text-muted-foreground" aria-label={text("discussion_mention")}
               disabled={sending() || !members().length}><AtSign class="size-4" /></DropdownMenuTrigger>
             <DropdownMenuContent class="max-h-56 max-w-72 overflow-y-auto">
               <For each={members()} keyed={member => member.id}>{member => <DropdownMenuItem onSelect={() => {
-                setMention(member().id)
+                recipients.add(member())
                 requestAnimationFrame(() => editor?.focus())
               }}>@{member().name}</DropdownMenuItem>}</For>
             </DropdownMenuContent>

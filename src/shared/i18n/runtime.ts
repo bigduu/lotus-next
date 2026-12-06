@@ -1,5 +1,4 @@
 import i18n from "i18next";
-import { discussionGuestUi } from "./resources/discussionGuestUi";
 import { loadBaseResource } from "./resources";
 import {
   APP_LOCALE_STORAGE_KEY,
@@ -82,8 +81,8 @@ const loadLocaleResource = (locale: AppLocale): Promise<TranslationResource> => 
       throw new Error(`No i18n resource loader registered for locale: ${locale}`);
     }
 
-    const resource = await builder();
-    return { translation: deepMerge(resource.translation, { ui: discussionGuestUi[locale] }) };
+    const [resource, { discussionUi }] = await Promise.all([builder(), import("./resources/discussionUi")]);
+    return { translation: deepMerge(resource.translation, { ui: discussionUi[locale] }) };
   })();
 
   localeResourceCache.set(locale, promise);

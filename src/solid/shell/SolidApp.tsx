@@ -8,7 +8,10 @@ import { getErrorMessage } from "@services/api/errors"
 import { SESSION_CONTENT_SEARCH_FEATURE } from "@services/chat/sessionContentSearch"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
-import { DISCUSSIONS_FEATURE, discussionsService, type DiscussionBinding, type DiscussionMember } from "@services/discussions"
+import {
+  DISCUSSIONS_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
+  discussionsService, type DiscussionBinding, type DiscussionMember,
+} from "@services/discussions"
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -331,6 +334,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const workbenchState = workbench.state
   const supportsSideChat = createExternalSnapshot(onBackendFeatures, () => backendSupports(SIDE_CHAT_FEATURE))
   const supportsDiscussionGuests = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_GUESTS_FEATURE))
+  const supportsMultipleDiscussionMentions = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_MULTI_MENTIONS_FEATURE))
+  const supportsDiscussionParticipation = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_PARTICIPATION_FEATURE))
   const backendSupportsDiscussions = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSIONS_FEATURE))
   const supportsDiscussions = () => props.ownerAccess && backendSupportsDiscussions()
   createEffect(supportsDiscussions, (supported) => {
@@ -1231,7 +1236,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <Show when={discussionId()} keyed>
           {groupId => <Show when={discussionBindings().find(entry => entry.group_id === groupId)}>{binding => (
             <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
-              <DiscussionChannel binding={binding()} guestAccess={supportsDiscussionGuests()} sidebarCollapsed={sidebarCollapsed()}
+              <DiscussionChannel binding={binding()} guestAccess={supportsDiscussionGuests()} multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
                 onOpenSidebar={openSidebar}
                 onSending={setDiscussionSending}
                 onAddMember={() => setDiscussionSetup({ binding: binding() })}
@@ -1587,6 +1592,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <Loading fallback={null}>
           <DiscussionDialog binding={setup.binding} member={setup.member}
             sessions={chat.chats.filter(entry => entry.kind === "root" && !isDefaultSupervisor(entry))}
+            autoParticipation={supportsDiscussionParticipation()}
+            projects={projects()} sectionPreferences={sections.preferences()}
             currentSession={currentSession() ?? undefined} onClose={() => setDiscussionSetup(null)} onSave={binding => {
               saveDiscussionBinding(binding)
               setDiscussionSetup(null)
