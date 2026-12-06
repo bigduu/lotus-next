@@ -52,6 +52,18 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
   let reading = false
   let historyBox: HTMLElement | undefined
   let pending: DiscussionPost | undefined
+  let draftRevision = 0
+  let pendingRevision = -1
+
+  const editDraft = (value: string) => {
+    if (value !== draft()) draftRevision += 1
+    setDraft(value)
+  }
+  const editRecipients = (edit: () => void) => {
+    const before = mentions.ids()
+    edit()
+    if (mentions.ids() !== before) draftRevision += 1
+  }
 
   const cleanInvite = () => {
     if (!code()) return
@@ -77,6 +89,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
       if (readToken(storageKey) === token()) saveToken(storageKey, null)
       setToken(null)
       setMember(undefined)
+      pending = undefined
       clearHistory()
       setSharing(false)
       setError("lost")
@@ -157,22 +170,23 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
   const send = async (event: SubmitEvent) => {
     event.preventDefault()
     const credential = token()
-    const submittedDraft = draft()
-    const submittedMentions = mentions.ids()
-    const message = submittedDraft.trim()
+    const message = draft().trim()
     if (!credential || !message || busy()) return
     const canRead = member()?.permissions.read
-    if (!canRead && pending?.text === message && (pending.mention || pending.mentions?.length)) {
+    const revision = draftRevision
+    const retry = revision === pendingRevision ? pending : undefined
+    if (!canRead && retry && (retry.mention || retry.mentions?.length)) {
       setError("denied")
       return
     }
-    pending = prepareDiscussionPost(message, canRead ? submittedMentions : [], pending)
+    pending = retry ?? prepareDiscussionPost(message, canRead ? mentions.ids() : [], pending)
+    pendingRevision = revision
     setBusy(true)
     setError(null)
     try {
       await discussionGuestService.post(group, credential, pending, controller.signal)
       pending = undefined
-      if (draft() === submittedDraft && mentions.ids() === submittedMentions) {
+      if (draftRevision === revision) {
         setDraft("")
         mentions.clear()
       }
@@ -279,20 +293,20 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
           <form class="mx-auto grid w-full max-w-4xl gap-2 px-5 pb-4" onSubmit={send}>
             <Show when={current().permissions.read}>
               <DiscussionRecipientChips members={mentions.selected()}
-                label={name => text("discussion_clear_mention", { v0: name })} onRemove={mentions.remove} />
+                label={name => text("discussion_clear_mention", { v0: name })} onRemove={id => editRecipients(() => mentions.remove(id))} />
             </Show>
             <DiscussionMentionInput label={text("discussion_guest_message")} placeholder={text("discussion_guest_message")}
               suggestionLabel={text("discussion_guest_mention")} rows={2} value={draft()}
               members={current().permissions.read ? members().filter(entry => entry.id !== current().member.id) : []}
-              selected={mentions.ids()} onInput={setDraft} onMention={mentions.add} />
+              selected={mentions.ids()} onInput={editDraft} onMention={member => editRecipients(() => mentions.add(member))} />
             <div class="flex items-center justify-end gap-2">
               <Show when={current().permissions.read}>
                 <select class="min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm"
                   aria-label={text("discussion_guest_mention")} value={multipleMentions() ? "" : mentions.ids()[0] ?? ""}
                   onChange={event => {
                     const choice = members().find(member => member.id === event.currentTarget.value)
-                    if (choice) mentions.add(choice)
-                    else if (!multipleMentions()) mentions.clear()
+                    if (choice) editRecipients(() => mentions.add(choice))
+                    else if (!multipleMentions()) editRecipients(mentions.clear)
                     if (multipleMentions()) event.currentTarget.value = ""
                   }}>
                   <option value="">@ {text("discussion_guest_mention")}</option>

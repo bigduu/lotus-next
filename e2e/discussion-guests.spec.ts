@@ -237,6 +237,13 @@ test("lets a guest with roster access type @ and target multiple members", async
   await expect(page.getByRole("alert")).toBeVisible()
   await expect(page.getByText(builder.role, { exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "移除对 Builder 的点名" })).toBeVisible()
+  permission.read = false
+  await expect(page.getByRole("combobox", { name: "点名成员" })).toHaveCount(0)
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(page.getByRole("alert")).toHaveText("你的来宾身份没有这项权限。")
+  expect(attempts).toHaveLength(1)
+  permission.read = true
+  await expect(page.getByRole("combobox", { name: "点名成员" })).toBeVisible()
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect(draft).toHaveValue("")
   expect(attempts).toHaveLength(2)
