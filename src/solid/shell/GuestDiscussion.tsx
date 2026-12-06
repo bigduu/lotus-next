@@ -6,12 +6,12 @@ import {
   DiscussionGuestError, discussionGuestService, discussionInvitationUrl,
   type DiscussionMembership, type DiscussionPermissions, type GuestDiscussionAddress,
 } from "@services/discussionGuests"
-import type { DiscussionMember, DiscussionMessage, DiscussionPost } from "@services/discussions"
+import { discussionMentionNames, prepareDiscussionPost, type DiscussionMember, type DiscussionMessage, type DiscussionPost } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
-import { Textarea } from "../ui/textarea"
 import { DiscussionGuestInvite } from "./DiscussionGuestForms"
+import { createDiscussionRecipients, DiscussionMentionInput, DiscussionRecipientChips } from "./DiscussionMentionInput"
 import { createUiLocale, createUiText } from "./uiText"
 
 function readToken(key: string) {
@@ -40,7 +40,8 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
   const [code, setCode] = createSignal(address?.code ?? null)
   const [name, setName] = createSignal("")
   const [draft, setDraft] = createSignal("")
-  const [mention, setMention] = createSignal("")
+  const multipleMentions = () => member()?.multi_mentions === true
+  const mentions = createDiscussionRecipients(multipleMentions)
   const [messages, setMessages] = createSignal<DiscussionMessage[]>([])
   const [members, setMembers] = createSignal<DiscussionMember[]>([])
   const [sharing, setSharing] = createSignal(false)
@@ -64,7 +65,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
   const clearHistory = () => {
     setMessages([])
     setMembers([])
-    setMention("")
+    mentions.clear()
     setLoaded(false)
     cursor = 0
   }
@@ -106,7 +107,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
           const page = await discussionGuestService.read(group, credential, cursor, controller.signal)
           if (controller.signal.aborted || token() !== credential) return
           setMembers(page.members)
-          if (mention() && !page.members.some(member => member.id === mention())) setMention("")
+          mentions.keepAvailable(page.members)
           setLoaded(true)
           const last = page.messages.at(-1)
           if (!last || last.sequence <= cursor) break
@@ -158,21 +159,18 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
     event.preventDefault()
     const credential = token()
     const submittedDraft = draft()
-    const submittedMention = mention()
+    const submittedMentions = mentions.ids()
     const message = submittedDraft.trim()
     if (!credential || !message || busy()) return
-    const target = member()?.permissions.read ? submittedMention || null : null
-    if (pending?.text !== message || pending.mention !== target) {
-      pending = { operation_id: crypto.randomUUID(), text: message, mention: target }
-    }
+    pending = prepareDiscussionPost(message, member()?.permissions.read ? submittedMentions : [], pending)
     setBusy(true)
     setError(null)
     try {
       await discussionGuestService.post(group, credential, pending, controller.signal)
       pending = undefined
-      if (draft() === submittedDraft && mention() === submittedMention) {
+      if (draft() === submittedDraft && mentions.ids() === submittedMentions) {
         setDraft("")
-        setMention("")
+        mentions.clear()
       }
       await refresh()
     } catch (failure) {
@@ -262,7 +260,9 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
                     <time datetime={message.created_at}>{new Date(message.created_at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}</time>
                   </div>
                   <div class={cn("mt-1 whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-left text-sm", mine() ? "bg-primary/10" : "bg-muted")}>
-                    <Show when={message.mention_name}>{target => <span class="mr-1 rounded bg-teal-500/12 px-1 text-teal-800 dark:text-teal-200">@{target()}</span>}</Show>
+                    <For each={discussionMentionNames(message, members())}>{target =>
+                      <span class="mr-1 rounded bg-teal-500/12 px-1 text-teal-800 dark:text-teal-200">@{target}</span>}
+                    </For>
                     {message.post.text}
                   </div>
                 </article>
@@ -273,12 +273,24 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
         <Show when={error()}><p role="alert" class="px-5 py-2 text-sm text-destructive">{errorText()}</p></Show>
         <Show when={current().permissions.post}>
           <form class="mx-auto grid w-full max-w-4xl gap-2 px-5 pb-4" onSubmit={send}>
-            <Textarea aria-label={text("discussion_guest_message")} placeholder={text("discussion_guest_message")}
-              maxlength={4096} rows={2} value={draft()} onInput={event => setDraft(event.currentTarget.value)} />
+            <Show when={current().permissions.read && multipleMentions()}>
+              <DiscussionRecipientChips ids={mentions.ids()} members={members()}
+                label={name => text("discussion_clear_mention", { v0: name })} onRemove={mentions.remove} />
+            </Show>
+            <DiscussionMentionInput label={text("discussion_guest_message")} placeholder={text("discussion_guest_message")}
+              suggestionLabel={text("discussion_guest_mention")} rows={2} value={draft()}
+              members={current().permissions.read ? members().filter(entry => entry.id !== current().member.id) : []}
+              selected={mentions.ids()} onInput={setDraft} onMention={mentions.add} />
             <div class="flex items-center justify-end gap-2">
               <Show when={current().permissions.read}>
                 <select class="min-w-0 rounded-md border bg-background px-2 py-1.5 text-sm"
-                  aria-label={text("discussion_guest_mention")} value={mention()} onChange={event => setMention(event.currentTarget.value)}>
+                  aria-label={text("discussion_guest_mention")} value={multipleMentions() ? "" : mentions.ids()[0] ?? ""}
+                  onChange={event => {
+                    const choice = event.currentTarget.value
+                    if (choice) mentions.add(choice)
+                    else if (!multipleMentions()) mentions.clear()
+                    if (multipleMentions()) event.currentTarget.value = ""
+                  }}>
                   <option value="">@ {text("discussion_guest_mention")}</option>
                   <For each={members().filter(entry => entry.id !== current().member.id)} keyed={entry => entry.id}>{entry =>
                     <option value={entry().id}>{entry().name}</option>
