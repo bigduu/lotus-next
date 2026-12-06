@@ -84,3 +84,41 @@ test("a failed initial root read triggers prompt index recovery", async ({ page 
   await expect(page.getByText(savedText, { exact: true })).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
+
+test("ordinary feed changes refresh once after the foreground restore", async ({ page }) => {
+  const observation = await install(page)
+  await page.clock.install()
+  let feed: WebSocketRoute | undefined
+  await page.routeWebSocket("**/v2/stream", socket => {
+    socket.onMessage(raw => {
+      const frame = JSON.parse(String(raw))
+      if (frame.type === "hello") socket.send(JSON.stringify({ type: "welcome" }))
+      if (frame.type === "subscribe" && frame.ch === "feed") feed = socket
+    })
+  })
+  let releaseRoot!: () => void
+  const delayedRoot = new Promise<void>(resolve => { releaseRoot = resolve })
+  let rootReads = 0
+  await page.route("**/api/v1/sessions?*", async route => {
+    if (new URL(route.request().url()).searchParams.get("kind") !== "root") return route.fallback()
+    if (++rootReads === 1) await delayedRoot
+    return route.fallback()
+  })
+  try {
+    await page.goto(standaloneScenario.entryUrl, { waitUntil: "domcontentloaded" })
+    await expect.poll(() => [Boolean(feed), rootReads]).toEqual([true, 1])
+    const newId = "new-session-during-startup"
+    feed!.send(JSON.stringify({ ch: "feed", seq: 1, event: {
+      seq: 1, ts: "2026-10-19T08:00:00Z", session_id: newId,
+      event: { type: "session_created", session_id: newId },
+    } }))
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("lotus_account_feed_cursor_v1"))).toBe("1")
+    await page.clock.fastForward(450)
+    expect(rootReads).toBe(1)
+  } finally {
+    releaseRoot()
+  }
+  await expect(page.getByText(savedText, { exact: true })).toBeVisible()
+  await expect.poll(() => rootReads).toBe(2)
+  expect(observation.pageErrors).toEqual([])
+})
