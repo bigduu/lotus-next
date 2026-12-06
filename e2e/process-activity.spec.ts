@@ -767,6 +767,7 @@ test("completed history merges tools and reasoning while preserving each assista
   await expect(processes.nth(1).locator("[data-process-brief]")).toHaveText(thirdReasoning)
   await expect(transcript.locator("[data-process-shimmer]")).toHaveCount(0)
   const firstProcess = processes.first()
+  await expect(firstProcess.locator("[data-tool-call-entry]")).toHaveCount(0)
   await firstProcess.locator("[data-process-toggle]").click()
   const size = () => transcript.evaluate((element) => {
     const user = element.querySelector('[data-history-entry-key="message-saved-user"]')!.getBoundingClientRect()

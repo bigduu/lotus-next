@@ -169,6 +169,41 @@ describe("session title authority", () => {
 });
 
 describe("lazy session index loading", () => {
+  it("overlaps full-size root windows while checking ordered membership twice", async () => {
+    const all = Array.from({ length: 3001 }, (_, index) => summary(`s-${index}`));
+    const firstWindow = deferred<void>();
+    let waiting = true;
+    const listSessions = vi.fn(async ({ offset = 0, limit = 1000 }: ListSessionsQuery = {}) => {
+      if (offset === 1000 && waiting) {
+        waiting = false;
+        await firstWindow.promise;
+      }
+      const end = Math.min(offset + limit, all.length);
+      return { sessions: all.slice(offset, end), total: all.length, offset, limit, next_offset: end < all.length ? end : undefined };
+    });
+    const reading = listAllSessionPages({ kind: "root" }, { listSessions });
+    try {
+      await vi.waitFor(() => expect(listSessions.mock.calls.map(([query]) => query?.offset)).toEqual([0, 1000, 2000, 3000]));
+    } finally {
+      firstWindow.resolve();
+    }
+    await expect(reading).resolves.toEqual(all);
+    expect(listSessions.mock.calls.map(([query]) => query?.offset)).toEqual([0, 1000, 2000, 3000, 0, 1000, 2000, 3000]);
+  });
+
+  it("resumes the server cursor after an inconsistent prefetched window", async () => {
+    const all = Array.from({ length: 2001 }, (_, index) => summary(`s-${index}`));
+    let changed = false;
+    const listSessions = vi.fn(async ({ offset = 0, limit = 1000 }: ListSessionsQuery = {}) => {
+      const end = Math.min(offset + limit, all.length);
+      const total = offset === 2000 && !changed ? all.length + 1 : all.length;
+      if (offset === 2000) changed = true;
+      return { sessions: all.slice(offset, end), total, offset, limit, next_offset: end < total ? end : undefined };
+    });
+    await expect(listAllSessionPages({ kind: "root" }, { listSessions })).resolves.toEqual(all);
+    expect(listSessions.mock.calls.map(([query]) => query?.offset)).toEqual([0, 1000, 2000, 1000, 2000, 0, 1000, 2000]);
+  });
+
   it.each([
     { count: 1000, serverLimit: 1000, offsets: [0] },
     { count: 1001, serverLimit: 1000, offsets: [0, 1000, 0, 1000] },

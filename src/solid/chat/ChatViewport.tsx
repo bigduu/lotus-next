@@ -67,6 +67,7 @@ export function ChatViewport(props: {
   const sticky = createStickyHistoryFollow(!initialReadingAnchor)
   const [aligningSource, setAligningSource] = createSignal(false)
   const [openKeys, setOpenKeys] = createSignal<ReadonlySet<string>>(new Set())
+  const [revealTurnKey, setRevealTurnKey] = createSignal<string>()
   const disclosure = {
     isOpen: (key: string) => openKeys().has(key),
     toggle: (key: string) => setOpenKeys((previous) => {
@@ -219,7 +220,10 @@ export function ChatViewport(props: {
     viewport: () => viewport,
     scrollTo: () => scrollToEntry,
     loadEarlier: loadEarlierPage,
-    openTurn: (key) => setOpenKeys((previous) => previous.has(key) ? previous : new Set([...previous, key])),
+    openTurn: (key) => {
+      setRevealTurnKey(key)
+      setOpenKeys((previous) => previous.has(key) ? previous : new Set([...previous, key]))
+    },
     onAlign: (active) => {
       setAligningSource(active)
       if (active) sticky.pause()
@@ -287,7 +291,7 @@ export function ChatViewport(props: {
                   {(time) => <HistoryTimestamp time={time()} now={historyNow()} />}
                 </Show>
                 <div data-history-reading-content="">
-                  <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme}
+                  <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme} revealTurnKey={revealTurnKey()}
                     onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess}
                     onInspectBackgroundCommand={inspectionScope() ? openCommand : undefined} />
                 </div>

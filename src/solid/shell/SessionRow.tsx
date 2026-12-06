@@ -29,7 +29,6 @@ const actionsButtonClass = [
 
 export function SessionRow(props: {
   chat: ChatItem
-  deferActions?: boolean
   priority?: boolean
   active: boolean
   unread: boolean
@@ -60,7 +59,7 @@ export function SessionRow(props: {
   const [approachedActions, setApproachedActions] = createSignal(false)
   // Keep the real trigger after first use so closing motion and focus restoration can finish.
   const mountActions = createMemo<boolean>((previous) =>
-    previous || !props.deferActions || approachedActions() || context.open())
+    previous || approachedActions() || context.open())
   let focusedAction: HTMLButtonElement | undefined
   const actionsClass = () => cn(actionsButtonClass, props.selection && "hidden")
   const actionsStyle = () => props.active ? { opacity: "1" } : undefined
