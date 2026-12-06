@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, onSettled, type Accessor } from "solid-js"
 import { getErrorMessage, isApiError } from "@services/api"
 import { ticketClient } from "@services/tickets/client"
-import { projectBoardClient, type ProjectBoardPage } from "@services/tickets/projectBoard"
+import { projectBoardClient, ProjectBoardPlanningUnavailable, type ProjectBoardPage, type ProjectBoardPlanningQuery } from "@services/tickets/projectBoard"
 import type { SprintFilter } from "@services/tickets/sprints"
 import { createUiText } from "../shell/uiText"
 
@@ -9,19 +9,52 @@ export function createProjectWorkBoard(
   projectId: Accessor<string>, includeCancelled: Accessor<boolean>,
   filter: Accessor<SprintFilter | null>, owner: Accessor<boolean>,
   canRefresh: (displayed: ProjectBoardPage) => boolean,
+  planning: Accessor<ProjectBoardPlanningQuery | undefined>,
 ) {
   const text = createUiText()
   const [revision, setRevision] = createSignal(0)
   const [page, setPage] = createSignal<ProjectBoardPage | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
+  const access = createMemo(() => ({ projectId: projectId(), owner: owner() }))
+  const [planningSupport, setPlanningSupport] = createSignal<{ access: ReturnType<typeof access>; supported: boolean }>()
+  const supportsPlanning = () => {
+    const known = planningSupport()
+    return known?.access === access() ? known.supported : null
+  }
+  const confirmedPlanning = createMemo(() => supportsPlanning() === true ? planning() : undefined)
   const scope = createMemo(() => ({
-    projectId: projectId(), cancelled: includeCancelled(), filter: filter(), owner: owner(), revision: revision(),
+    ...access(), access: access(), cancelled: includeCancelled(), filter: filter(), planning: confirmedPlanning(), revision: revision(),
   }))
   let active: { scope: ReturnType<typeof scope>; controller: AbortController; paging: boolean; checking: boolean } | undefined
   let pendingLoadedRefresh: (() => boolean) | undefined
   const current = (read: NonNullable<typeof active>) =>
     read === active && !read.controller.signal.aborted && scope() === read.scope
+  const readPage = (read: NonNullable<typeof active>, previous?: ProjectBoardPage) => {
+    const { projectId, cancelled, filter, planning } = read.scope
+    const args = [projectId, cancelled, previous, read.controller.signal, filter] as const
+    return planning ? projectBoardClient.page(...args, planning) : projectBoardClient.page(...args)
+  }
+  const publish = (read: NonNullable<typeof active>, next: ProjectBoardPage) => {
+    setPlanningSupport({ access: read.scope.access, supported: next.project_board_planning_v1 === true })
+    setPage(next)
+  }
+  const recoverPlanning = async (read: NonNullable<typeof active>, failure: unknown, stillCurrent = () => current(read)) => {
+    if (!read.scope.planning || !stillCurrent()) return false
+    if (!(failure instanceof ProjectBoardPlanningUnavailable)) {
+      // Older Hosts may reject the new fields before returning a board envelope.
+      if (!isApiError(failure) || ![400, 422].includes(failure.status)) return false
+      const { projectId, cancelled, filter } = read.scope
+      try {
+        const probe = await projectBoardClient.page(projectId, cancelled, undefined, read.controller.signal, filter)
+        if (probe.project_board_planning_v1 === true) return false
+      } catch { return false }
+    }
+    if (!stillCurrent()) return false
+    // Scope changes and starts a fresh page without the old filters or cursor.
+    setPlanningSupport({ access: read.scope.access, supported: false })
+    return true
+  }
   const refresh = () => {
     active?.controller.abort()
     setPage(null)
@@ -35,9 +68,10 @@ export function createProjectWorkBoard(
     setError(null)
     setBusy(query.owner)
     if (query.owner) {
-      void projectBoardClient.page(query.projectId, query.cancelled, undefined, read.controller.signal, query.filter)
-        .then((next) => { if (current(read)) setPage(next) })
-        .catch((failure) => {
+      void readPage(read)
+        .then((next) => { if (current(read)) publish(read, next) })
+        .catch(async (failure) => {
+          if (await recoverPlanning(read, failure)) return
           if (current(read)) setError(isApiError(failure) && failure.status === 404
             ? text("project_work_unsupported") : getErrorMessage(failure))
         })
@@ -48,12 +82,10 @@ export function createProjectWorkBoard(
   const readLoadedPages = async (
     read: NonNullable<typeof active>, minimumRows: number, stillCurrent: () => boolean,
   ) => {
-    const { projectId, cancelled, filter } = read.scope
-    const signal = read.controller.signal
-    let next = await projectBoardClient.page(projectId, cancelled, undefined, signal, filter)
+    let next = await readPage(read)
     // Rebuild the loaded rows from one newer immutable snapshot.
     while (stillCurrent() && next.next_cursor && next.data.rows.length < minimumRows) {
-      next = await projectBoardClient.page(projectId, cancelled, next, signal, filter)
+      next = await readPage(read, next)
     }
     return next
   }
@@ -70,9 +102,9 @@ export function createProjectWorkBoard(
     setBusy(true)
     try {
       const next = await readLoadedPages(read, previous.data.rows.length, stillCurrent)
-      if (stillCurrent()) { setPage(next); setError(null) }
+      if (stillCurrent()) { publish(read, next); setError(null) }
     } catch (failure) {
-      if (stillCurrent()) setError(getErrorMessage(failure))
+      if (!await recoverPlanning(read, failure, stillCurrent) && stillCurrent()) setError(getErrorMessage(failure))
     } finally {
       if (current(read)) setBusy(false)
     }
@@ -105,10 +137,11 @@ export function createProjectWorkBoard(
       const next = await readLoadedPages(read, previous.data.rows.length, stillCurrent)
       if (stillCurrent()
         && (next.snapshot.authority_epoch !== previous.snapshot.authority_epoch || next.snapshot.seq >= previous.snapshot.seq)) {
-        setPage(next)
+        publish(read, next)
         setError(null)
       }
-    } catch {
+    } catch (failure) {
+      await recoverPlanning(read, failure, stillCurrent)
       // Keep the displayed snapshot available while a background read retries.
     } finally {
       read.checking = false
@@ -130,12 +163,10 @@ export function createProjectWorkBoard(
     read.paging = true
     setBusy(true)
     try {
-      const next = await projectBoardClient.page(
-        read.scope.projectId, read.scope.cancelled, firstPages, read.controller.signal, read.scope.filter,
-      )
-      if (current(read)) { setPage(next); setError(null) }
+      const next = await readPage(read, firstPages)
+      if (current(read)) { publish(read, next); setError(null) }
     } catch (failure) {
-      if (!current(read)) return
+      if (await recoverPlanning(read, failure) || !current(read)) return
       // An expired immutable cursor requires a new board snapshot.
       if (isApiError(failure) && [409, 410].includes(failure.status)) refresh()
       else setError(getErrorMessage(failure))
@@ -158,6 +189,7 @@ export function createProjectWorkBoard(
       const value = busy()
       return owner() && (active?.scope !== scope() || value)
     },
+    supportsPlanning,
     refresh,
     refreshLoaded,
     loadMore,

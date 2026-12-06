@@ -965,7 +965,7 @@ const prepareProjectWorkspaces = async (state: RuntimeState): Promise<void> => {
     "bamboo",
     "workspaces",
   );
-  const workspaces = ["", "primary", "secondary", "ui-primary", "dream", "sprints", "sprints/board", "sprints/other"]
+  const workspaces = ["", "primary", "secondary", "ui-primary", "dream", "sprints", "sprints/board", "sprints/other", "sprints/planning"]
     .map((workspace) => path.join(projectWorkspacesRoot, workspace));
   for (const workspace of workspaces) {
     await mkdir(workspace, { recursive: true, mode: 0o700 });

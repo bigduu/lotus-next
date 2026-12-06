@@ -97,6 +97,64 @@ function WorkRequestFeedback(props: {
   )
 }
 
+export function ProjectWorkQueryFields(props: {
+  query: WorkPlanningQuery
+  copy: WorkControlCopy
+  disabled?: boolean
+  defaultOrderLabel?: string
+  onChange: (query: WorkPlanningQuery) => void
+}) {
+  const id = createUniqueId()
+  const board = () => props.defaultOrderLabel !== undefined
+  const labelClass = () => board() ? "min-w-0 flex-[1_1_9rem] space-y-1 text-xs" : "min-w-0 space-y-1"
+  const update = (query: Partial<WorkPlanningQuery>) => props.onChange({ ...props.query, ...query })
+  return (
+    <fieldset disabled={props.disabled} aria-labelledby={id}
+      class={board() ? "flex min-w-0 flex-wrap gap-2" : "grid min-w-0 gap-3 border-t pt-3 sm:grid-cols-2"}>
+      <legend id={id} class={board() ? "sr-only" : "px-1 font-medium"}>{props.copy.query}</legend>
+      <label class={labelClass()}>
+        <span>{props.copy.order}</span>
+        <select class={controlClass} data-testid={board() ? "project-work-order" : undefined}
+          value={props.query.order ?? ""} onChange={(event) => {
+            const select = event.currentTarget
+            update({ order: select.value ? select.value as NonNullable<WorkPlanningQuery["order"]> : null })
+            select.value = props.query.order ?? ""
+          }}>
+          <Show when={board()}><option value="">{props.defaultOrderLabel}</option></Show>
+          <option value="updated">{props.copy.orderUpdated}</option>
+          <option value="priority">{props.copy.orderPriority}</option>
+          <option value="expected_completion">{props.copy.orderDeadline}</option>
+        </select>
+      </label>
+      <label class={labelClass()}>
+        <span>{props.copy.filterPriority}</span>
+        <select class={controlClass} data-testid={board() ? "project-work-priority-filter" : undefined}
+          value={props.query.priority ?? "all"} onChange={(event) => {
+            const select = event.currentTarget
+            update({ priority: select.value === "all" ? null : select.value as WorkPlanningDraft["priority"] })
+            select.value = props.query.priority ?? "all"
+          }}>
+          <option value="all">{props.copy.allPriorities}</option>
+          <For each={workPriorities}>{(priority) => <option value={priority}>{props.copy.priorities[priority]}</option>}</For>
+        </select>
+      </label>
+      <label class={labelClass()}>
+        <span>{props.copy.filterDeadline}</span>
+        <select class={controlClass} data-testid={board() ? "project-work-deadline-filter" : undefined}
+          value={props.query.deadline} onChange={(event) => {
+            const select = event.currentTarget
+            update({ deadline: select.value as WorkPlanningQuery["deadline"] })
+            select.value = props.query.deadline
+          }}>
+          <option value="any">{props.copy.anyDeadline}</option>
+          <option value="overdue" disabled={deadlineInstant(props.query.asOf) === null}>{props.copy.overdueOnly}</option>
+          <Show when={!board()}><option value="unset">{props.copy.unsetOnly}</option></Show>
+        </select>
+      </label>
+    </fieldset>
+  )
+}
+
 export function ProjectWorkPlanningControls(props: ProjectWorkPlanningControlsProps) {
   const id = createUniqueId()
   const copy = () => props.copy
@@ -112,7 +170,6 @@ export function ProjectWorkPlanningControls(props: ProjectWorkPlanningControlsPr
   const editReason = () => !props.owner ? copy().ownerRequired : !props.editCapability.available ? props.editCapability.reason || copy().unsupported
     : props.current === null ? copy().unsupported : !commandMatches(props.command, props.work) ? copy().unavailableContext : null
   const updateDraft = (value: Partial<WorkPlanningDraft>) => props.onDraftChange({ ...props.draft, ...value })
-  const updateQuery = (query: Partial<WorkPlanningQuery>) => props.onQueryChange({ ...props.query, ...query })
   const save = () => {
     const planning = value(), command = props.command
     if (writable() && planning && !unchanged() && command) void guard.send(command.operationId, () => props.onSavePlanning(planning, command))
@@ -159,45 +216,7 @@ export function ProjectWorkPlanningControls(props: ProjectWorkPlanningControlsPr
         <Button type="submit" size="sm" disabled={!writable() || !value() || unchanged()}>{copy().savePlanning}</Button>
       </form>
       <WorkRequestFeedback status={props.request} guard={guard} copy={copy()} onReload={props.onReload} onReconcile={props.onReconcile} />
-      <fieldset disabled={!props.queryCapability.available} aria-labelledby={`${id}-query`} class="grid min-w-0 gap-3 border-t pt-3 sm:grid-cols-2">
-        <legend id={`${id}-query`} class="px-1 font-medium">{copy().query}</legend>
-        <label class="min-w-0 space-y-1">
-          <span>{copy().order}</span>
-          <select class={controlClass} value={props.query.order} onChange={(event) => {
-            const select = event.currentTarget
-            updateQuery({ order: select.value as WorkPlanningQuery["order"] })
-            select.value = props.query.order
-          }}>
-            <option value="updated">{copy().orderUpdated}</option><option value="priority">{copy().orderPriority}</option>
-            <option value="expected_completion">{copy().orderDeadline}</option>
-          </select>
-        </label>
-        <label class="min-w-0 space-y-1">
-          <span>{copy().filterPriority}</span>
-          <select class={controlClass} value={props.query.priority ?? "all"} onChange={(event) => {
-            const select = event.currentTarget
-            const priority = select.value
-            updateQuery({ priority: priority === "all" ? null : priority as WorkPlanningDraft["priority"] })
-            select.value = props.query.priority ?? "all"
-          }}>
-            <option value="all">{copy().allPriorities}</option>
-            <For each={workPriorities}>{(priority) => <option value={priority}>{copy().priorities[priority]}</option>}</For>
-          </select>
-        </label>
-        <label class="min-w-0 space-y-1">
-          <span>{copy().filterDeadline}</span>
-          <select class={controlClass} value={props.query.deadline}
-            onChange={(event) => {
-              const select = event.currentTarget
-              updateQuery({ deadline: select.value as WorkPlanningQuery["deadline"] })
-              select.value = props.query.deadline
-            }}>
-            <option value="any">{copy().anyDeadline}</option>
-            <option value="overdue" disabled={deadlineInstant(props.query.asOf) === null}>{copy().overdueOnly}</option>
-            <option value="unset">{copy().unsetOnly}</option>
-          </select>
-        </label>
-      </fieldset>
+      <ProjectWorkQueryFields disabled={!props.queryCapability.available} query={props.query} copy={copy()} onChange={props.onQueryChange} />
       <p class="text-xs text-muted-foreground">{copy().serverQueryHelp}</p>
       <Show when={!props.queryCapability.available}>
         <p role="status" class="text-xs text-muted-foreground">{capabilityReason(props.queryCapability, copy().unsupported)}</p>
