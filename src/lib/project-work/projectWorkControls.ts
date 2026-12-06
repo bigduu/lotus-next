@@ -48,6 +48,8 @@ type WorkIdentity = { id: string; generation: number; recordRevision: number; st
 
 export interface ProjectWorkPlanningControlsProps {
   work: WorkIdentity
+  editorOnly?: boolean
+  reviewDraft?: boolean
   current: WorkPlanningValue | null
   draft: WorkPlanningDraft
   query: WorkPlanningQuery
@@ -58,6 +60,7 @@ export interface ProjectWorkPlanningControlsProps {
   request: WorkRequestStatus
   copy: WorkControlCopy
   onDraftChange: (value: WorkPlanningDraft) => void
+  onDraftPatch?: (value: Partial<WorkPlanningDraft>) => void
   onQueryChange: (query: WorkPlanningQuery) => void
   onSavePlanning: (value: WorkPlanningValue, context: WorkCommandContext) => Promise<WorkRequestReceipt>
   onReload: () => void
@@ -133,10 +136,10 @@ export function planningValue(draft: WorkPlanningDraft): WorkPlanningValue | nul
   if (value && deadlineInstant(value) === null) return null
   return { priority: draft.priority, expectedCompletionAt: value || null }
 }
-export function commandMatches(context: WorkCommandContext | null | undefined, work: { id: string; generation: number; recordRevision: number }): context is WorkCommandContext {
+export function commandMatches(context: WorkCommandContext | null | undefined, work: { id: string; generation: number; recordRevision: number }, minimumGeneration: 0 | 1 = 1): context is WorkCommandContext {
   return !!context?.operationId && context.workId === work.id && context.generation === work.generation
     && context.recordRevision === work.recordRevision && !!context.binding?.scope_id
-    && Number.isSafeInteger(context.generation) && context.generation >= 1
+    && Number.isSafeInteger(context.generation) && context.generation >= minimumGeneration
     && Number.isSafeInteger(context.recordRevision) && context.recordRevision >= 1
     && !!context.binding.supervisor_session_id && Number.isSafeInteger(context.binding.binding_revision) && context.binding.binding_revision >= 1
     && Number.isSafeInteger(context.expectedSeq) && context.expectedSeq >= 0
