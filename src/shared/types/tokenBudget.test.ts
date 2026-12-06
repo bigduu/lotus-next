@@ -59,6 +59,8 @@ describe("effective context pressure", () => {
     { window_tokens: 96_000, usage_percent: 80 },
     { ...pressure, estimated_input_tokens: null },
     { ...pressure, trigger_tokens: -1 },
+    { ...pressure, window_tokens: { toString: null } },
+    { ...pressure, trigger_tokens: { toString: null } },
   ])("uses legacy utilization when the pressure snapshot is invalid", (invalid) => {
     const payload = { ...legacyUsage, context_pressure: invalid } as unknown as TokenBudgetUsage
     const usage = mapTokenBudgetUsage(payload)!

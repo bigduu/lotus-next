@@ -134,10 +134,11 @@ export function mapTokenBudgetUsage(usage?: AgentTokenBudgetUsage | null): Token
 
   const pressure = usage.context_pressure;
   if (
-    pressure && pressure.window_tokens > 0
-    && pressure.trigger_tokens <= pressure.window_tokens
+    pressure
     && [pressure.estimated_input_tokens, pressure.window_tokens, pressure.usage_percent, pressure.trigger_tokens]
       .every((value) => Number.isFinite(value) && value >= 0)
+    && pressure.window_tokens > 0
+    && pressure.trigger_tokens <= pressure.window_tokens
   ) {
     tokenUsage.contextPressure = {
       estimatedInputTokens: pressure.estimated_input_tokens,
