@@ -261,6 +261,7 @@ export function Sidebar(props: Props) {
   }
   const projectMode = () => grouping() === "project"
   const boardProjects = createMemo(() => Object.values(props.projects))
+  const projectDragAvailable = () => projectMode() && props.ownerAccess && boardProjects().some((project) => project.status === "active")
   let boardMenuTrigger: HTMLButtonElement | undefined
   let selectedBoardProject: string | undefined
   const openBoardAfterProjectChoice = (event: Event) => {
@@ -980,7 +981,7 @@ export function Sidebar(props: Props) {
           <Show when={!rootChats().length}>
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
-          <Show when={projectMode() && props.ownerAccess} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
+          <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
             <Loading fallback={<div inert aria-busy="true">
               <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
             </div>}>

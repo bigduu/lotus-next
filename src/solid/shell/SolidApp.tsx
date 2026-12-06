@@ -1426,10 +1426,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               changes={fileChangeSummary()} sources={environmentSources()} hasEarlier={prefix().canRead} historyStatus={historyStatus()}
               subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={setImage} />
           </Show>
-          <Show when={!showHome()} fallback={<Loading fallback={null}>
-            <HomeDashboard chats={chat.chats} onOpenSession={(id) => { void select(id).catch(openError) }}
-              onPickTemplate={(prefill) => { appStore.getState().setInputContent("", prefill); focusComposer() }} onDescribeTask={focusComposer} />
-          </Loading>}>
+          <Show when={!showHome()} fallback={
+            <Show when={chat.booted}>
+              <Loading fallback={null}>
+                <HomeDashboard chats={chat.chats} onOpenSession={(id) => { void select(id).catch(openError) }}
+                  onPickTemplate={(prefill) => { appStore.getState().setInputContent("", prefill); focusComposer() }} onDescribeTask={focusComposer} />
+              </Loading>
+            </Show>
+          }>
           <Show when={sessionView()} keyed>{(session) => (
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue}
               canWithdrawGuidance={!composerUsesSemanticIngress()} theme={theme().themeMode}
