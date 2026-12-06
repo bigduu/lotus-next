@@ -35,9 +35,6 @@ GITHUB_TEMPLATE = re.compile(r"\.github/(?:ISSUE_TEMPLATE|PULL_REQUEST_TEMPLATE)
 # These are the active delivery and verification entry points.
 # npm publishes the root README with the package.
 OWNED_DOCUMENTS = (
-    "docs/browser-test-shards.md",
-    "docs/ci-workflow-audit.md",
-    "docs/delivery-workflow.md",
     "docs/delivery.md",
     "docs/demos/README.md",
     "docs/verification.md",

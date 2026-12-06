@@ -6,7 +6,7 @@
 
 *品牌插画，不是软件截图。莲花象征清澈与美。*
 
-**在浏览器或 Bodhi 桌面应用里跟进 agent 的工作。** Lotus Next 是 [Bamboo](https://github.com/bigduu/Bamboo-agent) 的 React 界面，Bamboo 是 [Zenith](https://github.com/bigduu/Zenith) 本地 AI agent 套件的核心。它把会话、工具活动、权限请求和运行时设置放在同一个地方。
+**在浏览器或 Bodhi 桌面应用里跟进 agent 的工作。** Lotus Next 是 [Bamboo](https://github.com/bigduu/Bamboo-agent) 的 SolidJS 2 界面，Bamboo 是 [Zenith](https://github.com/bigduu/Zenith) 本地 AI agent 套件的核心。它把会话、工具活动、权限请求和运行时设置放在同一个地方。
 
 如果你已经在运行 Bamboo，可以直接用浏览器界面；也可以安装 [Bodhi](https://github.com/bigduu/Bodhi-AI/releases/latest)，用桌面外壳来管理引擎。Lotus Next 只提供界面；agent 由 Bamboo 运行，并连接你配置的模型 provider 和工具。
 
@@ -64,25 +64,12 @@ Lotus Next 是当前 Bamboo/Bodhi 源码使用的标准界面。旧的 Lotus 前
 
 ## 运行时与本地化
 
-界面使用标准的 `/api/v1` REST 调用，以及一个共享的 `/v2/stream` WebSocket（默认 JSON，可选 MessagePack）。浏览器构建和 Tauri 运行时适配器负责选择后端地址；只提供静态文件并不能替代 Bamboo。
-
-`VITE_BACKEND_BASE_URL` 以及新的浏览器端地址覆盖，接受纯 HTTP(S) origin 或精确的 `/api/v1`。不要使用旧的 `/v1` 别名。不要把凭据放进公开的 `VITE_*` 构建变量。推荐从 Bamboo 的 origin 提供生产界面；远程托管需要相应的后端认证和安全传输配置。
-
-i18next 运行时注册了 `en-US`、`zh-CN`、`zh-TW`、`fr-FR`、`ja-JP` 和 `hi-IN`，按需加载，缺失时回退到 `en-US`。部分较新的界面仍有硬编码的中文文字；这并不表示本地化已经完整。
+单独托管前端时，用 `VITE_BACKEND_BASE_URL` 配置 Bamboo 地址。
+[运行时端点规则](src/runtime/runtimeConfig.ts) · [可用语言](src/shared/i18n/runtime.ts)
 
 ## 开发与验证
 
-```bash
-npm run type-check
-npm run test:run
-npm run verify
-npx playwright install chromium
-npm run test:e2e:built
-```
-
-`verify` 会检查类型、lint、单元测试、架构、构建和包内容。浏览器测试套件在桌面、平板和手机视口下测试构建产物。它的确定性测试数据与连接真实 Bamboo 的验收流程是分开的；两者都不代表做过实体设备或公网测试。
-
-隔离的真实运行时测试、不可变的已发布制品检查和清单验证，见[验证与打包](docs/verification.md)；构建体积限制见[包体积检查](scripts/bundle-budget.mjs)。这些是给贡献者的检查，不是安装 Bodhi 的前提条件。
+[验证命令](docs/verification.md) · [交付](docs/delivery.md)
 
 ## 许可证
 

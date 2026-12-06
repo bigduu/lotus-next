@@ -52,7 +52,8 @@ class SourceDocumentationTest(unittest.TestCase):
 
     def test_new_plan_audit_and_prose_outside_docs_are_rejected(self):
         files = ("docs/design/implementation-plan.md", "docs/AUDIT.MD",
-                 "notes.mdwn", "docs/ROADMAP", "planning/README.md")
+                 "notes.mdwn", "docs/ROADMAP", "planning/README.md",
+                 "docs/browser-test-shards.md", "docs/ci-workflow-audit.md", "docs/delivery-workflow.md")
         for name in files:
             self.add(name)
         self.save()
