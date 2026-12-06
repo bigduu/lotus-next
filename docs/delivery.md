@@ -185,6 +185,11 @@ assigns a version-specific `chat-cutover-VERSION` npm tag. Bamboo consumes the
 verified package by exact version. The publisher checks the tag and immutable
 registry bytes after upload. The published-Bamboo workflow uses `latest`.
 
+After protected Main admits the paired `2026.12.5` release, dispatch
+`promote-paired-npm-tag.yml` from protected Dev with the merged Main PR number.
+It verifies the Main merge, original publisher provenance and registry archive,
+then selects the existing version as `latest` and verifies both dist-tags.
+
 The formal artifact must identify the commit actually built from the frozen
 release. A later main merge is separate promotion evidence. Equal source trees
 do not make different commit IDs or artifacts interchangeable. Never spoof

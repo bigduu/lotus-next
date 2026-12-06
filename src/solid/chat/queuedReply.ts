@@ -3,6 +3,7 @@ import { agentClient, type ChatResponse, type SessionSummary } from "@services/c
 import { mapHistoryMessagesToUi } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
 import { appStore } from "@shared/store/appStore/state"
 import type { ChatItem } from "@shared/types/chatMessages"
+import { runtimeNoticeFromMetadata } from "@/lib/chat/runtimeNotices"
 
 export function queuedInputId(receipt?: ChatResponse): string | undefined {
   if (!receipt || receipt.run_id || (receipt.status !== "queued" && receipt.status !== "accepted")) return undefined
@@ -18,7 +19,9 @@ function hasFinalAnswerBeforeNextInput(messages: ChatItem["messages"], start: nu
   for (let index = start; index < messages.length; index++) {
     const message = messages[index]
     if (message.role === "user") break
-    if (message.role === "assistant" && message.type === "text" && message.phase !== "commentary" && message.content.trim()) return true
+    if (message.role !== "assistant" || message.type !== "text" || message.phase === "commentary") continue
+    if (runtimeNoticeFromMetadata(message.metadata, message.content)) continue
+    if (message.content.trim() || message.images?.length) return true
   }
   return false
 }

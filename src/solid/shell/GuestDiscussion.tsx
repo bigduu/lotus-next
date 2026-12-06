@@ -157,9 +157,11 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
   const send = async (event: SubmitEvent) => {
     event.preventDefault()
     const credential = token()
-    const message = draft().trim()
+    const submittedDraft = draft()
+    const submittedMention = mention()
+    const message = submittedDraft.trim()
     if (!credential || !message || busy()) return
-    const target = member()?.permissions.read ? mention() || null : null
+    const target = member()?.permissions.read ? submittedMention || null : null
     if (pending?.text !== message || pending.mention !== target) {
       pending = { operation_id: crypto.randomUUID(), text: message, mention: target }
     }
@@ -168,8 +170,10 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
     try {
       await discussionGuestService.post(group, credential, pending, controller.signal)
       pending = undefined
-      setDraft("")
-      setMention("")
+      if (draft() === submittedDraft && mention() === submittedMention) {
+        setDraft("")
+        setMention("")
+      }
       await refresh()
     } catch (failure) {
       reconcileAccess(failure)

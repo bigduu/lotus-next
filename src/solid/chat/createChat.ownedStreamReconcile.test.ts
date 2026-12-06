@@ -379,6 +379,49 @@ describe("Solid owned streams without a terminal frame", () => {
     expect(agentClient.execute).not.toHaveBeenCalled()
   })
 
+  it("keeps a queued input pending when a background wait notice is marked final", async () => {
+    publish({ isRunning: false })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "queued-user" })
+    const chat = await submit()
+    const notice = {
+      id: "waiting", content: "Moved command `test` to background monitoring.",
+      phase: "final_answer" as const,
+      metadata: { runtime_kind: "background_exec_wait", exec_session_id: "test" },
+    }
+    const user = { id: "queued-user", role: "user" as const, content: "inspect the worktree", createdAt: at }
+    await settleChat(() => publish({ messages: [user,
+      { ...notice, role: "assistant", type: "text", createdAt: at },
+    ] }))
+    expect(chat.sending).toBe(true)
+
+    vi.mocked(agentClient.getHistory).mockResolvedValueOnce({ session_id: id, cursor_found: true, is_delta: true, truncated: false,
+      messages: [{ ...notice, role: "assistant", created_at: at }] })
+    await advance(5_000)
+    expect(chat.sending).toBe(true)
+
+    await settleChat(() => publish({ messages: [user,
+      { id: "answer", role: "assistant", type: "text", phase: "final_answer", content: "The test passed.", createdAt: at },
+    ] }))
+    expect(chat.sending).toBe(false)
+  })
+
+  it("recovers an image-only queued reply from the submitted cursor", async () => {
+    publish({ isRunning: false })
+    vi.mocked(agentClient.sendMessage).mockResolvedValueOnce({ session_id: id, status: "queued", message_id: "queued-user" })
+    const chat = await submit()
+    const baseline = history().mock.calls.length
+    const url = "https://example.invalid/answer.png"
+    const readCursor = vi.mocked(agentClient.getHistory)
+    readCursor.mockResolvedValueOnce({ session_id: id, cursor_found: true, is_delta: true, truncated: false, messages: [
+      { id: "queued-image", role: "assistant", phase: "final_answer", content: "", created_at: at,
+        content_parts: [{ type: "image_url", image_url: { url } }] },
+    ] })
+    await advance(5_000)
+    expect(chat.sending).toBe(false)
+    expect(history()).toHaveBeenCalledTimes(baseline + 1)
+    expect(readCursor.mock.calls[0]?.slice(0, 2)).toEqual([id, { requireCursor: "queued-user" }])
+  })
+
   it("uses the submitted cursor when a long queued tool turn has paged out its input", async () => {
     publish({ isRunning: false, historyWindow: { startIndex: 205, beforeMessageId: "page-start", messageIds: ["latest"] },
       messages: [{ id: "latest", role: "assistant", type: "text", content: "A later turn", createdAt: at }] })
