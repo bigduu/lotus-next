@@ -198,6 +198,12 @@ export interface TokenBudgetUsage {
     cache_read_input_tokens: number;
     retained_from_previous_call?: boolean;
   };
+  context_pressure?: {
+    estimated_input_tokens: number;
+    window_tokens: number;
+    usage_percent: number;
+    trigger_tokens: number;
+  };
 }
 
 export type SessionCompactionReceipt =
