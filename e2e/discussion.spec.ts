@@ -348,6 +348,7 @@ test("creates local Agent sessions with optional Project and Section placement a
   const created = new Map<string, Omit<ReturnType<typeof root>, "project_id"> & { project_id: string | null }>()
   const createAttempts: string[] = []
   const memberRequests = new Map<string, DiscussionSettings>()
+  const memberUpdates: { role: string; auto_participate?: boolean }[] = []
   const members: DiscussionMember[] = [implementer]
   const binding: DiscussionBinding = {
     group_id: group, title, member: implementer, can_add_members: true, can_manage_members: true,
@@ -428,9 +429,10 @@ test("creates local Agent sessions with optional Project and Section placement a
     }
     if (path.startsWith(`/api/v1/discussions/${group}/members/`) && request.method() === "PATCH") {
       const member = binding.local_members.find(entry => path.endsWith("/" + entry.member_id))!
-      const update = request.postDataJSON() as { role: string; auto_participate: boolean }
-      expect(update.role).toBe("检查自己的部分并在群里同步。")
-      member.auto_participate = update.auto_participate
+      const update = request.postDataJSON() as (typeof memberUpdates)[number]
+      memberUpdates.push(update)
+      if (update.auto_participate !== undefined) member.auto_participate = update.auto_participate
+      members.find(entry => entry.id === member.member_id)!.role = update.role
       return route.fulfill({ json: binding })
     }
     if (path === "/api/v1/discussions/" + group) {
@@ -515,7 +517,22 @@ test("creates local Agent sessions with optional Project and Section placement a
   await settings.getByRole("checkbox", { name: participation }).uncheck()
   await settings.getByRole("button", { name: "保存", exact: true }).click()
   await expect(settings).toBeHidden()
-  expect(binding.local_members.at(-1)?.auto_participate).toBe(false)
+  const lastAgent = binding.local_members.at(-1)!
+  expect(lastAgent.auto_participate).toBe(false)
+
+  lastAgent.auto_participate = true
+  await rosterButton.click()
+  await editButton.click()
+  await expect(settings.getByRole("checkbox", { name: participation })).toBeChecked()
+  lastAgent.auto_participate = false
+  await settings.getByLabel("Agent 角色与职责").fill("更新角色，保留当前参与设置。")
+  await settings.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(settings).toBeHidden()
+  expect(memberUpdates).toEqual([
+    { role: "检查自己的部分并在群里同步。", auto_participate: false },
+    { role: "更新角色，保留当前参与设置。" },
+  ])
+  expect(lastAgent.auto_participate).toBe(false)
   await rosterButton.click()
   await page.getByRole("button", { name: `打开 ${names[2]} 的会话` }).click()
   await expect(page.getByRole("heading", { name: names[2], exact: true })).toBeVisible()
