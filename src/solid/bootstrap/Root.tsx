@@ -20,9 +20,11 @@ import { ComposerDraftOriginContext } from "./composerDraftOrigin"
 
 const OwnerAccessContext = createContext(false)
 const BambooVersionContext = createContext<string | null>(null)
+const BambooCapabilitiesContext = createContext<readonly string[]>([])
 
 export const useOwnerAccess = () => useContext(OwnerAccessContext)
 export const useBambooVersion = () => useContext(BambooVersionContext)
+export const useBambooCapabilities = () => useContext(BambooCapabilitiesContext)
 
 const GuestDiscussion = lazy(
   () => i18nReady.then(() => import("../shell/GuestDiscussion")),
@@ -49,6 +51,7 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
   }
   const [draftOrigin, setDraftOrigin] = createSignal<string | null>(null)
   const [bambooVersion, setBambooVersion] = createSignal<string | null>(null)
+  const [capabilities, setCapabilities] = createSignal<readonly string[]>([])
   const endDraftScope = () => {
     setDraftOrigin(null)
     discardComposerDrafts()
@@ -62,8 +65,9 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
       }
       setView(next)
     },
-    onReadyRequestState: (state, version) => {
+    onReadyRequestState: (state, version, advertised) => {
       setBambooVersion(version ?? null)
+      setCapabilities(advertised)
       const origin = resolveComposerDraftOrigin(
         state, runtime.endpointSource === "tauri-sidecar", window.location, Boolean(window.opener) || window.top !== window,
       )
@@ -146,9 +150,11 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
         {(current) => (
           <OwnerAccessContext value={current.ownerAccess}>
             <BambooVersionContext value={bambooVersion()}>
-              <ComposerDraftOriginContext value={draftOrigin}>
-                {props.renderApp(current.ownerAccess)}
-              </ComposerDraftOriginContext>
+              <BambooCapabilitiesContext value={capabilities()}>
+                <ComposerDraftOriginContext value={draftOrigin}>
+                  {props.renderApp(current.ownerAccess)}
+                </ComposerDraftOriginContext>
+              </BambooCapabilitiesContext>
             </BambooVersionContext>
           </OwnerAccessContext>
         )}

@@ -1112,9 +1112,10 @@ export function createChat(
     store.selectSession(id)
     // A cached transcript can already match an older summary. Only a new
     // history read can confirm what this visit showed.
-    void store.loadChatHistory(id, { throwOnError: true }).then(() => {
+    return store.loadChatHistory(id, { throwOnError: true }).then(() => {
       setSelectionHistory((current) => current === visit ? null : current)
-    }, () => { /* Keep waiting for fresh history for this visit. */ })
+      return true
+    }, () => false)
   }
 
   // Restored ordinary identities are scoped to this tab's same generation.

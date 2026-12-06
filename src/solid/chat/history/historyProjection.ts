@@ -370,8 +370,23 @@ export function collectSideChatSourceKeys(entries: readonly MessageHistoryEntry[
   return keys
 }
 
-/** Quotes can address stored rows folded into another virtual entry. */
-export function findSideChatSourceEntry(entries: readonly MessageHistoryEntry[], id: string): MessageHistoryEntry | undefined {
-  const matches = (item: RenderItem) => item.kind === "msg" && item.m.id === id && Boolean(sideChatSourceText(item.m))
-  return entries.find(({ item }) => item.kind === "collapsedTurn" ? item.items.some(matches) : matches(item))
+/** Stored messages can be folded into another virtual entry. */
+export function findHistoryMessageEntry(
+  entries: readonly MessageHistoryEntry[], id: string, requireQuoteSource: boolean,
+): { entry: MessageHistoryEntry; rowId: string } | undefined {
+  const matches = (item: RenderItem): item is Extract<RenderItem, { kind: "msg" }> => {
+    if (item.kind !== "msg") return false
+    const message = item.m
+    if (requireQuoteSource) return message.id === id && Boolean(sideChatSourceText(message))
+    if (isToolMessage(message)) return false
+    // An assistant response with tool calls renders its text under a separate
+    // row ID. Search matches still use the original Host message ID.
+    return message.id === id || (message.role === "assistant" && message.type === "text"
+      && message.metadata?.backendMessageId === id)
+  }
+  for (const entry of entries) {
+    const items = entry.item.kind === "collapsedTurn" ? entry.item.items : [entry.item]
+    const match = items.find(matches)
+    if (match) return { entry, rowId: match.m.id }
+  }
 }

@@ -1,11 +1,12 @@
 import { createEffect } from "solid-js"
 import type { ScrollToHistoryEntry } from "../../history/VirtualHistory"
 
-import { findSideChatSourceEntry, type MessageHistoryEntry } from "./historyProjection"
+import { findHistoryMessageEntry, type MessageHistoryEntry } from "./historyProjection"
 
 export interface HistoryRevealRequest {
   id: string
   token: number
+  source: "side-chat" | "search"
 }
 
 type HistoryRevealOptions = {
@@ -74,8 +75,8 @@ export function createHistoryReveal(options: HistoryRevealOptions) {
   let handled: { sessionId: string; token: number } | undefined
   createEffect(() => {
     const request = options.request()
-    return [options.sessionId(), request?.id, request?.token] as const
-  }, ([sessionId, id, token]) => {
+    return [options.sessionId(), request?.id, request?.token, request?.source] as const
+  }, ([sessionId, id, token, source]) => {
     if (!sessionId || !id || token === undefined || (handled?.sessionId === sessionId && handled.token === token)) return
     const request = new AbortController()
     const current = () => !request.signal.aborted && options.sessionId() === sessionId
@@ -84,10 +85,10 @@ export function createHistoryReveal(options: HistoryRevealOptions) {
     const reveal = async () => {
       const attempted = new Set<string>()
       while (current()) {
-        const entry = findSideChatSourceEntry(options.entries(), id)
-        if (entry) {
+        const match = findHistoryMessageEntry(options.entries(), id, source === "side-chat")
+        if (match) {
           options.onAlign(true)
-          try { return await alignSource(options, entry, id, current, request.signal) }
+          try { return await alignSource(options, match.entry, match.rowId, current, request.signal) }
           finally { if (current()) options.onAlign(false) }
         }
         const cursor = options.before()

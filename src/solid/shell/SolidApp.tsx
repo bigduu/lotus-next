@@ -5,6 +5,7 @@ import { agentClient } from "@services/chat/AgentService"
 import { feedConnectionIdentity } from "@services/chat/v2Stream"
 import { getBackendStorageScope } from "@services/api"
 import { getErrorMessage } from "@services/api/errors"
+import { SESSION_CONTENT_SEARCH_FEATURE } from "@services/chat/sessionContentSearch"
 import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
 import { DISCUSSIONS_FEATURE, discussionsService, type DiscussionBinding, type DiscussionMember } from "@services/discussions"
@@ -33,8 +34,10 @@ import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
+import { useBambooCapabilities } from "../bootstrap/Root"
 import type { PendingSideChatIntent, SideChatIntent } from "@/lib/sideChatIntent"
 import { ChatViewport } from "../chat/ChatViewport"
+import type { HistoryRevealRequest } from "../chat/history/createHistoryReveal"
 import type { MessageNotice } from "../chat/message-actions/createMessageActions"
 import { ComposerPanel } from "../chat/ComposerPanel"
 import { createGuidanceQueue } from "../chat/guidance/createGuidanceQueue"
@@ -113,6 +116,7 @@ const MIN_PROJECT_WORK_SPLIT_WIDTH = 880
 
 export function SolidApp(props: { ownerAccess: boolean }) {
   const text = createUiText()
+  const messageSearchEnabled = useBambooCapabilities().includes(SESSION_CONTENT_SEARCH_FEATURE)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>("general")
   const [projectsOpen, setProjectsOpen] = createSignal(false)
@@ -366,7 +370,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
   type SideChatScope = NonNullable<ReturnType<typeof sideChatScope>>
   const [sideChatIntent, setSideChatIntent] = createSignal<(PendingSideChatIntent & { scope: SideChatScope }) | null>(null)
-  const [sideChatReveal, setSideChatReveal] = createSignal<{ scope: SideChatScope; id: string; token: number } | null>(null)
+  const [historyReveal, setHistoryReveal] = createSignal<HistoryRevealRequest & (
+    { source: "side-chat"; scope: SideChatScope } | { source: "search"; visit: ReturnType<typeof sessionView> }
+  )>()
+  const currentHistoryReveal = () => {
+    const request = historyReveal()
+    if (!request || !chatPageVisible() || (mobileSidebar() && sidebarOpen())) return undefined
+    const current = request.source === "search" ? request.visit === sessionView() : request.scope === sideChatScope()
+    return current ? request : undefined
+  }
+  let historyRevealToken = 0
   let sideChatToken = 0
   const visibleWorkbenchTools = () => workbenchState().tools.filter((tab) =>
     (tab !== "side-chat" || sideChatScope() !== null) && (tab !== "work" || workEnabled()),
@@ -752,7 +765,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const revealSideChatSource = (scope: SideChatScope, id: string) => {
     if (sideChatScope() !== scope || appStore.getState().currentSessionId !== scope.sourceId) return
     if (!docked()) workbench.capture().setField("open", false)
-    setSideChatReveal({ scope, id, token: ++sideChatToken })
+    setHistoryReveal({ source: "side-chat", scope, id, token: ++historyRevealToken })
   }
   const closeSuccessor = (key: string) => {
     const visible = visibleTabOrder()
@@ -830,21 +843,36 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (booted) void appStore.getState().loadProjects().catch(openError)
   })
 
-  const select = async (id: string) => {
+  const select = async (id: string, messageId?: string) => {
     if (discussionSending()) return
     const version = ++navigationVersion
+    const revealToken = ++historyRevealToken
+    setHistoryReveal(undefined)
     setPaletteOpen(false)
     const previousSession = appStore.getState().currentSessionId
-    if (id === DEFAULT_SUPERVISOR_SESSION_ID) {
+    if (!messageId && id === DEFAULT_SUPERVISOR_SESSION_ID) {
       await agentClient.ensureDefaultSupervisor()
       if (!await appStore.getState().restoreSession(id)) throw new Error(text("workflow_run_not_found"))
       if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
+    }
+    if (messageId && !appStore.getState().chats.some((item) => item.id === id)) {
+      const restored = await appStore.getState().restoreSession(id)
+      if (version !== navigationVersion || revealToken !== historyRevealToken
+        || previousSession !== appStore.getState().currentSessionId) return
+      if (!restored) throw new Error(text("session_content_search_message_unavailable"))
     }
     setDiscussionId(null)
     setNewSession(null)
     const bindingSession = projectWork()?.executionSession
     if (projectWorkFull() || (bindingSession && bindingSession.id !== id)) setProjectWork(null)
-    chat.select(id)
+    const loaded = chat.select(id)
+    if (!messageId) return
+    const ready = await loaded
+    const visit = sessionView()
+    if (version !== navigationVersion || revealToken !== historyRevealToken
+      || visit.id !== id || appStore.getState().currentSessionId !== id || !chatPageVisible()) return
+    if (!ready) throw new Error(text("session_content_search_message_unavailable"))
+    setHistoryReveal({ source: "search", visit, id: messageId, token: revealToken })
   }
   const openDiscussion = (binding: DiscussionBinding) => {
     if (!supportsDiscussions() || discussionSending()) return
@@ -1061,7 +1089,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           suspended={settingsOpen() || paletteOpen()} scopeKey={workbench.key()}
           sidebar={<Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarCollapsed()} width="100%"
-          booted={chat.booted} chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
+          booted={chat.booted} messageSearchEnabled={messageSearchEnabled}
+          chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: discussionBindings(), selected: discussionId(), sending: discussionSending(), onSelect: openDiscussion,
@@ -1417,8 +1446,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 },
               })) : [])]}
               onAskSideChat={sideChatScope() ? (quote) => openSideChat({ quote }) : undefined}
-              revealMessage={sideChatReveal()?.scope === sideChatScope() ? sideChatReveal() ?? undefined : undefined}
-              onMissingRevealedMessage={() => reportNotice({ text: text("side_chat_source_unavailable"), error: false })}
+              revealMessage={currentHistoryReveal()}
+              onMissingRevealedMessage={() => reportNotice({
+                text: text(currentHistoryReveal()?.source === "search"
+                  ? "session_content_search_message_unavailable" : "side_chat_source_unavailable"),
+                error: false,
+              })}
               followRequest={followRequest()?.view === session ? followRequest() : null}
               initialReadingAnchor={session.id ? readingAnchors.get(session.id) : undefined}
               onReadingAnchor={(anchor) => {
