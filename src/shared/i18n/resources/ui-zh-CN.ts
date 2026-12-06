@@ -1437,6 +1437,8 @@ export const uiZhCn = {
   "resume_interrupted_chat_not_started": "未能继续此对话。请刷新后重试。",
   "stop_generation_9ad0aac3": "停止生成",
   "context_tokens_34cb163e": "上下文 {{v0}} / {{v1}} tokens ({{v2}}%)",
+  "context_pressure_estimate": "预计输入 {{input}} tokens · 有效窗口 {{window}} tokens · 压缩占用 {{usage}}%",
+  "context_pressure_trigger": "自动压缩阈值 {{percent}}%（{{tokens}} tokens）",
   "previous_completed_round_836ba413": "上一次已完成轮次",
   "latest_completed_round_fe872c8f": "最新已完成轮次",
   "prefix_cache_read_tokens_the_backend_does_not_provide_a_6d8df76f": "Prefix Cache 读取 {{v0}} tokens（{{v1}}；当前后端未提供命中率分母）",

@@ -68,6 +68,13 @@ export interface TokenUsage {
   cacheReadInputTokensRetained?: boolean;
   /** Exact prompt/cache split from the latest completed provider call. */
   prefixCache?: PrefixCacheUsage;
+  /** Backend estimate used to present the effective compression budget. */
+  contextPressure?: {
+    estimatedInputTokens: number;
+    windowTokens: number;
+    usagePercent: number;
+    triggerTokens: number;
+  };
 }
 
 /**
@@ -125,6 +132,22 @@ export function mapTokenBudgetUsage(usage?: AgentTokenBudgetUsage | null): Token
     };
   }
 
+  const pressure = usage.context_pressure;
+  if (
+    pressure
+    && [pressure.estimated_input_tokens, pressure.window_tokens, pressure.usage_percent, pressure.trigger_tokens]
+      .every((value) => Number.isFinite(value) && value >= 0)
+    && pressure.window_tokens > 0
+    && pressure.trigger_tokens <= pressure.window_tokens
+  ) {
+    tokenUsage.contextPressure = {
+      estimatedInputTokens: pressure.estimated_input_tokens,
+      windowTokens: pressure.window_tokens,
+      usagePercent: pressure.usage_percent,
+      triggerTokens: pressure.trigger_tokens,
+    };
+  }
+
   return tokenUsage;
 }
 
@@ -148,6 +171,9 @@ export function getPrefixCachePercentage(usage: PrefixCacheUsage): number | unde
 // global default on the backend (see bamboo-compression `limits.rs`).
 
 export function getUsageDenominator(usage: TokenUsage): number {
+  if (usage.contextPressure) {
+    return usage.contextPressure.windowTokens;
+  }
   if (typeof usage.maxContextTokens === "number" && usage.maxContextTokens > 0) {
     return usage.maxContextTokens;
   }
@@ -162,6 +188,9 @@ export function getUsageDenominator(usage: TokenUsage): number {
  * Calculate the percentage of budget used.
  */
 export function getUsagePercentage(usage: TokenUsage): number {
+  if (usage.contextPressure) {
+    return usage.contextPressure.usagePercent;
+  }
   const denominator = getUsageDenominator(usage);
   if (denominator === 0) {
     return 0;
