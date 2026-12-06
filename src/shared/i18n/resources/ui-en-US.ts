@@ -1433,6 +1433,8 @@ export const uiEnUs = {
   "resume_interrupted_chat_not_started": "Could not continue this conversation. Refresh and try again.",
   "stop_generation_9ad0aac3": "Stop generation",
   "context_tokens_34cb163e": "Context {{v0}} / {{v1}} tokens ({{v2}}%)",
+  "context_pressure_estimate": "Estimated input {{input}} tokens · Effective window {{window}} tokens · Context pressure {{usage}}%",
+  "context_pressure_trigger": "Auto-compaction at {{percent}}% ({{tokens}} tokens)",
   "previous_completed_round_836ba413": "Previous completed round",
   "latest_completed_round_fe872c8f": "Latest completed round",
   "prefix_cache_read_tokens_the_backend_does_not_provide_a_6d8df76f": "Prefix cache read: {{v0}} tokens ({{v1}}; the backend does not provide a hit-rate denominator)",
