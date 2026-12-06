@@ -162,7 +162,7 @@ const toFailureMessage = (error: unknown): string | undefined => {
 export type SendSubmissionResult =
   | { kind: "accepted"; operationId: number; sessionId: string; navigated: boolean }
   | { kind: "unconfirmed"; operationId: number; rejectionCode?: SubmissionRejectionCode }
-  | { kind: "blocked" }
+  | { kind: "blocked"; reason?: "unconfirmed-request-changed" }
   | { kind: "busy" }
   | { kind: "ignored" }
 
@@ -459,7 +459,14 @@ export function createChat(
   const [owned, setOwned] = createSignal(false)
   const operationSequenceRef = cell(0)
   const activeSendRef = cell<ActiveSendOperation | null>(null)
-  let unconfirmedSend: { backend: string; navigationEpoch: number; request: ChatRequest; id: string } | null = null
+  let unconfirmedSend: {
+    backend: string
+    navigationEpoch: number
+    request: ChatRequest
+    id: string
+    operationId: number
+    local: boolean
+  } | null = null
   // A pane that started a run retains that identity even if another pane
   // later starts a successor in the same session.
   const paneStopFencesRef = cell<Map<string, ContinuousStopFence>>(new Map())
@@ -2618,8 +2625,10 @@ export function createChat(
         permissionMode?: SessionPermissionMode
         /** Frozen picker value for this new-session submission. */
         reasoningSelection?: ReasoningEffortSelection
-        /** Optional first-send preparation fence, including null → null navigation. */
+        /** Optional submission fence, including null → null navigation. */
         isOriginCurrent?: () => boolean
+        /** Continue only the same unconfirmed wire request and identity. */
+        retryUnconfirmedOperationId?: number
         /** This Root's initial execution opted into a negotiated live offer. */
         liveBootstrapResume?: boolean
       },
@@ -2665,13 +2674,19 @@ export function createChat(
         baselineMessageIds,
       }
       operationSequenceRef.current = operation.id
-      noteSessionOperation(startSid, operation.id)
       activeSendRef.current = operation
       if (mountedRef.current) {
         setSending(true)
         setSubmissionPending(true)
       }
-      clearSendFailure(startSid)
+      const releaseSubmission = () => {
+        if (activeSendRef.current?.id === operation.id) activeSendRef.current = null
+        if (mountedRef.current) {
+          setSubmissionPending(false)
+          setSending(false)
+        }
+      }
+      const retryUnconfirmed = opts?.retryUnconfirmedOperationId
 
       const templatePrompt = !startSid ? opts?.templatePrompt ?? null : null
       let acknowledgedSessionId: string
@@ -2742,10 +2757,17 @@ export function createChat(
         const previous = unconfirmedSend
         // Compare wire content only after an ambiguous submission. Successful sends
         // serialize their attachments once in the transport.
-        const sameAttempt = previous?.backend === backend && previous.navigationEpoch === navigationEpoch
+        const sameAttempt = previous !== null && previous.backend === backend && previous.navigationEpoch === navigationEpoch
+          && previous.local === local
           && JSON.stringify(previous.request) === JSON.stringify(request)
+        if (retryUnconfirmed !== undefined && (!sameAttempt || previous.operationId !== retryUnconfirmed)) {
+          releaseSubmission()
+          return { kind: "blocked", reason: "unconfirmed-request-changed" }
+        }
         const id = sameAttempt ? previous.id : newChatRequestId()
-        unconfirmedSend = { backend, navigationEpoch, request, id }
+        noteSessionOperation(startSid, operation.id)
+        clearSendFailure(startSid)
+        unconfirmedSend = { backend, navigationEpoch, request, id, operationId: operation.id, local }
         const submit = () => agentClient.sendMessage({
           ...request,
           ...(local ? { localMessageId: id } : { idempotencyKey: id }),
@@ -2780,10 +2802,10 @@ export function createChat(
         console.error("[createChat] message submission was not acknowledged", err)
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
-        if (activeSendRef.current?.id === operation.id) activeSendRef.current = null
+        releaseSubmission()
+        if (retryUnconfirmed !== undefined && unconfirmedSend?.operationId !== operation.id)
+          return { kind: "blocked", reason: "unconfirmed-request-changed" }
         if (mountedRef.current) {
-          setSubmissionPending(false)
-          setSending(false)
           setPendingState((current) => {
             if (!startSid || !current.claimed.has(startSid) || [...current.entries.values()].some((entry) => entry.sid === startSid)) return current
             const claimed = new Map(current.claimed)

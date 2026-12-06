@@ -4,6 +4,7 @@ import { ApiError } from "@services/api/errors"
 import { agentClient, type ChatResponse, type TruncateSessionMessagesResponse } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
+import { setSystemPromptEnhancement } from "@shared/utils/systemPromptEnhancement"
 import { getUsedModels } from "@shared/utils/usedModels"
 import { beginRootModeOperation, getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { peekPendingTemplatePrompt, setPendingTemplatePrompt } from "@/lib/taskTemplates"
@@ -43,6 +44,34 @@ beforeEach(() => {
 })
 
 describe("Solid send admission and Root mode", () => {
+  it.each([
+    ["root-session", "idempotencyKey"],
+    ["local-chat-c24a7d92-f13d-44fb-a9f7-a31ad90ec217", "localMessageId"],
+  ] as const)("resubmits the exact unconfirmed identity for %s", async (id, identityKey) => {
+    feedSessions([session(id)])
+    const pane = await mount(id)
+    const prompt = "alternatively answer the selected history message"
+    const initial = await pane.chat.send(prompt)
+    if (initial.kind !== "unconfirmed") throw new Error("The fixture should leave the first write unconfirmed")
+    const original = submit().mock.calls[0][0]
+    expect(original[identityKey]).toBeTruthy()
+    expect(await pane.chat.send(prompt, { retryUnconfirmedOperationId: initial.operationId + 1 }))
+      .toEqual({ kind: "blocked", reason: "unconfirmed-request-changed" })
+
+    setSystemPromptEnhancement("Use short sentences.")
+    const retry = () => pane.chat.send(prompt, { retryUnconfirmedOperationId: initial.operationId })
+    expect(await retry()).toEqual({ kind: "blocked", reason: "unconfirmed-request-changed" })
+    await settleChat()
+    expect(submit()).toHaveBeenCalledTimes(1)
+    expect(pane.chat.sendFailure?.operationId).toBe(initial.operationId)
+
+    setSystemPromptEnhancement("")
+    const replay = await retry()
+    expect(replay.kind).toBe("unconfirmed")
+    expect(submit()).toHaveBeenCalledTimes(2)
+    expect(submit().mock.calls[1][0]).toEqual(original)
+  })
+
   it("submits and executes a non-default provider's custom model before catalog metadata loads", async () => {
     const customRef = { provider: "other-provider", model: "vendor:custom-name" }
     providerSnapshot().instances.push({
