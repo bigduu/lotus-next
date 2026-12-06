@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { changeLocale } from "@shared/i18n/runtime"
 import { ApiError } from "@services/api"
 import type { ProjectManifest } from "@services/project"
-import { projectBoardClient, type ProjectBoardPage, type ProjectContext } from "@services/tickets/projectBoard"
+import { projectBoardClient, ProjectBoardPlanningUnavailable, type ProjectBoardPage, type ProjectContext } from "@services/tickets/projectBoard"
 import { ticketSnapshot } from "@services/tickets/testFixtures"
 import { mountProjectWorkBoard, settle } from "./projectWorkTestHarness"
 vi.mock("@services/tickets/projectBoard", async (original) => ({ ...await original<typeof import("@services/tickets/projectBoard")>(), projectBoardClient: { page: vi.fn(), inspect: vi.fn() } }))
@@ -76,6 +76,104 @@ it("shows unknown counts for incomplete coverage and reloads after cursor expiry
   await click("Load more")
   expect(projectBoardClient.page).toHaveBeenCalledTimes(3)
   expect(vi.mocked(projectBoardClient.page).mock.calls[2][2]).toBeUndefined()
+})
+
+it("keeps a planning cursor and its as-of literal together and probes a different project without planning filters", async () => {
+  const supported = { ...page(), project_board_planning_v1: true }
+  const filtered = { ...supported, next_cursor: { commit: supported.snapshot.commit, offset: 5, query_hash: "overdue-high" } }
+  const legacy = page()
+  legacy.data.project_id = "legacy"
+  vi.mocked(projectBoardClient.page).mockImplementation(async (id, _cancelled, previous, _signal, _sprint, planning) =>
+    id === "legacy" ? legacy : planning?.overdue_as_of && !previous ? filtered : supported)
+  await render()
+  const select = async (id: string, value: string) => settle(() => {
+    const control = document.querySelector<HTMLSelectElement>(`[data-testid="${id}"]`)!
+    control.value = value
+    control.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  expect(projectBoardClient.page).toHaveBeenCalledExactlyOnceWith(project.id, false, undefined, expect.any(AbortSignal), null)
+  await select("project-work-priority-filter", "high")
+  await select("project-work-order", "expected_completion")
+  await select("project-work-deadline-filter", "overdue")
+  const first = vi.mocked(projectBoardClient.page).mock.calls.at(-1)!
+  expect(first[2]).toBeUndefined()
+  expect(first[5]).toEqual({ order: "expected_completion", priority: "high", overdue_as_of: expect.stringMatching(/Z$/) })
+  await click("Load more")
+  const next = vi.mocked(projectBoardClient.page).mock.calls.at(-1)!
+  expect(next[2]).toBe(filtered)
+  expect(next[5]).toEqual(first[5])
+  await render(true, { ...project, id: "legacy" })
+  expect(projectBoardClient.page).toHaveBeenLastCalledWith("legacy", false, undefined, expect.any(AbortSignal), null)
+  expect(document.querySelector('[data-testid="project-work-order"]')).toBeNull()
+  expect(document.querySelector('[data-testid="project-work-planning-unsupported"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="project-work-work-0"]')).not.toBeNull()
+})
+
+it.each([
+  { failure: new ProjectBoardPlanningUnavailable(), probes: 1 },
+  { failure: new ApiError("unknown field priority", 400, "Bad Request"), probes: 2 },
+])("opens a fresh unfiltered board after the same Host loses planning support", async ({ failure, probes }) => {
+  const supported = { ...page(), project_board_planning_v1: true }
+  const legacy = page()
+  legacy.data.rows[0].ticket.contract.title = "Legacy Work"
+  let currentHost = supported
+  vi.mocked(projectBoardClient.page).mockImplementation(async (_id, _cancelled, _previous, _signal, _sprint, planning) => {
+    if (planning && currentHost.project_board_planning_v1 !== true) throw failure
+    return currentHost
+  })
+  await render()
+  await settle(() => {
+    const priority = document.querySelector<HTMLSelectElement>('[data-testid="project-work-priority-filter"]')!
+    priority.value = "high"
+    priority.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  const before = vi.mocked(projectBoardClient.page).mock.calls.length
+  currentHost = { ...legacy, project_board_planning_v1: false }
+  await click("Refresh")
+  const calls = vi.mocked(projectBoardClient.page).mock.calls.slice(before)
+  expect(calls.map((call) => call[5])).toEqual([{ priority: "high" }, ...Array(probes).fill(undefined)])
+  expect(calls.every((call) => call[2] === undefined)).toBe(true)
+  expect(document.querySelector('[data-testid="project-work-planning-unsupported"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="project-work-priority-filter"]')).toBeNull()
+  expect(document.body.textContent).toContain("Legacy Work")
+  currentHost = supported
+  await click("Refresh")
+  expect(vi.mocked(projectBoardClient.page).mock.calls.at(-1)?.[5]).toBeUndefined()
+  expect(document.querySelector<HTMLSelectElement>('[data-testid="project-work-priority-filter"]')?.value).toBe("all")
+})
+
+it("keeps a planning error visible if an unfiltered probe confirms that the Host supports planning", async () => {
+  const supported = { ...page(), project_board_planning_v1: true }
+  vi.mocked(projectBoardClient.page).mockImplementation(async (_id, _cancelled, _previous, _signal, _sprint, planning) => {
+    if (planning) throw new ApiError("invalid priority query", 400, "Bad Request")
+    return supported
+  })
+  await render()
+  await settle(() => {
+    const priority = document.querySelector<HTMLSelectElement>('[data-testid="project-work-priority-filter"]')!
+    priority.value = "low"
+    priority.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("invalid priority query")
+  expect(document.querySelector<HTMLSelectElement>('[data-testid="project-work-priority-filter"]')?.value).toBe("low")
+  expect(document.querySelector('[data-testid="project-work-work-0"]')).toBeNull()
+})
+
+it("shows canonical priority and a supplied offset, while distinguishing unset and invalid deadlines", async () => {
+  const value = { ...page(), project_board_planning_v1: true }
+  value.data.rows[0].ticket.priority = "critical"
+  value.data.rows[0].ticket.expected_completion_at = "2020-05-17T00:30:00+08:00"
+  value.data.rows[1].ticket.expected_completion_at = "2020-05-17T00:30:00"
+  vi.mocked(projectBoardClient.page).mockResolvedValueOnce(value)
+  await render()
+  const card = (index: number) => document.querySelector(`[data-testid="project-work-work-${index}"]`)!
+  expect(card(0).textContent).toContain("Priority: Critical")
+  expect(card(0).querySelector("time")?.getAttribute("datetime")).toBe("2020-05-17T00:30:00+08:00")
+  expect(card(0).querySelector("[data-deadline-status]")?.getAttribute("data-deadline-status")).toBe("overdue")
+  expect(card(1).querySelector("time")).toBeNull()
+  expect(card(1).querySelector("[data-deadline-status]")?.getAttribute("data-deadline-status")).toBe("invalid")
+  expect(card(2).textContent).toContain("Priority: Medium")
+  expect(card(2).querySelector("[data-deadline-status]")?.getAttribute("data-deadline-status")).toBe("unset")
 })
 
 it("keeps the selected view pressed after focus moves", async () => {

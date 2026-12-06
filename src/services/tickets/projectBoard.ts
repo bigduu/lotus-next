@@ -1,6 +1,6 @@
 import { apiClient } from "@services/api"
 import { uiText } from "@shared/i18n/text"
-import type { Cursor, ReadEnvelope, ScopeBinding, SnapshotRef, Submission, TicketScope, Work, WorkView } from "./types"
+import type { Cursor, ReadEnvelope, ScopeBinding, SnapshotRef, Submission, TicketScope, Work, WorkPriority, WorkView } from "./types"
 import type { SprintFilter } from "./sprints"
 
 export type BoardStage = "todo" | "doing" | "testing" | "done"
@@ -33,8 +33,18 @@ export interface ProjectBoardData {
   rows: ProjectBoardRow[]
 }
 export type ProjectBoardPage = ReadEnvelope<ProjectBoardData> & {
+  project_board_planning_v1?: boolean
   codex_handoff_available?: boolean
   bind_execution_session_available?: boolean
+}
+export type ProjectBoardOrder = "updated" | "priority" | "expected_completion"
+export interface ProjectBoardPlanningQuery {
+  order?: ProjectBoardOrder
+  priority?: WorkPriority
+  overdue_as_of?: string
+}
+export class ProjectBoardPlanningUnavailable extends Error {
+  constructor() { super(uiText("project_work_planning_unsupported")) }
 }
 
 export const WORK_SESSION_BINDING_FEATURE = "work_session_binding"
@@ -99,12 +109,16 @@ export function boardCountsKnown(page: ProjectBoardPage) {
     && page.index_seq >= page.snapshot.seq
 }
 export const projectBoardClient = {
-  async page(projectId: string, includeCancelled: boolean, previous?: ProjectBoardPage, signal?: AbortSignal, sprintFilter?: SprintFilter | null): Promise<ProjectBoardPage> {
+  async page(projectId: string, includeCancelled: boolean, previous?: ProjectBoardPage, signal?: AbortSignal,
+    sprintFilter?: SprintFilter | null, planning?: ProjectBoardPlanningQuery,
+  ): Promise<ProjectBoardPage> {
     const result = await apiClient.post<ProjectBoardPage>("tickets/project-board", {
       project_id: projectId, include_cancelled: includeCancelled, include_archived: false,
       limit: 100, cursor: previous?.next_cursor ?? null, fixed_commit: previous?.snapshot.commit ?? null,
       ...(sprintFilter ? { sprint_filter: sprintFilter } : {}),
+      ...planning,
     }, { signal })
+    if (planning && result.project_board_planning_v1 !== true) throw new ProjectBoardPlanningUnavailable()
     validateSnapshot(result.snapshot, previous?.snapshot ?? result.snapshot)
     if (["todo", "doing", "testing", "done", "blocked", "cancelled", "total"].some((key) => { const value = result.data.counts[key as keyof ProjectBoardData["counts"]]; return !Number.isSafeInteger(value) || value < 0 })
       || result.data.project_id !== projectId || result.data.rows.some((row) => !row.ticket.id)

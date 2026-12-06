@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { apiClient } from "@services/api"
+import { uiText } from "@shared/i18n/text"
 import { boardCountsKnown, projectBoardClient, type ProjectBoardPage } from "./projectBoard"
 import { ticketSnapshot } from "./testFixtures"
 vi.mock("@services/api", async (original) => ({ ...await original<typeof import("@services/api")>(), apiClient: { post: vi.fn() } }))
@@ -24,6 +25,27 @@ it.each([{ kind: "backlog" } as const, { kind: "sprint", sprint_id: "closed-spri
     project_id: "project", include_cancelled: false, include_archived: false, limit: 100,
     cursor: null, fixed_commit: null, sprint_filter: filter,
   }, { signal: undefined })
+})
+it("continues a host planning query with every original filter, instant, cursor and commit", async () => {
+  const first = { ...page(), project_board_planning_v1: true }
+  first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "planning-query" }
+  const second = { ...page(), project_board_planning_v1: true }
+  second.data.rows[0].ticket.id = "B"
+  const sprint = { kind: "sprint", sprint_id: "planned" } as const
+  const query = { order: "expected_completion", priority: "high", overdue_as_of: "2026-12-01T18:00:00+08:00" } as const
+  vi.mocked(apiClient.post).mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+  const result = await projectBoardClient.page("project", true, undefined, undefined, sprint, query)
+  await projectBoardClient.page("project", true, result, undefined, sprint, query)
+  const common = { project_id: "project", include_cancelled: true, include_archived: false, limit: 100, sprint_filter: sprint, ...query }
+  expect(apiClient.post).toHaveBeenNthCalledWith(1, "tickets/project-board",
+    { ...common, cursor: null, fixed_commit: null }, { signal: undefined })
+  expect(apiClient.post).toHaveBeenNthCalledWith(2, "tickets/project-board",
+    { ...common, cursor: first.next_cursor, fixed_commit: first.snapshot.commit }, { signal: undefined })
+})
+it("rejects a planning response from a producer that did not advertise the query contract", async () => {
+  vi.mocked(apiClient.post).mockResolvedValue(page())
+  await expect(projectBoardClient.page("project", false, undefined, undefined, null, { order: "priority" }))
+    .rejects.toThrow(uiText("project_work_planning_unsupported"))
 })
 it.each(["snapshot", "project", "duplicate", "cursor", "counts"])("rejects inconsistent %s instead of merging silently", async (kind) => {
   const first = page(); first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "q" }
