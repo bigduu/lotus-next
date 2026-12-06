@@ -17,9 +17,10 @@ import { createUiLocale, createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
+import { createWorkPlanning } from "./createWorkPlanning"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
-import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
+import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
 import { ProjectWorkPlanningRead } from "./ProjectWorkPlanningRead"
 import { ProjectWorkAcceptance } from "./ProjectWorkAcceptance"
 import { projectWorkControlsCopy } from "./projectWorkControlsCopy"
@@ -119,6 +120,11 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const rows = () => page()?.data.rows ?? []
   const unplaced = createMemo(() => rows().filter((row) => row.stage === null))
   const selected = createMemo(() => rows().find((row) => row.ticket.id === selectedId()))
+  const workPlanning = createWorkPlanning(
+    () => props.project.id, page, selected,
+    () => props.ownerAccess && !props.controls?.planning, () => props.project.status === "active",
+    board.busy, () => board.refreshLoaded(() => props.ownerAccess),
+  )
   const acceptanceTarget = createMemo(() => {
     const ticket = selected()?.ticket
     return !props.controls?.owner && props.ownerAccess && props.project.status === "active"
@@ -235,6 +241,16 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const stageLabel = (stage: BoardStage) => text(stages[stage].label)
   const workStatus = (row: ProjectBoardRow) => { locale(); return ticketWorkLabels[row.ticket.state] }
   const controlsCopy = createMemo(() => projectWorkControlsCopy(text))
+  const editorCopy = createMemo(() => ({
+    ...controlsCopy(),
+    requestSent: text("project_work_controls_submitting"),
+    savePlanning: text("project_work_planning_save"),
+    acknowledged: text("project_work_planning_saved"),
+    conflict: text("project_work_planning_conflict"),
+    outcomeUnknown: text("project_work_planning_uncertain"),
+    reconcile: text("project_work_planning_retry_same"),
+  }))
+  const reconcilePlanning = (id: string) => { void workPlanning.reconcile(id) }
   const bindings = () => props.project.workspace_bindings ?? []
   let root: HTMLDivElement | undefined
   const openDetails = (id: string) => {
@@ -320,6 +336,13 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             scan.refresh()
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
+      <Show when={workPlanning.otherAttempt()}>{(attempt) => (
+        <div class="mb-3 space-y-1 rounded-md border px-3 py-2 text-sm">
+          <p class="break-words font-medium">{attempt().title}</p>
+          <WorkRequestFeedback status={attempt().status} copy={editorCopy()}
+            onReconcile={attempt().status.phase === "outcome_unknown" && workPlanning.canReconcile() ? reconcilePlanning : undefined} />
+        </div>
+      )}</Show>
       <Show when={props.executionSession && page() && !binding()?.committed && !bindingToRecover()}>{(_ready) => (
         <p class="mb-3 text-sm text-muted-foreground">
           {bindingTarget()
@@ -474,6 +497,17 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
                 <ProjectWorkOwnerControls {...controls()} owner={props.ownerAccess && controls().owner} commands={ownerCommands()} copy={controlsCopy()} />
               )}</Show>
             </>
+          )}</Show>
+          <Show when={workPlanning.target()}>{(current) => (
+            <ProjectWorkPlanningControls editorOnly owner reviewDraft={workPlanning.staleDraft()}
+              work={{ id: current().ticket.id, generation: current().ticket.generation, state: current().ticket.state,
+                recordRevision: current().ticket.record_revision }}
+              current={current().value} draft={workPlanning.draft()!} query={planningQuery()}
+              editCapability={workPlanning.staleDraft() ? { available: false, reason: editorCopy().conflict } : { available: true }}
+              queryCapability={{ available: true }} command={workPlanning.command()} request={workPlanning.request()}
+              copy={editorCopy()} onDraftChange={workPlanning.changeDraft} onDraftPatch={workPlanning.changeDraft} onQueryChange={changePlanningQuery}
+              onSavePlanning={workPlanning.save} onReload={() => { void workPlanning.reload() }}
+              onReconcile={workPlanning.request().phase === "outcome_unknown" && workPlanning.canReconcile() ? reconcilePlanning : undefined} />
           )}</Show>
           <Show when={acceptanceTarget()} keyed>{(workId) => (
             <ProjectWorkAcceptance ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}

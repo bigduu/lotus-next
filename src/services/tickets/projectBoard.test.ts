@@ -1,14 +1,55 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { apiClient } from "@services/api"
 import { uiText } from "@shared/i18n/text"
-import { boardCountsKnown, projectBoardClient, type ProjectBoardPage } from "./projectBoard"
+import { boardCountsKnown, projectBoardClient, type ProjectBoardPage, type WorkPlanningCommand } from "./projectBoard"
 import { ticketSnapshot } from "./testFixtures"
-vi.mock("@services/api", async (original) => ({ ...await original<typeof import("@services/api")>(), apiClient: { post: vi.fn() } }))
+vi.mock("@services/api", async (original) => ({ ...await original<typeof import("@services/api")>(),
+  apiClient: { post: vi.fn(), getOnce: vi.fn(), postOnce: vi.fn() } }))
 export const page = (): ProjectBoardPage => ({ ...ticketSnapshot().scope.overview, data: {
   project_id: "project", counts: { todo: 1, doing: 1, testing: 0, done: 0, blocked: 1, cancelled: 1, total: 3 },
   rows: [{ ticket: { ...ticketSnapshot().views[0].ticket, scope_id: "scope", depends_on: [] }, stage: "doing", context: null, adopted_context: null }],
 } })
 beforeEach(() => vi.resetAllMocks())
+it("reads planning authority from the complete writable scope at the displayed snapshot", async () => {
+  const fixture = ticketSnapshot()
+  const scope = { ...fixture.scope, readable: true }
+  const read = () => projectBoardClient.planningBinding(scope.binding.scope_id, fixture.snapshot)
+  vi.mocked(apiClient.getOnce).mockResolvedValueOnce(scope)
+  expect(await read()).toEqual(scope.binding)
+  expect(apiClient.getOnce).toHaveBeenCalledWith("tickets/scope", { signal: undefined, cache: "no-store" })
+  for (const unavailable of [
+    { ...scope, health: "read_only" },
+    { ...scope, readable: false },
+    { ...scope, capabilities: {} },
+    { ...scope, binding: { ...scope.binding, scope_id: "another-scope" } },
+    { ...scope, overview: { ...scope.overview, index_seq: fixture.snapshot.seq - 1 } },
+    { ...scope, overview: { ...scope.overview, snapshot: { ...fixture.snapshot, commit: "stale" } } },
+    { ...scope, overview: { ...scope.overview, truncated: true } },
+  ]) {
+    vi.mocked(apiClient.getOnce).mockResolvedValueOnce(unavailable)
+    expect(await read()).toBeNull()
+  }
+})
+
+it("submits a nullable planning deadline once and requires the matching User receipt", async () => {
+  const { scope, snapshot } = ticketSnapshot()
+  const command: WorkPlanningCommand = {
+    operation_id: "plan-1", binding: scope.binding, expected_seq: snapshot.seq, expected_epoch: snapshot.authority_epoch,
+    operations: [{ op: "set_planning_metadata", ticket_id: "A", expected_record_revision: 7, priority: "low", expected_completion_at: null }],
+  }
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({ operation_id: "plan-1", principal: "user:host-owner", committed_seq: snapshot.seq + 1 })
+  expect(await projectBoardClient.setPlanningMetadata(command)).toEqual({ operationId: "plan-1", committedSeq: snapshot.seq + 1 })
+  expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("tickets/update", command)
+  for (const receipt of [
+    { operation_id: "different", principal: "user:host-owner", committed_seq: snapshot.seq + 1 },
+    { operation_id: "plan-1", principal: "worker:background", committed_seq: snapshot.seq + 1 },
+    { operation_id: "plan-1", principal: "user:host-owner", committed_seq: snapshot.seq },
+  ]) {
+    vi.mocked(apiClient.postOnce).mockResolvedValueOnce(receipt)
+    await expect(projectBoardClient.setPlanningMetadata(command)).rejects.toThrow()
+  }
+})
+
 it("uses explicit project identity and pins every following page to its original snapshot", async () => {
   const first = page(); first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "q" }
   const second = page(); second.data.rows[0].ticket.id = "B"
