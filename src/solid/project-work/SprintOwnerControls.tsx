@@ -78,6 +78,8 @@ function SprintOwnerEditor(props: SprintOwnerControlsProps) {
   const requestMessage = () => props.request && "message" in props.request ? props.request.message : ""
   const disabled = () => !props.canWrite || !matchingView() || props.busy || submitting() || sent()
     || Boolean(requestBlocked()) || uncertain() || draftStale() || sprint()?.status === "closed"
+  // The committed receipt can arrive while the editor still shows the previous Sprint revision.
+  const reviewDisabled = () => props.busy || submitting() || (props.request?.status === "committed" && !props.canWrite)
   const definition = createMemo(() => definitionValue(draft()))
   const unchanged = () => {
     const item = sprint()
@@ -151,7 +153,7 @@ function SprintOwnerEditor(props: SprintOwnerControlsProps) {
     finally { inFlight = false; setSubmitting(false) }
   }
   const reviewLatest = () => {
-    if (props.busy || inFlight || uncertain()) return
+    if (reviewDisabled() || inFlight || uncertain()) return
     if (!sprint() && props.request?.status === "committed") createId = undefined
     // The user accepts current revisions while keeping their draft content.
     setBaseRevision(sprint()?.revision ?? null)
@@ -302,7 +304,7 @@ function SprintOwnerEditor(props: SprintOwnerControlsProps) {
       </Show>
       <Show when={!uncertain() && (draftStale() || props.request?.status === "conflict" || props.request?.status === "rejected" || sent() || props.request?.status === "committed") && sprint()?.status !== "closed"}>
         <div class="space-y-1">
-          <Button type="button" size="sm" variant="outline" disabled={props.busy || submitting()} onClick={reviewLatest}>{copy().reviewLatest}</Button>
+          <Button type="button" size="sm" variant="outline" disabled={reviewDisabled()} onClick={reviewLatest}>{copy().reviewLatest}</Button>
           <p class="text-xs text-muted-foreground">{copy().reviewHelp}</p>
         </div>
       </Show>
