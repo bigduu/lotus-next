@@ -1587,6 +1587,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <Loading fallback={null}>
           <DiscussionDialog binding={setup.binding} member={setup.member}
             sessions={chat.chats.filter(entry => entry.kind === "root" && !isDefaultSupervisor(entry))}
+            projects={projects()} sectionPreferences={sections.preferences()}
             currentSession={currentSession() ?? undefined} onClose={() => setDiscussionSetup(null)} onSave={binding => {
               saveDiscussionBinding(binding)
               setDiscussionSetup(null)
