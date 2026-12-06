@@ -14,6 +14,7 @@ test("opens only the guest room, localizes it, and delegates current permissions
   let active: DiscussionPermissions = { read: true, post: false, invite: true }
   let revoked = false
   let waitForMembership: (() => Promise<void>) | undefined
+  let waitForPost: (() => Promise<void>) | undefined
   let expectedDelegation: DiscussionPermissions = { read: true, post: false, invite: false }
   const requests: string[] = []
   let reads = 0
@@ -49,6 +50,7 @@ test("opens only the guest room, localizes it, and delegates current permissions
         if (revoked) return route.fulfill({ status: 401, json: {} })
         const message = { sequence: posted.length + 1, created_at: "2026-12-05T04:02:00Z",
           kind: "human", author: guest, post: request.postDataJSON(), mention_name: agent.name } satisfies DiscussionMessage
+        await waitForPost?.()
         posted.push(message)
         return route.fulfill({ json: message })
       }
@@ -129,11 +131,29 @@ test("opens only the guest room, localizes it, and delegates current permissions
   const readsBefore = reads
   await expect.poll(() => reads).toBeGreaterThan(readsBefore)
   await expect(mention).toHaveValue(agent.id)
-  await page.getByRole("textbox", { name: "消息", exact: true }).fill("Thanks for the review.")
+  const draft = page.getByRole("textbox", { name: "消息", exact: true })
+  await draft.fill("Thanks for the review.")
+  const posting = Promise.withResolvers<void>()
+  const finishPost = Promise.withResolvers<void>()
+  waitForPost = () => {
+    posting.resolve()
+    return finishPost.promise
+  }
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  try {
+    await posting.promise
+    await draft.fill("This is the next message.")
+    await mention.selectOption("")
+  } finally {
+    waitForPost = undefined
+    finishPost.resolve()
+  }
   const mine = page.locator("[data-discussion-guest-message='2']")
   await expect(mine).toHaveClass(/self-end/)
   await expect(mine.getByText("Thanks for the review.")).toBeVisible()
+  expect(posted[1].post.mention).toBe(agent.id)
+  await expect(draft).toHaveValue("This is the next message.")
+  await expect(mention).toHaveValue("")
   await testInfo.attach("Single-room guest timeline", { body: await page.screenshot(), contentType: "image/png" })
 
   active = { read: false, post: true, invite: false }
