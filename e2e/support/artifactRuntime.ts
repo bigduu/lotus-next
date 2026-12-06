@@ -43,6 +43,7 @@ export interface ArtifactRuntimeOptions {
   /** Override only the canonical provider snapshot for failure-path acceptance. */
   readonly providerInstancesResponse?: unknown
   readonly bootstrapRequestState?: "local_bypass" | "authenticated" | "unauthenticated"
+  readonly bootstrapCapabilities?: readonly string[]
   readonly serverVersion?: string
   readonly sessionId?: string
   readonly sessionFeatures?: readonly string[]
@@ -512,7 +513,7 @@ export const installArtifactRuntime = async (
                 return {
                   ...bootstrapDocument,
                   server: { ...bootstrapDocument.server, version: options.serverVersion ?? bootstrapDocument.server.version },
-                  capabilities: [...bootstrapDocument.capabilities, "auth.password_cookie.v1"],
+                  capabilities: [...bootstrapDocument.capabilities, "auth.password_cookie.v1", ...(options.bootstrapCapabilities ?? [])],
                   auth: {
                     ...bootstrapDocument.auth,
                     request_state: requestState,

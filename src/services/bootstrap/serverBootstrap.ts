@@ -268,7 +268,7 @@ function rangeContains(minimum: number, maximum: number, supported: number): boo
 /** Classify an already decoded bootstrap value without trusting its shape. */
 export function classifyServerBootstrapDocument(
   value: unknown,
-  onReadyRequestState?: (state: BootstrapRequestState, serverVersion: string) => void,
+  onReadyRequestState?: (state: BootstrapRequestState, serverVersion: string, capabilities: readonly string[]) => void,
 ): BootstrapOutcome {
   const parsed = parseDocument(value);
   if (!parsed.ok) return { kind: "invalid", reason: parsed.reason };
@@ -328,7 +328,7 @@ export function classifyServerBootstrapDocument(
   }
 
   const ready = (): BootstrapOutcome => {
-    onReadyRequestState?.(document.auth.request_state, document.server.version);
+    onReadyRequestState?.(document.auth.request_state, document.server.version, document.capabilities);
     return { kind: "ready" };
   };
   if (document.auth.policy === "repair_required") return { kind: "repair" };
@@ -373,7 +373,7 @@ function bootstrapFailure(error: unknown, signal: AbortSignal): BootstrapOutcome
 /** Perform exactly one canonical bootstrap request. Root owns all retry policy. */
 export async function requestServerBootstrap(
   signal: AbortSignal,
-  onReadyRequestState?: (state: BootstrapRequestState, serverVersion: string) => void,
+  onReadyRequestState?: (state: BootstrapRequestState, serverVersion: string, capabilities: readonly string[]) => void,
 ): Promise<BootstrapOutcome> {
   throwIfCancelled(signal);
 

@@ -33,6 +33,7 @@ import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDia
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
 import { SessionRow } from "./SessionRow"
+import { SessionContentSearch } from "./SessionContentSearch"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
 import type { SessionDeletion } from "./createSessionDeletion"
@@ -52,6 +53,7 @@ type Props = {
   collapsed: boolean
   width: number | string
   booted: boolean
+  messageSearchEnabled?: boolean
   chats: ChatItem[]
   currentSessionId: string | null
   viewingSessionId: string | null
@@ -63,7 +65,7 @@ type Props = {
   onClose: () => void
   onDismiss: () => void
   onToggleCollapse: () => void
-  onSelect: (id: string) => void | Promise<void>
+  onSelect: (id: string, messageId?: string) => void | Promise<void>
   discussions?: {
     bindings: readonly DiscussionBinding[]
     selected: string | null
@@ -469,10 +471,12 @@ export function Sidebar(props: Props) {
     setGrouping(next)
     try { localStorage.setItem(GROUPING_KEY, next) } catch { /* The current sidebar still changes. */ }
   }
-  const select = async (id: string) => {
+  const select = async (...target: [id: string, messageId?: string]) => {
+    const openingMessage = target[1] !== undefined
+    if (openingMessage) props.onClose()
     try {
-      await props.onSelect(id)
-      props.onClose()
+      await props.onSelect(...target)
+      if (!openingMessage) props.onClose()
     } catch (error) {
       props.onError(error)
     }
@@ -929,6 +933,11 @@ export function Sidebar(props: Props) {
           </div>
         )}</Show>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+          <Show when={props.messageSearchEnabled && props.booted && !props.suspended && !selecting()
+            && (props.mobile ? props.open : !props.collapsed) && query()}>
+            <SessionContentSearch query={search().trim()}
+              onSelect={(match) => { void select(match.session_id, match.message_id) }} />
+          </Show>
           <Show when={priorityChats().length > 0}>
             <section aria-label={text("sidebar_priority")} class="mb-2">
               <h2 class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{text("sidebar_priority")}</h2>

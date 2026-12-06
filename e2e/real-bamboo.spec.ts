@@ -1264,6 +1264,96 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
   }
 });
 
+test("production sidebar opens a real Bamboo content search match", async ({ context, page }, testInfo) => {
+  const contract = readRuntimeContract();
+  const api = (endpoint: string) => new URL(`/api/v1/${endpoint}`, contract.baseUrl).href;
+  const bootstrap = asRecord(await fetchJson(new URL(api("bootstrap"))));
+  const supportsSearch = Array.isArray(bootstrap?.capabilities)
+    && bootstrap.capabilities.includes("sessions.content_search.v1");
+  if (process.env.LOTUS_REAL_REQUIRE_SESSION_CONTENT_SEARCH === "1") {
+    expect(supportsSearch, "the tested Bamboo must advertise content search").toBe(true);
+  }
+  const original = asRecord(await fetchJson(new URL(api(`sessions/${encodeURIComponent(contract.sessionId)}`))));
+  const originalTitle = stringField(asRecord(original?.session), "title");
+  expect(originalTitle).toBeTruthy();
+  const input = page.getByPlaceholder("搜索会话");
+  const results = page.getByRole("region", { name: "匹配的消息" });
+
+  if (!supportsSearch) {
+    await installSessionEntry(context, contract);
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url() === api("sessions/content/search")) requests.push(request.url());
+    });
+    await page.goto(contract.baseUrl.href);
+    await input.fill(originalTitle!);
+    await expect(page.locator(`[data-sidebar-session="${contract.sessionId}"]`)).toBeVisible();
+    await expect(results).toHaveCount(0);
+    expect(requests).toEqual([]);
+    return;
+  }
+
+  const title = "Lotus real content search";
+  const model = { provider: "e2e-openai", model: "gpt-4o-mini" };
+  const created = await page.request.post(api("sessions"), {
+    data: { title, title_generated: true, model: model.model, model_ref: model },
+  });
+  expect(created.status()).toBe(201);
+  const sourceId = stringField(asRecord(asRecord(await created.json())?.session), "id");
+  expect(sourceId).toBeTruthy();
+  const message = contract.userMarker;
+  const submitted = await page.request.post(api("chat"), {
+    data: { session_id: sourceId, message, model: model.model, model_ref: model },
+  });
+  expect(submitted.ok()).toBe(true);
+  const receipt = asRecord(await submitted.json());
+  expect(receipt?.session_id).toBe(sourceId);
+  if (receipt?.status === "streaming" && !receipt.run_id) {
+    // The separate Chat admission on this Host queues the input until Execute.
+    const started = await page.request.post(api(`sessions/${encodeURIComponent(sourceId!)}/execute`), {
+      data: { model_ref: model },
+    });
+    expect(started.status()).toBe(202);
+  }
+  const history = api(`sessions/${encodeURIComponent(sourceId!)}/history`);
+  let messageId: string | undefined;
+  await expect.poll(async () => {
+    const document = asRecord(await fetchJson(new URL(history)));
+    const messages = Array.isArray(document?.messages) ? document.messages : [];
+    const persisted = messages.map(asRecord).find((item) => item?.role === "user" && item.content === message);
+    messageId = stringField(persisted ?? null, "id");
+    return messageId;
+  }).toBeTruthy();
+
+  const searchUrl = api("sessions/content/search");
+  await expect.poll(async () => {
+    const response = await page.request.post(searchUrl, { data: { query: message, session_id: sourceId } });
+    if (!response.ok()) return [];
+    return (await response.json()).matches;
+  }, { timeout: 30_000 }).toContainEqual(expect.objectContaining({ session_id: sourceId, message_id: messageId }));
+
+  await installSessionEntry(context, contract);
+  await page.goto(contract.baseUrl.href);
+  await expect(page.getByRole("heading", { name: originalTitle!, exact: true })).toBeVisible();
+  const response = page.waitForResponse((item) => item.url() === searchUrl && item.request().method() === "POST");
+  await input.fill(message);
+  const result = await response;
+  expect(result.ok()).toBe(true);
+  await expect(results.getByRole("button", { name: `${title} ${message}`, exact: true })).toBeVisible();
+  expect((await result.json()).matches).toContainEqual(expect.objectContaining({
+    session_id: sourceId, message_id: messageId, content_preview: message,
+  }));
+  await results.getByRole("button", { name: `${title} ${message}`, exact: true }).click();
+  const row = page.locator(`[data-message-row="${messageId}"]`);
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(row).toContainText(message);
+  await testInfo.attach("real-content-search", {
+    body: JSON.stringify({ bambooRevision: contract.bambooRevision, sessionId: sourceId, messageId }),
+    contentType: "application/json",
+  });
+});
+
 test("production UI forks and independently continues a persisted message through Bamboo", async ({
   context,
   page,
