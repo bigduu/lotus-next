@@ -188,6 +188,7 @@ test("lets a guest with roster access type @ and target multiple members", async
   let members = [guest, agent, builder]
   const messages: DiscussionMessage[] = []
   const attempts: DiscussionMessage["post"][] = []
+  let failBeforeSaving = false
   const permission = { read: true, post: true, invite: false }
   await page.context().route("**/api/guest/v1/discussions/**", async route => {
     const request = route.request()
@@ -199,13 +200,20 @@ test("lets a guest with roster access type @ and target multiple members", async
     if (path === "/messages") {
       const post = request.postDataJSON() as DiscussionMessage["post"]
       attempts.push(post)
+      if (failBeforeSaving) {
+        failBeforeSaving = false
+        return route.fulfill({ status: 503, json: { error: "Post unavailable" } })
+      }
       const replay = messages.find(message => message.post.operation_id === post.operation_id)
       if (replay) return route.fulfill({ json: replay })
       const sent = { sequence: messages.length + 1, created_at: "2026-12-05T04:02:00Z", kind: "human", author: guest,
         post, mention_members: post.mentions?.map(id => members.find(member => member.id === id)!) } satisfies DiscussionMessage
       messages.push(sent)
-      members = members.filter(member => member.id !== builder.id)
-      return route.fulfill({ status: 503, json: { error: "Post response unavailable" } })
+      if (messages.length === 1) {
+        members = members.filter(member => member.id !== builder.id)
+        return route.fulfill({ status: 503, json: { error: "Post response unavailable" } })
+      }
+      return route.fulfill({ json: sent })
     }
     return route.fulfill({ json: { group_id: room, title: membership.title, members, last_sequence: messages.length,
       messages: messages.filter(message => message.sequence > Number(url.searchParams.get("after"))) } })
@@ -252,6 +260,24 @@ test("lets a guest with roster access type @ and target multiple members", async
   await expect(page.locator("[data-discussion-guest-message='1']")).toContainText("@Builder")
   await expect(page.locator("[data-discussion-guest-message='1']")).toContainText("@Review Agent")
   expect(messages[0]?.post).toMatchObject({ text: "Please review the handoff.", mention: null, mentions: [builder.id, agent.id] })
+
+  members = [...members, builder]
+  await expect(page.getByText(builder.role, { exact: true })).toBeVisible()
+  await draft.fill("@Reviewer")
+  await draft.press("Enter")
+  await draft.fill("@Builder")
+  await draft.press("Enter")
+  await draft.fill("Check the final result.")
+  failBeforeSaving = true
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  await page.getByRole("button", { name: "移除对 Builder 的点名" }).click()
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(draft).toHaveValue("")
+  expect(attempts).toHaveLength(4)
+  expect(attempts[3]?.operation_id).not.toBe(attempts[2]?.operation_id)
+  expect(messages[1]?.post).toMatchObject({ mention: agent.id, text: "Check the final result." })
+  expect(messages[1]?.post.mentions).toBeUndefined()
 
   permission.read = false
   await expect(page.getByRole("combobox", { name: "点名成员" })).toHaveCount(0)

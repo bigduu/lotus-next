@@ -60,9 +60,8 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
     setDraft(value)
   }
   const editRecipients = (edit: () => void) => {
-    const before = mentions.ids()
+    draftRevision += 1
     edit()
-    if (mentions.ids() !== before) draftRevision += 1
   }
 
   const cleanInvite = () => {
@@ -305,8 +304,8 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
                   aria-label={text("discussion_guest_mention")} value={multipleMentions() ? "" : mentions.ids()[0] ?? ""}
                   onChange={event => {
                     const choice = members().find(member => member.id === event.currentTarget.value)
-                    if (choice) editRecipients(() => mentions.add(choice))
-                    else if (!multipleMentions()) editRecipients(mentions.clear)
+                    if (choice && !mentions.ids().includes(choice.id)) editRecipients(() => mentions.add(choice))
+                    else if (!choice && !multipleMentions() && mentions.ids().length) editRecipients(mentions.clear)
                     if (multipleMentions()) event.currentTarget.value = ""
                   }}>
                   <option value="">@ {text("discussion_guest_mention")}</option>
