@@ -25,6 +25,7 @@ export function DiscussionDialog(props: {
   binding?: DiscussionBinding
   member?: DiscussionMember
   sessions: readonly { id: string; title: string }[]
+  autoParticipation: boolean
   projects: Record<string, ProjectManifest>
   sectionPreferences: ProjectSectionPreferences
   currentSession?: string
@@ -41,6 +42,8 @@ export function DiscussionDialog(props: {
   const [role, setRole] = createSignal(props.member?.role ?? "")
   const [title, setTitle] = createSignal("")
   const [wake, setWake] = createSignal(false)
+  const [participate, setParticipate] = createSignal(!props.member ||
+    props.binding?.local_members.find(link => link.member_id === props.member?.id)?.auto_participate === true)
   const [projectId, setProjectId] = createSignal("")
   const [sectionId, setSectionId] = createSignal("")
   const [creation, setCreation] = createSignal<SessionCreation>()
@@ -119,8 +122,9 @@ export function DiscussionDialog(props: {
     setBusy(true)
     setError("")
     try {
+      const autoParticipate = props.autoParticipation ? participate() : undefined
       if (props.member && props.binding) {
-        props.onSave(await discussionsService.updateMemberRole(props.binding.group_id, props.member.id, role().trim()))
+        props.onSave(await discussionsService.updateMemberRole(props.binding.group_id, props.member.id, responsibility, autoParticipate))
         return
       }
       const settings: DiscussionSettings = {
@@ -128,6 +132,7 @@ export function DiscussionDialog(props: {
         name: displayName,
         role: responsibility,
         wake_on_mention: wake(),
+        auto_participate: autoParticipate,
       }
       if (creation()) setBindingAttempted(true)
       if (props.binding) {
@@ -194,7 +199,14 @@ export function DiscussionDialog(props: {
           <label class={label}>{text("discussion_role")}
             <textarea class={field} required rows={2} maxlength={512} disabled={bindingAttempted()} value={role()} onInput={event => setRole(event.currentTarget.value)} />
           </label>
-          <Show when={!props.member}>
+          <Show when={props.autoParticipation}>
+            <label class="flex items-start gap-2 text-sm">
+              <input class="mt-0.5" type="checkbox" disabled={bindingAttempted()} checked={participate()}
+                onChange={event => setParticipate(event.currentTarget.checked)} />
+              {text("discussion_participation_control")}
+            </label>
+          </Show>
+          <Show when={!props.member && !(props.autoParticipation && participate())}>
             <label class="flex items-start gap-2 text-sm">
               <input class="mt-0.5" type="checkbox" disabled={bindingAttempted()} checked={wake()} onChange={event => setWake(event.currentTarget.checked)} />{text("discussion_wake")}
             </label>

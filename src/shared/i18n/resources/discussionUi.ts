@@ -2,11 +2,15 @@ import type { AppLocale } from "../types"
 import type { uiEnUs } from "./ui-en-US"
 
 type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
+  | `discussion_participation_${string}`
   | "discussion_new_session"
   | `discussion_session_${"project" | "section" | "no_project" | "no_section" | "section_failed" | "invalid_member" | "invalid_title"}`>
 
 export const discussionUi = {
   "zh-TW": {
+    "discussion_participation_control": "主動參與討論並回報進度",
+    "discussion_participation_delivery": "討論組協作",
+    "discussion_participation_joined": "已開始參與這個討論組。",
     "discussion_new_session": "新增會話",
     "discussion_session_project": "專案",
     "discussion_session_section": "區段",
@@ -64,6 +68,9 @@ export const discussionUi = {
     "discussion_guest_loading": "正在載入討論…"
   },
   "fr-FR": {
+    "discussion_participation_control": "Participer à la discussion et partager l’avancement",
+    "discussion_participation_delivery": "Mise à jour de la discussion",
+    "discussion_participation_joined": "A commencé à participer à la discussion.",
     "discussion_new_session": "Créer une session",
     "discussion_session_project": "Projet",
     "discussion_session_section": "Section",
@@ -121,6 +128,9 @@ export const discussionUi = {
     "discussion_guest_loading": "Chargement de la discussion…"
   },
   "ja-JP": {
+    "discussion_participation_control": "自発的に参加して進捗を共有する",
+    "discussion_participation_delivery": "ディスカッションの更新",
+    "discussion_participation_joined": "ディスカッションへの参加を開始しました。",
     "discussion_new_session": "新しいセッションを作成",
     "discussion_session_project": "プロジェクト",
     "discussion_session_section": "セクション",
@@ -178,6 +188,9 @@ export const discussionUi = {
     "discussion_guest_loading": "ディスカッションを読み込み中…"
   },
   "hi-IN": {
+    "discussion_participation_control": "चर्चा में सक्रिय रूप से भाग लें और प्रगति साझा करें",
+    "discussion_participation_delivery": "चर्चा का अपडेट",
+    "discussion_participation_joined": "चर्चा में भाग लेना शुरू किया।",
     "discussion_new_session": "नया सेशन बनाएँ",
     "discussion_session_project": "प्रोजेक्ट",
     "discussion_session_section": "सेक्शन",

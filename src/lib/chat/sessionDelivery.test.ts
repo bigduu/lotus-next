@@ -46,3 +46,23 @@ it("keeps actual chat input in the human message layout even when it carries a r
     body: { type: "runtime_instruction", instruction: "root_chat_turn_v1" },
   } })).toBeUndefined()
 })
+
+it("attributes proactive participation and an owner post to their discussion", () => {
+  const original = {
+    id: "auto-delivery",
+    kind: "runtime_instruction",
+    source: { type: "runtime", subsystem: "discussion" },
+  }
+  const body = { type: "runtime_instruction", instruction: "discussion_participation_v1" }
+  const room = { group_id: "pagination", group_title: "Pagination review" }
+  const join = { ...original, body: { ...body, data: { group_id: room.group_id, sequence: null },
+    content: { text: "Participation instruction\n" + JSON.stringify(room) } } }
+  expect(sessionDeliveryFromHistory(join.id, { session_message: join })).toEqual({
+    kind: "discussion", groupTitle: room.group_title, participation: "joined",
+  })
+  const update = { ...original, body: { ...body, data: { group_id: room.group_id, sequence: 5 },
+    content: { text: "Participation instruction\n" + JSON.stringify({ ...room, sequence: 5, text: "Check the pagination." }) } } }
+  expect(sessionDeliveryFromHistory(update.id, { session_message: update })).toEqual({
+    kind: "discussion", groupTitle: room.group_title, participation: "message", displayText: "Check the pagination.",
+  })
+})

@@ -339,6 +339,7 @@ for (const scenario of [standaloneScenario, embeddedScenario]) {
 
 test("creates local Agent sessions with optional Project and Section placement and reuses them on retry", async ({ page }, testInfo) => {
   const group = "new-local-agent"
+  const participation = "主动参与讨论并汇报进度"
   const section = { id: "section:66cb375e-43a8-4bf0-8087-e6a8de294702", name: "验证" }
   let sidebar: ProjectSidebar = { ...project.sidebar, sections: [section] }
   let revision = project.revision
@@ -385,7 +386,8 @@ test("creates local Agent sessions with optional Project and Section placement a
     const allSessions = [implementation, ...created.values()]
     if (path === "/api/v1/sessions") {
       const sessions = url.searchParams.get("kind") === "child" ? [] : allSessions
-      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: [feature] } })
+      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0,
+        features: [feature, "agent_discussion_participation_v1"] } })
     }
     const session = allSessions.find(entry => path === "/api/v1/sessions/" + entry.id)
     if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
@@ -418,9 +420,17 @@ test("creates local Agent sessions with optional Project and Section placement a
       }
       memberRequests.set(joined.id, settings)
       const member = { id: joined.id + "-member", name: settings.name, role: settings.role }
-      binding.local_members.push({ member_id: member.id, session_id: joined.id, session_birth: birth })
+      binding.local_members.push({ member_id: member.id, session_id: joined.id, session_birth: birth,
+        auto_participate: settings.auto_participate })
       members.push(member)
       if (joined.id === "new-session-2") return route.fulfill({ status: 503, json: { error: "Member response unavailable" } })
+      return route.fulfill({ json: binding })
+    }
+    if (path.startsWith(`/api/v1/discussions/${group}/members/`) && request.method() === "PATCH") {
+      const member = binding.local_members.find(entry => path.endsWith("/" + entry.member_id))!
+      const update = request.postDataJSON() as { role: string; auto_participate: boolean }
+      expect(update.role).toBe("检查自己的部分并在群里同步。")
+      member.auto_participate = update.auto_participate
       return route.fulfill({ json: binding })
     }
     if (path === "/api/v1/discussions/" + group) {
@@ -454,6 +464,12 @@ test("creates local Agent sessions with optional Project and Section placement a
     const role = dialog.getByLabel("Agent 角色与职责")
     await displayName.fill(name)
     await role.fill("检查自己的部分并在群里同步。")
+    const active = dialog.getByRole("checkbox", { name: participation })
+    await expect(active).toBeChecked()
+    if (index === 1) {
+      await active.uncheck()
+      await expect(dialog.getByRole("checkbox", { name: "被 @ 时唤醒 Agent" })).toBeVisible()
+    }
     if (index === 2) {
       await testInfo.attach("New Agent session placement", { body: await page.screenshot(), contentType: "image/png" })
     }
@@ -490,6 +506,16 @@ test("creates local Agent sessions with optional Project and Section placement a
   expect(createAttempts[2]).toBe(createAttempts[1])
   expect(new Set(createAttempts).size).toBe(4)
   expect(sidebar.session_sections).toEqual({ [sessions[2]!.id]: section.id })
+  expect(binding.local_members.slice(1).map(member => member.auto_participate)).toEqual([true, false, true])
+  await rosterButton.click()
+  const editButton = page.getByRole("button", { name: `设置 ${names[2]} 的角色` })
+  await editButton.click()
+  const settings = page.getByRole("dialog", { name: "设置讨论组角色" })
+  await expect(settings.getByRole("checkbox", { name: participation })).toBeChecked()
+  await settings.getByRole("checkbox", { name: participation }).uncheck()
+  await settings.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(settings).toBeHidden()
+  expect(binding.local_members.at(-1)?.auto_participate).toBe(false)
   await rosterButton.click()
   await page.getByRole("button", { name: `打开 ${names[2]} 的会话` }).click()
   await expect(page.getByRole("heading", { name: names[2], exact: true })).toBeVisible()

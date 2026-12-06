@@ -2,6 +2,7 @@ import { apiClient } from "./api"
 import type { DiscussionGuest, DiscussionInvite, DiscussionPermissions } from "./discussionGuests"
 
 export const DISCUSSIONS_FEATURE = "agent_discussions_v1"
+export const DISCUSSION_PARTICIPATION_FEATURE = "agent_discussion_participation_v1"
 
 export interface DiscussionMember {
   id: string
@@ -14,6 +15,7 @@ export interface DiscussionSessionLink {
   member_id: string
   session_id: string
   session_birth: string
+  auto_participate?: boolean
 }
 
 export interface DiscussionBinding {
@@ -30,6 +32,7 @@ export interface DiscussionSettings {
   name: string
   role: string
   wake_on_mention: boolean
+  auto_participate?: boolean
 }
 
 export interface DiscussionPost {
@@ -79,8 +82,8 @@ export const discussionsService = {
     apiClient.postOnce<DiscussionBinding>("discussions", { operation_id, title, settings }),
   addMember: (id: string, settings: DiscussionSettings) =>
     apiClient.postOnce<DiscussionBinding>(`${groupPath(id)}/members`, settings),
-  updateMemberRole: (id: string, memberId: string, role: string) =>
-    apiClient.patch<DiscussionBinding>(memberPath(id, memberId), { role }),
+  updateMemberRole: (id: string, memberId: string, role: string, autoParticipate?: boolean) =>
+    apiClient.patch<DiscussionBinding>(memberPath(id, memberId), { role, auto_participate: autoParticipate }),
   removeMember: (id: string, memberId: string) =>
     apiClient.deleteOnce<DiscussionBinding>(memberPath(id, memberId)),
   read: (id: string, after: number, signal: AbortSignal) =>
