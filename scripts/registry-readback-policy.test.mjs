@@ -30,16 +30,25 @@ let previous = []; try { previous = fs.readFileSync(log, "utf8").trim().split("\
 fs.appendFileSync(log, JSON.stringify(args) + "\\n");
 const mode = process.env.READBACK_TEST_MODE;
 const destination = args[args.indexOf("--pack-destination") + 1];
+const notFound = mode.endsWith("-404");
 const fail = mode === "permanent" || mode === "auth" || mode === "mixed" || mode === "wrong-version" ||
-  (mode === "pack-transient" && previous.length === 0) ||
+  (notFound && mode !== "tarball-404") ||
+  (["pack-transient", "tarball-404"].includes(mode) && previous.length === 0) ||
   (mode === "view-transient" && previous.length === 1);
 if (fail) {
   if (operation === "pack") fs.writeFileSync(path.join(destination, "partial.tgz"), "never select a failed attempt");
-  const code = mode === "auth" ? "E401" : "ETARGET";
-  process.stderr.write("npm error code " + code + "\\n");
-  process.stderr.write("npm error notarget No matching version found for @bigduu/lotus-next@" +
-    (mode === "wrong-version" ? "2099.1.1" : process.env.LOTUS_NEXT_RELEASE_VERSION) + ".\\n");
-  if (mode === "mixed") process.stderr.write("npm error code E401\\n");
+  const version = ["wrong-version", "other-version-404"].includes(mode) ? "2099.1.1" : process.env.LOTUS_NEXT_RELEASE_VERSION;
+  if (notFound) {
+    const url = mode === "metadata-404"
+      ? "https://registry.npmjs.org/@bigduu%2flotus-next"
+      : "https://registry.npmjs.org/@bigduu/lotus-next/-/lotus-next-" + version + ".tgz";
+    process.stderr.write("npm error code E404\\nnpm error 404 Not Found - GET " + url + " - Not found\\n");
+  } else {
+    const code = mode === "auth" ? "E401" : "ETARGET";
+    process.stderr.write("npm error code " + code + "\\n");
+    process.stderr.write("npm error notarget No matching version found for @bigduu/lotus-next@" + version + ".\\n");
+  }
+  if (mode === "mixed" || mode === "mixed-404") process.stderr.write("npm error code E401\\n");
   process.exit(1);
 }
 if (operation === "pack") {
@@ -82,8 +91,8 @@ exit 1
 }
 
 describe("original publisher registry readback", () => {
-  it.each(["success", "pack-transient", "view-transient"])("accepts only a fully successful fresh readback: %s", (mode) => {
-    const result = run(mode)
+  it.each(["success", "pack-transient", "view-transient", "tarball-404"])("accepts only a fully successful fresh readback: %s", (mode) => {
+    const result = run(mode, true)
     expect(result.status, result.stderr).toBe(0)
     expect(result.selectedBytes).toBe(verifiedBytes.toString())
     const packs = result.calls.filter((args) => args[0] === "pack")
@@ -98,7 +107,7 @@ describe("original publisher registry readback", () => {
     }
   })
 
-  it.each(["auth", "mixed", "wrong-version"])("fails immediately instead of retrying %s", (mode) => {
+  it.each(["auth", "mixed", "wrong-version", "other-version-404", "metadata-404", "mixed-404"])("fails immediately instead of retrying %s", (mode) => {
     const result = run(mode)
     expect(result.status).not.toBe(0)
     expect(result.calls).toHaveLength(1)
