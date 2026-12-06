@@ -85,3 +85,60 @@ it("does not fork a projected assistant text row with a different stored message
     appStore.setState({ currentSessionId: previous })
   }
 })
+
+it("binds answer retry to its stored message ID and fences a late acknowledgement after navigation", async () => {
+  const origin = "answer-feedback-origin"
+  const message: AssistantTextMessage = {
+    id: "feedback-original_text", role: "assistant", type: "text", phase: "final_answer",
+    content: "Original answer body", createdAt: "2026-12-06T00:00:00Z",
+    metadata: { backendMessageId: "feedback-original" },
+  }
+  const [entry] = buildHistoryEntries(buildRenderItems([message]))
+  const previous = appStore.getState().currentSessionId
+  type Chat = ReturnType<typeof createChat>
+  type Submission = Awaited<ReturnType<Chat["send"]>>
+  let acknowledge!: (value: Submission) => void
+  const response = new Promise<Submission>((resolve) => { acknowledge = resolve })
+  const send = vi.fn<Chat["send"]>(() => response)
+  const accepted = vi.fn()
+  const ports: Partial<Chat> = {
+    currentSessionId: origin, currentChat: { id: origin } as NonNullable<Chat["currentChat"]>,
+    messages: [message], send,
+    executionCompatibility: { blocked: false, observed: true, loading: false, legacy: false, readError: false,
+      report: null, refresh: async () => {} },
+  }
+  appStore.setState({ currentSessionId: origin })
+  const { dispose, controller } = createRoot((cleanup) => ({
+    dispose: cleanup,
+    controller: createMessageActions({
+      chat: ports as Chat, entries: () => [entry], viewport: () => null, rootAuthority: () => undefined,
+      onNotice: () => undefined, onForking: () => undefined,
+      canRetryAnswer: () => true, onAnswerRetryAccepted: accepted,
+    }),
+  }))
+  try {
+    flush()
+    controller.beginAnswerRetry(controller.target(entry.key)!)
+    flush()
+    expect(controller.answerRetry?.sourceId).toBe("feedback-original")
+    controller.submitAnswerRetry()
+    expect(send).toHaveBeenCalledTimes(1)
+    const [prompt, options] = send.mock.calls[0]
+    expect(prompt).toContain(uiText("answer_retry_source_id", { id: "feedback-original" }))
+    expect(prompt).not.toContain(message.id)
+    expect(options?.isOriginCurrent?.()).toBe(true)
+
+    appStore.setState({ currentSessionId: "answer-feedback-other" })
+    expect(options?.isOriginCurrent?.()).toBe(false)
+    expect(controller.answerRetry).toBeNull()
+    controller.submitAnswerRetry()
+    acknowledge({ kind: "accepted", operationId: 1, sessionId: origin, navigated: false })
+    await response
+    flush()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(accepted).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    appStore.setState({ currentSessionId: previous })
+  }
+})

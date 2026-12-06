@@ -23,6 +23,7 @@ import { buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItem
 import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
+import { AnswerRetryDialog } from "./message-actions/AnswerRetryDialog"
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { placeTimelineAttachments, type TimelineAttachment, type TimelineHistoryEntry } from "./interactions/timelineAttachments"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
@@ -47,6 +48,8 @@ export function ChatViewport(props: {
   rootAuthority?: ReturnType<typeof createRootModeAuthority>
   onMessageNotice?: (notice: MessageNotice) => void
   onForking?: (active: boolean) => void
+  canRetryAnswer?: boolean
+  onAnswerRetryFocus?: () => void
   attachments?: readonly TimelineAttachment[]
   pageVisible?: boolean
   onOpenActor?: (id: string) => void
@@ -153,6 +156,11 @@ export function ChatViewport(props: {
   const messageActions = createMessageActions({
     chat: props.chat, entries, viewport: () => viewport,
     rootAuthority: () => props.rootAuthority, onNotice: () => props.onMessageNotice, onForking: () => props.onForking,
+    canRetryAnswer: () => props.canRetryAnswer === true,
+    onAnswerRetryAccepted: () => {
+      sticky.resume()
+      props.onAnswerRetryFocus?.()
+    },
   })
   const pending = createMemo(() => props.chat.pendingUserMessages.map((entry) => ({
     operationId: entry.operationId,
@@ -343,6 +351,7 @@ export function ChatViewport(props: {
         }
       />
       <InlineActorNotice status={actorStatus} />
+      <AnswerRetryDialog controller={messageActions} />
       <Show when={selectedCommand()} keyed>{(selection) => (
         <BackgroundCommandDialog reference={selection.reference} onClose={closeCommand} />
       )}</Show>

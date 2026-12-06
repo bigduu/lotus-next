@@ -1354,6 +1354,63 @@ test("production sidebar opens a real Bamboo content search match", async ({ con
   });
 });
 
+test("production UI retries a stored answer and keeps both responses on real Bamboo", async ({ context, page }, testInfo) => {
+  const contract = readRuntimeContract();
+  const title = "Lotus real answer retry";
+  const model = { provider: "e2e-openai", model: "gpt-4o-mini" };
+  const created = await page.request.post(new URL("/api/v1/sessions", contract.baseUrl).href, {
+    data: { title, title_generated: true, model: model.model, model_ref: model },
+  });
+  expect(created.status()).toBe(201);
+  const sessionId = stringField(asRecord(asRecord(await created.json())?.session), "id");
+  if (!sessionId) throw new Error("The retry fixture did not create a Session.");
+  const historyUrl = new URL(`/api/v1/sessions/${encodeURIComponent(sessionId)}/history`, contract.baseUrl);
+  const messages = async () => {
+    const history = asRecord(await fetchJson(historyUrl));
+    return (Array.isArray(history?.messages) ? history.messages : []).map(asRecord);
+  };
+  const note = "请在另一版里保持简洁。";
+  const isAnswer = (message: ReturnType<typeof asRecord>) =>
+    message?.role === "assistant" && message.content === contract.assistantMarker;
+
+  await installSessionEntry(context, { ...contract, sessionId });
+  await page.goto(contract.baseUrl.href);
+  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill(contract.userMarker);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect.poll(async () => (await messages()).some(isAnswer)).toBe(true);
+  const sourceId = stringField((await messages()).find(isAnswer) ?? null, "id");
+  expect(sourceId).toBeTruthy();
+  const actions = page.locator(`[data-message-actions="${sourceId}"]`);
+  await actions.getByRole("button", { name: "更多消息操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "反馈并重试", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "重试这条回答" });
+  await expect(review.getByRole("blockquote")).toContainText(contract.assistantMarker);
+  await review.getByRole("button", { name: "需改进", exact: true }).click();
+  await review.getByRole("textbox", { name: "补充说明（可选）" }).fill(note);
+  await review.getByRole("button", { name: "重试回答", exact: true }).click();
+  await expect(review).toBeHidden();
+
+  await expect.poll(async () => (await messages()).filter(isAnswer).length).toBe(2);
+  const transcript = await messages();
+  const [source, alternative] = transcript.filter(isAnswer);
+  const alternativeId = stringField(alternative, "id");
+  expect(stringField(source, "id")).toBe(sourceId);
+  expect(alternativeId).toBeTruthy();
+  expect(alternativeId).not.toBe(sourceId);
+  const retryInput = transcript.slice(transcript.indexOf(source) + 1, transcript.indexOf(alternative))
+    .find((message) => message?.role === "user" && typeof message.content === "string" && message.content.includes(note));
+  expect(retryInput?.content).toEqual(expect.stringContaining(`原回答 ID ${sourceId}`));
+  await page.reload();
+  for (const id of [sourceId, alternativeId]) {
+    await expect(page.locator(`[data-message-row="${id}"]`)).toContainText(contract.assistantMarker);
+  }
+  await testInfo.attach("real-answer-retry", {
+    body: JSON.stringify({ bambooRevision: contract.bambooRevision, sessionId, sourceId, alternativeId }),
+    contentType: "application/json",
+  });
+});
+
 test("production UI forks and independently continues a persisted message through Bamboo", async ({
   context,
   page,
