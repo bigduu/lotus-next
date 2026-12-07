@@ -182,3 +182,105 @@ test("opens only the guest room, localizes it, and delegates current permissions
   expect(requests.length).toBeGreaterThan(0)
   expect(requests.every(path => path.startsWith(guestPath))).toBe(true)
 })
+
+test("lets a guest with roster access type @ and target multiple members", async ({ page }) => {
+  const builder = { id: "d59f52c0-ad29-468b-b0ea-66e53327c627", name: "Builder", role: "Implement the plan" }
+  let members = [guest, agent, builder]
+  const messages: DiscussionMessage[] = []
+  const attempts: DiscussionMessage["post"][] = []
+  let failBeforeSaving = false
+  const permission = { read: true, post: true, invite: false }
+  await page.context().route("**/api/guest/v1/discussions/**", async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const membership = { group_id: room, title: "Handoff", member: guest, permissions: permission, multi_mentions: true }
+    const path = url.pathname.slice(guestPath.length)
+    if (path === "/join") return route.fulfill({ status: 201, json: { ...membership, token } })
+    if (path === "/membership") return route.fulfill({ json: membership })
+    if (path === "/messages") {
+      const post = request.postDataJSON() as DiscussionMessage["post"]
+      attempts.push(post)
+      if (failBeforeSaving) {
+        failBeforeSaving = false
+        return route.fulfill({ status: 503, json: { error: "Post unavailable" } })
+      }
+      const replay = messages.find(message => message.post.operation_id === post.operation_id)
+      if (replay) return route.fulfill({ json: replay })
+      const sent = { sequence: messages.length + 1, created_at: "2026-12-05T04:02:00Z", kind: "human", author: guest,
+        post, mention_members: post.mentions?.map(id => members.find(member => member.id === id)!) } satisfies DiscussionMessage
+      messages.push(sent)
+      if (messages.length === 1) {
+        members = members.filter(member => member.id !== builder.id)
+        return route.fulfill({ status: 503, json: { error: "Post response unavailable" } })
+      }
+      return route.fulfill({ json: sent })
+    }
+    return route.fulfill({ json: { group_id: room, title: membership.title, members, last_sequence: messages.length,
+      messages: messages.filter(message => message.sequence > Number(url.searchParams.get("after"))) } })
+  })
+  await page.addInitScript(() => localStorage.setItem("lotus_ui_locale_v1", "zh-CN"))
+  await page.goto("/?discussion=guest#room=" + room + "&code=" + code)
+  await page.getByLabel("显示名").fill(guest.name)
+  await page.getByRole("button", { name: "加入讨论组", exact: true }).click()
+  await expect(page.getByText(agent.role, { exact: true })).toBeVisible()
+  const draft = page.getByRole("textbox", { name: "消息", exact: true })
+  const suggestions = page.getByRole("listbox", { name: "点名成员" })
+  await draft.fill("@")
+  await expect(suggestions.getByRole("option")).toHaveCount(2)
+  await draft.press("ArrowDown")
+  await draft.press("Enter")
+  await expect(page.getByRole("button", { name: "移除对 Builder 的点名" })).toBeVisible()
+  await draft.fill("@Reviewer")
+  await expect(suggestions.getByRole("option")).toBeVisible()
+  await draft.press("ControlOrMeta+a")
+  await expect(suggestions).toHaveCount(0)
+  await draft.fill("Lead @Reviewer tail")
+  for (const _ of " tail") await draft.press("ArrowLeft")
+  await expect(suggestions.getByRole("option")).toBeVisible()
+  await draft.press("Enter")
+  await expect(draft).toHaveValue("Lead  tail")
+  await expect.poll(() => draft.evaluate((editor: HTMLTextAreaElement) => editor.selectionStart)).toBe(5)
+  await draft.fill("Please review the handoff.")
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  await expect(page.getByText(builder.role, { exact: true })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "移除对 Builder 的点名" })).toBeVisible()
+  permission.read = false
+  await expect(page.getByRole("combobox", { name: "点名成员" })).toHaveCount(0)
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(page.getByRole("alert")).toHaveText("你的来宾身份没有这项权限。")
+  expect(attempts).toHaveLength(1)
+  permission.read = true
+  await expect(page.getByRole("combobox", { name: "点名成员" })).toBeVisible()
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(draft).toHaveValue("")
+  expect(attempts).toHaveLength(2)
+  expect(attempts[1]).toEqual(attempts[0])
+  expect(messages).toHaveLength(1)
+  await expect(page.locator("[data-discussion-guest-message='1']")).toContainText("@Builder")
+  await expect(page.locator("[data-discussion-guest-message='1']")).toContainText("@Review Agent")
+  expect(messages[0]?.post).toMatchObject({ text: "Please review the handoff.", mention: null, mentions: [builder.id, agent.id] })
+
+  members = [...members, builder]
+  await expect(page.getByText(builder.role, { exact: true })).toBeVisible()
+  await draft.fill("@Reviewer")
+  await draft.press("Enter")
+  await draft.fill("@Builder")
+  await draft.press("Enter")
+  await draft.fill("Check the final result.")
+  failBeforeSaving = true
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(page.getByRole("alert")).toBeVisible()
+  await page.getByRole("button", { name: "移除对 Builder 的点名" }).click()
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(draft).toHaveValue("")
+  expect(attempts).toHaveLength(4)
+  expect(attempts[3]?.operation_id).not.toBe(attempts[2]?.operation_id)
+  expect(messages[1]?.post).toMatchObject({ mention: agent.id, text: "Check the final result." })
+  expect(messages[1]?.post.mentions).toBeUndefined()
+
+  permission.read = false
+  await expect(page.getByRole("combobox", { name: "点名成员" })).toHaveCount(0)
+  await draft.fill("@")
+  await expect(suggestions).toHaveCount(0)
+})

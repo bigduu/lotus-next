@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { parse } from "yaml"
 import { featureSource, requireFeatureResults, verifyFeatureSource } from "./feature-acceptance.mjs"
 
 const directories = []
@@ -261,4 +262,30 @@ describe("feature compiler ownership", () => {
     expect(failure.commands).not.toContain("vite build")
     expect(failure.commands).not.toContain("npm run package:contents")
   })
+})
+
+it("requires documentation admission on the merge snapshot in feature CI", () => {
+  const workflow = parse(readFileSync(path.resolve(".github/workflows/ci.yml"), "utf8"))
+  const source = workflow.jobs.source
+  const admission = source.steps.find(({ run }) => run?.includes("scripts/check_source_documentation.py"))
+  expect(admission).toMatchObject({
+    env: {
+      PR_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
+      PR_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
+    },
+  })
+  expect(admission.run.trim().split("\n")).toEqual([
+    "python3 -B scripts/test_check_source_documentation.py",
+    'python3 -B scripts/check_source_documentation.py "$PR_BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD_SHA"',
+  ])
+  expect(admission).not.toHaveProperty("if")
+  expect(admission).not.toHaveProperty("continue-on-error")
+  expect(source).not.toHaveProperty("continue-on-error")
+
+  const checkout = source.steps.find(({ uses }) => uses?.startsWith("actions/checkout@"))
+  expect(checkout?.with.ref).toBe("${{ github.sha }}")
+  const acceptance = workflow.jobs["feature-acceptance"]
+  expect(acceptance.needs).toContain("source")
+  expect(acceptance.steps.find(({ run }) => run === "node scripts/feature-acceptance.mjs summarize")?.env.SOURCE_RESULT)
+    .toBe("${{ needs.source.result }}")
 })

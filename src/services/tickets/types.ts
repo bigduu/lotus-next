@@ -24,9 +24,14 @@ export interface TicketScope {
   mutation_enabled: boolean; dispatch_enabled: boolean; overview?: ReadEnvelope<Overview>
   capabilities?: { scope_initialize_v1?: boolean; ticket_scope_v1?: boolean; multi_pending_v1?: boolean; precise_request_response_v1?: boolean; message_references_v1?: boolean; semantic_messages_v1?: boolean }
 }
+export const workPriorities = ["low", "medium", "high", "critical"] as const
+export type WorkPriority = typeof workPriorities[number]
+
 export interface Work {
   id: string; kind: "work" | "goal" | "step"; state: WorkState; generation: number
   record_revision: number; contract_revision: number; updated_seq: number; archived: boolean
+  priority?: WorkPriority
+  expected_completion_at?: string | null
   contract: { title: string; objective: string; constraints: string[]; acceptance: string[]; user_acceptance_required?: boolean }
   blocked: { reason: string } | null; active_assignment: string | null
   current_submission: string | null; accepted_submission: string | null

@@ -1,6 +1,137 @@
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
 
+const delayedNavigationCases = [
+  { interaction: "switch Work", name: "a delayed Work Session restore leaves the newly selected Work open" },
+  { interaction: "load another page", name: "a delayed Work Session restore finishes after paging the same snapshot" },
+] as const
+
+for (const { interaction, name } of delayedNavigationCases) test(name, async ({ page, baseURL, isMobile }, info) => {
+  const switchWork = interaction === "switch Work"
+  const entryUrl = new URL("/", baseURL).href
+  const at = "2026-11-07T00:00:00Z"
+  const project = {
+    id: "work-session-history", name: "Execution history", status: "active", revision: 1, resource_revision: 1,
+    schema_version: 3, project_path: "/fixture/history", project_path_status: "configured", workspace_count: 0,
+    created_at: at, updated_at: at, workspace_bindings: [],
+    sidebar: { sections: [], session_sections: {}, hidden_legacy: false },
+  }
+  const work = (id: string, title: string) => ({
+    id, scope_id: "history-scope", kind: "work", state: "ready", generation: 1, record_revision: 2, contract_revision: 1, updated_seq: 10,
+    archived: false, contract: { title, objective: title, constraints: [], acceptance: [] },
+    active_assignment: null, current_submission: null, accepted_submission: null, depends_on: [],
+  })
+  const earlier = work("earlier-work", "Previous execution")
+  const current = work("current-work", "Current selection")
+  const later = work("later-work", "Work on the next page")
+  const recorded = {
+    id: "recorded-work-session", kind: "root", root_session_id: "recorded-work-session", parent_session_id: null,
+    title: "Recorded Work Session", project_id: project.id, model: "fixture-model", message_count: 1,
+    subagent_count: 0, is_running: false, created_at: at, updated_at: at, last_activity_at: at,
+  }
+  const snapshot = { commit: "history-snapshot", seq: 10, authority_epoch: 1 }
+  const envelope = { snapshot, index_seq: 10, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null }
+
+  await page.addInitScript(() => {
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+  })
+  const observation = await installArtifactRuntime(page, {
+    ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
+  }, [], { serveStaticFromLocalServer: true })
+  await page.route("**/api/v1/projects", (route) => route.fulfill({ json: { projects: [project] } }))
+  await page.route(`**/api/v1/projects/${project.id}`, (route) => route.fulfill({ json: project }))
+  await page.route(`**/api/v1/projects/${project.id}/scan`, (route) => route.fulfill({ status: 404, json: {} }))
+  await page.route("**/api/v1/tickets/sprints/list", (route) => route.fulfill({ status: 404, json: {} }))
+  const pageStarted = Promise.withResolvers<void>()
+  const releasePage = Promise.withResolvers<void>()
+  await page.route("**/api/v1/tickets/project-board", async (route) => {
+    const { cursor } = route.request().postDataJSON()
+    if (cursor) {
+      pageStarted.resolve()
+      await releasePage.promise
+    }
+    const total = switchWork ? 2 : 3
+    await route.fulfill({ json: {
+      ...envelope, next_cursor: !switchWork && !cursor ? { commit: snapshot.commit, query_hash: "history", offset: 2 } : null,
+      data: { project_id: project.id, counts: { todo: total, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total },
+        rows: (cursor ? [later] : [earlier, current]).map((ticket) => ({ ticket, stage: "todo", context: null, adopted_context: null })) },
+    } })
+  })
+  await page.route("**/api/v1/tickets/inspect", (route) => {
+    const { ids, fixed_commit } = route.request().postDataJSON()
+    expect(fixed_commit).toBe(snapshot.commit)
+    const ticket = ids[0] === earlier.id ? earlier : current
+    return route.fulfill({ json: { ...envelope, data: [{
+      ticket, requests: [], submissions: [], assignments: ticket === earlier ? [{
+        id: "earlier-assignment", work_id: earlier.id, generation: 1, authority_epoch: 1, contract_revision: 1,
+        state: "cancelled", process_stopped: true, runtime: { session_id: recorded.id, run_id: "recorded-run" }, workspace: null,
+      }] : [],
+    }] } })
+  })
+
+  const restoring = Promise.withResolvers<void>()
+  const releaseRestore = Promise.withResolvers<void>()
+  let sessionReads = 0
+  await page.route(`**/api/v1/sessions/${recorded.id}`, async (route) => {
+    sessionReads++
+    if (sessionReads === 3) {
+      restoring.resolve()
+      await releaseRestore.promise
+    }
+    await route.fulfill({ json: { session: recorded } })
+  })
+  await page.route(`**/api/v1/history/${recorded.id}**`, (route) => route.fulfill({ json: {
+    session_id: recorded.id, messages: [{ id: "recorded-message", role: "user", content: "Original Work conversation", created_at: at }],
+  } }))
+  await page.goto(entryUrl)
+  if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  await page.getByRole("button", { name: "Execution history 看板", exact: true }).click()
+  const board = page.getByTestId("project-work-board")
+  const details = board.getByTestId("project-work-details")
+  const openHistory = async () => {
+    await board.getByTestId(`project-work-${earlier.id}`).click()
+    await details.getByTestId("assignment-history").locator("summary").click()
+    await details.getByRole("button", { name: "打开已核验会话", exact: true }).click()
+  }
+  try {
+    if (!switchWork) {
+      await board.getByRole("button", { name: "加载更多", exact: true }).click()
+      await pageStarted.promise
+    }
+    await openHistory()
+    await restoring.promise
+    const currentWork = details.getByRole("heading", { name: "Current selection", exact: true })
+    if (switchWork) {
+      await details.getByRole("button", { name: "关闭详情", exact: true }).click()
+      await board.getByTestId(`project-work-${current.id}`).click()
+      await expect(currentWork).toBeVisible()
+    } else {
+      releasePage.resolve()
+      await expect(board.getByText("正在加载工作…", { exact: true })).toHaveCount(0)
+    }
+
+    const released = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/sessions/${recorded.id}`)
+    releaseRestore.resolve()
+    await (await released).finished()
+    if (switchWork) {
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      await expect(currentWork).toBeVisible()
+      await info.attach("retained-work-selection", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+      await details.getByRole("button", { name: "关闭详情", exact: true }).click()
+      await openHistory()
+    }
+  } finally {
+    releasePage.resolve()
+    releaseRestore.resolve()
+  }
+
+  await expect(board).toBeHidden()
+  await expect(page.getByRole("banner")).toContainText(recorded.title)
+  await expect(page.getByText("Original Work conversation", { exact: true })).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("Project Work opens from both sidebar groupings and follows submission on the scoped board", async ({ page, baseURL, isMobile }, info) => {
   const entryUrl = new URL("/", baseURL).href
   await page.addInitScript(() => {

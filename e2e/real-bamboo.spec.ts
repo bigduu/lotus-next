@@ -9,6 +9,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { supportsAutomaticSessionLoopStatus } from "../src/services/chat/sessionLoop.ts";
 import { unexpectedFailedRequests } from "./support/failedRequestPolicy.ts";
 import { observePage, type PageObservation, type FrameObservation } from "./support/pageObservation.ts";
 import { restartRealBamboo } from "./support/restartRealBamboo.ts";
@@ -1061,6 +1062,16 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       page.getByRole("button", { name: "模型与推理强度", exact: true })
         .getByText("gpt-4o-mini", { exact: true }),
     ).toBeVisible();
+
+    // Settings hide the chat and cancel any active Loop status read.
+    const server = asRecord(asRecord(first.bootstrapDocuments.at(-1))?.server);
+    if (supportsAutomaticSessionLoopStatus(stringField(server, "version"))) {
+      const loopPath = `/api/v1/sessions/${encodeURIComponent(contract.sessionId)}/loop`;
+      await expect.poll(() => successfulResponse(first, "GET", loopPath), {
+        message: "The initial Loop status must arrive before leaving the chat",
+      }).toBe(true);
+    }
+    await first.drain();
     await page.getByRole("button", { name: "系统设置" }).click();
     const settings = settingsSurface(page);
     await expect(settings).toBeVisible();
@@ -2453,8 +2464,8 @@ test("production Project Dream uses the real Project assigned to the session", a
   await expect(action).toHaveCount(0);
 });
 
-// Keep this last: it restarts the lane's disposable Bamboo process and Docker
-// may assign a new host port. Earlier real-provider evidence is already checked.
+// Keep this last in this suite because it changes persisted MCP settings and
+// restarts the lane's Bamboo process.
 test("MCP JSON import merges, replaces, rolls back and survives a real restart", async ({ browser }, testInfo) => {
   const contract = readRuntimeContract();
   const importPath = "/api/v1/mcp/servers/import";
@@ -2695,7 +2706,10 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     catch { return false; }
   }).toBe(true);
   await testInfo.attach("MCP real restart evidence", {
-    body: JSON.stringify({ startedBefore: restart.startedBefore, startedAfter: restart.startedAfter, loopbackOnly: true }),
+    body: JSON.stringify({
+      startedBefore: restart.startedBefore, startedAfter: restart.startedAfter,
+      origin: restart.baseUrl.origin, loopbackOnly: true, namespacePreserved: true,
+    }),
     contentType: "application/json",
   });
   const restartedServers = await readServers(restart.baseUrl.origin);
@@ -2729,11 +2743,11 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     await assertNoBrowserSecrets(phone);
     await phone.waitForLoadState("networkidle");
     await assertCleanPage(phoneObservation, restart.baseUrl.origin);
+    expect(phoneObservation.requests.filter((request) => request.resourceType === "document")).toHaveLength(1);
   } catch (error) {
     await capture(phone, "phone-failure");
     throw error;
   } finally {
-    await phoneObservation.stop();
-    await phoneContext.close();
+    await phoneObservation.stop().finally(() => phoneContext.close());
   }
 });

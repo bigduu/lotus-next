@@ -66,25 +66,12 @@ The source manifest uses `0.0.0`. For published versions and packaged consumers,
 
 ## Runtime and localization
 
-The UI uses canonical `/api/v1` REST calls and one shared `/v2/stream` WebSocket (JSON by default, opt-in MessagePack). Browser builds and the Tauri runtime adapter choose the backend endpoint; serving static files alone does not replace Bamboo.
-
-`VITE_BACKEND_BASE_URL` and new browser endpoint overrides accept a bare HTTP(S) origin or exact `/api/v1`. Do not use the legacy `/v1` alias. Keep credentials out of public `VITE_*` build variables. Prefer serving the production UI from Bamboo's origin; remote hosting requires the appropriate backend authentication and secure transport setup.
-
-The i18next runtime registers `en-US`, `zh-CN`, `zh-TW`, `fr-FR`, `ja-JP` and `hi-IN`, loaded on demand with `en-US` fallback. Some newer screens still contain hard-coded Chinese text; this is not a claim of complete localization.
+For a separately hosted frontend, set `VITE_BACKEND_BASE_URL` to the Bamboo endpoint.
+[Runtime endpoint rules](src/runtime/runtimeConfig.ts) · [Available languages](src/shared/i18n/runtime.ts)
 
 ## Develop and verify
 
-```bash
-npm run type-check
-npm run test:run
-npm run verify
-npx playwright install chromium
-npm run test:e2e:built
-```
-
-`verify` checks types, lint, unit tests, architecture, the build and package contents. The browser suite exercises that output at desktop, tablet and phone viewports. Its deterministic fixtures are separate from the real-Bamboo acceptance lanes; neither is a claim of physical-device or public-network testing.
-
-See [verification and packaging](docs/verification.md) for isolated real-runtime tests, immutable published-artifact checks and manifest verification, and the [executable bundle budget](scripts/bundle-budget.mjs) for startup size limits. These are contributor checks, not prerequisites for installing Bodhi.
+[Verification commands](docs/verification.md) · [Delivery](docs/delivery.md)
 
 ## License
 

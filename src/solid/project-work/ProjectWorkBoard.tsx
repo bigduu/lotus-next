@@ -1,13 +1,13 @@
 import { ChevronRight, Circle, CircleCheck, CircleDashed, CircleDot, FileText, Kanban, List, RefreshCw } from "@lucide/solid"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 
 import "@/lib/project-work/ProjectWorkBoard.css"
 import { isCommandComposing } from "@/lib/commandComposition"
-import type { WorkCommandContext } from "@/lib/project-work/projectWorkControls"
+import type { WorkCommandContext, WorkPlanningQuery } from "@/lib/project-work/projectWorkControls"
 import { ticketWorkLabels } from "@services/tickets/ticketWorkLabels"
 import type { ProjectManifest } from "@services/project"
-import { boardCountsKnown, projectBoardClient, type BindWorkSessionRequest, type BoardStage, type ProjectBoardRow, type WorkExecutionSession } from "@services/tickets/projectBoard"
+import { boardCountsKnown, projectBoardClient, type BindWorkSessionRequest, type BoardStage, type ProjectBoardPlanningQuery, type ProjectBoardRow, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { getErrorMessage, isApiError } from "@services/api"
 import type { SprintFilter } from "@services/tickets/sprints"
 import type { SnapshotRef } from "@services/tickets/types"
@@ -17,9 +17,11 @@ import { createUiLocale, createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { createProjectScan } from "./createProjectScan"
 import { createProjectWorkBoard } from "./createProjectWorkBoard"
+import { createWorkPlanning } from "./createWorkPlanning"
 import { ProjectScanSummary } from "./ProjectScanSummary"
 import { ProjectSprintPanel } from "./ProjectSprintPanel"
-import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
+import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
+import { ProjectWorkPlanningRead } from "./ProjectWorkPlanningRead"
 import { ProjectWorkAcceptance } from "./ProjectWorkAcceptance"
 import { projectWorkControlsCopy } from "./projectWorkControlsCopy"
 import { ContextRevision, WorkDetails, type OpenWorkSession } from "./WorkDetails"
@@ -72,6 +74,21 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [filter, setFilter] = createSignal<SprintFilter | null>(null)
   const [planningOpen, setPlanningOpen] = createSignal(false)
+  const [planningQuery, setPlanningQuery] = createSignal<WorkPlanningQuery>({
+    order: null, priority: null, deadline: "any", asOf: new Date().toISOString(),
+  })
+  const planningRequest = createMemo<ProjectBoardPlanningQuery | undefined>(() => {
+    const { order, priority, deadline, asOf } = planningQuery()
+    const overdue = deadline === "overdue" ? asOf : null
+    if (!order && !priority && !overdue) return undefined
+    return { ...(order && { order }), ...(priority && { priority }), ...(overdue && { overdue_as_of: overdue }) }
+  })
+  const changePlanningQuery = (next: WorkPlanningQuery) => {
+    setSelectedId(null)
+    setPlanningOpen(false)
+    const startingOverdue = next.deadline === "overdue" && planningQuery().deadline !== "overdue"
+    setPlanningQuery({ ...next, asOf: startingOverdue ? new Date().toISOString() : next.asOf })
+  }
   const [viewBinding, setBinding] = createSignal<WorkBindingAttempt>()
   const restoredBinding = createMemo(() => {
     const session = props.ownerAccess ? props.executionSession : undefined
@@ -92,11 +109,22 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       const boundDetail = (attempt?.committed || attempt?.status === "uncertain") && attempt.request.work_id === id
       return !planningOpen() && (!id || boundDetail || !displayed.data.rows.some((row) => row.ticket.id === id))
     },
+    planningRequest,
   )
+  createEffect(board.supportsPlanning, (supported) => {
+    if (supported === false && planningRequest()) {
+      changePlanningQuery({ ...planningQuery(), order: null, priority: null, deadline: "any" })
+    }
+  })
   const page = board.page
   const rows = () => page()?.data.rows ?? []
   const unplaced = createMemo(() => rows().filter((row) => row.stage === null))
   const selected = createMemo(() => rows().find((row) => row.ticket.id === selectedId()))
+  const workPlanning = createWorkPlanning(
+    () => props.project.id, page, selected,
+    () => props.ownerAccess && !props.controls?.planning, () => props.project.status === "active",
+    board.busy, () => board.refreshLoaded(() => props.ownerAccess),
+  )
   const acceptanceTarget = createMemo(() => {
     const ticket = selected()?.ticket
     return !props.controls?.owner && props.ownerAccess && props.project.status === "active"
@@ -213,6 +241,16 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const stageLabel = (stage: BoardStage) => text(stages[stage].label)
   const workStatus = (row: ProjectBoardRow) => { locale(); return ticketWorkLabels[row.ticket.state] }
   const controlsCopy = createMemo(() => projectWorkControlsCopy(text))
+  const editorCopy = createMemo(() => ({
+    ...controlsCopy(),
+    requestSent: text("project_work_controls_submitting"),
+    savePlanning: text("project_work_planning_save"),
+    acknowledged: text("project_work_planning_saved"),
+    conflict: text("project_work_planning_conflict"),
+    outcomeUnknown: text("project_work_planning_uncertain"),
+    reconcile: text("project_work_planning_retry_same"),
+  }))
+  const reconcilePlanning = (id: string) => { void workPlanning.reconcile(id) }
   const bindings = () => props.project.workspace_bindings ?? []
   let root: HTMLDivElement | undefined
   const openDetails = (id: string) => {
@@ -254,6 +292,8 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             <span class="project-work-status" data-state={row().ticket.state}>{workStatus(row())}</span>
             <Show when={row().ticket.paused}><span class="project-work-status" data-state="paused">{text("project_work_paused")}</span></Show>
           </span>
+          <ProjectWorkPlanningRead ticket={row().ticket} supported={board.supportsPlanning() === true}
+            asOf={planningQuery().asOf} copy={controlsCopy()} compact />
           <Show when={row().ticket.blocked}>{(blocked) => (
             <span class="mt-1.5 block text-xs text-muted-foreground wrap-anywhere">{blocked().reason}</span>
           )}</Show>
@@ -291,10 +331,18 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
         <Button type="button" size="sm" variant="ghost" class="ms-auto text-xs text-muted-foreground aria-disabled:opacity-50"
           aria-disabled={board.busy() ? "true" : undefined} disabled={!props.ownerAccess} onClick={() => {
             if (board.busy()) return
+            setPlanningQuery((query) => ({ ...query, asOf: new Date().toISOString() }))
             board.refresh()
             scan.refresh()
           }}><RefreshCw class="size-3.5" aria-hidden="true" />{text("refresh_aee88743")}</Button>
       </div>
+      <Show when={workPlanning.otherAttempt()}>{(attempt) => (
+        <div class="mb-3 space-y-1 rounded-md border px-3 py-2 text-sm">
+          <p class="break-words font-medium">{attempt().title}</p>
+          <WorkRequestFeedback status={attempt().status} copy={editorCopy()}
+            onReconcile={attempt().status.phase === "outcome_unknown" && workPlanning.canReconcile() ? reconcilePlanning : undefined} />
+        </div>
+      )}</Show>
       <Show when={props.executionSession && page() && !binding()?.committed && !bindingToRecover()}>{(_ready) => (
         <p class="mb-3 text-sm text-muted-foreground">
           {bindingTarget()
@@ -342,6 +390,20 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           </ul>
         </details>
       </div>
+      <Show when={board.supportsPlanning() === true}>
+        <div class="mb-3 space-y-1.5">
+          <ProjectWorkQueryFields query={planningQuery()} copy={controlsCopy()}
+            defaultOrderLabel={text("project_work_order_default")} onChange={changePlanningQuery} />
+          <Show when={planningQuery().asOf}>{(instant) => (
+            <p class="text-xs text-muted-foreground">{text("project_work_deadline_as_of")}: <time datetime={instant()}>{instant()}</time></p>
+          )}</Show>
+        </div>
+      </Show>
+      <Show when={board.supportsPlanning() === false}>
+        <p role="status" class="mb-3 text-xs text-muted-foreground" data-testid="project-work-planning-unsupported">
+          {text("project_work_planning_unsupported")}
+        </p>
+      </Show>
       <Show when={!props.ownerAccess}><p role="status">{text("project_work_access")}</p></Show>
       <Show when={board.error()}><p role="alert" class="mb-3 text-sm text-destructive">{board.error()}</p></Show>
       <Show when={page()}>{(current) => (
@@ -422,6 +484,8 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               <WorkDetails row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
                 canHandoff={props.ownerAccess && page()?.codex_handoff_available === true}
                 onOpenSession={props.onOpenSession} onClose={closeDetails} />
+              <ProjectWorkPlanningRead ticket={selected()!.ticket} supported={board.supportsPlanning() === true}
+                asOf={planningQuery().asOf} copy={controlsCopy()} />
               <Show when={staleControls()}>
                 <p role="status" class="text-sm text-muted-foreground">{text("project_work_controls_unavailable_context")}</p>
               </Show>
@@ -433,6 +497,17 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
                 <ProjectWorkOwnerControls {...controls()} owner={props.ownerAccess && controls().owner} commands={ownerCommands()} copy={controlsCopy()} />
               )}</Show>
             </>
+          )}</Show>
+          <Show when={workPlanning.target()}>{(current) => (
+            <ProjectWorkPlanningControls editorOnly owner reviewDraft={workPlanning.staleDraft()}
+              work={{ id: current().ticket.id, generation: current().ticket.generation, state: current().ticket.state,
+                recordRevision: current().ticket.record_revision }}
+              current={current().value} draft={workPlanning.draft()!} query={planningQuery()}
+              editCapability={workPlanning.staleDraft() ? { available: false, reason: editorCopy().conflict } : { available: true }}
+              queryCapability={{ available: true }} command={workPlanning.command()} request={workPlanning.request()}
+              copy={editorCopy()} onDraftChange={workPlanning.changeDraft} onDraftPatch={workPlanning.changeDraft} onQueryChange={changePlanningQuery}
+              onSavePlanning={workPlanning.save} onReload={() => { void workPlanning.reload() }}
+              onReconcile={workPlanning.request().phase === "outcome_unknown" && workPlanning.canReconcile() ? reconcilePlanning : undefined} />
           )}</Show>
           <Show when={acceptanceTarget()} keyed>{(workId) => (
             <ProjectWorkAcceptance ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}

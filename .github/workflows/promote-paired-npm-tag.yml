@@ -1,10 +1,10 @@
-name: Promote Lotus Next 2026.12.5 npm tag
+name: Promote Lotus Next 2026.12.6 npm tag
 
 on:
   workflow_dispatch:
     inputs:
       promotion_pr:
-        description: Merged Main promotion of the exact 2026.12.5 release
+        description: Merged Main promotion of the exact 2026.12.6 release
         type: string
         required: true
 
@@ -14,7 +14,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: publish-lotus-next-2026.12.5
+  group: publish-lotus-next-2026.12.6
   cancel-in-progress: false
 
 jobs:
@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           [[ "$PROMOTION_PR" =~ ^[1-9][0-9]*$ ]]
-          RELEASE_SOURCE="$(gh api repos/bigduu/lotus-next/commits/lotus-next-v2026.12.5 --jq .sha)"
+          RELEASE_SOURCE="$(gh api repos/bigduu/lotus-next/commits/lotus-next-v2026.12.6 --jq .sha)"
           [[ "$RELEASE_SOURCE" =~ ^[0-9a-f]{40}$ ]]
           export RELEASE_SOURCE
           source_tree="$(gh api "repos/bigduu/lotus-next/git/commits/$RELEASE_SOURCE" --jq .tree.sha)"
@@ -71,7 +71,7 @@ jobs:
           import { join } from "node:path"
           import { verifyPublishedBytes, verifyPublisherProvenance } from "./scripts/main-promotion.mjs"
 
-          const version = "2026.12.5"
+          const version = "2026.12.6"
           const registry = "https://registry.npmjs.org"
           async function read(path) {
             const response = await fetch(registry + path, { redirect: "error", signal: AbortSignal.timeout(30_000) })
@@ -103,18 +103,18 @@ jobs:
         shell: bash
         run: |
           current="$(curl -q -fsS --retry 3 --max-time 20 "$REGISTRY_TAGS_URL" |
-            jq -er 'select(."chat-cutover-2026-12-5" == "2026.12.5") | .latest
-              | select(. == "2026.12.3" or . == "2026.12.5")')"
-          if [[ "$current" == 2026.12.3 ]]; then
+            jq -er 'select(."chat-cutover-2026-12-6" == "2026.12.6") | .latest
+              | select(. == "2026.12.5" or . == "2026.12.6")')"
+          if [[ "$current" == 2026.12.5 ]]; then
             test -n "$NODE_AUTH_TOKEN"
-            npm dist-tag add @bigduu/lotus-next@2026.12.5 latest --fetch-retries=0
+            npm dist-tag add @bigduu/lotus-next@2026.12.6 latest --fetch-retries=0
           fi
           for _ in {1..24}; do
             if curl -q -fsS --max-time 15 "$REGISTRY_TAGS_URL" |
-              jq -e '.latest == "2026.12.5" and ."chat-cutover-2026-12-5" == "2026.12.5"'; then
+              jq -e '.latest == "2026.12.6" and ."chat-cutover-2026-12-6" == "2026.12.6"'; then
               exit 0
             fi
             sleep 5
           done
-          echo "::error::npm has not confirmed both tags for Lotus 2026.12.5"
+          echo "::error::npm has not confirmed both tags for Lotus 2026.12.6"
           exit 1

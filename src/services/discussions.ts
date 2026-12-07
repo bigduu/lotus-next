@@ -2,6 +2,8 @@ import { apiClient } from "./api"
 import type { DiscussionGuest, DiscussionInvite, DiscussionPermissions } from "./discussionGuests"
 
 export const DISCUSSIONS_FEATURE = "agent_discussions_v1"
+export const DISCUSSION_MULTI_MENTIONS_FEATURE = "agent_discussion_multi_mentions_v1"
+export const DISCUSSION_PARTICIPATION_FEATURE = "agent_discussion_participation_v1"
 
 export interface DiscussionMember {
   id: string
@@ -14,6 +16,7 @@ export interface DiscussionSessionLink {
   member_id: string
   session_id: string
   session_birth: string
+  auto_participate?: boolean
 }
 
 export interface DiscussionBinding {
@@ -30,12 +33,14 @@ export interface DiscussionSettings {
   name: string
   role: string
   wake_on_mention: boolean
+  auto_participate?: boolean
 }
 
 export interface DiscussionPost {
   operation_id: string
   text: string
   mention: string | null
+  mentions?: string[]
 }
 
 export interface DiscussionMessage {
@@ -45,6 +50,7 @@ export interface DiscussionMessage {
   kind: "human" | "agent"
   post: DiscussionPost
   mention_name?: string
+  mention_members?: DiscussionMember[]
 }
 
 export interface DiscussionPage {
@@ -60,6 +66,21 @@ const memberPath = (id: string, memberId: string) => `${groupPath(id)}/members/$
 
 const guestPath = (id: string, memberId: string) =>
   groupPath(id) + "/guests/" + encodeURIComponent(memberId)
+
+export function prepareDiscussionPost(text: string, recipients: string[], pending?: DiscussionPost): DiscussionPost {
+  const mention = recipients.length === 1 ? recipients[0]! : null
+  const mentions = recipients.length > 1 ? recipients : []
+  const previous = pending?.mentions ?? []
+  if (pending?.text === text && pending.mention === mention &&
+      previous.length === mentions.length && previous.every((id, index) => id === mentions[index])) return pending
+  return { operation_id: crypto.randomUUID(), text, mention, ...(mentions.length ? { mentions } : {}) }
+}
+
+export function discussionMentionNames(message: DiscussionMessage, members: DiscussionMember[]): string[] {
+  if (message.mention_members?.length) return message.mention_members.map(member => member.name)
+  const name = message.mention_name ?? members.find(member => member.id === message.post.mention)?.name
+  return name ? [name] : []
+}
 
 export function discussionServerOrigin(): string {
   return new URL(apiClient.resolveUrl(""), window.location.href).origin
@@ -79,8 +100,8 @@ export const discussionsService = {
     apiClient.postOnce<DiscussionBinding>("discussions", { operation_id, title, settings }),
   addMember: (id: string, settings: DiscussionSettings) =>
     apiClient.postOnce<DiscussionBinding>(`${groupPath(id)}/members`, settings),
-  updateMemberRole: (id: string, memberId: string, role: string) =>
-    apiClient.patch<DiscussionBinding>(memberPath(id, memberId), { role }),
+  updateMemberRole: (id: string, memberId: string, role: string, autoParticipate?: boolean) =>
+    apiClient.patch<DiscussionBinding>(memberPath(id, memberId), { role, auto_participate: autoParticipate }),
   removeMember: (id: string, memberId: string) =>
     apiClient.deleteOnce<DiscussionBinding>(memberPath(id, memberId)),
   read: (id: string, after: number, signal: AbortSignal) =>

@@ -17,6 +17,7 @@ export interface DiscussionGuest {
 export interface DiscussionMembership extends DiscussionGuest {
   group_id: string
   title: string
+  multi_mentions?: boolean
 }
 
 export interface DiscussionInvite {
