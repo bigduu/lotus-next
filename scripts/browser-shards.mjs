@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
-import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -11,13 +12,17 @@ const sorted = (values) => [...values].sort()
 const json = (path) => JSON.parse(readFileSync(path, "utf8"))
 const write = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + "\n")
 
-export const reportCases = (report) => {
+const collectCases = (report, includeFile) => {
   assert.deepEqual(report.errors, [], "Playwright reported collection or runtime errors")
   const cases = []
   const visit = (suite) => {
     for (const spec of suite.specs ?? []) for (const test of spec.tests) {
       assert.ok(spec.id && projects.includes(test.projectName), "Unknown browser case identity")
-      cases.push({ id: `${spec.id}/${test.projectName}`, outcome: test.status })
+      cases.push({
+        id: `${spec.id}/${test.projectName}`,
+        outcome: test.status,
+        ...(includeFile ? { file: spec.file, project: test.projectName } : {}),
+      })
     }
     for (const child of suite.suites ?? []) visit(child)
   }
@@ -26,6 +31,66 @@ export const reportCases = (report) => {
   assert.equal(new Set(cases.map((test) => test.id)).size, cases.length, "Duplicate browser case")
   return cases
 }
+
+export const reportCases = (report) => collectCases(report, false)
+
+const caseDefaultMs = 2_000
+// Shard 1 runs the three additional browser suites in ci.yml. Reserve their
+// observed ~2.5-minute upper typical runtime without moving or skipping them.
+const auxiliaryMs = 150_000
+const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0
+
+export const balanceBrowserCases = (cases, timings) => {
+  assert.deepEqual(timings.projects, projects, "Browser timing project order changed")
+  const groups = new Map()
+  for (const { id, file, project } of cases) {
+    // Playwright --test-list uses paths relative to the config's rootDir.
+    assert.match(file, /^(?:[a-zA-Z0-9_.-]+\/)*[a-zA-Z0-9_.-]+\.ts$/u)
+    assert.ok(!file.split("/").some((part) => part === "." || part === ".."), "Invalid browser test path")
+    const index = projects.indexOf(project)
+    assert.ok(index >= 0, "Unknown browser test project")
+    const selector = `[${project}] › ${file}`
+    const entry = groups.get(selector) ?? { selector, ids: [], milliseconds: 0 }
+    entry.ids.push(id)
+    const rate = timings.medianMillisecondsPerCase[file]?.[index]
+    entry.milliseconds += Number.isFinite(rate) && rate > 0 ? rate : caseDefaultMs
+    groups.set(selector, entry)
+  }
+  const parts = Array.from({ length: shardCount }, (_, index) => ({
+    selectors: [], ids: [], milliseconds: index === 0 ? auxiliaryMs : 0,
+  }))
+  // Keep a full project/file together (including serial groups and hooks).
+  // Longest-first placement is deterministic even if discovery order changes.
+  const ordered = [...groups.values()].sort((a, b) => b.milliseconds - a.milliseconds || compare(a.selector, b.selector))
+  assert.ok(ordered.length >= shardCount, "Not enough project/file groups for four nonempty shards")
+  for (const [index, group] of ordered.entries()) {
+    const empty = parts.filter((part) => !part.selectors.length)
+    const candidates = ordered.length - index === empty.length ? empty : parts
+    const part = candidates.reduce((best, candidate) => candidate.milliseconds < best.milliseconds ? candidate : best)
+    part.selectors.push(group.selector)
+    part.ids.push(...group.ids)
+    part.milliseconds += group.milliseconds
+  }
+  for (const part of parts) part.ids.sort(compare)
+  verifyPartition(cases.map((test) => test.id), parts.map((part) => part.ids))
+  return parts
+}
+
+const cli = ["node_modules/@playwright/test/cli.js", "test", "--config=playwright.feature.config.ts"]
+const withTestList = (selectors, action) => {
+  assert.ok(Array.isArray(selectors) && selectors.length > 0, "Empty browser test list")
+  const dir = mkdtempSync(join(tmpdir(), "lotus-browser-shard-"))
+  try {
+    const file = join(dir, "tests.txt")
+    writeFileSync(file, selectors.join("\n") + "\n")
+    return action([`--test-list=${file}`])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+const list = (args = []) => JSON.parse(execFileSync(process.execPath, [
+  ...cli, "--list", "--reporter=json", ...args,
+], { env: { ...process.env, CI: "true" }, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }))
 
 export const verifyPartition = (inventory, partitions) => {
   assert.equal(partitions.length, shardCount)
@@ -99,17 +164,32 @@ const main = () => {
   const command = process.argv[2]
   if (command === "inventory") {
     assert.equal(Number(process.versions.node.split(".")[0]), 24, "Only Node 24 produces the feature browser artifact")
-    const list = (shard) => JSON.parse(execFileSync(process.execPath, [
-      "node_modules/@playwright/test/cli.js", "test", "--config=playwright.feature.config.ts", "--list", "--reporter=json",
-      ...(shard ? [`--shard=${shard}/${shardCount}`] : []),
-    ], { env: { ...process.env, CI: "true" }, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }))
     const full = list()
     assert.deepEqual(full.config.projects.map((project) => project.name), projects)
-    const tests = reportCases(full).map((test) => test.id)
-    const shards = Array.from({ length: shardCount }, (_, index) => reportCases(list(index + 1)).map((test) => test.id))
+    const cases = collectCases(full, true)
+    const tests = cases.map((test) => test.id)
+    const plan = balanceBrowserCases(cases, json(fileURLToPath(new URL("./browser-shard-timings.json", import.meta.url))))
+    const shards = plan.map((part) => withTestList(part.selectors, (args) => {
+      const actual = reportCases(list(args)).map((test) => test.id)
+      assert.deepEqual(sorted(actual), part.ids, "Playwright test list differs from the planned shard")
+      return actual
+    }))
     verifyPartition(tests, shards)
-    write("browser-inventory.json", { schemaVersion: 2, producerNode: 24, sourceSha: sourceSha(), projects, tests, shards })
+    write("browser-inventory.json", {
+      schemaVersion: 2, producerNode: 24, sourceSha: sourceSha(), projects, tests, shards,
+      selectors: plan.map((part) => part.selectors),
+    })
     console.log(`${tests.length} cases partitioned exactly once: ${shards.map((shard) => shard.length).join(" / ")}`)
+    console.log(`Estimated shard minutes including auxiliary suites: ${plan.map((part) => (part.milliseconds / 60_000).toFixed(2)).join(" / ")}`)
+  } else if (command === "run") {
+    const inventory = readInventory()
+    const shard = Number(process.env.BROWSER_SHARD)
+    assert.ok(Number.isInteger(shard) && shard >= 1 && shard <= shardCount, "Invalid browser shard number")
+    const result = withTestList(inventory.selectors?.[shard - 1], (args) => spawnSync(process.execPath, [
+      ...cli, ...args, "--reporter=line,html,json",
+    ], { stdio: "inherit" }))
+    if (result.error) throw result.error
+    process.exitCode = result.status ?? 1
   } else if (command === "check-source") {
     readInventory()
   } else if (command === "receipt") {
