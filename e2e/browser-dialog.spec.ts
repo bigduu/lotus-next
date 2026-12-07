@@ -160,10 +160,14 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   expect(Buffer.from(displayedJpeg).equals(jpeg), "the dialog displays the shared browser JPEG").toBe(true)
   await expect(browser.getByRole("button", { name: "查看 DOM" })).toBeDisabled()
   await expect(browser.getByRole("button", { name: "保存网页截图" })).toBeDisabled()
-  await panel.getByRole("button", { name: "打开工作面板标签页" }).click()
+  const addTab = panel.getByRole("button", { name: "打开工作面板标签页" })
+  await addTab.click()
   await expect(page.getByRole("menuitem", { name: "浏览器" })).toBeDisabled()
   await page.keyboard.press("Escape")
-  await expect(browser.getByRole("textbox", { name: "网页地址" })).toBeDisabled()
+  await expect(addTab).toHaveAttribute("aria-expanded", "false")
+  await expect(modal).toBeVisible()
+  const addressBox = browser.getByRole("textbox", { name: "网页地址" })
+  await expect(addressBox).toBeDisabled()
   await expect(browser.locator('textarea[aria-label="网页键盘输入"]')).toBeDisabled()
 
   await page.keyboard.press("Tab")
@@ -200,6 +204,7 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   await modal.getByRole("button", { name: "确定" }).click()
   await expect(modal).toHaveCount(0)
   expect(responses.at(-1)).toEqual({ dialog_id: "1".padStart(24, "0"), expected_epoch: epoch, accept: true })
+  await expect(addressBox).toBeEnabled()
 
   showDialog("confirm")
   dialog!.tab_id = "tab-b"
