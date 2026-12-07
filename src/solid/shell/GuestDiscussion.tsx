@@ -281,7 +281,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
                     <time datetime={message.created_at}>{new Date(message.created_at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}</time>
                   </div>
                   <DiscussionMessageBody message={message} members={members()}
-                    class={mine() ? "user-message-surface rounded-2xl px-3.5 py-2" : "max-w-prose"} />
+                    class={mine() ? "user-message-surface rounded-2xl px-3.5 py-2" : undefined} />
                 </article>
               }}</For>
             </div>

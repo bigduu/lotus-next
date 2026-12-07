@@ -60,7 +60,7 @@ const CONTENT_CLASSES: Readonly<Record<string, string>> = {
   h5: "text-base font-semibold",
   h6: "text-sm font-semibold",
   li: "py-1 [&>p]:inline",
-  mark: "rounded bg-teal-500/15 px-1 py-px font-medium text-teal-800 dark:text-teal-200",
+  mark: "rounded bg-teal-500/12 px-1 py-px font-medium text-teal-800 dark:text-teal-200",
   ol: "list-inside list-decimal [li_&]:ps-6",
   table: "divide-y divide-border",
   tbody: "divide-y divide-border",

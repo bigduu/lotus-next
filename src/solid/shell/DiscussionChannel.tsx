@@ -306,7 +306,7 @@ export function DiscussionChannel(props: {
                   <time class="text-xs tabular-nums text-muted-foreground" datetime={message().created_at}>{timeFormat().format(new Date(message().created_at))}</time>
                 </div>
                 <DiscussionMessageBody message={message()} members={members()}
-                  class={mine() ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2" : "max-w-prose"} />
+                  class={mine() ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2" : undefined} />
               </div>
             </div>
           </article>

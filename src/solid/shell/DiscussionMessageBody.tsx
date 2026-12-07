@@ -137,7 +137,7 @@ export function DiscussionMessageBody(props: {
 }) {
   const recipients = createMemo(() => discussionMentionRecipients(props.message, props.members))
   return <LazyMarkdownProse
-    class={cn("discussion-message-body mt-1 prose-sm text-[15px] leading-6 prose-p:whitespace-pre-line prose-li:py-0", props.class)}
+    class={cn("discussion-message-body mt-1 text-[15px] leading-6", props.class)}
     decorateProse={tree => decorateDiscussionProse(tree, props.message.post.text, recipients())}
   >{props.message.post.text}</LazyMarkdownProse>
 }

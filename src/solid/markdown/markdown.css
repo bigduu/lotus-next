@@ -24,3 +24,19 @@
 .dark .assistant-streamdown [data-solid-code-token] {
   color: var(--lotus-code-color-dark, inherit);
 }
+
+.assistant-streamdown.discussion-message-body:not(.user-message-surface) {
+  max-width: 65ch;
+}
+
+.assistant-streamdown.discussion-message-body p {
+  white-space: pre-line;
+}
+
+.assistant-streamdown.discussion-message-body li {
+  padding-block: 0;
+}
+
+.assistant-streamdown.discussion-message-body :is(ol, ul) {
+  margin-block: 0.85em;
+}
