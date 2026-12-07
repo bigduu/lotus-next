@@ -176,11 +176,14 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   await expect(closeWorkbench).toBeFocused()
   if (testInfo.project.name === "desktop-chromium") {
     const composer = page.getByRole("textbox", { name: "消息", exact: true })
-    await composer.fill("请模型处理当前网页弹窗")
+    const message = "请模型处理当前网页弹窗"
+    await composer.click()
     await expect(composer).toBeFocused()
-    await expectComposerText(composer, "请模型处理当前网页弹窗")
-    await composer.press("Enter")
-    await expect.poll(() => chatMessages).toEqual(["请模型处理当前网页弹窗"])
+    await page.keyboard.insertText(message)
+    await expectComposerText(composer, message)
+    await expect(composer).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect.poll(() => chatMessages).toEqual([message])
     expect(executeCalls).toEqual([])
     await expect(modal).toBeVisible()
     await expect(page.getByText("消息已发送，但生成中断")).toHaveCount(0)

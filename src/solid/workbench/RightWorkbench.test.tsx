@@ -325,6 +325,39 @@ it.each([
 
 const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => { flush(); resolve() }))
 const activeModal = () => document.querySelector<HTMLElement>('#right-workbench[aria-modal="true"]')
+
+it("keeps docked composer focus when the Add menu finishes closing", async () => {
+  const { host } = mount({}, () => <>
+    <div contenteditable="true" tabindex={0} role="textbox" aria-label="Message" />
+    <RightWorkbench docked activeTab="browser" openToolTabs={[]} browserTabs={[browsers[0]!]}
+      activeBrowserTabId="tab-a" browserBusy onTabChange={vi.fn()} onToolClose={vi.fn()} onClose={vi.fn()}
+      inspector={null} review={null} browser={null} subagents={null} />
+  </>)
+  const add = button(host, "打开工作面板标签页")
+  dispatch(() => add.focus())
+  key(add, "Enter")
+  await frame()
+  await frame()
+  const menu = host.querySelector('[role="menu"][data-state="open"]')!
+  const composer = host.querySelector<HTMLElement>('[role="textbox"]')!
+
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
+  try {
+    key(menu, "Escape")
+    expect(add.getAttribute("aria-expanded")).toBe("false")
+    dispatch(() => composer.focus())
+    expect(document.activeElement).toBe(composer)
+
+    // Kobalte returns focus to the trigger two frames after dismissal.
+    dispatch(() => vi.advanceTimersToNextFrame())
+    dispatch(() => vi.advanceTimersToNextFrame())
+    await Promise.resolve()
+    expect(document.activeElement).toBe(composer)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it("traps narrow workbench focus, dismisses its menu before the workbench, and restores its opener", async () => {
   const onClose = vi.fn()
   const [visible, setVisible] = createSignal(false)
