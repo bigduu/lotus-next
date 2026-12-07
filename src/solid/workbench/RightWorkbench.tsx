@@ -373,11 +373,13 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
       closing.menuReturnTarget = trigger
     }
     if (!(focused instanceof HTMLElement) || focused === panel || focused === trigger ||
-      !panel.contains(focused) || focused.closest('[role="menu"]')) return
+      focused.closest('[role="menu"]')) return
     const focusScope = props.focusScopeKey
     // Kobalte focuses the menu trigger after this callback even when the event is cancelled.
+    // A docked workbench shares focus with the rest of the chat page.
     queueMicrotask(() => {
       if (visible() && props.pageVisible !== false && props.focusScopeKey === focusScope &&
+        (props.docked || panel.contains(focused)) &&
         document.activeElement === trigger && canRestoreFocus(focused)) focused.focus({ preventScroll: true })
     })
   }
