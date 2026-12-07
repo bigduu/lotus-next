@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createUniqueId, For, Show, untrack } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
-import type { Element, RootContent } from "hast"
+import type { Element, Root, RootContent } from "hast"
 import { markdownTheme } from "@/lib/markdown/theme"
 import { createRevealPlugin } from "@/lib/markdown/proseReveal"
 import { cn } from "../../lib/utils"
@@ -25,6 +25,8 @@ export interface AssistantMarkdownProps {
   readImage?: (path: string) => Promise<string>
   text?: MarkdownText
   theme?: MermaidTheme
+  /** Decorate the sanitized Markdown tree before rendering it. */
+  decorateProse?: (tree: Root) => void
 }
 
 type MarkdownActions = {
@@ -39,6 +41,7 @@ type MarkdownActions = {
 const DATA_PARTS: Readonly<Record<string, string>> = {
   a: "link",
   code: "inline-code",
+  mark: "highlight",
   strong: "strong",
   table: "table",
   tbody: "table-body",
@@ -57,6 +60,7 @@ const CONTENT_CLASSES: Readonly<Record<string, string>> = {
   h5: "text-base font-semibold",
   h6: "text-sm font-semibold",
   li: "py-1 [&>p]:inline",
+  mark: "rounded bg-teal-500/15 px-1 py-px font-medium text-teal-800 dark:text-teal-200",
   ol: "list-inside list-decimal [li_&]:ps-6",
   table: "divide-y divide-border",
   tbody: "divide-y divide-border",
@@ -67,7 +71,7 @@ const CONTENT_CLASSES: Readonly<Record<string, string>> = {
 }
 const CONTENT_TAGS = new Set([
   "blockquote", "br", "code", "del", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
-  "li", "ol", "p", "section", "strong", "sup", "table", "tbody", "td", "th", "thead", "tr", "ul",
+  "li", "mark", "ol", "p", "section", "strong", "sup", "table", "tbody", "td", "th", "thead", "tr", "ul",
 ])
 const MAX_ENTERING_PROSE_BLOCKS = 12
 const PROSE_BLOCK = "p,h1,h2,h3,h4,h5,h6,ul,ol,blockquote"
@@ -293,6 +297,7 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
   let revealHost!: HTMLDivElement
   const nodes = createMemo(() => {
     const tree = parseAssistantMarkdown(props.children, !!props.isStreaming)
+    props.decorateProse?.(tree)
     if (props.isStreaming) reveal.plugin()(tree)
     return tree.children
   })

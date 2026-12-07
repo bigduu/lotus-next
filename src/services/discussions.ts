@@ -50,6 +50,7 @@ export interface DiscussionMessage {
   kind: "human" | "agent"
   post: DiscussionPost
   mention_name?: string
+  mention_role?: string
   mention_members?: DiscussionMember[]
 }
 
@@ -76,10 +77,18 @@ export function prepareDiscussionPost(text: string, recipients: string[], pendin
   return { operation_id: crypto.randomUUID(), text, mention, ...(mentions.length ? { mentions } : {}) }
 }
 
-export function discussionMentionNames(message: DiscussionMessage, members: DiscussionMember[]): string[] {
-  if (message.mention_members?.length) return message.mention_members.map(member => member.name)
-  const name = message.mention_name ?? members.find(member => member.id === message.post.mention)?.name
-  return name ? [name] : []
+export function discussionMentionRecipients(message: DiscussionMessage, members: readonly DiscussionMember[]): DiscussionMember[] {
+  if (message.mention_members?.length) return message.mention_members
+  const find = (id: string) => members.find(member => member.id === id)
+  if (message.post.mention) {
+    const saved = find(message.post.mention)
+    const name = message.mention_name ?? saved?.name
+    return name ? [{ id: message.post.mention, name, role: message.mention_role ?? saved?.role ?? "" }] : []
+  }
+  return (message.post.mentions ?? []).flatMap(id => {
+    const member = find(id)
+    return member ? [member] : []
+  })
 }
 
 export function discussionServerOrigin(): string {

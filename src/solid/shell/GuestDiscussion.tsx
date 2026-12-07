@@ -6,13 +6,14 @@ import {
   DiscussionGuestError, discussionGuestService, discussionInvitationUrl,
   type DiscussionMembership, type DiscussionPermissions, type GuestDiscussionAddress,
 } from "@services/discussionGuests"
-import { discussionMentionNames, prepareDiscussionPost, type DiscussionMember, type DiscussionMessage, type DiscussionPost } from "@services/discussions"
+import { prepareDiscussionPost, type DiscussionMember, type DiscussionMessage, type DiscussionPost } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { DiscussionGuestInvite } from "./DiscussionGuestForms"
 import { createDiscussionRecipients, DiscussionMentionInput, DiscussionRecipientChips } from "./DiscussionMentionInput"
 import { createUiLocale, createUiText } from "./uiText"
+import { DiscussionMessageBody } from "./DiscussionMessageBody"
 
 function readToken(key: string) {
   try { return window.localStorage.getItem(key) }
@@ -270,18 +271,17 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
               <For each={messages()}>{message => {
                 const mine = () => message.author.id === current().member.id
                 return <article data-discussion-guest-message={message.sequence}
-                  class={cn("max-w-[85%]", mine() ? "self-end text-right" : "self-start")}>
+                  class={mine() ? "max-w-[85%] self-end" : "max-w-full self-start"}>
                   <div class={cn("flex flex-wrap items-center gap-2 text-xs text-muted-foreground", mine() && "justify-end")}>
                     <span class="text-sm font-semibold text-foreground">{mine() ? text("discussion_guest_you") : message.author.name}</span>
                     <Show when={message.kind === "agent"}><span class="rounded bg-teal-500/12 px-1.5 text-teal-800 dark:text-teal-200">{text("discussion_guest_agent")}</span></Show>
+                    <Show when={message.kind === "agent" && message.author.role}>
+                      <span class="max-w-full truncate" title={message.author.role}>{message.author.role}</span>
+                    </Show>
                     <time datetime={message.created_at}>{new Date(message.created_at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}</time>
                   </div>
-                  <div class={cn("mt-1 whitespace-pre-wrap break-words rounded-xl px-3 py-2 text-left text-sm", mine() ? "bg-primary/10" : "bg-muted")}>
-                    <For each={discussionMentionNames(message, members())}>{target =>
-                      <span class="mr-1 rounded bg-teal-500/12 px-1 text-teal-800 dark:text-teal-200">@{target}</span>}
-                    </For>
-                    {message.post.text}
-                  </div>
+                  <DiscussionMessageBody message={message} members={members()}
+                    class={mine() ? "user-message-surface rounded-2xl px-3.5 py-2" : "max-w-prose"} />
                 </article>
               }}</For>
             </div>

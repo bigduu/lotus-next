@@ -1,6 +1,6 @@
 import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
 import { For, Show, createMemo, createSignal, onSettled } from "solid-js"
-import { discussionMentionNames, discussionServerOrigin, discussionsService, prepareDiscussionPost, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
+import { discussionServerOrigin, discussionsService, prepareDiscussionPost, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { isApiError } from "@services/api"
 import { DiscussionGuestError, discussionInvitationUrl, type DiscussionGuest, type DiscussionPermissions } from "@services/discussionGuests"
@@ -13,11 +13,12 @@ import { createDiscussionRecipients, DiscussionMentionInput, DiscussionRecipient
 import { VirtualHistory } from "../history/VirtualHistory"
 import { createStickyHistoryFollow } from "../chat/history/createStickyHistoryFollow"
 import { createUiLocale, createUiText } from "./uiText"
+import { DiscussionMessageBody } from "./DiscussionMessageBody"
 
 type Entry = { key: string; message: DiscussionMessage; newDay: boolean }
 
 function Avatar(props: { name: string; human?: boolean; primary?: boolean }) {
-  return <span aria-hidden="true" class={`flex size-8 shrink-0 items-center justify-center rounded-lg text-sm font-semibold ${props.human
+  return <span aria-hidden="true" class={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${props.human
     ? "bg-muted text-muted-foreground"
     : props.primary ? "bg-blue-500/12 text-blue-800 dark:text-blue-200" : "bg-teal-500/12 text-teal-800 dark:text-teal-200"}`}>
     <Show when={props.human} fallback={Array.from(props.name.trim())[0]?.toUpperCase() ?? "?"}>
@@ -273,12 +274,11 @@ export function DiscussionChannel(props: {
         </div></Show>}
         renderEntry={entry => {
           const message = () => entry().message
-          const targets = () => discussionMentionNames(message(), members())
           const agent = () => message().kind === "agent"
           const mine = () => !agent() && primary(message().author.id)
           const author = () => mine() ? text("discussion_you") : message().author.name
           const avatar = () => <Avatar name={author()} human={!agent()} primary={primary(message().author.id)} />
-          return <article class="min-w-0 px-2 py-2 sm:px-3" data-discussion-message={message().sequence}>
+          return <article class="min-w-0 px-2 py-2.5 sm:px-3" data-discussion-message={message().sequence}>
             <Show when={entry().newDay}>
               <div class="mb-4 flex items-center gap-3 text-xs text-muted-foreground">
                 <span class="h-px flex-1 bg-border" aria-hidden="true" />
@@ -289,7 +289,7 @@ export function DiscussionChannel(props: {
             <div class={cn("flex min-w-0 gap-3", mine() && "justify-end")}>
               <Show when={!mine()}>
                 <Show when={agent() && sessionLink(message().author.id)} fallback={avatar()}>
-                  {link => <button type="button" class="self-start rounded-lg outline-none hover:ring-2 hover:ring-ring/40 focus-visible:ring-2 focus-visible:ring-ring"
+                  {link => <button type="button" class="self-start rounded-full outline-none hover:ring-2 hover:ring-ring/40 focus-visible:ring-2 focus-visible:ring-ring"
                     disabled={sending()} aria-label={text("discussion_open_member_session", { v0: author() })}
                     onClick={() => props.onOpenMemberSession(link())}>{avatar()}</button>}
                 </Show>
@@ -300,15 +300,13 @@ export function DiscussionChannel(props: {
                   <Show when={agent() && message().author.guest_kind === "agent"}>
                     <span class="rounded bg-teal-500/12 px-1.5 py-0.5 text-xs text-teal-800 dark:text-teal-200">{text("discussion_guest_external_agent")}</span>
                   </Show>
+                  <Show when={agent() && message().author.role}>
+                    <span class="max-w-full truncate text-xs text-muted-foreground" title={message().author.role}>{message().author.role}</span>
+                  </Show>
                   <time class="text-xs tabular-nums text-muted-foreground" datetime={message().created_at}>{timeFormat().format(new Date(message().created_at))}</time>
                 </div>
-                <p class={cn("mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]", mine()
-                  ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2 text-base leading-7"
-                  : "text-[15px] leading-relaxed")}>
-                  <For each={targets()}>{name => <>
-                    <strong class="rounded bg-teal-500/12 px-1.5 py-0.5 font-medium text-teal-800 dark:text-teal-200">@{name}</strong>{" "}
-                  </>}</For>{message().post.text}
-                </p>
+                <DiscussionMessageBody message={message()} members={members()}
+                  class={mine() ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2" : "max-w-prose"} />
               </div>
             </div>
           </article>

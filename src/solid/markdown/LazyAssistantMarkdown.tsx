@@ -10,7 +10,7 @@ const Markdown = lazy(() => import("./AssistantMarkdown"), { export: "MarkdownPr
 // through the locale runtime, keeping its deferred asset outside this wrapper.
 const defaultText: MarkdownText = (key, values) => uiText(key, { ...values, lng: "en-US" })
 
-function LazyProse(props: AssistantMarkdownProps) {
+export function LazyMarkdownProse(props: AssistantMarkdownProps) {
   return (
     <Loading fallback={<div class="whitespace-pre-wrap break-words" data-assistant-markdown-fallback="true">{props.children}</div>}>
       <Markdown {...props} />
@@ -19,5 +19,5 @@ function LazyProse(props: AssistantMarkdownProps) {
 }
 
 export function LazyAssistantMarkdown(props: AssistantMarkdownProps) {
-  return <ProviderMarkdown {...props} prose={LazyProse} text={props.text ?? defaultText} />
+  return <ProviderMarkdown {...props} prose={LazyMarkdownProse} text={props.text ?? defaultText} />
 }
