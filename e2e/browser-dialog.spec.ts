@@ -9,8 +9,9 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   test.skip(testInfo.project.name === "phone-chromium", "The phone workbench has no browser")
   test.setTimeout(45_000)
 
+  const frameSize = { width: 640, height: 480 }
   const picturePage = await page.context().newPage()
-  await picturePage.setViewportSize({ width: 640, height: 480 })
+  await picturePage.setViewportSize(frameSize)
   await picturePage.setContent("<body style='background:#d9e7ff'><main style='padding:60px;font:40px sans-serif'>Shared browser frame</main></body>")
   const jpeg = await picturePage.screenshot({ type: "jpeg", quality: 70 })
   await picturePage.close()
@@ -27,7 +28,7 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   const browserPath = "/api/v1/browser/sessions/all-surface-session"
   let epoch = 7
   let frameSeq = 1
-  let viewport = { width: 640, height: 480 }
+  let viewport = frameSize
   let dialog: null | {
     dialog_id: string; tab_id: string; page_epoch: number; url: string; type: DialogKind;
     message: string; message_truncated: boolean; default_value: string;
@@ -38,6 +39,7 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   const chatMessages: string[] = []
   const executeCalls: string[] = []
   let staleNextResponse = false
+  let showAlertOnFrameAcknowledgment = false
   const state = () => ({
     page_epoch: epoch, frame_seq: frameSeq, active_tab_id: "tab-a",
     tabs: [
@@ -66,14 +68,21 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
     const method = request.method()
     if (path === browserPath && (method === "PUT" || method === "GET")) return route.fulfill({ json: state() })
     if (path === `${browserPath}/frame` && method === "GET") {
+      const after = Number(address.searchParams.get("after"))
+      // An initial resize can change the viewport epoch. Open the alert
+      // after Lotus acknowledges the latest frame for the current epoch.
+      if (showAlertOnFrameAcknowledgment && after === frameSeq) {
+        showAlertOnFrameAcknowledgment = false
+        showDialog("alert")
+      }
       if (dialog) {
         blockedCalls.push("frame")
         return route.fulfill({ status: 409, json: { error: { code: "dialog_pending" } } })
       }
-      if (Number(address.searchParams.get("after")) >= frameSeq) {
+      if (after >= frameSeq) {
         await new Promise((resolve) => setTimeout(resolve, 90))
         if (dialog) return route.fulfill({ status: 409, json: { error: { code: "dialog_pending" } } })
-        if (Number(address.searchParams.get("after")) >= frameSeq) return route.fulfill({ status: 204 })
+        if (after >= frameSeq) return route.fulfill({ status: 204 })
       }
       return route.fulfill({
         body: jpeg, contentType: "image/jpeg",
@@ -133,14 +142,22 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   const browser = panel.getByRole("region", { name: "内置浏览器" })
   const image = browser.getByAltText("网页画面")
   await expect(image).toBeVisible()
-  const cachedFrame = await image.getAttribute("src")
+  showAlertOnFrameAcknowledgment = true
 
-  showDialog("alert")
   const modal = browser.getByRole("dialog", { name: "网页弹窗" })
   await expect(modal).toContainText("alert from page")
   await expect(modal).toHaveAttribute("aria-modal", "false")
   await expect(modal.getByRole("button", { name: "确定" })).toBeFocused()
-  await expect(image).toHaveAttribute("src", cachedFrame!)
+  await expect(image).toBeVisible()
+  await expect(image).toHaveJSProperty("naturalWidth", frameSize.width)
+  await expect(image).toHaveJSProperty("naturalHeight", frameSize.height)
+  const displayedJpeg = await image.evaluate(async (element) => {
+    const frame = element as typeof element & { currentSrc: string; decode: () => Promise<void> }
+    await frame.decode()
+    const response = await frame.ownerDocument.defaultView!.fetch(frame.currentSrc)
+    return Array.from(new Uint8Array(await response.arrayBuffer()))
+  })
+  expect(Buffer.from(displayedJpeg).equals(jpeg), "the dialog displays the shared browser JPEG").toBe(true)
   await expect(browser.getByRole("button", { name: "查看 DOM" })).toBeDisabled()
   await expect(browser.getByRole("button", { name: "保存网页截图" })).toBeDisabled()
   await panel.getByRole("button", { name: "打开工作面板标签页" }).click()
@@ -176,6 +193,7 @@ test("desktop and tablet keep the shared browser frame while a person answers Ja
   const callsAtModal = blockedCalls.length
   await page.waitForTimeout(700)
   expect(blockedCalls.slice(callsAtModal)).toEqual([])
+  await expect(image).toBeVisible()
   await modal.getByRole("button", { name: "确定" }).click()
   await expect(modal).toHaveCount(0)
   expect(responses.at(-1)).toEqual({ dialog_id: "1".padStart(24, "0"), expected_epoch: epoch, accept: true })
