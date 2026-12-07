@@ -185,8 +185,9 @@ const main = () => {
     const inventory = readInventory()
     const shard = Number(process.env.BROWSER_SHARD)
     assert.ok(Number.isInteger(shard) && shard >= 1 && shard <= shardCount, "Invalid browser shard number")
-    const result = withTestList(inventory.selectors?.[shard - 1], (args) => spawnSync(process.execPath, [
-      ...cli, ...args, "--reporter=line,html,json",
+    // Keep the package-script environment so Playwright's webServer can resolve Vite.
+    const result = withTestList(inventory.selectors?.[shard - 1], (args) => spawnSync("npm", [
+      "run", "test:e2e:built", "--", ...args, "--reporter=line,html,json",
     ], { stdio: "inherit" }))
     if (result.error) throw result.error
     process.exitCode = result.status ?? 1
