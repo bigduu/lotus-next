@@ -30,4 +30,12 @@ describe("Solid Markdown highlighting", () => {
     const code = "<example>\n  未知言語\n"
     expect(text(await highlightCode(code, "not-a-real-language"))).toBe(code)
   })
+
+  it("still highlights grammars outside Shiki's web bundle", async () => {
+    const code = '{ stdenv }: stdenv.mkDerivation { name = "example"; }'
+    const lines = await highlightCode(code, "nix")
+    const colors = new Set(lines.flat().map((token) => token.htmlStyle?.color ?? token.color))
+    expect(text(lines)).toBe(code)
+    expect(colors.size).toBeGreaterThan(1)
+  })
 })
