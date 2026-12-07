@@ -12,6 +12,12 @@ export interface DiscussionMember {
   guest_kind?: "human" | "agent"
 }
 
+export interface DiscussionMentionRecipient {
+  id: string
+  name: string
+  aliases: readonly string[]
+}
+
 export interface DiscussionSessionLink {
   member_id: string
   session_id: string
@@ -50,6 +56,7 @@ export interface DiscussionMessage {
   kind: "human" | "agent"
   post: DiscussionPost
   mention_name?: string
+  mention_role?: string
   mention_members?: DiscussionMember[]
 }
 
@@ -76,10 +83,24 @@ export function prepareDiscussionPost(text: string, recipients: string[], pendin
   return { operation_id: crypto.randomUUID(), text, mention, ...(mentions.length ? { mentions } : {}) }
 }
 
-export function discussionMentionNames(message: DiscussionMessage, members: DiscussionMember[]): string[] {
-  if (message.mention_members?.length) return message.mention_members.map(member => member.name)
-  const name = message.mention_name ?? members.find(member => member.id === message.post.mention)?.name
-  return name ? [name] : []
+export function discussionMentionRecipients(
+  message: DiscussionMessage,
+  members: readonly DiscussionMember[],
+): DiscussionMentionRecipient[] {
+  if (message.mention_members?.length) {
+    return message.mention_members.map(({ id, name, role }) => ({ id, name, aliases: [name, role] }))
+  }
+  const find = (id: string) => members.find(member => member.id === id)
+  if (message.post.mention) {
+    const id = message.post.mention
+    const name = message.mention_name ?? find(id)?.name
+    return name ? [{ id, name, aliases: [message.mention_name ?? "", message.mention_role ?? ""] }] : []
+  }
+  // A current name can label a legacy ID, but it cannot confirm an inline mention in old text.
+  return (message.post.mentions ?? []).flatMap(id => {
+    const member = find(id)
+    return member ? [{ id, name: member.name, aliases: [] }] : []
+  })
 }
 
 export function discussionServerOrigin(): string {
