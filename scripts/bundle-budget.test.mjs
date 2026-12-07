@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   BUNDLE_BASELINE,
   BUNDLE_BUDGET,
+  CODE_HIGHLIGHTING_BUDGET,
   analyzeBundleBudget,
   findBundleBudgetViolations,
 } from "./bundle-budget.mjs"
@@ -178,7 +179,37 @@ describe("ordinary-chat production bundle budget", () => {
     // generous ceiling with different compressor output.
     expect(report.javascript).toEqual({ rawBytes: 104, gzipBytes: 224 })
     expect(report.css).toEqual({ rawBytes: 17, gzipBytes: 37 })
+    expect(report.codeHighlighting.rawBytes).toBe(24)
     expect(findBundleBudgetViolations(report)).toEqual([])
+  })
+
+  it("budgets highlighter imports that are additional to startup and plain Markdown", async () => {
+    const directory = await createFixture()
+    const manifestPath = path.join(directory, "asset-manifest.json")
+    const ownershipPath = path.join(directory, "bundle-ownership.json")
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
+    const ownership = JSON.parse(await readFile(ownershipPath, "utf8"))
+    const parser = manifest["src/solid/markdown/AssistantMarkdown.tsx"]
+    const highlighter = manifest["src/solid/markdown/highlight/highlightCode.ts"]
+    const additionalBytes = CODE_HIGHLIGHTING_BUDGET.rawBytes + 1
+    for (const name of ["shared-markdown", "highlighter-runtime", "lazy-grammar"]) {
+      const file = `assets/${name}.js`
+      manifest[`_${name}.js`] = { file, name }
+      ownership.chunks[file] = { modules: [], packages: [] }
+      await writeFile(path.join(directory, file), "x".repeat(additionalBytes))
+    }
+    parser.imports.push("_shared-markdown.js")
+    highlighter.imports.push("_shared-markdown.js", "_highlighter-runtime.js")
+    highlighter.dynamicImports = ["_lazy-grammar.js"]
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await writeFile(ownershipPath, JSON.stringify(ownership))
+
+    const report = analyzeBundleBudget(directory)
+    expect(report.javascript.rawBytes).toBe(104)
+    expect(report.codeHighlighting.rawBytes).toBe(24 + additionalBytes)
+    expect(findBundleBudgetViolations(report)).toEqual([
+      `Code highlighting static JavaScript raw size ${24 + additionalBytes} exceeds ${CODE_HIGHLIGHTING_BUDGET.rawBytes}.`,
+    ])
   })
 
   it("rejects a Settings static-import regression even when the chunk still exists", async () => {

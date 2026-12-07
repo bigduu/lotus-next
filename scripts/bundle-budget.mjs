@@ -119,6 +119,10 @@ export const BUNDLE_BUDGET = Object.freeze({
   cssGzipBytes: 18_500,
 })
 
+// #270 measures the extra static imports for code highlighting after startup and plain Markdown.
+// The two fixed themes and selected grammar are loaded separately.
+export const CODE_HIGHLIGHTING_BUDGET = Object.freeze({ rawBytes: 200_000, gzipBytes: 64_000 })
+
 const optionalFeatureEntries = Object.freeze([
   { label: "ProjectWorkBoard", source: "src/solid/project-work/ProjectWorkBoard.tsx" },
   { label: "BrowserPane", source: "src/solid/workbench/browser/BrowserPane.tsx" },
@@ -393,10 +397,20 @@ export function analyzeBundleBudget(distDirectory = defaultDistDirectory) {
     (packageName) => !settingsOwnedPackages.includes(packageName),
   )
   const assistantMarkdown = optionalFeatures.find((feature) => feature.label === "AssistantMarkdown")
-  const assistantMarkdownPackages = assistantMarkdown
-    ? [...new Set([...collectStaticClosure(manifest, [assistantMarkdown.key])]
-      .flatMap((key) => readChunkOwnership(manifest[key].file).packages))].sort()
-    : []
+  const highlightCode = optionalFeatures.find((feature) => feature.label === "highlightCode")
+  if (!assistantMarkdown || !highlightCode) throw new Error("Markdown feature ownership is incomplete.")
+  const assistantMarkdownFiles = [...collectStaticClosure(manifest, [assistantMarkdown.key])]
+    .map((key) => manifest[key].file)
+  const assistantMarkdownPackages = [...new Set(assistantMarkdownFiles.flatMap((file) =>
+    readChunkOwnership(file).packages,
+  ))].sort()
+  const alreadyLoadedFiles = new Set([...closureFiles, ...assistantMarkdownFiles])
+  const highlightingFiles = new Set([...collectStaticClosure(manifest, [highlightCode.key])]
+    .map((key) => manifest[key].file)
+    .filter((file) => !alreadyLoadedFiles.has(file)))
+  const codeHighlighting = sumSizes([...highlightingFiles].map((file) =>
+    deterministicSizes(assetFile(distDirectory, file)),
+  ))
   const rootKey = Object.entries(manifest).find(([, manifestEntry]) =>
     manifestEntry.src === "src/solid/shell/SolidApp.tsx"
   )?.[0]
@@ -427,6 +441,7 @@ export function analyzeBundleBudget(distDirectory = defaultDistDirectory) {
     optionalFeatures,
     javascript,
     css,
+    codeHighlighting,
   }
 }
 
@@ -524,6 +539,16 @@ export function findBundleBudgetViolations(report) {
       `Startup CSS gzip size ${report.css.gzipBytes} exceeds ${BUNDLE_BUDGET.cssGzipBytes}.`,
     )
   }
+  if (report.codeHighlighting.rawBytes > CODE_HIGHLIGHTING_BUDGET.rawBytes) {
+    violations.push(
+      `Code highlighting static JavaScript raw size ${report.codeHighlighting.rawBytes} exceeds ${CODE_HIGHLIGHTING_BUDGET.rawBytes}.`,
+    )
+  }
+  if (report.codeHighlighting.gzipBytes > CODE_HIGHLIGHTING_BUDGET.gzipBytes) {
+    violations.push(
+      `Code highlighting static JavaScript gzip size ${report.codeHighlighting.gzipBytes} exceeds ${CODE_HIGHLIGHTING_BUDGET.gzipBytes}.`,
+    )
+  }
 
   return violations
 }
@@ -539,6 +564,7 @@ export function formatBundleBudgetReport(report) {
   return [
     `Ordinary-chat startup JS: ${report.javascript.rawBytes} raw / ${report.javascript.gzipBytes} gzip (${percent(rawReduction)} raw, ${percent(gzipReduction)} gzip reduction vs historical pre-editor baseline).`,
     `Initial CSS: ${report.css.rawBytes} raw / ${report.css.gzipBytes} gzip.`,
+    `Additional static code highlighting JS: ${report.codeHighlighting.rawBytes} raw / ${report.codeHighlighting.gzipBytes} gzip.`,
     `Settings feature: ${settings?.file ?? "missing"}; startup closure: ${report.closureFiles.join(", ")}.`,
   ].join("\n")
 }
