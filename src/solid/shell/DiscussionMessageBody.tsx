@@ -27,7 +27,7 @@ function mentionAliases(recipients: readonly DiscussionMentionRecipient[]) {
 
 function mentionPattern(aliases: Iterable<string>) {
   const choices = [...aliases].sort((left, right) => right.length - left.length)
-    .map(alias => alias.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&"))
+    .map(alias => alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
   return choices.length ? new RegExp(
     `(?<![A-Za-z0-9._%+@＠/\\\\-])[@＠](${choices.join("|")})(?![\\p{L}\\p{N}_@＠-]|[.%+][A-Za-z0-9])`, "giu",
   ) : undefined
