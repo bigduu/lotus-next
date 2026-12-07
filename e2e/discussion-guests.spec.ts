@@ -11,6 +11,7 @@ const guest = { id: "5913ed5a-6e53-4319-a649-21893f6ae285", name: "Lin", role: "
 const agent = { id: "1056df2d-7693-46a5-b381-3776456f606e", name: "Review Agent", role: "Reviewer", guest_kind: "agent" as const }
 
 test("opens only the guest room, localizes it, and delegates current permissions", async ({ page }, testInfo) => {
+  const reviewUrl = "https://fixture.test/pr/1"
   let active: DiscussionPermissions = { read: true, post: false, invite: true }
   let revoked = false
   let waitForMembership: (() => Promise<void>) | undefined
@@ -20,7 +21,11 @@ test("opens only the guest room, localizes it, and delegates current permissions
   let reads = 0
   const posted: DiscussionMessage[] = [{
     sequence: 1, created_at: "2026-12-05T04:00:00Z", kind: "agent", author: agent,
-    post: { operation_id: "example", text: "The handoff is ready.\n\nPlease @Lin check **two edge cases**.\n\n- Empty result\n- Duplicate cursor", mention: null },
+    post: {
+      operation_id: "example",
+      text: "The handoff is ready. [Review the PR](" + reviewUrl + ").\n\nPlease @Lin check **two edge cases**.\n\n- Empty result\n- Duplicate cursor",
+      mention: null,
+    },
     mention_members: [guest],
   }]
   page.on("request", request => {
@@ -83,11 +88,13 @@ test("opens only the guest room, localizes it, and delegates current permissions
   await page.getByLabel("显示名").fill("Lin")
   await page.getByRole("button", { name: "加入讨论组", exact: true }).click()
   await expect(page.getByRole("heading", { name: "Handoff" })).toBeVisible()
-  await expect(page.getByText("The handoff is ready.")).toBeVisible()
+  await expect(page.getByText("The handoff is ready.", { exact: false })).toBeVisible()
   const handoffMessage = page.locator("[data-discussion-guest-message='1']")
   await expect(handoffMessage.locator("mark")).toHaveText("@Lin")
   await expect(handoffMessage.locator("strong")).toHaveText("two edge cases")
   await expect(handoffMessage.locator("li")).toHaveCount(2)
+  await expect(handoffMessage).toContainText("Review the PR (" + reviewUrl + ")")
+  await expect(handoffMessage.getByRole("link")).toHaveCount(0)
   expect(new URL(page.url()).hash).toBe("")
   await expect(page.getByText("只读", { exact: true })).toBeVisible()
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveCount(0)

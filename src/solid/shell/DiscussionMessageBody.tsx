@@ -1,6 +1,8 @@
 import { createMemo } from "solid-js"
 import type { Element, ElementContent, Root, Text } from "hast"
-import { discussionMentionRecipients, type DiscussionMember, type DiscussionMessage } from "@services/discussions"
+import {
+  discussionMentionRecipients, type DiscussionMember, type DiscussionMentionRecipient, type DiscussionMessage,
+} from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { LazyMarkdownProse } from "../markdown/LazyAssistantMarkdown"
 
@@ -9,10 +11,10 @@ const mentionMark = (label: string): Element => ({
   type: "element", tagName: "mark", properties: {}, children: [textNode(label)],
 })
 
-function mentionAliases(recipients: readonly DiscussionMember[]) {
-  const aliases = new Map<string, DiscussionMember | null>()
+function mentionAliases(recipients: readonly DiscussionMentionRecipient[]) {
+  const aliases = new Map<string, DiscussionMentionRecipient | null>()
   for (const recipient of recipients) {
-    for (const source of [recipient.name, recipient.role]) {
+    for (const source of recipient.aliases) {
       const alias = source.trim().toLowerCase()
       if (!alias) continue
       const previous = aliases.get(alias)
@@ -31,24 +33,52 @@ function mentionPattern(aliases: Iterable<string>) {
   ) : undefined
 }
 
-export function decorateDiscussionProse(tree: Root, recipients: readonly DiscussionMember[]) {
+function mentionSourceOffsets(node: Text, source: string) {
+  const start = node.position?.start.offset
+  const end = node.position?.end.offset
+  const offsets = new Map<number, number>()
+  if (start === undefined || end === undefined) return offsets
+  const original = [...source.slice(start, end).matchAll(/[@＠]/gu)]
+  const rendered = [...node.value.matchAll(/[@＠]/gu)]
+  // Entities can introduce new markers. In that case the recipient label still identifies the target.
+  if (original.length !== rendered.length) return offsets
+  for (const [index, marker] of rendered.entries()) {
+    const raw = original[index]!
+    const offset = start + raw.index
+    if (raw[0] !== marker[0] || (offset > 0 && /[A-Za-z0-9._%+@＠/\\-]/u.test(source[offset - 1]!))) continue
+    offsets.set(marker.index, offset)
+  }
+  return offsets
+}
+
+function destinationSuffix(label: string, destination: unknown) {
+  return typeof destination === "string" && destination && destination !== label && destination !== "mailto:" + label
+    ? " (" + destination + ")" : ""
+}
+
+export function decorateDiscussionProse(tree: Root, source: string, recipients: readonly DiscussionMentionRecipient[]) {
   const aliases = mentionAliases(recipients)
   const mentions = mentionPattern(aliases.keys())
   const inline = new Set<string>()
 
-  const decorateText = (value: string): ElementContent[] => {
-    if (!mentions) return [textNode(value)]
+  const decorateText = (node: Text): ElementContent[] => {
+    const value = node.value
+    if (!mentions || !/[@＠]/u.test(value)) return [node]
+    const offsets = mentionSourceOffsets(node, source)
     const parts: ElementContent[] = []
     let end = 0
     for (const match of value.matchAll(mentions)) {
       const recipient = aliases.get(match[1]!.toLowerCase())
       if (!recipient) continue
       const start = match.index
+      const sourceStart = offsets.get(start)
+      if (sourceStart === undefined || !source.startsWith(match[0], sourceStart)) continue
       if (start > end) parts.push(textNode(value.slice(end, start)))
       parts.push(mentionMark(match[0]))
       inline.add(recipient.id)
       end = start + match[0].length
     }
+    if (end === 0) return [node]
     if (end < value.length) parts.push(textNode(value.slice(end)))
     return parts
   }
@@ -57,16 +87,25 @@ export function decorateDiscussionProse(tree: Root, recipients: readonly Discuss
     for (let index = 0; index < parent.children.length; index++) {
       const child = parent.children[index]!
       if (child.type === "text" && canHighlight) {
-        const parts = decorateText(child.value)
+        const parts = decorateText(child)
         parent.children.splice(index, 1, ...parts)
         index += parts.length - 1
       } else if (child.type === "element") {
         if (child.tagName === "img") {
-          parent.children.splice(index, 1, textNode(String(child.properties.alt ?? "")))
+          const { alt, src } = child.properties
+          const label = typeof alt === "string" ? alt : ""
+          const destination = typeof src === "string" ? src : ""
+          parent.children.splice(index, 1, textNode(label ? label + destinationSuffix(label, destination) : destination))
         } else if (child.tagName === "a") {
+          const footnote = "dataFootnoteRef" in child.properties || "dataFootnoteBackref" in child.properties
+          const destination = footnote ? undefined : child.properties.href
+          const first = child.children[0]
+          const label = child.children.length === 1 && first?.type === "text" ? first.value : ""
           child.tagName = "span"
           child.properties = {}
           visit(child, false)
+          const suffix = destinationSuffix(label, destination)
+          if (suffix) child.children.push(textNode(suffix))
         } else if (child.tagName === "pre") {
           // Discussion posts are shared text. Show Mermaid source like any other snippet.
           for (const code of child.children) {
@@ -99,6 +138,6 @@ export function DiscussionMessageBody(props: {
   const recipients = createMemo(() => discussionMentionRecipients(props.message, props.members))
   return <LazyMarkdownProse
     class={cn("discussion-message-body mt-1 prose-sm text-[15px] leading-6 prose-p:whitespace-pre-line prose-li:py-0", props.class)}
-    decorateProse={tree => decorateDiscussionProse(tree, recipients())}
+    decorateProse={tree => decorateDiscussionProse(tree, props.message.post.text, recipients())}
   >{props.message.post.text}</LazyMarkdownProse>
 }

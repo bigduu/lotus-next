@@ -12,6 +12,12 @@ export interface DiscussionMember {
   guest_kind?: "human" | "agent"
 }
 
+export interface DiscussionMentionRecipient {
+  id: string
+  name: string
+  aliases: readonly string[]
+}
+
 export interface DiscussionSessionLink {
   member_id: string
   session_id: string
@@ -77,17 +83,23 @@ export function prepareDiscussionPost(text: string, recipients: string[], pendin
   return { operation_id: crypto.randomUUID(), text, mention, ...(mentions.length ? { mentions } : {}) }
 }
 
-export function discussionMentionRecipients(message: DiscussionMessage, members: readonly DiscussionMember[]): DiscussionMember[] {
-  if (message.mention_members?.length) return message.mention_members
+export function discussionMentionRecipients(
+  message: DiscussionMessage,
+  members: readonly DiscussionMember[],
+): DiscussionMentionRecipient[] {
+  if (message.mention_members?.length) {
+    return message.mention_members.map(({ id, name, role }) => ({ id, name, aliases: [name, role] }))
+  }
   const find = (id: string) => members.find(member => member.id === id)
   if (message.post.mention) {
-    const saved = find(message.post.mention)
-    const name = message.mention_name ?? saved?.name
-    return name ? [{ id: message.post.mention, name, role: message.mention_role ?? saved?.role ?? "" }] : []
+    const id = message.post.mention
+    const name = message.mention_name ?? find(id)?.name
+    return name ? [{ id, name, aliases: [message.mention_name ?? "", message.mention_role ?? ""] }] : []
   }
+  // A current name can label a legacy ID, but it cannot confirm an inline mention in old text.
   return (message.post.mentions ?? []).flatMap(id => {
     const member = find(id)
-    return member ? [member] : []
+    return member ? [{ id, name: member.name, aliases: [] }] : []
   })
 }
 
