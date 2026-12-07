@@ -19,7 +19,7 @@ describe("publication reuses protected Dev admission", () => {
   it("keeps source tests in CI and publishes without repeating the Node test matrix", () => {
     const sourceCi = readFileSync(resolve(process.cwd(), ".github/workflows/ci.yml"), "utf8")
     expect(sourceCi).toContain("run: npm run verify")
-    expect(sourceCi).toContain("run: npm run test:e2e:built -- --shard=${{ matrix.shard }}/4")
+    expect(sourceCi).toContain("run: node scripts/browser-shards.mjs run")
     const jobs = workflow.slice(workflow.indexOf("\njobs:\n"))
     expect([...jobs.matchAll(/^  ([a-z-]+):$/gm)].map((match) => match[1]))
       .toEqual(["preflight", "build", "publish"])
