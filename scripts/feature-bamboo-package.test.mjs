@@ -91,11 +91,11 @@ describe("real Bamboo feature package artifact metadata", () => {
     head_sha: source.headSha, status: "completed", conclusion: "success", steps: [packageStepName, packageUploadStepName]
       .map(name => ({ name, status: "completed", conclusion: "success" })) }] })
 
-  it("accepts the original upload from the same run and PR head on a later attempt", () => {
-    expect(() => validateFeatureArtifactMetadata(artifact(), expected, () => jobs())).not.toThrow()
+  it("accepts the original upload from the same run and PR head on a later attempt", async () => {
+    await expect(validateFeatureArtifactMetadata(artifact(), expected, () => jobs())).resolves.toBeUndefined()
   })
 
-  it("rejects expired, foreign, missing, altered, or unproven artifacts", () => {
+  it("rejects expired, foreign, missing, altered, or unproven artifacts", async () => {
     const mutations = [
       x => { x.id++ }, x => { x.expired = true }, x => { x.size_in_bytes = 0 },
       x => { x.name = "another-package" }, x => { x.digest = `sha256:${"e".repeat(64)}` },
@@ -103,18 +103,45 @@ describe("real Bamboo feature package artifact metadata", () => {
     ]
     for (const change of mutations) {
       const altered = artifact(); change(altered)
-      expect(() => validateFeatureArtifactMetadata(altered, expected, () => jobs())).toThrow()
+      await expect(validateFeatureArtifactMetadata(altered, expected, () => jobs())).rejects.toThrow()
     }
     const badJobs = [
-      x => { x.total_count++ }, x => { x.jobs[0].run_attempt = 2 },
+      x => { x.total_count++ }, x => { x.jobs[0].run_id++ }, x => { x.jobs[0].run_attempt = 2 },
       x => { x.jobs[0].head_sha = "b".repeat(40) }, x => { x.jobs[0].conclusion = "failure" },
-      x => { x.jobs[0].steps[0].conclusion = "failure" }, x => { x.jobs[0].steps.pop() },
+      x => { x.jobs[0].steps = null }, x => { x.jobs[0].steps[0].conclusion = "failure" },
+      x => { x.jobs[0].steps.pop() }, x => { x.jobs[0].steps.push(x.jobs[0].steps[0]) },
     ]
     for (const change of badJobs) {
       const altered = jobs(); change(altered)
-      expect(() => validateFeatureArtifactMetadata(artifact(), expected, () => altered)).toThrow()
+      await expect(validateFeatureArtifactMetadata(artifact(), expected, () => altered)).rejects.toThrow()
     }
-    expect(() => validateFeatureArtifactMetadata(artifact(), { ...expected, producerAttempt: 3 }, () => jobs())).toThrow()
+    await expect(validateFeatureArtifactMetadata(artifact(), { ...expected, producerAttempt: 3 }, () => jobs()))
+      .rejects.toThrow(/producer attempt/)
+  })
+
+  it("requires step evidence for a producer from the current attempt", async () => {
+    const current = jobs()
+    current.jobs[0].steps = []
+    await expect(validateFeatureArtifactMetadata(artifact(), { ...expected, currentAttempt: 1 }, () => current))
+      .rejects.toThrow(/Missing or ambiguous producer step/)
+  })
+
+  it("rejects an earlier failed producer with an empty step list", async () => {
+    const earlier = jobs()
+    Object.assign(earlier.jobs[0], { conclusion: "failure", steps: [] })
+    await expect(validateFeatureArtifactMetadata(artifact(), expected, () => earlier))
+      .rejects.toThrow(/producer did not succeed/)
+  })
+
+  it("stops retrying when the matching producer still has not completed", async () => {
+    const pending = jobs()
+    Object.assign(pending.jobs[0], { status: "in_progress", conclusion: null, steps: [] })
+    const attemptsRead = [], delays = []
+    const readAttempt = attempt => { attemptsRead.push(attempt); return pending }
+    await expect(validateFeatureArtifactMetadata(artifact(), expected, readAttempt, delay => delays.push(delay)))
+      .rejects.toThrow(/still reports the package producer as in_progress/)
+    expect(attemptsRead).toEqual([1, 1, 1, 1, 1, 1])
+    expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 16_000])
   })
 })
 
@@ -176,7 +203,10 @@ describe("real Bamboo feature package transport", () => {
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
 
-  it("packs once and restores that exact synthetic PR snapshot package on a later attempt", () => {
+  it.each([
+    { description: "while Actions still reports the producer as queued", attempt: 1 },
+    { description: "on a later attempt with empty producer steps", attempt: 2 },
+  ])("packs once and restores that exact synthetic PR snapshot package $description", ({ attempt }) => {
     const root = realpathSync(mkdtempSync(path.join(tmpdir(), "lotus-feature-package-cli-")))
     try {
       const repo = path.join(root, "repo"), scripts = path.join(repo, "scripts"), bin = path.join(root, "bin")
@@ -226,21 +256,45 @@ describe("real Bamboo feature package transport", () => {
         digest: `sha256:${digest}`, workflow_run: { id: 42, head_sha: head } }
       const jobs = { total_count: 1, jobs: [{ name: packageJobName, run_id: 42, run_attempt: 1, head_sha: head,
         status: "completed", conclusion: "success", steps: [packageStepName, packageUploadStepName].map(name => ({ name, status: "completed", conclusion: "success" })) }] }
+      const queuedPath = path.join(root, "queued-jobs.json")
+      const firstRead = path.join(root, "first-jobs-read")
+      if (attempt === 1) {
+        const queued = structuredClone(jobs)
+        Object.assign(queued.jobs[0], { status: "queued", conclusion: null, steps: [] })
+        writeFileSync(queuedPath, JSON.stringify(queued))
+      } else {
+        jobs.jobs[0].steps = []
+      }
       const metaPath = path.join(root, "artifact.json"), jobsPath = path.join(root, "jobs.json")
       writeFileSync(metaPath, JSON.stringify(metadata)); writeFileSync(jobsPath, JSON.stringify(jobs))
       const fakeGh = path.join(bin, "gh")
-      writeFileSync(fakeGh, '#!/bin/sh\ncase "$2" in\n  */artifacts/73/zip) cat "$FIXTURE_ZIP" ;;\n  */artifacts/73) cat "$FIXTURE_META" ;;\n  */attempts/1/jobs*) cat "$FIXTURE_JOBS" ;;\n  *) exit 9 ;;\nesac\n')
+      writeFileSync(fakeGh, '#!/bin/sh\n' + [
+        'case "$2" in',
+        '  */artifacts/73/zip) cat "$FIXTURE_ZIP" ;;',
+        '  */artifacts/73) cat "$FIXTURE_META" ;;',
+        '  */attempts/1/jobs*)',
+        '    if [ -f "$FIXTURE_QUEUED_JOBS" ] && [ ! -f "$FIXTURE_FIRST_READ" ]; then',
+        '      touch "$FIXTURE_FIRST_READ"',
+        '      cat "$FIXTURE_QUEUED_JOBS"',
+        '    else',
+        '      cat "$FIXTURE_JOBS"',
+        '    fi ;;',
+        '  *) exit 9 ;;',
+        'esac',
+        '',
+      ].join("\n"))
       chmodSync(fakeGh, 0o755)
       const restored = path.join(root, "restored")
-      const later = { GITHUB_RUN_ATTEMPT: "2", FEATURE_PACKAGE_ARTIFACT_ID: "73", FEATURE_PACKAGE_ARTIFACT_DIGEST: digest,
-        FEATURE_PACKAGE_PRODUCER_ATTEMPT: "1", FIXTURE_ZIP: archive, FIXTURE_META: metaPath, FIXTURE_JOBS: jobsPath }
-      const retrieve = run("feature-bamboo-package.mjs", ["retrieve", restored], later)
+      const inputs = { GITHUB_RUN_ATTEMPT: String(attempt), FEATURE_PACKAGE_ARTIFACT_ID: "73", FEATURE_PACKAGE_ARTIFACT_DIGEST: digest,
+        FEATURE_PACKAGE_PRODUCER_ATTEMPT: "1", FIXTURE_ZIP: archive, FIXTURE_META: metaPath, FIXTURE_JOBS: jobsPath,
+        FIXTURE_QUEUED_JOBS: queuedPath, FIXTURE_FIRST_READ: firstRead }
+      const retrieve = run("feature-bamboo-package.mjs", ["retrieve", restored], inputs)
       expect(retrieve.status, retrieve.stderr).toBe(0)
       expect(readFileSync(path.join(restored, "bigduu-lotus-next-0.0.0.tgz"))).toEqual(readFileSync(path.join(original, "bigduu-lotus-next-0.0.0.tgz")))
       const verifyRoot = path.join(root, "verify"); mkdirSync(verifyRoot)
       const receipt = JSON.parse(readFileSync(sourcePath, "utf8"))
       const verified = verifyFeaturePackageContents({ directory: restored, temporaryRoot: verifyRoot, source: receipt,
-        sourceDistRoot: dist, expectedVersion: "0.0.0", producerAttempt: 1, currentAttempt: 2 })
+        sourceDistRoot: dist, expectedVersion: "0.0.0", producerAttempt: 1, currentAttempt: attempt })
       expect(verified.identity.sourceRevision).toBe(snapshot)
     } finally { rmSync(root, { recursive: true, force: true }) }
   }, 30000)

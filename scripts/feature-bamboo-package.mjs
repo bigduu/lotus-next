@@ -4,6 +4,7 @@ import { createHash } from "node:crypto"
 import { closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
+import { setTimeout } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { featureSource, verifyFeatureSource } from "./feature-acceptance.mjs"
 import { assertSafeTarMembers, generateTlsIdentity, packAndVerifyCurrentArtifact,
@@ -13,6 +14,7 @@ export const packageJobName = "Prepare real Bamboo test package"
 export const packageStepName = "Pack the exact-source test artifact"
 export const packageUploadStepName = "Upload the original test package"
 export const packageArtifactName = "real-bamboo-test-package"
+const producerStatusRetryDelays = [1_000, 2_000, 4_000, 8_000, 16_000]
 
 // A retry may create the test tarball only when the original job was skipped
 // or its pack step is positively known not to have started. Missing Actions
@@ -43,7 +45,8 @@ export const assertPreviousPackagesUnstarted = ({ runId, attempt, headSha }, rea
   }
 }
 
-export const validateFeatureArtifactMetadata = (artifact, { id, digest, source, producerAttempt, currentAttempt }, readAttempt) => {
+export const validateFeatureArtifactMetadata = async (artifact, { id, digest, source, producerAttempt, currentAttempt },
+  readAttempt, waitForRetry = setTimeout) => {
   assert.ok(Number.isSafeInteger(id) && id > 0, "Invalid feature package artifact ID")
   assert.match(digest, /^[0-9a-f]{64}$/, "Missing original feature package digest")
   assert.ok(Number.isSafeInteger(producerAttempt) && producerAttempt > 0 && producerAttempt <= currentAttempt,
@@ -55,14 +58,27 @@ export const validateFeatureArtifactMetadata = (artifact, { id, digest, source, 
   assert.equal(artifact.digest, `sha256:${digest}`, "Feature package digest differs from the original upload")
   assert.equal(artifact.workflow_run?.id, Number(source.runId), "Feature package belongs to another run")
   assert.equal(artifact.workflow_run?.head_sha, source.headSha, "Feature package belongs to another PR head")
-  const result = readAttempt(producerAttempt)
-  assert.ok(Array.isArray(result?.jobs) && result.total_count === result.jobs.length, "Incomplete producer jobs")
-  const jobs = result.jobs.filter(job => job.name === packageJobName)
-  assert.equal(jobs.length, 1, "Missing or ambiguous package producer")
-  const [job] = jobs
-  for (const [key, value] of Object.entries({ run_id: Number(source.runId), run_attempt: producerAttempt,
-    head_sha: source.headSha, status: "completed", conclusion: "success" })) assert.equal(job[key], value)
+  let job
+  // A dependent job can receive the upload outputs before the jobs API shows completion.
+  for (const delay of [...producerStatusRetryDelays, 0]) {
+    const result = readAttempt(producerAttempt)
+    assert.ok(Array.isArray(result?.jobs) && result.total_count === result.jobs.length, "Incomplete producer jobs")
+    const jobs = result.jobs.filter(job => job.name === packageJobName)
+    assert.equal(jobs.length, 1, "Missing or ambiguous package producer")
+    job = jobs[0]
+    for (const [key, value] of Object.entries({ run_id: Number(source.runId), run_attempt: producerAttempt,
+      head_sha: source.headSha })) assert.equal(job[key], value, `Unexpected package producer ${key}`)
+    if (job.status === "completed") break
+    assert.ok(["queued", "in_progress"].includes(job.status) && job.conclusion === null,
+      "Unexpected package producer status or conclusion")
+    assert.ok(delay > 0, `Actions still reports the package producer as ${job.status} after retrying`)
+    await waitForRetry(delay)
+  }
+  assert.equal(job.conclusion, "success", "Feature package producer did not succeed")
   assert.ok(Array.isArray(job.steps), "Missing producer steps")
+  // A successful producer from an earlier attempt can lose its entire step list. Its job outputs
+  // still pin this upload, and the consumer verifies the archive and package receipt against them.
+  if (producerAttempt < currentAttempt && job.steps.length === 0) return
   for (const name of [packageStepName, packageUploadStepName]) {
     const steps = job.steps.filter(step => step.name === name)
     assert.equal(steps.length, 1, `Missing or ambiguous producer step: ${name}`)
@@ -183,14 +199,14 @@ const runSurface = (mode, directory, browserDirectory) => {
   }
 }
 
-const retrievePackage = directory => {
+const retrievePackage = async directory => {
   const source = sourceReceipt()
   const id = Number(process.env.FEATURE_PACKAGE_ARTIFACT_ID)
   const digest = process.env.FEATURE_PACKAGE_ARTIFACT_DIGEST ?? ""
   const producerAttempt = Number(process.env.FEATURE_PACKAGE_PRODUCER_ATTEMPT)
   const readApi = route => JSON.parse(execFileSync("gh", ["api", route], { encoding: "utf8", maxBuffer: 1024 * 1024 }))
   const metadata = readApi(`repos/${source.repository}/actions/artifacts/${id}`)
-  validateFeatureArtifactMetadata(metadata,
+  await validateFeatureArtifactMetadata(metadata,
     { id, digest, source, producerAttempt, currentAttempt: Number(process.env.GITHUB_RUN_ATTEMPT) }, prior =>
       readApi(`repos/${source.repository}/actions/runs/${source.runId}/attempts/${prior}/jobs?per_page=100`))
   const temporaryRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "lotus-feature-bamboo-download-")))
@@ -224,5 +240,5 @@ const main = () => {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main() } catch (error) { console.error(error.message); process.exitCode = 1 }
+  try { await main() } catch (error) { console.error(error.message); process.exitCode = 1 }
 }
