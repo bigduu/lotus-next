@@ -194,9 +194,11 @@ export function RightWorkbenchSurface(props: WorkbenchSurfaceProps) {
 
   const onEscape = (event: KeyboardEvent) => {
     if (!modal() || props.interactionSuspended || event.key !== "Escape" || event.defaultPrevented || event.isComposing || drag().current?.isActive()) return
-    // Nested selector content consumes its own Escape before this stable surface.
-    if (event.target instanceof Element &&
-      event.target.closest('[role=listbox], [role=menu], [data-slot=popover-content], [aria-expanded="true"][aria-haspopup="listbox"]')) return
+    // A nested menu owns Escape while its expanded trigger still has focus.
+    if (event.target instanceof Element && event.target.closest(
+      '[role=listbox], [role=menu], [data-slot=popover-content], ' +
+      '[aria-expanded="true"]:is([aria-haspopup="listbox"], [data-slot="dropdown-menu-trigger"])',
+    )) return
     event.preventDefault()
     props.onClose()
   }

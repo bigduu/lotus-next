@@ -389,7 +389,21 @@ it("traps narrow workbench focus, dismisses its menu before the workbench, and r
   key(menu, "Escape")
   expect(onClose).not.toHaveBeenCalled()
   await vi.waitFor(() => expect(document.activeElement).toBe(menuTrigger))
-  key(menuTrigger, "Escape")
+
+  const addTab = button(dialog, "打开工作面板标签页")
+  dispatch(() => addTab.focus())
+  key(addTab, "Enter")
+  expect(addTab.getAttribute("aria-expanded")).toBe("true")
+  expect(document.activeElement).toBe(addTab)
+  key(addTab, "Escape")
+  expect(onClose).not.toHaveBeenCalled()
+  await vi.waitFor(() => expect(addTab.getAttribute("aria-expanded")).toBe("false"))
+  // Let Kobalte finish its two-frame focus return before dismissing the pane.
+  await frame()
+  await frame()
+  expect(document.activeElement).toBe(addTab)
+
+  key(addTab, "Escape")
   expect(onClose).toHaveBeenCalledOnce()
   await vi.waitFor(() => expect(document.activeElement).toBe(opener))
   expect(activeModal()).toBeNull()
