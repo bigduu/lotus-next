@@ -111,11 +111,9 @@ export const BUNDLE_BUDGET = Object.freeze({
   // 2026-11-01 (#518): the turn-collapse divider composed on #494 moves the
   // measured gzip reduction to -4.80%; the floor follows by the same smallest
   // 0.1% step.
-  // 2026-11-01 (release): the published build stamps the real version into the
-  // bundle (0.0.0 locally, 2026.11.x in publication), which measured -4.80%
-  // against the -4.8% floor and failed the 2026.11.1 publication. The floor
-  // follows by the minimum 0.1% step to keep the accepted #518 increment.
-  minimumGzipReduction: -0.049,
+  // The 2026.11.1 stamped build exposed rounding at this boundary.
+  // The original floor permits up to 594,721 gzip bytes.
+  minimumGzipReduction: -0.048,
   // Preserve #254's accepted CSS ceilings, verified by the composed build above.
   cssRawBytes: 109_000,
   cssGzipBytes: 18_500,
@@ -433,6 +431,8 @@ export function analyzeBundleBudget(distDirectory = defaultDistDirectory) {
 }
 
 const percent = (value) => `${(value * 100).toFixed(2)}%`
+const maximumBytesAtReduction = (baselineBytes, minimumReduction) =>
+  Math.floor(baselineBytes * (1 - minimumReduction))
 
 export function findBundleBudgetViolations(report) {
   const violations = []
@@ -489,12 +489,12 @@ export function findBundleBudgetViolations(report) {
     }
   }
 
-  const rawReduction =
-    (BUNDLE_BASELINE.javascriptRawBytes - report.javascript.rawBytes) /
-    BUNDLE_BASELINE.javascriptRawBytes
-  const gzipReduction =
-    (BUNDLE_BASELINE.javascriptGzipBytes - report.javascript.gzipBytes) /
-    BUNDLE_BASELINE.javascriptGzipBytes
+  const rawReductionLimit = maximumBytesAtReduction(
+    BUNDLE_BASELINE.javascriptRawBytes, BUNDLE_BUDGET.minimumRawReduction,
+  )
+  const gzipReductionLimit = maximumBytesAtReduction(
+    BUNDLE_BASELINE.javascriptGzipBytes, BUNDLE_BUDGET.minimumGzipReduction,
+  )
 
   if (report.javascript.rawBytes > BUNDLE_BUDGET.javascriptRawBytes) {
     violations.push(
@@ -506,14 +506,14 @@ export function findBundleBudgetViolations(report) {
       `Startup JavaScript gzip size ${report.javascript.gzipBytes} exceeds ${BUNDLE_BUDGET.javascriptGzipBytes}.`,
     )
   }
-  if (rawReduction < BUNDLE_BUDGET.minimumRawReduction) {
+  if (report.javascript.rawBytes > rawReductionLimit) {
     violations.push(
-      `Startup JavaScript raw reduction ${percent(rawReduction)} is below ${percent(BUNDLE_BUDGET.minimumRawReduction)}.`,
+      `Startup JavaScript raw size ${report.javascript.rawBytes} bytes exceeds the ${rawReductionLimit} byte limit for a minimum reduction of ${percent(BUNDLE_BUDGET.minimumRawReduction)} from ${BUNDLE_BASELINE.javascriptRawBytes} bytes.`,
     )
   }
-  if (gzipReduction < BUNDLE_BUDGET.minimumGzipReduction) {
+  if (report.javascript.gzipBytes > gzipReductionLimit) {
     violations.push(
-      `Startup JavaScript gzip reduction ${percent(gzipReduction)} is below ${percent(BUNDLE_BUDGET.minimumGzipReduction)}.`,
+      `Startup JavaScript gzip size ${report.javascript.gzipBytes} bytes exceeds the ${gzipReductionLimit} byte limit for a minimum reduction of ${percent(BUNDLE_BUDGET.minimumGzipReduction)} from ${BUNDLE_BASELINE.javascriptGzipBytes} bytes.`,
     )
   }
   if (report.css.rawBytes > BUNDLE_BUDGET.cssRawBytes) {
