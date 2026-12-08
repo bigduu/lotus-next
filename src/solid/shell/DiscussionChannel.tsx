@@ -181,7 +181,7 @@ export function DiscussionChannel(props: {
     }
   }
 
-  return <main class="@container/discussion relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
+  return <main class="discussion-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
     <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
       <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
         aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>

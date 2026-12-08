@@ -258,7 +258,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
       <LanguageSelect />
     </header>
     <div class="flex min-h-0 flex-1 flex-col-reverse sm:flex-row">
-      <section class="@container/discussion flex min-h-0 min-w-0 flex-1 flex-col" aria-label={text("discussion_guest_messages")}>
+      <section class="discussion-pane flex min-h-0 min-w-0 flex-1 flex-col" aria-label={text("discussion_guest_messages")}>
         <Show when={current().permissions.read} fallback={
           <p class="mx-auto w-full max-w-4xl flex-1 px-5 py-6 text-sm text-muted-foreground">{text("discussion_guest_post_only")}</p>
         }>

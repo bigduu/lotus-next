@@ -5,6 +5,7 @@ import {
 } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { LazyMarkdownProse } from "../markdown/LazyAssistantMarkdown"
+import "./discussion.css"
 
 const textNode = (value: string): Text => ({ type: "text", value })
 const mentionMark = (label: string): Element => ({
