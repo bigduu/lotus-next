@@ -46,7 +46,7 @@ export function SettingsSkills() {
   const [loading, setLoading] = createSignal(true)
   const [loadError, setLoadError] = createSignal<string | null>(null)
   const [savingId, setSavingId] = createSignal<string | null>(null)
-  const [saveError, setSaveError] = createSignal<{ id: string; message: string } | null>(null)
+  const [saveResult, setSaveResult] = createSignal<{ id: string; outcome: "saved" | "failed" } | null>(null)
   const [search, setSearch] = createSignal("")
   let mounted = true
   let reading = false
@@ -87,7 +87,7 @@ export function SettingsSkills() {
     if (savingSkills || reading) return
     savingSkills = true
     setSavingId(skill.id)
-    setSaveError(null)
+    setSaveResult(null)
     try {
       const latest = await readBambooConfig()
       if (!mounted) return
@@ -108,10 +108,11 @@ export function SettingsSkills() {
       const verified = await readBambooConfig()
       if (disabledSkills(verified).has(skill.id) === enabled) throw new Error("Unconfirmed skill state")
       rememberConfig(verified)
+      if (mounted) setSaveResult({ id: skill.id, outcome: "saved" })
       // The active slash menu uses the enabled-only list.
       void appStore.getState().loadSkills()
     } catch {
-      if (mounted) setSaveError({ id: skill.id, message: text("failed_to_save_skill_state_369d373b") })
+      if (mounted) setSaveResult({ id: skill.id, outcome: "failed" })
     } finally {
       savingSkills = false
       if (mounted) setSavingId(null)
@@ -150,15 +151,20 @@ export function SettingsSkills() {
             <For each={filtered()} keyed={(skill: SkillDefinition) => skill.id}>
               {(skill) => {
                 const disabled = () => disabledIds().has(skill().id)
+                const outcome = () => {
+                  const result = saveResult()
+                  return result?.id === skill().id ? result.outcome : undefined
+                }
                 return (
-                  <li class={cn("rounded-lg border p-3", disabled() && "opacity-70")}>
+                  <li class="rounded-lg border p-3">
                     <div class="flex items-center gap-2">
                       <span class="min-w-0 flex-1 truncate font-medium">{skill().name}</span>
-                      <Show when={disabled()}>
-                        <Badge variant="outline" class="text-[10px]">{text("disabled_bc5a87a7")}</Badge>
-                      </Show>
-                      <Switch checked={!disabled()} disabled={loading() || savingId() !== null}
-                        aria-label={text(disabled() ? "enable_57077dfa" : "disable_df52dc37", { v0: skill().name })}
+                      <Badge variant="outline" class="text-[10px]">
+                        {text(disabled() ? "skill_state_disabled" : "skill_state_enabled")}
+                      </Badge>
+                      <Switch checked={!disabled()} disabled={loading()} readOnly={savingId() !== null}
+                        class={savingId() !== null ? "opacity-50" : undefined}
+                        aria-label={text("enable_57077dfa", { v0: skill().name })}
                         onCheckedChange={(enabled) => void toggle(skill(), enabled)} />
                     </div>
                     <Show when={skill().description}>
@@ -177,8 +183,11 @@ export function SettingsSkills() {
                         </For>
                       </div>
                     </Show>
-                    <Show when={saveError()?.id === skill().id}>
-                      <p role="alert" class="mt-2 text-xs text-destructive">{saveError()?.message}</p>
+                    <p role="status" class={cn("mt-2 text-xs text-muted-foreground", outcome() !== "saved" && "sr-only")}>
+                      {outcome() === "saved" ? text("skill_state_saved") : ""}
+                    </p>
+                    <Show when={outcome() === "failed"}>
+                      <p role="alert" class="mt-2 text-xs text-destructive">{text("failed_to_save_skill_state_369d373b")}</p>
                     </Show>
                   </li>
                 )

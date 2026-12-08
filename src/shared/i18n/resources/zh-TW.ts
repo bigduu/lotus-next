@@ -17,6 +17,11 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     message_delete_pending: "正在刪除…",
     message_delete_failed: "無法刪除這則訊息。請重試或取消。",
     message_delete_unavailable: "這則訊息目前無法刪除。",
+    enable_57077dfa: "啟用 {{v0}}",
+    skill_state_enabled: "已啟用",
+    skill_state_disabled: "已停用",
+    skill_state_saved: "已儲存技能狀態",
+    failed_to_save_skill_state_369d373b: "無法儲存技能狀態",
   },
   common: {
     ...zhCnTranslation.common,
