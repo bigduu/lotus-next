@@ -9,10 +9,9 @@ import type { NewProviderKind } from "@shared/types/providerConfig"
  * nothing about the selection itself is persisted, and the saved config shape
  * is unchanged.
  *
- * Preset data intentionally mirrors the legacy lotus vendor-preset catalog so
- * both frontends stay in sync. Every base URL below was verified against the
- * vendor's OFFICIAL API docs (doc link in the comment next to each entry) and
- * live-probed on 2026-07-11 — do not add guessed URLs.
+ * Use documented API addresses, linked next to each entry. The remote vendor
+ * entries mirror the legacy Lotus preset catalog; local integrations use the
+ * documented loopback default, not a vendor account or managed endpoint.
  */
 export interface VendorPreset {
   id: string
@@ -25,9 +24,21 @@ export interface VendorPreset {
   suggested_models: string[]
   /** Optional one-line note rendered under the picker. */
   note?: string
+  /** Public client identifier, not a credential. Only for a new instance at this exact loopback URL. */
+  localClientKey?: string
 }
 
 export const VENDOR_PRESETS: VendorPreset[] = [
+  // https://usemagpie.ai/docs/integrate — yetone/magpie gateway, not the Bamboo IM connector.
+  {
+    id: "magpie-gateway",
+    get label() { return uiText("magpie_gateway_provider") },
+    provider_type: "openai",
+    base_url: "http://127.0.0.1:3425/v1",
+    suggested_models: [],
+    localClientKey: "magpie-bamboo",
+    get note() { return uiText("magpie_gateway_provider_hint") },
+  },
   // https://api-docs.deepseek.com/ (verified live 2026-07-10)
   {
     id: "deepseek",

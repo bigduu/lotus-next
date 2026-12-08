@@ -446,3 +446,58 @@ for (const typedDefault of [true, false]) {
     expect(observation.errorResponses).toEqual([])
   })
 }
+
+test("Magpie gateway adds a separate loopback provider without changing defaults", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const original = { id: "fixture-provider", type: "openai", label: "Original relay", enabled: true,
+    config: { model: "fixture-model", runtime_models: ["fixture-model"] } }
+  const created = { id: "magpie-gateway", type: "openai", label: "Magpie 网关（yetone）", enabled: true,
+    config: { base_url: "http://127.0.0.1:3425/v1", api_key: "****...****", runtime_models: [] } }
+  const writes: unknown[] = []
+  const discoveries: unknown[] = []
+  const alias = "group/example-model"
+  await page.route("**/api/v1/bamboo/settings/provider-instances", async (route) => {
+    if (route.request().method() === "POST") {
+      writes.push(route.request().postDataJSON())
+      return route.fulfill({ json: created })
+    }
+    return route.fulfill({ json: { default_provider_instance_id: original.id,
+      instances: writes.length ? [original, created] : [original],
+      defaults: { chat: { provider: original.id, model: "fixture-model" } }, features: { provider_model_ref: true },
+    } })
+  })
+  await page.route("**/api/v1/bamboo/provider-catalog/fetch-models", async (route) => {
+    discoveries.push(route.request().postDataJSON())
+    return route.fulfill({ json: { fetched: [{ provider: created.id, models: [{
+      reference: { provider: created.id, model: alias }, display_name: alias, provider_display_name: created.label,
+      capabilities: { supports_tools: true, supports_vision: false, supports_reasoning: false },
+    }] }] } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await openProviders(page)
+  await page.getByRole("button", { name: "新增", exact: true }).click()
+  await page.getByRole("button", { name: /^厂商预设/ }).click()
+  await page.getByRole("option", { name: created.label, exact: true }).click()
+  const endpoint = page.getByLabel("Base URL(可选)", { exact: true })
+  await expect(endpoint).toHaveValue(created.config.base_url)
+  expect(writes).toHaveLength(0)
+  expect(discoveries).toHaveLength(0)
+  const save = page.getByRole("button", { name: "保存", exact: true })
+  await endpoint.fill("https://different.example/v1")
+  await save.click()
+  await expect(page.getByRole("alert")).toContainText("API Key 不能为空")
+  expect(writes).toHaveLength(0)
+  await endpoint.fill(created.config.base_url)
+  await save.click()
+  await expect.poll(() => discoveries).toEqual([{ provider: created.id }])
+  expect(writes).toEqual([{ type: "openai", label: created.label, enabled: true,
+    config: { api_key: "magpie-bamboo", base_url: created.config.base_url, runtime_models: [], model_capabilities: {} } }])
+  await expect(page.getByRole("checkbox", { name: alias, exact: true })).not.toBeChecked()
+  await expect(page.getByText(original.label, { exact: true }).first()).toBeVisible()
+  expect(observation.httpRequests.some(({ method, url }) => method === "POST" && new URL(url).pathname.endsWith("/bamboo/config"))).toBe(false)
+  expect(observation.pageErrors).toEqual([])
+})

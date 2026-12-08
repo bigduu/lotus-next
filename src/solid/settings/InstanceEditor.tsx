@@ -81,6 +81,13 @@ export function InstanceEditor(props: InstanceEditorProps) {
       : BASE_URL_PLACEHOLDER[provider]
   }
   const preset = createMemo(() => VENDOR_PRESETS.find((candidate) => candidate.id === presetId()))
+  const localClientKey = () => {
+    const active = preset()
+    return !edit() && active?.provider_type === type() && draft().baseUrl.trim() === active.base_url
+      ? active.localClientKey : undefined
+  }
+  const presetDisabled = (candidate: (typeof VENDOR_PRESETS)[number]) =>
+    edit() && (candidate.provider_type !== type() || !!candidate.localClientKey)
   const hasStoredKey = () => isMaskedSecret(props.instance?.config.api_key)
   const litellmWireTypes = () => props.instance?.experiments?.litellm_wire_types
   const connectionChanged = createMemo(() => {
@@ -96,7 +103,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
   const applyPreset = (id: string) => {
     if (id === UNSET) { setPresetId(""); return }
     const matching = VENDOR_PRESETS.find((candidate) => candidate.id === id)
-    if (!matching || (edit() && matching.provider_type !== type())) return
+    if (!matching || presetDisabled(matching)) return
     setPresetId(id)
     setDraft((value) => ({
       ...value, type: matching.provider_type, baseUrl: matching.base_url,
@@ -119,7 +126,9 @@ export function InstanceEditor(props: InstanceEditorProps) {
         return
       }
     }
-    const result = buildPayload(value, edit(), hasStoredKey(), text)
+    const clientKey = localClientKey()
+    const effective = !value.apiKey.trim() && clientKey ? { ...value, apiKey: clientKey } : value
+    const result = buildPayload(effective, edit(), hasStoredKey(), text)
     if ("error" in result) { setError(result.error); return }
     setSaving(true)
     setError(null)
@@ -152,7 +161,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
           options={[
             { value: UNSET, label: text("no_preset_64c25942") },
             ...VENDOR_PRESETS.map((entry) => ({
-              value: entry.id, label: entry.label, disabled: edit() && entry.provider_type !== type(),
+              value: entry.id, label: entry.label, disabled: presetDisabled(entry),
             })),
           ]} />
         <Show when={preset()?.note}><span class="mt-1 block text-xs text-muted-foreground">{preset()?.note}</span></Show>
@@ -175,7 +184,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
           onCheckedChange={(enabled) => patch({ enabled })} />
       </div>
       <Field label="API Key" type="password" value={draft().apiKey} onChange={(apiKey) => patch({ apiKey })}
-        placeholder={hasStoredKey() ? text("configured_leave_blank_to_keep_f3805ede") : KEY_PLACEHOLDER[type()]} />
+        placeholder={hasStoredKey() ? text("configured_leave_blank_to_keep_f3805ede") : localClientKey() ?? KEY_PLACEHOLDER[type()]} />
       <Field label={text("base_url_optional_0ae73047")} value={draft().baseUrl}
         onChange={(baseUrl) => patch({ baseUrl })} placeholder={baseUrlPlaceholder()} />
 

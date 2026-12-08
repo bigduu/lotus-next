@@ -2932,6 +2932,8 @@ export const uiEnUs = {
   "yesterday_0c184871": "Yesterday",
   "_6da31c51": "{{v0}}/{{v1}}",
   "_d7a19642": "{{v0}}/{{v1}}/{{v2}}",
+  "magpie_gateway_provider": "Magpie Gateway (yetone)",
+  "magpie_gateway_provider_hint": "Run Magpie on the same computer as Bamboo. At the default local URL, leaving the API Key blank uses the public label magpie-bamboo. Save, then select a discovered model. A different endpoint needs its own key.",
   "deepseek_anthropic_protocol_62842c32": "DeepSeek (Anthropic protocol)",
   "zhipu_glm_bigmodel_cn_a240ba1c": "Zhipu GLM (bigmodel.cn)",
   "coding_plan_subscriptions_must_use_https_open_bigmodel__3219dd7a": "Coding Plan subscriptions must use https://open.bigmodel.cn/api/coding/paas/v4",

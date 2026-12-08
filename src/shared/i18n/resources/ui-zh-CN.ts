@@ -2930,6 +2930,8 @@ export const uiZhCn = {
   "yesterday_0c184871": "昨天",
   "_6da31c51": "{{v0}}月{{v1}}日",
   "_d7a19642": "{{v0}}年{{v1}}月{{v2}}日",
+  "magpie_gateway_provider": "Magpie 网关（yetone）",
+  "magpie_gateway_provider_hint": "请在 Bamboo 所在的电脑运行 Magpie。使用默认本机地址时，API Key 留空会使用公开标识 magpie-bamboo。保存后再选择发现的模型。其他地址需要自行填写 Key。",
   "deepseek_anthropic_protocol_62842c32": "DeepSeek (Anthropic 协议)",
   "zhipu_glm_bigmodel_cn_a240ba1c": "智谱 GLM (bigmodel.cn)",
   "coding_plan_subscriptions_must_use_https_open_bigmodel__3219dd7a": "Coding Plan 套餐需改用 https://open.bigmodel.cn/api/coding/paas/v4",
