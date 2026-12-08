@@ -143,7 +143,7 @@ test("saving a disabled provider skips discovery and enabling allows a manual fe
   const row = providers.getByRole("listitem").filter({ hasText: providerLabel })
   const discover = row.getByRole("button", { name: "拉取模型列表", exact: true })
   await expect(discover).toBeDisabled()
-  await row.getByRole("switch", { name: "启用", exact: true }).click()
+  await row.getByRole("switch", { name: `启用 ${providerLabel}`, exact: true }).click()
   await expect(discover).toBeEnabled()
   expect(fixture.discoveries).toEqual([])
   await discover.click()

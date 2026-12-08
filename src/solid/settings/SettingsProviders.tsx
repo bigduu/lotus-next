@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
 import { serviceFactory } from "@services/common/ServiceFactory"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
@@ -25,11 +25,19 @@ import {
   restoreProviderCreateAttempt, resumeDeferredProviderCreateAttempt,
 } from "./providerCreateAttempt"
 
+type ProviderSwitchFeedback = {
+  id: string
+  status: "saving" | "saved" | "failed" | "blocked"
+  message: string
+  retainedRows?: readonly ProviderInstance[]
+}
+
+const providerName = (instance: ProviderInstance) => instance.label.trim().replace(/\s+/g, " ") || instance.type
+
 export function SettingsProviders(props: { onModelReady?: () => void }) {
   const text = createUiText()
   const state = createStoreSelector(providerStore, (value) => value)
   const snapshot = createMemo(() => state().providerSnapshot ?? state().providerRepairSnapshot)
-  const instances = () => snapshot()?.instances ?? []
   const canManage = () => state().providerStatus === "ready" || state().providerStatus === "degraded"
   const supportsCreateOperations = () => snapshot()?.provider_create_operation_v1 === true
   const scope = getBackendStorageScope()
@@ -53,6 +61,25 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const [removedCreate, setRemovedCreate] = createSignal(false)
   const [resumingCreate, setResumingCreate] = createSignal(false)
   const [createRecoveryReady, setCreateRecoveryReady] = createSignal(false)
+  const [switchFeedback, setSwitchFeedback] = createSignal<ProviderSwitchFeedback | null>(null)
+  const retainedRows = () => switchFeedback()?.retainedRows
+  const switchSaving = () => switchFeedback()?.status === "saving"
+  const providerActionsLocked = () => !canManage() || switchSaving()
+  const showProviderList = () => canManage() || retainedRows() !== undefined
+  // The server can return the same instances in a different order on each read.
+  const instances = createMemo(() =>
+    [...(snapshot()?.instances ?? retainedRows() ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
+  )
+  const idsByProviderName = createMemo(() => {
+    const idsByName = new Map<string, string[]>()
+    for (const instance of instances()) {
+      const name = providerName(instance)
+      const ids = idsByName.get(name)
+      if (ids) ids.push(instance.id)
+      else idsByName.set(name, [instance.id])
+    }
+    return idsByName
+  })
   let requestedCatalog = false
 
   const loadInstances = () => providerStore.getState().loadProviderInstances()
@@ -86,6 +113,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       requestedCatalog = true
       void providerStore.getState().loadCatalog()
     },
+  )
+  createEffect(
+    () => snapshot() !== null && switchFeedback()?.status === "failed" && retainedRows() !== undefined,
+    (recovered) => { if (recovered) setSwitchFeedback(null) },
   )
 
   const disabledGuidance = (id: string) => {
@@ -333,19 +364,28 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     await providerStore.getState().loadCatalog()
     await appStore.getState().fetchModels()
   }
-  const toggleEnabled = async (instance: ProviderInstance, enabled: boolean) => {
+  const toggleEnabled = async (id: string, enabled: boolean) => {
+    const current = snapshot()
+    const instance = current?.instances.find((item) => item.id === id)
+    if (!current || !instance || providerActionsLocked() || enabled === instance.enabled) return
     setListError(null)
-    const blocked = enabled ? null : disabledGuidance(instance.id)
-    if (blocked) { setListError(blocked); return }
-    try {
-      await providerStore.getState().updateProviderInstance(instance.id, { enabled })
-    } catch (error) {
-      setListError(text("failed_72c709b0", {
-        v0: instance.label || instance.type,
-        v1: text(enabled ? "enable_action" : "disable_4e6fd0e2"),
-        v2: getErrorMessage(error),
-      }))
+    const blocked = enabled ? null : disabledGuidance(id)
+    if (blocked) {
+      setSwitchFeedback({ id, status: "blocked", message: blocked })
+      return
     }
+    // Keep the rows mounted while the store reloads its authoritative snapshot.
+    setSwitchFeedback({ id, status: "saving", message: text("saving_ff509c9b"), retainedRows: current.instances })
+    const refreshed = await providerStore.getState().updateProviderInstance(id, { enabled }).catch(() => null)
+    const authoritative = snapshot()
+    const confirmed = refreshed?.instances.find((item) => item.id === id)?.enabled === enabled
+      && authoritative?.instances.find((item) => item.id === id)?.enabled === enabled
+    setSwitchFeedback(confirmed
+      ? { id, status: "saved", message: text("provider_switch_saved") }
+      : {
+        id, status: "failed", message: text("provider_switch_failed"),
+        retainedRows: authoritative ? undefined : current.instances,
+      })
   }
   const confirmDelete = async () => {
     const instance = deleting()
@@ -370,14 +410,14 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     <div class="space-y-3">
       <div class="flex items-center justify-between">
         <p class="text-xs text-muted-foreground">{text("configure_llm_providers_api_keys_and_available_models_4caf6573")}</p>
-        <Show when={!adding() && canManage() && !createNotice() && !pendingCreate()}>
-          <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
+        <Show when={!adding() && showProviderList() && !createNotice() && !pendingCreate()}>
+          <Button size="sm" variant="secondary" disabled={providerActionsLocked()} onClick={() => setAdding(true)}>
             <Plus class="size-4" />{text("add_0006d696")}
           </Button>
         </Show>
       </div>
 
-      <Show when={state().providerStatus === "idle" || state().providerStatus === "loading"}>
+      <Show when={!switchSaving() && (state().providerStatus === "idle" || state().providerStatus === "loading")}>
         <p role="status" class="text-xs text-muted-foreground">{text("loading_provider_settings_46da40c3")}</p>
       </Show>
       <Show when={failure()}>
@@ -431,46 +471,69 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
           </Show>
         </div>
       )}</Show>
-      <Show when={adding() && (canManage() || !!pendingCreate())}>
-        <InstanceEditor instance={null} locked={!canManage() || (!!pendingCreate() && !resumingCreate())}
+      <Show when={adding() && (showProviderList() || !!pendingCreate())}>
+        <InstanceEditor instance={null} locked={providerActionsLocked() || (!!pendingCreate() && !resumingCreate())}
           submitLabel={resumingCreate() ? text("provider_create_retry_original") : undefined}
           onCancel={() => { setResumingCreate(false); setAdding(false) }} onSave={createInstance} />
       </Show>
 
-      <Show when={canManage()}>
+      <Show when={showProviderList()}>
         <ul class="space-y-2">
           <For each={instances()} keyed={(instance) => instance.id}>{(instance) => {
             const id = () => instance().id
+            const name = () => providerName(instance())
+            const providerType = () => PROVIDER_LABELS[instance().type] ?? instance().type
+            const duplicateContext = createMemo(() => {
+              const ids = idsByProviderName().get(name())
+              if (!ids || ids.length === 1) return null
+              return text("provider_switch_duplicate_context", {
+                providerType: providerType(), index: ids.indexOf(id()) + 1, count: ids.length,
+              })
+            })
+            const switchName = () => {
+              const context = duplicateContext()
+              return text("enable_57077dfa", { v0: context ? `${name()} (${context})` : name() })
+            }
+            const feedback = () => {
+              const current = switchFeedback()
+              return current?.id === id() ? current : null
+            }
+            const status = () => feedback()?.status === "failed" ? null : feedback()
+            const switchError = () => feedback()?.status === "failed" ? feedback()?.message : undefined
+            const statusId = createUniqueId()
+            const errorId = `${statusId}-error`
             return (
               <li class="rounded-lg border p-3">
                 <Show when={editing() === id()} fallback={
                   <div class="flex items-center gap-2">
                     <div class="min-w-0 flex-1">
                       <div class="flex items-center gap-1.5">
-                        <span class="truncate text-sm font-medium">{instance().label || instance().type}</span>
+                        <span class="truncate text-sm font-medium">{name()}</span>
                         <Show when={!instance().enabled}>
                           <Badge variant="secondary" class="shrink-0 px-1.5 text-[10px]">{text("disabled_a8c3698b")}</Badge>
                         </Show>
                       </div>
-                      <div class="truncate text-xs text-muted-foreground">{PROVIDER_LABELS[instance().type] ?? instance().type}</div>
+                      <div class="text-xs text-muted-foreground">{duplicateContext() ?? providerType()}</div>
                     </div>
-                    <Switch checked={instance().enabled} class="shrink-0"
-                      aria-label={text(instance().enabled ? "disable_4e6fd0e2" : "enable_action")}
-                      onCheckedChange={(enabled) => void toggleEnabled(instance(), enabled)} />
-                    <button type="button" disabled={!instance().enabled || fetchingId() !== null}
+                    <Switch checked={instance().enabled} readOnly={providerActionsLocked()}
+                      class={cn("shrink-0", providerActionsLocked() && "opacity-50")}
+                      aria-label={switchName()}
+                      aria-describedby={switchError() ? errorId : status() ? statusId : undefined}
+                      onCheckedChange={(enabled) => void toggleEnabled(id(), enabled)} />
+                    <button type="button" disabled={providerActionsLocked() || !instance().enabled || fetchingId() !== null}
                       aria-label={text("discover_models_22572a98")} title={text("discover_models_22572a98")}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
                       onClick={() => { editSavedInstance(id()); void discover(instance()) }}>
                       <RefreshCw class={cn("size-3.5", fetchingId() === id() && "animate-spin")} />
                     </button>
-                    <button type="button" aria-label={text("edit_05183656")}
-                      class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
+                    <button type="button" aria-label={text("edit_05183656")} disabled={providerActionsLocked()}
+                      class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
                       onClick={() => {
                         editSavedInstance(id())
                         if (createNotice() && !pendingCreatedId()) setCreateNotice(null)
                       }}><Pencil class="size-3.5" /></button>
-                    <button type="button" aria-label={text("delete_2f9daa82")}
-                      class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive"
+                    <button type="button" aria-label={text("delete_2f9daa82")} disabled={providerActionsLocked()}
+                      class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-50"
                       onClick={() => { setDeleteError(null); setDeleting(instance()) }}><Trash2 class="size-3.5" /></button>
                   </div>
                 }>
@@ -479,6 +542,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                   </Show>
                   <InstanceEditor
                     instance={instance()}
+                    locked={providerActionsLocked()}
                     modelOptions={optionsForInstance(id())}
                     initialRuntimeModels={getRuntimeModelIds(instance(), snapshot()?.defaults)}
                     defaults={snapshot()?.defaults}
@@ -489,6 +553,12 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                     onSave={(value) => updateInstance(id(), value)}
                   />
                 </Show>
+                <p id={statusId} role="status" class={status() ? "mt-2 text-xs text-muted-foreground" : "sr-only"}>
+                  {status()?.message}
+                </p>
+                <Show when={switchError()}>{(message) => (
+                  <p id={errorId} role="alert" class="mt-2 text-xs text-destructive">{message()}</p>
+                )}</Show>
               </li>
             )
           }}</For>
