@@ -1,5 +1,6 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
+import { expectComposerText } from "../support/composer.js"
 
 const root = "all-surface-session"
 const other = "environment-other-session"
@@ -276,5 +277,111 @@ test("loads earlier sources on demand and shares one prefix with Review without 
   if (!isMobile) await expect(page.locator("#right-workbench").getByRole("tab", { name: "Review", exact: true })).toBeFocused()
   expect(calls.filter(Boolean)).toEqual(["environment/5"])
   await expect(page.getByText("Environment message 0", { exact: true })).toHaveCount(0)
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("retries temporarily unavailable earlier sources inside Environment", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1900, height: 900 })
+  const { observed } = await installFixture(page, baseURL, Promise.resolve())
+  const earlierReads: Array<string | null> = []
+  let unavailable = true
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route((url) => url.pathname === `/api/v1/history/${root}` && url.searchParams.has("before_message_id"), async (route) => {
+    earlierReads.push(new URL(route.request().url()).searchParams.get("before_message_id"))
+    if (unavailable) return route.fulfill({ status: 503, json: { error: { code: "temporarily_unavailable" } } })
+    await pending
+    return route.fallback()
+  })
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]')
+  await editor.fill("Keep this Environment draft")
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  expect(earlierReads).toEqual([])
+  if (isMobile) await open(page).click()
+  else await card(page).getByRole("button", { name: "Load earlier sources", exact: true }).click()
+  await expect(card(page).getByRole("status")).toHaveText("Earlier conversation history is unavailable.")
+  expect(earlierReads).toEqual(Array(3).fill("environment/5"))
+  const changes = card(page).getByRole("button", { name: /^Changes/ })
+  await expect(changes).toHaveText("Changes")
+  await expect(card(page).getByText("Sources", { exact: true }).locator("..")).toHaveText("Sources")
+  await expect(card(page).getByText("This session has no source files yet.")).toHaveCount(0)
+  const retry = card(page).getByRole("button", { name: "Retry", exact: true })
+  await expect(retry).toBeVisible()
+  if (isMobile) {
+    await editor.click()
+    await expect(card(page)).toBeHidden()
+    await open(page).click()
+  } else {
+    await page.setViewportSize({ width: 1400, height: 900 })
+    await expect(card(page)).toBeHidden()
+    await page.setViewportSize({ width: 1900, height: 900 })
+  }
+  await expect(retry).toBeVisible()
+  expect(earlierReads).toEqual(Array(3).fill("environment/5"))
+  if (!isMobile) {
+    const screenshot = info.outputPath("environment-retry.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Environment retry after a temporary history failure", { path: screenshot, contentType: "image/png" })
+  }
+  try {
+    unavailable = false
+    if (isMobile) {
+      await retry.press("Enter")
+      await expect(card(page)).toBeFocused()
+      await editor.focus()
+    } else {
+      await editor.focus()
+      await retry.click()
+      await expect(editor).toBeFocused()
+    }
+    await expect(card(page).getByRole("status")).toHaveText("Loading earlier conversation history…")
+    await expect(changes).toHaveText("Changes")
+    await expect.poll(() => earlierReads).toEqual(Array(4).fill("environment/5"))
+  } finally { release() }
+
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await expect(changes).toContainText("1 changed file")
+  await expect(card(page).getByText("Sources", { exact: true }).locator("..")).toHaveText(/Sources\s*1/)
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toHaveCount(0)
+  await expect(retry).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Load earlier messages", exact: true })).toHaveCount(1)
+  await expect(page.getByText("Environment message 0", { exact: true })).toHaveCount(0)
+  await expect(editor).toBeFocused()
+  await expectComposerText(editor, "Keep this Environment draft")
+  expect(earlierReads).toEqual(Array(4).fill("environment/5"))
+  if (isMobile) {
+    await page.getByRole("button", { name: "Menu", exact: true }).click()
+    await page.getByRole("button", { name: "System Settings", exact: true }).click()
+    await page.getByRole("button", { name: "Back to chat", exact: true }).click()
+    const loadEarlier = card(page).getByRole("button", { name: "Load earlier sources", exact: true })
+    await expect(loadEarlier).toBeVisible()
+    await expect(changes).toHaveText("Changes")
+    expect(earlierReads).toEqual(Array(4).fill("environment/5"))
+    await loadEarlier.click()
+    await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+    await expectComposerText(editor, "Keep this Environment draft")
+    expect(earlierReads).toEqual(Array(5).fill("environment/5"))
+  }
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("withholds counts and retry for a stale earlier-history cursor in Environment", async ({ page, baseURL, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1900, height: 900 })
+  const { observed } = await installFixture(page, baseURL, Promise.resolve())
+  const earlierReads: Array<string | null> = []
+  await page.route((url) => url.pathname === `/api/v1/history/${root}` && url.searchParams.has("before_message_id"), (route) => {
+    earlierReads.push(new URL(route.request().url()).searchParams.get("before_message_id"))
+    return route.fulfill({ status: 409, json: { error: { code: "history_cursor_stale" } } })
+  })
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  if (isMobile) await open(page).click()
+  else await card(page).getByRole("button", { name: "Load earlier sources", exact: true }).click()
+
+  await expect(card(page).getByRole("status")).toHaveText("Earlier conversation history is unavailable.")
+  await expect(card(page).getByRole("button", { name: /^Changes/ })).toHaveText("Changes")
+  await expect(card(page).getByText("Sources", { exact: true }).locator("..")).toHaveText("Sources")
+  await expect(card(page).getByText("This session has no source files yet.")).toHaveCount(0)
+  await expect(card(page).getByRole("button", { name: "Retry", exact: true })).toHaveCount(0)
+  expect(earlierReads).toEqual(["environment/5"])
   expect(observed.pageErrors).toEqual([])
 })

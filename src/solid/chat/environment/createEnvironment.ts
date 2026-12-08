@@ -18,6 +18,8 @@ export function createEnvironment(options: {
     equals: (previous, next) => previous.id === next.id,
   })
   const [override, setOverride] = createSignal<{ visit: ReturnType<typeof visit>; preference: Preference }>()
+  const [dismissedVisit, setDismissedVisit] = createSignal<ReturnType<typeof visit>>()
+  const [historyVisit, setHistoryVisit] = createSignal<ReturnType<typeof visit>>()
   const preference = () => {
     const current = override()
     return current?.visit === visit() ? current.preference : "auto"
@@ -25,9 +27,16 @@ export function createEnvironment(options: {
   const floating = () => width() >= AUTO_SHOW_MIN_WIDTH
   const open = () => preference() === "open" || (preference() === "auto" && floating())
   const disabled = () => !visit().id || !options.pageVisible() || options.sidePaneOpen()
-  const visible = () => !disabled() && open()
-  const requestsHistory = () => visible() && preference() === "open"
+  const visible = () => !disabled() && open() && dismissedVisit() !== visit()
+  // Layout changes do not start or restart a history read.
+  const requestsHistory = () => options.pageVisible() && historyVisit() === visit()
   const reservedWidth = () => visible() && floating() ? ENVIRONMENT_OCCUPIED_WIDTH : 0
+
+  createEffect(options.pageVisible, (pageVisible) => {
+    if (pageVisible) return
+    setHistoryVisit(undefined)
+    setDismissedVisit(undefined)
+  })
 
   createEffect(layout, (element) => {
     if (!element) return
@@ -54,16 +63,23 @@ export function createEnvironment(options: {
   })
 
   const toggle = () => {
-    if (!disabled()) setOverride({ visit: visit(), preference: open() ? "closed" : "open" })
+    if (disabled()) return
+    const currentVisit = visit()
+    if (dismissedVisit() === currentVisit) {
+      setDismissedVisit(undefined)
+      return
+    }
+    const opening = !open()
+    setOverride({ visit: currentVisit, preference: opening ? "open" : "closed" })
+    setHistoryVisit(opening ? currentVisit : undefined)
   }
 
   const dismiss = () => {
-    if (visible()) setOverride({ visit: visit(), preference: "closed" })
+    if (visible()) setDismissedVisit(visit())
   }
 
   const loadEarlier = () => {
-    const currentVisit = visit()
-    if (currentVisit.id && visible()) setOverride({ visit: currentVisit, preference: "open" })
+    if (visible()) setHistoryVisit(visit())
   }
 
   return { controlsId, bindLayout, layoutWidth: width, preference, floating, visible, disabled, requestsHistory, reservedWidth, toggle, dismiss, loadEarlier }
