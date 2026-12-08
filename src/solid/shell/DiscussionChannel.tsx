@@ -13,7 +13,7 @@ import { createDiscussionRecipients, DiscussionMentionInput, DiscussionRecipient
 import { VirtualHistory } from "../history/VirtualHistory"
 import { createStickyHistoryFollow } from "../chat/history/createStickyHistoryFollow"
 import { createUiLocale, createUiText } from "./uiText"
-import { DiscussionMessageBody } from "./DiscussionMessageBody"
+import { DiscussionMessageBody, DiscussionMessageHeading } from "./DiscussionMessageBody"
 
 type Entry = { key: string; message: DiscussionMessage; newDay: boolean }
 
@@ -181,7 +181,7 @@ export function DiscussionChannel(props: {
     }
   }
 
-  return <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
+  return <main class="discussion-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
     <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
       <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
         aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
@@ -267,7 +267,7 @@ export function DiscussionChannel(props: {
         }} />
     }</Show>
     <section class="relative flex min-h-0 min-w-0 flex-1" aria-label={text("discussion_messages")}>
-      <VirtualHistory class="w-full" entries={entries()} estimateSize={entry => entry.newDay ? 108 : 68}
+      <VirtualHistory class="w-full" contentClass="discussion-column" entries={entries()} estimateSize={entry => entry.newDay ? 116 : 76} keepVisibleRowPosition
         followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
         before={<Show when={!messages().length}><div class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground">
           <Hash class="size-7" aria-hidden="true" />{text(ready() ? "discussion_no_messages" : "discussion_loading")}
@@ -278,7 +278,7 @@ export function DiscussionChannel(props: {
           const mine = () => !agent() && primary(message().author.id)
           const author = () => mine() ? text("discussion_you") : message().author.name
           const avatar = () => <Avatar name={author()} human={!agent()} primary={primary(message().author.id)} />
-          return <article class="min-w-0 px-2 py-2.5 sm:px-3" data-discussion-message={message().sequence}>
+          return <article class={cn("min-w-0 py-4", !entry().newDay && "border-t border-border/70")} data-discussion-message={message().sequence}>
             <Show when={entry().newDay}>
               <div class="mb-4 flex items-center gap-3 text-xs text-muted-foreground">
                 <span class="h-px flex-1 bg-border" aria-hidden="true" />
@@ -295,16 +295,9 @@ export function DiscussionChannel(props: {
                 </Show>
               </Show>
               <div class={cn("min-w-0", mine() ? "max-w-[85%]" : "flex-1")}>
-                <div class={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5", mine() && "justify-end")}>
-                  <span class="break-words text-sm font-semibold">{author()}</span>
-                  <Show when={agent() && message().author.guest_kind === "agent"}>
-                    <span class="rounded bg-teal-500/12 px-1.5 py-0.5 text-xs text-teal-800 dark:text-teal-200">{text("discussion_guest_external_agent")}</span>
-                  </Show>
-                  <Show when={agent() && message().author.role}>
-                    <span class="max-w-full truncate text-xs text-muted-foreground" title={message().author.role}>{message().author.role}</span>
-                  </Show>
-                  <time class="text-xs tabular-nums text-muted-foreground" datetime={message().created_at}>{timeFormat().format(new Date(message().created_at))}</time>
-                </div>
+                <DiscussionMessageHeading author={author()} own={mine()} role={agent() ? message().author.role : undefined}
+                  badge={agent() && message().author.guest_kind === "agent" ? text("discussion_guest_external_agent") : undefined}
+                  createdAt={message().created_at} time={timeFormat().format(new Date(message().created_at))} />
                 <DiscussionMessageBody message={message()} members={members()}
                   class={mine() ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2" : undefined} />
               </div>
@@ -317,7 +310,7 @@ export function DiscussionChannel(props: {
         </div>
       </Show>
     </section>
-    <div class="chat-column shrink-0 pb-3 pt-1">
+    <div class="discussion-column shrink-0 pb-3 pt-1">
       <Show when={readError()}><p role="status" class="pb-2 text-sm text-destructive">{readError()}</p></Show>
       <Show when={actionError()}><p role="alert" class="pb-2 text-sm text-destructive">{actionError()}</p></Show>
       <form class="min-w-0 rounded-2xl border border-input bg-card px-2 pb-2 focus-within:border-ring/50" onSubmit={send}>

@@ -22,9 +22,12 @@ export interface VirtualHistoryProps<T extends HistoryEntry> {
   estimateSize: (entry: T) => number
   renderEntry: (entry: Accessor<T>) => JSX.Element
   class?: string
+  contentClass?: string
   before?: JSX.Element
   after?: JSX.Element
   preserveOnPrepend?: boolean
+  /** Keep the first visible row stationary when its own content reflows. */
+  keepVisibleRowPosition?: boolean
   followingLatest?: boolean
   /** Prepare the initial bottom position offscreen until the content is ready. */
   initialContentReady?: (viewport: HTMLDivElement) => boolean
@@ -103,11 +106,20 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
     }
   })
 
-  createEffect(() => props.followingLatest || restoringInitialAnchor(), (aligning) => {
-    // The bottom follower and the initial anchor restorer each own scrollTop
-    // while aligning. A deferred size correction would replay after either finishes.
-    virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = aligning ? () => false : undefined
-  })
+  createEffect(
+    () => [props.followingLatest || restoringInitialAnchor(), props.keepVisibleRowPosition] as const,
+    ([aligning, keepVisibleRow]) => {
+      // While aligning, the bottom follower or initial anchor restorer owns scrollTop.
+      if (aligning) {
+        virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = () => false
+        return
+      }
+      virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = keepVisibleRow ? (item, _delta, instance) => {
+        const readingOffset = (instance.scrollOffset ?? 0) + instance.scrollAdjustments
+        return item.end <= readingOffset
+      } : undefined
+    },
+  )
 
   const measureRow = (element: HTMLDivElement | null) => {
     virtualizer.measureRow(element)
@@ -313,7 +325,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         reportReadingAnchor()
       }}
     >
-      <div data-message-list-content="" class="chat-column relative flex min-w-0 flex-col py-4"
+      <div data-message-list-content="" class={cn(props.contentClass ?? "chat-column", "relative flex min-w-0 flex-col py-4")}
         style={{ visibility: preparingInitialHistory() ? "hidden" : undefined }}
       >
         <div ref={(element) => { prefix = element }} class="flex flex-col gap-2 empty:hidden">{props.before}</div>
