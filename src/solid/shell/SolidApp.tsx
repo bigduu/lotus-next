@@ -266,6 +266,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const sessionView = createMemo(() => ({ id: currentSession() }), {
     equals: (previous, next) => previous?.id === next.id,
   })
+  const [environmentHandoff, setEnvironmentHandoff] = createSignal<ReturnType<typeof sessionView>>()
   const [followRequest, setFollowRequest] = createSignal<{ view: ReturnType<typeof sessionView> } | null>(null)
   let modelFailureScope: ReturnType<typeof sessionView> | null = null
   const currentNotice = () => {
@@ -413,7 +414,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (tab === "browser") return browserEnabled() ? tab : null
     return tab && visibleWorkbenchTools().includes(tab) ? tab : null
   }
-  const workbenchVisible = () => !activeDiscussion() && !projectWork() && workbenchState().open
+  const environmentFromWorkbench = () => environmentHandoff() === sessionView() && workbenchState().open
+  const workbenchVisible = () => !activeDiscussion() && !projectWork() && workbenchState().open && !environmentFromWorkbench()
   let sidebarLauncher: HTMLButtonElement | undefined
   const openSidebar = () => {
     if (mobileSidebar()) setSidebarOpen(true)
@@ -445,6 +447,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const taskInMenu = () => compactHeader() && (sideChatScope() !== null || supervisorWorkEnabled())
   const agentsInMenu = () => compactHeader() && (taskInMenu() || taskList().length > 0)
   const openSubagentTree = () => {
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     workbench.capture().update((state) => ({
       ...activateWorkbenchTab(state, "subagents"), subagents: { ...state.subagents, view: "tree" },
@@ -531,7 +534,37 @@ export function SolidApp(props: { ownerAccess: boolean }) {
 
   const reviewing = () => workbenchVisible() && visibleWorkbenchTab() === "review"
   const inspecting = () => workbenchVisible() && visibleWorkbenchTab() === "inspector"
-  const environment = createEnvironment({ sessionId: currentSession, pageVisible: chatPageVisible, sidePaneOpen: workbenchVisible })
+  const environment = createEnvironment({
+    sessionId: currentSession, pageVisible: chatPageVisible, sidePaneOpen: workbenchVisible, temporaryOpen: environmentFromWorkbench,
+  })
+  const canSwitchToEnvironment = () => Boolean(currentSession() && chatPageVisible() && !paletteOpen() && workbenchVisible())
+  const switchToEnvironment = () => {
+    if (!canSwitchToEnvironment()) return
+    const visit = sessionView()
+    environment.clearDismissal()
+    setEnvironmentHandoff(visit)
+    requestAnimationFrame(() => {
+      if (sessionView() === visit && environmentFromWorkbench() && environment.visible()) {
+        document.getElementById(environment.controlsId)?.focus({ preventScroll: true })
+      }
+    })
+  }
+  const returnToWorkbench = () => {
+    const visit = sessionView()
+    setEnvironmentHandoff(undefined)
+    requestAnimationFrame(() => {
+      if (sessionView() !== visit || !chatPageVisible() || !workbenchVisible()) return
+      const panel = document.getElementById("right-workbench")
+      const target = panel?.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"]:not([hidden], [aria-hidden="true"], :disabled)',
+      ) ?? panel
+      target?.focus({ preventScroll: true })
+    })
+  }
+  const workbenchLauncherLabel = () => {
+    if (environmentFromWorkbench()) return text("return_to_workbench")
+    return text(workbenchVisible() ? "collapse_side_panel_e7d2fdd8" : "open_side_panel_732ea38b")
+  }
   const [draftAttachments, setDraftAttachments] = createSignal<readonly ChatImageAttachment[]>([])
   const prefix = createHistoryPrefix({
     sessionId: currentSession, connectionScope: workbench.key,
@@ -657,6 +690,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     browserSelectionVersion += 1
     if (tab === null) { workbench.capture().setField("tab", null); return }
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     workbench.capture().update((state) => activateWorkbenchTab(state, tab))
     if (tab === "browser" && browserEnabled()) {
@@ -730,6 +764,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     openWorkbenchTab("side-chat")
   }
   const openReview = (fileId?: string) => {
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     browserSelectionVersion += 1
     workbench.capture().update((state) => ({ ...activateWorkbenchTab(state, "review"), reviewTarget: fileId ?? null }))
@@ -767,6 +802,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     },
   )
   const selectWorkbenchActor = (id: string) => {
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     browserSelectionVersion += 1
     const root = id === rootId()
@@ -1174,6 +1210,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         workbench={<Show when={!activeDiscussion() && (workbenchState().open || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
           <Loading fallback={<aside id="right-workbench" hidden />}>
             <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={taskExpanded()} pageVisible={!settingsOpen() && !projectWork()} width="100%"
+              environmentAction={<Show when={canSwitchToEnvironment() && !docked()}>
+                <EnvironmentLauncher environment={environment} onSwitch={switchToEnvironment}
+                  labeled={visibleTabOrder().length === 0} />
+              </Show>}
               activeTab={visibleWorkbenchTab()}
               openToolTabs={visibleWorkbenchTools()}
               workEnabled={supervisorWorkEnabled() || managerWorkProjectId() !== null}
@@ -1371,7 +1411,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 onClick={(event) => openHeaderWorkbench(event, () => openWorkbenchTab("task-dag"))}> <Workflow class="size-4" /> </Button>
             </Show>
             <Show when={currentSession()}>
-              <EnvironmentLauncher environment={environment} />
+              <EnvironmentLauncher environment={environment}
+                onSwitch={canSwitchToEnvironment() && docked() ? switchToEnvironment : undefined} />
               <Show when={!agentsInMenu()}>
                 <Button size="icon" variant="ghost" title={text("open_subagent_tree")}
                   aria-label={text("open_subagent_tree")} onClick={(event) => openHeaderWorkbench(event, openSubagentTree)}>
@@ -1442,10 +1483,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             )}</Show>
             <Show when={currentSession() || workbenchState().open}>
               <Button ref={(element) => { workbenchLauncher = element }} size="icon" variant="ghost"
-                aria-label={text(workbenchVisible() ? "collapse_side_panel_e7d2fdd8" : "open_side_panel_732ea38b")}
+                aria-label={workbenchLauncherLabel()} title={workbenchLauncherLabel()}
                 aria-expanded={workbenchVisible() ? "true" : "false"} aria-controls="right-workbench"
                 onClick={() => {
+                  if (environmentFromWorkbench()) { returnToWorkbench(); return }
                   const open = !workbenchVisible()
+                  setEnvironmentHandoff(undefined)
                   setProjectWork(null)
                   workbench.capture().setField("open", open)
                 }}>
@@ -1475,7 +1518,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               projectName={projects()[chat.currentChat?.config?.projectId ?? ""]?.name} placement={chat.currentChat?.placement}
               changes={fileChangeSummary()} sources={environmentSources()} hasUnreadEarlier={prefix().hasUnreadEarlier}
               historyStatus={historyStatus()} onRetryHistory={prefix().retry}
-              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={setImage} />
+              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={setImage}
+              onReturnToWorkbench={environmentFromWorkbench() ? returnToWorkbench : undefined} />
           </Show>
           <Show when={!showHome()} fallback={
             <Show when={chat.booted}>

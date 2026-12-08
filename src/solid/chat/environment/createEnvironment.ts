@@ -12,6 +12,7 @@ export function createEnvironment(options: {
   sessionId: Accessor<string | null>
   pageVisible: Accessor<boolean>
   sidePaneOpen: Accessor<boolean>
+  temporaryOpen?: Accessor<boolean>
 }, backend: Accessor<string> = getBackendStorageScope) {
   const controlsId = createUniqueId()
   const [layout, bindLayout] = createSignal<HTMLDivElement>()
@@ -36,7 +37,8 @@ export function createEnvironment(options: {
     return "auto"
   })
   const floating = () => width() >= AUTO_SHOW_MIN_WIDTH
-  const open = () => preference() === "open" || (preference() === "auto" && floating())
+  const temporaryOpen = () => options.temporaryOpen?.() === true
+  const open = () => temporaryOpen() || preference() === "open" || (preference() === "auto" && floating())
   const disabled = () => !visit().key || !options.pageVisible() || options.sidePaneOpen()
   const visible = () => !disabled() && open() && dismissedVisit() !== visit()
   const visibleVisit = () => visible() ? visit() : null
@@ -74,11 +76,16 @@ export function createEnvironment(options: {
     }
   })
 
+  const clearDismissal = () => setDismissedVisit(undefined)
   const toggle = () => {
     if (disabled()) return
     const currentVisit = visit()
+    if (temporaryOpen()) {
+      setDismissedVisit(visible() ? currentVisit : undefined)
+      return
+    }
     if (dismissedVisit() === currentVisit) {
-      setDismissedVisit(undefined)
+      clearDismissal()
       if (open()) return
     }
     const opening = !open()
@@ -110,7 +117,10 @@ export function createEnvironment(options: {
     if (visible()) setHistoryVisit(visit())
   }
 
-  return { controlsId, bindLayout, layoutWidth: width, preference, floating, visible, visibleVisit, disabled, requestsHistory, reservedWidth, toggle, dismiss, loadEarlier, restoreAutomaticLayout }
+  return {
+    controlsId, bindLayout, layoutWidth: width, preference, floating, visible, visibleVisit, disabled,
+    requestsHistory, reservedWidth, toggle, dismiss, clearDismissal, loadEarlier, restoreAutomaticLayout,
+  }
 }
 
 export type EnvironmentController = ReturnType<typeof createEnvironment>

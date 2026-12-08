@@ -49,6 +49,7 @@ interface WorkbenchSurfaceProps {
 }
 
 export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "children"> {
+  environmentAction?: JSX.Element
   activeTab: RightWorkbenchTab | null
   openToolTabs: WorkbenchToolTab[]
   onTabChange: (tab: RightWorkbenchTab | null) => void
@@ -582,6 +583,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
             )}</For>
           </DropdownMenuContent>
         </DropdownMenu>
+        {props.environmentAction}
         <Button size="icon" variant="ghost" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
       </div>
 

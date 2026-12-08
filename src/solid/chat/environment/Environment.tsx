@@ -36,14 +36,20 @@ function EnvironmentRow(props: {
   </Show>
 }
 
-export function EnvironmentLauncher(props: { environment: EnvironmentController }) {
+export function EnvironmentLauncher(props: {
+  environment: EnvironmentController
+  onSwitch?: () => void
+  labeled?: boolean
+}) {
   const text = createUiText()
   const environment = props.environment
-  return <Button type="button" size="icon" variant="ghost"
-    aria-label={text(environment.visible() ? "collapse_environment_4c6b8293" : "open_environment_052cba79")}
+  const label = () => text(environment.visible() ? "collapse_environment_4c6b8293" : "open_environment_052cba79")
+  return <Button type="button" size={props.labeled ? "sm" : "icon"} variant="ghost"
+    aria-label={label()} title={label()}
     aria-expanded={environment.visible() ? "true" : "false"} aria-controls={environment.controlsId}
-    disabled={environment.disabled()} onClick={environment.toggle}>
-    <ListFilter />
+    disabled={environment.disabled() && !props.onSwitch} onClick={() => (props.onSwitch ?? environment.toggle)()}>
+    <ListFilter aria-hidden="true" />
+    <Show when={props.labeled}>Environment</Show>
   </Button>
 }
 
@@ -79,6 +85,7 @@ export function EnvironmentCard(props: {
   subagentStatus?: JSX.Element
   hasUnreadEarlier?: boolean
   onRetryHistory?: () => void
+  onReturnToWorkbench?: () => void
   onOpenReview: () => void
   onPreviewImage: (url: string) => void
 }) {
@@ -90,6 +97,13 @@ export function EnvironmentCard(props: {
   const placementLabel = () => props.placement
     ? props.placement.kind === "local" ? "Local" : props.placement.kind
     : text("execution_location_unconfirmed_64b94db6")
+  const transition = () => {
+    const motion = environment.floating()
+      ? "opacity 200ms ease-out, transform 200ms ease-out"
+      : "opacity 200ms ease-out, max-height 200ms ease-out, margin-top 200ms ease-out"
+    // Let keyboard focus enter immediately on open, and finish fading before hiding on close.
+    return environment.visible() ? motion : `${motion}, visibility 200ms ease-out`
+  }
   let island!: HTMLDivElement
   const launcher = `button[aria-controls="${environment.controlsId}"]`
 
@@ -120,8 +134,12 @@ export function EnvironmentCard(props: {
       if (environment.floating() && !belongsToIsland(event.target)) return
       if (modalOpen() || isOtherLayer(event.target)) return
       const focusWasInside = island.contains(document.activeElement)
-      environment.dismiss()
       event.preventDefault()
+      if (focusWasInside && props.onReturnToWorkbench) {
+        props.onReturnToWorkbench()
+        return
+      }
+      environment.dismiss()
       if (focusWasInside) document.querySelector<HTMLElement>(launcher)?.focus({ preventScroll: true })
     }
     document.defaultView?.addEventListener("click", captureClick, true)
@@ -147,9 +165,7 @@ export function EnvironmentCard(props: {
       "margin-top": !environment.floating() && environment.visible() ? "0.75rem" : undefined,
       visibility: environment.visible() ? "visible" : "hidden",
       "pointer-events": environment.visible() ? "auto" : "none",
-      transition: environment.floating()
-        ? "opacity 200ms ease-out, transform 200ms ease-out, visibility 200ms ease-out"
-        : "opacity 200ms ease-out, max-height 200ms ease-out, margin-top 200ms ease-out, visibility 200ms ease-out",
+      transition: transition(),
     }}>
     <section id={environment.controlsId} aria-label="Environment" data-environment-card="" tabindex={-1}
       class="w-full rounded-2xl border bg-popover p-2 text-popover-foreground shadow-lg">
