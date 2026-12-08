@@ -18,6 +18,8 @@ interface ValueComboboxProps {
   options: readonly Option[]
   placeholder?: string
   disabled?: boolean
+  required?: boolean
+  describedBy?: string
   inputMode?: "text" | "numeric" | "decimal"
 }
 
@@ -70,6 +72,7 @@ export function EditableValueCombobox(props: ValueComboboxProps) {
     <PopoverAnchor ref={(element: HTMLDivElement) => { anchor = element }} class="relative">
       <Input ref={(element) => { input = element }} role="combobox"
         aria-label={props.label} aria-autocomplete="list" aria-haspopup="listbox"
+        aria-required={props.required ? "true" : undefined} aria-describedby={props.describedBy}
         aria-expanded={visible() ? "true" : "false"} aria-controls={visible() ? listboxId : undefined}
         aria-activedescendant={visible() && active() >= 0 && active() < filtered().length ? optionId(active()) : undefined}
         autocomplete="off" inputmode={props.inputMode} value={displayValue()} placeholder={props.placeholder}
