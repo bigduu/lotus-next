@@ -2,8 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, type Accessor }
 import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import { getBackendStorageScope } from "@services/api"
 
-type ManualPreference = "open" | "closed"
-type Preference = "auto" | ManualPreference
+type Preference = "auto" | "open" | "closed"
 
 const MESSAGE_WORKSPACE_WIDTH = 1152
 const ENVIRONMENT_OCCUPIED_WIDTH = 332
@@ -20,7 +19,7 @@ export function createEnvironment(options: {
   const visit = createMemo(() => ({ key: sessionLayoutStorageKey("environment", backend(), options.sessionId()) }), {
     equals: (previous, next) => previous.key === next.key,
   })
-  const [override, setOverride] = createSignal<{ visit: ReturnType<typeof visit>; preference: ManualPreference }>()
+  const [override, setOverride] = createSignal<{ visit: ReturnType<typeof visit>; preference: Preference }>()
   const [dismissedVisit, setDismissedVisit] = createSignal<ReturnType<typeof visit>>()
   const [historyVisit, setHistoryVisit] = createSignal<ReturnType<typeof visit>>()
   const preference = createMemo<Preference>(() => {
@@ -93,6 +92,16 @@ export function createEnvironment(options: {
     setHistoryVisit(opening ? currentVisit : undefined)
   }
 
+  const restoreAutomaticLayout = () => {
+    const currentVisit = visit()
+    if (!currentVisit.key || !options.pageVisible() || preference() === "auto") return
+    setHistoryVisit(undefined)
+    setOverride({ visit: currentVisit, preference: "auto" })
+    try { localStorage.removeItem(currentVisit.key) } catch {
+      // This visit can still use automatic layout when storage is unavailable.
+    }
+  }
+
   const dismiss = () => {
     if (visible()) setDismissedVisit(visit())
   }
@@ -101,7 +110,7 @@ export function createEnvironment(options: {
     if (visible()) setHistoryVisit(visit())
   }
 
-  return { controlsId, bindLayout, layoutWidth: width, preference, floating, visible, visibleVisit, disabled, requestsHistory, reservedWidth, toggle, dismiss, loadEarlier }
+  return { controlsId, bindLayout, layoutWidth: width, preference, floating, visible, visibleVisit, disabled, requestsHistory, reservedWidth, toggle, dismiss, loadEarlier, restoreAutomaticLayout }
 }
 
 export type EnvironmentController = ReturnType<typeof createEnvironment>

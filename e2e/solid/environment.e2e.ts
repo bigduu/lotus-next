@@ -420,6 +420,85 @@ test("remembers explicitly closed Environment in a wide chat across a revisit an
   expect(observed.pageErrors).toEqual([])
 })
 
+test("restores automatic Environment layout for only the current session", async ({ page, baseURL, isMobile }) => {
+  test.skip(isMobile, "wide desktop layout")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(card(page)).toBeHidden()
+  await open(page).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await close(page).click()
+
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(floating(page)).toHaveAttribute("data-placement", "floating")
+  await expect(card(page)).toBeHidden()
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  await page.locator("#right-workbench").getByRole("button", { name: "Collapse workbench", exact: true }).click()
+  await selectSession(page, second.title, isMobile)
+  await expect(card(page)).toBeVisible()
+  await close(page).click()
+  await selectSession(page, first.title, isMobile)
+  await expect(card(page)).toBeHidden()
+
+  const layouts = () => page.evaluate(() => Object.fromEntries(Object.keys(localStorage)
+    .filter((key) => key.startsWith("lotus-next.environment.v1:") || key.startsWith("lotus-next.workbench.v1:"))
+    .map((key) => [key, localStorage.getItem(key)])))
+  const stored = await layouts()
+  const keyFor = (kind: string, id: string) => Object.keys(stored).find((key) =>
+    key.startsWith(`lotus-next.${kind}.v1:`) && key.endsWith(`:${encodeURIComponent(id)}`))
+  const firstLayout = keyFor("environment", root)!
+  const secondLayout = keyFor("environment", other)!
+  const workbenchLayout = keyFor("workbench", root)!
+  expect(stored[firstLayout]).toBe("closed")
+  expect(stored[secondLayout]).toBe("closed")
+  expect(stored[workbenchLayout]).toBeTruthy()
+
+  const more = page.getByRole("banner").getByRole("button", { name: "More", exact: true })
+  const auto = page.getByRole("menuitem", { name: "Use automatic Environment layout", exact: true })
+  const restoreAutomatic = async () => {
+    await more.focus()
+    await more.press("ArrowDown")
+    await expect(auto).toBeFocused()
+    await auto.press("Enter")
+    await expect(more).toBeFocused()
+  }
+  await restoreAutomatic()
+  await expect(card(page)).toBeVisible()
+  const expected = { ...stored }
+  delete expected[firstLayout]
+  expect(await layouts()).toEqual(expected)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(card(page)).toBeHidden()
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page)).toBeVisible()
+  await selectSession(page, second.title, isMobile)
+  await expect(card(page)).toBeHidden()
+  await selectSession(page, first.title, isMobile)
+  await expect(card(page)).toBeVisible()
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(card(page)).toBeHidden()
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toBeVisible()
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(card(page)).toBeHidden()
+  await open(page).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  const explicitReads = calls.filter(Boolean)
+  await restoreAutomatic()
+  await expect(card(page)).toBeHidden()
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toBeVisible()
+  expect(calls.filter(Boolean)).toEqual(explicitReads)
+  expect(observed.pageErrors).toEqual([])
+})
+
 test("remembers explicitly open Environment in a narrow chat without restoring a history read", async ({ page, baseURL, isMobile }, info) => {
   if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
   const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
