@@ -47,6 +47,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const [fetchNotice, setFetchNotice] = createSignal<(ModelDiscoveryNotice & { id: string }) | null>(null)
   const [createNotice, setCreateNotice] = createSignal<string | null>(null)
   const [pendingCreatedId, setPendingCreatedId] = createSignal<string | null>(null)
+  const [savedDisabledId, setSavedDisabledId] = createSignal<string | null>(null)
   const [recoveryError, setRecoveryError] = createSignal(false)
   const [removedCreate, setRemovedCreate] = createSignal(false)
   const [resumingCreate, setResumingCreate] = createSignal(false)
@@ -84,8 +85,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     return null
   }
 
-  const discover = async (id: string, created = false) => {
-    if (fetchingId()) return
+  const discover = async ({ id, enabled }: ProviderInstance, created = false) => {
+    if (!enabled || fetchingId()) return
     setFetchingId(id)
     setFetchNotice({
       id,
@@ -115,6 +116,19 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     }
   }
 
+  const editSavedInstance = (id: string | null) => {
+    setEditing(id)
+    setSavedDisabledId(null)
+  }
+
+  const presentCreatedInstance = async (instance: ProviderInstance) => {
+    setPendingCreatedId(null)
+    setCreateNotice(null)
+    setSavedDisabledId(instance.enabled ? null : instance.id)
+    setEditing(instance.id)
+    if (instance.enabled) await discover(instance, true)
+  }
+
   const finishCreate = async (result: CreateProviderInstanceResult) => {
     setAdding(false)
     if (!result.responseValid || !result.instance) {
@@ -127,10 +141,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
 
     const created = result.instance
     if (result.instanceConfirmed) {
-      setEditing(created.id)
-      setPendingCreatedId(null)
-      setCreateNotice(null)
-      await discover(created.id, true)
+      await presentCreatedInstance(created)
       return
     }
     setPendingCreatedId(created.id)
@@ -254,11 +265,9 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     try {
       const refreshed = await loadInstances()
       const id = pendingCreatedId()
-      if (id && refreshed.instances.some((instance) => instance.id === id)) {
-        setCreateNotice(null)
-        setPendingCreatedId(null)
-        setEditing(id)
-        await discover(id, true)
+      const confirmed = refreshed.instances.find((instance) => instance.id === id)
+      if (confirmed) {
+        await presentCreatedInstance(confirmed)
       } else if (id) {
         setCreateNotice(text("instance_saved_but_the_reloaded_list_has_not_confirmed__1d5018ee"))
       } else if (createNotice()) {
@@ -408,16 +417,16 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                     <Switch checked={instance().enabled} class="shrink-0"
                       aria-label={text(instance().enabled ? "disable_4e6fd0e2" : "enable_action")}
                       onCheckedChange={(enabled) => void toggleEnabled(instance(), enabled)} />
-                    <button type="button" disabled={fetchingId() !== null}
+                    <button type="button" disabled={!instance().enabled || fetchingId() !== null}
                       aria-label={text("discover_models_22572a98")} title={text("discover_models_22572a98")}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
-                      onClick={() => { setEditing(id()); void discover(id()) }}>
+                      onClick={() => { editSavedInstance(id()); void discover(instance()) }}>
                       <RefreshCw class={cn("size-3.5", fetchingId() === id() && "animate-spin")} />
                     </button>
                     <button type="button" aria-label={text("edit_05183656")}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"
                       onClick={() => {
-                        setEditing(id())
+                        editSavedInstance(id())
                         if (createNotice() && !pendingCreatedId()) setCreateNotice(null)
                       }}><Pencil class="size-3.5" /></button>
                     <button type="button" aria-label={text("delete_2f9daa82")}
@@ -425,15 +434,18 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                       onClick={() => { setDeleteError(null); setDeleting(instance()) }}><Trash2 class="size-3.5" /></button>
                   </div>
                 }>
+                  <Show when={savedDisabledId() === id() && !instance().enabled}>
+                    <p role="status" class="mb-2 text-xs text-muted-foreground">{text("provider_create_saved_disabled")}</p>
+                  </Show>
                   <InstanceEditor
                     instance={instance()}
                     modelOptions={optionsForInstance(id())}
                     initialRuntimeModels={getRuntimeModelIds(instance(), snapshot()?.defaults)}
                     defaults={snapshot()?.defaults}
-                    onFetchModels={() => void discover(id())}
+                    onFetchModels={() => void discover(instance())}
                     fetchingModels={fetchingId() === id()}
                     fetchModelsNotice={fetchNotice()?.id === id() ? fetchNotice() ?? undefined : undefined}
-                    onCancel={() => setEditing(null)}
+                    onCancel={() => editSavedInstance(null)}
                     onSave={(value) => updateInstance(id(), value)}
                   />
                 </Show>
