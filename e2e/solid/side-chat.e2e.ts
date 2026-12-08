@@ -328,6 +328,69 @@ test("Solid Side Chat reveals a virtualized source without jumping back to the l
   expect(observation.errorResponses).toEqual([])
 })
 
+test("Solid Side Chat shows progress while fetching an earlier quoted message", async ({ page, baseURL }) => {
+  const entryUrl = new URL("/", baseURL).href
+  const source = "all-surface-session"
+  const quote = { message_id: "paged-source", text: "The original build output." }
+  const quotedMessage = { id: quote.message_id, role: "user", content: quote.text, created_at: "2026-09-03T00:00:00Z" }
+  const latest = Array.from({ length: 39 }, (_, index) => ({
+    id: "newer-" + index, role: "user", content: "Later build message " + index,
+    created_at: new Date(Date.UTC(2026, 8, 3, 0, 1, index)).toISOString(),
+  }))
+  const sideChat: FixtureSideChat = {
+    id: "side-fixture", model: { provider: "fixture", model: "fixture-model" }, preview: "",
+    turns: [{ id: "side-turn", message: "What failed?", quote, answer: "A build failed.", status: "completed" }],
+  }
+  const earlier = Promise.withResolvers<void>()
+  const earlierStarted = Promise.withResolvers<void>()
+  const cursor = "older-main-history"
+
+  await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
+  const observation = await installArtifactRuntime(page, {
+    ...standaloneScenario, entryUrl, origin: new URL(entryUrl).origin,
+  }, latest, { serveStaticFromLocalServer: true, sessionFeatures: ["session_side_chat"] })
+  await page.route("**/api/v1/sessions/" + source + "/side-chat", (route) =>
+    route.fulfill({ json: { source_generation: "a".repeat(64), side_chat: sideChat } }),
+  )
+  await page.route("**/api/v1/history/" + source + "*", async (route) => {
+    const before = new URL(route.request().url()).searchParams.get("before_message_id")
+    if (before) {
+      expect(before).toBe(cursor)
+      earlierStarted.resolve()
+      await earlier.promise
+    }
+    return route.fulfill({ json: {
+      session_id: source, messages: before ? [quotedMessage] : latest,
+      history_start_index: before ? 0 : 1, total_message_count: latest.length + 1,
+      next_before_message_id: before ? null : cursor, is_delta: false,
+    } })
+  })
+
+  try {
+    await page.goto(entryUrl)
+    await expect(page.locator('[data-message-row="newer-38"]')).toBeInViewport()
+    const draft = page.locator("#lotus-message-input")
+    await draft.fill("Unsent main draft")
+    await page.getByRole("button", { name: "打开侧聊", exact: true }).click()
+    await page.getByRole("button", { name: "定位到主会话原文", exact: true }).click()
+    await earlierStarted.promise
+
+    const locating = page.getByRole("status").filter({ hasText: /^正在定位消息…$/ })
+    const sourceRow = page.locator(`[data-message-row="${quote.message_id}"]`)
+    await expect(sourceRow).toHaveCount(0)
+    await expect(locating).toBeInViewport()
+    await expect(draft).not.toBeFocused()
+    earlier.resolve()
+    await expect(sourceRow).toBeFocused()
+    await expect(sourceRow).toBeInViewport()
+    await expect(locating).toHaveCount(0)
+    await expectComposerText(draft, "Unsent main draft")
+    expect(observation.pageErrors).toEqual([])
+  } finally {
+    earlier.resolve()
+  }
+})
+
 test("Solid Side Chat remains unavailable without the server capability", async ({ page, baseURL }) => {
   const entryUrl = new URL("/", baseURL).href
   const quote = "This is an ordinary conversation."

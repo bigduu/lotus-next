@@ -737,6 +737,7 @@ export const uiEnUs = {
   "load_earlier_messages": "Load earlier messages",
   "loading_earlier_messages": "Loading earlier messages…",
   "load_earlier_messages_failed": "Could not load earlier messages. Try again.",
+  "locating_history_message": "Locating message…",
   "conversation_export_failed": "Could not export the complete conversation. Try again.",
   "project_dream_run": "Run Project Dream",
   "project_dream_running": "Running Project Dream…",
