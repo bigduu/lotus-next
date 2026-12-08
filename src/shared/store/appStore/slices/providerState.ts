@@ -1,4 +1,5 @@
 import { createStore } from "zustand/vanilla";
+import { isApiError } from "@services/api";
 import {
   settingsService,
   type FetchModelsResponse,
@@ -36,6 +37,18 @@ export interface CreateProviderInstanceResult {
   authorityRefreshed: boolean;
   /** True only when the refreshed collection contains the returned instance id. */
   instanceConfirmed: boolean;
+}
+
+export class UnconfirmedProviderCreate extends Error {
+  constructor() { super("Failed to create provider instance"); }
+}
+
+export interface ProviderCreateAttempt {
+  scope: string;
+  operationId: string | null;
+  hasRequest: boolean;
+  phase: "saving" | "checking" | "unconfirmed";
+  checked: boolean;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -84,6 +97,7 @@ export interface ProviderState {
   providerRepairIssues: ProviderSnapshotRelationIssue[];
   providerStatus: ProviderStatus;
   providerError: string | null;
+  pendingProviderCreate: ProviderCreateAttempt | null;
 
   /** Cached provider catalog. It is supplementary server state, not provider authority. */
   catalog: ProviderCatalog | null;
@@ -97,6 +111,7 @@ export interface ProviderState {
   createProviderInstance: (
     request: CreateProviderInstanceRequest,
   ) => Promise<CreateProviderInstanceResult>;
+  getProviderCreateOperation: (operationId: string) => Promise<{ instanceId: string; present: boolean } | null>;
   updateProviderInstance: (
     instanceId: string,
     request: UpdateProviderInstanceRequest,
@@ -124,6 +139,10 @@ let discoveryGeneration = 0;
 const mutationFailure = (operation: string): Error =>
   new Error(`Failed to ${operation} provider instance`);
 
+// A refused original request has no create to recover. Transport failures,
+// proxy timeouts, conflicts and server errors can hide a committed write.
+const refusedCreateStatuses = new Set([400, 401, 403, 404, 405, 413, 415, 422, 428, 429]);
+
 export const providerStore = createStore<ProviderState>((set, get) => {
   const mutateAndRefresh = async (
     operation: string,
@@ -145,6 +164,7 @@ export const providerStore = createStore<ProviderState>((set, get) => {
     providerRepairIssues: [],
     providerStatus: "idle",
     providerError: null,
+    pendingProviderCreate: null,
     catalog: null,
     isCatalogFetching: false,
     discoveredModelsByProvider: {},
@@ -211,8 +231,9 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       let response: unknown;
       try {
         response = await settingsService.createProviderInstance(request);
-      } catch {
-        throw mutationFailure("create");
+      } catch (error) {
+        if (isApiError(error) && refusedCreateStatuses.has(error.status)) throw mutationFailure("create");
+        throw new UnconfirmedProviderCreate();
       }
       let created: ProviderInstance | null = null;
       try {
@@ -241,6 +262,16 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           instanceConfirmed: false,
         };
       }
+    },
+
+    getProviderCreateOperation: async (operationId) => {
+      const receipt = await settingsService.getProviderCreateOperation(operationId);
+      if (receipt === null) return null;
+      if (!isRecord(receipt) || typeof receipt.instance_id !== "string" || !receipt.instance_id.trim()
+        || typeof receipt.present !== "boolean") {
+        throw new Error("Provider create receipt is invalid");
+      }
+      return { instanceId: receipt.instance_id, present: receipt.present };
     },
 
     updateProviderInstance: (instanceId, request) =>
