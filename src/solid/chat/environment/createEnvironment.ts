@@ -67,7 +67,7 @@ export function createEnvironment(options: {
     const currentVisit = visit()
     if (dismissedVisit() === currentVisit) {
       setDismissedVisit(undefined)
-      return
+      if (open()) return
     }
     const opening = !open()
     setOverride({ visit: currentVisit, preference: opening ? "open" : "closed" })

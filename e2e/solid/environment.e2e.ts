@@ -127,8 +127,12 @@ test("Environment follows the actual pane width, session visit and workbench vis
       await expect(floating(page)).toHaveCSS("transition-duration", Array(transitionCount).fill("0.2s").join(", "))
       await expect.poll(() => inset(page)).toBe(visible ? 332 : 0)
     }
-    await close(page).click()
+    await card(page).getByRole("button", { name: /^Changes/ }).focus()
+    await page.keyboard.press("Escape")
+    await expect(card(page)).toBeHidden()
+    await expect(open(page)).toBeFocused()
     await page.setViewportSize({ width: 1400, height: 900 })
+    await expect(floating(page)).toHaveAttribute("data-placement", "inline")
   }
   await expect(open(page)).toHaveAttribute("aria-expanded", "false")
   await open(page).click()
