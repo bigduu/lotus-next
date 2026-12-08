@@ -24,6 +24,7 @@ import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
 import { AnswerRetryDialog } from "./message-actions/AnswerRetryDialog"
+import { MessageDeleteDialog } from "./message-actions/MessageDeleteDialog"
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { placeTimelineAttachments, type TimelineAttachment, type TimelineHistoryEntry } from "./interactions/timelineAttachments"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
@@ -235,6 +236,7 @@ export function ChatViewport(props: {
     <div class="relative flex min-h-0 min-w-0 flex-1">
       <VirtualHistory
         class="w-full"
+        tabIndex={-1}
         entries={timeline().entries}
         estimateSize={(entry) => {
           if ("attachment" in entry) return 132
@@ -356,6 +358,7 @@ export function ChatViewport(props: {
       />
       <InlineActorNotice status={actorStatus} />
       <AnswerRetryDialog controller={messageActions} />
+      <MessageDeleteDialog controller={messageActions} />
       <Show when={selectedCommand()} keyed>{(selection) => (
         <BackgroundCommandDialog reference={selection.reference} onClose={closeCommand} />
       )}</Show>

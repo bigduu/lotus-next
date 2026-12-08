@@ -59,6 +59,11 @@ export function createMessageActions(options: {
     equals: (previous, next) => previous?.id === next.id && previous?.lifetime === next.lifetime,
   })
   const owns = (origin: ReturnType<typeof session>) => mounted && session() === origin && appStore.getState().currentSessionId === origin.id
+  const [deleteDraft, setDeleteDraft] = createSignal<{ target: MessageTarget; origin: ReturnType<typeof session>; failed?: boolean } | null>(null)
+  const deleteConfirmation = () => {
+    const draft = deleteDraft()
+    return draft && owns(draft.origin) ? draft : null
+  }
   const [retryDraft, setRetryDraft] = createSignal<(AnswerRetryDraft & { origin: ReturnType<typeof session> }) | null>(null)
   const answerRetry = () => {
     const draft = retryDraft()
@@ -122,22 +127,61 @@ export function createMessageActions(options: {
       if (mounted) focus()
     })
   }
-  const focusRow = (key: string) => focusAfterRender(() => {
-    const row = Array.from(options.viewport()?.querySelectorAll<HTMLElement>("[data-message-occurrence]") ?? [])
-      .find((element) => element.dataset.messageOccurrence === key)
-    if (!row?.isConnected) return
-    const target = row.querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]') ?? row
-    target.focus({ preventScroll: true })
-  })
+  const focusRow = (key: string, fallbackToViewport = false) => {
+    const origin = session()
+    focusAfterRender(() => {
+      if (!owns(origin)) return
+      const viewport = options.viewport()
+      const row = Array.from(viewport?.querySelectorAll<HTMLElement>("[data-message-occurrence]") ?? [])
+        .find((element) => element.dataset.messageOccurrence === key && element.isConnected)
+      const target = row?.querySelector<HTMLElement>('[data-slot="dropdown-menu-trigger"]') ?? row
+        ?? (fallbackToViewport ? viewport : null)
+      target?.focus({ preventScroll: true })
+    })
+  }
   const cancelEdit = () => {
     const draft = editing()
     if (!draft) return
     setEditing(null)
     focusRow(draft.target.key)
   }
+  const beginDelete = (target: MessageTarget) => {
+    const origin = session()
+    if (owns(origin) && permits("delete", target)) setDeleteDraft({ target, origin })
+  }
+  const cancelDelete = () => {
+    const draft = deleteConfirmation()
+    if (!draft || active === "delete") return
+    setDeleteDraft(null)
+    focusRow(draft.target.key, true)
+  }
+  const confirmDelete = async () => {
+    const draft = deleteConfirmation()
+    if (!draft || !permits("delete", draft.target)) return
+    const { target, origin } = draft
+    const keys = [...targets().keys()]
+    const index = keys.indexOf(target.key)
+    const survivor = keys[index - 1] ?? keys[index + 1] ?? target.key
+    active = "delete"
+    setActivity("delete")
+    setNotice(null)
+    try {
+      const removed = await chat.deleteMessage(target.message.id).catch(() => false)
+      if (!owns(origin)) return
+      if (removed) {
+        setDeleteDraft(null)
+        focusRow(survivor, true)
+      } else {
+        setDeleteDraft({ ...draft, failed: true })
+      }
+    } finally {
+      active = null
+      if (mounted) setActivity(null)
+    }
+  }
   const failAnswerRetry = (failure: NonNullable<AnswerRetryDraft["failure"]>, operationId?: number) =>
     setRetryDraft((draft) => draft ? { ...draft, failure, unconfirmedOperationId: operationId ?? draft.unconfirmedOperationId } : null)
-  const run = async (action: Action, target: MessageTarget, input = "") => {
+  const run = async (action: Exclude<Action, "delete">, target: MessageTarget, input = "") => {
     const origin = session()
     if (!owns(origin) || !permits(action, target)) return
     active = action
@@ -170,8 +214,7 @@ export function createMessageActions(options: {
         }
         return
       }
-      const result = action === "delete" ? await chat.deleteMessage(target.message.id)
-        : action === "regenerate" ? await chat.regenerate() : await chat.editMessage(target.message.id, input)
+      const result = action === "regenerate" ? await chat.regenerate() : await chat.editMessage(target.message.id, input)
       if (!result && owns(origin)) {
         if (action === "edit" && sameTarget(targets().get(target.key), target)) {
           setEditing({ target, text: input })
@@ -269,7 +312,11 @@ export function createMessageActions(options: {
     cancelEdit,
     saveEdit,
     fork: (target: MessageTarget) => { void run("fork", target) },
-    remove: (target: MessageTarget) => { void run("delete", target) },
+    beginDelete,
+    cancelDelete,
+    confirmDelete,
+    get deleteConfirmation() { return deleteConfirmation() },
+    get deletingMessage() { return activity() === "delete" },
     regenerate: (target: MessageTarget) => { void run("regenerate", target) },
     supportsAnswerRetry,
     beginAnswerRetry,

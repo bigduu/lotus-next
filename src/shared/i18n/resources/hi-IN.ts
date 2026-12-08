@@ -4,6 +4,20 @@ type EnTranslation = EnUsTranslation["translation"];
 
 const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
+  ui: {
+    ...enTranslation.ui,
+    cancel_2cd0f3be: "रद्द करें",
+    delete_2f9daa82: "हटाएँ",
+    more_message_actions_cecaef80: "संदेश के लिए और कार्रवाइयाँ",
+    message_delete_title: "यह संदेश हटाएँ?",
+    message_delete_description: "केवल चुना हुआ संदेश हमेशा के लिए हटाया जाएगा।",
+    message_delete_image_preview: "चित्र वाला संदेश",
+    message_delete_confirm: "संदेश हटाएँ",
+    message_delete_retry: "फिर से हटाने की कोशिश करें",
+    message_delete_pending: "हटाया जा रहा है…",
+    message_delete_failed: "यह संदेश नहीं हटाया जा सका। फिर कोशिश करें या रद्द करें।",
+    message_delete_unavailable: "यह संदेश अब हटाया नहीं जा सकता।",
+  },
   app: {
     ...enTranslation.app,
     loading: "लोड हो रहा है...",
