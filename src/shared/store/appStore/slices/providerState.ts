@@ -244,13 +244,12 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       }
       try {
         const refreshed = await get().loadProviderInstances();
-        const instanceConfirmed =
-          created !== null && refreshed.instances.some((instance) => instance.id === created.id);
+        const confirmed = refreshed.instances.find((instance) => instance.id === created?.id);
         return {
-          instance: created,
+          instance: confirmed ?? created,
           responseValid: created !== null,
           authorityRefreshed: true,
-          instanceConfirmed,
+          instanceConfirmed: confirmed !== undefined,
         };
       } catch {
         // The create request has already committed. Preserve that outcome so

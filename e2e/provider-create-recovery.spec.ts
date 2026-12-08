@@ -6,12 +6,13 @@ import { selectSettingsCategory, settingsSurface } from "./support/settingsNavig
 const providerLabel = "Relay with a shared label"
 const providerKey = "synthetic-provider-key"
 const providerBase = "https://relay.example.test/v1"
+const disabledRuntimeModel = "manual-disabled-model"
 
 async function installProviderFixture(page: Page, options: {
-  failure: "lost-response" | "pre-commit-network" | "rejection"
+  failure?: "lost-response" | "pre-commit-network" | "rejection" | "list-unavailable"
   legacy?: boolean
   lookupOffline?: boolean
-}) {
+} = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -24,10 +25,13 @@ async function installProviderFixture(page: Page, options: {
   const instances = [original]
   const writes: CreateProviderInstanceRequest[] = []
   const lookups: string[] = []
+  const discoveries: string[] = []
   const receipts = new Map<string, { request: CreateProviderInstanceRequest; instance: typeof original }>()
   let lookupOffline = options.lookupOffline ?? false
+  let listOffline = false
   await page.route("**/api/v1/bamboo/settings/provider-instances", async (route) => {
     if (route.request().method() === "GET") {
+      if (listOffline) return route.fulfill({ status: 503, json: {} })
       return route.fulfill({ json: {
         default_provider_instance_id: original.id, instances,
         defaults: { chat: { provider: original.id, model: "fixture-model" } },
@@ -55,7 +59,17 @@ async function installProviderFixture(page: Page, options: {
     instances.push(instance)
     if (request.operation_id) receipts.set(request.operation_id, { request, instance })
     if (writes.length === 1 && options.failure === "lost-response") return route.abort("failed")
+    if (writes.length === 1 && options.failure === "list-unavailable") listOffline = true
     return route.fulfill({ status: 201, json: instance })
+  })
+  await page.route(/\/bamboo\/settings\/provider-instances\/created-\d+$/, async (route) => {
+    expect(route.request().method()).toBe("PUT")
+    expect(route.request().postDataJSON()).toEqual({ enabled: true })
+    const id = new URL(route.request().url()).pathname.split("/").at(-1)
+    const instance = instances.find((entry) => entry.id === id)
+    expect(instance).toBeDefined()
+    instance!.enabled = true
+    return route.fulfill({ json: instance })
   })
   await page.route("**/api/v1/bamboo/settings/provider-instances/operations/*", (route) => {
     const key = new URL(route.request().url()).pathname.split("/").at(-1)!
@@ -67,10 +81,13 @@ async function installProviderFixture(page: Page, options: {
       body: JSON.stringify(receipt ? { instance_id: receipt.instance.id, present: true } : null),
     })
   })
-  await page.route("**/api/v1/bamboo/provider-catalog/fetch-models", (route) => route.fulfill({
-    json: { fetched: [{ provider: route.request().postDataJSON().provider, models: [] }] },
-  }))
-  return { observation, writes, lookups, instances, allowLookup() { lookupOffline = false } }
+  await page.route("**/api/v1/bamboo/provider-catalog/fetch-models", (route) => {
+    const { provider } = route.request().postDataJSON() as { provider: string }
+    discoveries.push(provider)
+    return route.fulfill({ json: { fetched: [{ provider, models: [] }] } })
+  })
+  return { observation, writes, lookups, instances, discoveries,
+    allowLookup() { lookupOffline = false }, allowList() { listOffline = false } }
 }
 
 async function openProviders(page: Page) {
@@ -86,13 +103,69 @@ async function openProviders(page: Page) {
   return surface
 }
 
-async function startCreate(providers: Locator, baseUrl = providerBase) {
+async function startCreate(providers: Locator, { baseUrl = providerBase, enabled = true } = {}) {
   await providers.getByRole("button", { name: "新增", exact: true }).click()
   await providers.getByLabel("名称", { exact: true }).fill(providerLabel)
   await providers.getByLabel("API Key", { exact: true }).fill(providerKey)
   await providers.getByLabel("Base URL(可选)", { exact: true }).fill(baseUrl)
+  if (!enabled) {
+    await providers.getByRole("switch", { name: "启用该实例", exact: true }).click()
+    await providers.getByRole("textbox", { name: "自定义模型 ID", exact: true }).fill(disabledRuntimeModel)
+    await providers.getByRole("button", { name: "添加模型", exact: true }).click()
+  }
   await providers.getByRole("button", { name: "保存", exact: true }).click()
 }
+
+async function expectSavedDisabled(providers: Locator, fixture: Awaited<ReturnType<typeof installProviderFixture>>) {
+  await expect(providers.getByRole("switch", { name: "启用该实例", exact: true })).toHaveAttribute("aria-checked", "false")
+  const fetch = providers.getByRole("button", { name: "获取上游模型", exact: true })
+  await expect(fetch).toHaveAttribute("aria-busy", "false")
+  expect(fixture.writes).toHaveLength(1)
+  expect(fixture.writes[0]).toMatchObject({ enabled: false, config: { runtime_models: [disabledRuntimeModel] } })
+  expect(fixture.discoveries).toEqual([])
+  await expect(providers.getByRole("status").filter({ hasText: "实例已保存，当前已禁用。" })).toBeVisible()
+  await expect(providers.getByRole("checkbox", { name: disabledRuntimeModel, exact: true })).toBeChecked()
+  await expect(fetch).toBeDisabled()
+}
+
+test("saving a disabled provider skips discovery and enabling allows a manual fetch", async ({ page }) => {
+  const fixture = await installProviderFixture(page)
+  const providers = await openProviders(page)
+  await startCreate(providers, { enabled: false })
+  await expectSavedDisabled(providers, fixture)
+
+  await providers.getByRole("button", { name: "取消", exact: true }).click()
+  const row = providers.getByRole("listitem").filter({ hasText: providerLabel })
+  const discover = row.getByRole("button", { name: "拉取模型列表", exact: true })
+  await expect(discover).toBeDisabled()
+  await row.getByRole("switch", { name: "启用", exact: true }).click()
+  await expect(discover).toBeEnabled()
+  expect(fixture.discoveries).toEqual([])
+  await discover.click()
+  await expect(providers.getByText(/^未发现模型，可在编辑器/)).toBeVisible()
+  await expect(providers.getByRole("textbox", { name: "名称", exact: true })).toHaveValue(providerLabel)
+  await expect(providers.getByRole("checkbox", { name: disabledRuntimeModel, exact: true })).toBeChecked()
+  expect(fixture.discoveries).toEqual(["created-1"])
+})
+
+test("recovering a disabled provider after a lost acknowledgment skips discovery", async ({ page }) => {
+  const fixture = await installProviderFixture(page, { failure: "lost-response" })
+  const providers = await openProviders(page)
+  await startCreate(providers, { enabled: false })
+  await expectSavedDisabled(providers, fixture)
+  expect(fixture.lookups).toEqual([fixture.writes[0]!.operation_id])
+})
+
+test("a legacy list reload confirms a disabled provider without starting discovery", async ({ page }) => {
+  const fixture = await installProviderFixture(page, { failure: "list-unavailable", legacy: true })
+  const providers = await openProviders(page)
+  await startCreate(providers, { enabled: false })
+  const unconfirmed = providers.getByRole("status").filter({ hasText: "实例列表重新加载失败" })
+  await expect(unconfirmed).toBeVisible()
+  fixture.allowList()
+  await unconfirmed.getByRole("button", { name: "重新加载", exact: true }).click()
+  await expectSavedDisabled(providers, fixture)
+})
 
 test("recovers the exact committed provider after a lost acknowledgment without another create", async ({ page }) => {
   const fixture = await installProviderFixture(page, { failure: "lost-response" })
@@ -101,13 +174,15 @@ test("recovers the exact committed provider after a lost acknowledgment without 
   await expect(providers.getByText(/^实例已保存，但未发现模型。/)).toBeVisible()
   await expect(providers.getByLabel("名称", { exact: true })).toHaveValue(providerLabel)
   expect(fixture.writes).toHaveLength(1)
+  expect(fixture.writes[0]!.enabled).toBe(true)
   expect(fixture.lookups).toEqual([fixture.writes[0]!.operation_id])
+  expect(fixture.discoveries).toEqual(["created-1"])
   expect(fixture.instances.map(({ id }) => id)).toEqual(["fixture-provider", "created-1"])
   expect(fixture.observation.pageErrors).toEqual([])
 
   // An intentional new provider can share the first provider's label.
   await providers.getByRole("button", { name: "取消", exact: true }).click()
-  await startCreate(providers, "https://other.example.test/v1")
+  await startCreate(providers, { baseUrl: "https://other.example.test/v1" })
   await expect.poll(() => fixture.instances.filter(({ label }) => label === providerLabel).length).toBe(2)
   expect(fixture.writes[1]!.operation_id).not.toBe(fixture.writes[0]!.operation_id)
 })

@@ -355,7 +355,7 @@ describe("provider instance authority", () => {
     expect(providerStore.getState().providerSnapshot?.defaults?.chat.model).toBe("refreshed");
   });
 
-  it("returns the exact server-created instance after refreshing authority", async () => {
+  it("returns the refreshed state for the exact server-created instance", async () => {
     const created = {
       id: "server-generated-id",
       type: "openai",
@@ -363,10 +363,11 @@ describe("provider instance authority", () => {
       enabled: true,
       config: { api_key: "****...****" },
     } as const;
+    const confirmed = { ...created, enabled: false };
     service.createProviderInstance.mockResolvedValue(created);
     service.getProviderInstances.mockResolvedValue({
       ...snapshot(),
-      instances: [...snapshot().instances, created],
+      instances: [...snapshot().instances, confirmed],
     });
 
     const result = await providerStore.getState().createProviderInstance({
@@ -375,12 +376,12 @@ describe("provider instance authority", () => {
     });
 
     expect(result).toEqual({
-      instance: created,
+      instance: confirmed,
       responseValid: true,
       authorityRefreshed: true,
       instanceConfirmed: true,
     });
-    expect(result.instance).toBe(created);
+    expect(result.instance).toBe(confirmed);
     expect(service.getProviderInstances).toHaveBeenCalledOnce();
   });
 

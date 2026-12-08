@@ -210,11 +210,12 @@ export function InstanceEditor(props: InstanceEditorProps) {
           value={draft().runtimeModels}
           onChange={(runtimeModels) => patch({ runtimeModels })}
           candidates={props.modelOptions ?? []}
-          onFetchModels={edit() && !connectionChanged() && !locked() ? props.onFetchModels : undefined}
+          onFetchModels={props.instance?.enabled && !connectionChanged() && !locked() ? props.onFetchModels : undefined}
           fetchingModels={props.fetchingModels}
           fetchModelsNotice={props.fetchModelsNotice}
           fetchModelsHint={!edit() ? text("runtime_models_fetch_save_first")
-            : connectionChanged() ? text("runtime_models_fetch_save_changes") : undefined}
+            : props.instance?.enabled === false ? text("runtime_models_fetch_enable_first")
+              : connectionChanged() ? text("runtime_models_fetch_save_changes") : undefined}
           modelCapabilities={draft().modelCapabilities}
           onVisionChange={(model, supports_vision) => changeDraft((value) => ({
             ...value, modelCapabilities: {
