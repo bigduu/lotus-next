@@ -138,6 +138,21 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Unsaved draft", "Saved, window unverified", "Current effective window 72K", "Safety margin (tokens)"],
+    ["zh-CN", "未保存的草稿", "已保存，窗口待确认", "当前生效窗口 72K", "安全余量（Token）"],
+    ["zh-TW", "未儲存的草稿", "已儲存，視窗待確認", "目前生效的視窗 72K", "安全餘量（Token）"],
+    ["ja-JP", "未保存の下書き", "保存済み・ウィンドウ未確認", "現在の有効ウィンドウ 72K", "安全マージン（トークン）"],
+    ["fr-FR", "Brouillon non enregistré", "Enregistré, fenêtre non vérifiée", "Fenêtre effective actuelle 72K", "Marge de sécurité (jetons)"],
+    ["hi-IN", "न सहेजा गया ड्राफ़्ट", "सहेजा गया, विंडो की पुष्टि बाकी", "वर्तमान प्रभावी विंडो 72K", "सुरक्षा मार्जिन (टोकन)"],
+  ] as const)("localizes Model Limits draft and effective window in %s", async (locale, draft, pending, current, margin) => {
+    await changeLocale(locale)
+    expect(uiText("model_limits_unsaved_draft")).toBe(draft)
+    expect(uiText("model_limits_saved_unverified")).toBe(pending)
+    expect(uiText("model_limits_current_context", { tokens: "72K" })).toBe(current)
+    expect(uiText("safety_margin_40253c60")).toBe(margin)
+  })
+
+  it.each([
     ["LLM error: API error: HTTP 400 Bad Request: bad tool schema", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: Anthropic API error: HTTP 400 Bad Request: unsupported parameter", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: HTTP 401 Unauthorized: invalid credentials", "模型服务拒绝了访问", "检查服务商凭据和模型访问权限后再试。"],
