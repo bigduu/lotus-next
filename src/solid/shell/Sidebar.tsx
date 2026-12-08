@@ -546,7 +546,7 @@ export function Sidebar(props: Props) {
       && bucket.chats.length > PROJECT_PREVIEW_COUNT
     const visible = () => hasPreview() && !expanded() ? bucket.chats.slice(0, PROJECT_PREVIEW_COUNT) : bucket.chats
     const [renderedCount, setRenderedCount] = createSignal(FIRST_DATE_GROUP_ROWS)
-    const progressive = () => !projectMode() && !bucket.priority && !query() && !selecting()
+    const progressive = () => !projectMode() && !bucket.priority && !query()
     const rows = createMemo(() => {
       const chats = visible()
       return progressive() && chats.length > renderedCount() ? chats.slice(0, renderedCount()) : chats
