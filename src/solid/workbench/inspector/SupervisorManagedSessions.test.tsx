@@ -145,7 +145,37 @@ it("makes managed independent sessions the panel contents and opens the selected
   const panel = document.querySelector('[data-testid="supervisor-managed-panel"]')!
   expect(panel.textContent).toContain("Target a"); expect(panel.textContent).not.toContain("Target new")
   await settle(async () => button("supervisor_sessions_open", panel.querySelector('[data-managed-session="a"]')!).click())
-  expect(h.select).toHaveBeenCalledExactlyOnceWith("a"); expect(h.dependencies.update).not.toHaveBeenCalled()
+  expect(h.select).toHaveBeenCalledExactlyOnceWith("a", undefined, expect.any(Function)); expect(h.dependencies.update).not.toHaveBeenCalled()
+})
+
+it.each([true, false])("keeps the focused managed row through an unavailable refresh with panel=%s", async (panel) => {
+  let rejectRead!: (error: unknown) => void
+  const delayed = new Promise<ManagedSessionsResponse>((_resolve, reject) => { rejectRead = reject })
+  const read = vi.fn().mockResolvedValueOnce(fixture()).mockReturnValueOnce(delayed)
+  const h = await mount({ panel, read })
+  const surface = document.querySelector(panel ? '[data-testid="supervisor-managed-panel"]' : '[role="dialog"]')!
+  const row = surface.querySelector('[data-managed-session="a"]')!
+  const action = button(panel ? "supervisor_sessions_open" : "supervisor_sessions_detach", row)
+  const refresh = panel ? surface.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("supervisor_sessions_refresh")}"]`)!
+    : button("supervisor_scope_refresh", surface)
+
+  action.focus()
+  await settle(() => refresh.click())
+  expect(action.disabled).toBe(false)
+  expect(action.getAttribute("aria-disabled")).toBe("true")
+  expect(document.activeElement).toBe(action)
+  expect(surface.textContent).toContain(uiText("supervisor_sessions_refreshing"))
+  expect(surface.textContent).not.toContain(uiText("supervisor_sessions_loading"))
+
+  await settle(() => rejectRead(new ApiError("unavailable", 503, "")))
+  expect(surface.querySelector('[data-managed-session="a"]')).toBe(row)
+  expect(surface.textContent).toContain("Target a")
+  expect(surface.textContent).toContain(uiText("supervisor_sessions_last_known"))
+  expect(document.activeElement).toBe(action)
+  await settle(() => action.click())
+  expect(h.select).not.toHaveBeenCalled()
+  expect(h.dependencies.update).not.toHaveBeenCalled()
+  expect(surface.querySelector('[data-testid="managed-session-review"]')).toBeNull()
 })
 
 

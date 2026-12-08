@@ -3417,6 +3417,8 @@ export const uiZhCn = {
   "supervisor_sessions_manage": "管理会话",
   "supervisor_sessions_refresh": "刷新受管会话",
   "supervisor_sessions_loading": "正在读取受管会话…",
+  "supervisor_sessions_refreshing": "正在刷新…",
+  "supervisor_sessions_last_known": "上次确认",
   "supervisor_sessions_authorized": "已授权",
   "supervisor_sessions_reconfirm": "需要重新确认",
   "supervisor_sessions_detached": "已解除管理",

@@ -1,6 +1,7 @@
 import { apiClient, isApiError } from "@services/api"
 import { NetworkRequestError, RequestTimeoutError } from "@services/api/errors"
 import { agentClient, type HistoryPageRequest, type HistoryResponse } from "@services/chat/AgentService"
+import { onReconnected } from "@services/chat/v2Stream"
 import { projectId, safeRevision, sameSupervisor, scopeProblem } from "./client"
 import type { ScopeProblem, SupervisorReference } from "./types"
 
@@ -217,6 +218,7 @@ interface BoundHistoryOptions {
 }
 
 export const managedSessionsClient = {
+  onReconnected,
   /** The producer binds identity and history under one canonical storage read. */
   async readBoundHistory(selection: ManagedSessionSelection, options?: BoundHistoryOptions): Promise<HistoryResponse> {
     if (!reference(selection.supervisor) || !sameTarget(selection.target, decodedTarget(selection.target))) return invalid()
