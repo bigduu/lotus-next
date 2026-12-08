@@ -202,3 +202,116 @@ test("skips a selected Session deleted elsewhere while waiting for the previous 
 test("preserves the cleanup error for an already removed Session", async ({ page }, info) => {
   await verifyBatchDeletion(page, info, "cleanup-pending")
 })
+
+type SelectionPaint = { before: number; painted: number; lastMounted: boolean; paintMs: number }
+
+async function measureSelectionEntry(page: Page, total: number) {
+  const sample = await page.waitForFunction<SelectionPaint | false, number>((count) => {
+    const sidebar = document.getElementById("sidebar-navigation")
+    const start = sidebar?.querySelector<HTMLButtonElement>('button[aria-label="Select sessions"]')
+    if (!sidebar || !start) return false
+    const indexLoaded = [...sidebar.querySelectorAll('button[aria-expanded="true"]')].some((group) =>
+      group.textContent?.replaceAll(",", "").includes(count + " sessions"),
+    )
+    const countRows = () => sidebar.querySelectorAll("[data-sidebar-session]").length
+    const before = countRows()
+    if (!indexLoaded || !before) return false
+
+    const started = performance.now()
+    start.click()
+    return new Promise<SelectionPaint>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve({
+        before, painted: countRows(), paintMs: performance.now() - started,
+        lastMounted: Boolean(sidebar.querySelector(`[data-sidebar-session="bulk-${count - 1}"]`)),
+      })))
+    })
+  }, total)
+  const result = await sample.jsonValue()
+  if (!result) throw new Error("Selection did not reach a paint")
+  return result
+}
+
+test("bulk selection preserves staged rows for a large Recent sidebar", async ({ page, baseURL }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "This regression uses the desktop Recent sidebar.")
+  const total = 5_000
+  const entryUrl = new URL("/", baseURL).href
+  const today = new Date()
+  today.setHours(12, 0, 0, 0)
+  const sessions = Array.from({ length: total }, (_, index) => {
+    const id = index === 0 ? "all-surface-session" : "bulk-" + index
+    const at = new Date(today.getTime() - index * 1_000).toISOString()
+    return {
+      id, title: "Bulk session " + index, kind: "root", root_session_id: id, title_version: 1,
+      model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
+      created_at: at, updated_at: at, last_activity_at: at, message_count: 0,
+      permission_mode: "default", root_orchestration_only: false, is_running: false,
+    }
+  })
+  const deletes: string[] = []
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "date")
+  })
+  const runtime = await installArtifactRuntime(page, {
+    ...standaloneScenario, entryUrl, origin: new URL(entryUrl).origin,
+  }, [], { serveStaticFromLocalServer: true })
+  await page.route("**/api/v1/sessions?*", (route) => {
+    const url = new URL(route.request().url())
+    const limit = Number(url.searchParams.get("limit") ?? 200)
+    const offset = Number(url.searchParams.get("offset") ?? 0)
+    const end = Math.min(offset + limit, sessions.length)
+    const listed = url.searchParams.get("kind") === "root" ? sessions.slice(offset, end) : []
+    return route.fulfill({ json: {
+      sessions: listed, total: listed.length ? total : 0, limit, offset,
+      next_offset: listed.length && end < total ? end : null,
+    } })
+  })
+  await page.route("**/api/v1/sessions/**", (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback()
+    deletes.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ status: 409, json: { error: "The selection test cannot delete Sessions." } })
+  })
+
+  await page.goto(entryUrl, { waitUntil: "domcontentloaded" })
+  const sidebar = page.getByRole("complementary", { name: "Sessions", exact: true })
+  const row = (id: string) => sidebar.locator(`[data-sidebar-session="${id}"]`)
+  const first = row(sessions[0].id).getByRole("checkbox")
+  const last = row(sessions[total - 1].id).getByRole("checkbox")
+  const cancelSelection = sidebar.getByRole("button", { name: "Cancel selection", exact: true })
+  const cold = await measureSelectionEntry(page, total)
+  console.log("Cold selection paint", cold)
+  await expect(first).toBeInViewport()
+  await first.click()
+  await expect(sidebar.getByRole("button", { name: "Review deletion (1)", exact: true })).toBeEnabled()
+  await last.click({ timeout: 15_000 })
+  await expect(first).toBeChecked()
+  await expect(last).toBeChecked()
+  await sidebar.getByRole("button", { name: "Review deletion (2)", exact: true }).click()
+
+  const review = page.getByRole("dialog", { name: "Delete selected sessions", exact: true })
+  const targets = review.getByRole("list", { name: "Sessions to delete", exact: true })
+  await expect(targets.getByRole("listitem")).toHaveCount(2)
+  await expect(targets).toContainText(sessions[0].title)
+  await expect(targets).toContainText(sessions[total - 1].title)
+  await info.attach("large-session-selection-review", { body: await page.screenshot(), contentType: "image/png" })
+  await review.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(last).toBeChecked()
+  await cancelSelection.click()
+  await expect(last).toHaveCount(0)
+  expect(deletes).toEqual([])
+
+  await expect(sidebar.locator("[data-sidebar-session]")).toHaveCount(total, { timeout: 20_000 })
+  const warm = await measureSelectionEntry(page, total)
+  console.log("Warm selection paint", warm)
+  await expect(sidebar.getByRole("button", { name: "Review deletion (0)", exact: true })).toBeDisabled()
+  await cancelSelection.click()
+  expect(deletes).toEqual([])
+  expect(runtime.pageErrors).toEqual([])
+  expect(warm.before).toBe(total)
+  expect(warm.painted).toBe(total)
+  expect(warm.lastMounted).toBe(true)
+  expect(cold.before).toBeLessThan(total)
+  expect(cold.painted).toBeLessThan(total)
+  expect(cold.lastMounted).toBe(false)
+})
