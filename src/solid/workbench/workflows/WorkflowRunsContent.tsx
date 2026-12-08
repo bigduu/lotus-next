@@ -4,14 +4,14 @@ import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Textarea } from "../../ui/textarea"
 import { getErrorMessage } from "@services/api/errors"
-import type { TypedWorkflowDraft } from "@services/command/workflowCatalog"
+import type { WorkflowCatalogEntry } from "@services/command/workflowCatalog"
 import { isWorkflowRunTerminal, prepareWorkflowRun, workflowRunError, workflowRuns, workflowRunUnavailableReason,
   type WorkflowRunSnapshot, type WorkflowStepStatus, type WorkflowRunEvent } from "@services/workflow/workflowRuns"
 import { SKILL_CURATOR_ID, type PublishedWorkflow } from "@services/workflow/workflowProposals"
 import { createWorkflowCatalog } from "./createWorkflowCatalog"
 
 const WorkflowAuthoring = lazy(() => import("./WorkflowAuthoring"))
-const entryKey = (entry: TypedWorkflowDraft["entry"]) => `${entry.source}:${entry.id}:${entry.revision}`
+const entryKey = (entry: WorkflowCatalogEntry) => `${entry.source}:${entry.id}:${entry.revision}`
 
 export interface WorkflowRunsContentProps {
   sessionId: string
@@ -24,7 +24,8 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
   const statusLabel = (status: WorkflowStepStatus) => text(`workflow_run_status_${status}`)
   const sessionId = props.sessionId
   const catalog = createWorkflowCatalog(() => sessionId)
-  const [manualDraft, setDraft] = createSignal<TypedWorkflowDraft | null>(null)
+  const [manualEntry, setManualEntry] = createSignal<WorkflowCatalogEntry | null>(null)
+  const [argumentDrafts, setArgumentDrafts] = createSignal<ReadonlyMap<string, string>>(new Map())
   const [authoring, setAuthoring] = createSignal<{ runId?: string } | null>(null)
   const [publication, setPublication] = createSignal<PublishedWorkflow | null>(null)
   const entries = createMemo(() => catalog.catalog()?.entries.filter((entry) =>
@@ -34,10 +35,27 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
     return saved && entries().find((entry) => entry.source === "project" && entry.id === saved.id
       && entry.revision === saved.revision && workflowRunUnavailableReason(entry) === null)
   })
-  const draft = createMemo(() => {
-    const entry = publishedEntry()
-    return manualDraft() ?? (entry ? { entry, argsText: "{}" } : null)
+  const selection = createMemo(() => manualEntry() ?? publishedEntry() ?? null)
+  const listedEntry = createMemo(() => {
+    const selected = selection()
+    if (!selected) return
+    const key = entryKey(selected)
+    return entries().find((entry) => entryKey(entry) === key)
   })
+  const draft = createMemo(() => {
+    const entry = listedEntry() ?? selection()
+    return entry ? { entry, argsText: argumentDrafts().get(entryKey(entry)) ?? "{}" } : null
+  })
+  const argsError = createMemo(() => {
+    const current = draft()
+    if (!current) return null
+    if (!listedEntry()) return catalog.catalog() ? text("workflow_run_revision_unavailable") : null
+    try { prepareWorkflowRun(current) }
+    catch (failure) { return getErrorMessage(failure) }
+    return null
+  })
+  const startDraft = createMemo(() => listedEntry() && argsError() === null ? draft() : null)
+
   const [runs, setRuns] = createSignal<WorkflowRunSnapshot[]>([])
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [phase, setPhase] = createSignal<WorkflowRunEvent["phase"] | null>(null)
@@ -130,7 +148,7 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
     void sync()
   }
   const actOnRun = async (trigger: HTMLButtonElement, runId?: string) => {
-    const pendingDraft = draft()
+    const pendingDraft = startDraft()
     if (life.mutation || (!runId && !pendingDraft)) return
     // The action becomes disabled while its receipt is pending. Keep keyboard
     // focus within the dialog even if that button is removed after completion.
@@ -158,19 +176,6 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
       if (life.alive) { life.epoch++; setBusy(null); void sync() }
     }
   }
-  const argsError = createMemo(() => {
-    const current = draft()
-    if (current) {
-      try { prepareWorkflowRun(current) }
-      catch (failure) { return getErrorMessage(failure) }
-    }
-    return null
-  })
-  const draftIsListed = createMemo(() => {
-    const current = draft()
-    return !current || entries().some((entry) => entryKey(entry) === entryKey(current.entry))
-  })
-
   const RunsView = () => (
     <div class="min-h-0 overflow-y-auto px-5 py-4 text-sm">
       <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -195,12 +200,12 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
               const value = event.currentTarget.value
               const entry = entries().find((entry) => entryKey(entry) === value)
               setPublication(null)
-              setDraft(entry ? { entry, argsText: "{}" } : null)
+              setManualEntry(entry ?? null)
               setActionError(null)
             }}>
             <option value="">{catalog.loading() ? text("workflow_run_loading") : text("workflow_run_choose")}</option>
-            <Show when={!draftIsListed() && draft()}>{(current) => (
-              <option value={entryKey(current().entry)} selected>{current().entry.name} · r{current().entry.revision}</option>
+            <Show when={!listedEntry() && draft()}>{(current) => (
+              <option value={entryKey(current().entry)} selected>{current().entry.name} · {current().entry.source} · r{current().entry.revision}</option>
             )}</Show>
             <For each={entries()} keyed={entryKey}>{(entry) => (
               <option value={entryKey(entry())} selected={!!draft() && entryKey(entry()) === entryKey(draft()!.entry)}
@@ -217,14 +222,19 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
             <label class="block space-y-1.5">
               <span class="text-xs font-medium">{text("workflow_run_arguments")}</span>
               <Textarea rows={3} class="font-mono text-xs" disabled={busy() !== null} value={current().argsText}
-                onInput={(event) => setDraft({ ...current(), argsText: event.currentTarget.value })} />
+                onInput={(event) => {
+                  const { entry } = current()
+                  const value = event.currentTarget.value
+                  setManualEntry(entry)
+                  setArgumentDrafts((drafts) => new Map(drafts).set(entryKey(entry), value))
+                }} />
             </label>
             <Show when={argsError()}>
               <p role="alert" class="break-words text-xs text-destructive">{argsError()}</p>
             </Show>
           </>
         )}</Show>
-        <Button size="sm" disabled={!draft() || argsError() !== null || busy() !== null}
+        <Button size="sm" disabled={!startDraft() || busy() !== null}
           onClick={(event) => void actOnRun(event.currentTarget)}>
           {busy() === "start" ? text("workflow_run_starting") : text("workflow_run_start")}
         </Button>
@@ -301,7 +311,7 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
           <WorkflowAuthoring sessionId={sessionId} projectId={props.projectId} projectName={props.projectName}
             initialRunId={mode.runId} entries={entries().filter((entry) => entry.source === "project" && entry.winner && entry.status === "valid")}
             onUse={(saved) => {
-              setDraft(null)
+              setManualEntry(null)
               setPublication(saved)
               catalog.refresh()
               setAuthoring(null)
