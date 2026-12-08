@@ -2744,7 +2744,7 @@ export const uiZhCn = {
   "days_of_month_1_31_comma_separated_4ac9fe92": "每月日期(1-31,逗号分隔)",
   "e_g_1_15_81eec894": "如 1, 15",
   "cron_expression_b505ad2e": "cron 表达式",
-  "e_g_0_9_0ab6b096": "如 0 9 * * *",
+  "schedule_cron_example": "如 {{expression}}",
   "execution_content_7007f0b1": "执行内容",
   "task_content_2b7e32bf": "任务内容",
   "task_content_required_for_automatic_execution_f5e84230": "任务内容(自动执行时必填)",

@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils"
 import { agentClient, type SchedulePreviewResponse, type ScheduleTimingRequest } from "@services/chat/AgentService"
 import {
   MISFIRE_OPTIONS, OVERLAP_OPTIONS, TRIGGER_TYPE_OPTIONS, WEEKDAY_OPTIONS,
-  buildScheduleTiming, buildTriggerFromValues,
+  DEFAULT_FORM_VALUES, buildScheduleTiming, buildTriggerFromValues,
   type IntervalUnit, type ScheduleFormValues, type WeeklyWeekday,
 } from "@/lib/settings/scheduleModel"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -184,7 +184,8 @@ export function ScheduleForm(props: FormProps) {
           </Match>
           <Match when={values().trigger_type === "cron"}>
             <Field label={text("cron_expression_b505ad2e")} value={values().cron_expr}
-              onChange={change("cron_expr")} placeholder={text("e_g_0_9_0ab6b096")} />
+              onChange={change("cron_expr")}
+              placeholder={text("schedule_cron_example", { expression: DEFAULT_FORM_VALUES.cron_expr })} />
           </Match>
         </Cases>
         <Show when={values().trigger_type === "daily" || values().trigger_type === "weekly" || values().trigger_type === "monthly"}>

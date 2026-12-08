@@ -16,6 +16,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     schedule_preview_no_occurrence: "इस शेड्यूल के लिए भविष्य में कोई ट्रिगर नहीं मिला।",
     schedule_preview_unavailable: "प्रीव्यू उपलब्ध नहीं है। सहेजने पर Bamboo पहला ट्रिगर तय करेगा।",
     schedule_preview_needs_trigger: "पहले रन का समय देखने के लिए वैध ट्रिगर दर्ज करें।",
+    schedule_cron_example: "उदा. {{expression}}",
     cancel_2cd0f3be: "रद्द करें",
     delete_2f9daa82: "हटाएँ",
     more_message_actions_cecaef80: "संदेश के लिए और कार्रवाइयाँ",

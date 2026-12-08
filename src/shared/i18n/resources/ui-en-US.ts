@@ -2746,7 +2746,7 @@ export const uiEnUs = {
   "days_of_month_1_31_comma_separated_4ac9fe92": "Days of month (1–31, comma-separated)",
   "e_g_1_15_81eec894": "e.g. 1, 15",
   "cron_expression_b505ad2e": "Cron expression",
-  "e_g_0_9_0ab6b096": "e.g. 0 9 * * *",
+  "schedule_cron_example": "e.g. {{expression}}",
   "execution_content_7007f0b1": "Execution content",
   "task_content_2b7e32bf": "Task content",
   "task_content_required_for_automatic_execution_f5e84230": "Task content (required for automatic execution)",

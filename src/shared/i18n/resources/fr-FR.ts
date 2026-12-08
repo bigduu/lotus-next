@@ -16,6 +16,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     schedule_preview_no_occurrence: "Aucun déclenchement futur ne correspond à cette planification.",
     schedule_preview_unavailable: "Aperçu indisponible. Bamboo calculera le premier déclenchement lors de l’enregistrement.",
     schedule_preview_needs_trigger: "Saisissez un déclencheur valide pour voir quand il s’exécutera pour la première fois.",
+    schedule_cron_example: "p. ex. {{expression}}",
     cancel_2cd0f3be: "Annuler",
     delete_2f9daa82: "Supprimer",
     more_message_actions_cecaef80: "Plus d’actions pour ce message",

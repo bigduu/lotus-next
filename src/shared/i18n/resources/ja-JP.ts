@@ -16,6 +16,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     schedule_preview_no_occurrence: "このスケジュールに該当する今後のトリガーはありません。",
     schedule_preview_unavailable: "プレビューを表示できません。保存時に Bamboo が初回のトリガー時刻を計算します。",
     schedule_preview_needs_trigger: "初回の時刻を見るには、有効なトリガーを入力してください。",
+    schedule_cron_example: "例 {{expression}}",
     cancel_2cd0f3be: "キャンセル",
     delete_2f9daa82: "削除",
     more_message_actions_cecaef80: "メッセージのその他の操作",

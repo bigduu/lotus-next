@@ -16,6 +16,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     schedule_preview_no_occurrence: "此排程沒有符合條件的未來觸發時間。",
     schedule_preview_unavailable: "暫時無法預覽。Bamboo 會在儲存時計算首次觸發時間。",
     schedule_preview_needs_trigger: "請先填寫有效的觸發條件，再查看首次觸發時間。",
+    schedule_cron_example: "如 {{expression}}",
     cancel_2cd0f3be: "取消",
     delete_2f9daa82: "刪除",
     more_message_actions_cecaef80: "更多訊息操作",

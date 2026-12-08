@@ -80,7 +80,7 @@ export const DEFAULT_FORM_VALUES: ScheduleFormValues = {
   minute: "0",
   weekly_weekdays: ["mon"],
   monthly_days: "1",
-  cron_expr: "0 9 * * *",
+  cron_expr: "0 0 9 * * *",
   timezone: "",
   start_at: "",
   end_at: "",

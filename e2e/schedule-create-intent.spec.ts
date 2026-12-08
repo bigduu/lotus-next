@@ -117,7 +117,8 @@ for (const [locale, copy] of Object.entries(locales)) {
         await oldPreviewGate
         delayedResponses++
       }
-      return { json: { next_fire_at: "2030-04-22T01:00:00Z", timezone: timing.timezone ?? "UTC" } }
+      const next = timing.trigger.type === "cron" ? "2030-04-22T09:00:00Z" : "2030-04-22T01:00:00Z"
+      return { json: { next_fire_at: next, timezone: timing.timezone ?? "UTC" } }
     })
     const settings = await openSchedules(page, copy)
     const add = settings.getByRole("button", { name: copy.add, exact: true })
@@ -139,7 +140,12 @@ for (const [locale, copy] of Object.entries(locales)) {
       await form.getByRole("spinbutton", { name: copy.every, exact: true }).fill("2")
       await expect(outcome).toHaveText(copy.unavailable)
 
-      await form.getByRole("button", { name: new RegExp(`^${copy.triggerType}`) }).click()
+      const triggerType = form.getByRole("button", { name: new RegExp(`^${copy.triggerType}`) })
+      await triggerType.click()
+      await page.getByRole("option", { name: "Cron", exact: true }).click()
+      await expect.poll(() => previewRequests.at(-1)?.trigger).toEqual({ type: "cron", expr: "0 0 9 * * *" })
+
+      await triggerType.click()
       await page.getByRole("option", { name: copy.daily, exact: true }).click()
       await form.getByRole("button", { name: copy.advanced, exact: true }).click()
       await form.getByRole("textbox", { name: copy.timezone, exact: true }).fill("Asia/Shanghai")
