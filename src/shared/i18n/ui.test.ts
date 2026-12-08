@@ -124,6 +124,20 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Data unavailable", "Showing previously loaded data", "Last updated"],
+    ["zh-CN", "数据暂不可用", "显示此前加载的数据", "上次更新"],
+    ["zh-TW", "資料暫時無法取得", "顯示先前載入的資料", "上次更新"],
+    ["ja-JP", "データを取得できません", "以前に読み込んだデータを表示しています", "最終更新"],
+    ["fr-FR", "Données indisponibles", "Affichage des données chargées précédemment", "Dernière mise à jour"],
+    ["hi-IN", "डेटा उपलब्ध नहीं है", "पहले लोड किया गया डेटा दिखाया जा रहा है", "अंतिम अपडेट"],
+  ] as const)("localizes Metrics refresh states and timestamp in %s", async (locale, unavailable, stale, updated) => {
+    await changeLocale(locale)
+    expect(uiText("metrics_data_unavailable")).toBe(unavailable)
+    expect(uiText("metrics_showing_previous_data")).toBe(stale)
+    expect(uiText("last_updated_5d5c7605", { v0: "12:00" })).toBe(` · ${updated} 12:00`)
+  })
+
+  it.each([
     ["LLM error: API error: HTTP 400 Bad Request: bad tool schema", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: Anthropic API error: HTTP 400 Bad Request: unsupported parameter", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: HTTP 401 Unauthorized: invalid credentials", "模型服务拒绝了访问", "检查服务商凭据和模型访问权限后再试。"],
