@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { DiscussionBinding, DiscussionMessage, DiscussionPost } from "../src/services/discussions.js"
-import { installArtifactRuntime, standaloneScenario, type ArtifactScenario } from "./support/artifactRuntime.js"
+import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const roomA = { id: "draft-room-a", title: "草稿讨论 A" }
 const roomB = { id: "draft-room-b", title: "草稿讨论 B" }
@@ -12,13 +12,13 @@ const draftB = "B 的结论等复核后再发。"
 const channel = (page: Page) => page.locator("[data-discussion-channel]")
 const composer = (page: Page) => channel(page).getByRole("textbox", { name: "讨论消息", exact: true })
 
-async function discussionFixture(page: Page, scenario: ArtifactScenario = standaloneScenario) {
+async function discussionFixture(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
   })
-  await installArtifactRuntime(page, scenario, [], { sessionFeatures: ["agent_discussions_v1", "agent_discussion_multi_mentions_v1"] })
+  await installArtifactRuntime(page, standaloneScenario, [], { sessionFeatures: ["agent_discussions_v1", "agent_discussion_multi_mentions_v1"] })
   const bindings = [roomA, roomB].map((room): DiscussionBinding => ({ group_id: room.id, title: room.title, member: reader,
     local_members: [], can_add_members: false, can_manage_members: false }))
   const submissions: { room: string; post: DiscussionPost }[] = []
@@ -54,7 +54,7 @@ async function discussionFixture(page: Page, scenario: ArtifactScenario = standa
       members: [binding.member, alpha, beta], last_sequence: history.length,
       messages: history.filter(message => message.sequence > Number(url.searchParams.get("after"))) } })
   })
-  await page.goto(scenario.entryUrl)
+  await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("heading", { name: "All-surface acceptance" })).toBeVisible()
   return { submissions, accepted, bindings,
     loseNextAcknowledgment() { loseNextResponse = true; holdRead = true },
@@ -166,7 +166,7 @@ test("recovers native discussion drafts after reload and confines them to the sa
   await expect(composer(page)).toHaveValue("")
 
   const parked = "http://127.0.0.1:4179/draft-workspace-parking"
-  await page.route(parked, route => route.fulfill({ contentType: "text/html", body: "<!doctype html><h1>工作区已停放</h1>" }))
+  await page.route(parked, route => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<!doctype html><h1>工作区已停放</h1>" }))
   await page.goto(parked)
   await expect(page.getByRole("heading", { name: "工作区已停放" })).toBeVisible()
   await page.goBack()
