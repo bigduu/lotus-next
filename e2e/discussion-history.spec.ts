@@ -106,10 +106,14 @@ test("opens and reopens at the latest discussion window and catches up only from
   expect(fixture.observation.pageErrors).toEqual([])
 })
 
-async function scrollToTop(page: Page, viewport: Locator) {
+async function wheelToTop(page: Page, viewport: Locator) {
   await viewport.hover()
   await page.mouse.wheel(0, -15000)
   await expect.poll(() => viewport.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(2)
+}
+
+async function scrollToTop(page: Page, viewport: Locator) {
+  await wheelToTop(page, viewport)
   await expect(earlier(page)).toBeInViewport()
 }
 
@@ -121,10 +125,20 @@ async function messageOffset(viewport: Locator, sequence: number): Promise<numbe
 }
 
 async function expectSameOffset(viewport: Locator, sequence: number, offset: number) {
-  await expect.poll(async () => {
-    const current = await messageOffset(viewport, sequence)
-    return current === null ? Number.POSITIVE_INFINITY : Math.abs(current - offset)
-  }).toBeLessThan(3)
+  await expect.poll(() => viewport.evaluate(async (element, { sequence, offset }) => {
+    let maximumDelta = 0
+    let previousScrollTop = element.scrollTop
+    // A single frame can match while the virtualizer is still correcting the position.
+    for (let frame = 0; frame < 4; frame++) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      const message = element.querySelector(`[data-discussion-message="${sequence}"] [data-history-reading-content]`)
+      if (!message || Math.abs(element.scrollTop - previousScrollTop) > 1) return Number.POSITIVE_INFINITY
+      const current = message.getBoundingClientRect().top - element.getBoundingClientRect().top
+      maximumDelta = Math.max(maximumDelta, Math.abs(current - offset))
+      previousScrollTop = element.scrollTop
+    }
+    return maximumDelta
+  }, { sequence, offset })).toBeLessThan(3)
 }
 
 test("prepends earlier discussion pages with retry, settled reading position and independent live catch-up", async ({ page }) => {
@@ -171,8 +185,7 @@ test("prepends earlier discussion pages with retry, settled reading position and
     await expectSameOffset(viewport, first, offset!)
     await expect(post(page, first)).toHaveCount(1)
   }
-  await viewport.hover()
-  await page.mouse.wheel(0, -15000)
+  await wheelToTop(page, viewport)
   await expect(post(page, 1)).toBeInViewport()
   await expect(post(page, 1)).toHaveCount(1)
   expect(fixture.observation.pageErrors).toEqual([])

@@ -178,6 +178,7 @@ export function DiscussionChannel(props: {
         return
       }
       composer.reconcile(older)
+      // Restore the visible message body, which can move when its date heading is removed.
       if (!sticky.following()) captureBeforePrepend?.()
       setMessages(current => [...older, ...current])
     } catch (error) {
@@ -362,7 +363,7 @@ export function DiscussionChannel(props: {
     }</Show>
     <section class="relative flex min-h-0 min-w-0 flex-1" aria-label={text("discussion_messages")}>
       <VirtualHistory class="w-full" contentClass="discussion-column" entries={entries()} estimateSize={entry => entry.newDay ? 116 : 76} keepVisibleRowPosition
-        preserveOnPrepend registerCaptureBeforePrepend={capture => { captureBeforePrepend = capture ?? undefined }}
+        registerCaptureBeforePrepend={capture => { captureBeforePrepend = capture ?? undefined }}
         followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
         before={<>
           <Show when={firstSequence() > 1 && !accessLost()}>

@@ -116,6 +116,8 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         return
       }
       virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = keepVisibleRow ? (item, _delta, instance) => {
+        // The captured reading anchor already accounts for row reflow during a prepend.
+        if (untrack(prepend)) return false
         const readingOffset = (instance.scrollOffset ?? 0) + instance.scrollAdjustments
         return item.end <= readingOffset
       } : undefined
