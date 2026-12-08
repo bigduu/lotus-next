@@ -150,10 +150,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     await providerStore.getState().updateProviderInstance(id, {
       label: value.label, enabled: value.enabled, config: value.config,
     })
+    setFetchNotice((notice) => notice?.id === id ? null : notice)
+    setEditing((current) => current === id ? null : current)
     await providerStore.getState().loadCatalog()
     await appStore.getState().fetchModels()
-    setFetchNotice((notice) => notice?.id === id ? null : notice)
-    setEditing(null)
   }
   const toggleEnabled = async (instance: ProviderInstance, enabled: boolean) => {
     setListError(null)
