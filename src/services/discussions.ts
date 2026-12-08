@@ -125,8 +125,8 @@ export const discussionsService = {
     apiClient.patch<DiscussionBinding>(memberPath(id, memberId), { role, auto_participate: autoParticipate }),
   removeMember: (id: string, memberId: string) =>
     apiClient.deleteOnce<DiscussionBinding>(memberPath(id, memberId)),
-  read: (id: string, after: number, signal: AbortSignal) =>
-    apiClient.getOnce<DiscussionPage>(`${groupPath(id)}?after=${after}`, { signal }),
+  read: (id: string, after: number | undefined, signal: AbortSignal) =>
+    apiClient.getOnce<DiscussionPage>(groupPath(id) + (after === undefined ? "" : `?after=${after}`), { signal }),
   post: (id: string, post: DiscussionPost, signal?: AbortSignal) =>
     apiClient.postOnce<DiscussionMessage>(`${groupPath(id)}/messages`, post, { signal }),
 }

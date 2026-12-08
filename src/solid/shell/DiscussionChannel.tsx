@@ -20,6 +20,18 @@ import { createDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
 type Entry = { key: string; message: DiscussionMessage; newDay: boolean }
 
+function messagesAfter(messages: readonly DiscussionMessage[], sequence: number) {
+  return messages.filter((message) => {
+    if (message.sequence <= sequence) return false
+    sequence = message.sequence
+    return true
+  })
+}
+
+function contiguousAfter(messages: readonly DiscussionMessage[], sequence: number) {
+  return messages.every((message, index) => message.sequence === sequence + index + 1)
+}
+
 function Avatar(props: { name: string; human?: boolean; primary?: boolean }) {
   return <span aria-hidden="true" class={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${props.human
     ? "bg-muted text-muted-foreground"
@@ -50,6 +62,7 @@ export function DiscussionChannel(props: {
   const [messages, setMessages] = createSignal<DiscussionMessage[]>([])
   const [ready, setReady] = createSignal(false)
   const [readError, setReadError] = createSignal("")
+  const [earlierStatus, setEarlierStatus] = createSignal<"idle" | "loading" | "failed">("idle")
   const [actionError, setActionError] = createSignal("")
   const [accessLost, setAccessLost] = createSignal(false)
   const [sending, setSending] = createSignal(false)
@@ -59,6 +72,7 @@ export function DiscussionChannel(props: {
   const [removal, setRemoval] = createSignal<DiscussionMember>()
   const [removing, setRemoving] = createSignal(false)
   const [removalError, setRemovalError] = createSignal("")
+  const firstSequence = () => messages()[0]?.sequence ?? 1
   const sticky = createStickyHistoryFollow(true)
   const groupId = props.binding.group_id
   const draftOrigin = useComposerDraftOrigin()
@@ -79,11 +93,14 @@ export function DiscussionChannel(props: {
   const primary = (id: string) => id === props.binding.member.id
   const sessionLink = (id: string) => props.binding.local_members?.find(link => link.member_id === id)
   const controller = new AbortController()
-  let cursor = 0
+  let cursor: number | undefined
+  let latestWindowSize = 0
   let reading = false
+  let readingEarlier = false
   let postInFlight = false
   let rosterRevision = 0
   let editor: HTMLTextAreaElement | undefined
+  let captureBeforePrepend: (() => void) | undefined
 
   const checkAccessFailure = (error: unknown) => {
     if (!isApiError(error) || ![401, 403, 404].includes(error.status)) return false
@@ -102,19 +119,25 @@ export function DiscussionChannel(props: {
     const revision = rosterRevision
     try {
       do {
-        const page = await discussionsService.read(groupId, cursor, controller.signal)
+        const after = cursor
+        const page = await discussionsService.read(groupId, after, controller.signal)
         if (controller.signal.aborted || revision !== rosterRevision) return
-        if (page.group_id !== groupId) throw new Error(text("discussion_read_failed"))
+        const incoming = messagesAfter(page.messages, after ?? 0)
+        const tail = incoming.at(-1)?.sequence ?? after ?? 0
+        const previousSequence = after ?? page.last_sequence - incoming.length
+        if (page.group_id !== groupId || !contiguousAfter(incoming, previousSequence)
+          || tail > page.last_sequence || (after === undefined && tail !== page.last_sequence)) {
+          throw new Error(text("discussion_read_failed"))
+        }
+        if (after === undefined) latestWindowSize = incoming.length
+        cursor = tail
         setAccessLost(false)
         composer.reconcile(page.messages)
         setMembers(page.members)
+        if (incoming.length) setMessages(previous => [...previous, ...incoming])
         setReady(true)
         setReadError("")
-        const last = page.messages.at(-1)
-        if (!last || last.sequence <= cursor) break
-        cursor = last.sequence
-        setMessages(previous => [...previous, ...page.messages])
-        if (cursor >= page.last_sequence) break
+        if (!incoming.length || cursor >= page.last_sequence) break
       } while (!controller.signal.aborted)
       const observedBinding = props.binding
       const roster = members().filter(member => !member.guest_kind)
@@ -133,6 +156,38 @@ export function DiscussionChannel(props: {
       }
     } finally {
       reading = false
+    }
+  }
+
+  const loadEarlier = async () => {
+    const before = firstSequence()
+    if (before <= 1 || readingEarlier || accessLost() || controller.signal.aborted) return
+    // Bamboo assigns contiguous one-based sequences and returns a bounded page
+    // after a cursor. Request the preceding range and discard any overlap at the beginning of the room.
+    const after = Math.max(0, before - latestWindowSize - 1)
+    readingEarlier = true
+    sticky.pause()
+    setEarlierStatus("loading")
+    let status: "idle" | "failed" = "idle"
+    try {
+      const page = await discussionsService.read(groupId, after, controller.signal)
+      if (controller.signal.aborted || accessLost()) return
+      const older = messagesAfter(page.messages, after).filter(message => message.sequence < before)
+      if (page.group_id !== groupId || older.length !== before - after - 1 || !contiguousAfter(older, after)) {
+        status = "failed"
+        return
+      }
+      composer.reconcile(older)
+      // Restore the visible message body, which can move when its date heading is removed.
+      if (!sticky.following()) captureBeforePrepend?.()
+      setMessages(current => [...older, ...current])
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (checkAccessFailure(error)) setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+      else status = "failed"
+    } finally {
+      readingEarlier = false
+      if (!controller.signal.aborted) setEarlierStatus(status)
     }
   }
 
@@ -308,10 +363,25 @@ export function DiscussionChannel(props: {
     }</Show>
     <section class="relative flex min-h-0 min-w-0 flex-1" aria-label={text("discussion_messages")}>
       <VirtualHistory class="w-full" contentClass="discussion-column" entries={entries()} estimateSize={entry => entry.newDay ? 116 : 76} keepVisibleRowPosition
+        registerCaptureBeforePrepend={capture => { captureBeforePrepend = capture ?? undefined }}
         followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
-        before={<Show when={!messages().length}><div class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground">
-          <Hash class="size-7" aria-hidden="true" />{text(ready() ? "discussion_no_messages" : "discussion_loading")}
-        </div></Show>}
+        before={<>
+          <Show when={firstSequence() > 1 && !accessLost()}>
+            <div class="flex flex-col items-center pb-3">
+              <Button type="button" variant="ghost" size="sm" disabled={earlierStatus() === "loading"} onClick={() => { void loadEarlier() }}>
+                <span aria-live="polite">{text(earlierStatus() === "loading" ? "loading_earlier_messages" : "load_earlier_messages")}</span>
+              </Button>
+              <Show when={earlierStatus() === "failed"}>
+                <p role="alert" class="text-xs text-destructive">{text("load_earlier_messages_failed")}</p>
+              </Show>
+            </div>
+          </Show>
+          <Show when={!messages().length}>
+            <div class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground">
+              <Hash class="size-7" aria-hidden="true" />{text(ready() ? "discussion_no_messages" : "discussion_loading")}
+            </div>
+          </Show>
+        </>}
         renderEntry={entry => {
           const message = () => entry().message
           const agent = () => message().kind === "agent"
@@ -326,7 +396,7 @@ export function DiscussionChannel(props: {
                 <span class="h-px flex-1 bg-border" aria-hidden="true" />
               </div>
             </Show>
-            <div class={cn("flex min-w-0 gap-3", mine() && "justify-end")}>
+            <div data-history-reading-content class={cn("flex min-w-0 gap-3", mine() && "justify-end")}>
               <Show when={!mine()}>
                 <Show when={agent() && sessionLink(message().author.id)} fallback={avatar()}>
                   {link => <button type="button" class="self-start rounded-full outline-none hover:ring-2 hover:ring-ring/40 focus-visible:ring-2 focus-visible:ring-ring"
