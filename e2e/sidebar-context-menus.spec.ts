@@ -155,6 +155,40 @@ for (const name of ["session", "priority", "project", "section", "supervisor"] a
   })
 }
 
+for (const name of ["priority", "section"] as const) {
+  test(`${name} keeps focus on its action button when focus moves during context-menu dismissal`, async ({ page }, testInfo) => {
+    const { origin, trigger } = sidebarItems(page)[name]
+    const menu = page.getByRole("menu")
+    await openContext(origin)
+    await expect(menu).toBeVisible()
+    const contextual = await menuActions(menu)
+    expect(contextual.length).toBeGreaterThan(0)
+
+    await menu.evaluate((content) => {
+      const triggerId = content.getAttribute("aria-labelledby")
+      if (!triggerId) throw new Error("The sidebar menu has no action button")
+      const focusAfterClose = new MutationObserver(() => {
+        if (content.getAttribute("data-state") !== "closed") return
+        focusAfterClose.disconnect()
+        content.ownerDocument.getElementById(triggerId)?.focus()
+      })
+      focusAfterClose.observe(content, { attributes: true, attributeFilter: ["data-state"] })
+    })
+    await dismiss(page, menu)
+    // The closing menu can still own a scheduled focus restore while it exits.
+    await expect(page.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0)
+    await expect(trigger).toBeFocused()
+    await page.keyboard.press("ArrowDown")
+    await expect(menu).toBeVisible()
+    expect(await menuActions(menu)).toEqual(contextual)
+    await noActivation(page)
+    await testInfo.attach(`sidebar-${name}-keyboard-menu`, {
+      body: await menu.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    })
+  })
+}
+
 test("Priority actions pin, unpin and rename the same session without opening it", async ({ page }, testInfo) => {
   const { priority, session } = sidebarItems(page)
   const regularRow = page.locator(`[data-sidebar-session="${sessionId}"]`)
