@@ -122,7 +122,7 @@ test("Environment follows the actual pane width, session visit and workbench vis
       await expect(floating(page)).toHaveAttribute("data-state", visible ? "open" : "closed")
       await expect(floating(page)).toHaveAttribute("aria-hidden", String(!visible))
       await expect(visible ? close(page) : open(page)).toHaveAttribute("aria-expanded", String(visible))
-      const transitionCount = visible ? 3 : 4
+      const transitionCount = visible ? 2 : 4
       await expect(floating(page)).toHaveCSS("transition-timing-function", Array(transitionCount).fill("ease-out").join(", "))
       await expect(floating(page)).toHaveCSS("transition-duration", Array(transitionCount).fill("0.2s").join(", "))
       await expect.poll(() => inset(page)).toBe(visible ? 332 : 0)
@@ -149,9 +149,10 @@ test("Environment follows the actual pane width, session visit and workbench vis
   await expect(workbench).toBeVisible()
   await expect(floating(page)).toHaveAttribute("data-state", "closed")
   await expect.poll(() => inset(page)).toBe(0)
-  const suspendedLauncher = page.getByRole("button", { name: "Open Environment", exact: true, includeHidden: true })
-  await expect(suspendedLauncher).toBeDisabled()
-  await suspendedLauncher.dispatchEvent("click")
+  const switchToEnvironment = isMobile
+    ? workbench.getByRole("button", { name: "Open Environment", exact: true })
+    : open(page)
+  await expect(switchToEnvironment).toBeEnabled()
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click()
   await expect(card(page)).toBeVisible()
   if (!isMobile) await close(page).click()
@@ -561,5 +562,127 @@ test("remembers explicitly open Environment in a narrow chat without restoring a
   await selectSession(page, first.title, isMobile)
   await expect(loadEarlier).toBeVisible()
   expect(admitted).toEqual(["environment/5"])
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("switches from an empty workbench directly to Environment", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
+  const { observed } = await installFixture(page, baseURL)
+  await open(page).click()
+  await expect(card(page)).toBeVisible()
+
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  const workbench = page.locator("#right-workbench")
+  await expect(workbench).toBeVisible()
+  await expect(workbench.getByRole("tab")).toHaveCount(0)
+  await expect(card(page)).toBeHidden()
+  if (isMobile) await expect(workbench).toHaveAttribute("aria-modal", "true")
+
+  const switchToEnvironment = isMobile
+    ? workbench.getByRole("button", { name: "Open Environment", exact: true })
+    : open(page)
+  await expect(switchToEnvironment).toBeEnabled()
+  if (isMobile) {
+    await workbench.getByRole("button", { name: /^Session task DAG/ }).focus()
+    await page.keyboard.press("Tab")
+    await expect(workbench.getByRole("button", { name: "Open workbench tab", exact: true })).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(switchToEnvironment).toBeFocused()
+    const screenshot = info.outputPath("mobile-environment-switch.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Environment action inside the narrow workbench", { path: screenshot, contentType: "image/png" })
+  }
+  await switchToEnvironment.click()
+  await expect(workbench).toBeHidden()
+  await expect(card(page)).toBeVisible()
+  await expect(card(page)).toBeFocused()
+
+  await page.getByRole("button", { name: "Return to workbench", exact: true }).click()
+  await expect(workbench).toBeVisible()
+  await expect(workbench).toBeFocused()
+  await expect(workbench.getByRole("tab")).toHaveCount(0)
+  await expect(card(page)).toBeHidden()
+  await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click()
+  await expect(card(page)).toBeVisible()
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("restores the chosen workbench tab, size and chat after detouring to Environment", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await open(page).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await close(page).click()
+  await expect(card(page)).toBeHidden()
+  const draft = "Keep this draft while switching side panes"
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]')
+  await editor.fill(draft)
+  const viewport = page.locator("[data-history-viewport]")
+  const scrollTop = () => viewport.evaluate((node) => node.scrollTop)
+  await viewport.hover()
+  await page.mouse.wheel(0, -100_000)
+  await expect.poll(scrollTop).toBe(0)
+  await expect(page.getByRole("button", { name: "Scroll to bottom", exact: true })).toBeVisible()
+
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  const workbench = page.locator("#right-workbench")
+  await workbench.getByRole("button", { name: /^Subagents/ }).click()
+  const selected = workbench.getByRole("tab", { name: "Subagents", exact: true })
+  await expect(selected).toHaveAttribute("aria-selected", "true")
+  const width = () => workbench.evaluate((panel) => panel.getBoundingClientRect().width)
+  if (!isMobile) {
+    const initialWidth = await width()
+    await page.getByRole("separator", { name: "Resize workbench" }).press("ArrowLeft")
+    await expect.poll(width).toBeGreaterThan(initialWidth)
+  }
+  const preferredWidth = await width()
+  await viewport.evaluate((node) => { node.scrollTop = 650 })
+  await expect.poll(scrollTop).toBe(650)
+
+  const switchToEnvironment = isMobile
+    ? workbench.getByRole("button", { name: "Open Environment", exact: true })
+    : open(page)
+  await switchToEnvironment.press("Enter")
+  await expect(card(page)).toBeFocused()
+  await expect(workbench).toBeHidden()
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toBeVisible()
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
+  await expectComposerText(editor, draft)
+  await expect.poll(scrollTop).toBe(650)
+  if (!isMobile) {
+    const screenshot = info.outputPath("environment-handoff.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Environment after switching from a docked workbench", { path: screenshot, contentType: "image/png" })
+  }
+
+  await page.keyboard.press("Escape")
+  await expect(card(page)).toBeHidden()
+  await expect(selected).toHaveAttribute("aria-selected", "true")
+  await expect(selected).toBeFocused()
+  await expect.poll(width).toBeCloseTo(preferredWidth, 0)
+  await expect.poll(scrollTop).toBe(650)
+  if (!isMobile) {
+    await page.route(`**/api/v1/browser/sessions/${root}`, (route) => route.fulfill({ json: {
+      page_epoch: 1, frame_seq: 1, active_tab_id: null, tabs: [], url: "", title: "",
+      viewport: { width: 640, height: 480 }, can_go_back: false, can_go_forward: false,
+    } }))
+    await workbench.getByRole("button", { name: "Open workbench tab", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Browser", exact: true }).click()
+    const browser = workbench.getByRole("region", { name: "Built-in browser", exact: true })
+    await expect(browser.getByRole("textbox", { name: "Page address", exact: true })).toBeVisible()
+    await expect(selected).toHaveAttribute("aria-selected", "false")
+
+    await open(page).click()
+    await expect(card(page)).toBeFocused()
+    await page.getByRole("button", { name: "Return to workbench", exact: true }).click()
+    await expect(browser).toBeVisible()
+    await expect(selected).toHaveAttribute("aria-selected", "false")
+    await expect.poll(() => workbench.evaluate((panel) => panel.contains(panel.ownerDocument.activeElement))).toBe(true)
+  }
+  await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click()
+  await expect(card(page)).toBeHidden()
+  await expectComposerText(editor, draft)
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
   expect(observed.pageErrors).toEqual([])
 })
