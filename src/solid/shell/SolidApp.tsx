@@ -1385,6 +1385,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   <MoreHorizontal class="size-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent class="min-w-44">
+                  <Show when={environment.preference() !== "auto"}>
+                    <DropdownMenuItem onSelect={() => { if (currentSession() === id) environment.restoreAutomaticLayout() }}>
+                      <Monitor />{text("environment_restore_automatic_layout")}
+                    </DropdownMenuItem>
+                  </Show>
                   <Show when={compactHeader()}>
                     <DropdownMenuItem onSelect={() => setWorkspaceOpen(true)}>
                       <FolderClosed />{text("select_working_directory_18240aa3")}

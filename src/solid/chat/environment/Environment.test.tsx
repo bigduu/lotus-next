@@ -1,6 +1,7 @@
 import { render, type JSX } from "@solidjs/web"
 import { createSignal, flush, type Accessor } from "solid-js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import { EnvironmentCard, EnvironmentLauncher } from "./Environment"
 import { createEnvironment, type EnvironmentController } from "./createEnvironment"
 
@@ -122,5 +123,51 @@ it("restores the same session's manual layout only on the matching Host", () => 
   flush()
   expect(launcher.getAttribute("aria-expanded")).toBe("true")
   expect(environment.preference()).toBe("open")
+  expect(environment.requestsHistory()).toBe(false)
+})
+
+it("returns a manually open panel to auto without continuing its earlier-history request", () => {
+  const firstHost = "https://first.example/api/v1"
+  const [backend, setBackend] = createSignal(firstHost)
+  const current = sessionLayoutStorageKey("environment", firstHost, "session")!
+  const other = sessionLayoutStorageKey("environment", firstHost, "other")!
+  const workbench = sessionLayoutStorageKey("workbench", firstHost, "session")!
+  const secondHost = "https://second.example/api/v1"
+  const foreign = sessionLayoutStorageKey("environment", secondHost, "session")!
+  localStorage.setItem(other, "closed")
+  localStorage.setItem(workbench, '{"version":2,"state":{"dockWidth":400}}')
+  localStorage.setItem(foreign, "open")
+  let environment!: EnvironmentController
+  mount((controller) => {
+    environment = controller
+    return <EnvironmentLauncher environment={environment} />
+  }, backend)
+  expect(localStorage.getItem(current)).toBe("open")
+  expect(environment.visible()).toBe(true)
+  expect(environment.requestsHistory()).toBe(true)
+
+  environment.dismiss()
+  flush()
+  expect(environment.visible()).toBe(false)
+  expect(localStorage.getItem(current)).toBe("open")
+  environment.toggle()
+  flush()
+  expect(environment.visible()).toBe(true)
+
+  environment.restoreAutomaticLayout()
+  flush()
+  expect(environment.preference()).toBe("auto")
+  expect(environment.visible()).toBe(false)
+  expect(environment.requestsHistory()).toBe(false)
+  expect(localStorage.getItem(current)).toBeNull()
+  expect(localStorage.getItem(other)).toBe("closed")
+  expect(localStorage.getItem(workbench)).toBe('{"version":2,"state":{"dockWidth":400}}')
+  setBackend(secondHost)
+  flush()
+  expect(environment.preference()).toBe("open")
+  expect(localStorage.getItem(foreign)).toBe("open")
+  setBackend(firstHost)
+  flush()
+  expect(environment.preference()).toBe("auto")
   expect(environment.requestsHistory()).toBe(false)
 })

@@ -1601,6 +1601,7 @@ export const uiZhCn = {
   "changes_849223f2": "次修改",
   "collapse_environment_4c6b8293": "收起 Environment",
   "open_environment_052cba79": "打开 Environment",
+  "environment_restore_automatic_layout": "Environment 使用自动布局",
   "collapse_side_panel_e7d2fdd8": "收起侧边面板",
   "open_side_panel_732ea38b": "打开侧边面板",
   "no_workspace_set_ed50070e": "未设置工作区",

@@ -1603,6 +1603,7 @@ export const uiEnUs = {
   "changes_849223f2": "changes",
   "collapse_environment_4c6b8293": "Collapse Environment",
   "open_environment_052cba79": "Open Environment",
+  "environment_restore_automatic_layout": "Use automatic Environment layout",
   "collapse_side_panel_e7d2fdd8": "Collapse side panel",
   "open_side_panel_732ea38b": "Open side panel",
   "no_workspace_set_ed50070e": "No workspace set",
