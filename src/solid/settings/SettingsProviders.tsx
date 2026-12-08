@@ -21,7 +21,8 @@ import { InstanceEditor } from "./InstanceEditor"
 import type { InstanceSavePayload } from "./instanceDraft"
 import type { ModelDiscoveryNotice } from "./RuntimeModelsEditor"
 import {
-  newProviderCreateOperationId, readProviderCreateRequest, rememberProviderCreateAttempt, restoreProviderCreateAttempt,
+  deferProviderCreateAttempt, newProviderCreateOperationId, readProviderCreateRequest, rememberProviderCreateAttempt,
+  restoreProviderCreateAttempt, resumeDeferredProviderCreateAttempt,
 } from "./providerCreateAttempt"
 
 export function SettingsProviders(props: { onModelReady?: () => void }) {
@@ -51,20 +52,33 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const [recoveryError, setRecoveryError] = createSignal(false)
   const [removedCreate, setRemovedCreate] = createSignal(false)
   const [resumingCreate, setResumingCreate] = createSignal(false)
+  const [createRecoveryReady, setCreateRecoveryReady] = createSignal(false)
   let requestedCatalog = false
 
   const loadInstances = () => providerStore.getState().loadProviderInstances()
+  const resumeDeferredCreate = () => {
+    if (!supportsCreateOperations() || getBackendStorageScope() !== scope) return false
+    const deferred = resumeDeferredProviderCreateAttempt()
+    if (!deferred) return false
+    void checkCreate(deferred)
+    return true
+  }
   onSettled(() => {
     const status = providerStore.getState().providerStatus
-    if (status !== "loading") void loadInstances().catch(() => undefined)
     const pending = restoreProviderCreateAttempt()
     if (pending?.operationId && pending.phase === "unconfirmed") void checkCreate(pending)
+    else if (status !== "loading") void loadInstances().catch(() => undefined)
+    setCreateRecoveryReady(true)
     let active = true
     void serviceFactory.getSetupStatus().then((setup) => {
       if (active) setSupportsFirstRun(setup.model_setup_in_app === true)
     }).catch(() => undefined)
     return () => { active = false }
   })
+  createEffect(
+    () => createRecoveryReady() && supportsCreateOperations() && !pendingCreate() && !adding(),
+    (ready) => { if (ready) resumeDeferredCreate() },
+  )
   createEffect(
     () => canManage() && state().catalog === null,
     (needed) => {
@@ -151,20 +165,25 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   }
 
   const checkCreate = async (attempt: ProviderCreateAttempt) => {
-    if (attempt.phase !== "unconfirmed" || providerStore.getState().pendingProviderCreate !== attempt) return
-    const checking: ProviderCreateAttempt = { ...attempt, phase: "checking", checked: false }
+    if (attempt.scope !== getBackendStorageScope() || attempt.phase !== "unconfirmed"
+      || providerStore.getState().pendingProviderCreate !== attempt) return
+    const checking: ProviderCreateAttempt = { ...attempt, phase: "checking", verification: "unchecked" }
+    const stillChecking = () => getBackendStorageScope() === checking.scope
+      && providerStore.getState().pendingProviderCreate === checking
     rememberProviderCreateAttempt(checking)
     setRecoveryError(false)
     try {
-      if (!checking.operationId) {
-        await loadInstances()
-        rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed", checked: true })
+      const refreshed = checking.operationId ? await loadInstances().catch(() => undefined) : await loadInstances()
+      if (!stillChecking()) return
+      if (!checking.operationId || (refreshed && refreshed.provider_create_operation_v1 !== true)) {
+        rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed", verification: "list-loaded" })
         return
       }
 
       const receipt = await providerStore.getState().getProviderCreateOperation(checking.operationId)
+      if (!stillChecking()) return
       if (!receipt) {
-        rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed", checked: true })
+        rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed", verification: "no-receipt" })
         return
       }
 
@@ -175,12 +194,14 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
         return
       }
 
-      const refreshed = await loadInstances()
-      const instance = refreshed.instances.find((provider) => provider.id === receipt.instanceId)
+      const saved = await loadInstances()
+      if (!stillChecking()) return
+      const instance = saved.instances.find((provider) => provider.id === receipt.instanceId)
       if (!instance) throw new Error("Saved provider is absent from the refreshed list")
       rememberProviderCreateAttempt(null)
       await finishCreate({ instance, responseValid: true, authorityRefreshed: true, instanceConfirmed: true })
     } catch {
+      if (!stillChecking()) return
       setRecoveryError(true)
       rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed" })
     }
@@ -191,7 +212,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     request: CreateProviderInstanceRequest,
     firstSubmission: boolean,
   ) => {
-    const sending: ProviderCreateAttempt = { ...attempt, hasRequest: true, phase: "saving", checked: false }
+    const sending: ProviderCreateAttempt = { ...attempt, hasRequest: true, phase: "saving", verification: "unchecked" }
     rememberProviderCreateAttempt(sending, request)
     setRecoveryError(false)
     setResumingCreate(false)
@@ -225,24 +246,29 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   }
 
   const createInstance = async (value: InstanceSavePayload) => {
-    if (value.type === "bodhi") return
+    if (value.type === "bodhi" || getBackendStorageScope() !== scope) return
     const request: CreateProviderInstanceRequest = {
       type: value.type, label: value.label, enabled: value.enabled, config: value.config,
     }
-    const current = providerStore.getState().pendingProviderCreate
+    const current = restoreProviderCreateAttempt()
     if (current) {
       if (current.scope !== scope || !resumingCreate() || !current.operationId
-        || current.phase !== "unconfirmed" || !current.checked) return
+        || current.phase !== "unconfirmed" || current.verification !== "no-receipt" || !supportsCreateOperations()) return
       await submitCreate(current, { ...request, operation_id: current.operationId }, false)
+      return
+    }
+    if (resumeDeferredCreate()) {
+      setAdding(false)
+      setResumingCreate(false)
       return
     }
     const operationId = supportsCreateOperations() ? newProviderCreateOperationId() : null
     if (operationId) request.operation_id = operationId
-    await submitCreate({ scope, operationId, hasRequest: true, phase: "saving", checked: false }, request, true)
+    await submitCreate({ scope, operationId, hasRequest: true, phase: "saving", verification: "unchecked" }, request, true)
   }
 
   const retryCreate = (attempt: ProviderCreateAttempt) => {
-    if (attempt !== providerStore.getState().pendingProviderCreate || !attempt.operationId || !attempt.checked
+    if (attempt !== providerStore.getState().pendingProviderCreate || !attempt.operationId || attempt.verification !== "no-receipt"
       || attempt.phase !== "unconfirmed" || !supportsCreateOperations()) return
     const request = readProviderCreateRequest(attempt)
     if (request) {
@@ -253,11 +279,29 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     setAdding(true)
   }
 
-  const finishLegacyReview = (attempt: ProviderCreateAttempt) => {
-    if (attempt !== providerStore.getState().pendingProviderCreate || attempt.operationId
-      || attempt.phase !== "unconfirmed" || !attempt.checked) return
-    rememberProviderCreateAttempt(null)
+  const canContinueAfterReview = (attempt: ProviderCreateAttempt) =>
+    attempt.verification === "list-loaded" && canManage() && (!attempt.operationId || !supportsCreateOperations())
+
+  const finishProviderListReview = (attempt: ProviderCreateAttempt) => {
+    if (attempt !== providerStore.getState().pendingProviderCreate
+      || attempt.phase !== "unconfirmed" || !canContinueAfterReview(attempt)) return
+    if (attempt.operationId) {
+      if (!deferProviderCreateAttempt(attempt)) return
+      setAdding(false)
+      setResumingCreate(false)
+    } else {
+      rememberProviderCreateAttempt(null)
+    }
     setRecoveryError(false)
+  }
+
+  const pendingCreateStatus = (attempt: ProviderCreateAttempt) => {
+    if (attempt.phase === "saving") return "saving_ff509c9b"
+    if (attempt.phase === "checking") return "provider_create_checking"
+    if (!attempt.operationId) return "provider_create_legacy"
+    if (canContinueAfterReview(attempt)) return "provider_create_rollback"
+    if (resumingCreate()) return "provider_create_resume_hint"
+    return attempt.verification === "no-receipt" ? "provider_create_absent" : "provider_create_unconfirmed"
   }
 
   const retryLoad = async () => {
@@ -363,11 +407,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       <Show when={pendingCreate() && (pendingCreate()?.phase !== "saving" || !adding()) ? pendingCreate() : null}>{(attempt) => (
         <div class="space-y-2 rounded-lg border p-3">
           <p role="status" class="text-xs text-muted-foreground">
-            {text(attempt().phase === "saving" ? "saving_ff509c9b"
-              : attempt().phase === "checking" ? "provider_create_checking"
-                : !attempt().operationId ? "provider_create_legacy"
-                  : resumingCreate() ? "provider_create_resume_hint"
-                    : attempt().checked ? "provider_create_absent" : "provider_create_unconfirmed")}
+            {text(pendingCreateStatus(attempt()))}
           </p>
           <Show when={recoveryError()}>
             <p role="alert" class="text-xs text-destructive">{text("provider_create_check_failed")}</p>
@@ -375,15 +415,15 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
           <Show when={attempt().phase === "unconfirmed" && !resumingCreate()}>
             <div class="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="secondary" onClick={() => void checkCreate(attempt())}>
-                {text(attempt().operationId ? "provider_create_check" : "reload_7bdd5ce1")}
+                {text(attempt().operationId && !canContinueAfterReview(attempt()) ? "provider_create_check" : "reload_7bdd5ce1")}
               </Button>
-              <Show when={attempt().operationId && attempt().checked && supportsCreateOperations()}>
+              <Show when={attempt().operationId && attempt().verification === "no-receipt" && supportsCreateOperations()}>
                 <Button type="button" size="sm" onClick={() => retryCreate(attempt())}>
                   {text(attempt().hasRequest ? "provider_create_retry_original" : "provider_create_resume")}
                 </Button>
               </Show>
-              <Show when={!attempt().operationId && attempt().checked && canManage()}>
-                <Button type="button" size="sm" onClick={() => finishLegacyReview(attempt())}>
+              <Show when={canContinueAfterReview(attempt())}>
+                <Button type="button" size="sm" onClick={() => finishProviderListReview(attempt())}>
                   {text("provider_create_legacy_done")}
                 </Button>
               </Show>

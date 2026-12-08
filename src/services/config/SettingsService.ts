@@ -295,7 +295,7 @@ export class SettingsService {
 
   /** Get the canonical provider instances and model preferences snapshot. */
   async getProviderInstances(): Promise<unknown> {
-    return apiClient.get<unknown>("/bamboo/settings/provider-instances");
+    return apiClient.get<unknown>("/bamboo/settings/provider-instances", { cache: "no-store" });
   }
 
   /**

@@ -48,7 +48,7 @@ export interface ProviderCreateAttempt {
   operationId: string | null;
   hasRequest: boolean;
   phase: "saving" | "checking" | "unconfirmed";
-  checked: boolean;
+  verification: "unchecked" | "no-receipt" | "list-loaded";
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

@@ -2441,6 +2441,7 @@ export const uiZhCn = {
   "provider_create_resume": "重新填写原设置",
   "provider_create_resume_hint": "请重新填写上次提交的设置，再重试这次保存。",
   "provider_create_legacy": "当前 Bamboo 无法确认这次保存。请刷新并检查提供方列表，再决定是否保存。",
+  "provider_create_rollback": "当前 Bamboo 版本无法核对先前的保存。请检查提供方列表，再决定是否新增。Lotus 会保留操作标识，供支持回执的版本核对。",
   "provider_create_legacy_done": "已核对列表",
   "provider_create_removed": "这次保存已完成，对应提供方后来已移除。",
   "provider_create_saved_disabled": "实例已保存，当前已禁用。",
