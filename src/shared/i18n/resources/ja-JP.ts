@@ -4,6 +4,20 @@ type EnTranslation = EnUsTranslation["translation"];
 
 export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
+  ui: {
+    ...enTranslation.ui,
+    cancel_2cd0f3be: "キャンセル",
+    delete_2f9daa82: "削除",
+    more_message_actions_cecaef80: "メッセージのその他の操作",
+    message_delete_title: "このメッセージを削除しますか？",
+    message_delete_description: "選択したメッセージだけが完全に削除されます。",
+    message_delete_image_preview: "画像メッセージ",
+    message_delete_confirm: "メッセージを削除",
+    message_delete_retry: "削除を再試行",
+    message_delete_pending: "削除中…",
+    message_delete_failed: "このメッセージを削除できませんでした。再試行するか、キャンセルしてください。",
+    message_delete_unavailable: "このメッセージは現在削除できません。",
+  },
   app: {
     ...enTranslation.app,
     loading: "読み込み中...",

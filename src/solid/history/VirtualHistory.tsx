@@ -22,6 +22,7 @@ export interface VirtualHistoryProps<T extends HistoryEntry> {
   estimateSize: (entry: T) => number
   renderEntry: (entry: Accessor<T>) => JSX.Element
   class?: string
+  tabIndex?: number
   contentClass?: string
   before?: JSX.Element
   after?: JSX.Element
@@ -319,6 +320,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       ref={(element) => { scroller = element }}
       class={cn("min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]", props.class)}
       data-history-viewport=""
+      tabindex={props.tabIndex}
       aria-busy={preparingInitialHistory() ? "true" : undefined}
       onScroll={() => {
         props.onScroll?.()

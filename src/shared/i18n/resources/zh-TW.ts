@@ -4,6 +4,20 @@ type ZhCnBaseTranslation = ZhCnTranslation["translation"];
 
 export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
+  ui: {
+    ...zhCnTranslation.ui,
+    cancel_2cd0f3be: "取消",
+    delete_2f9daa82: "刪除",
+    more_message_actions_cecaef80: "更多訊息操作",
+    message_delete_title: "刪除這則訊息？",
+    message_delete_description: "只會永久刪除選取的這則訊息。",
+    message_delete_image_preview: "圖片訊息",
+    message_delete_confirm: "刪除訊息",
+    message_delete_retry: "重試刪除",
+    message_delete_pending: "正在刪除…",
+    message_delete_failed: "無法刪除這則訊息。請重試或取消。",
+    message_delete_unavailable: "這則訊息目前無法刪除。",
+  },
   common: {
     ...zhCnTranslation.common,
     saveAnyway: "仍然儲存",
