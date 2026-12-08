@@ -88,6 +88,10 @@ import { collectLiveSessionFileChanges, collectSessionFileChanges, groupSessionF
 import { isPhoneDevice } from "@/lib/browserAvailability"
 import { createBrowserSession } from "../workbench/browser/createBrowserSession"
 import { LazyBrowserPaneView } from "../workbench/browser/LazyBrowserPaneView"
+import {
+  browserAddressDraftScope, discardBrowserAddressDraft, discardBrowserAddressDrafts, readBrowserAddressDraft,
+  reconcileBrowserAddressDrafts, sameBrowserAddressDraftScope, writeBrowserAddressDraft, type BrowserAddressDraftScope,
+} from "../workbench/browser/browserAddressDrafts"
 import { createWorkbenchState } from "../workbench/createWorkbenchState"
 import { createWorkbenchWidth } from "../workbench/createWorkbenchWidth"
 import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBrowserSelection"
@@ -476,21 +480,64 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
   const docked = () => workbenchVisible() && !taskExpanded() && workbenchWidth.canDock()
   const browserEnabled = () => containerWidth() >= 768 && !isPhoneDevice()
-  const [browserEntry, setBrowserEntry] = createSignal({ scope: null as string | null, open: false, draft: "", resumeUntouched: false })
-  const resetBrowserEntry = (open: boolean, resumeUntouched = false) => {
-    setBrowserEntry({ scope: workbench.key(), open, draft: "", resumeUntouched })
-  }
+  const [browserEntry, setBrowserEntry] = createSignal({
+    scope: null as string | null, addressScope: null as BrowserAddressDraftScope | null,
+    open: false, draft: "", resumeUntouched: false,
+  })
   type BrowserLink = { sessionId: string; scope: string | null; navigation: number; url: string }
   const [browserLink, setBrowserLink] = createSignal<BrowserLink | null>(null)
   const [browserStarted, setBrowserStarted] = createSignal<string | null>(null)
   let linkAttempt: BrowserLink | null = null
-  const browserEntryOpen = () => browserEntry().scope === workbench.key() && browserEntry().open
+  const localBrowserEntryOpen = () => browserEntry().scope === workbench.key() && browserEntry().open
   const browser = createBrowserSession(currentSession, () => browserEnabled() && workbenchState().open &&
-    (workbenchState().tab === "browser" || workbenchState().browserPresent || browserEntryOpen() ||
+    (workbenchState().tab === "browser" || workbenchState().browserPresent || localBrowserEntryOpen() ||
       Boolean(currentSession() && browserStarted() === workbench.key())))
   createEffect(() => browserEnabled() && workbenchState().open && workbenchState().tab === "browser" ? workbench.key() : null,
     (scope) => { if (scope) setBrowserStarted(scope) })
   const browserState = () => browser.readySessionId === currentSession() ? browser.state : null
+  const addressScope = createMemo(() => browserAddressDraftScope(workbench.key(), browserState()), {
+    equals: sameBrowserAddressDraftScope,
+  })
+  const currentBrowserEntry = createMemo(() => {
+    const scope = workbench.key()
+    const authority = addressScope()
+    const entry = browserEntry()
+    if (entry.scope === scope && sameBrowserAddressDraftScope(entry.addressScope, authority)) return entry
+    const draft = readBrowserAddressDraft(authority, "entry")
+    if (draft !== undefined) return { scope, addressScope: authority, open: true, draft, resumeUntouched: false }
+    if (entry.scope === scope && entry.open && entry.resumeUntouched && !entry.addressScope) {
+      return { ...entry, addressScope: authority }
+    }
+    return { scope, addressScope: authority, open: false, draft: "", resumeUntouched: false }
+  })
+  const browserEntryOpen = () => currentBrowserEntry().open
+  const resetBrowserEntry = (open: boolean, resumeUntouched = false) => {
+    const scope = workbench.key()
+    const authority = addressScope()
+    if (!open) discardBrowserAddressDraft(authority, "entry")
+    const draft = open ? readBrowserAddressDraft(authority, "entry") ?? "" : ""
+    setBrowserEntry({ scope, addressScope: authority, open, draft, resumeUntouched: resumeUntouched && !draft })
+  }
+  const editBrowserEntry = (draft: string) => {
+    const scope = workbench.key()
+    const authority = addressScope()
+    writeBrowserAddressDraft(authority, "entry", draft)
+    setBrowserEntry({ scope, addressScope: authority, open: true, draft, resumeUntouched: false })
+  }
+  const browserTabIds = createMemo(() => browserState()?.tabs?.map((tab) => tab.tab_id), {
+    equals: (before, after) => before?.length === after?.length && (!before || before.every((id, index) => id === after?.[index])),
+  })
+  createEffect(() => ({ scope: addressScope(), tabIds: browserTabIds() }), ({ scope, tabIds }) => {
+    if (scope) reconcileBrowserAddressDrafts(scope, tabIds)
+  })
+  createEffect(() => browser.closedSessionId, (closedSession) => {
+    const scope = workbench.key()
+    if (!scope || !closedSession || closedSession !== currentSession()) return
+    discardBrowserAddressDrafts(scope)
+    const entry = browserEntry()
+    // The first read can find a closed browser while an explicit open is pending.
+    if (entry.scope === scope && (entry.addressScope || entry.draft)) resetBrowserEntry(false)
+  })
   const ownsBrowserLink = (intent: BrowserLink) => browserEnabled() && intent.scope === workbench.key()
     && intent.sessionId === currentSession() && appStore.getState().currentSessionId === intent.sessionId
     && intent.navigation === navigationVersion && browserLink() === intent
@@ -517,7 +564,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     },
   )
   createEffect(
-    () => ({ entry: browserEntry(), state: browserState(), scope: workbench.key(), intent: browserLink() }),
+    () => ({ entry: currentBrowserEntry(), state: browserState(), scope: workbench.key(), intent: browserLink() }),
     ({ entry, state, scope, intent }) => {
       if (entry.scope !== scope || !entry.open || !entry.resumeUntouched || !state || intent) return
       const hasPage = state.tabs ? state.tabs.length > 0 : Boolean(state.url && state.url !== "about:blank")
@@ -689,7 +736,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       return
     }
     browserSelectionVersion += 1
-    if (tab === null) { workbench.capture().setField("tab", null); return }
+    if (tab === null) {
+      if (workbenchState().tab === "browser" && browserEntryOpen()) resetBrowserEntry(false)
+      workbench.capture().setField("tab", null)
+      return
+    }
     setEnvironmentHandoff(undefined)
     setProjectWork(null)
     workbench.capture().update((state) => activateWorkbenchTab(state, tab))
@@ -1273,8 +1324,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               browser={<Show when={browserEnabled()}>
                 <LazyBrowserPaneView sessionId={currentSession()} browser={browser}
                   active={!settingsOpen() && workbenchVisible() && workbenchState().tab === "browser"}
-                  newTabEntry={browserEntryOpen()} entryDraft={browserEntryOpen() ? browserEntry().draft : ""}
-                  onEntryDraftChange={(draft) => setBrowserEntry({ scope: workbench.key(), open: true, draft, resumeUntouched: false })}
+                  newTabEntry={browserEntryOpen()} entryDraft={currentBrowserEntry().draft} addressDraftScope={addressScope()}
+                  onEntryDraftChange={editBrowserEntry}
                   onNewTabOpened={() => resetBrowserEntry(false)} />
               </Show>}
               inspector={<Inspector open={!settingsOpen() && inspecting()} sessionId={currentSession()}

@@ -88,6 +88,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
   const active = createMemo(readActive)
   const [state, setState] = createSignal<BrowserState | null>(null)
   const [readySessionId, setReadySessionId] = createSignal<string | null>(null)
+  const [closedSessionId, setClosedSessionId] = createSignal<string | null>(null)
   const [frame, setFrame] = createSignal<DisplayedBrowserFrame | null>(null)
   const [dom, setDom] = createSignal<BrowserDomSnapshot | null>(null)
   const [loading, setLoading] = createSignal(false)
@@ -156,6 +157,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
     browserState = next
     stateVersion += 1
     setState(next)
+    setClosedSessionId(null)
     const report = readBrowserProfileReport(next)
     const id = currentScope?.sessionId
     if (id && report.kind === "reported") profileReports.set(id, report)
@@ -171,6 +173,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
     mutationVersion += 1
     setState(null)
     setReadySessionId(null)
+    setClosedSessionId(id)
     setFrame(null)
     setDom(null)
     setLoading(false)
@@ -216,6 +219,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
       actionQueue = Promise.resolve()
       setState(null)
       setReadySessionId(null)
+      setClosedSessionId(null)
       setFrame(null)
       setDom(null)
       setErrorCause(sessionId && profileFailures.has(sessionId) ? { cause: profileFailures.get(sessionId) } : null)
@@ -739,6 +743,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
   return {
     get state() { return state() },
     get readySessionId() { return readySessionId() },
+    get closedSessionId() { return closedSessionId() },
     get profile() { return profile() },
     get profilePhase() { return profilePhase() },
     requestEntryOpen,
