@@ -27,6 +27,7 @@ async function installProviderFixture(page: Page, options: {
   const lookups: string[] = []
   const discoveries: string[] = []
   const receipts = new Map<string, { request: CreateProviderInstanceRequest; instance: typeof original }>()
+  let legacy = options.legacy ?? false
   let lookupOffline = options.lookupOffline ?? false
   let listOffline = false
   await page.route("**/api/v1/bamboo/settings/provider-instances", async (route) => {
@@ -36,13 +37,13 @@ async function installProviderFixture(page: Page, options: {
         default_provider_instance_id: original.id, instances,
         defaults: { chat: { provider: original.id, model: "fixture-model" } },
         features: { provider_model_ref: true },
-        ...(!options.legacy ? { provider_create_operation_v1: true } : {}),
+        ...(!legacy ? { provider_create_operation_v1: true } : {}),
       } })
     }
     expect(route.request().method()).toBe("POST")
     const request = route.request().postDataJSON() as CreateProviderInstanceRequest
     writes.push(request)
-    if (options.legacy) expect(request.operation_id).toBeUndefined()
+    if (legacy) expect(request.operation_id).toBeUndefined()
     else expect(request.operation_id).toMatch(/^[0-9a-f-]{36}$/)
     if (writes.length === 1 && options.failure === "pre-commit-network") return route.abort("failed")
     if (writes.length === 1 && options.failure === "rejection") {
@@ -74,6 +75,7 @@ async function installProviderFixture(page: Page, options: {
   await page.route("**/api/v1/bamboo/settings/provider-instances/operations/*", (route) => {
     const key = new URL(route.request().url()).pathname.split("/").at(-1)!
     lookups.push(key)
+    if (legacy) return route.fulfill({ status: 404, json: {} })
     if (lookupOffline) return route.fulfill({ status: 503, json: {} })
     const receipt = receipts.get(key)
     return route.fulfill({
@@ -87,7 +89,10 @@ async function installProviderFixture(page: Page, options: {
     return route.fulfill({ json: { fetched: [{ provider, models: [] }] } })
   })
   return { observation, writes, lookups, instances, discoveries,
-    allowLookup() { lookupOffline = false }, allowList() { listOffline = false } }
+    allowLookup() { lookupOffline = false }, allowList() { listOffline = false },
+    rollBackHost() { legacy = true },
+    restoreHost() { legacy = false; lookupOffline = false },
+  }
 }
 
 async function openProviders(page: Page) {
@@ -194,6 +199,7 @@ test("offers an unchanged retry only after checking the original operation", asy
   const retry = providers.getByRole("button", { name: "重试原保存", exact: true })
   await expect(providers.getByText("无法核对提供方保存结果，请重新检查。")).toBeVisible()
   await expect(retry).toHaveCount(0)
+  await expect(providers.getByRole("button", { name: "已核对列表", exact: true })).toHaveCount(0)
   const name = providers.getByLabel("名称", { exact: true })
   await expect(name).toHaveValue(providerLabel)
   await expect(name).toBeDisabled()
@@ -244,6 +250,60 @@ test("looks up a pending operation after reload without storing or resending the
   expect(fixture.lookups.slice(lookupsBeforeReload)).toEqual([fixture.writes[0]!.operation_id])
   expect(fixture.instances).toHaveLength(2)
 })
+
+for (const committed of [true, false]) {
+  test(`same-tab Bamboo rollback unlocks Add after review of a ${committed ? "committed" : "missing"} save`, async ({ page }) => {
+    const fixture = await installProviderFixture(page, {
+      failure: committed ? "lost-response" : "pre-commit-network", lookupOffline: true,
+    })
+    const providers = await openProviders(page)
+    await startCreate(providers)
+    await expect(providers.getByText("无法核对提供方保存结果，请重新检查。")).toBeVisible()
+    await expect(providers.getByRole("button", { name: "已核对列表", exact: true })).toHaveCount(0)
+    const operationId = fixture.writes[0]!.operation_id!
+    const capableLookups = [...fixture.lookups]
+
+    fixture.rollBackHost()
+    const older = await openProviders(page)
+    await expect(older.getByRole("listitem").filter({ hasText: "Existing provider" })).toBeVisible()
+    await expect(older.getByRole("listitem").filter({ hasText: providerLabel })).toHaveCount(committed ? 1 : 0)
+    await expect(older.getByText("当前 Bamboo 版本无法核对先前的保存。", { exact: false })).toBeVisible()
+    const add = older.getByRole("button", { name: "新增", exact: true })
+    await expect(add).toHaveCount(0)
+    await expect(older.getByRole("button", { name: "重试原保存", exact: true })).toHaveCount(0)
+    await older.getByRole("button", { name: "已核对列表", exact: true }).click()
+    await expect(add).toBeVisible()
+    await add.click()
+    await expect(older.getByLabel("API Key", { exact: true })).toHaveValue("")
+    expect(fixture.writes).toHaveLength(1)
+    expect(fixture.lookups).toEqual(capableLookups)
+    expect(fixture.discoveries).toEqual([])
+    if (committed) {
+      await older.getByLabel("名称", { exact: true }).fill("Deliberate legacy provider")
+      await older.getByLabel("API Key", { exact: true }).fill(providerKey)
+      await older.getByRole("button", { name: "保存", exact: true }).click()
+      await expect(older.getByText(/^实例已保存，但未发现模型。/)).toBeVisible()
+      expect(fixture.writes[1]).toMatchObject({ label: "Deliberate legacy provider" })
+      expect(fixture.writes[1]!.operation_id).toBeUndefined()
+    }
+    const afterReview = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))
+    expect(afterReview).toContain(operationId)
+    expect(afterReview).not.toContain(providerKey)
+
+    const stillOlder = await openProviders(page)
+    await expect(stillOlder.getByRole("button", { name: "新增", exact: true })).toBeVisible()
+    fixture.restoreHost()
+    const restored = await openProviders(page)
+    if (committed) {
+      await expect(restored.getByText(/^实例已保存，但未发现模型。/)).toBeVisible()
+      await expect(restored.getByLabel("名称", { exact: true })).toHaveValue(providerLabel)
+    } else {
+      await expect(restored.getByRole("button", { name: "重新填写原设置", exact: true })).toBeVisible()
+    }
+    expect(fixture.lookups.at(-1)).toBe(operationId)
+    expect(fixture.writes).toHaveLength(committed ? 2 : 1)
+  })
+}
 
 test("an older Bamboo requires a list review before allowing another create", async ({ page }) => {
   const fixture = await installProviderFixture(page, { failure: "lost-response", legacy: true })

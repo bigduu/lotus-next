@@ -2443,6 +2443,7 @@ export const uiEnUs = {
   "provider_create_resume": "Re-enter the original settings",
   "provider_create_resume_hint": "Re-enter the settings you originally submitted to retry this save.",
   "provider_create_legacy": "This Bamboo version couldn't confirm the save. Reload and review the provider list before saving again.",
+  "provider_create_rollback": "This Bamboo version cannot verify the earlier save. Review the provider list before adding another provider. Lotus will keep the operation ID for a version that supports receipts.",
   "provider_create_legacy_done": "I reviewed the list",
   "provider_create_removed": "The save completed, and the provider has since been removed.",
   "provider_create_saved_disabled": "Instance saved and disabled.",
