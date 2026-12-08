@@ -1211,7 +1211,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Loading fallback={<aside id="right-workbench" hidden />}>
             <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={taskExpanded()} pageVisible={!settingsOpen() && !projectWork()} width="100%"
               environmentAction={<Show when={canSwitchToEnvironment() && !docked()}>
-                <EnvironmentLauncher environment={environment} onSwitch={switchToEnvironment} labeled />
+                <EnvironmentLauncher environment={environment} onSwitch={switchToEnvironment}
+                  labeled={visibleTabOrder().length === 0} />
               </Show>}
               activeTab={visibleWorkbenchTab()}
               openToolTabs={visibleWorkbenchTools()}
