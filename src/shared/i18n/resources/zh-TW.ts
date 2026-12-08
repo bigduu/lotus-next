@@ -25,6 +25,9 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     skill_state_disabled: "已停用",
     skill_state_saved: "已儲存技能狀態",
     failed_to_save_skill_state_369d373b: "無法儲存技能狀態",
+    last_updated_5d5c7605: " · 上次更新 {{v0}}",
+    metrics_data_unavailable: "資料暫時無法取得",
+    metrics_showing_previous_data: "顯示先前載入的資料",
   },
   common: {
     ...zhCnTranslation.common,
