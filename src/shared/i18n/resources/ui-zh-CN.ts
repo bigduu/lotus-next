@@ -737,6 +737,7 @@ export const uiZhCn = {
   "load_earlier_messages": "加载更早消息",
   "loading_earlier_messages": "正在加载更早消息…",
   "load_earlier_messages_failed": "未能加载更早消息，请重试。",
+  "locating_history_message": "正在定位消息…",
   "conversation_export_failed": "未能导出完整对话，请重试。",
   "project_dream_run": "运行 Project Dream",
   "project_dream_running": "正在运行 Project Dream…",

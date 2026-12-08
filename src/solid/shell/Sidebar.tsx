@@ -509,7 +509,8 @@ export function Sidebar(props: Props) {
   }
   const sectionUnavailable = (id: string) => props.projects[id]?.status !== "active"
     || props.projects[id]?.sidebar === undefined || props.sections.busy().has(id)
-  const dragDisabled = (id: string) => selecting() || !props.ownerAccess || !!query() || !!props.suspended || sectionUnavailable(id)
+  const sectionMoveDisabled = (id: string) => selecting() || !props.ownerAccess || !!props.suspended || sectionUnavailable(id)
+  const dragDisabled = (id: string) => !!query() || sectionMoveDisabled(id)
   const showDragHandle = (id: string) => !query() && props.projects[id]?.status === "active"
     && props.projects[id]?.sidebar !== undefined
   const moves = createSidebarProjectDragMoves({
@@ -567,6 +568,10 @@ export function Sidebar(props: Props) {
           const running = () => runningIds().has(entry().id)
           const sessionProjectId = () => entry().config?.projectId?.trim() || undefined
           const sessionProject = () => props.projects[sessionProjectId() ?? ""]
+          const movableProjectId = () => {
+            const project = sessionProject()
+            return project && !sectionMoveDisabled(project.id) ? project.id : undefined
+          }
           const sessionSections = () => {
             const current = sessionProject()
             return bucket.sections ?? (current ? getProjectSections(props.sections.preferences(), current.id, current.section) : undefined)
@@ -594,9 +599,9 @@ export function Sidebar(props: Props) {
               sections={sessionSections()}
               dragHandle={drag && bucket.projectId && showDragHandle(bucket.projectId) ? <drag.Handle source={{ kind: "session", projectId: bucket.projectId, id: entry().id }} disabled={dragDisabled(bucket.projectId)}
                 label={`${text("sidebar_session_drag_hint")} · ${entry().title || text("new_session_c57c30bc")}`} /> : undefined}
-              onMoveToSection={sessionProject() && !dragDisabled(sessionProject()!.id) ? (id) => {
-                const current = sessionProject()
-                if (current && !dragDisabled(current.id)) props.onMoveToSection(current.id, entry().id, id)
+              onMoveToSection={movableProjectId() ? (id) => {
+                const projectId = movableProjectId()
+                if (projectId) props.onMoveToSection(projectId, entry().id, id)
               } : undefined}
               onSelect={() => { void select(entry().id) }}
               onRename={(title) => {

@@ -50,6 +50,8 @@ test("sidebar search keeps title filtering immediate and focuses a message in ea
   const oldStarted = Promise.withResolvers<void>()
   const firstHistory = Promise.withResolvers<void>()
   const firstHistoryStarted = Promise.withResolvers<void>()
+  const earlierPage = Promise.withResolvers<void>()
+  const earlierPageStarted = Promise.withResolvers<void>()
   const pages: string[] = []
   const cancelled: string[] = []
   const requests: string[] = []
@@ -91,8 +93,13 @@ test("sidebar search keeps title filtering immediate and focuses a message in ea
     }
     if (url.pathname !== `/api/v1/history/${targetId}`) return route.fallback()
     const before = url.searchParams.get("before_message_id")
-    if (before) pages.push(before)
-    else {
+    if (before) {
+      pages.push(before)
+      if (pages.length === 1) {
+        earlierPageStarted.resolve()
+        await earlierPage.promise
+      }
+    } else {
       firstHistoryStarted.resolve()
       await firstHistory.promise
     }
@@ -108,6 +115,7 @@ test("sidebar search keeps title filtering immediate and focuses a message in ea
   const input = page.getByPlaceholder("Search sessions")
   const results = page.getByRole("region", { name: "Message matches" })
   const targetRow = page.locator(`[data-message-row="${messageId}_text"]`)
+  const locating = page.getByRole("status").filter({ hasText: /^Locating message…$/ })
   const phone = (page.viewportSize()?.width ?? 0) < 768
   const openSidebar = async () => {
     if (phone) await page.getByRole("button", { name: "Menu", exact: true }).click()
@@ -134,9 +142,16 @@ test("sidebar search keeps title filtering immediate and focuses a message in ea
     expect(pages).toEqual([])
     await expect(targetRow).toHaveCount(0)
     firstHistory.resolve()
+    await earlierPageStarted.promise
+    await expect(locating).toBeInViewport()
+    await expect(page.locator("#lotus-message-input")).not.toBeFocused()
+    await expect(targetRow).toHaveCount(0)
+    if (!phone) await testInfo.attach("locating-history-message", { body: await page.screenshot(), contentType: "image/png" })
+    earlierPage.resolve()
     await expect(targetRow).toBeFocused()
     await expect(targetRow).toBeInViewport()
     await expect(targetRow).toHaveText(needle)
+    await expect(locating).toHaveCount(0)
     expect(pages).toEqual([cursorAt(104), cursorAt(4)])
 
     await openSidebar()
@@ -152,5 +167,6 @@ test("sidebar search keeps title filtering immediate and focuses a message in ea
   } finally {
     oldSearch.resolve()
     firstHistory.resolve()
+    earlierPage.resolve()
   }
 })

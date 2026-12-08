@@ -131,9 +131,11 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
       addPost(implementer, "agent", {
         operation_id: "impl-update", text: "游标分页已接入。原来的页码参数保留，接口调用方式不用改。", mention: null,
       })
-      addPost(reviewer, "agent", {
-        operation_id: "review-update", text: "我会补查空页和重复游标，确认客户端不会重复请求。", mention: implementer.id,
+      const handoff = addPost(reviewer, "agent", {
+        operation_id: "review-update", mention: null,
+        text: `请 @${implementer.name} 看一下**重复游标**。\n\n- 连续请求两次\n- 记录第二页的结果`,
       })
+      handoff.mention_members = [{ ...implementer }]
       return route.fulfill({ json: binding })
     }
     if (pathname === `${ownerPath}/${binding.group_id}/members/${reviewer.id}`) {
@@ -198,6 +200,12 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await add.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
   await expect(history.getByText(implementer.name, { exact: true })).toBeVisible()
   await expect(history.getByText(reviewer.name, { exact: true })).toBeVisible()
+  const peerHandoff = history.locator('[data-discussion-message="2"]')
+  const confirmedMention = peerHandoff.locator("mark")
+  await expect(confirmedMention).toHaveCount(1)
+  await expect(confirmedMention).toHaveText(`@${implementer.name}`)
+  await expect(peerHandoff.locator("p").first()).toHaveText(`请 @${implementer.name} 看一下重复游标。`)
+  await expect(peerHandoff.locator("li")).toHaveCount(2)
 
   const draft = channel.getByRole("textbox", { name: "讨论消息" })
   const message = "请优先检查重复游标，确保翻页能结束。"
