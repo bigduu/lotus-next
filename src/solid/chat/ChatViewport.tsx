@@ -213,7 +213,7 @@ export function ChatViewport(props: {
       if (props.chat.currentSessionId === sessionId) setEarlierError(true)
     }
   }
-  createHistoryReveal({
+  const locatingMessage = createHistoryReveal({
     request: () => props.revealMessage,
     sessionId: () => props.chat.currentSessionId,
     entries, before,
@@ -359,6 +359,15 @@ export function ChatViewport(props: {
       <Show when={selectedCommand()} keyed>{(selection) => (
         <BackgroundCommandDialog reference={selection.reference} onClose={closeCommand} />
       )}</Show>
+      <div role="status" aria-live="polite" aria-atomic="true"
+        class="chat-column pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+        <Show when={locatingMessage()}>
+          <div class="flex items-center gap-2 rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm">
+            <LoaderCircle aria-hidden="true" class="size-3.5 shrink-0 motion-safe:animate-spin" />
+            {text("locating_history_message")}
+          </div>
+        </Show>
+      </div>
       <Show when={messageActions.notice}>
         {(notice) => <div class="chat-column pointer-events-none absolute inset-x-0 bottom-3 z-10">
           <p role={notice().error ? "alert" : "status"} class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">
