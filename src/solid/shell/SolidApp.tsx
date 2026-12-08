@@ -103,6 +103,7 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { ProjectWorkPane } from "../project-work/ProjectWorkPane"
 import { createSubagentFileChanges } from "../workbench/review/createSubagentFileChanges"
 import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
+import type { DiscussionDrafts } from "./discussionDraft"
 
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
@@ -138,6 +139,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
   const [discussionSetup, setDiscussionSetup] = createSignal<{ binding?: DiscussionBinding; member?: DiscussionMember } | null>(null)
   const [discussionSending, setDiscussionSending] = createSignal(false)
+  const discussionDrafts: DiscussionDrafts = new Map()
   const activeDiscussion = createMemo(() => discussionBindings().find(binding => binding.group_id === discussionId()))
   const [projectWork, setProjectWork] = createSignal<{
     id: string; opener: HTMLElement | null; executionSession?: WorkExecutionSession; managerSessionId?: string
@@ -1359,17 +1361,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Show>}>
         <Show when={discussionId()} keyed>
           {groupId => <Show when={discussionBindings().find(entry => entry.group_id === groupId)}>{binding => (
-            <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
-              <DiscussionChannel binding={binding()} guestAccess={supportsDiscussionGuests()} multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
-                onOpenSidebar={openSidebar}
-                onSending={setDiscussionSending}
-                onAddMember={() => setDiscussionSetup({ binding: binding() })}
-                onEditMember={member => setDiscussionSetup({ binding: binding(), member })}
-                onBindingChange={saveDiscussionBinding}
-                onOpenMemberSession={link => {
-                  void openRecordedSession(link.session_id, link.session_birth, "discussion_session_unavailable").catch(openError)
-                }} />
-            </Loading>
+            <Show when={binding().member.id} keyed>{readerId => (
+              <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
+                <DiscussionChannel binding={binding()} readerId={readerId} drafts={discussionDrafts} guestAccess={supportsDiscussionGuests()}
+                  multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
+                  onOpenSidebar={openSidebar}
+                  onSending={setDiscussionSending}
+                  onAddMember={() => setDiscussionSetup({ binding: binding() })}
+                  onEditMember={member => setDiscussionSetup({ binding: binding(), member })}
+                  onBindingChange={saveDiscussionBinding}
+                  onOpenMemberSession={link => {
+                    void openRecordedSession(link.session_id, link.session_birth, "discussion_session_unavailable").catch(openError)
+                  }} />
+              </Loading>
+            )}</Show>
           )}</Show>}
         </Show>
         <main class={`relative min-h-0 min-w-0 flex-col ${activeDiscussion() || projectWorkFull() ? "hidden" : projectWork() ? "flex flex-[3]" : "flex flex-1"}`}

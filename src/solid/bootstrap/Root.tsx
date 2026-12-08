@@ -15,7 +15,7 @@ import {
 } from "@/services/bootstrap/rootBootstrap"
 import { Button } from "@/solid/ui/button"
 import { PasswordGate } from "./PasswordGate"
-import { discardComposerDrafts } from "@/lib/composer/recoverableDrafts"
+import { discardComposerDrafts, discardDiscussionDrafts } from "@/lib/composer/recoverableDrafts"
 import { ComposerDraftOriginContext } from "./composerDraftOrigin"
 
 const OwnerAccessContext = createContext(false)
@@ -55,6 +55,7 @@ function OwnerRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) 
   const endDraftScope = () => {
     setDraftOrigin(null)
     discardComposerDrafts()
+    discardDiscussionDrafts()
   }
   const bootstrap = createRootBootstrap({
     sidecarStartup,
