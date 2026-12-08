@@ -17,6 +17,11 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     message_delete_pending: "हटाया जा रहा है…",
     message_delete_failed: "यह संदेश नहीं हटाया जा सका। फिर कोशिश करें या रद्द करें।",
     message_delete_unavailable: "यह संदेश अब हटाया नहीं जा सकता।",
+    enable_57077dfa: "{{v0}} को सक्षम करें",
+    skill_state_enabled: "सक्षम",
+    skill_state_disabled: "अक्षम",
+    skill_state_saved: "स्किल की स्थिति सहेज दी गई",
+    failed_to_save_skill_state_369d373b: "स्किल की स्थिति सहेजी नहीं जा सकी",
   },
   app: {
     ...enTranslation.app,
