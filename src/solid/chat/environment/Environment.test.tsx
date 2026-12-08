@@ -1,6 +1,6 @@
 import { render, type JSX } from "@solidjs/web"
-import { flush } from "solid-js"
-import { afterEach, expect, it, vi } from "vitest"
+import { createSignal, flush, type Accessor } from "solid-js"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { EnvironmentCard, EnvironmentLauncher } from "./Environment"
 import { createEnvironment, type EnvironmentController } from "./createEnvironment"
 
@@ -8,12 +8,13 @@ vi.mock("@lucide/solid", () => ({ ChevronRight: () => null, File: () => null, Fi
   FolderKanban: () => null, Image: () => null, ListFilter: () => null, Monitor: () => null }))
 
 const cleanups: Array<() => void> = []
+beforeEach(() => localStorage.clear())
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
-function mount(content: (environment: EnvironmentController) => JSX.Element) {
+function mount(content: (environment: EnvironmentController) => JSX.Element, backend?: Accessor<string>) {
   const host = document.body.appendChild(document.createElement("div"))
   let environment!: EnvironmentController
   const dispose = render(() => {
-    environment = createEnvironment({ sessionId: () => "session", pageVisible: () => true, sidePaneOpen: () => false })
+    environment = createEnvironment({ sessionId: () => "session", pageVisible: () => true, sidePaneOpen: () => false }, backend)
     return content(environment)
   }, host)
   environment.toggle()
@@ -96,4 +97,30 @@ it("keeps workspace paths separate from an unreported execution location", () =>
   expect(host.textContent).toContain("/Users/example/project")
   expect(host.textContent).toContain("运行位置未确认")
   expect(host.textContent).not.toContain("Local")
+})
+
+it("restores the same session's manual layout only on the matching Host", () => {
+  const firstHost = "https://first.example/api/v1"
+  const [backend, setBackend] = createSignal(firstHost)
+  let environment!: EnvironmentController
+  const host = mount((controller) => {
+    environment = controller
+    return <EnvironmentLauncher environment={environment} />
+  }, backend)
+  const launcher = host.querySelector<HTMLButtonElement>("button")!
+
+  expect(launcher.getAttribute("aria-expanded")).toBe("true")
+  expect(environment.requestsHistory()).toBe(true)
+
+  setBackend("https://second.example/api/v1")
+  flush()
+  expect(launcher.getAttribute("aria-expanded")).toBe("false")
+  expect(environment.preference()).toBe("auto")
+  expect(environment.requestsHistory()).toBe(false)
+
+  setBackend(firstHost)
+  flush()
+  expect(launcher.getAttribute("aria-expanded")).toBe("true")
+  expect(environment.preference()).toBe("open")
+  expect(environment.requestsHistory()).toBe(false)
 })

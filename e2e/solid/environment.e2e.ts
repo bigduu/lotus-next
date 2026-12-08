@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
+import { expect, test, type Page, type Request, type WebSocketRoute } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
 import { expectComposerText } from "../support/composer.js"
 
@@ -166,7 +166,7 @@ test("Environment follows the actual pane width, session visit and workbench vis
   await expect(card(page).getByText("other", { exact: true })).toBeVisible()
   await selectSession(page, first.title, isMobile)
   await expect(placement).toHaveCount(0)
-  if (isMobile) {
+  if (!isMobile) {
     await expect(open(page)).toHaveAttribute("aria-expanded", "false")
     await open(page).click()
   }
@@ -387,5 +387,100 @@ test("withholds counts and retry for a stale earlier-history cursor in Environme
   await expect(card(page).getByText("This session has no source files yet.")).toHaveCount(0)
   await expect(card(page).getByRole("button", { name: "Retry", exact: true })).toHaveCount(0)
   expect(earlierReads).toEqual(["environment/5"])
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("remembers explicitly closed Environment in a wide chat across a revisit and reload", async ({ page, baseURL, isMobile }) => {
+  test.skip(isMobile, "wide desktop layout")
+  await page.setViewportSize({ width: 1900, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await card(page).getByRole("button", { name: "Load earlier sources", exact: true }).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(card(page)).toBeHidden()
+  await page.reload()
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(card(page)).toBeHidden()
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page)).toBeVisible()
+  await close(page).click()
+  await expect(card(page)).toBeHidden()
+
+  await selectSession(page, second.title, isMobile)
+  await expect(card(page).getByText("other", { exact: true })).toBeVisible()
+  await selectSession(page, first.title, isMobile)
+  await expect(floating(page)).toHaveAttribute("data-state", "closed")
+
+  await page.reload()
+  await expect(page.getByRole("heading", { name: first.title, exact: true })).toBeVisible()
+  await expect(floating(page)).toHaveAttribute("data-state", "closed")
+  await expect(open(page)).toHaveAttribute("aria-expanded", "false")
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("remembers explicitly open Environment in a narrow chat without restoring a history read", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  const olderReads = () => calls.filter(Boolean)
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  const archive = card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })
+  await open(page).click()
+  await expect(archive).toBeVisible()
+  await page.locator("[data-composer-editor]").click()
+  await expect(card(page)).toBeHidden()
+  await open(page).click()
+  await expect(archive).toBeVisible()
+  expect(olderReads()).toEqual(["environment/5"])
+
+  await selectSession(page, second.title, isMobile)
+  await expect(open(page)).toHaveAttribute("aria-expanded", "false")
+  await selectSession(page, first.title, isMobile)
+  const loadEarlier = card(page).getByRole("button", { name: "Load earlier sources", exact: true })
+  await expect(loadEarlier).toBeVisible()
+  expect(olderReads()).toEqual(["environment/5"])
+
+  await page.reload()
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(loadEarlier).toBeVisible()
+  expect(olderReads()).toEqual(["environment/5"])
+  if (!isMobile) {
+    const screenshot = info.outputPath("restored-environment.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Restored Environment with Load earlier sources", { path: screenshot, contentType: "image/png" })
+  }
+
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const admitted: Array<string | null> = []
+  const isEarlierRead = (url: URL) => url.pathname === `/api/v1/history/${root}` && url.searchParams.has("before_message_id")
+  let readSettled = false
+  const settleEarlierRead = (request: Request) => {
+    if (isEarlierRead(new URL(request.url()))) readSettled = true
+  }
+  page.on("requestfinished", settleEarlierRead)
+  page.on("requestfailed", settleEarlierRead)
+  await page.route(isEarlierRead, async (route) => {
+    admitted.push(new URL(route.request().url()).searchParams.get("before_message_id"))
+    await pending
+    return route.fallback()
+  })
+  try {
+    await loadEarlier.click()
+    await expect(card(page).getByText("Loading earlier conversation history…", { exact: true })).toBeVisible()
+    await expect.poll(() => admitted).toEqual(["environment/5"])
+    await selectSession(page, second.title, isMobile)
+    await open(page).click()
+    await expect(page.getByText("Other session message", { exact: true })).toBeVisible()
+  } finally { release() }
+
+  await expect.poll(() => readSettled).toBe(true)
+  await expect(card(page).getByText("other", { exact: true })).toBeVisible()
+  await expect(card(page).getByRole("button", { name: /^Changes/ })).toContainText("0 changed files")
+  await expect(archive).toHaveCount(0)
+  await selectSession(page, first.title, isMobile)
+  await expect(loadEarlier).toBeVisible()
+  expect(admitted).toEqual(["environment/5"])
   expect(observed.pageErrors).toEqual([])
 })

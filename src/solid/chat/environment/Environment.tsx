@@ -93,15 +93,19 @@ export function EnvironmentCard(props: {
   let island!: HTMLDivElement
   const launcher = `button[aria-controls="${environment.controlsId}"]`
 
-  createEffect(environment.visible, (visible) => {
-    if (!visible) return
+  createEffect(environment.visibleVisit, (visit) => {
+    if (!visit) return
     const document = island.ownerDocument
+    const currentVisitClicks = new WeakSet<MouseEvent>()
+    const captureClick = (event: MouseEvent) => { currentVisitClicks.add(event) }
     const belongsToIsland = (target: EventTarget | null) =>
       target instanceof Element && (island.contains(target) || !!target.closest(launcher))
     const isOtherLayer = (target: EventTarget | null) => target instanceof Element &&
       !!target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-slot="popover-content"], [data-slot="dialog-overlay"], [data-slot="sheet-overlay"]')
     const modalOpen = () => !!document.querySelector('[aria-modal="true"][data-state="open"]')
     const closeOnOutsideClick = (event: MouseEvent) => {
+      // Session selection can restore a card before this click reaches the window.
+      if (!currentVisitClicks.has(event) || environment.visibleVisit() !== visit) return
       if (environment.floating() || event.defaultPrevented || event.button !== 0 || belongsToIsland(event.target) || modalOpen()) return
       // A control may disappear before the click reaches the window.
       const path = event.composedPath()
@@ -112,7 +116,7 @@ export function EnvironmentCard(props: {
       if (!fromLayer) environment.dismiss()
     }
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || isCommandComposing(event) || !environment.visible()) return
+      if (event.key !== "Escape" || event.defaultPrevented || isCommandComposing(event) || environment.visibleVisit() !== visit) return
       if (environment.floating() && !belongsToIsland(event.target)) return
       if (modalOpen() || isOtherLayer(event.target)) return
       const focusWasInside = island.contains(document.activeElement)
@@ -120,9 +124,11 @@ export function EnvironmentCard(props: {
       event.preventDefault()
       if (focusWasInside) document.querySelector<HTMLElement>(launcher)?.focus({ preventScroll: true })
     }
+    document.defaultView?.addEventListener("click", captureClick, true)
     document.defaultView?.addEventListener("click", closeOnOutsideClick)
     document.defaultView?.addEventListener("keydown", closeOnEscape)
     return () => {
+      document.defaultView?.removeEventListener("click", captureClick, true)
       document.defaultView?.removeEventListener("click", closeOnOutsideClick)
       document.defaultView?.removeEventListener("keydown", closeOnEscape)
     }

@@ -1,6 +1,9 @@
 import { createEffect, createMemo, createSignal, createUniqueId, type Accessor } from "solid-js"
+import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
+import { getBackendStorageScope } from "@services/api"
 
-type Preference = "auto" | "open" | "closed"
+type ManualPreference = "open" | "closed"
+type Preference = "auto" | ManualPreference
 
 const MESSAGE_WORKSPACE_WIDTH = 1152
 const ENVIRONMENT_OCCUPIED_WIDTH = 332
@@ -10,24 +13,34 @@ export function createEnvironment(options: {
   sessionId: Accessor<string | null>
   pageVisible: Accessor<boolean>
   sidePaneOpen: Accessor<boolean>
-}) {
+}, backend: Accessor<string> = getBackendStorageScope) {
   const controlsId = createUniqueId()
   const [layout, bindLayout] = createSignal<HTMLDivElement>()
   const [width, setWidth] = createSignal(0)
-  const visit = createMemo(() => ({ id: options.sessionId() }), {
-    equals: (previous, next) => previous.id === next.id,
+  const visit = createMemo(() => ({ key: sessionLayoutStorageKey("environment", backend(), options.sessionId()) }), {
+    equals: (previous, next) => previous.key === next.key,
   })
-  const [override, setOverride] = createSignal<{ visit: ReturnType<typeof visit>; preference: Preference }>()
+  const [override, setOverride] = createSignal<{ visit: ReturnType<typeof visit>; preference: ManualPreference }>()
   const [dismissedVisit, setDismissedVisit] = createSignal<ReturnType<typeof visit>>()
   const [historyVisit, setHistoryVisit] = createSignal<ReturnType<typeof visit>>()
-  const preference = () => {
+  const preference = createMemo<Preference>(() => {
+    const currentVisit = visit()
     const current = override()
-    return current?.visit === visit() ? current.preference : "auto"
-  }
+    if (current?.visit === currentVisit) return current.preference
+    if (!currentVisit.key) return "auto"
+    try {
+      const saved = localStorage.getItem(currentVisit.key)
+      if (saved === "open" || saved === "closed") return saved
+    } catch {
+      // Auto is usable when storage is unavailable.
+    }
+    return "auto"
+  })
   const floating = () => width() >= AUTO_SHOW_MIN_WIDTH
   const open = () => preference() === "open" || (preference() === "auto" && floating())
-  const disabled = () => !visit().id || !options.pageVisible() || options.sidePaneOpen()
+  const disabled = () => !visit().key || !options.pageVisible() || options.sidePaneOpen()
   const visible = () => !disabled() && open() && dismissedVisit() !== visit()
+  const visibleVisit = () => visible() ? visit() : null
   // Layout changes do not start or restart a history read.
   const requestsHistory = () => options.pageVisible() && historyVisit() === visit()
   const reservedWidth = () => visible() && floating() ? ENVIRONMENT_OCCUPIED_WIDTH : 0
@@ -70,7 +83,13 @@ export function createEnvironment(options: {
       if (open()) return
     }
     const opening = !open()
-    setOverride({ visit: currentVisit, preference: opening ? "open" : "closed" })
+    const next = opening ? "open" : "closed"
+    setOverride({ visit: currentVisit, preference: next })
+    if (currentVisit.key) {
+      try { localStorage.setItem(currentVisit.key, next) } catch {
+        // Keep the manual choice for this visit when storage is full or disabled.
+      }
+    }
     setHistoryVisit(opening ? currentVisit : undefined)
   }
 
@@ -82,7 +101,7 @@ export function createEnvironment(options: {
     if (visible()) setHistoryVisit(visit())
   }
 
-  return { controlsId, bindLayout, layoutWidth: width, preference, floating, visible, disabled, requestsHistory, reservedWidth, toggle, dismiss, loadEarlier }
+  return { controlsId, bindLayout, layoutWidth: width, preference, floating, visible, visibleVisit, disabled, requestsHistory, reservedWidth, toggle, dismiss, loadEarlier }
 }
 
 export type EnvironmentController = ReturnType<typeof createEnvironment>
