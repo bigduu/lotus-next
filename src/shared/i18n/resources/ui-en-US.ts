@@ -88,6 +88,8 @@ export const uiEnUs = {
   "discussion_clear_mention": "Remove mention of {{v0}}",
   "discussion_read_failed": "Could not refresh the discussion",
   "discussion_write_failed": "Could not complete the discussion action",
+  "discussion_send_unconfirmed": "Delivery is unconfirmed",
+  "discussion_retry_send": "Retry send",
   "session_delivery_peer": "From another session",
   "session_delivery_child": "Child session result",
   "session_delivery_discussion": "Discussion mention",

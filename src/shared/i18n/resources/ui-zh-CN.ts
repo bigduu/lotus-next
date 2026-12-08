@@ -88,6 +88,8 @@ export const uiZhCn = {
   "discussion_clear_mention": "移除对 {{v0}} 的点名",
   "discussion_read_failed": "无法刷新讨论消息",
   "discussion_write_failed": "无法完成讨论操作",
+  "discussion_send_unconfirmed": "发送结果未确认",
+  "discussion_retry_send": "重试发送",
   "session_delivery_peer": "来自其他会话",
   "session_delivery_child": "子会话结果",
   "session_delivery_discussion": "讨论组点名",

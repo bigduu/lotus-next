@@ -127,6 +127,6 @@ export const discussionsService = {
     apiClient.deleteOnce<DiscussionBinding>(memberPath(id, memberId)),
   read: (id: string, after: number, signal: AbortSignal) =>
     apiClient.getOnce<DiscussionPage>(`${groupPath(id)}?after=${after}`, { signal }),
-  post: (id: string, post: DiscussionPost) =>
-    apiClient.postOnce<DiscussionMessage>(`${groupPath(id)}/messages`, post),
+  post: (id: string, post: DiscussionPost, signal?: AbortSignal) =>
+    apiClient.postOnce<DiscussionMessage>(`${groupPath(id)}/messages`, post, { signal }),
 }
