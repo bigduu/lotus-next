@@ -3419,6 +3419,8 @@ export const uiEnUs = {
   "supervisor_sessions_manage": "Manage sessions",
   "supervisor_sessions_refresh": "Refresh managed sessions",
   "supervisor_sessions_loading": "Reading managed sessions…",
+  "supervisor_sessions_refreshing": "Refreshing…",
+  "supervisor_sessions_last_known": "Last known",
   "supervisor_sessions_authorized": "Authorized",
   "supervisor_sessions_reconfirm": "Needs confirmation",
   "supervisor_sessions_detached": "Detached",
