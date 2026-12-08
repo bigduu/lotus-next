@@ -963,6 +963,7 @@ export const uiZhCn = {
   "workflow_run_start_section": "启动编排",
   "workflow_run_choose": "选择编排",
   "workflow_run_catalog_unavailable": "工作流目录暂不可用，请刷新重试。",
+  "workflow_run_revision_unavailable": "所选编排版本已不可用。该版本的参数仍保留。",
   "workflow_run_no_definitions": "当前会话目录中没有编排工作流。",
   "workflow_run_arguments": "编排参数（JSON）",
   "workflow_run_starting": "启动中…",

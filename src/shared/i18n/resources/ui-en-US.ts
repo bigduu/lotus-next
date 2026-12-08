@@ -965,6 +965,7 @@ export const uiEnUs = {
   "workflow_run_start_section": "Start orchestration",
   "workflow_run_choose": "Choose an orchestration",
   "workflow_run_catalog_unavailable": "The workflow catalog is unavailable. Refresh to try again.",
+  "workflow_run_revision_unavailable": "This workflow version is unavailable. Its argument draft is retained.",
   "workflow_run_no_definitions": "No orchestration workflows in this session’s catalog.",
   "workflow_run_arguments": "Workflow arguments (JSON)",
   "workflow_run_starting": "Starting…",

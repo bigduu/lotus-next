@@ -135,3 +135,73 @@ test("chat offers executable Workflow Runs while preserving the user's draft", a
   expect(legacyRequests).toEqual([])
   expect(observation.pageErrors).toEqual([])
 })
+
+test("keeps unsent Workflow arguments with the selected definition and revision", async ({ page }) => {
+  await page.addInitScript((id) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", id)
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  }, sessionId)
+  await installArtifactRuntime(page, standaloneScenario)
+  const other = { ...definition, id: "summarize-files", name: "Summarize files" }
+  const newer = { ...definition, revision: 8 }
+  let catalog = { revision: 100, entries: [definition, other] }
+  const starts: unknown[] = []
+  const receipt = { ...run, workflow_revision: newer.revision }
+  await page.route("**/api/v1/bamboo/workflow-catalog?*", (route) => route.fulfill({ json: catalog }))
+  await page.route(`**/api/v1/sessions/${sessionId}/workflow-runs`, (route) => {
+    if (route.request().method() === "POST") {
+      starts.push(route.request().postDataJSON())
+      return route.fulfill({ status: 202, json: receipt })
+    }
+    return route.fulfill({ json: starts.length ? [receipt] : [] })
+  })
+  await page.route(`**/api/v1/sessions/${sessionId}/workflow-runs/${receipt.run_id}`, (route) => route.fulfill({ json: receipt }))
+  await page.route(`**/api/v1/sessions/${sessionId}/workflow-runs/${receipt.run_id}/events?*`, (route) => route.fulfill({ json: [] }))
+  await page.goto(standaloneScenario.entryUrl)
+
+  const dialog = page.getByRole("dialog", { name: "编排运行" })
+  const choices = dialog.getByLabel("选择编排")
+  const args = dialog.locator("textarea")
+  const start = dialog.getByRole("button", { name: "启动运行", exact: true })
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("/workflow")
+  await expectComposerText(composer, "/workflow")
+  await page.getByRole("option", { name: /^\/workflow(?:\s|$)/ }).click()
+  await expect(choices).toBeEnabled()
+  await choices.selectOption("user:inspect-files:7")
+  await args.fill('{"path":"first.md"}')
+  await choices.selectOption("user:summarize-files:7")
+  await expect(args).toHaveValue("{}")
+  await args.fill('{"unfinished":')
+  await expect(start).toBeDisabled()
+  await choices.selectOption("user:inspect-files:7")
+  await expect(args).toHaveValue('{"path":"first.md"}')
+  await choices.selectOption("user:summarize-files:7")
+  await expect(args).toHaveValue('{"unfinished":')
+  await expect(start).toBeDisabled()
+  await choices.selectOption("user:inspect-files:7")
+
+  catalog = { revision: 101, entries: [newer, other] }
+  await dialog.getByRole("button", { name: "刷新", exact: true }).click()
+  await expect(choices.locator('option[value="user:inspect-files:8"]')).toHaveCount(1)
+  await expect(choices).toHaveValue("user:inspect-files:7")
+  await expect(args).toHaveValue('{"path":"first.md"}')
+  await expect(start).toBeDisabled()
+  await choices.selectOption("user:inspect-files:8")
+  await expect(args).toHaveValue("{}")
+  await args.fill('{"path":"discard-on-close.md"}')
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(starts).toEqual([])
+
+  await expectComposerText(composer, "/workflow")
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(choices).toBeEnabled()
+  await choices.selectOption("user:inspect-files:8")
+  await expect(args).toHaveValue("{}")
+  await args.fill('{"path":"confirmed.md"}')
+  await start.click()
+  await expect(dialog.getByText(receipt.run_id, { exact: true })).toBeVisible()
+  expect(starts).toEqual([{ workflow_id: "inspect-files", revision: 8, args: { path: "confirmed.md" } }])
+})
