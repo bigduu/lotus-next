@@ -74,7 +74,9 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const catalogModels = createStoreSelector(providerStore, (state) => state.catalog?.models)
   const [usedRoutes, setUsedRoutes] = createSignal(getUsedModelRoutes())
   const [savedOverrides, setSavedOverrides] = createSignal(props.initial)
-  const [rows, setRows] = createSignal(buildLimitRows(props.initial, usedRoutes().map(({ model }) => model)))
+  const [savedRows, setSavedRows] = createSignal(buildLimitRows(props.initial, usedRoutes().map(({ model }) => model)))
+  const [rows, setRows] = createSignal(savedRows())
+  const savedRowsById = createMemo(() => new Map(savedRows().map((row) => [row.id, row])))
   const [fallback, setFallback] = createSignal<ModelLimitDefault>()
   const [effectiveWindows, setEffectiveWindows] = createSignal(new Map<string, EffectiveModelWindow>())
   const [windowLookupFailed, setWindowLookupFailed] = createSignal(false)
@@ -99,9 +101,11 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
         setFallback(defaults)
         if (defaults.max_output_tokens === null) {
           setUnlimited(false)
-          setRows((current) => current.map((row) => row.max_output_tokens === UNLIMITED_OUTPUT
+          const clearUnsupportedOutput = (current: LimitRowDraft[]) => current.map((row) => row.max_output_tokens === UNLIMITED_OUTPUT
             ? { ...row, max_output_tokens: null }
-            : row))
+            : row)
+          setSavedRows(clearUnsupportedOutput)
+          setRows(clearUnsupportedOutput)
         }
       }
     }).catch(() => undefined)
@@ -207,9 +211,12 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       if (!active) return
       const persisted = saved.model_limits ?? []
       const discovered = getUsedModelRoutes()
+      setEffectiveWindows(new Map())
       setSavedOverrides(persisted)
       setUsedRoutes(discovered)
-      setRows(buildLimitRows(persisted, discovered.map(({ model }) => model)))
+      const nextRows = buildLimitRows(persisted, discovered.map(({ model }) => model))
+      setSavedRows(nextRows)
+      setRows(nextRows)
       if (clearAll) setConfirmReset(false)
       setMessage({ kind: "ok", text: text(clearAll ? "restored_global_defaults_4f47beee" : "saved_1bd91a7d") })
     } catch (failure) {
@@ -260,14 +267,13 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
 
     <p class="text-xs leading-relaxed text-muted-foreground">{text("choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4")}</p>
     <div class="overflow-x-auto rounded-lg border">
-      <table class="w-full min-w-[820px] text-xs">
+      <table class="w-full min-w-[730px] text-xs">
         <thead class="bg-muted/40 text-muted-foreground">
           <tr class="[&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
             <th scope="col" class="w-[220px] text-left">{text("model_c98e118e")}</th>
-            <th scope="col" class="w-[150px] text-left">{text("context_window_bb074b86")}</th>
+            <th scope="col" class="w-[150px] text-left">{text("model_limits_context_limit")}</th>
             <th scope="col" class="w-[130px] text-left">{text("max_output_d6601037")}</th>
             <th scope="col" class="w-[130px] text-left">{text("safety_margin_40253c60")}</th>
-            <th scope="col" class="w-[90px] text-left">{text("status_6320b4a8")}</th>
             <th scope="col" class="w-[150px] text-right">{text("action_ed31fbb4")}</th>
           </tr>
         </thead>
@@ -275,12 +281,38 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           <For each={rows()} keyed={(row) => row.id}>{(row) => {
             const model = () => row().model_pattern || text("new_model")
             const disabled = () => busy() || !row().customized
-            const effective = () => effectiveWindows().get(row().model_pattern.trim())
+            const saved = () => savedRowsById().get(row().id)
+            const isDraft = createMemo(() => {
+              const current = row()
+              const previous = saved()
+              return !previous
+                || previous.model_pattern.trim() !== current.model_pattern.trim()
+                || previous.customized !== current.customized
+                || previous.max_context_tokens !== current.max_context_tokens
+                || previous.max_output_tokens !== current.max_output_tokens
+                || previous.safety_margin !== current.safety_margin
+            })
+            const needsModel = () => row().customized && !row().model_pattern.trim()
+            const modelHintId = () => row().id + "-model-required"
+            const effective = () => {
+              const savedPattern = saved()?.model_pattern.trim()
+              return savedPattern === row().model_pattern.trim() ? effectiveWindows().get(savedPattern) : undefined
+            }
             const effectiveContext = () => {
               const window = effective()
-              if (!window) return "—"
+              if (!window) return undefined
               const tokens = formatTokenCount(window.max_context_tokens)
               return window.uses_context_fallback === true ? text("model_limits_context_fallback", { tokens }) : tokens
+            }
+            const contextValue = () => {
+              if (row().customized) return row().max_context_tokens
+              return isDraft() ? "" : effectiveContext() ?? "—"
+            }
+            const status = () => {
+              if (isDraft()) return { variant: "warning", label: "model_limits_unsaved_draft" } as const
+              if (!row().customized) return { variant: "secondary", label: "follow_defaults_a44f9f9f" } as const
+              if (!effective()) return { variant: "secondary", label: "model_limits_saved_unverified" } as const
+              return { variant: "success", label: "overridden_4ae1bfcb" } as const
             }
             return <tr class="border-t align-top [&>td]:px-2 [&>td]:py-2">
               <td>
@@ -291,17 +323,23 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
                 }>
                   <EditableValueCombobox label={text("model_pattern_e5fe9bd4")}
                     value={row().model_pattern} onChange={(value) => update(row().id, { model_pattern: value })}
-                    options={modelOptions()} placeholder={text("e_g_gpt_5_or_glm_5_3_63bebb83")} disabled={busy()} />
+                    options={modelOptions()} placeholder={text("e_g_gpt_5_or_glm_5_3_63bebb83")} disabled={busy()}
+                    required describedBy={needsModel() ? modelHintId() : undefined} />
+                </Show>
+                <Badge class="mt-1 max-w-full whitespace-normal" variant={status().variant}>{text(status().label)}</Badge>
+                <Show when={needsModel()}>
+                  <p id={modelHintId()} class="mt-1 text-xs text-muted-foreground">{text("model_pattern_is_required_327363dc")}</p>
                 </Show>
               </td>
               <td title={effective()?.provider}>
                 <EditableValueCombobox label={text("context_window_74c09029", { v0: model() })}
-                  value={row().customized ? row().max_context_tokens : effectiveContext()}
-                  onChange={(value) => update(row().id, { max_context_tokens: value })}
+                  value={contextValue()} onChange={(value) => update(row().id, { max_context_tokens: value })}
                   options={CONTEXT_PRESETS} placeholder={text("e_g_258k_or_1m_0a242a0c")} disabled={disabled()} inputMode="decimal" />
-                <Show when={row().customized}>
-                  <p class="mt-1 text-xs text-muted-foreground">{text("model_limits_effective_context", { tokens: effectiveContext() })}</p>
-                </Show>
+                <Show when={(row().customized || isDraft()) && effectiveContext()}>{(tokens) =>
+                  <p class="mt-1 text-xs text-muted-foreground">{text(
+                    isDraft() ? "model_limits_current_context" : "model_limits_effective_context", { tokens: tokens() },
+                  )}</p>
+                }</Show>
               </td>
               <td>
                 <EditableValueCombobox label={text("maximum_output_5e8920ca", { v0: model() })}
@@ -312,9 +350,6 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
                 <Input class="h-8 text-xs" aria-label={text("safety_margin_b3945952", { v0: model() })}
                   inputmode="decimal" placeholder={automatic()} value={row().safety_margin} disabled={disabled()}
                   onInput={(event) => update(row().id, { safety_margin: event.currentTarget.value })} />
-              </td>
-              <td class="pt-3!">
-                <Badge variant={row().customized ? "success" : "secondary"}>{text(row().customized ? "overridden_4ae1bfcb" : "follow_defaults_a44f9f9f")}</Badge>
               </td>
               <td>
                 <div class="flex justify-end gap-1">
