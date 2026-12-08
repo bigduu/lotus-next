@@ -1468,7 +1468,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={currentSession()}>
             <EnvironmentCard environment={environment} workspace={displayWorkspace()}
               projectName={projects()[chat.currentChat?.config?.projectId ?? ""]?.name} placement={chat.currentChat?.placement}
-              changes={fileChangeSummary()} sources={environmentSources()} hasEarlier={prefix().canRead} historyStatus={historyStatus()}
+              changes={fileChangeSummary()} sources={environmentSources()} hasUnreadEarlier={prefix().hasUnreadEarlier}
+              historyStatus={historyStatus()} onRetryHistory={prefix().retry}
               subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={setImage} />
           </Show>
           <Show when={!showHome()} fallback={

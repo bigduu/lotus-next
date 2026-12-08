@@ -77,14 +77,15 @@ export function EnvironmentCard(props: {
   sources: readonly EnvironmentSource[]
   historyStatus?: string
   subagentStatus?: JSX.Element
-  hasEarlier?: boolean
+  hasUnreadEarlier?: boolean
+  onRetryHistory?: () => void
   onOpenReview: () => void
   onPreviewImage: (url: string) => void
 }) {
   const text = createUiText()
   const environment = props.environment
-  const canLoadEarlier = () => environment.preference() === "auto" && props.hasEarlier && !props.historyStatus
-  const countsIncomplete = () => Boolean(props.historyStatus || canLoadEarlier())
+  const canLoadEarlier = () => props.hasUnreadEarlier && !props.historyStatus
+  const countsIncomplete = () => Boolean(props.historyStatus || props.hasUnreadEarlier)
   const workspaceLabel = () => props.workspace ? environmentPathName(props.workspace) : text("no_workspace_set_ed50070e")
   const placementLabel = () => props.placement
     ? props.placement.kind === "local" ? "Local" : props.placement.kind
@@ -102,9 +103,12 @@ export function EnvironmentCard(props: {
     const modalOpen = () => !!document.querySelector('[aria-modal="true"][data-state="open"]')
     const closeOnOutsideClick = (event: MouseEvent) => {
       if (environment.floating() || event.defaultPrevented || event.button !== 0 || belongsToIsland(event.target) || modalOpen()) return
-      // The close control can be detached and the island restored before the click reaches the window.
-      const fromLayer = event.composedPath().some((target) =>
-        isOtherLayer(target) || (target instanceof Element && target.matches('#right-workbench, [aria-controls="right-workbench"]')))
+      // A control may disappear before the click reaches the window.
+      const path = event.composedPath()
+      if (path.includes(island)) return
+      const fromLayer = path.some((target) =>
+        isOtherLayer(target) || (target instanceof Element &&
+          target.matches('#right-workbench, [aria-controls="right-workbench"], [data-slot="settings-page"]')))
       if (!fromLayer) environment.dismiss()
     }
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -141,7 +145,7 @@ export function EnvironmentCard(props: {
         ? "opacity 200ms ease-out, transform 200ms ease-out, visibility 200ms ease-out"
         : "opacity 200ms ease-out, max-height 200ms ease-out, margin-top 200ms ease-out, visibility 200ms ease-out",
     }}>
-    <section id={environment.controlsId} aria-label="Environment" data-environment-card=""
+    <section id={environment.controlsId} aria-label="Environment" data-environment-card="" tabindex={-1}
       class="w-full rounded-2xl border bg-popover p-2 text-popover-foreground shadow-lg">
       <div class="px-3 pb-2 pt-1 text-sm font-semibold">Environment</div>
       <EnvironmentRow icon={<FileDiff class="size-4" />} label="Changes"
@@ -169,6 +173,16 @@ export function EnvironmentCard(props: {
       </div>
       <Show when={props.historyStatus}>
         <p role="status" class="px-3 py-2 text-xs text-muted-foreground">{props.historyStatus}</p>
+      </Show>
+      <Show when={props.onRetryHistory}>
+        <Button type="button" variant="ghost" size="sm" onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => {
+            const button = event.currentTarget
+            if (button.ownerDocument.activeElement === button) {
+              button.closest("section")?.focus({ preventScroll: true })
+            }
+            props.onRetryHistory?.()
+          }}>{text("retry_b8784c8d")}</Button>
       </Show>
       <Show when={canLoadEarlier()}>
         <Button type="button" variant="ghost" size="sm" onClick={environment.loadEarlier}>{text("load_earlier_sources")}</Button>
