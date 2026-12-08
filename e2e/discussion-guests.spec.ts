@@ -161,8 +161,13 @@ test("opens only the guest room, localizes it, and delegates current permissions
     finishPost.resolve()
   }
   const mine = page.locator("[data-discussion-guest-message='2']")
-  await expect(mine).toHaveClass(/self-end/)
-  await expect(mine.getByText("Thanks for the review.")).toBeVisible()
+  const bubble = mine.locator(".user-message-surface")
+  await expect(bubble).toContainText("Thanks for the review.")
+  await expect(bubble.locator("mark")).toHaveText(`@${agent.name}`)
+  const bounds = (await mine.boundingBox())!
+  const ownBubble = (await bubble.boundingBox())!
+  expect(ownBubble.x).toBeGreaterThan(bounds.x)
+  expect(ownBubble.x + ownBubble.width).toBeCloseTo(bounds.x + bounds.width, 0)
   expect(posted[1].post.mention).toBe(agent.id)
   await expect(draft).toHaveValue("This is the next message.")
   await expect(mention).toHaveValue("")

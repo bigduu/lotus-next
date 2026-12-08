@@ -25,18 +25,18 @@
   color: var(--lotus-code-color-dark, inherit);
 }
 
-.assistant-streamdown.discussion-message-body:not(.user-message-surface) {
-  max-width: 65ch;
-}
-
 .assistant-streamdown.discussion-message-body p {
   white-space: pre-line;
+  margin-block: 0.85em;
 }
 
 .assistant-streamdown.discussion-message-body li {
-  padding-block: 0;
+  white-space: pre-line;
+  padding-block: 0.1em;
 }
 
 .assistant-streamdown.discussion-message-body :is(ol, ul) {
   margin-block: 0.85em;
+  padding-inline-start: 1.5em;
+  list-style-position: outside;
 }

@@ -34,6 +34,15 @@
   }
 }
 
+@utility discussion-column {
+  margin-inline: auto;
+  width: min(calc(100% - 2rem), 56rem);
+  /* Use the pane width even when the history viewport reserves scrollbar space. */
+  @container discussion (width > 0px) {
+    width: min(100%, calc(100cqi - clamp(2rem, 4vw, 3rem)), 56rem);
+  }
+}
+
 :root {
   --native-scheme: light;
   --radius: 0.75rem;

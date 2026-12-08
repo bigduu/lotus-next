@@ -1,5 +1,5 @@
 import { Hash, Send, UserRoundPlus } from "@lucide/solid"
-import { For, Show, createSignal, onSettled } from "solid-js"
+import { For, Show, createMemo, createSignal, onSettled } from "solid-js"
 import { changeLocale } from "@shared/i18n/runtime"
 import { APP_LOCALE_NATIVE_NAMES, SUPPORTED_APP_LOCALES, isSupportedAppLocale } from "@shared/i18n/types"
 import {
@@ -13,7 +13,9 @@ import { Input } from "../ui/input"
 import { DiscussionGuestInvite } from "./DiscussionGuestForms"
 import { createDiscussionRecipients, DiscussionMentionInput, DiscussionRecipientChips } from "./DiscussionMentionInput"
 import { createUiLocale, createUiText } from "./uiText"
-import { DiscussionMessageBody } from "./DiscussionMessageBody"
+import { DiscussionMessageBody, DiscussionMessageHeading } from "./DiscussionMessageBody"
+import { createStickyHistoryFollow } from "../chat/history/createStickyHistoryFollow"
+import { VirtualHistory } from "../history/VirtualHistory"
 
 function readToken(key: string) {
   try { return window.localStorage.getItem(key) }
@@ -44,14 +46,15 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
   const multipleMentions = () => member()?.multi_mentions === true
   const mentions = createDiscussionRecipients(multipleMentions)
   const [messages, setMessages] = createSignal<DiscussionMessage[]>([])
+  const entries = createMemo(() => messages().map(message => ({ key: String(message.sequence), message })))
   const [members, setMembers] = createSignal<DiscussionMember[]>([])
   const [sharing, setSharing] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<"invalid" | "lost" | "denied" | "request" | null>(null)
   const [loaded, setLoaded] = createSignal(false)
+  const sticky = createStickyHistoryFollow(true)
   let cursor = 0
   let reading = false
-  let historyBox: HTMLElement | undefined
   let pending: DiscussionPost | undefined
   let draftRevision = 0
   let pendingRevision = -1
@@ -80,6 +83,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
     mentions.clear()
     setLoaded(false)
     cursor = 0
+    sticky.resume()
   }
 
   const reconcileAccess = (failure: unknown, joining = false) => {
@@ -114,8 +118,6 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
       if (!current.permissions.read) {
         clearHistory()
       } else {
-        const follow = historyBox
-          && historyBox.scrollHeight - historyBox.scrollTop - historyBox.clientHeight < 80
         do {
           const page = await discussionGuestService.read(group, credential, cursor, controller.signal)
           if (controller.signal.aborted || token() !== credential) return
@@ -127,9 +129,6 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
           setMessages(previous => [...previous, ...page.messages])
           if (cursor >= page.last_sequence) break
         } while (!controller.signal.aborted)
-        if (follow) requestAnimationFrame(() => {
-          if (historyBox) historyBox.scrollTop = historyBox.scrollHeight
-        })
       }
       setError(null)
     } catch (failure) {
@@ -259,37 +258,34 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
       <LanguageSelect />
     </header>
     <div class="flex min-h-0 flex-1 flex-col-reverse sm:flex-row">
-      <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label={text("discussion_guest_messages")}>
+      <section class="@container/discussion flex min-h-0 min-w-0 flex-1 flex-col" aria-label={text("discussion_guest_messages")}>
         <Show when={current().permissions.read} fallback={
           <p class="mx-auto w-full max-w-4xl flex-1 px-5 py-6 text-sm text-muted-foreground">{text("discussion_guest_post_only")}</p>
         }>
-          <div ref={node => { historyBox = node }} class="min-h-0 flex-1 overflow-y-auto">
-            <div class="mx-auto flex max-w-4xl flex-col gap-4 px-5 py-6">
-              <Show when={!messages().length}>
-                <p class="text-sm text-muted-foreground">{text(loaded() ? "discussion_guest_empty" : "discussion_guest_loading")}</p>
-              </Show>
-              <For each={messages()}>{message => {
-                const mine = () => message.author.id === current().member.id
-                return <article data-discussion-guest-message={message.sequence}
-                  class={mine() ? "max-w-[85%] self-end" : "max-w-full self-start"}>
-                  <div class={cn("flex flex-wrap items-center gap-2 text-xs text-muted-foreground", mine() && "justify-end")}>
-                    <span class="text-sm font-semibold text-foreground">{mine() ? text("discussion_guest_you") : message.author.name}</span>
-                    <Show when={message.kind === "agent"}><span class="rounded bg-teal-500/12 px-1.5 text-teal-800 dark:text-teal-200">{text("discussion_guest_agent")}</span></Show>
-                    <Show when={message.kind === "agent" && message.author.role}>
-                      <span class="max-w-full truncate" title={message.author.role}>{message.author.role}</span>
-                    </Show>
-                    <time datetime={message.created_at}>{new Date(message.created_at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })}</time>
-                  </div>
-                  <DiscussionMessageBody message={message} members={members()}
+          <VirtualHistory contentClass="discussion-column" entries={entries()} estimateSize={() => 76} keepVisibleRowPosition
+            followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
+            before={<Show when={!messages().length}>
+              <p class="text-sm text-muted-foreground">{text(loaded() ? "discussion_guest_empty" : "discussion_guest_loading")}</p>
+            </Show>}
+            renderEntry={entry => {
+              const message = () => entry().message
+              const mine = () => message().author.id === current().member.id
+              return <article class={cn("min-w-0 py-4", entry().key !== entries()[0]?.key && "border-t border-border/70")}
+                data-discussion-guest-message={message().sequence}>
+                <div class={cn("min-w-0", mine() && "ml-auto w-fit max-w-[85%]")}>
+                  <DiscussionMessageHeading author={mine() ? text("discussion_guest_you") : message().author.name} own={mine()}
+                    role={message().kind === "agent" ? message().author.role : undefined}
+                    badge={message().kind === "agent" ? text("discussion_guest_agent") : undefined}
+                    createdAt={message().created_at} time={new Date(message().created_at).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" })} />
+                  <DiscussionMessageBody message={message()} members={members()}
                     class={mine() ? "user-message-surface rounded-2xl px-3.5 py-2" : undefined} />
-                </article>
-              }}</For>
-            </div>
-          </div>
+                </div>
+              </article>
+            }} />
         </Show>
-        <Show when={error()}><p role="alert" class="px-5 py-2 text-sm text-destructive">{errorText()}</p></Show>
+        <Show when={error()}><p role="alert" class="discussion-column py-2 text-sm text-destructive">{errorText()}</p></Show>
         <Show when={current().permissions.post}>
-          <form class="mx-auto grid w-full max-w-4xl gap-2 px-5 pb-4" onSubmit={send}>
+          <form class="discussion-column grid shrink-0 gap-2 pb-4" onSubmit={send}>
             <Show when={current().permissions.read}>
               <DiscussionRecipientChips members={mentions.selected()}
                 label={name => text("discussion_clear_mention", { v0: name })} onRemove={id => editRecipients(() => mentions.remove(id))} />
