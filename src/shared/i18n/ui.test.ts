@@ -108,6 +108,22 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Enable debug", "Enabled", "Disabled", "Skill state saved", "Failed to save skill state"],
+    ["zh-CN", "启用 debug", "已启用", "已禁用", "技能状态已保存", "保存技能状态失败"],
+    ["zh-TW", "啟用 debug", "已啟用", "已停用", "已儲存技能狀態", "無法儲存技能狀態"],
+    ["ja-JP", "debug を有効にする", "有効", "無効", "スキルの状態を保存しました", "スキルの状態を保存できませんでした"],
+    ["fr-FR", "Activer debug", "Activée", "Désactivée", "État de la compétence enregistré", "Impossible d’enregistrer l’état de la compétence"],
+    ["hi-IN", "debug को सक्षम करें", "सक्षम", "अक्षम", "स्किल की स्थिति सहेज दी गई", "स्किल की स्थिति सहेजी नहीं जा सकी"],
+  ] as const)("localizes skill names, states and save feedback in %s", async (locale, name, enabled, disabled, saved, failed) => {
+    await changeLocale(locale)
+    expect(uiText("enable_57077dfa", { v0: "debug" })).toBe(name)
+    expect(uiText("skill_state_enabled")).toBe(enabled)
+    expect(uiText("skill_state_disabled")).toBe(disabled)
+    expect(uiText("skill_state_saved")).toBe(saved)
+    expect(uiText("failed_to_save_skill_state_369d373b")).toBe(failed)
+  })
+
+  it.each([
     ["LLM error: API error: HTTP 400 Bad Request: bad tool schema", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: Anthropic API error: HTTP 400 Bad Request: unsupported parameter", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: HTTP 401 Unauthorized: invalid credentials", "模型服务拒绝了访问", "检查服务商凭据和模型访问权限后再试。"],

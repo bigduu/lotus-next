@@ -17,6 +17,11 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     message_delete_pending: "Suppression…",
     message_delete_failed: "Impossible de supprimer ce message. Réessayez ou annulez.",
     message_delete_unavailable: "Ce message ne peut plus être supprimé.",
+    enable_57077dfa: "Activer {{v0}}",
+    skill_state_enabled: "Activée",
+    skill_state_disabled: "Désactivée",
+    skill_state_saved: "État de la compétence enregistré",
+    failed_to_save_skill_state_369d373b: "Impossible d’enregistrer l’état de la compétence",
   },
   app: {
     ...enTranslation.app,

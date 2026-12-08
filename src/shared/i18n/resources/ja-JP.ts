@@ -17,6 +17,11 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     message_delete_pending: "削除中…",
     message_delete_failed: "このメッセージを削除できませんでした。再試行するか、キャンセルしてください。",
     message_delete_unavailable: "このメッセージは現在削除できません。",
+    enable_57077dfa: "{{v0}} を有効にする",
+    skill_state_enabled: "有効",
+    skill_state_disabled: "無効",
+    skill_state_saved: "スキルの状態を保存しました",
+    failed_to_save_skill_state_369d373b: "スキルの状態を保存できませんでした",
   },
   app: {
     ...enTranslation.app,
