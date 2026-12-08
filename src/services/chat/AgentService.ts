@@ -1983,7 +1983,7 @@ export class AgentClient {
   async deleteSessionMessage(sessionId: string, messageId: string): Promise<void> {
     const encodedSessionId = encodeURIComponent(sessionId);
     const encodedMessageId = encodeURIComponent(messageId);
-    await apiClient.delete(`sessions/${encodedSessionId}/messages/${encodedMessageId}`);
+    await apiClient.deleteOnce(`sessions/${encodedSessionId}/messages/${encodedMessageId}`);
   }
 
   /**

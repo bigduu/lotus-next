@@ -4,6 +4,20 @@ type EnTranslation = EnUsTranslation["translation"];
 
 const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
+  ui: {
+    ...enTranslation.ui,
+    cancel_2cd0f3be: "Annuler",
+    delete_2f9daa82: "Supprimer",
+    more_message_actions_cecaef80: "Plus d’actions pour ce message",
+    message_delete_title: "Supprimer ce message ?",
+    message_delete_description: "Seul le message sélectionné sera supprimé définitivement.",
+    message_delete_image_preview: "Message avec une image",
+    message_delete_confirm: "Supprimer le message",
+    message_delete_retry: "Réessayer la suppression",
+    message_delete_pending: "Suppression…",
+    message_delete_failed: "Impossible de supprimer ce message. Réessayez ou annulez.",
+    message_delete_unavailable: "Ce message ne peut plus être supprimé.",
+  },
   app: {
     ...enTranslation.app,
     loading: "Chargement...",
