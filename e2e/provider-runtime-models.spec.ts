@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { settingsSurface } from "./support/settingsNavigation.js"
 
 const openProviders = async (page: Page) => {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
@@ -92,7 +93,7 @@ for (const action of ["add", "edit"] as const) {
       const customModel = page.getByRole("textbox", { name: "自定义模型 ID", exact: true })
       const defaultModel = page.getByRole("combobox", { name: "默认模型(可选)", exact: true })
       const overrides = page.getByRole("textbox", { name: /^请求覆写/ })
-      const save = page.getByRole("button", { name: "保存", exact: true })
+      const save = settingsSurface(page).getByRole("button", { name: "保存", exact: true })
       const pending = page.getByRole("button", { name: "保存中…", exact: true })
       const submittedLabel = "Submitted relay"
       const submittedBaseUrl = "https://relay.example.test/v1"
