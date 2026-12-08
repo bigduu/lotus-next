@@ -1650,8 +1650,7 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     await expect(providerType).toHaveText("OpenAI");
     await expect(selectContent).toHaveCount(0);
 
-    const nameInput = page.getByLabel("名称", { exact: true });
-    await nameInput.fill(providerLabel);
+    await settings.getByLabel("名称", { exact: true }).fill(providerLabel);
     await page.getByLabel("API Key", { exact: true }).fill(apiKey);
     await page
       .getByLabel("Base URL(可选)", { exact: true })
@@ -1672,9 +1671,7 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === fetchModelsPath,
     );
-    await nameInput
-      .locator("..")
-      .locator("..")
+    await settings
       .getByRole("button", { name: "保存", exact: true })
       .click();
 

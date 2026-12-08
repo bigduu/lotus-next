@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { settingsSurface } from "./support/settingsNavigation.js"
 
 const openProviders = async (page: Page) => {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
@@ -12,6 +13,155 @@ const openProviders = async (page: Page) => {
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("providers")
   else await page.getByRole("button", { name: "提供方", exact: true }).click()
+}
+
+for (const action of ["add", "edit"] as const) {
+  for (const outcome of ["success", "failure"] as const) {
+    test(`provider save freezes the ${action} draft during a delayed ${outcome}`, async ({ page }) => {
+      await page.addInitScript(() => {
+        localStorage.setItem("bodhi_onboarded_v1", "1")
+        localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+      })
+      const observation = await installArtifactRuntime(page, standaloneScenario)
+      const original = {
+        id: "fixture-provider", type: "openai", label: "Configured provider", enabled: true,
+        config: { model: "fixture-model", api_key: "****...****", runtime_models: ["fixture-model"] },
+        experiments: { litellm_wire_types: false },
+      }
+      const instances = [original]
+      const writes: Array<{ label: string; config: Record<string, unknown> }> = []
+      let releaseSave!: () => void
+      const saveResponse = new Promise<void>((resolve) => { releaseSave = resolve })
+      let refreshingCatalog = false
+      let releaseCatalog!: () => void
+      const catalogResponse = new Promise<void>((resolve) => { releaseCatalog = resolve })
+      const providerEndpoint = "**/api/v1/bamboo/settings/provider-instances"
+      await page.route(providerEndpoint, (route) => route.request().method() === "GET"
+        ? route.fulfill({ json: {
+          default_provider_instance_id: original.id, instances,
+          defaults: { chat: { provider: original.id, model: "fixture-model" } },
+          features: { provider_model_ref: true },
+        } })
+        : route.fallback())
+      await page.route(action === "add" ? providerEndpoint : `${providerEndpoint}/${original.id}`, async (route) => {
+        if (route.request().method() === "GET") return route.fallback()
+        expect(route.request().method()).toBe(action === "add" ? "POST" : "PUT")
+        const request = route.request().postDataJSON()
+        writes.push(request)
+        if (writes.length === 1) {
+          await saveResponse
+          if (outcome === "failure") return route.fulfill({ status: 422, json: { error: "Fixture rejected the save" } })
+        }
+        const saved = {
+          ...original, ...request, id: action === "add" ? "created-provider" : original.id,
+          config: { ...request.config, api_key: "****...****" },
+        }
+        if (action === "add") instances.push(saved)
+        else instances[0] = saved
+        await route.fulfill({ json: saved })
+      })
+      await page.route("**/api/v1/bamboo/provider-catalog/fetch-models", (route) =>
+        route.fulfill({ json: { fetched: [{ provider: "created-provider", models: [] }] } }))
+      if (action === "edit") {
+        await page.route("**/api/v1/bamboo/provider-catalog", async (route) => {
+          if (instances[0].label !== original.label) {
+            refreshingCatalog = true
+            await catalogResponse
+          }
+          return route.fallback()
+        })
+      }
+
+      const editProvider = (label: string) => page.locator("li")
+        .filter({ hasText: label }).getByRole("button", { name: "编辑", exact: true })
+      await page.goto(standaloneScenario.entryUrl)
+      await openProviders(page)
+      const type = page.getByRole("combobox", { name: "提供方类型", exact: true })
+      if (action === "add") {
+        await page.getByRole("button", { name: "新增", exact: true }).click()
+        await type.click()
+        await page.getByRole("option", { name: "OpenAI", exact: true }).click()
+      } else {
+        await editProvider(original.label).click()
+      }
+
+      const name = page.getByRole("textbox", { name: "名称", exact: true })
+      const baseUrl = page.getByRole("textbox", { name: "Base URL(可选)", exact: true })
+      const apiKey = page.getByLabel("API Key", { exact: true })
+      const enabled = page.getByRole("switch", { name: "启用该实例", exact: true })
+      const preset = page.getByRole("button", { name: /^厂商预设 / })
+      const customModel = page.getByRole("textbox", { name: "自定义模型 ID", exact: true })
+      const defaultModel = page.getByRole("combobox", { name: "默认模型(可选)", exact: true })
+      const overrides = page.getByRole("textbox", { name: /^请求覆写/ })
+      const save = settingsSurface(page).getByRole("button", { name: "保存", exact: true })
+      const pending = page.getByRole("button", { name: "保存中…", exact: true })
+      const submittedLabel = "Submitted relay"
+      const submittedBaseUrl = "https://relay.example.test/v1"
+      const submittedKey = "fixture-provider-key"
+      const submittedModel = "local/fixture-model"
+      const submittedOverrides = '{"common":{"headers":{"X-Fixture":"saved"}}}'
+      const otherFields = [baseUrl, apiKey, enabled, preset, customModel, defaultModel, overrides]
+
+      await name.fill(submittedLabel)
+      await baseUrl.fill(submittedBaseUrl)
+      await apiKey.fill(submittedKey)
+      await customModel.fill(submittedModel)
+      await customModel.press("Enter")
+      await defaultModel.fill(submittedModel)
+      await page.getByRole("button", { name: "高级设置", exact: true }).click()
+      await overrides.fill(submittedOverrides)
+      await save.focus()
+      await page.keyboard.press("Enter")
+      try {
+        await expect.poll(() => writes.length).toBe(1)
+        expect(writes[0]).toMatchObject({ label: submittedLabel, config: {
+          base_url: submittedBaseUrl, model: submittedModel, request_overrides: JSON.parse(submittedOverrides),
+        } })
+        await expect(name).toBeDisabled({ timeout: 2_000 })
+        const cancel = page.getByRole("button", { name: "取消", exact: true })
+        await Promise.all([...otherFields, type, pending, cancel].map((control) => expect(control).toBeDisabled()))
+        await expect(page.getByRole("checkbox", { name: submittedModel, exact: true })).toBeDisabled()
+        await expect(page.getByRole("combobox", { name: `${submittedModel} 的 Vision 支持`, exact: true })).toBeDisabled()
+        if (action === "edit") await expect(page.getByRole("switch", { name: "LiteLLM 协议适配", exact: true })).toBeDisabled()
+        await expect(pending).toBeFocused()
+        await page.keyboard.press("Enter")
+        expect(writes).toHaveLength(1)
+      } finally {
+        releaseSave()
+      }
+
+      let savedLabel = submittedLabel
+      if (outcome === "failure") {
+        await expect(page.getByRole("alert").filter({ hasText: /Failed to (create|update) provider instance/ })).toBeVisible()
+        await expect(save).toBeFocused()
+        await Promise.all([name, ...otherFields].map((control) => expect(control).toBeEnabled()))
+        await expect(name).toHaveValue(submittedLabel)
+        await expect(baseUrl).toHaveValue(submittedBaseUrl)
+        await expect(apiKey).toHaveValue(submittedKey)
+        await expect(defaultModel).toHaveValue(submittedModel)
+        await expect(overrides).toHaveValue(submittedOverrides)
+        savedLabel = "Corrected relay"
+        await name.fill(savedLabel)
+        await save.click()
+        await expect.poll(() => writes.length).toBe(2)
+        expect(writes[1]).toMatchObject({ label: savedLabel, config: { base_url: submittedBaseUrl, model: submittedModel } })
+      }
+      if (action === "edit") {
+        try {
+          await expect.poll(() => refreshingCatalog).toBe(true)
+          await expect(editProvider(savedLabel)).toBeVisible({ timeout: 2_000 })
+        } finally {
+          releaseCatalog()
+        }
+        await editProvider(savedLabel).click()
+      }
+      await expect(name).toHaveValue(savedLabel)
+      await expect(baseUrl).toHaveValue(submittedBaseUrl)
+      await expect(save).toBeEnabled()
+      expect(writes).toHaveLength(outcome === "failure" ? 2 : 1)
+      expect(observation.pageErrors).toEqual([])
+    })
+  }
 }
 
 test("new provider offers only the three general provider types", async ({ page }, testInfo) => {
