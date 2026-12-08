@@ -302,7 +302,14 @@ export class SettingsService {
    * Create a new provider instance.
    */
   async createProviderInstance(request: CreateProviderInstanceRequest): Promise<ProviderInstance> {
-    return apiClient.post<ProviderInstance>("/bamboo/settings/provider-instances", request);
+    return apiClient.postOnce<ProviderInstance>("/bamboo/settings/provider-instances", request);
+  }
+
+  async getProviderCreateOperation(operationId: string): Promise<unknown> {
+    return apiClient.get(
+      `/bamboo/settings/provider-instances/operations/${encodeURIComponent(operationId)}`,
+      { cache: "no-store" },
+    );
   }
 
   /**

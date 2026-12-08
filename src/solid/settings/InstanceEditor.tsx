@@ -36,6 +36,8 @@ interface InstanceEditorProps {
   instance: ProviderInstance | null
   onSave: (payload: InstanceSavePayload) => Promise<void>
   onCancel: () => void
+  locked?: boolean
+  submitLabel?: string
   modelOptions?: readonly ProviderModelDescriptor[]
   initialRuntimeModels?: readonly string[]
   defaults?: DefaultsConfig
@@ -70,9 +72,10 @@ export function InstanceEditor(props: InstanceEditorProps) {
   const [error, setError] = createSignal<string | null>(null)
   const [presetId, setPresetId] = createSignal("")
   const litellmId = createUniqueId()
+  const locked = () => saving() || props.locked === true
 
   const changeDraft = (change: (current: Draft) => Draft) => {
-    if (!saving()) setDraft(change)
+    if (!locked()) setDraft(change)
   }
   const patch = (changes: Partial<Draft>) => changeDraft((current) => ({ ...current, ...changes }))
   const edit = () => props.instance !== null
@@ -97,7 +100,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
   })
 
   const applyPreset = (id: string) => {
-    if (saving()) return
+    if (locked()) return
     if (id === UNSET) { setPresetId(""); return }
     const matching = VENDOR_PRESETS.find((candidate) => candidate.id === id)
     if (!matching || (edit() && matching.provider_type !== type())) return
@@ -109,7 +112,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
   }
 
   const submit = async () => {
-    if (saving()) return
+    if (locked()) return
     const instance = props.instance
     const value = draft()
     if (instance) {
@@ -148,12 +151,12 @@ export function InstanceEditor(props: InstanceEditorProps) {
 
   return (
     <div class="space-y-2.5 rounded-lg border bg-muted/30 p-3">
-      <fieldset disabled={saving()} aria-busy={saving() ? "true" : undefined} class="min-w-0 space-y-2.5">
+      <fieldset disabled={locked()} aria-busy={saving() ? "true" : undefined} class="min-w-0 space-y-2.5">
         <div>
           <span class="mb-1 block text-xs text-muted-foreground">
             {text("vendor_preset_optional_fills_the_form_without_being_sav_b2935f04")}
           </span>
-          <Select label={text("vendor_preset_65edf224")} class="w-full" value={presetId() || UNSET} disabled={saving()}
+          <Select label={text("vendor_preset_65edf224")} class="w-full" value={presetId() || UNSET} disabled={locked()}
             onValueChange={applyPreset}
             options={[
               { value: UNSET, label: text("no_preset_64c25942") },
@@ -168,10 +171,10 @@ export function InstanceEditor(props: InstanceEditorProps) {
           <span class="mb-1 block text-xs text-muted-foreground">
             {text("type_ba40014f")}{edit() ? text("cannot_be_changed_after_creation_0f2775dc") : ""}
           </span>
-          <Select selectOnly label={text("provider_type_6c9c029c")} class="w-full" value={type()} disabled={edit() || saving()}
+          <Select selectOnly label={text("provider_type_6c9c029c")} class="w-full" value={type()} disabled={edit() || locked()}
             options={(edit() ? [type()] : PROVIDER_KINDS).map((value) => ({ value, label: PROVIDER_LABELS[value] ?? value }))}
             onValueChange={(value) => {
-              if (saving()) return
+              if (locked()) return
               setPresetId("")
               patch({ type: value as NewProviderKind })
             }} />
@@ -181,7 +184,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
           placeholder={text("e_g_my_c85274e7", { v0: PROVIDER_LABELS[type()] })} />
         <div class="flex items-center justify-between rounded-md border bg-background px-2.5 py-2">
           <span class="text-sm">{text("enable_this_instance_271435c3")}</span>
-          <Switch aria-label={text("enable_this_instance_271435c3")} checked={draft().enabled} disabled={saving()}
+          <Switch aria-label={text("enable_this_instance_271435c3")} checked={draft().enabled} disabled={locked()}
             onCheckedChange={(enabled) => patch({ enabled })} />
         </div>
         <Field label="API Key" type="password" value={draft().apiKey} onChange={(apiKey) => patch({ apiKey })}
@@ -193,7 +196,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
           <div>
             <span class="mb-1 block text-xs text-muted-foreground">{text("upstream_target_optional_df6cf793")}</span>
             <Select label={text("upstream_target_optional_df6cf793")} class="w-full"
-              value={draft().targetProvider || UNSET} disabled={saving()}
+              value={draft().targetProvider || UNSET} disabled={locked()}
               onValueChange={(value) => patch({ targetProvider: value === UNSET ? "" : value })}
               options={[
                 { value: UNSET, label: text("not_set_2f5f1d6f") },
@@ -207,7 +210,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
           value={draft().runtimeModels}
           onChange={(runtimeModels) => patch({ runtimeModels })}
           candidates={props.modelOptions ?? []}
-          onFetchModels={edit() && !connectionChanged() && !saving() ? props.onFetchModels : undefined}
+          onFetchModels={edit() && !connectionChanged() && !locked() ? props.onFetchModels : undefined}
           fetchingModels={props.fetchingModels}
           fetchModelsNotice={props.fetchModelsNotice}
           fetchModelsHint={!edit() ? text("runtime_models_fetch_save_first")
@@ -220,12 +223,12 @@ export function InstanceEditor(props: InstanceEditorProps) {
           }))}
         />
         <EditableModelCombobox label={text("default_model_optional_d2c2a9cc")}
-          value={draft().model} onChange={(model) => patch({ model })} models={defaultModelOptions()} disabled={saving()}
+          value={draft().model} onChange={(model) => patch({ model })} models={defaultModelOptions()} disabled={locked()}
           placeholder={preset()?.suggested_models.join(", ") ?? "glm-5.2"} />
         <div>
           <span class="mb-1 block text-xs text-muted-foreground">{text("reasoning_level_optional_2191ceaa")}</span>
           <Select label={text("reasoning_level_optional_2191ceaa")} class="w-full"
-            value={draft().reasoningEffort || UNSET} disabled={saving()}
+            value={draft().reasoningEffort || UNSET} disabled={locked()}
             onValueChange={(value) => patch({ reasoningEffort: value === UNSET ? "" : value })}
             options={[{ value: UNSET, label: text("default_unspecified_1c38331c") },
               ...REASONING.map(([value, label]) => ({ value, label: text(label) }))]} />
@@ -278,7 +281,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
                 <label for={litellmId} class="block text-sm font-medium">{text("provider_experiments_litellm")}</label>
                 <p id={`${litellmId}-hint`} class="text-xs text-muted-foreground">{text("provider_experiments_litellm_hint")}</p>
               </div>
-              <Switch id={litellmId} aria-describedby={`${litellmId}-hint`} disabled={saving()}
+              <Switch id={litellmId} aria-describedby={`${litellmId}-hint`} disabled={locked()}
                 checked={draft().litellmWireTypes ?? litellmWireTypes()}
                 onCheckedChange={(checked) => patch({ litellmWireTypes: checked === litellmWireTypes() ? undefined : checked })} />
             </div>
@@ -288,12 +291,12 @@ export function InstanceEditor(props: InstanceEditorProps) {
       <Show when={error()}><p role="alert" class="text-xs text-destructive">{error()}</p></Show>
       <span role="status" class="sr-only">{saving() ? text("saving_ff509c9b") : ""}</span>
       <div class="flex justify-end gap-2 pt-1">
-        <Button type="button" size="sm" variant="secondary" onClick={props.onCancel} disabled={saving()}>
+        <Button type="button" size="sm" variant="secondary" onClick={props.onCancel} disabled={locked()}>
           {text("cancel_2cd0f3be")}
         </Button>
-        <Button type="button" size="sm" onClick={() => void submit()} aria-disabled={saving() ? "true" : undefined}
+        <Button type="button" size="sm" onClick={() => void submit()} aria-disabled={locked() ? "true" : undefined}
           class="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
-          {text(saving() ? "saving_ff509c9b" : "save_a3030bf8")}
+          {saving() ? text("saving_ff509c9b") : props.submitLabel ?? text("save_a3030bf8")}
         </Button>
       </div>
     </div>

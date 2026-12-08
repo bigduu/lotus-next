@@ -1,10 +1,14 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
 import { serviceFactory } from "@services/common/ServiceFactory"
-import { getErrorMessage } from "@services/api"
+import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
-import { providerStore } from "@shared/store/appStore/slices/providerState"
-import { getRuntimeModelIds, PROVIDER_LABELS, type ProviderInstance } from "@shared/types/providerConfig"
+import {
+  providerStore, UnconfirmedProviderCreate, type CreateProviderInstanceResult, type ProviderCreateAttempt,
+} from "@shared/store/appStore/slices/providerState"
+import {
+  getRuntimeModelIds, PROVIDER_LABELS, type CreateProviderInstanceRequest, type ProviderInstance,
+} from "@shared/types/providerConfig"
 import { cn } from "@/lib/utils"
 import { createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
@@ -16,6 +20,9 @@ import { DefaultsEditor } from "./DefaultsEditor"
 import { InstanceEditor } from "./InstanceEditor"
 import type { InstanceSavePayload } from "./instanceDraft"
 import type { ModelDiscoveryNotice } from "./RuntimeModelsEditor"
+import {
+  newProviderCreateOperationId, readProviderCreateRequest, rememberProviderCreateAttempt, restoreProviderCreateAttempt,
+} from "./providerCreateAttempt"
 
 export function SettingsProviders(props: { onModelReady?: () => void }) {
   const text = createUiText()
@@ -23,6 +30,12 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const snapshot = createMemo(() => state().providerSnapshot ?? state().providerRepairSnapshot)
   const instances = () => snapshot()?.instances ?? []
   const canManage = () => state().providerStatus === "ready" || state().providerStatus === "degraded"
+  const supportsCreateOperations = () => snapshot()?.provider_create_operation_v1 === true
+  const scope = getBackendStorageScope()
+  const pendingCreate = () => {
+    const attempt = state().pendingProviderCreate
+    return attempt?.scope === scope ? attempt : null
+  }
   const [editing, setEditing] = createSignal<string | null>(null)
   const [supportsFirstRun, setSupportsFirstRun] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
@@ -34,12 +47,17 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const [fetchNotice, setFetchNotice] = createSignal<(ModelDiscoveryNotice & { id: string }) | null>(null)
   const [createNotice, setCreateNotice] = createSignal<string | null>(null)
   const [pendingCreatedId, setPendingCreatedId] = createSignal<string | null>(null)
+  const [recoveryError, setRecoveryError] = createSignal(false)
+  const [removedCreate, setRemovedCreate] = createSignal(false)
+  const [resumingCreate, setResumingCreate] = createSignal(false)
   let requestedCatalog = false
 
   const loadInstances = () => providerStore.getState().loadProviderInstances()
   onSettled(() => {
     const status = providerStore.getState().providerStatus
     if (status !== "loading") void loadInstances().catch(() => undefined)
+    const pending = restoreProviderCreateAttempt()
+    if (pending?.operationId && pending.phase === "unconfirmed") void checkCreate(pending)
     let active = true
     void serviceFactory.getSetupStatus().then((setup) => {
       if (active) setSupportsFirstRun(setup.model_setup_in_app === true)
@@ -97,11 +115,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     }
   }
 
-  const createInstance = async (value: InstanceSavePayload) => {
-    if (value.type === "bodhi") return
-    const result = await providerStore.getState().createProviderInstance({
-      type: value.type, label: value.label, enabled: value.enabled, config: value.config,
-    })
+  const finishCreate = async (result: CreateProviderInstanceResult) => {
     setAdding(false)
     if (!result.responseValid || !result.instance) {
       setPendingCreatedId(null)
@@ -124,6 +138,117 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       ? "was_saved_but_the_reloaded_list_has_not_confirmed_it_mo_ff5cbaca"
       : "was_saved_but_the_instance_list_could_not_be_reloaded_m_673d8238", { v0: created.label }))
   }
+
+  const checkCreate = async (attempt: ProviderCreateAttempt) => {
+    if (attempt.phase !== "unconfirmed" || providerStore.getState().pendingProviderCreate !== attempt) return
+    const checking: ProviderCreateAttempt = { ...attempt, phase: "checking", checked: false }
+    rememberProviderCreateAttempt(checking)
+    setRecoveryError(false)
+    try {
+      if (!checking.operationId) {
+        await loadInstances()
+        rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed", checked: true })
+        return
+      }
+
+      const receipt = await providerStore.getState().getProviderCreateOperation(checking.operationId)
+      if (!receipt) {
+        rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed", checked: true })
+        return
+      }
+
+      if (!receipt.present) {
+        rememberProviderCreateAttempt(null)
+        setAdding(false)
+        setRemovedCreate(true)
+        return
+      }
+
+      const refreshed = await loadInstances()
+      const instance = refreshed.instances.find((provider) => provider.id === receipt.instanceId)
+      if (!instance) throw new Error("Saved provider is absent from the refreshed list")
+      rememberProviderCreateAttempt(null)
+      await finishCreate({ instance, responseValid: true, authorityRefreshed: true, instanceConfirmed: true })
+    } catch {
+      setRecoveryError(true)
+      rememberProviderCreateAttempt({ ...checking, phase: "unconfirmed" })
+    }
+  }
+
+  const submitCreate = async (
+    attempt: ProviderCreateAttempt,
+    request: CreateProviderInstanceRequest,
+    firstSubmission: boolean,
+  ) => {
+    const sending: ProviderCreateAttempt = { ...attempt, hasRequest: true, phase: "saving", checked: false }
+    rememberProviderCreateAttempt(sending, request)
+    setRecoveryError(false)
+    setResumingCreate(false)
+    setRemovedCreate(false)
+
+    let result: CreateProviderInstanceResult | undefined
+    let canRetryOriginal = true
+    try {
+      result = await providerStore.getState().createProviderInstance(request)
+    } catch (error) {
+      if (!(error instanceof UnconfirmedProviderCreate)) {
+        if (firstSubmission) {
+          rememberProviderCreateAttempt(null)
+          throw error
+        }
+        // A refused replay allows re-entering the request with the same ID.
+        // Only Bamboo can decide whether a changed payload conflicts.
+        canRetryOriginal = false
+      }
+    }
+
+    if (result && (!attempt.operationId || result.instanceConfirmed)) {
+      rememberProviderCreateAttempt(null)
+      await finishCreate(result)
+      return
+    }
+
+    const unconfirmed: ProviderCreateAttempt = { ...sending, hasRequest: canRetryOriginal, phase: "unconfirmed" }
+    rememberProviderCreateAttempt(unconfirmed)
+    if (unconfirmed.operationId) await checkCreate(unconfirmed)
+  }
+
+  const createInstance = async (value: InstanceSavePayload) => {
+    if (value.type === "bodhi") return
+    const request: CreateProviderInstanceRequest = {
+      type: value.type, label: value.label, enabled: value.enabled, config: value.config,
+    }
+    const current = providerStore.getState().pendingProviderCreate
+    if (current) {
+      if (current.scope !== scope || !resumingCreate() || !current.operationId
+        || current.phase !== "unconfirmed" || !current.checked) return
+      await submitCreate(current, { ...request, operation_id: current.operationId }, false)
+      return
+    }
+    const operationId = supportsCreateOperations() ? newProviderCreateOperationId() : null
+    if (operationId) request.operation_id = operationId
+    await submitCreate({ scope, operationId, hasRequest: true, phase: "saving", checked: false }, request, true)
+  }
+
+  const retryCreate = (attempt: ProviderCreateAttempt) => {
+    if (attempt !== providerStore.getState().pendingProviderCreate || !attempt.operationId || !attempt.checked
+      || attempt.phase !== "unconfirmed" || !supportsCreateOperations()) return
+    const request = readProviderCreateRequest(attempt)
+    if (request) {
+      void submitCreate(attempt, request, false)
+      return
+    }
+    setResumingCreate(true)
+    setAdding(true)
+  }
+
+  const finishLegacyReview = (attempt: ProviderCreateAttempt) => {
+    if (attempt !== providerStore.getState().pendingProviderCreate || attempt.operationId
+      || attempt.phase !== "unconfirmed" || !attempt.checked) return
+    rememberProviderCreateAttempt(null)
+    setRecoveryError(false)
+  }
+
   const retryLoad = async () => {
     setListError(null)
     try {
@@ -192,7 +317,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     <div class="space-y-3">
       <div class="flex items-center justify-between">
         <p class="text-xs text-muted-foreground">{text("configure_llm_providers_api_keys_and_available_models_4caf6573")}</p>
-        <Show when={!adding() && canManage() && !createNotice()}>
+        <Show when={!adding() && canManage() && !createNotice() && !pendingCreate()}>
           <Button size="sm" variant="secondary" onClick={() => setAdding(true)}>
             <Plus class="size-4" />{text("add_0006d696")}
           </Button>
@@ -223,8 +348,44 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
         </div>
       </Show>
       <Show when={listError()}><p role="alert" class="text-xs text-destructive">{listError()}</p></Show>
-      <Show when={adding() && canManage()}>
-        <InstanceEditor instance={null} onCancel={() => setAdding(false)} onSave={createInstance} />
+      <Show when={removedCreate()}>
+        <p role="status" class="text-xs text-muted-foreground">{text("provider_create_removed")}</p>
+      </Show>
+      <Show when={pendingCreate() && (pendingCreate()?.phase !== "saving" || !adding()) ? pendingCreate() : null}>{(attempt) => (
+        <div class="space-y-2 rounded-lg border p-3">
+          <p role="status" class="text-xs text-muted-foreground">
+            {text(attempt().phase === "saving" ? "saving_ff509c9b"
+              : attempt().phase === "checking" ? "provider_create_checking"
+                : !attempt().operationId ? "provider_create_legacy"
+                  : resumingCreate() ? "provider_create_resume_hint"
+                    : attempt().checked ? "provider_create_absent" : "provider_create_unconfirmed")}
+          </p>
+          <Show when={recoveryError()}>
+            <p role="alert" class="text-xs text-destructive">{text("provider_create_check_failed")}</p>
+          </Show>
+          <Show when={attempt().phase === "unconfirmed" && !resumingCreate()}>
+            <div class="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="secondary" onClick={() => void checkCreate(attempt())}>
+                {text(attempt().operationId ? "provider_create_check" : "reload_7bdd5ce1")}
+              </Button>
+              <Show when={attempt().operationId && attempt().checked && supportsCreateOperations()}>
+                <Button type="button" size="sm" onClick={() => retryCreate(attempt())}>
+                  {text(attempt().hasRequest ? "provider_create_retry_original" : "provider_create_resume")}
+                </Button>
+              </Show>
+              <Show when={!attempt().operationId && attempt().checked && canManage()}>
+                <Button type="button" size="sm" onClick={() => finishLegacyReview(attempt())}>
+                  {text("provider_create_legacy_done")}
+                </Button>
+              </Show>
+            </div>
+          </Show>
+        </div>
+      )}</Show>
+      <Show when={adding() && (canManage() || !!pendingCreate())}>
+        <InstanceEditor instance={null} locked={!canManage() || (!!pendingCreate() && !resumingCreate())}
+          submitLabel={resumingCreate() ? text("provider_create_retry_original") : undefined}
+          onCancel={() => { setResumingCreate(false); setAdding(false) }} onSave={createInstance} />
       </Show>
 
       <Show when={canManage()}>
