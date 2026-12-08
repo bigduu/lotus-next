@@ -36,6 +36,9 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     skill_state_disabled: "अक्षम",
     skill_state_saved: "स्किल की स्थिति सहेज दी गई",
     failed_to_save_skill_state_369d373b: "स्किल की स्थिति सहेजी नहीं जा सकी",
+    last_updated_5d5c7605: " · अंतिम अपडेट {{v0}}",
+    metrics_data_unavailable: "डेटा उपलब्ध नहीं है",
+    metrics_showing_previous_data: "पहले लोड किया गया डेटा दिखाया जा रहा है",
   },
   app: {
     ...enTranslation.app,

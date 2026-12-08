@@ -2336,6 +2336,8 @@ export const uiEnUs = {
   "end_date_895cd52f": "End date",
   "refreshes_every_30_seconds_while_visible_e02cda1f": "Refreshes every 30 seconds while visible",
   "last_updated_5d5c7605": " · Last updated {{v0}}",
+  "metrics_data_unavailable": "Data unavailable",
+  "metrics_showing_previous_data": "Showing previously loaded data",
   "could_not_load_ca2335da": "Could not load —",
   "overview_a33db573": "Overview",
   "token_trend_last_1cbf2e73": "Token trend (last",

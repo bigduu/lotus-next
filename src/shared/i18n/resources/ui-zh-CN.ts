@@ -2334,6 +2334,8 @@ export const uiZhCn = {
   "end_date_895cd52f": "结束日期",
   "refreshes_every_30_seconds_while_visible_e02cda1f": "面板可见时每 30 秒自动刷新",
   "last_updated_5d5c7605": " · 上次更新 {{v0}}",
+  "metrics_data_unavailable": "数据暂不可用",
+  "metrics_showing_previous_data": "显示此前加载的数据",
   "could_not_load_ca2335da": "加载失败 —",
   "overview_a33db573": "总览",
   "token_trend_last_1cbf2e73": "Token 趋势(近",

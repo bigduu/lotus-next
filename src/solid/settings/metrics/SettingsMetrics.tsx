@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { RefreshCw } from "@lucide/solid"
 import { cn } from "@/lib/utils"
@@ -8,7 +8,7 @@ import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 import { Skeleton } from "../../ui/skeleton"
 import { BarList, type BarListItem } from "./BarList"
-import { createMetricsDashboard } from "./createMetricsDashboard"
+import { createMetricsDashboard, type MetricsSectionStatus } from "./createMetricsDashboard"
 import { ForwardEndpointsList } from "./ForwardEndpointsList"
 import { ForwardRequestsTable } from "./ForwardRequestsTable"
 import { createMetricFormatters } from "./format"
@@ -30,13 +30,20 @@ type DateRange = { preset: (typeof PRESETS)[number]["id"] | "custom"; start: str
 const SERIES_CSS =
   ".lnx-metrics{--mx-chat:#2a78d6;--mx-fwd:#1baf7a;--mx-mem:#8a5cd8;--mx-ok:#059669}.dark .lnx-metrics{--mx-chat:#3987e5;--mx-fwd:#199e70;--mx-mem:#9a74e3;--mx-ok:#10b981}"
 
-function MetricPanel(props: { title: string; loading: boolean; placeholder: JSX.Element; children: JSX.Element }) {
+function MetricPanel(props: { title: string; status: MetricsSectionStatus; placeholder: JSX.Element; children: JSX.Element }) {
+  const uiText = createUiText()
   return (
     <section class="min-w-0 rounded-lg border p-3" aria-label={props.title}>
       <h3 class="mb-2 text-xs font-medium text-muted-foreground">{props.title}</h3>
-      <Show when={!props.loading} fallback={props.placeholder}>
-        {props.children}
+      <Show when={props.status === "stale"}>
+        <p class="mb-2 text-xs text-muted-foreground">{uiText("metrics_showing_previous_data")}</p>
       </Show>
+      <Switch fallback={props.children}>
+        <Match when={props.status === "loading"}>{props.placeholder}</Match>
+        <Match when={props.status === "unavailable"}>
+          <p class="text-xs text-muted-foreground">{uiText("metrics_data_unavailable")}</p>
+        </Match>
+      </Switch>
     </section>
   )
 }
@@ -56,8 +63,7 @@ export function SettingsMetrics() {
       days: start ? Math.min(inclusiveDayCount(start, end || todayString()), 365) : 7,
     }
   })
-  const { data, errors, refreshing, lastUpdated, refresh } = createMetricsDashboard(filters)
-  const loading = () => lastUpdated() === null
+  const { data, errors, sectionStatus, refreshing, lastUpdated, refresh } = createMetricsDashboard(filters)
   const noData = () => <p class="text-xs text-muted-foreground">{uiText("no_data_yet_497c8569")}</p>
 
   const modelItems = createMemo<BarListItem[]>(() => {
@@ -154,9 +160,9 @@ export function SettingsMetrics() {
 
       <div
         aria-busy={refreshing() ? "true" : "false"}
-        class={cn("space-y-4 transition-opacity duration-300", refreshing() && !loading() && "opacity-60")}
+        class={cn("space-y-4 transition-opacity duration-300", refreshing() && lastUpdated() !== null && "opacity-60")}
       >
-        <MetricPanel title={uiText("overview_a33db573")} loading={loading()} placeholder={
+        <MetricPanel title={uiText("overview_a33db573")} status={sectionStatus("summary")} placeholder={
           <div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <For each={Array.from({ length: 8 }, (_, index) => index)}>{() => <Skeleton class="h-16 rounded-lg" />}</For>
           </div>
@@ -166,41 +172,41 @@ export function SettingsMetrics() {
 
         <MetricPanel
           title={`${uiText("token_trend_last_1cbf2e73")} ${filters().days} ${uiText("days_6ef2fddf")}`}
-          loading={loading()}
+          status={sectionStatus("timeline")}
           placeholder={<Skeleton class="h-40 rounded-lg" />}
         >
           <TokenTrend points={data().timeline} />
         </MetricPanel>
 
-        <MetricPanel title={uiText("model_distribution_by_tokens_f7a6674f")} loading={loading()} placeholder={<Skeleton class="h-24 rounded-lg" />}>
+        <MetricPanel title={uiText("model_distribution_by_tokens_f7a6674f")} status={sectionStatus("models")} placeholder={<Skeleton class="h-24 rounded-lg" />}>
           <BarList items={modelItems()} emptyText={uiText("no_model_usage_in_this_range_2b5f1863")} />
         </MetricPanel>
 
-        <MetricPanel title={uiText("usage_breakdown_38f4c70c")} loading={loading()} placeholder={<Skeleton class="h-32 rounded-lg" />}>
+        <MetricPanel title={uiText("usage_breakdown_38f4c70c")} status={sectionStatus("usage")} placeholder={<Skeleton class="h-32 rounded-lg" />}>
           <Show when={data().usage} fallback={noData()}>{(usage) => <UsageBreakdown usage={usage()} />}</Show>
         </MetricPanel>
 
-        <MetricPanel title={uiText("forward_endpoint_distribution_by_requests_afb001e2")} loading={loading()} placeholder={<Skeleton class="h-24 rounded-lg" />}>
+        <MetricPanel title={uiText("forward_endpoint_distribution_by_requests_afb001e2")} status={sectionStatus("forwardEndpoints")} placeholder={<Skeleton class="h-24 rounded-lg" />}>
           <ForwardEndpointsList entries={data().forwardEndpoints} />
         </MetricPanel>
 
-        <MetricPanel title={uiText("sync_mismatch_distribution_by_reason_4fc1c9b5")} loading={loading()} placeholder={<Skeleton class="h-24 rounded-lg" />}>
+        <MetricPanel title={uiText("sync_mismatch_distribution_by_reason_4fc1c9b5")} status={sectionStatus("summary")} placeholder={<Skeleton class="h-24 rounded-lg" />}>
           <SyncMismatchBreakdown breakdown={data().summary?.chat.sync_mismatch_breakdown} />
         </MetricPanel>
 
         <MetricPanel
           title={`${uiText("memory_trend_last_26d2aa43")} ${filters().days} ${uiText("days_6ef2fddf")}`}
-          loading={loading()}
+          status={sectionStatus("memoryTimeline")}
           placeholder={<Skeleton class="h-40 rounded-lg" />}
         >
           <MemoryTrend points={data().memoryTimeline} />
         </MetricPanel>
 
-        <MetricPanel title={uiText("recent_sessions_up_to_20_77b385e9")} loading={loading()} placeholder={<Skeleton class="h-40 rounded-lg" />}>
+        <MetricPanel title={uiText("recent_sessions_up_to_20_77b385e9")} status={sectionStatus("sessions")} placeholder={<Skeleton class="h-40 rounded-lg" />}>
           <SessionsTable sessions={data().sessions} />
         </MetricPanel>
 
-        <MetricPanel title={uiText("recent_forward_requests_up_to_50_f23834e1")} loading={loading()} placeholder={<Skeleton class="h-40 rounded-lg" />}>
+        <MetricPanel title={uiText("recent_forward_requests_up_to_50_f23834e1")} status={sectionStatus("forwardRequests")} placeholder={<Skeleton class="h-40 rounded-lg" />}>
           <ForwardRequestsTable requests={data().forwardRequests} />
         </MetricPanel>
       </div>

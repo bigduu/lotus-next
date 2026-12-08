@@ -36,6 +36,9 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     skill_state_disabled: "無効",
     skill_state_saved: "スキルの状態を保存しました",
     failed_to_save_skill_state_369d373b: "スキルの状態を保存できませんでした",
+    last_updated_5d5c7605: " · 最終更新 {{v0}}",
+    metrics_data_unavailable: "データを取得できません",
+    metrics_showing_previous_data: "以前に読み込んだデータを表示しています",
   },
   app: {
     ...enTranslation.app,

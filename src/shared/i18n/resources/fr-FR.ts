@@ -36,6 +36,9 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     skill_state_disabled: "Désactivée",
     skill_state_saved: "État de la compétence enregistré",
     failed_to_save_skill_state_369d373b: "Impossible d’enregistrer l’état de la compétence",
+    last_updated_5d5c7605: " · Dernière mise à jour {{v0}}",
+    metrics_data_unavailable: "Données indisponibles",
+    metrics_showing_previous_data: "Affichage des données chargées précédemment",
   },
   app: {
     ...enTranslation.app,
