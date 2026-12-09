@@ -13,6 +13,8 @@ import { composerControlClassName } from "@/lib/composer/composerStyles"
 import { cn } from "@/lib/utils"
 import { environmentPathName } from "../chat/environment/environmentSources"
 import { repositoryPickerOption } from "./pickerOptions"
+import { effectiveWorktreeRoot, WorktreeDefaultRoot, WorktreeDestination } from "./WorktreeDestination"
+import { WorktreeRootField } from "./WorktreeRootField"
 
 const normalizePath = (path: string | null | undefined) => path?.replace(/\/+$/, "") || "/"
 const folderName = (path: string) => path.split("/").filter(Boolean).at(-1) || path
@@ -44,7 +46,7 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
   const locked = () => props.disabled || Boolean(props.preparedPath)
   const newWorktree = () => props.automatic || Boolean(props.value)
   const validName = () => !props.value || /^[A-Za-z0-9_-]{1,80}$/.test(props.value.name)
-  const target = () => props.value?.root && props.value.name ? `${props.value.root.replace(/\/+$/, "")}/${props.value.name}` : null
+  const defaultRoot = createMemo(() => effectiveWorktreeRoot(current()?.data))
 
   createEffect(
     () => ({ open: open(), projectId: props.projectId, context: context(), revision: revision() }),
@@ -93,7 +95,10 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
             <GitBranch class="size-3.5" />{uiText("chat_worktree_new")}
           </button>
         </div>
-        {props.automatic && !props.value && <p class="text-xs text-muted-foreground">{uiText("chat_worktree_project_default")}</p>}
+        {props.automatic && !props.value && <div class="space-y-1">
+          <p class="text-xs text-muted-foreground">{uiText("chat_worktree_project_default")}</p>
+          <Show when={current()?.data}><WorktreeDefaultRoot root={defaultRoot()} /></Show>
+        </div>}
         {!newWorktree() && <div class="space-y-1 text-xs">
           <p class="font-medium">{uiText("chat_worktree_selected_workspace")}</p>
           <p class="break-all text-muted-foreground">{props.workspacePath || uiText("chat_worktree_default_workspace")}</p>
@@ -120,9 +125,9 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
               {!loading() && current()?.data && !selectedSource() && <p role="alert" class="text-xs text-destructive">{uiText("chat_worktree_source_unavailable")}</p>}
             </div>
             <div class="space-y-1.5">
-              <label for={`${id}-root`} class="text-xs font-medium">{uiText("chat_worktree_root")}</label>
-              <Input id={`${id}-root`} value={selection().root} disabled={locked()} placeholder="/Volumes/External/worktrees" autocomplete="off"
-                onInput={(event) => { if (!locked()) props.onChange({ ...selection(), root: event.currentTarget.value }) }} />
+              <WorktreeRootField id={`${id}-root`} label={uiText("chat_worktree_root")} value={selection().root}
+                disabled={locked()} placeholder="/Volumes/External/worktrees"
+                onChange={(root) => { if (!locked()) props.onChange({ ...selection(), root }) }} />
               <p class="text-xs leading-relaxed text-muted-foreground">{uiText("chat_worktree_root_hint")}</p>
             </div>
             <div class="grid grid-cols-2 gap-3">
@@ -134,8 +139,8 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
                   onInput={(event) => { if (!locked()) props.onChange({ ...selection(), branch: event.currentTarget.value }) }} /></div>
             </div>
             <p id={`${id}-name-hint`} class={`text-xs ${validName() ? "text-muted-foreground" : "text-destructive"}`}>{uiText("chat_worktree_name_hint")}</p>
-            <div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs"><p class="font-medium">{uiText("chat_worktree_target")}</p>
-              <p class="break-all font-mono" data-worktree-target>{target() || uiText("chat_worktree_target_empty")}</p></div>
+            <WorktreeDestination root={selection().root} name={selection().name} defaultRoot={defaultRoot()} disabled={locked() || loading()}
+              onUseDefault={(root) => { if (!locked()) props.onChange({ ...selection(), root }) }} />
             <p class="text-xs leading-relaxed text-muted-foreground">{uiText("chat_worktree_clean_hint")}</p>
           </div>}</Show>
         </>}

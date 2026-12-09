@@ -14,6 +14,8 @@ import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription,
 import { SearchablePicker } from "../ui/searchable-picker"
 import { Switch } from "../ui/switch"
 import { projectPickerOption, repositoryPickerOption } from "./pickerOptions"
+import { effectiveWorktreeRoot, WorktreeDestination } from "./WorktreeDestination"
+import { WorktreeRootField } from "./WorktreeRootField"
 
 export interface WorktreeManagerProps {
   open: boolean
@@ -50,6 +52,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     activeProjects().some((project) => project.id === projectId()) ? projectId() : activeProjects()[0]?.id ?? "",
   )
   const selectedProject = createMemo(() => projects()[selectedProjectId()])
+  const defaultRoot = createMemo(() => effectiveWorktreeRoot(listing(), preferences()))
   const preferenceDisabled = () => loading() || busy() || !preferences()
   let contextVersion = 0
   let actionInFlight = false
@@ -207,12 +210,10 @@ export function WorktreeManager(props: WorktreeManagerProps) {
         )}</Show>
         <div class="min-h-0 space-y-4 overflow-y-auto pr-1" style={{ "max-height": "70dvh" }}>
           <section class="space-y-2 rounded-md border p-3">
-            <label for="worktree-global-root" class="text-sm font-medium">{text("worktrees_global_root")}</label>
-            <div class="flex gap-2">
-              <Input id="worktree-global-root" value={globalRoot()} disabled={preferenceDisabled()}
-                onInput={(event) => setGlobalRoot(event.currentTarget.value)} placeholder="/Volumes/External/worktree" />
+            <WorktreeRootField id="worktree-global-root" label={text("worktrees_global_root")} value={globalRoot()}
+              disabled={preferenceDisabled()} onChange={setGlobalRoot} placeholder="/Volumes/External/worktree">
               <Button variant="outline" disabled={preferenceDisabled()} onClick={() => void saveRoot(false)}>{text("save_a3030bf8")}</Button>
-            </div>
+            </WorktreeRootField>
             <p class="text-xs text-muted-foreground">{text("worktrees_root_hint")}</p>
           </section>
           <section class="space-y-3">
@@ -226,12 +227,10 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                 setProjectId(id)
               }} />
             <Show when={selectedProjectId()}>
-              <label for="worktree-project-root" class="text-sm">{text("worktrees_project_root")}</label>
-              <div class="flex gap-2">
-                <Input id="worktree-project-root" value={projectRoot()} disabled={preferenceDisabled()}
-                  onInput={(event) => setProjectRoot(event.currentTarget.value)} placeholder={text("worktrees_use_global")} />
+              <WorktreeRootField id="worktree-project-root" label={text("worktrees_project_root")} value={projectRoot()}
+                disabled={preferenceDisabled()} onChange={setProjectRoot} placeholder={text("worktrees_use_global")}>
                 <Button variant="outline" disabled={preferenceDisabled()} onClick={() => void saveRoot(true)}>{text("save_a3030bf8")}</Button>
-              </div>
+              </WorktreeRootField>
             </Show>
             <Show when={typeof selectedProject()?.new_chat_worktree === "boolean"}>
               <div class="flex items-start justify-between gap-3">
@@ -305,8 +304,8 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                 <Show when={repository()}>{(path) => (
                   <p class="break-all text-xs text-muted-foreground">{text("chat_worktree_source_head", { path: path() })}</p>
                 )}</Show>
-                <label for="worktree-root" class="text-xs">{text("worktrees_create_root")}</label>
-                <Input id="worktree-root" required value={root()} disabled={busy()} onInput={(event) => setRoot(event.currentTarget.value)} />
+                <WorktreeRootField id="worktree-root" label={text("worktrees_create_root")} value={root()} required disabled={busy()}
+                  onChange={setRoot} />
                 <div class="grid gap-3 sm:grid-cols-2">
                   <div class="space-y-1">
                     <label for="worktree-name" class="text-xs">{text("worktrees_folder")}</label>
@@ -318,7 +317,8 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                     <Input id="worktree-branch" required value={branch()} disabled={busy()} onInput={(event) => setBranch(event.currentTarget.value)} />
                   </div>
                 </div>
-                <p class="text-xs text-muted-foreground">{text("worktrees_target", { path: `${root().replace(/\/$/, "")}/${name()}` })}</p>
+                <WorktreeDestination root={root()} name={name().trim()} defaultRoot={defaultRoot()} disabled={loading() || busy()}
+                  onUseDefault={setRoot} />
                 <Button type="submit" disabled={busy() || !canCreate()}>{text("worktrees_create")}</Button>
               </form>
             </>

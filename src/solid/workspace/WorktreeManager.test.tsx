@@ -6,7 +6,10 @@ import type { ProjectManifest } from "@services/project"
 import type { ProjectWorktrees } from "@services/workspace/WorktreeService"
 
 const mocks = vi.hoisted(() => ({ preferences: vi.fn(), list: vi.fn(), saveRoot: vi.fn(), create: vi.fn(), getProject: vi.fn() }))
-vi.mock("@services/workspace/WorktreeService", () => ({ worktreeService: mocks }))
+vi.mock("@services/workspace/WorktreeService", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@services/workspace/WorktreeService")>(),
+  worktreeService: mocks,
+}))
 vi.mock("@services/project", () => ({ projectService: { getProject: mocks.getProject } }))
 import { WorktreeManager } from "./WorktreeManager"
 
@@ -19,7 +22,7 @@ const compiledPrimitive = vi.hoisted(() => async (name: string) => {
 vi.mock("@kobalte/core/dialog", () => compiledPrimitive("@kobalte/core/dialog"))
 vi.mock("@kobalte/core/popover", () => compiledPrimitive("@kobalte/core/popover"))
 vi.mock("@kobalte/core/switch", () => compiledPrimitive("@kobalte/core/switch"))
-vi.mock("@lucide/solid", () => ({ Check: () => null, ChevronDown: () => null, GitBranch: () => null, RefreshCw: () => null,
+vi.mock("@lucide/solid", () => ({ Check: () => null, ChevronDown: () => null, Folder: () => null, GitBranch: () => null, RefreshCw: () => null,
   Search: () => null, X: () => null }))
 
 const project = { id: "project-a", name: "Zenith", status: "active", project_path: "/repo", workspace_bindings: [], revision: 7 } as unknown as ProjectManifest

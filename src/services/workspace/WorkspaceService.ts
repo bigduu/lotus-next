@@ -111,10 +111,8 @@ export class WorkspaceService {
   /**
    * Browse folder contents
    */
-  async browseFolder(path?: string): Promise<BrowseFolderResponse> {
-    return apiClient.post<BrowseFolderResponse>("workspace/browse-folder", {
-      path,
-    });
+  async browseFolder(path?: string, signal?: AbortSignal): Promise<BrowseFolderResponse> {
+    return apiClient.post<BrowseFolderResponse>("workspace/browse-folder", { path }, { signal });
   }
 
   /**
