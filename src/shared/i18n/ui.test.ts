@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import i18n, { changeLocale, i18nReady } from "./runtime"
-import { APP_LOCALE_STORAGE_KEY, resolveInitialLocale } from "./types"
+import { APP_LOCALE_STORAGE_KEY, resolveInitialLocale, SUPPORTED_APP_LOCALES } from "./types"
 import { uiText, uiList } from "./text"
 import { uiEnUs } from "./resources/ui-en-US"
 import { uiZhCn } from "./resources/ui-zh-CN"
@@ -19,6 +19,29 @@ describe("English UI localization", () => {
     for (const key of Object.keys(uiEnUs) as Array<keyof typeof uiEnUs>) {
       expect(uiEnUs[key].trim(), key).not.toBe("")
       expect(placeholders(uiEnUs[key]), key).toEqual(placeholders(uiZhCn[key]))
+    }
+  })
+
+  it("localizes model discovery guidance in every supported locale", async () => {
+    const keys = [
+      "provider_discovery_authentication",
+      "provider_discovery_endpoint",
+      "provider_discovery_network",
+      "provider_discovery_unknown",
+    ] as const
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      const guidance = keys.map((key) => uiText(key))
+      expect(new Set(guidance).size, locale).toBe(keys.length)
+      const combined = uiText("provider_discovery_instance_saved", { guidance: guidance[0] })
+      expect(combined, locale).toContain(guidance[0])
+      expect(combined, locale).not.toBe(guidance[0])
+      if (locale !== "en-US") {
+        for (const [index, key] of keys.entries()) {
+          expect(guidance[index], locale).not.toBe(uiEnUs[key])
+        }
+        expect(combined, locale).not.toBe(uiEnUs.provider_discovery_instance_saved.replace("{{guidance}}", guidance[0]))
+      }
     }
   })
 
