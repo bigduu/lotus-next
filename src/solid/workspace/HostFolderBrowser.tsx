@@ -1,8 +1,7 @@
 import { createSignal, For, onSettled, Show } from "solid-js"
 import { Folder } from "@lucide/solid"
 
-import { getRuntimeConfig } from "@/runtime/runtimeConfig"
-import { isApiError } from "@services/api"
+import { getBackendHost, isApiError } from "@services/api"
 import { getErrorMessage } from "@services/api/errors"
 import { workspaceService } from "@services/workspace"
 import type { BrowseFolderResponse, FolderScope, HostFolder } from "@services/workspace/types"
@@ -29,7 +28,7 @@ function folderLabel(path: string) {
 
 function HostFolderBrowser(props: HostFolderBrowserProps) {
   const text = createUiText()
-  const host = new URL(getRuntimeConfig().endpoints.origin).host
+  const host = getBackendHost()
   const [folder, setFolder] = createSignal<SelectedFolder>()
   const [pending, setPending] = createSignal<FolderOperation | null>("browse")
   const [error, setError] = createSignal<{ operation: FolderOperation; message: string }>()
