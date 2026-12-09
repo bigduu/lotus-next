@@ -190,10 +190,10 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await membersButton.click()
   await surface.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
   const add = surface.getByRole("dialog", { name: "添加本机 Agent" })
-  await expect(add.getByRole("option", { name: implementation.title })).toHaveCount(0)
-  const sessionInput = add.getByLabel("本地 Agent 会话")
-  await expect(sessionInput).toBeFocused()
-  await sessionInput.selectOption(review.id)
+  await add.getByRole("button", { name: "使用现有会话", exact: true }).click()
+  await expect(add.locator(`[data-discussion-session-option="${implementation.id}"]`)).toHaveCount(0)
+  await add.getByRole("combobox", { name: "搜索会话" }).fill(review.title)
+  await add.locator(`[data-discussion-session-option="${review.id}"]`).click()
   await add.getByLabel("成员显示名").fill(reviewer.name)
   await add.getByLabel("Agent 角色与职责").fill(reviewer.role)
   await add.getByLabel("被 @ 时唤醒 Agent").check()
@@ -342,7 +342,9 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await membersButton.click()
   await expect(roster.getByText(reviewer.name, { exact: true })).toHaveCount(0)
   await roster.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
-  await expect(add.getByRole("option", { name: review.title })).toHaveCount(1)
+  await add.getByRole("button", { name: "使用现有会话", exact: true }).click()
+  await add.getByRole("combobox", { name: "搜索会话" }).fill(review.title)
+  await expect(add.locator(`[data-discussion-session-option="${review.id}"]`)).toHaveCount(1)
   await add.getByRole("button", { name: "取消", exact: true }).click()
   if (capture) {
     await membersButton.click()
@@ -484,16 +486,20 @@ test("creates local Agent sessions with optional Project and Section placement a
     await rosterButton.click()
     await page.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
     const dialog = page.getByRole("dialog", { name: "添加本机 Agent" })
-    await dialog.getByLabel("本地 Agent 会话").selectOption({ label: "新建会话" })
-    const projectSelect = dialog.getByRole("combobox", { name: "项目", exact: true })
-    const sectionSelect = dialog.getByRole("combobox", { name: "分区", exact: true })
-    await expect(projectSelect).toHaveValue("")
+    await dialog.getByRole("button", { name: "新建会话", exact: true }).click()
+    const projectSelect = dialog.getByRole("button", { name: "项目", exact: true })
+    const sectionSelect = dialog.getByRole("button", { name: "分区", exact: true })
+    await expect(projectSelect).toContainText("不指定项目")
     await expect(sectionSelect).toHaveCount(0)
     if (index > 0) {
-      await projectSelect.selectOption(project.id)
-      await expect(sectionSelect).toHaveValue("")
+      await projectSelect.click()
+      await dialog.getByRole("option", { name: project.name, exact: true }).click()
+      await expect(sectionSelect).toContainText("不指定分区")
     }
-    if (index === 2) await sectionSelect.selectOption(section.id)
+    if (index === 2) {
+      await sectionSelect.click()
+      await dialog.getByRole("option", { name: section.name, exact: true }).click()
+    }
     const displayName = dialog.getByLabel("成员显示名")
     const role = dialog.getByLabel("Agent 角色与职责")
     await displayName.fill(name)
@@ -570,3 +576,189 @@ test("creates local Agent sessions with optional Project and Section placement a
   await expect(page.getByRole("heading", { name: names[2], exact: true })).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
+
+async function sessionPickerFixture(page: Page, eligible: number, theme: "light" | "dark" = "dark") {
+  const group = "review-room"
+  const groupTitle = "Release review room"
+  const twins = "Release readiness"
+  const sectionA = { id: "section:1708f1a1-a90e-4b72-8fa9-0db687400e8a", name: "Release" }
+  const sectionB = { id: "section:2f02bd4b-7336-4e79-8561-30446d57038d", name: "Verification" }
+  const sameProject = { ...project, name: "Atlas", sidebar: {
+    ...project.sidebar, sections: [sectionA], session_sections: { "atlas-release": sectionA.id },
+  } }
+  const otherProject = { ...project, id: "beacon", name: "Beacon", project_path: "/workspace/beacon", sidebar: {
+    ...project.sidebar, sections: [sectionB], session_sections: { "beacon-release": sectionB.id },
+  } }
+  const available = [
+    root("atlas-release", twins),
+    { ...root("beacon-release", twins), project_id: otherProject.id },
+    ...Array.from({ length: 77 }, (_, index) => root(`session-${index}`, `Release helper ${index}`)),
+  ].slice(0, eligible)
+  const sessions = [{ ...implementation, title: "Current linked session" }, ...available]
+  const binding: DiscussionBinding = {
+    group_id: group, title: groupTitle, member: implementer, can_add_members: true,
+    local_members: [{ member_id: implementer.id, session_id: implementation.id, session_birth: birth }],
+  }
+  const writes: { path: string; method: string; body: unknown }[] = []
+  await page.addInitScript(mode => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+    localStorage.setItem("copilot_ui_theme_v1", mode)
+  }, theme)
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.route(/\/api\/v1\/(?:sessions|history|projects|discussions)(?:[/?]|$)/, async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    if (request.method() !== "GET") {
+      writes.push({ path, method: request.method(), body: request.postDataJSON() })
+      if (path === `/api/v1/discussions/${group}/members`) return route.fulfill({ json: binding })
+      return route.fulfill({ status: 500, json: { error: "Unexpected mutation in picker fixture" } })
+    }
+    if (path === "/api/v1/sessions") {
+      const results = url.searchParams.get("kind") === "child" ? [] : sessions
+      return route.fulfill({ json: { sessions: results, total: results.length, limit: 200, offset: 0, features: [feature] } })
+    }
+    if (path === "/api/v1/projects") return route.fulfill({ json: { projects: [sameProject, otherProject] } })
+    const openProject = [sameProject, otherProject].find(entry => entry.id === path.split("/").at(-1))
+    if (openProject && path.startsWith("/api/v1/projects/")) return route.fulfill({ json: openProject })
+    const session = sessions.find(entry => path === `/api/v1/sessions/${entry.id}`)
+    if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
+    if (path === "/api/v1/discussions") return route.fulfill({ json: [binding] })
+    if (path === `/api/v1/discussions/${group}`) return route.fulfill({
+      json: { group_id: group, title: groupTitle, last_sequence: 0, members: [implementer], messages: [] },
+    })
+    return route.fallback()
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("heading", { name: "Current linked session" })).toBeVisible()
+  const openAdd = async () => {
+    const sidebar = page.locator("aside[data-slot=sidebar]")
+    if (await sidebar.evaluate(element => element.classList.contains("-translate-x-full"))) {
+      const showMenu = page.getByRole("button", { name: "Menu", exact: true })
+      if (await showMenu.isVisible()) await showMenu.click()
+    }
+    await page.getByRole("button", { name: groupTitle, exact: true }).click()
+    await page.getByRole("button", { name: "Discussion members and roles" }).click()
+    await page.getByRole("button", { name: "Add local agent", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "Add local agent" })
+    await expect(dialog).toBeVisible()
+    return dialog
+  }
+  return { openAdd, writes, observation }
+}
+
+for (const theme of ["light", "dark"] as const) {
+  test(`finds a uniquely identified discussion session in a bounded picker (${theme})`, async ({ page }, testInfo) => {
+    const fixture = await sessionPickerFixture(page, 79, theme)
+    if (testInfo.project.name === "desktop-chromium") {
+      await page.getByTestId("model-effort-picker").click()
+      await page.getByTestId("model-picker-model").click()
+      await expect(page.locator("[data-model-option]").first()).toBeVisible()
+      await testInfo.attach(`Model picker (${theme})`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+      await page.keyboard.press("Escape")
+      await page.getByRole("heading", { name: "Current linked session" }).click()
+    }
+
+    const dialog = await fixture.openAdd()
+    const create = dialog.getByRole("button", { name: "Create new session", exact: true })
+    const existing = dialog.getByRole("button", { name: "Use existing session", exact: true })
+    const submit = dialog.getByRole("button", { name: "Add local agent", exact: true })
+    await expect(create).toBeVisible()
+    await expect(submit).toBeDisabled()
+    await existing.focus()
+    await existing.press("Enter")
+    const search = dialog.getByRole("combobox", { name: "Search sessions" })
+    const options = dialog.locator("[data-discussion-session-option]")
+    await expect(search).toBeFocused()
+    await expect.poll(() => options.count()).toBeGreaterThan(0)
+    expect(await options.count()).toBeLessThanOrEqual(5)
+    await expect(dialog.getByRole("button", { name: "Filter by project", exact: true })).toContainText("Atlas")
+    await expect(options.filter({ hasText: "Current linked session" })).toHaveCount(0)
+
+    await search.fill("Release")
+    await expect.poll(() => options.count()).toBeGreaterThan(0)
+    expect(await options.count()).toBeLessThanOrEqual(5)
+    const firstPage = await options.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-discussion-session-option")))
+    await dialog.getByRole("button", { name: "Next page", exact: true }).click()
+    await expect(options).toHaveCount(5)
+    const secondPage = await options.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-discussion-session-option")))
+    expect(secondPage.every(id => !firstPage.includes(id))).toBe(true)
+    await expect(search).toBeFocused()
+    await dialog.getByRole("button", { name: "Previous page", exact: true }).click()
+    expect(await options.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-discussion-session-option")))).toEqual(firstPage)
+    expect(fixture.writes).toEqual([])
+    await search.press("Escape")
+    await expect(search).toBeHidden()
+    const reopen = dialog.getByRole("button", { name: "Local agent session", exact: true })
+    await expect(reopen).toBeFocused()
+    await expect(submit).toBeDisabled()
+
+    await reopen.press("Enter")
+    await dialog.getByRole("button", { name: "Filter by project", exact: true }).click()
+    await dialog.getByRole("option", { name: "All projects", exact: true }).click()
+    if (!await search.isVisible()) await reopen.click()
+    await search.fill("readiness")
+    const atlas = dialog.locator('[data-discussion-session-option="atlas-release"]')
+    const beacon = dialog.locator('[data-discussion-session-option="beacon-release"]')
+    await expect(atlas).toContainText("Atlas")
+    await expect(atlas).toContainText("Release")
+    await expect(beacon).toContainText("Beacon")
+    await expect(beacon).toContainText("Verification")
+    if (testInfo.project.name === "desktop-chromium") {
+      await testInfo.attach(`Discussion session picker (${theme})`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+    }
+
+    await search.fill("Beacon readi")
+    await expect(options).toHaveCount(1)
+    await expect(beacon).toBeVisible()
+    await search.press("ArrowDown")
+    await search.dispatchEvent("compositionstart")
+    await search.press("Enter")
+    await expect(search).toBeVisible()
+    await expect(dialog.locator("[data-discussion-selected-session]")).toHaveCount(0)
+    await search.dispatchEvent("compositionend")
+    await search.press("Enter")
+    await expect(dialog.locator('[data-discussion-selected-session="beacon-release"]')).toBeVisible()
+    expect(fixture.writes).toEqual([])
+    await dialog.getByLabel("Member display name").fill("Reviewer")
+    await dialog.getByLabel("Agent role and responsibilities").fill("Check release readiness.")
+    await expect(submit).toBeEnabled()
+    await submit.click()
+    await expect(dialog).toBeHidden()
+    expect(fixture.writes).toEqual([{
+      path: "/api/v1/discussions/review-room/members", method: "POST",
+      body: { session_id: "beacon-release", name: "Reviewer", role: "Check release readiness.", wake_on_mention: false },
+    }])
+    expect(fixture.observation.pageErrors).toEqual([])
+  })
+}
+
+for (const eligible of [0, 1]) {
+  test(`session picker with ${eligible} eligible roots never silently chooses or writes`, async ({ page }) => {
+    const fixture = await sessionPickerFixture(page, eligible)
+    const dialog = await fixture.openAdd()
+    const create = dialog.getByRole("button", { name: "Create new session", exact: true })
+    await expect(create).toBeVisible()
+    const submit = dialog.getByRole("button", { name: "Add local agent", exact: true })
+    await dialog.getByLabel("Member display name").fill("Reviewer")
+    await dialog.getByLabel("Agent role and responsibilities").fill("Check release readiness.")
+    await expect(submit).toBeDisabled()
+    await dialog.getByRole("button", { name: "Use existing session", exact: true }).click()
+    const search = dialog.getByRole("combobox", { name: "Search sessions" })
+    await expect(search).toBeFocused()
+    const options = dialog.locator("[data-discussion-session-option]")
+    await expect(options).toHaveCount(eligible)
+    if (!eligible) await expect(dialog.getByText("No eligible sessions. You can create a new session instead.", { exact: true })).toBeVisible()
+    await expect(submit).toBeDisabled()
+    await search.press("Escape")
+    await expect(search).toBeHidden()
+    await create.click()
+    await expect(dialog.getByRole("button", { name: "Project", exact: true })).toBeVisible()
+    await expect(dialog.locator("[data-discussion-new-session-destination]")).toContainText("No project")
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(dialog).toBeHidden()
+    expect(fixture.writes).toEqual([])
+  })
+}

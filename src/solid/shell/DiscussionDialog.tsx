@@ -3,13 +3,17 @@ import { getApiErrorCode, isApiError } from "@services/api/errors"
 import { agentClient, type CreateSessionRequest } from "@services/chat/AgentService"
 import { discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionSettings } from "@services/discussions"
 import type { ProjectManifest } from "@services/project"
+import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
 import { getProjectSections, type ProjectSectionPreferences } from "@/lib/projectSidebarPreferences"
 import { assignSessionToSection } from "@/lib/projectSidebarWrites"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
+import { SearchablePicker } from "../ui/searchable-picker"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { createUiText } from "./uiText"
+import { DiscussionSessionPicker, discussionSessionLocation } from "./DiscussionSessionPicker"
+import { discussionSessionChoices, eligibleDiscussionSessions } from "./discussionSessionChoices"
 
 const field = "min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm"
 const label = "grid min-w-0 gap-1.5 text-sm font-medium"
@@ -24,7 +28,7 @@ type SessionCreation = {
 export function DiscussionDialog(props: {
   binding?: DiscussionBinding
   member?: DiscussionMember
-  sessions: readonly { id: string; title: string }[]
+  sessions: readonly ChatItem[]
   autoParticipation: boolean
   projects: Record<string, ProjectManifest>
   sectionPreferences: ProjectSectionPreferences
@@ -33,11 +37,16 @@ export function DiscussionDialog(props: {
   onSave: (binding: DiscussionBinding) => void
 }) {
   const text = createUiText()
-  const sessions = () => props.sessions.filter(entry => !props.binding?.local_members.some(member => member.session_id === entry.id))
+  const adding = () => !!props.binding && !props.member
+  const sessions = createMemo(() => eligibleDiscussionSessions(props.sessions, props.binding))
+  const choices = createMemo(() => discussionSessionChoices(sessions(), props.projects, props.sectionPreferences))
+  const [source, setSource] = createSignal<"existing" | "new">()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal("")
   const [selected, setSelected] = createSignal<string | undefined>()
-  const session = () => selected() ?? sessions().find(entry => entry.id === props.currentSession)?.id ?? sessions()[0]?.id ?? ""
+  const session = () => adding()
+    ? source() === "existing" ? selected() ?? "" : ""
+    : selected() ?? sessions().find(entry => entry.id === props.currentSession)?.id ?? sessions()[0]?.id ?? ""
   const [name, setName] = createSignal("")
   const [role, setRole] = createSignal(props.member?.role ?? "")
   const [title, setTitle] = createSignal("")
@@ -74,9 +83,11 @@ export function DiscussionDialog(props: {
   })
 
   const action = () => text(props.member ? "discussion_edit_role" : props.binding ? "discussion_add_local_agent" : "discussion_create")
-  const validSession = () => session()
-    ? sessions().some(entry => entry.id === session())
-    : (creation() || !projectId() || projects().some(project => project.id === projectId())) && sectionAvailable()
+  const validSession = () => {
+    if (adding() && (!source() || (source() === "existing" && !session()))) return false
+    return session() ? sessions().some(entry => entry.id === session())
+      : (creation() || !projectId() || projects().some(project => project.id === projectId())) && sectionAvailable()
+  }
   const ready = () => Boolean(role().trim() && (props.member || (name().trim() && validSession())))
 
   const createSession = async (name: string) => {
@@ -182,32 +193,80 @@ export function DiscussionDialog(props: {
             </label>
           </Show>
           <Show when={!props.member}>
-            <label class={label}>{text("discussion_session")}
-              <select class={field} disabled={!!creation()} value={session()} onChange={event => setSelected(event.currentTarget.value)}>
-                <For each={sessions()}>{entry => <option value={entry.id}>{entry.title}</option>}</For>
-                <option value="">{text("discussion_new_session")}</option>
-              </select>
-            </label>
-            <Show when={!session()}>
-              <label class={label}>{text("discussion_session_project")}
-                <select class={field} disabled={!!creation()} value={projectId()} onChange={event => {
-                  setProjectId(event.currentTarget.value)
-                  setSectionId("")
-                }}>
-                  <option value="">{text("discussion_session_no_project")}</option>
-                  <For each={projects()}>{project => <option value={project.id}>{project.name}</option>}</For>
+            <Show when={adding()} fallback={<>
+              <label class={label}>{text("discussion_session")}
+                <select class={field} disabled={!!creation()} value={session()} onChange={event => setSelected(event.currentTarget.value)}>
+                  <For each={sessions()}>{entry => <option value={entry.id}>{entry.title}</option>}</For>
+                  <option value="">{text("discussion_new_session")}</option>
                 </select>
               </label>
-              <Show when={projectId()}>
-                <label class={label}>{text("discussion_session_section")}
-                  <select class={field} value={sectionId()} onChange={event => setSectionId(event.currentTarget.value)}>
-                    <option value="">{text("discussion_session_no_section")}</option>
-                    <Show when={!sectionAvailable()}>
-                      <option value={sectionId()} disabled selected>{text("sidebar_section_select_target")}</option>
-                    </Show>
-                    <For each={sections()}>{section => <option value={section.id}>{section.name}</option>}</For>
+              <Show when={!session()}>
+                <label class={label}>{text("discussion_session_project")}
+                  <select class={field} disabled={!!creation()} value={projectId()} onChange={event => {
+                    setProjectId(event.currentTarget.value)
+                    setSectionId("")
+                  }}>
+                    <option value="">{text("discussion_session_no_project")}</option>
+                    <For each={projects()}>{project => <option value={project.id}>{project.name}</option>}</For>
                   </select>
                 </label>
+                <Show when={projectId()}>
+                  <label class={label}>{text("discussion_session_section")}
+                    <select class={field} value={sectionId()} onChange={event => setSectionId(event.currentTarget.value)}>
+                      <option value="">{text("discussion_session_no_section")}</option>
+                      <Show when={!sectionAvailable()}>
+                        <option value={sectionId()} disabled selected>{text("sidebar_section_select_target")}</option>
+                      </Show>
+                      <For each={sections()}>{section => <option value={section.id}>{section.name}</option>}</For>
+                    </select>
+                  </label>
+                </Show>
+              </Show>
+            </>}>
+              <div class="flex flex-wrap gap-2" role="group" aria-label={text("discussion_session_source")}>
+                <Button type="button" variant={source() === "existing" ? "secondary" : "outline"}
+                  aria-pressed={source() === "existing" ? "true" : "false"} disabled={!!creation()} onClick={() => setSource("existing")}>
+                  {text("discussion_session_use_existing")}
+                </Button>
+                <Button type="button" variant={source() === "new" ? "secondary" : "outline"}
+                  aria-pressed={source() === "new" ? "true" : "false"} onClick={() => setSource("new")}>
+                  {text("discussion_new_session")}
+                </Button>
+              </div>
+              <Show when={source() === "existing" && props.binding}>{binding => (
+                <DiscussionSessionPicker binding={binding()} sessions={props.sessions} projects={props.projects}
+                  preferences={props.sectionPreferences} choices={choices()} currentId={props.currentSession}
+                  selectedId={selected()} disabled={busy()} onSelect={setSelected} />
+              )}</Show>
+              <Show when={source() === "new"}>
+                <div class={label}>
+                  <span>{text("discussion_session_project")}</span>
+                  <SearchablePicker label={text("discussion_session_project")} searchLabel={text("discussion_session_find_project")}
+                    options={[{ value: "", label: text("discussion_session_no_project") },
+                      ...projects().map(project => ({ value: project.id, label: project.name }))]}
+                    value={projectId()} disabled={busy() || !!creation()} onSelect={value => {
+                      setProjectId(value)
+                      setSectionId("")
+                    }} />
+                </div>
+                <Show when={projectId()}>
+                  <div class={label}>
+                    <span>{text("discussion_session_section")}</span>
+                    <SearchablePicker label={text("discussion_session_section")} searchLabel={text("discussion_session_find_section")}
+                      options={[{ value: "", label: text("discussion_session_no_section") },
+                        ...sections().map(section => ({ value: section.id, label: section.name }))]}
+                      value={sectionId()} disabled={busy()}
+                      selectedLabel={sectionAvailable() ? undefined : text("sidebar_section_select_target")}
+                      onSelect={setSectionId} />
+                  </div>
+                </Show>
+                <p data-discussion-new-session-destination="" class="text-xs text-muted-foreground">
+                  {text("discussion_session_create_destination", { v0: discussionSessionLocation({
+                    projectId: projectId() || null,
+                    projectName: props.projects[projectId()]?.name,
+                    sectionName: sections().find(section => section.id === sectionId())?.name,
+                  }, text) })}
+                </p>
               </Show>
             </Show>
             <label class={label}>{text("discussion_display_name")}
