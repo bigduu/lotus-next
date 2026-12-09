@@ -11,7 +11,9 @@ import { createStoreSelector } from "../state/createStoreSelector"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
+import { SearchablePicker } from "../ui/searchable-picker"
 import { Switch } from "../ui/switch"
+import { projectPickerOption, repositoryPickerOption } from "./pickerOptions"
 
 export interface WorktreeManagerProps {
   open: boolean
@@ -20,8 +22,8 @@ export interface WorktreeManagerProps {
   onSession: (id: string) => void
 }
 
-const selectClass = "h-9 w-full rounded-md border bg-background px-2 text-sm"
 const canOpen = (entry: GitWorktree) => !entry.prunable && entry.path_encoding !== "escaped" && entry.openable !== false
+const usableRepositories = (inventory: ProjectWorktrees | null) => inventory?.repositories.filter((entry) => !entry.error) ?? []
 
 export function WorktreeManager(props: WorktreeManagerProps) {
   const text = createUiText()
@@ -40,6 +42,10 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   const [error, setError] = createSignal<string | null>(null)
   const [createdPath, setCreatedPath] = createSignal<string | null>(null)
   const activeProjects = createMemo(() => Object.values(projects()).filter((project) => project.status === "active"))
+  const projectOptions = createMemo(() => [...activeProjects()]
+    .sort((first, second) => second.updated_at.localeCompare(first.updated_at))
+    .map(projectPickerOption))
+  const repositoryOptions = createMemo(() => usableRepositories(listing()).map((entry) => repositoryPickerOption(entry.path)))
   const selectedProjectId = createMemo(() =>
     activeProjects().some((project) => project.id === projectId()) ? projectId() : activeProjects()[0]?.id ?? "",
   )
@@ -47,6 +53,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   const preferenceDisabled = () => loading() || busy() || !preferences()
   let contextVersion = 0
   let actionInFlight = false
+  let repositoryProjectId: string | undefined
   let dialogElement: HTMLDivElement | undefined
   let opener: HTMLElement | undefined
 
@@ -64,6 +71,12 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   onCleanup(() => { contextVersion += 1; restoreOpener() })
   const inContext = (version: number, id: string) =>
     props.open && contextVersion === version && selectedProjectId() === id
+  const retainRepository = (id: string, inventory: ProjectWorktrees | null) => {
+    const previous = repositoryProjectId === id ? repository() : ""
+    const options = usableRepositories(inventory)
+    repositoryProjectId = id
+    setRepository(options.some((option) => option.path === previous) ? previous : options[0]?.path ?? "")
+  }
 
   createEffect(() => [props.open, selectedProjectId()] as const, ([open, id]) => {
     const version = ++contextVersion
@@ -83,7 +96,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
       setGlobalRoot(prefs.default_root ?? "")
       setProjectRoot(prefs.project_roots?.[id] ?? "")
       setListing(next)
-      setRepository(next?.repositories.find((repo) => !repo.error)?.path ?? "")
+      retainRepository(id, next)
       setRoot(next?.default_root ?? "")
     }).catch((failure) => { if (isCurrent()) setError(getErrorMessage(failure)) })
       .finally(() => { if (isCurrent()) setLoading(false) })
@@ -122,8 +135,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     const next = await worktreeService.list(id)
     if (!isCurrent()) return
     setListing(next)
-    setRepository((current) => next.repositories.some((repo) => !repo.error && repo.path === current)
-      ? current : next.repositories.find((repo) => !repo.error)?.path ?? "")
+    retainRepository(id, next)
   }
 
   const saveRoot = (projectScope: boolean) => run(async (id, isCurrent) => {
@@ -160,7 +172,8 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     if (isCurrent()) props.onOpen(id, entry.path)
   })
 
-  const canCreate = () => !!(selectedProjectId() && repository() && root().trim() && name().trim() && branch().trim())
+  const canCreate = () => !!(selectedProjectId() && root().trim() && name().trim() && branch().trim()
+    && repositoryOptions().some((option) => option.value === repository()))
   const createWorktree = () => run(async (id, isCurrent) => {
     if (!canCreate()) return
     const result = await worktreeService.create(id, { repository: repository(), root: root(), name: name().trim(), branch: branch().trim() })
@@ -200,12 +213,14 @@ export function WorktreeManager(props: WorktreeManagerProps) {
           </section>
           <section class="space-y-3">
             <label for="worktree-project" class="text-sm font-medium">{text("worktrees_project")}</label>
-            <select id="worktree-project" class={selectClass} value={selectedProjectId()} disabled={loading() || busy()}
-              onChange={(event) => { setCreatedPath(null); setProjectId(event.currentTarget.value) }}>
-              <For each={activeProjects()} keyed={(project) => project.id} fallback={<option value="">{text("worktrees_no_projects")}</option>}>
-                {(project) => <option value={project().id} selected={project().id === selectedProjectId()}>{project().name}</option>}
-              </For>
-            </select>
+            <SearchablePicker id="worktree-project" label={text("worktrees_project")} searchLabel={text("picker_search_projects")}
+              options={projectOptions()} value={selectedProjectId()} disabled={loading() || busy()}
+              selectedLabel={projectOptions().length ? undefined : text("worktrees_no_projects")}
+              onSelect={(id) => {
+                if (id === selectedProjectId() || loading() || busy() || !activeProjects().some((project) => project.id === id)) return
+                setCreatedPath(null)
+                setProjectId(id)
+              }} />
             <Show when={selectedProjectId()}>
               <label for="worktree-project-root" class="text-sm">{text("worktrees_project_root")}</label>
               <div class="flex gap-2">
@@ -278,12 +293,14 @@ export function WorktreeManager(props: WorktreeManagerProps) {
               <form class="space-y-3 rounded-md border p-3" onSubmit={(event) => { event.preventDefault(); void createWorktree() }}>
                 <h3 class="text-sm font-medium">{text("worktrees_create")}</h3>
                 <label for="worktree-repository" class="text-xs">{text("worktrees_repository")}</label>
-                <select id="worktree-repository" class={selectClass} value={repository()} disabled={busy()}
-                  onChange={(event) => setRepository(event.currentTarget.value)}>
-                  <For each={current().repositories.filter((repo) => !repo.error)} keyed={(repo) => repo.path}>{(repo) => (
-                    <option value={repo().path} selected={repo().path === repository()}>{repo().path}</option>
-                  )}</For>
-                </select>
+                <SearchablePicker id="worktree-repository" label={text("worktrees_repository")} searchLabel={text("picker_search_repositories")}
+                  options={repositoryOptions()} value={repository()} disabled={loading() || busy()}
+                  onSelect={(value) => {
+                    if (!loading() && !busy() && repositoryOptions().some((option) => option.value === value)) setRepository(value)
+                  }} />
+                <Show when={repository()}>{(path) => (
+                  <p class="break-all text-xs text-muted-foreground">{text("chat_worktree_source_head", { path: path() })}</p>
+                )}</Show>
                 <label for="worktree-root" class="text-xs">{text("worktrees_create_root")}</label>
                 <Input id="worktree-root" required value={root()} disabled={busy()} onInput={(event) => setRoot(event.currentTarget.value)} />
                 <div class="grid gap-3 sm:grid-cols-2">
