@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { chooseWorkflow } from "./support/workflowPicker.js"
 
 const sessionId = "all-surface-session"
 const projectId = "workflow-project"
@@ -92,6 +93,7 @@ test("project workflow teaching previews and saves a revision, then selects the 
   const generate = dialog.getByRole("button", { name: "生成草稿", exact: true })
   const save = dialog.getByRole("button", { name: "保存到项目", exact: true })
   const selectRun = dialog.getByRole("button", { name: "在编排运行中选择", exact: true })
+  const runPicker = dialog.getByRole("button", { name: "选择编排", exact: true })
 
   await teach.click()
   await instruction.fill("以后读取 README.md")
@@ -101,10 +103,10 @@ test("project workflow teaching previews and saves a revision, then selects the 
   await save.click()
   await expect(dialog).toContainText("版本 1 已保存到项目。")
   await selectRun.click()
-  await expect(dialog.getByRole("combobox")).toHaveValue(`project:${workflowId}:1`)
+  await expect(runPicker).toContainText("项目 · r1")
 
   await teach.click()
-  await dialog.getByRole("combobox", { name: "教学目标", exact: true }).selectOption(workflowId)
+  await chooseWorkflow(dialog, workflowId, "项目 · r1", "选择现有工作流")
   await instruction.fill("以后改为读取 AGENTS.md")
   await generate.click()
   await expect(dialog).toContainText("r1 → r2")
@@ -128,7 +130,7 @@ test("project workflow teaching previews and saves a revision, then selects the 
   ])
   expect(executions).toEqual([])
   await selectRun.click()
-  await expect(dialog.getByRole("combobox")).toHaveValue(`project:${workflowId}:2`)
+  await expect(runPicker).toContainText("项目 · r2")
   await expect(dialog.getByText(revisedDescription, { exact: true })).toBeVisible()
   await expect(dialog.getByText(description, { exact: true })).toHaveCount(0)
   await dialog.getByRole("button", { name: "启动运行", exact: true }).click()
