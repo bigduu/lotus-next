@@ -1,5 +1,6 @@
 import { createSignal, createUniqueId, For, Show } from "solid-js"
 import { Check, ChevronDown, RefreshCw, Search, X } from "@lucide/solid"
+import { cn } from "@/lib/utils"
 import type { WorkflowCatalogEntry } from "@services/command/workflowCatalog"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -43,7 +44,7 @@ export function WorkflowPicker(props: {
   )
 
   return (
-    <div class="min-w-0 space-y-1.5">
+    <div class="min-w-0 flex-1 space-y-1.5">
       <div class="flex items-start gap-1.5">
         <Popover open={open()} onOpenChange={setOpen} placement="bottom-start">
           <PopoverTrigger ref={(node: HTMLButtonElement) => { trigger = node }} type="button"
@@ -59,7 +60,7 @@ export function WorkflowPicker(props: {
             <ChevronDown aria-hidden="true" class="size-4 shrink-0 text-muted-foreground" />
           </PopoverTrigger>
           <PopoverContent aria-label={props.label}
-            class="flex w-[22rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl p-0 shadow-xl"
+            class="flex w-80 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl p-0 shadow-xl"
             style={{ "max-height": "min(21rem, var(--kb-popper-content-available-height, 100dvh))" }}>
             <Show when={open()}>
               <Command label={text("workflow_picker_search")} defaultValue={selectedKey()} autoHighlight={false}
@@ -77,10 +78,11 @@ export function WorkflowPicker(props: {
                         <CommandItem value={key()}
                           keywords={[entry().name, entry().id, detail(entry()), `${entry().name} r${entry().revision}`]}
                           disabled={props.disabled || reason() !== null}
-                          class="gap-2 rounded-lg px-2.5 py-1.5 data-[disabled=true]:text-muted-foreground data-[disabled=true]:opacity-100"
+                          class="gap-2 rounded-lg px-2.5 py-1.5"
+                          style={{ opacity: reason() ? 1 : undefined }}
                           onSelect={() => { props.onSelect(entry()); setOpen(false) }}>
                           <span class="min-w-0 flex-1 break-words">
-                            <span class="block text-sm font-medium">{entry().name}</span>
+                            <span class={cn("block text-sm font-medium", reason() && "text-muted-foreground")}>{entry().name}</span>
                             <span class="block text-xs text-muted-foreground">{detail(entry())}</span>
                             <Show when={reason()}>{(message) => (
                               <span class="block text-xs text-muted-foreground">{message()}</span>

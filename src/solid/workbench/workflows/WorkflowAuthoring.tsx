@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import { Check, ChevronDown, CircleHelp, GitCompareArrows, Plus, Workflow } from "@lucide/solid"
+import { cn } from "@/lib/utils"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Textarea } from "../../ui/textarea"
@@ -233,9 +234,9 @@ export default function WorkflowAuthoring(props: {
             <Show when={props.projectName}>{(name) => (
               <p class="text-xs text-muted-foreground">{text("workflow_authoring_project", { v0: name() })}</p>
             )}</Show>
-            <div role="group" aria-label={text("workflow_authoring_target")} class="grid items-start gap-2 sm:grid-cols-[auto_minmax(0,1fr)]">
+            <div role="group" aria-label={text("workflow_authoring_target")} class="flex flex-col gap-2 sm:flex-row sm:items-start">
               <Button type="button" variant="outline" disabled={busy()} aria-pressed={target() === null ? "true" : "false"}
-                class="justify-start aria-pressed:bg-accent aria-pressed:text-accent-foreground" onClick={() => setTarget(null)}>
+                class={cn("justify-start", target() === null && "bg-accent")} onClick={() => setTarget(null)}>
                 <Plus aria-hidden="true" />{text("workflow_authoring_new")}
               </Button>
               <WorkflowPicker label={text("workflow_authoring_choose_existing")} entries={props.entries}
