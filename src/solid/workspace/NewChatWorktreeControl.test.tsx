@@ -6,7 +6,10 @@ import type { ProjectWorktrees } from "@services/workspace/WorktreeService"
 import type { NewChatWorktreeControlProps, NewChatWorktreeSelection } from "@services/workspace/newChatWorktreeTypes"
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), saveRoot: vi.fn(), preferences: vi.fn() }))
-vi.mock("@services/workspace/WorktreeService", () => ({ worktreeService: mocks }))
+vi.mock("@services/workspace/WorktreeService", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@services/workspace/WorktreeService")>(),
+  worktreeService: mocks,
+}))
 import { NewChatWorktreeControl } from "./NewChatWorktreeControl"
 
 vi.mock("@kobalte/core/popover", async () => {
@@ -17,7 +20,7 @@ vi.mock("@kobalte/core/popover", async () => {
   return vi.importActual(entry.replace(/\.jsx$/, ".js"))
 })
 vi.mock("@lucide/solid", () => ({ AlertCircle: () => null, Check: () => null, ChevronDown: () => null,
-  FolderGit2: () => null, GitBranch: () => null, LoaderCircle: () => null, RefreshCw: () => null, Search: () => null }))
+  Folder: () => null, FolderGit2: () => null, GitBranch: () => null, LoaderCircle: () => null, RefreshCw: () => null, Search: () => null }))
 
 const inventory = (projectId = "project-a"): ProjectWorktrees => ({
   project_id: projectId, default_root: "/external/worktrees", repositories: [
