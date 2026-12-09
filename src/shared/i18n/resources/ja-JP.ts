@@ -6,6 +6,10 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    notification_test_saved_channels: "保存済みのチャネルをテスト",
+    notification_test_save_first: "テストする前に変更を保存してください。",
+    notification_test_requested: "テストを要求しました（{{v0}}）",
+    no_channels_enabled_14d78be1: "有効なチャネルがありません",
     schedule_save_disabled: "無効のまま保存",
     schedule_create_and_enable: "作成して有効にする",
     schedule_disabled_trigger_hint: "このスケジュールは有効にすると実行されます。",

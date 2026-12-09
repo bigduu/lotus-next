@@ -6,6 +6,10 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    notification_test_saved_channels: "Tester les canaux enregistrés",
+    notification_test_save_first: "Enregistrez vos modifications avant de lancer le test.",
+    notification_test_requested: "Test demandé pour {{v0}}",
+    no_channels_enabled_14d78be1: "Aucun canal activé",
     schedule_save_disabled: "Enregistrer comme désactivée",
     schedule_create_and_enable: "Créer et activer",
     schedule_disabled_trigger_hint: "Cette tâche planifiée se déclenchera une fois activée.",
