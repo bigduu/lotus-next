@@ -1099,6 +1099,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setDiscussionId(null)
     const current = projectWork()
     if (current?.id === id && !current.executionSession && !executionSession) { closeProjectWork(); return }
+    // A new board is a navigation choice even when the underlying chat stays open.
+    navigationVersion += 1
     const scope = { id, opener: opener instanceof HTMLElement ? opener : null, executionSession, managerSessionId }
     setProjectWorkError(null)
     setProjectWork(scope)

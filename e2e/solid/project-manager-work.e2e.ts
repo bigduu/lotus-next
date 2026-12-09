@@ -39,7 +39,7 @@ function scope(commit: string) {
   }
 }
 
-async function installProjectManagerWork(page: Page, entryUrl: string, owner = true) {
+async function installProjectManagerWork(page: Page, entryUrl: string, owner = true, beforeManagerReply?: (projectId: string) => Promise<void> | void) {
   const docs = {
     id: docsId, name: "Documentation", status: "active", revision: 1, resource_revision: 1, schema_version: 3,
     project_path: "/fixture/docs", project_path_status: "configured", workspace_count: 1, workspace_bindings: [],
@@ -73,9 +73,10 @@ async function installProjectManagerWork(page: Page, entryUrl: string, owner = t
   for (const project of [docs, empty]) {
     await page.route(`**/api/v1/projects/${project.id}`, (route) => route.fulfill({ json: project }))
     await page.route(`**/api/v1/projects/${project.id}/scan`, (route) => route.fulfill({ status: 404, json: {} }))
-    await page.route(`**/api/v1/projects/${project.id}/manager`, (route) => {
+    await page.route(`**/api/v1/projects/${project.id}/manager`, async (route) => {
       expect(route.request().method()).toBe("POST")
       managerOpens.push(project.id)
+      await beforeManagerReply?.(project.id)
       const manager = project.id === docsId ? primary : secondary
       if (!project.project_manager_session_id) {
         project.revision++
@@ -153,6 +154,65 @@ async function openWorkbenchMenu(page: Page) {
   await page.getByRole("banner").getByRole("button", { name: "打开侧边面板", exact: true }).click()
   await workbenchPanel(page).getByRole("button", { name: "打开工作面板标签页", exact: true }).click()
   return page.getByRole("menuitem", { name: "工作", exact: true })
+}
+
+for (const { layout, width } of [{ layout: "full-pane", width: 900 }, { layout: "docked", width: 1440 }]) {
+  test(`a delayed Project Manager open preserves the newer ${layout} Work board`, async ({ page, baseURL, isMobile }) => {
+    test.skip(isMobile, "Desktop Work pane layouts")
+    await page.setViewportSize({ width, height: 850 })
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let startedDone = false
+    const fixture = await installProjectManagerWork(page, new URL("/", baseURL).href, true, (projectId) => {
+      if (projectId !== emptyId || startedDone) return
+      startedDone = true
+      started.resolve()
+      return release.promise
+    })
+    const composer = page.locator("[data-composer-editor][contenteditable=true]")
+    const draft = "Keep the ordinary chat draft."
+    const ordinaryHistory = page.getByText(`History for ${ordinaryId}`, { exact: true })
+    const managerHistory = page.getByText(`History for ${newManagerId}`, { exact: true })
+    const manager = managerButton(page, emptyId)
+    const pane = page.locator("#project-work-pane")
+    const details = pane.getByTestId("project-work-details")
+    const focusedDetails = pane.locator("[data-project-work-task-detail]")
+    const selectedWork = details.getByRole("heading", { name: projectTicket.contract.title, exact: true })
+
+    await expect(ordinaryHistory).toBeVisible()
+    await composer.fill(draft)
+    try {
+      await manager.click()
+      await started.promise
+      await expect(manager).toHaveAttribute("aria-busy", "true")
+      await page.getByRole("button", { name: "Documentation 看板", exact: true }).click()
+      await pane.getByTestId(`project-work-${projectTicket.id}`).click()
+      await expect(selectedWork).toBeVisible()
+      await expect(focusedDetails).toBeFocused()
+      if (layout === "full-pane") await expect(ordinaryHistory).toBeHidden()
+      else await expect(ordinaryHistory).toBeVisible()
+    } finally {
+      release.resolve()
+    }
+
+    await expect(manager).not.toHaveAttribute("aria-busy", "true")
+    expect(fixture.managerOpens).toEqual([emptyId])
+    await expect(manager).toHaveAttribute("data-sidebar-session", newManagerId)
+    expect(fixture.boardReads).toEqual([docsId])
+    await expect(selectedWork).toBeVisible()
+    await expect(focusedDetails).toBeFocused()
+    await expect(managerHistory).toHaveCount(0)
+    if (layout === "docked") await expect(composer).toHaveText(draft)
+    await pane.getByRole("button", { name: layout === "full-pane" ? "返回聊天" : "关闭看板", exact: true }).click()
+    await expect(ordinaryHistory).toBeVisible()
+    await expect(composer).toHaveText(draft)
+
+    await manager.click()
+    await expect(managerHistory).toBeVisible()
+    expect(fixture.managerOpens).toEqual([emptyId, emptyId])
+    await expect(page.locator(`[data-sidebar-session="${newManagerId}"]`)).toHaveCount(1)
+    expect(fixture.observation.pageErrors).toEqual([])
+  })
 }
 
 test("the filtered Project Manager header opens Work for its current project", async ({ page, baseURL, isMobile }, info) => {
