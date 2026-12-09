@@ -1,5 +1,5 @@
 import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
-import { For, Show, createMemo, createSignal, onSettled } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js"
 import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { discardDiscussionDrafts } from "@/lib/composer/recoverableDrafts"
@@ -49,6 +49,13 @@ export function DiscussionChannel(props: {
   guestAccess: boolean
   multipleMentions: boolean
   sidebarCollapsed: boolean
+  reading?: {
+    tracked: boolean
+    unread: boolean
+    visible: boolean
+    onDisplayed: (visible: readonly number[], own: readonly number[]) => void
+    onMarkRead: () => void
+  }
   onOpenSidebar: () => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
   onAddMember: () => void
@@ -71,6 +78,7 @@ export function DiscussionChannel(props: {
   const [editingGuest, setEditingGuest] = createSignal<DiscussionGuest>()
   const [removal, setRemoval] = createSignal<DiscussionMember>()
   const [removing, setRemoving] = createSignal(false)
+  const [readViewport, setReadViewport] = createSignal<HTMLDivElement | null>(null)
   const [removalError, setRemovalError] = createSignal("")
   const firstSequence = () => messages()[0]?.sequence ?? 1
   const sticky = createStickyHistoryFollow(true)
@@ -91,6 +99,8 @@ export function DiscussionChannel(props: {
     })
   })
   const primary = (id: string) => id === props.binding.member.id
+  const ownMessages = createMemo(() => messages().filter(message => message.kind === "human" && primary(message.author.id))
+    .map(message => message.sequence))
   const sessionLink = (id: string) => props.binding.local_members?.find(link => link.member_id === id)
   const controller = new AbortController()
   let cursor: number | undefined
@@ -101,6 +111,43 @@ export function DiscussionChannel(props: {
   let rosterRevision = 0
   let editor: HTMLTextAreaElement | undefined
   let captureBeforePrepend: (() => void) | undefined
+  let readFrame: number | undefined
+
+  const canRecordRead = () => props.reading?.tracked && props.reading.visible && !accessLost()
+    && !inviting() && !editingGuest() && document.visibilityState !== "hidden"
+  const recordReading = () => {
+    if (readFrame !== undefined || !canRecordRead()) return
+    // Give the virtual rows and sticky follower time to finish applying the new window.
+    readFrame = requestAnimationFrame(() => {
+      readFrame = requestAnimationFrame(() => {
+        readFrame = undefined
+        const viewport = readViewport()
+        if (!viewport || !canRecordRead() || viewport.clientHeight === 0) return
+        if (sticky.following() && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 2) return
+        const bounds = viewport.getBoundingClientRect()
+        const top = Math.max(0, bounds.top)
+        const bottom = Math.min(window.innerHeight, bounds.bottom)
+        const visible: number[] = []
+        for (const message of viewport.querySelectorAll<HTMLElement>("[data-discussion-message]")) {
+          const body = message.querySelector("[data-history-reading-content]") ?? message
+          const rect = body.getBoundingClientRect()
+          if (rect.height > 0 && Math.min(bottom, rect.bottom) - Math.max(top, rect.top) >= Math.min(20, rect.height)) {
+            visible.push(Number(message.dataset.discussionMessage))
+          }
+        }
+        props.reading?.onDisplayed(visible, ownMessages())
+      })
+    })
+  }
+
+  createEffect(() => [readViewport(), props.reading?.tracked] as const, ([viewport, tracked]) => {
+    if (!viewport || !tracked) return
+    const observer = new ResizeObserver(recordReading)
+    observer.observe(viewport)
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild)
+    return () => observer.disconnect()
+  })
+  createEffect(() => [messages(), readViewport(), canRecordRead()] as const, recordReading)
 
   const checkAccessFailure = (error: unknown) => {
     if (!isApiError(error) || ![401, 403, 404].includes(error.status)) return false
@@ -194,9 +241,12 @@ export function DiscussionChannel(props: {
   onSettled(() => {
     void refresh()
     const interval = window.setInterval(() => { void refresh() }, 2000)
+    document.addEventListener("visibilitychange", recordReading)
     return () => {
       controller.abort()
       window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", recordReading)
+      if (readFrame !== undefined) cancelAnimationFrame(readFrame)
       props.onSending(false)
     }
   })
@@ -211,7 +261,7 @@ export function DiscussionChannel(props: {
       await discussionsService.post(groupId, post, controller.signal)
       if (controller.signal.aborted || accessLost()) return
       composer.confirm(post.operation_id)
-      sticky.resume()
+      if (!props.reading || sticky.following()) sticky.resume()
       await refresh()
     } catch (error) {
       if (controller.signal.aborted) return
@@ -282,6 +332,11 @@ export function DiscussionChannel(props: {
         aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1 class="min-w-0 flex-1 truncate text-sm font-semibold">{props.binding.title}</h1>
+      <Show when={props.reading?.unread && !accessLost()}>
+        <Button type="button" size="sm" variant="ghost" onClick={() => props.reading?.onMarkRead()}>
+          {text("discussion_mark_read")}
+        </Button>
+      </Show>
       <Show when={props.guestAccess}>
         <Button type="button" size="sm" variant="outline" onClick={() => setInviting(true)}>
           <UserRoundPlus class="size-4" />{text("discussion_guest_invite")}
@@ -364,7 +419,8 @@ export function DiscussionChannel(props: {
     <section class="relative flex min-h-0 min-w-0 flex-1" aria-label={text("discussion_messages")}>
       <VirtualHistory class="w-full" contentClass="discussion-column" entries={entries()} estimateSize={entry => entry.newDay ? 116 : 76} keepVisibleRowPosition
         registerCaptureBeforePrepend={capture => { captureBeforePrepend = capture ?? undefined }}
-        followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
+        followingLatest={sticky.following()} onScrollElement={element => { sticky.bind(element); setReadViewport(element) }}
+        onScroll={() => { sticky.onScroll(); recordReading() }}
         before={<>
           <Show when={firstSequence() > 1 && !accessLost()}>
             <div class="flex flex-col items-center pb-3">

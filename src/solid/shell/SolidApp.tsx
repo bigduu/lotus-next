@@ -10,7 +10,7 @@ import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
 import type { ProjectManifest } from "@services/project/types"
 import {
-  DISCUSSIONS_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
+  DISCUSSIONS_FEATURE, DISCUSSION_ACTIVITY_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
   discussionsService, type DiscussionBinding, type DiscussionMember,
 } from "@services/discussions"
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
@@ -69,6 +69,7 @@ import { SettingsFrame } from "./SettingsFrame"
 import { Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
 import { createSessionDeletion } from "./createSessionDeletion"
+import { createDiscussionUnread } from "./createDiscussionUnread"
 import { SessionDeletionDialog } from "./SessionDeletionDialog"
 import { ExternalLinkDialog } from "./ExternalLinkDialog"
 import { createProjectSections } from "./createProjectSections"
@@ -364,6 +365,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const supportsDiscussionParticipation = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_PARTICIPATION_FEATURE))
   const backendSupportsDiscussions = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSIONS_FEATURE))
   const supportsDiscussions = () => props.ownerAccess && backendSupportsDiscussions()
+  const backendSupportsDiscussionActivity = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_ACTIVITY_FEATURE))
+  const tracksDiscussionRead = () => supportsDiscussions() && backendSupportsDiscussionActivity()
+  const discussionUnread = createDiscussionUnread(() => tracksDiscussionRead() ? getBackendStorageScope() : null,
+    () => availability() !== false)
+  const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
+    && !paletteOpen() && !projectsOpen() && !discussionSetup()
   createEffect(supportsDiscussions, (supported) => {
     if (!supported) {
       setDiscussionBindings([])
@@ -1221,6 +1228,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: discussionBindings(), selected: discussionId(), sending: discussionSending(), onSelect: openDiscussion,
+            isUnread: binding => discussionUnread.status(binding)?.unread ?? false,
             onCreate: () => { dismissSidebar(); setDiscussionSetup({}) },
           } : undefined}
           projects={projects()} sections={sections} ownerAccess={props.ownerAccess}
@@ -1365,6 +1373,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
                 <DiscussionChannel binding={binding()} readerId={readerId} drafts={discussionDrafts} guestAccess={supportsDiscussionGuests()}
                   multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
+                  reading={tracksDiscussionRead() ? {
+                    tracked: !!discussionUnread.status(binding()),
+                    unread: discussionUnread.status(binding())?.unread ?? false,
+                    visible: discussionVisible(),
+                    onDisplayed: (visible, own) => discussionUnread.recordDisplayed(binding(), visible, own),
+                    onMarkRead: () => discussionUnread.markRead(binding()),
+                  } : undefined}
                   onOpenSidebar={openSidebar}
                   onSending={setDiscussionSending}
                   onAddMember={() => setDiscussionSetup({ binding: binding() })}

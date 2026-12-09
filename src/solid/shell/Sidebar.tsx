@@ -71,6 +71,7 @@ type Props = {
     bindings: readonly DiscussionBinding[]
     selected: string | null
     sending: boolean
+    isUnread?: (binding: DiscussionBinding) => boolean
     onSelect: (binding: DiscussionBinding) => void
     onCreate: () => void
   }
@@ -632,14 +633,24 @@ export function Sidebar(props: Props) {
   const DiscussionRows = (rowProps: { projectId: string | null }) => (
     <Show when={props.discussions}>{(navigation) => (
       <For each={shownDiscussions(rowProps.projectId)} keyed={(binding) => binding.group_id}>
-        {(binding) => <button type="button" data-discussion-row={binding().group_id}
-          aria-current={navigation().selected === binding().group_id ? "page" : undefined}
-          disabled={navigation().sending} onClick={() => navigation().onSelect(binding())}
-          class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-            navigation().selected === binding().group_id && "bg-sidebar-accent font-medium text-sidebar-accent-foreground")}>
-          <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
-          <span class="min-w-0 flex-1 truncate">{binding().title}</span>
-        </button>}
+        {binding => {
+          const unreadId = createUniqueId()
+          const unread = () => navigation().isUnread?.(binding())
+          return <button type="button" data-discussion-row={binding().group_id}
+            aria-current={navigation().selected === binding().group_id ? "page" : undefined}
+            aria-describedby={unread() ? unreadId : undefined}
+            disabled={navigation().sending} onClick={() => navigation().onSelect(binding())}
+            class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+              navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
+              (navigation().selected === binding().group_id || unread()) && "font-medium")}>
+            <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
+            <span class="min-w-0 flex-1 truncate">{binding().title}</span>
+            <Show when={unread()}>
+              <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-primary" />
+              <span id={unreadId} hidden>{text("unread_messages_519491f4")}</span>
+            </Show>
+          </button>
+        }}
       </For>
     )}</Show>
   )
