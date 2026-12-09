@@ -135,7 +135,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const messageSearchEnabled = useBambooCapabilities().includes(SESSION_CONTENT_SEARCH_FEATURE)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>("general")
-  const [projectsOpen, setProjectsOpen] = createSignal(false)
+  const [projectManager, setProjectManager] = createSignal<"unopened" | "open" | "closed">("unopened")
+  const projectsOpen = () => projectManager() === "open"
+  const hasNewChatText = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.content.trim()))
   const [discussionBindings, setDiscussionBindings] = createSignal<DiscussionBinding[]>([])
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
   const [discussionSetup, setDiscussionSetup] = createSignal<{ binding?: DiscussionBinding; member?: DiscussionMember } | null>(null)
@@ -263,8 +265,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const worktree = pickedWorktree()
     return !currentSession() && worktree?.projectId === newSession()?.projectId ? worktree?.path ?? null : null
   }
+  const draftProject = () => {
+    const id = newSession()?.projectId
+    return id ? projects()[id] : undefined
+  }
   const displayWorkspace = () => chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
-    ?? (newSession() ? projects()[newSession()!.projectId]?.project_path : undefined) ?? pickedWorkspace()
+    ?? draftProject()?.project_path ?? pickedWorkspace()
   const remotePlacement = () => {
     const session = chat.currentChat
     const placement = session?.id === currentSession() ? session?.placement : null
@@ -434,6 +440,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const environmentFromWorkbench = () => environmentHandoff() === sessionView() && workbenchState().open
   const workbenchVisible = () => !activeDiscussion() && !projectWork() && workbenchState().open && !environmentFromWorkbench()
   let sidebarLauncher: HTMLButtonElement | undefined
+  let projectManagerLauncher: HTMLButtonElement | undefined
+  const openProjects = (opener: HTMLButtonElement) => {
+    projectManagerLauncher = opener
+    setProjectManager("open")
+  }
   const openSidebar = () => {
     if (mobileSidebar()) setSidebarOpen(true)
     else uiLayoutStore.getState().setSidebarCollapsed(false)
@@ -1241,7 +1252,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar}
           onToggleCollapse={() => uiLayoutStore.getState().setSidebarCollapsed(!sidebarCollapsed())}
           onSelect={select} onNewChat={newChat}
-          onOpenProjectManager={() => setProjectsOpen(true)} onOpenProjectManagerChat={openProjectManagerChat}
+          onOpenProjectManager={openProjects} onOpenProjectManagerChat={openProjectManagerChat}
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
           onEditProject={setProjectToEdit}
           onOpenWorktrees={() => setWorktreeManager("open")}
@@ -1299,7 +1310,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   initializationError={tickets.initializationError} onInitialize={() => { void tickets.initialize() }}
                   onConfigureModel={needsModelSetup() ? openModelSetup : undefined}
                   onManageProjects={props.ownerAccess && !Object.values(projects()).some((project) => project.project_path)
-                    ? () => setProjectsOpen(true) : undefined} />
+                    ? openProjects : undefined} />
               }>
                 <LazyTicketWorkPanel controller={tickets} selectedWorkId={currentWorkSelection()?.id}
                   onShowAll={() => openTicketWork(null)} onReady={() => { requestAnimationFrame(focusWorkPanel) }}
@@ -1664,6 +1675,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 shell.querySelector<HTMLElement>("[data-session-title]")?.focus({ preventScroll: true })
               }} />}
           </Show>
+          <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
+            <p class="chat-column break-all px-2 text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
+          }</Show>
           <ComposerPanel chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
@@ -1752,8 +1766,24 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             }} />
         </Loading>
       </Show>
-      <Show when={projectsOpen()}>
-        <ProjectManagerModal onClose={() => setProjectsOpen(false)} />
+      <Show when={projectManager() !== "unopened"}>
+        <ProjectManagerModal open={projectsOpen()} hasNewChatDraft={hasNewChatText() || draftAttachments().length > 0}
+          onClose={() => setProjectManager("closed")} onStartChat={(id) => {
+            if (discussionSending()) return false
+            newChat(id)
+            return true
+          }} onRestoreFocus={(startedChat) => {
+            requestAnimationFrame(() => {
+              if (projectsOpen() || settingsOpen()) return
+              if (startedChat) {
+                focusComposer()
+                return
+              }
+              const opener = !desktopSidebar() && projectManagerLauncher?.closest('[data-slot="sidebar"]')
+                ? sidebarLauncher : projectManagerLauncher
+              restoreCommandFocus(opener?.isConnected ? opener : document.getElementById("lotus-message-input"))
+            })
+          }} />
       </Show>
       <Show when={discussionSetup()} keyed>{setup => (
         <Loading fallback={null}>

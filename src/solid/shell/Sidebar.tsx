@@ -85,7 +85,7 @@ type Props = {
   onClear: (chat: ChatItem) => void
   onDelete: (chat: ChatItem) => void
   deletion?: SessionDeletion
-  onOpenProjectManager: () => void
+  onOpenProjectManager: (opener: HTMLButtonElement) => void
   onOpenProjectManagerChat: (projectId: string) => Promise<void>
   activeProjectWorkId?: string
   onOpenProjectWork: (projectId: string) => void
@@ -896,7 +896,7 @@ export function Sidebar(props: Props) {
           <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => openNew(enclosingProject())}>
             <Plus class="size-4" />{text("new_session_58e21b87")}
           </Button>
-          <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenProjectManager(); props.onClose() }}>
+          <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
             <FolderClosed class="size-4" />{text("manage_projects_302f96cf")}
           </Button>
           <Show when={!projectMode()}>
