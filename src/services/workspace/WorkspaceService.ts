@@ -11,6 +11,7 @@ import type {
   WorkspaceMetadata,
   PathSuggestionsResponse,
   BrowseFolderResponse,
+  FolderScope,
   WorkspaceFileEntry,
   WorkspaceFilesRequest,
   WorkspaceServiceOptions,
@@ -39,8 +40,9 @@ export class WorkspaceService {
   /**
    * Validate a workspace path
    */
-  async validatePath(path: string): Promise<Workspace> {
-    return apiClient.post<Workspace>("workspace/validate", { path });
+  async validatePath(path: string, options?: { scope?: FolderScope; signal?: AbortSignal }): Promise<Workspace> {
+    const body = options?.scope ? { path, scope: options.scope } : { path };
+    return apiClient.post<Workspace>("workspace/validate", body, options && { signal: options.signal });
   }
 
   /**
@@ -111,8 +113,9 @@ export class WorkspaceService {
   /**
    * Browse folder contents
    */
-  async browseFolder(path?: string, signal?: AbortSignal): Promise<BrowseFolderResponse> {
-    return apiClient.post<BrowseFolderResponse>("workspace/browse-folder", { path }, { signal });
+  async browseFolder(path?: string, signal?: AbortSignal, scope?: FolderScope): Promise<BrowseFolderResponse> {
+    const body = scope ? { path, scope } : { path };
+    return apiClient.post<BrowseFolderResponse>("workspace/browse-folder", body, { signal });
   }
 
   /**

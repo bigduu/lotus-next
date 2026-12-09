@@ -47,8 +47,16 @@ export interface PathSuggestionsResponse {
 /**
  * Browse folder request
  */
+export type FolderScope = "workspace";
+
 export interface BrowseFolderRequest {
   path?: string;
+  scope?: FolderScope;
+}
+
+export interface HostFolder {
+  name: string;
+  path: string;
 }
 
 /**
@@ -56,11 +64,9 @@ export interface BrowseFolderRequest {
  */
 export interface BrowseFolderResponse {
   current_path: string;
-  parent_path?: string;
-  folders: Array<{
-    name: string;
-    path: string;
-  }>;
+  parent_path?: string | null;
+  folders: HostFolder[];
+  breadcrumbs?: HostFolder[];
 }
 
 /**

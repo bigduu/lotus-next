@@ -46,6 +46,7 @@ export interface ArtifactRuntimeOptions {
   readonly bootstrapCapabilities?: readonly string[]
   readonly serverVersion?: string
   readonly sessionId?: string
+  readonly sessionWorkspacePath?: string
   readonly sessionFeatures?: readonly string[]
   readonly serveStaticFromLocalServer?: boolean
 }
@@ -389,7 +390,7 @@ export const installArtifactRuntime = async (
   options: ArtifactRuntimeOptions = {},
 ): Promise<RuntimeObservation> => {
   const sessionId = options.sessionId ?? FIXTURE_SESSION_ID
-  const session = { ...fixtureSession, id: sessionId, root_session_id: sessionId }
+  const session = { ...fixtureSession, id: sessionId, root_session_id: sessionId, workspace_path: options.sessionWorkspacePath }
   const observation: RuntimeObservation = {
     scenario: scenario.name,
     httpRequests: [],

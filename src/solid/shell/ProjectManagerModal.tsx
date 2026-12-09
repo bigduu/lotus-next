@@ -10,6 +10,8 @@ import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { createStoreSelector } from "../state/createStoreSelector"
+import { HostFolderBrowseButton } from "../workspace/HostFolderBrowser"
+import { createWorkspaceFolderSelection, isAbsoluteHostFolder } from "../workspace/workspaceFolderSelection"
 import { createUiText } from "./uiText"
 
 const errorMessage = (error: unknown, fallback: string): string => {
@@ -25,6 +27,7 @@ const errorMessage = (error: unknown, fallback: string): string => {
 function CreateProjectForm({ onCreated }: { onCreated: (project: ProjectManifest) => void }) {
   const text = createUiText()
   const createProject = appStore.getState().createProject
+  const directory = createWorkspaceFolderSelection()
   const [name, setName] = createSignal("")
   const [path, setPath] = createSignal("")
   const [busy, setBusy] = createSignal(false)
@@ -32,19 +35,15 @@ function CreateProjectForm({ onCreated }: { onCreated: (project: ProjectManifest
 
   const submit = async () => {
     const trimmedName = name().trim()
-    const trimmedPath = path().trim().replace(/\/+$/, "")
+    const trimmedPath = path().trim()
     if (!trimmedName || !trimmedPath || busy()) return
     setBusy(true)
     setError(null)
     try {
-      const ws = await workspaceService.validatePath(trimmedPath)
-      if (!ws.is_valid) {
-        setError(ws.error_message || text("invalid_path_1f83ecf9"))
-        return
-      }
+      const selectedPath = await directory.validate(trimmedPath)
       const manifest = await createProject({
         name: trimmedName,
-        project_path: trimmedPath,
+        project_path: selectedPath,
       })
       onCreated(manifest)
       setName("")
@@ -72,16 +71,22 @@ function CreateProjectForm({ onCreated }: { onCreated: (project: ProjectManifest
         </div>
         <div class="grid gap-1">
           <label for="project-path" class="text-xs">{text("primary_directory_absolute_path_35a7dd77")}</label>
-          <Input
-            id="project-path"
-            class="h-8"
-            placeholder="/Users/you/project"
-            value={path()}
-            onInput={(e) => setPath(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void submit()
-            }}
-          />
+          <div class="flex items-center gap-2">
+            <Input
+              id="project-path"
+              class="h-8 min-w-0 flex-1"
+              placeholder="/Users/you/project"
+              value={path()}
+              onInput={(e) => setPath(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void submit()
+              }}
+            />
+            {directory.scope() && <HostFolderBrowseButton scope={directory.scope()} label={text("host_folder_browse")}
+              initialPath={isAbsoluteHostFolder(path().trim()) ? path().trim() : undefined}
+              selectLabel={text("host_folder_select")} disabled={busy()} validate={directory.validate}
+              onSelect={(path) => { setPath(path); setError(null) }} />}
+          </div>
         </div>
       </div>
       {error() ? <p class="text-xs text-destructive">{error()}</p> : null}
