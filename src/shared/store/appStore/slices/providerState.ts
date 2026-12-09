@@ -4,6 +4,7 @@ import {
   settingsService,
   type FetchModelsResponse,
 } from "@services/config/SettingsService";
+import { providerBaseUrlIssueFromResponse, type ProviderBaseUrlIssue } from "@services/config/providerBaseUrl";
 import {
   parseProviderInstancesConfig,
   parseProviderInstance,
@@ -41,6 +42,12 @@ export interface CreateProviderInstanceResult {
 
 export class UnconfirmedProviderCreate extends Error {
   constructor() { super("Failed to create provider instance"); }
+}
+
+export class ProviderInstanceMutationError extends Error {
+  constructor(operation: "create" | "update" | "delete", readonly baseUrlIssue?: ProviderBaseUrlIssue) {
+    super(`Failed to ${operation} provider instance`);
+  }
 }
 
 export interface ProviderCreateAttempt {
@@ -136,24 +143,22 @@ let catalogLoadRevision = 0;
 let catalogLoadPromise: Promise<void> | null = null;
 let discoveryGeneration = 0;
 
-const mutationFailure = (operation: string): Error =>
-  new Error(`Failed to ${operation} provider instance`);
-
 // A refused original request has no create to recover. Transport failures,
 // proxy timeouts, conflicts and server errors can hide a committed write.
 const refusedCreateStatuses = new Set([400, 401, 403, 404, 405, 413, 415, 422, 428, 429]);
 
 export const providerStore = createStore<ProviderState>((set, get) => {
   const mutateAndRefresh = async (
-    operation: string,
+    operation: "update" | "delete",
     mutation: () => Promise<unknown>,
   ): Promise<ProviderInstancesConfig> => {
     try {
       await mutation();
-    } catch {
+    } catch (error) {
       // Mutation requests may contain credentials. Never propagate a backend
       // error that could echo the submitted payload into UI state or logs.
-      throw mutationFailure(operation);
+      const baseUrlIssue = operation === "update" ? providerBaseUrlIssueFromResponse(error) : undefined;
+      throw new ProviderInstanceMutationError(operation, baseUrlIssue);
     }
     return get().loadProviderInstances();
   };
@@ -232,7 +237,9 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       try {
         response = await settingsService.createProviderInstance(request);
       } catch (error) {
-        if (isApiError(error) && refusedCreateStatuses.has(error.status)) throw mutationFailure("create");
+        if (isApiError(error) && refusedCreateStatuses.has(error.status)) {
+          throw new ProviderInstanceMutationError("create", providerBaseUrlIssueFromResponse(error));
+        }
         throw new UnconfirmedProviderCreate();
       }
       let created: ProviderInstance | null = null;

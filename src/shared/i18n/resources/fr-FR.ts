@@ -6,6 +6,9 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    provider_base_url_invalid: "Saisissez une URL absolue HTTP ou HTTPS valide.",
+    provider_base_url_unsupported_parts: "Retirez le nom d’utilisateur, le mot de passe, les paramètres de requête et le fragment de l’URL de base.",
+    provider_save_rejected: "Échec de l’enregistrement du fournisseur. Vérifiez les paramètres et réessayez.",
     vendor_preset_form_hint: "Les préréglages renseignent le type de fournisseur et l’URL de base. Le nom saisi prime sur le nom suggéré. Enregistrez pour appliquer les modifications.",
     notification_test_saved_channels: "Tester les canaux enregistrés",
     notification_test_save_first: "Enregistrez vos modifications avant de lancer le test.",

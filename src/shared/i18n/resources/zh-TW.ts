@@ -6,6 +6,9 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    provider_base_url_invalid: "請輸入有效的完整 HTTP 或 HTTPS URL。",
+    provider_base_url_unsupported_parts: "請移除 Base URL 中的使用者名稱、密碼、查詢參數及片段。",
+    provider_save_rejected: "無法儲存提供方。請檢查設定後再試一次。",
     vendor_preset_form_hint: "預設會填入提供方類型和 Base URL。自行輸入的名稱優先於建議名稱。儲存後才會套用。",
     notification_test_saved_channels: "測試已儲存的管道",
     notification_test_save_first: "請先儲存變更，再測試。",

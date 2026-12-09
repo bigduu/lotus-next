@@ -6,6 +6,9 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    provider_base_url_invalid: "有効な HTTP または HTTPS の絶対 URL を入力してください。",
+    provider_base_url_unsupported_parts: "ベース URL からユーザー名、パスワード、クエリパラメーター、フラグメントを削除してください。",
+    provider_save_rejected: "プロバイダーを保存できませんでした。設定を確認してもう一度お試しください。",
     vendor_preset_form_hint: "プリセットでプロバイダーの種類とベース URL が入力されます。手入力した名前が候補より優先されます。変更を適用するには保存してください。",
     notification_test_saved_channels: "保存済みのチャネルをテスト",
     notification_test_save_first: "テストする前に変更を保存してください。",
