@@ -108,6 +108,19 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Add provider", "Edit “Relay”"],
+    ["zh-CN", "新增提供方", "编辑“Relay”"],
+    ["zh-TW", "新增提供方", "編輯「Relay」"],
+    ["ja-JP", "プロバイダーを追加", "「Relay」を編集"],
+    ["fr-FR", "Ajouter un fournisseur", "Modifier « Relay »"],
+    ["hi-IN", "प्रोवाइडर जोड़ें", "“Relay” में बदलाव करें"],
+  ] as const)("names the inline provider editors in %s", async (locale, add, edit) => {
+    await changeLocale(locale)
+    expect(uiText("provider_editor_add_heading")).toBe(add)
+    expect(uiText("provider_editor_edit_heading", { name: "Relay" })).toBe(edit)
+  })
+
+  it.each([
     ["en-US", "Default", "Bypass", "Auto"],
     ["zh-CN", "默认", "跳过审批", "自动"],
     ["zh-TW", "預設", "略過審批", "自動"],

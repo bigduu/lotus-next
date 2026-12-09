@@ -17,6 +17,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     settings_permission_rule_count: "अतिरिक्त स्वीकृति नियम ({{v0}})",
     settings_permission_no_additional_rules: "कोई अतिरिक्त स्वीकृति नियम नहीं है। हर सत्र में उसका अनुमति मोड और अंतर्निहित नीतियाँ लागू रहती हैं।",
     approval_rule_example: "स्वीकृति माँगने वाले मोड में <code>Bash</code> या <code>write_file</code> जैसे टूल का नाम या पैटर्न देकर स्वीकृति अनिवार्य करें।",
+    provider_editor_add_heading: "प्रोवाइडर जोड़ें",
+    provider_editor_edit_heading: "“{{name}}” में बदलाव करें",
     provider_base_url_invalid: "कोई मान्य पूरा HTTP या HTTPS URL दर्ज करें।",
     provider_base_url_unsupported_parts: "बेस URL से उपयोगकर्ता नाम, पासवर्ड, क्वेरी पैरामीटर और फ़्रैगमेंट हटाएँ।",
     provider_save_rejected: "प्रदाता को सहेजा नहीं जा सका। सेटिंग जाँचें और फिर से कोशिश करें।",

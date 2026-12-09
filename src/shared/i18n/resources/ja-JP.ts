@@ -17,6 +17,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     settings_permission_rule_count: "追加の承認ルール（{{v0}}）",
     settings_permission_no_additional_rules: "追加の承認ルールはありません。各セッションの権限モードと組み込みポリシーは引き続き適用されます。",
     approval_rule_example: "承認を求めることができるモードでは、<code>Bash</code> や <code>write_file</code> などのツール名またはパターンを指定して承認を必須にできます。",
+    provider_editor_add_heading: "プロバイダーを追加",
+    provider_editor_edit_heading: "「{{name}}」を編集",
     provider_base_url_invalid: "有効な HTTP または HTTPS の絶対 URL を入力してください。",
     provider_base_url_unsupported_parts: "ベース URL からユーザー名、パスワード、クエリパラメーター、フラグメントを削除してください。",
     provider_save_rejected: "プロバイダーを保存できませんでした。設定を確認してもう一度お試しください。",

@@ -17,6 +17,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     settings_permission_rule_count: "附加審批規則（{{v0}}）",
     settings_permission_no_additional_rules: "沒有附加審批規則。每個會話仍遵循自己的權限模式與內建政策。",
     approval_rule_example: "在允許審批提示的模式下，可指定工具名稱或模式（如 <code>Bash</code> 或 <code>write_file</code>）來要求審批。",
+    provider_editor_add_heading: "新增提供方",
+    provider_editor_edit_heading: "編輯「{{name}}」",
     provider_base_url_invalid: "請輸入有效的完整 HTTP 或 HTTPS URL。",
     provider_base_url_unsupported_parts: "請移除 Base URL 中的使用者名稱、密碼、查詢參數及片段。",
     provider_save_rejected: "無法儲存提供方。請檢查設定後再試一次。",
