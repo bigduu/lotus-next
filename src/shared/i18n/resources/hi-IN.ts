@@ -6,6 +6,10 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    notification_test_saved_channels: "सहेजे गए चैनलों की जाँच करें",
+    notification_test_save_first: "जाँच करने से पहले अपने बदलाव सहेजें।",
+    notification_test_requested: "{{v0}} की जाँच का अनुरोध किया गया",
+    no_channels_enabled_14d78be1: "कोई चैनल चालू नहीं है",
     schedule_save_disabled: "अक्षम रखकर सहेजें",
     schedule_create_and_enable: "बनाएँ और सक्षम करें",
     schedule_disabled_trigger_hint: "यह शेड्यूल आपके इसे सक्षम करने के बाद ही ट्रिगर होगा।",

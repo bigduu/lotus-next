@@ -918,6 +918,7 @@ test("production notification channels use revisioned authority on real Bamboo",
     const topic = channels.getByRole("textbox", { name: "Topic", exact: true });
     const token = channels.getByLabel("Token(可选,自托管实例)", { exact: true });
     const save = channels.getByRole("button", { name: "保存渠道设置", exact: true });
+    const testChannels = channels.getByRole("button", { name: "测试已保存的渠道", exact: true });
     const saved = channels.getByRole("status").filter({ hasText: "已保存" });
     const channelRequests = (method: string, pathname = notificationPath) => observation.requests
       .slice(requestStart)
@@ -931,6 +932,9 @@ test("production notification channels use revisioned authority on real Bamboo",
     await page.getByRole("option", { name: "关闭", exact: true }).click();
     await topic.fill("lotus-configured-topic");
     await token.fill(fixtureToken);
+    await expect(testChannels).toBeDisabled();
+    await expect(testChannels).toHaveAccessibleDescription("请先保存更改，再测试。");
+    expect(channelRequests("POST", "/api/v1/notifications/test")).toEqual([]);
     const first = await saveChannels(save, 200);
     expect(first.request).toEqual({ revision: 0, ntfy: "replace", bark: "keep" });
     expect(first.authority).toMatchObject({ revision: 1, status: "healthy" });
@@ -961,6 +965,7 @@ test("production notification channels use revisioned authority on real Bamboo",
     expect(conflict.authority).toMatchObject({ error: { code: "config_revision_conflict" } });
     await expect(channels.getByRole("button", { name: "加载最新设置", exact: true })).toBeFocused();
     await expect(topic).toHaveValue("lotus-preserved-draft");
+    await expect(testChannels).toBeDisabled();
     expect(channelRequests("GET")).toHaveLength(2);
     expect(channelRequests("PUT")).toHaveLength(3);
     const afterConflict = await readAuthority();
@@ -983,9 +988,10 @@ test("production notification channels use revisioned authority on real Bamboo",
 
     const [delivery] = await Promise.all([
       page.waitForResponse((response) => response.url() === testUrl && response.request().method() === "POST"),
-      channels.getByRole("button", { name: "测试通知渠道", exact: true }).click(),
+      testChannels.click(),
     ]);
     expect(delivery.status()).toBe(200);
+    expect(delivery.request().postData()).toBeNull();
     expect(await delivery.json()).toEqual({ attempted: [] });
     await expect(channels.getByText("未启用任何渠道", { exact: true })).toBeVisible();
 

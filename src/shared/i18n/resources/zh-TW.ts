@@ -6,6 +6,10 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    notification_test_saved_channels: "測試已儲存的管道",
+    notification_test_save_first: "請先儲存變更，再測試。",
+    notification_test_requested: "已要求測試 {{v0}}",
+    no_channels_enabled_14d78be1: "未啟用任何管道",
     schedule_save_disabled: "儲存為停用",
     schedule_create_and_enable: "建立並啟用",
     schedule_disabled_trigger_hint: "啟用後，此排程才會觸發。",

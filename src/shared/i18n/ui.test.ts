@@ -153,6 +153,20 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Test saved channels", "Save your changes before testing.", "Test requested for ntfy"],
+    ["zh-CN", "测试已保存的渠道", "请先保存更改，再测试。", "已请求测试 ntfy"],
+    ["zh-TW", "測試已儲存的管道", "請先儲存變更，再測試。", "已要求測試 ntfy"],
+    ["ja-JP", "保存済みのチャネルをテスト", "テストする前に変更を保存してください。", "テストを要求しました（ntfy）"],
+    ["fr-FR", "Tester les canaux enregistrés", "Enregistrez vos modifications avant de lancer le test.", "Test demandé pour ntfy"],
+    ["hi-IN", "सहेजे गए चैनलों की जाँच करें", "जाँच करने से पहले अपने बदलाव सहेजें।", "ntfy की जाँच का अनुरोध किया गया"],
+  ] as const)("localizes saved notification tests in %s", async (locale, action, hint, result) => {
+    await changeLocale(locale)
+    expect(uiText("notification_test_saved_channels")).toBe(action)
+    expect(uiText("notification_test_save_first")).toBe(hint)
+    expect(uiText("notification_test_requested", { v0: "ntfy" })).toBe(result)
+  })
+
+  it.each([
     ["LLM error: API error: HTTP 400 Bad Request: bad tool schema", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: Anthropic API error: HTTP 400 Bad Request: unsupported parameter", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: HTTP 401 Unauthorized: invalid credentials", "模型服务拒绝了访问", "检查服务商凭据和模型访问权限后再试。"],
