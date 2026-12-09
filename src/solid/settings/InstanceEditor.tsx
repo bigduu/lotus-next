@@ -6,6 +6,8 @@ import {
 } from "@shared/types/providerConfig"
 import i18n from "@shared/i18n/runtime"
 import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
+import { ProviderInstanceMutationError } from "@shared/store/appStore/slices/providerState"
+import { validateProviderBaseUrl, type ProviderBaseUrlIssue } from "@services/config/providerBaseUrl"
 import { isMaskedSecret } from "@/lib/maskedSettingsValue"
 import { VENDOR_PRESETS } from "@/lib/providerPresets"
 import { createUiText } from "../shell/uiText"
@@ -31,6 +33,10 @@ const BASE_URL_PLACEHOLDER: Record<Exclude<ProviderKind, "openai">, string> = {
   gemini: "https://generativelanguage.googleapis.com/v1beta",
   bodhi: "http://localhost:8080",
 }
+const BASE_URL_ISSUE_MESSAGES = {
+  "invalid-url": "provider_base_url_invalid",
+  "unsupported-parts": "provider_base_url_unsupported_parts",
+} as const
 
 interface InstanceEditorProps {
   instance: ProviderInstance | null
@@ -70,10 +76,13 @@ export function InstanceEditor(props: InstanceEditorProps) {
     initial.fastModel !== null || initial.visionModel !== null)
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
+  const [baseUrlIssue, setBaseUrlIssue] = createSignal<ProviderBaseUrlIssue>()
   const [presetId, setPresetId] = createSignal("")
   const [hasCustomName, setHasCustomName] = createSignal(false)
   const presetHintId = createUniqueId()
+  const baseUrlId = createUniqueId()
   const litellmId = createUniqueId()
+  let baseUrlInput: HTMLInputElement | undefined
   const locked = () => saving() || props.locked === true
 
   const changeDraft = (change: (current: Draft) => Draft) => {
@@ -112,6 +121,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
     const matching = VENDOR_PRESETS.find((candidate) => candidate.id === id)
     if (!matching || (edit() && matching.provider_type !== type())) return
     setPresetId(id)
+    setBaseUrlIssue(undefined)
     changeDraft((value) => {
       const keepName = hasCustomName() || (edit() && value.label.trim().length > 0)
       return {
@@ -121,10 +131,22 @@ export function InstanceEditor(props: InstanceEditorProps) {
     })
   }
 
+  const reportBaseUrlIssue = (issue: ProviderBaseUrlIssue) => {
+    setBaseUrlIssue(issue)
+    queueMicrotask(() => baseUrlInput?.focus())
+  }
+
   const submit = async () => {
     if (locked()) return
     const instance = props.instance
     const value = draft()
+    setError(null)
+    const urlIssue = validateProviderBaseUrl(value.baseUrl)
+    if (urlIssue) {
+      reportBaseUrlIssue(urlIssue)
+      return
+    }
+    setBaseUrlIssue(undefined)
     if (instance) {
       const required = getRuntimeModelIds({
         ...instance,
@@ -139,11 +161,15 @@ export function InstanceEditor(props: InstanceEditorProps) {
     const result = buildPayload(value, edit(), hasStoredKey(), text)
     if ("error" in result) { setError(result.error); return }
     setSaving(true)
-    setError(null)
     try {
       await props.onSave(result.payload)
     } catch (caught) {
-      setError(redactProviderError(caught, [value.apiKey.trim(), instance?.config.api_key]))
+      if (caught instanceof ProviderInstanceMutationError) {
+        if (caught.baseUrlIssue) reportBaseUrlIssue(caught.baseUrlIssue)
+        else setError(text("provider_save_rejected"))
+      } else {
+        setError(redactProviderError(caught, [value.apiKey.trim(), instance?.config.api_key]))
+      }
     } finally {
       setSaving(false)
     }
@@ -199,8 +225,25 @@ export function InstanceEditor(props: InstanceEditorProps) {
         </div>
         <Field label="API Key" type="password" value={draft().apiKey} onChange={(apiKey) => patch({ apiKey })}
           placeholder={hasStoredKey() ? text("configured_leave_blank_to_keep_f3805ede") : KEY_PLACEHOLDER[type()]} />
-        <Field label={text("base_url_optional_0ae73047")} value={draft().baseUrl}
-          onChange={(baseUrl) => patch({ baseUrl })} placeholder={baseUrlPlaceholder()} />
+        <div>
+          <label class="block">
+            <span class="mb-1 block text-xs text-muted-foreground">{text("base_url_optional_0ae73047")}</span>
+            <Input ref={(input) => { baseUrlInput = input }} inputmode="url"
+              value={draft().baseUrl} placeholder={baseUrlPlaceholder()}
+              aria-invalid={baseUrlIssue() ? "true" : undefined}
+              aria-describedby={baseUrlIssue() ? `${baseUrlId}-error` : undefined}
+              onInput={(event) => {
+                if (locked()) return
+                setBaseUrlIssue(undefined)
+                patch({ baseUrl: event.currentTarget.value })
+              }} />
+          </label>
+          <Show when={baseUrlIssue()}>{(issue) => (
+            <p id={`${baseUrlId}-error`} role="alert" class="mt-1 text-xs text-destructive">
+              {text(BASE_URL_ISSUE_MESSAGES[issue()])}
+            </p>
+          )}</Show>
+        </div>
 
         <Show when={type() === "bodhi"}>
           <div>

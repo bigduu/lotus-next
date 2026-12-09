@@ -6,6 +6,9 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    provider_base_url_invalid: "कोई मान्य पूरा HTTP या HTTPS URL दर्ज करें।",
+    provider_base_url_unsupported_parts: "बेस URL से उपयोगकर्ता नाम, पासवर्ड, क्वेरी पैरामीटर और फ़्रैगमेंट हटाएँ।",
+    provider_save_rejected: "प्रदाता को सहेजा नहीं जा सका। सेटिंग जाँचें और फिर से कोशिश करें।",
     vendor_preset_form_hint: "प्रीसेट प्रदाता का प्रकार और बेस URL भरते हैं। आपका दिया हुआ नाम सुझाए गए नाम पर प्राथमिकता रखता है। बदलाव लागू करने के लिए सहेजें।",
     notification_test_saved_channels: "सहेजे गए चैनलों की जाँच करें",
     notification_test_save_first: "जाँच करने से पहले अपने बदलाव सहेजें।",

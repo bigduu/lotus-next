@@ -132,7 +132,7 @@ for (const action of ["add", "edit"] as const) {
 
       let savedLabel = submittedLabel
       if (outcome === "failure") {
-        await expect(page.getByRole("alert").filter({ hasText: /Failed to (create|update) provider instance/ })).toBeVisible()
+        await expect(page.getByRole("alert").filter({ hasText: "未能保存提供方。请检查设置后重试。" })).toBeVisible()
         await expect(save).toBeFocused()
         await Promise.all([name, ...otherFields].map((control) => expect(control).toBeEnabled()))
         await expect(name).toHaveValue(submittedLabel)
