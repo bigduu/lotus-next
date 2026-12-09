@@ -244,6 +244,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
   }
   let navigationVersion = 0
+  let workspacePickerVersion = 0
+  const openWorkspacePicker = () => {
+    workspacePickerVersion = navigationVersion
+    setWorkspaceOpen(true)
+  }
   const currentSession = () => chat.currentSessionId
   const viewingSession = () => {
     // An open transcript may still be reconciling after the run stops.
@@ -1448,7 +1453,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </div>
             <Show when={!compactHeader() && currentSession()}>
               <Button size={headerWorkspace() ? "sm" : "icon"} variant="ghost" title={displayWorkspace() ?? undefined}
-                class="max-w-36 gap-1.5" aria-label={text("select_working_directory_18240aa3")} onClick={() => setWorkspaceOpen(true)}>
+                class="max-w-36 gap-1.5" aria-label={text("select_working_directory_18240aa3")} onClick={openWorkspacePicker}>
                 <FolderClosed class="size-4 shrink-0" />
                 <Show when={headerWorkspace()}>{(path) =>
                   <span class="truncate">{environmentPathName(path())}</span>
@@ -1666,7 +1671,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             inputId="lotus-message-input" workspacePath={displayWorkspace()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
             projectId={newSession()?.projectId ?? null} onSelectProject={selectDraftProject}
-            onOpenWorkspacePicker={() => setWorkspaceOpen(true)}
+            onOpenWorkspacePicker={openWorkspacePicker}
             pageVisible={chatPageVisible()}
             selectedWorktreePath={selectedWorktreePath()} draftEpoch={draftEpoch()} navigationVersion={() => navigationVersion}
             rootAuthority={rootAuthority} ingress={ingress} semantic={composerUsesSemanticIngress()}
@@ -1728,10 +1733,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <WorkspacePicker current={displayWorkspace()} locked={Boolean(chat.currentChat?.config?.workspacePath)}
           onClose={() => setWorkspaceOpen(false)}
           onSelect={(path) => {
+            if (workspacePickerVersion !== navigationVersion) return false
             navigationVersion += 1
             setPickedWorktree(null)
             setPickedWorkspace(path)
             if (path) setNewSession(null)
+            return true
           }} />
       </Show>
       <Show when={worktreeManager() !== "unopened"}>

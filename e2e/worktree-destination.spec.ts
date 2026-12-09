@@ -118,7 +118,7 @@ async function browse(page: Page, field: string) {
   const name = browseName(field)
   await page.getByRole("button", { name, exact: true }).click()
   const dialog = page.getByRole("dialog", { name, exact: true })
-  await expect(dialog.locator("[data-worktree-folder-path]")).not.toBeEmpty()
+  await expect(dialog.locator("[data-host-folder-path]")).not.toBeEmpty()
   return dialog
 }
 
@@ -126,7 +126,7 @@ async function pickCustomFolder(page: Page, field: string) {
   const dialog = await browse(page, field)
   await dialog.getByRole("button", { name: "主目录", exact: true }).click()
   await dialog.getByRole("button", { name: "one-off", exact: true }).click()
-  await expect(dialog.locator("[data-worktree-folder-path]")).toHaveText(customRoot)
+  await expect(dialog.locator("[data-host-folder-path]")).toHaveText(customRoot)
   await dialog.getByRole("button", { name: "使用此目录", exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }
