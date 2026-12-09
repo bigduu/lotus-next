@@ -296,7 +296,8 @@ test("Project scan controls live in System Settings and the board shows scoped a
       if (action === "enable") state.requests++
     }
     return route.fulfill({ json: {
-      project_id: projectId, mode: state.mode, model: "fixture-fast", available: true,
+      project_id: projectId, mode: state.mode, model: null, available: true,
+      ...(projectId === project.id ? { model_required: false } : {}),
       in_flight: false, last_result: state.mode === "enabled" ? state.result : "idle",
       last_check: state.mode === "enabled" ? {
         work_id: work.id, title: work.title, summary: null,
@@ -354,12 +355,15 @@ test("Project scan controls live in System Settings and the board shows scoped a
 
   await openScanSettings()
   await chooseProject(project.name)
+  await expect(controls.getByText(/选择快速模型/)).toHaveCount(0)
   await controls.getByRole("button", { name: "开启扫描" }).click()
   await expect(controls.getByRole("status")).toHaveText("已开启")
   await controls.getByRole("button", { name: "暂停扫描" }).click()
   await expect(controls.getByRole("status")).toHaveText("已暂停")
   await chooseProject(other.name)
   await expect(controls.getByRole("status")).toHaveText("已关闭")
+  await expect(controls.getByRole("button", { name: "开启扫描" })).toBeDisabled()
+  await expect(controls.getByText(/选择快速模型/)).toBeVisible()
   await chooseProject(project.name)
   await expect(controls.getByRole("status")).toHaveText("已暂停")
   await info.attach("system-project-scan-settings", { body: await page.screenshot(), contentType: "image/png" })

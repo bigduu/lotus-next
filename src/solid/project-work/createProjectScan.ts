@@ -47,6 +47,7 @@ interface ScanStatus {
   mode: keyof typeof projectScanModeText
   last_result: "idle" | keyof typeof projectScanResultText
   model: string | null
+  model_required?: boolean
   available: boolean
   in_flight: boolean
   last_check?: { work_id: string; title: string; blocker: ScanBlocker | null; summary: string | null } | null
