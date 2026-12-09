@@ -72,8 +72,11 @@ for (const theme of ["light", "dark"] as const) {
     await expect(dialog).toHaveCount(0)
     await expect(page).toHaveURL(standaloneScenario.entryUrl)
     expect(observation.httpRequests.some(({ url }) => url === "https://example.test/docs")).toBe(false)
+    const sidebarResize = page.locator('[data-resize-panel="sidebar"]')
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 1100 })
+      // The viewport can resize before the shell updates its sidebar layout.
+      await expect(sidebarResize).toHaveCount(width === 1440 ? 1 : 0)
       expect(await markdown.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
       await markdown.locator("h1").scrollIntoViewIfNeeded()
       await info.attach(`lazy-renderer-${theme}-${width}`, { body: await page.screenshot({ fullPage: true, caret: "initial" }), contentType: "image/png" })
