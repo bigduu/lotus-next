@@ -18,6 +18,9 @@ export const projectScanResultText = {
   unconfirmed: "project_scan_unconfirmed",
   pending: "project_scan_pending",
   notified: "project_scan_notified",
+  starting: "project_scan_starting",
+  blocked: "project_scan_blocked",
+  dispatched: "project_scan_dispatched",
 } as const
 
 export const projectScanBlockerText = {
@@ -25,12 +28,17 @@ export const projectScanBlockerText = {
   dependencies: "project_scan_dependencies",
   tool_contract: "project_scan_tool_contract",
   workspace_unavailable: "project_scan_workspace_unavailable",
+  worktree_choice_required: "project_scan_worktree_choice_required",
+  worktree_busy: "project_scan_worktree_busy",
+  section_choice_required: "project_scan_section_choice_required",
+  dispatch_unavailable: "project_scan_dispatch_blocker",
   required_file_unavailable: "project_scan_required_file_unavailable",
 } as const
 
 type ScanBlocker =
-  | { kind: Exclude<keyof typeof projectScanBlockerText, "required_file_unavailable"> }
+  | { kind: Exclude<keyof typeof projectScanBlockerText, "required_file_unavailable" | "dispatch_unavailable"> }
   | { kind: "required_file_unavailable"; path: string }
+  | { kind: "dispatch_unavailable"; reason: string }
 
 export type ScanAction = "enable" | "pause" | "resume" | "disable"
 
@@ -39,9 +47,11 @@ interface ScanStatus {
   mode: keyof typeof projectScanModeText
   last_result: "idle" | keyof typeof projectScanResultText
   model: string | null
+  model_required?: boolean
   available: boolean
   in_flight: boolean
   last_check?: { work_id: string; title: string; blocker: ScanBlocker | null; summary: string | null } | null
+  last_dispatch?: { work_id: string; assignment_id: string; worker_session_id: string } | null
   usage: { model_requests: number; unknown_requests: number; tokens: TokenUsage }
 }
 

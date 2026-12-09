@@ -25,6 +25,7 @@ export function ProjectScanSettings() {
   const projectId = createMemo(() => options().some(({ value }) => value === chosenProject())
     ? chosenProject() : options()[0]?.value ?? "")
   const scan = createProjectScan(projectId, { pollWhileOff: true })
+  const needsModel = () => scan.status()?.model_required !== false && !scan.status()?.model
   let primaryButton: HTMLButtonElement | undefined
 
   const change = async (action: ScanAction, button: HTMLButtonElement) => {
@@ -50,7 +51,7 @@ export function ProjectScanSettings() {
           </div>
           <Show when={scan.status()}>{(value) => {
             const primary = () => primaryControls[value().mode]
-            const canEnable = () => value().available && !!value().model
+            const canEnable = () => value().available && !needsModel()
             return (
               <div class="flex flex-wrap items-center gap-2" aria-busy={scan.sending() ? "true" : "false"}>
                 <Badge variant={value().mode === "enabled" ? "secondary" : "outline"} role="status">
@@ -69,7 +70,7 @@ export function ProjectScanSettings() {
         </div>
         <Show when={scan.status()}>{(value) => (
           <>
-            <Show when={!value().model}>
+            <Show when={needsModel()}>
               <p class="text-xs text-muted-foreground">{text("project_scan_model_required")}</p>
             </Show>
             <Show when={!value().available}>
