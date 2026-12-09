@@ -158,6 +158,7 @@ test("finds duplicate Worktree names by path and creates from the exact selected
   await expect(project).toHaveAttribute("title", europeProject)
 
   await rootField.fill("/data/one-off")
+  await expect(rootField).toHaveValue("/data/one-off")
   await source.click()
   const search = manager.getByRole("combobox", { name: "搜索源仓库", exact: true })
   const list = manager.getByRole("listbox", { name: "源仓库", exact: true })

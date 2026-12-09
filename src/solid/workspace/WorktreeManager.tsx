@@ -192,6 +192,10 @@ export function WorktreeManager(props: WorktreeManagerProps) {
           if (focused instanceof HTMLElement && focused !== document.body && !element.contains(focused)) opener = focused
           dialogElement = element
         }}
+        onOpenAutoFocus={(event: Event) => {
+          // The focus trap can schedule autofocus while the Project inventory reloads.
+          if (dialogElement?.contains(document.activeElement)) event.preventDefault()
+        }}
         class="gap-3 p-4" style={{ "max-width": "56rem" }} dismissable={!busy()}>
         <ResponsiveDialogTitle class="flex items-center gap-2"><GitBranch class="size-5" />{text("worktrees_title")}</ResponsiveDialogTitle>
         <ResponsiveDialogDescription id="worktrees-description">{text("worktrees_description")}</ResponsiveDialogDescription>
