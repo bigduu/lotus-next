@@ -2731,7 +2731,7 @@ export const uiEnUs = {
   "a_masked_api_key_cannot_be_used_2b50d591": "A masked API key cannot be used",
   "api_key_is_required_91482829": "API key is required",
   "could_not_parse_request_overrides_json_d2ce243c": "Could not parse request_overrides JSON: {{v0}}",
-  "vendor_preset_optional_fills_the_form_without_being_sav_b2935f04": "Vendor preset (optional; fills the form without being saved)",
+  "vendor_preset_form_hint": "Presets fill in the provider type and Base URL. A name you enter takes priority over the suggestion. Save to apply.",
   "vendor_preset_65edf224": "Vendor preset",
   "no_preset_64c25942": "No preset",
   "cannot_be_changed_after_creation_0f2775dc": "(Cannot be changed after creation)",

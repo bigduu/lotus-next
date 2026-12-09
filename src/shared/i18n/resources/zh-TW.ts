@@ -6,6 +6,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    vendor_preset_form_hint: "預設會填入提供方類型和 Base URL。自行輸入的名稱優先於建議名稱。儲存後才會套用。",
     notification_test_saved_channels: "測試已儲存的管道",
     notification_test_save_first: "請先儲存變更，再測試。",
     notification_test_requested: "已要求測試 {{v0}}",

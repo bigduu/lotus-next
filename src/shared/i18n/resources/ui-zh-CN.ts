@@ -2729,7 +2729,7 @@ export const uiZhCn = {
   "a_masked_api_key_cannot_be_used_2b50d591": "API Key 不能使用掩码",
   "api_key_is_required_91482829": "API Key 不能为空",
   "could_not_parse_request_overrides_json_d2ce243c": "request_overrides JSON 解析失败:{{v0}}",
-  "vendor_preset_optional_fills_the_form_without_being_sav_b2935f04": "厂商预设(可选,仅快速填充表单,不会保存)",
+  "vendor_preset_form_hint": "预设会填入提供方类型和 Base URL。手动输入的名称优先于建议名称。保存后才会生效。",
   "vendor_preset_65edf224": "厂商预设",
   "no_preset_64c25942": "不使用预设",
   "cannot_be_changed_after_creation_0f2775dc": "(创建后不可修改)",
