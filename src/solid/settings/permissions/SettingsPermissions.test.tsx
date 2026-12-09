@@ -8,7 +8,7 @@ import { SettingsPermissions } from "./SettingsPermissions"
 const modePath = "/bamboo/permission/default-session-mode"
 const handoffPath = "/bamboo/permission/supervisor-handoff"
 // The fixture observes endpoint identity, receipts, and rendered state.
-vi.mock("@lucide/solid", () => ({ Plus: () => null, Trash2: () => null }))
+vi.mock("@lucide/solid", () => ({ Check: () => null, Plus: () => null, Trash2: () => null }))
 
 async function settle(action: () => unknown) {
   await action()
@@ -45,7 +45,7 @@ it("reloads the handoff policy on a revision conflict and waits for another deci
     .mockResolvedValueOnce({ ...current, revision: 9, supervisor_approval_handoff_enabled: false })
 
   const host = await mount()
-  const toggle = host.querySelector<HTMLButtonElement>('button[aria-pressed]')!
+  const toggle = host.querySelector<HTMLButtonElement>("button[data-permission-handoff]")!
   expect(toggle.getAttribute("aria-pressed")).toBe("false")
   await settle(async () => toggle.click())
 
@@ -70,6 +70,8 @@ it("keeps the default mode available when an older host omits the handoff policy
     path === modePath ? { mode: "default", revision: 7 } : { rules: [] },
   ))
   const host = await mount()
-  expect(host.querySelector("button[aria-pressed]")).toBeNull()
-  expect([...host.querySelectorAll("button")].find((button) => button.textContent === "Default")?.disabled).toBe(false)
+  expect(host.querySelector("button[data-permission-handoff]")).toBeNull()
+  const selectedMode = host.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')
+  expect(selectedMode?.querySelector("[id]")?.textContent).toBe(uiText("settings_permission_mode_default"))
+  expect(selectedMode?.disabled).toBe(false)
 })
