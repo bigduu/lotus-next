@@ -370,7 +370,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const discussionUnread = createDiscussionUnread(() => tracksDiscussionRead() ? getBackendStorageScope() : null,
     () => availability() !== false)
   const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
-    && !paletteOpen() && !projectsOpen() && !discussionSetup()
+    && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup()
+    && !workspaceOpen() && worktreeManager() !== "open" && !deletion.confirmation() && !link() && !image()
+    && !(workflowSession() && workflowSession() === currentSession())
   createEffect(supportsDiscussions, (supported) => {
     if (!supported) {
       setDiscussionBindings([])

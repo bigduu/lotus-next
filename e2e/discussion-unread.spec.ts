@@ -30,15 +30,26 @@ function makeBinding(group_id: string, title: string): DiscussionBinding {
   return { group_id, title, member: reader, local_members: [], can_add_members: false }
 }
 
-async function unreadFixture(page: Page, { groups = 2, supported = true, existing = 0 } = {}) {
-  await page.addInitScript(() => {
+async function unreadFixture(page: Page, { groups = 2, supported = true, existing = 0, withProject = false } = {}) {
+  await page.addInitScript(project => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
-  })
+    if (project) localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+  }, withProject)
   const sessionFeatures = ["agent_discussions_v1"]
   if (supported) sessionFeatures.push("agent_discussion_activity_v1")
   const observation = await installArtifactRuntime(page, standaloneScenario, [], { sessionFeatures })
+  if (withProject) {
+    const project = {
+      id: "unread-fixture-project", name: "编辑测试项目", status: "active", revision: 1, resource_revision: 1,
+      schema_version: 3, project_path: "/fixture/project", project_path_status: "configured", workspace_count: 1,
+      created_at: "2026-12-08T00:00:00Z", updated_at: "2026-12-08T00:00:00Z", workspace_bindings: [],
+      sidebar: { sections: [], session_sections: {}, hidden_legacy: false },
+    }
+    await page.route("**/api/v1/projects", route => route.fulfill({ json: { projects: [project] } }))
+    await page.route(`**/api/v1/projects/${project.id}`, route => route.fulfill({ json: project }))
+  }
   const bindings = [makeBinding(roomA, "发布交接"), makeBinding(roomB, "发布交接"),
     ...Array.from({ length: groups - 2 }, (_, index) => makeBinding(`extra-room-${index}`, `其他讨论 ${index}`))]
   const history = new Map(bindings.map(({ group_id }) => [group_id, [] as DiscussionMessage[]]))
@@ -202,4 +213,25 @@ test("leaves unread unavailable on a Host without the activity contract", async 
   await expect.poll(() => fixture.reads.length).toBeGreaterThan(1)
   await expect(markRead(page)).toHaveCount(0)
   expect(fixture.activityRequests).toEqual([])
+})
+
+test("keeps a displayed discussion unread behind the project editor", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop sidebar project editor")
+  const fixture = await unreadFixture(page, { withProject: true })
+  await expect.poll(() => fixture.activityRequests.length).toBeGreaterThan(0)
+  await openRoom(page, roomB)
+  await page.getByRole("button", { name: "编辑测试项目 项目操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "编辑项目", exact: true }).click()
+  const editor = page.getByRole("dialog", { name: "编辑项目", exact: true })
+  await expect(editor.getByRole("textbox", { name: "项目名称", exact: true })).toHaveValue("编辑测试项目")
+  fixture.publish(roomB, agent, "agent")
+  await expect(message(page, 1)).toBeInViewport()
+  await expect.poll(() => fixture.reads.some(read => read.group === roomB && read.after === 1)).toBe(true)
+  const key = "lotus-next.discussion-read.v1:" + JSON.stringify([standaloneScenario.origin + "/api/v1", roomB, reader.id])
+  const readThrough = () => page.evaluate(key => localStorage.getItem(key), key)
+  expect(await readThrough()).toBe("0")
+
+  await page.keyboard.press("Escape")
+  await expect(editor).toBeHidden()
+  await expect.poll(readThrough).toBe("1")
 })

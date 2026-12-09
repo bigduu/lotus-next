@@ -114,7 +114,7 @@ export function DiscussionChannel(props: {
   let readFrame: number | undefined
 
   const canRecordRead = () => props.reading?.tracked && props.reading.visible && !accessLost()
-    && !inviting() && !editingGuest() && document.visibilityState !== "hidden"
+    && !inviting() && !editingGuest() && !removal() && document.visibilityState !== "hidden"
   const recordReading = () => {
     if (readFrame !== undefined || !canRecordRead()) return
     // Give the virtual rows and sticky follower time to finish applying the new window.
