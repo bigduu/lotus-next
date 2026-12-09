@@ -57,6 +57,7 @@ export const uiEnUs = {
   "discussion_session": "Local agent session",
   "discussion_new_session": "Create new session",
   "discussion_mark_read": "Mark as read",
+  "discussion_earlier_unread_gap": "Earlier messages may still be unread.",
   "discussion_session_project": "Project",
   "discussion_session_section": "Section",
   "discussion_session_no_project": "No project",

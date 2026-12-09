@@ -27,6 +27,12 @@ const actionsButtonClass = [
   "md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100",
 ].join(" ")
 
+export function SidebarUnreadDot(props: { besideIcon?: boolean }) {
+  const text = createUiText()
+  return <span aria-hidden="true" title={text("new_messages_ce3b9bb1")} data-sidebar-unread-dot=""
+    class={cn("size-1.5 rounded-full bg-primary", props.besideIcon && "absolute -right-0.5 -top-0.5")} />
+}
+
 export function SessionRow(props: {
   chat: ChatItem
   priority?: boolean
@@ -196,8 +202,7 @@ export function SessionRow(props: {
               <AlertCircle aria-hidden="true" class="size-3.5 text-destructive" />
             ) : null}
             <Show when={props.unread && !runFailed()}>
-              <span aria-hidden="true" title={text("new_messages_ce3b9bb1")}
-                class={cn("size-1.5 rounded-full bg-primary", running() && "absolute -right-0.5 -top-0.5")} />
+              <SidebarUnreadDot besideIcon={running()} />
             </Show>
           </span>
           <span ref={animateTitle} data-session-title="" class="min-w-0 flex-1 truncate">{props.chat.title || text("new_session_c57c30bc")}</span>

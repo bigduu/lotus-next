@@ -32,7 +32,7 @@ import { ProjectManagerEntry } from "./ProjectManagerEntry"
 import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDialog"
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
-import { SessionRow } from "./SessionRow"
+import { SessionRow, SidebarUnreadDot } from "./SessionRow"
 import { SessionContentSearch } from "./SessionContentSearch"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
@@ -669,10 +669,12 @@ export function Sidebar(props: Props) {
             class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
-            <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
+            <span class="relative flex size-3.5 shrink-0 items-center justify-center">
+              <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
+              <Show when={unread()}><SidebarUnreadDot besideIcon /></Show>
+            </span>
             <span class="min-w-0 flex-1 truncate">{binding().title}</span>
             <Show when={unread()}>
-              <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-primary" />
               <span id={unreadId} hidden>{text("unread_messages_519491f4")}</span>
             </Show>
           </button>

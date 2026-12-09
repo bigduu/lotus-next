@@ -57,6 +57,7 @@ export const uiZhCn = {
   "discussion_session": "本地 Agent 会话",
   "discussion_new_session": "新建会话",
   "discussion_mark_read": "标为已读",
+  "discussion_earlier_unread_gap": "更早的消息可能还没读完。",
   "discussion_session_project": "项目",
   "discussion_session_section": "分区",
   "discussion_session_no_project": "不指定项目",
