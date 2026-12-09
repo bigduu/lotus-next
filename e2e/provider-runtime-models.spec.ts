@@ -28,7 +28,8 @@ for (const action of ["add", "edit"] as const) {
         config: { model: "fixture-model", api_key: "****...****", runtime_models: ["fixture-model"] },
         experiments: { litellm_wire_types: false },
       }
-      const instances = [original]
+      const other = { ...original, id: "untouched-provider", label: "Untouched provider", enabled: false }
+      const instances = [original, other]
       const writes: Array<{ label: string; config: Record<string, unknown> }> = []
       let releaseSave!: () => void
       const saveResponse = new Promise<void>((resolve) => { releaseSave = resolve })
@@ -150,10 +151,14 @@ for (const action of ["add", "edit"] as const) {
         try {
           await expect.poll(() => refreshingCatalog).toBe(true)
           await expect(editProvider(savedLabel)).toBeVisible({ timeout: 2_000 })
+          await expect(editProvider(savedLabel)).toBeFocused()
+          await expect(editProvider(other.label)).not.toBeFocused()
         } finally {
           releaseCatalog()
         }
         await editProvider(savedLabel).click()
+      } else {
+        await expect(page.getByRole("heading", { name: `编辑“${savedLabel}”`, exact: true })).toBeFocused()
       }
       await expect(name).toHaveValue(savedLabel)
       await expect(baseUrl).toHaveValue(submittedBaseUrl)

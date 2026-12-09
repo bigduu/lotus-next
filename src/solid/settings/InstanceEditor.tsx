@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, Show, untrack } from "solid-js"
+import { createMemo, createSignal, createUniqueId, onSettled, Show, untrack } from "solid-js"
 import { ChevronDown, ChevronRight } from "@lucide/solid"
 import {
   getRuntimeModelIds, PROVIDER_KINDS, PROVIDER_LABELS, type DefaultsConfig,
@@ -8,6 +8,7 @@ import i18n from "@shared/i18n/runtime"
 import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
 import { ProviderInstanceMutationError } from "@shared/store/appStore/slices/providerState"
 import { validateProviderBaseUrl, type ProviderBaseUrlIssue } from "@services/config/providerBaseUrl"
+import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isMaskedSecret } from "@/lib/maskedSettingsValue"
 import { VENDOR_PRESETS } from "@/lib/providerPresets"
 import { createUiText } from "../shell/uiText"
@@ -79,11 +80,14 @@ export function InstanceEditor(props: InstanceEditorProps) {
   const [baseUrlIssue, setBaseUrlIssue] = createSignal<ProviderBaseUrlIssue>()
   const [presetId, setPresetId] = createSignal("")
   const [hasCustomName, setHasCustomName] = createSignal(false)
+  const titleId = createUniqueId()
   const presetHintId = createUniqueId()
   const baseUrlId = createUniqueId()
   const litellmId = createUniqueId()
+  let heading: HTMLHeadingElement | undefined
   let baseUrlInput: HTMLInputElement | undefined
   const locked = () => saving() || props.locked === true
+  onSettled(() => { restoreCommandFocus(heading ?? null) })
 
   const changeDraft = (change: (current: Draft) => Draft) => {
     if (!locked()) setDraft(change)
@@ -186,7 +190,13 @@ export function InstanceEditor(props: InstanceEditorProps) {
   ))
 
   return (
-    <div class="space-y-2.5 rounded-lg border bg-muted/30 p-3">
+    <section aria-labelledby={titleId} class="space-y-2.5 rounded-lg border bg-muted/30 p-3">
+      <h3 id={titleId} ref={(element) => { heading = element }} tabindex={-1}
+        class="w-fit max-w-full break-words rounded-sm text-sm font-semibold">
+        {props.instance
+          ? text("provider_editor_edit_heading", { name: props.instance.label.trim() || PROVIDER_LABELS[props.instance.type] })
+          : text("provider_editor_add_heading")}
+      </h3>
       <fieldset disabled={locked()} aria-busy={saving() ? "true" : undefined} class="min-w-0 space-y-2.5">
         <div>
           <span id={presetHintId} class="mb-1 block text-xs text-muted-foreground">
@@ -353,6 +363,6 @@ export function InstanceEditor(props: InstanceEditorProps) {
           {saving() ? text("saving_ff509c9b") : props.submitLabel ?? text("save_a3030bf8")}
         </Button>
       </div>
-    </div>
+    </section>
   )
 }

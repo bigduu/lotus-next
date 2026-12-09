@@ -2776,6 +2776,8 @@ export const uiEnUs = {
   "e_g_my_c85274e7": "e.g. My {{v0}}",
   "enable_this_instance_271435c3": "Enable this instance",
   "base_url_optional_0ae73047": "Base URL (optional)",
+  "provider_editor_add_heading": "Add provider",
+  "provider_editor_edit_heading": "Edit “{{name}}”",
   "provider_base_url_invalid": "Enter a valid absolute HTTP or HTTPS URL.",
   "provider_base_url_unsupported_parts": "Remove the username, password, query parameters, and fragment from the Base URL.",
   "provider_save_rejected": "Could not save the provider. Check the settings and try again.",

@@ -2774,6 +2774,8 @@ export const uiZhCn = {
   "e_g_my_c85274e7": "如 我的 {{v0}}",
   "enable_this_instance_271435c3": "启用该实例",
   "base_url_optional_0ae73047": "Base URL(可选)",
+  "provider_editor_add_heading": "新增提供方",
+  "provider_editor_edit_heading": "编辑“{{name}}”",
   "provider_base_url_invalid": "请输入有效的完整 HTTP 或 HTTPS URL。",
   "provider_base_url_unsupported_parts": "请移除 Base URL 中的用户名、密码、查询参数及片段。",
   "provider_save_rejected": "未能保存提供方。请检查设置后重试。",

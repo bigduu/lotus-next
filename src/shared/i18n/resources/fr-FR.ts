@@ -17,6 +17,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     settings_permission_rule_count: "Règles d’approbation supplémentaires ({{v0}})",
     settings_permission_no_additional_rules: "Aucune règle d’approbation supplémentaire. Chaque session suit toujours son mode d’autorisation et les politiques intégrées.",
     approval_rule_example: "Utilisez un nom ou un motif d’outil, comme <code>Bash</code> ou <code>write_file</code>, pour exiger une approbation dans les modes qui le permettent.",
+    provider_editor_add_heading: "Ajouter un fournisseur",
+    provider_editor_edit_heading: "Modifier « {{name}} »",
     provider_base_url_invalid: "Saisissez une URL absolue HTTP ou HTTPS valide.",
     provider_base_url_unsupported_parts: "Retirez le nom d’utilisateur, le mot de passe, les paramètres de requête et le fragment de l’URL de base.",
     provider_save_rejected: "Échec de l’enregistrement du fournisseur. Vérifiez les paramètres et réessayez.",
