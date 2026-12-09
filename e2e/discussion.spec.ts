@@ -172,6 +172,8 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await surface.getByRole("button", { name: "切换为项目视图" }).click()
   const projectGroup = surface.locator(`[data-sidebar-project="${project.id}"]`)
   const projectDiscussion = projectGroup.getByRole("button", { name: title, exact: true })
+  const mixedHeader = projectGroup.getByRole("button", { name: `${project.name} 2 个会话，1 个讨论组`, exact: true })
+  await expect(projectGroup.getByRole("button", { name: `${project.name} 2 个会话`, exact: true })).toBeVisible()
   await expect(projectGroup.getByRole("button", { name: implementation.title, exact: true })).toBeVisible()
   await surface.getByRole("button", { name: "创建讨论组", exact: true }).click()
   const create = surface.getByRole("dialog", { name: "创建讨论组" })
@@ -254,6 +256,9 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
 
   const capture = scenario.name === "standalone" && testInfo.project.name === "desktop-chromium"
   if (capture) {
+    await expect(mixedHeader).toBeVisible()
+    const counts = mixedHeader.getByText("2 个会话，1 个讨论组", { exact: true })
+    expect(await counts.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
     await expect(projectDiscussion).toHaveAttribute("aria-current", "page")
     await expect(projectGroup.getByRole("button", { name: review.title, exact: true })).toBeVisible()
     await expect(surface.getByRole("button", { name: title, exact: true })).toHaveCount(1)
@@ -300,10 +305,12 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await expect.poll(() => privatePosts).toEqual([expect.objectContaining({ session_id: review.id, message: privateFollowUp })])
   await showSidebar(surface)
   if (capture) {
-    await projectGroup.getByRole("button", { name: `${project.name} 3 个会话`, exact: true }).click()
+    await mixedHeader.click()
+    await expect(mixedHeader).toHaveAttribute("aria-expanded", "false")
     await expect(projectDiscussion).toHaveCount(0)
     const search = surface.getByPlaceholder("搜索会话")
     await search.fill(title)
+    await expect(mixedHeader).toBeVisible()
     await expect(projectDiscussion).toBeVisible()
     await expect(projectGroup.locator("[data-sidebar-session]")).toHaveCount(0)
     await projectDiscussion.click()
