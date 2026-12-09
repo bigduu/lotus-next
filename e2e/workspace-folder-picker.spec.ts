@@ -219,25 +219,47 @@ test("shows a browse rejection and ignores earlier browse and selection response
   }
 })
 
-test("keeps a locked session directory and applies the selection to a new session", async ({ page }) => {
-  test.skip(page.viewportSize()!.width < 1_000, "The desktop session header has the workspace entry.")
+test("keeps a locked session directory when selecting from the session header", async ({ page }) => {
   const locked = child(mac, "previous-session")
   const state = await install(page, mac, { sessionWorkspacePath: locked })
-  await page.getByRole("button", { name: "All-surface acceptance" }).click()
-  const open = page.getByRole("button", { name: "选择工作目录", exact: true })
-  await expect(open).toHaveAttribute("title", locked)
-  await open.click()
+  await openSidebarAction(page, "新建会话")
+  await openSidebarAction(page, "All-surface acceptance")
+  const header = page.getByRole("banner")
+  const open = header.getByRole("button", { name: "选择工作目录", exact: true })
+  if (page.viewportSize()!.width < 512) {
+    await header.getByRole("button", { name: "更多", exact: true }).click()
+    await page.getByRole("menuitem", { name: "选择工作目录", exact: true }).click()
+  } else {
+    await expect(open).toHaveAttribute("title", locked)
+    await open.click()
+  }
   await expect(page.getByText(/当前会话已锁定/)).toBeVisible()
   const dialog = await browse(page, mac.root)
   await dialog.getByRole("button", { name: "alpha", exact: true }).click()
   await dialog.getByRole("button", { name: "用于新会话", exact: true }).click()
-  await expect(open).toHaveAttribute("title", locked)
+  await expect.poll(() => state.recents).toEqual([{ path: child(mac, "alpha") }])
+  if (page.viewportSize()!.width >= 512) await expect(open).toHaveAttribute("title", locked)
   expect(state.sends).toEqual([])
   expect(state.observation.httpRequests.filter(({ method, url }) =>
     method === "PATCH" && url.endsWith("/sessions/all-surface-session"))).toEqual([])
   await openSidebarAction(page, "新建会话")
   await revealComposerSettings(page)
   await expect(page.getByRole("button", { name: "alpha", exact: true })).toHaveAttribute("title", child(mac, "alpha"))
+})
+
+test("applies a folder picked from the Inspector after switching sessions", async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 1_000, "The desktop case exercises the Inspector entry.")
+  const state = await install(page, mac, { sessionWorkspacePath: child(mac, "previous-session") })
+  await openSidebarAction(page, "新建会话")
+  await openSidebarAction(page, "All-surface acceptance")
+  await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
+  const workbench = page.locator("#right-workbench")
+  await workbench.getByRole("button", { name: /检查器.*查看当前会话/ }).click()
+  await workbench.getByRole("button", { name: "更改", exact: true }).click()
+  const dialog = await browse(page, mac.root)
+  await dialog.getByRole("button", { name: "alpha", exact: true }).click()
+  await dialog.getByRole("button", { name: "用于新会话", exact: true }).click()
+  await expect.poll(() => state.recents).toEqual([{ path: child(mac, "alpha") }])
 })
 
 test("the project form preserves the draft on cancel and creates with a confirmed Host folder", async ({ page }) => {

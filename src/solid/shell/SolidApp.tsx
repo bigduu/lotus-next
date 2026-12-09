@@ -147,7 +147,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   } | null>(null)
   const [projectWorkError, setProjectWorkError] = createSignal<string | null>(null)
   const [projectToEdit, setProjectToEdit] = createSignal<string | null>(null)
-  const [workspaceOpen, setWorkspaceOpen] = createSignal(false)
+  const [workspacePickerNavigation, setWorkspacePickerNavigation] = createSignal<number | null>(null)
+  const workspaceOpen = () => workspacePickerNavigation() !== null
   const [worktreeManager, setWorktreeManager] = createSignal<"unopened" | "open" | "closed">("unopened")
   const [pickedWorkspace, setPickedWorkspace] = createSignal<string | null>(null)
   const [pickedWorktree, setPickedWorktree] = createSignal<{ projectId: string; path: string } | null>(null)
@@ -244,11 +245,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
   }
   let navigationVersion = 0
-  let workspacePickerVersion = 0
-  const openWorkspacePicker = () => {
-    workspacePickerVersion = navigationVersion
-    setWorkspaceOpen(true)
-  }
+  const openWorkspacePicker = () => setWorkspacePickerNavigation(navigationVersion)
   const currentSession = () => chat.currentSessionId
   const viewingSession = () => {
     // An open transcript may still be reconciling after the run stops.
@@ -1347,7 +1344,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               </Show>}
               inspector={<Inspector open={!settingsOpen() && inspecting()} sessionId={currentSession()}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()}
-                onEditWorkspace={() => setWorkspaceOpen(true)} onOpenReview={openReview} onCopySessionId={copySessionId}
+                onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}
                 onSelectActor={selectWorkbenchActor} selectedActorId={workbenchState().subagents.childId} />}
               review={<ReviewPane sessionId={currentSession()} groups={fileChanges()}
                 workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget}
@@ -1510,7 +1507,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     </DropdownMenuItem>
                   </Show>
                   <Show when={compactHeader()}>
-                    <DropdownMenuItem onSelect={() => setWorkspaceOpen(true)}>
+                    <DropdownMenuItem onSelect={openWorkspacePicker}>
                       <FolderClosed />{text("select_working_directory_18240aa3")}
                     </DropdownMenuItem>
                     <Show when={taskInMenu() && taskList().length > 0}>
@@ -1731,9 +1728,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       </Show>
       <Show when={workspaceOpen()}>
         <WorkspacePicker current={displayWorkspace()} locked={Boolean(chat.currentChat?.config?.workspacePath)}
-          onClose={() => setWorkspaceOpen(false)}
+          onClose={() => setWorkspacePickerNavigation(null)}
           onSelect={(path) => {
-            if (workspacePickerVersion !== navigationVersion) return false
+            if (workspacePickerNavigation() !== navigationVersion) return false
             navigationVersion += 1
             setPickedWorktree(null)
             setPickedWorkspace(path)
