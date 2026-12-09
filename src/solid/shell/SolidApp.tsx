@@ -1676,7 +1676,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               }} />}
           </Show>
           <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
-            <p class="break-all px-4 text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
+            <p class="chat-column break-all px-2 text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
           }</Show>
           <ComposerPanel chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()}
