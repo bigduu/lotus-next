@@ -1711,6 +1711,7 @@ export const uiEnUs = {
   "projects_5e7e8850": "projects",
   "collapse_sidebar_bb0b6e36": "Collapse sidebar",
   "search_sessions_feb95554": "Search sessions",
+  "sidebar_search_no_conversations": "No conversations match “{{query}}”.",
   "session_content_search_empty": "No matching messages.",
   "session_content_search_loading": "Searching messages…",
   "session_content_search_matches": "Message matches",

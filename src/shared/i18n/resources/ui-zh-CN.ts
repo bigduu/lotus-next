@@ -1709,6 +1709,7 @@ export const uiZhCn = {
   "projects_5e7e8850": "个项目",
   "collapse_sidebar_bb0b6e36": "收起侧栏",
   "search_sessions_feb95554": "搜索会话",
+  "sidebar_search_no_conversations": "未找到与“{{query}}”匹配的会话。",
   "session_content_search_empty": "未找到匹配的消息。",
   "session_content_search_loading": "正在搜索消息…",
   "session_content_search_matches": "匹配的消息",

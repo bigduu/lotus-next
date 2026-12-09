@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import {
   searchSessionContent,
   type SessionContentMatch,
@@ -15,12 +16,14 @@ type SearchState = {
 
 export function SessionContentSearch(props: {
   query: string
+  emptySessions: JSX.Element
   onSelect: (match: SessionContentMatch) => void
 }) {
   const text = createUiText()
   const [state, setState] = createSignal<SearchState>()
   const tooLong = createMemo(() => Array.from(props.query).length > SESSION_CONTENT_SEARCH_MAX_QUERY_CHARS)
   const result = () => {
+    if (tooLong()) return "too-long"
     const current = state()
     return current?.query === props.query ? current.result : undefined
   }
@@ -46,22 +49,25 @@ export function SessionContentSearch(props: {
   })
 
   const status = () => {
-    if (tooLong()) return text("session_content_search_query_too_long", { max: SESSION_CONTENT_SEARCH_MAX_QUERY_CHARS })
     const current = result()
+    if (current === "too-long") return text("session_content_search_query_too_long", { max: SESSION_CONTENT_SEARCH_MAX_QUERY_CHARS })
     if (current === undefined) return text("session_content_search_loading")
     if (current === "unavailable") return text("session_content_search_unavailable")
     return current.length ? null : text("session_content_search_empty")
   }
 
-  return <section aria-label={text("session_content_search_matches")} class="mb-2">
-    <h2 class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{text("session_content_search_matches")}</h2>
-    <Show when={status()}>{(message) => <p role="status" class="px-2 py-1 text-xs text-muted-foreground">{message()}</p>}</Show>
-    <For each={matches()} keyed={(match) => JSON.stringify([match.session_id, match.message_id])}>{(match) => (
-      <button type="button" class="block w-full rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-        onClick={() => props.onSelect(match())}>
-        <span class="block truncate text-sm font-medium">{match().session_title}</span>
-        <span class="line-clamp-2 break-words text-xs text-muted-foreground">{match().content_preview}</span>
-      </button>
-    )}</For>
-  </section>
+  return <>
+    <section aria-label={text("session_content_search_matches")} class="mb-2">
+      <h2 class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{text("session_content_search_matches")}</h2>
+      <Show when={status()}>{(message) => <p role="status" class="px-2 py-1 text-xs text-muted-foreground">{message()}</p>}</Show>
+      <For each={matches()} keyed={(match) => JSON.stringify([match.session_id, match.message_id])}>{(match) => (
+        <button type="button" class="block w-full rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+          onClick={() => props.onSelect(match())}>
+          <span class="block truncate text-sm font-medium">{match().session_title}</span>
+          <span class="line-clamp-2 break-words text-xs text-muted-foreground">{match().content_preview}</span>
+        </button>
+      )}</For>
+    </section>
+    <Show when={result() !== undefined && !matches().length}>{props.emptySessions}</Show>
+  </>
 }
