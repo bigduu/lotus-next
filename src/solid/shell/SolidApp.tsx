@@ -177,6 +177,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let paletteNavigationVersion = 0
   let settingsReturnFocus: () => HTMLElement | null = () => null
   let shell!: HTMLDivElement
+  const measureContainerWidth = () => setContainerWidth(shell.getBoundingClientRect().width || window.innerWidth)
   const [notice, setNotice] = createSignal<(ToastNotice & { scope?: object }) | null>(null)
   let noticeId = 0
   const reportNotice = (value: { text: string; error: boolean }) => {
@@ -488,6 +489,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     // Docking can move the clicked action into More as the chat pane narrows.
     if (event.detail === 0 && document.activeElement === event.currentTarget) {
       workbenchLauncher?.focus({ preventScroll: true })
+      // The keyboard event can arrive before ResizeObserver delivers the new width.
+      measureContainerWidth()
     }
     open()
   }
@@ -734,10 +737,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     })
   }
   onSettled(() => {
-    const measure = () => { setContainerWidth(shell.getBoundingClientRect().width || window.innerWidth) }
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(measureContainerWidth)
     observer.observe(shell)
-    measure()
+    measureContainerWidth()
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return
       if (event.key === "Escape" && paletteOpen() && !isCommandComposing(event)) {
