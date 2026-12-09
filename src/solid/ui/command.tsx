@@ -104,12 +104,6 @@ function Command(props: CommandProps) {
     const index = selected ? available.indexOf(selected) : -1
     let nextIndex: number
     switch (event.key) {
-      case "Home":
-        nextIndex = 0
-        break
-      case "End":
-        nextIndex = available.length - 1
-        break
       case "ArrowDown":
         nextIndex = Math.min(available.length - 1, index + 1)
         break

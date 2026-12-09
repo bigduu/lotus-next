@@ -127,7 +127,7 @@ export function MessageActions(props: {
             <DropdownMenuSeparator />
           </Show>
           <DropdownMenuItem variant="destructive" disabled={!props.controller.allows("delete", props.target)}
-            onSelect={() => props.controller.remove(selected())}>
+            onSelect={() => props.controller.beginDelete(selected())}>
             <Trash2 aria-hidden="true" />{text("delete_2f9daa82")}
           </DropdownMenuItem>
         </DropdownMenuContent>

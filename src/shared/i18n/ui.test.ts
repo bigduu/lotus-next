@@ -108,6 +108,51 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Enable debug", "Enabled", "Disabled", "Skill state saved", "Failed to save skill state"],
+    ["zh-CN", "启用 debug", "已启用", "已禁用", "技能状态已保存", "保存技能状态失败"],
+    ["zh-TW", "啟用 debug", "已啟用", "已停用", "已儲存技能狀態", "無法儲存技能狀態"],
+    ["ja-JP", "debug を有効にする", "有効", "無効", "スキルの状態を保存しました", "スキルの状態を保存できませんでした"],
+    ["fr-FR", "Activer debug", "Activée", "Désactivée", "État de la compétence enregistré", "Impossible d’enregistrer l’état de la compétence"],
+    ["hi-IN", "debug को सक्षम करें", "सक्षम", "अक्षम", "स्किल की स्थिति सहेज दी गई", "स्किल की स्थिति सहेजी नहीं जा सकी"],
+  ] as const)("localizes skill names, states and save feedback in %s", async (locale, name, enabled, disabled, saved, failed) => {
+    await changeLocale(locale)
+    expect(uiText("enable_57077dfa", { v0: "debug" })).toBe(name)
+    expect(uiText("skill_state_enabled")).toBe(enabled)
+    expect(uiText("skill_state_disabled")).toBe(disabled)
+    expect(uiText("skill_state_saved")).toBe(saved)
+    expect(uiText("failed_to_save_skill_state_369d373b")).toBe(failed)
+  })
+
+  it.each([
+    ["en-US", "Data unavailable", "Showing previously loaded data", "Last updated"],
+    ["zh-CN", "数据暂不可用", "显示此前加载的数据", "上次更新"],
+    ["zh-TW", "資料暫時無法取得", "顯示先前載入的資料", "上次更新"],
+    ["ja-JP", "データを取得できません", "以前に読み込んだデータを表示しています", "最終更新"],
+    ["fr-FR", "Données indisponibles", "Affichage des données chargées précédemment", "Dernière mise à jour"],
+    ["hi-IN", "डेटा उपलब्ध नहीं है", "पहले लोड किया गया डेटा दिखाया जा रहा है", "अंतिम अपडेट"],
+  ] as const)("localizes Metrics refresh states and timestamp in %s", async (locale, unavailable, stale, updated) => {
+    await changeLocale(locale)
+    expect(uiText("metrics_data_unavailable")).toBe(unavailable)
+    expect(uiText("metrics_showing_previous_data")).toBe(stale)
+    expect(uiText("last_updated_5d5c7605", { v0: "12:00" })).toBe(` · ${updated} 12:00`)
+  })
+
+  it.each([
+    ["en-US", "Unsaved draft", "Saved, window unverified", "Current effective window 72K", "Safety margin (tokens)"],
+    ["zh-CN", "未保存的草稿", "已保存，窗口待确认", "当前生效窗口 72K", "安全余量（Token）"],
+    ["zh-TW", "未儲存的草稿", "已儲存，視窗待確認", "目前生效的視窗 72K", "安全餘量（Token）"],
+    ["ja-JP", "未保存の下書き", "保存済み・ウィンドウ未確認", "現在の有効ウィンドウ 72K", "安全マージン（トークン）"],
+    ["fr-FR", "Brouillon non enregistré", "Enregistré, fenêtre non vérifiée", "Fenêtre effective actuelle 72K", "Marge de sécurité (jetons)"],
+    ["hi-IN", "न सहेजा गया ड्राफ़्ट", "सहेजा गया, विंडो की पुष्टि बाकी", "वर्तमान प्रभावी विंडो 72K", "सुरक्षा मार्जिन (टोकन)"],
+  ] as const)("localizes Model Limits draft and effective window in %s", async (locale, draft, pending, current, margin) => {
+    await changeLocale(locale)
+    expect(uiText("model_limits_unsaved_draft")).toBe(draft)
+    expect(uiText("model_limits_saved_unverified")).toBe(pending)
+    expect(uiText("model_limits_current_context", { tokens: "72K" })).toBe(current)
+    expect(uiText("safety_margin_40253c60")).toBe(margin)
+  })
+
+  it.each([
     ["LLM error: API error: HTTP 400 Bad Request: bad tool schema", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: Anthropic API error: HTTP 400 Bad Request: unsupported parameter", "模型服务拒绝了请求", "确认服务商支持所选模型和请求设置后再试。"],
     ["LLM error: API error: HTTP 401 Unauthorized: invalid credentials", "模型服务拒绝了访问", "检查服务商凭据和模型访问权限后再试。"],

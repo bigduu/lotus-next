@@ -10,7 +10,7 @@ import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
 import type { ProjectManifest } from "@services/project/types"
 import {
-  DISCUSSIONS_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
+  DISCUSSIONS_FEATURE, DISCUSSION_ACTIVITY_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
   discussionsService, type DiscussionBinding, type DiscussionMember,
 } from "@services/discussions"
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
@@ -69,6 +69,7 @@ import { SettingsFrame } from "./SettingsFrame"
 import { Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
 import { createSessionDeletion } from "./createSessionDeletion"
+import { createDiscussionUnread } from "./createDiscussionUnread"
 import { SessionDeletionDialog } from "./SessionDeletionDialog"
 import { ExternalLinkDialog } from "./ExternalLinkDialog"
 import { createProjectSections } from "./createProjectSections"
@@ -88,6 +89,10 @@ import { collectLiveSessionFileChanges, collectSessionFileChanges, groupSessionF
 import { isPhoneDevice } from "@/lib/browserAvailability"
 import { createBrowserSession } from "../workbench/browser/createBrowserSession"
 import { LazyBrowserPaneView } from "../workbench/browser/LazyBrowserPaneView"
+import {
+  browserAddressDraftScope, discardBrowserAddressDraft, discardBrowserAddressDrafts, readBrowserAddressDraft,
+  reconcileBrowserAddressDrafts, sameBrowserAddressDraftScope, writeBrowserAddressDraft, type BrowserAddressDraftScope,
+} from "../workbench/browser/browserAddressDrafts"
 import { createWorkbenchState } from "../workbench/createWorkbenchState"
 import { createWorkbenchWidth } from "../workbench/createWorkbenchWidth"
 import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBrowserSelection"
@@ -99,6 +104,7 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { ProjectWorkPane } from "../project-work/ProjectWorkPane"
 import { createSubagentFileChanges } from "../workbench/review/createSubagentFileChanges"
 import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
+import type { DiscussionDrafts } from "./discussionDraft"
 
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
@@ -134,6 +140,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
   const [discussionSetup, setDiscussionSetup] = createSignal<{ binding?: DiscussionBinding; member?: DiscussionMember } | null>(null)
   const [discussionSending, setDiscussionSending] = createSignal(false)
+  const discussionDrafts: DiscussionDrafts = new Map()
   const activeDiscussion = createMemo(() => discussionBindings().find(binding => binding.group_id === discussionId()))
   const [projectWork, setProjectWork] = createSignal<{
     id: string; opener: HTMLElement | null; executionSession?: WorkExecutionSession; managerSessionId?: string
@@ -266,6 +273,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const sessionView = createMemo(() => ({ id: currentSession() }), {
     equals: (previous, next) => previous?.id === next.id,
   })
+  const [environmentHandoff, setEnvironmentHandoff] = createSignal<ReturnType<typeof sessionView>>()
   const [followRequest, setFollowRequest] = createSignal<{ view: ReturnType<typeof sessionView> } | null>(null)
   let modelFailureScope: ReturnType<typeof sessionView> | null = null
   const currentNotice = () => {
@@ -357,6 +365,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const supportsDiscussionParticipation = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_PARTICIPATION_FEATURE))
   const backendSupportsDiscussions = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSIONS_FEATURE))
   const supportsDiscussions = () => props.ownerAccess && backendSupportsDiscussions()
+  const backendSupportsDiscussionActivity = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_ACTIVITY_FEATURE))
+  const tracksDiscussionRead = () => supportsDiscussions() && backendSupportsDiscussionActivity()
+  const discussionUnread = createDiscussionUnread(() => tracksDiscussionRead() ? getBackendStorageScope() : null,
+    () => availability() !== false)
+  const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
+    && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup()
+    && !workspaceOpen() && worktreeManager() !== "open" && !deletion.confirmation() && !link() && !image()
+    && !(workflowSession() && workflowSession() === currentSession())
   createEffect(supportsDiscussions, (supported) => {
     if (!supported) {
       setDiscussionBindings([])
@@ -413,7 +429,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (tab === "browser") return browserEnabled() ? tab : null
     return tab && visibleWorkbenchTools().includes(tab) ? tab : null
   }
-  const workbenchVisible = () => !activeDiscussion() && !projectWork() && workbenchState().open
+  const environmentFromWorkbench = () => environmentHandoff() === sessionView() && workbenchState().open
+  const workbenchVisible = () => !activeDiscussion() && !projectWork() && workbenchState().open && !environmentFromWorkbench()
   let sidebarLauncher: HTMLButtonElement | undefined
   const openSidebar = () => {
     if (mobileSidebar()) setSidebarOpen(true)
@@ -445,6 +462,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const taskInMenu = () => compactHeader() && (sideChatScope() !== null || supervisorWorkEnabled())
   const agentsInMenu = () => compactHeader() && (taskInMenu() || taskList().length > 0)
   const openSubagentTree = () => {
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     workbench.capture().update((state) => ({
       ...activateWorkbenchTab(state, "subagents"), subagents: { ...state.subagents, view: "tree" },
@@ -473,21 +491,64 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
   const docked = () => workbenchVisible() && !taskExpanded() && workbenchWidth.canDock()
   const browserEnabled = () => containerWidth() >= 768 && !isPhoneDevice()
-  const [browserEntry, setBrowserEntry] = createSignal({ scope: null as string | null, open: false, draft: "", resumeUntouched: false })
-  const resetBrowserEntry = (open: boolean, resumeUntouched = false) => {
-    setBrowserEntry({ scope: workbench.key(), open, draft: "", resumeUntouched })
-  }
+  const [browserEntry, setBrowserEntry] = createSignal({
+    scope: null as string | null, addressScope: null as BrowserAddressDraftScope | null,
+    open: false, draft: "", resumeUntouched: false,
+  })
   type BrowserLink = { sessionId: string; scope: string | null; navigation: number; url: string }
   const [browserLink, setBrowserLink] = createSignal<BrowserLink | null>(null)
   const [browserStarted, setBrowserStarted] = createSignal<string | null>(null)
   let linkAttempt: BrowserLink | null = null
-  const browserEntryOpen = () => browserEntry().scope === workbench.key() && browserEntry().open
+  const localBrowserEntryOpen = () => browserEntry().scope === workbench.key() && browserEntry().open
   const browser = createBrowserSession(currentSession, () => browserEnabled() && workbenchState().open &&
-    (workbenchState().tab === "browser" || workbenchState().browserPresent || browserEntryOpen() ||
+    (workbenchState().tab === "browser" || workbenchState().browserPresent || localBrowserEntryOpen() ||
       Boolean(currentSession() && browserStarted() === workbench.key())))
   createEffect(() => browserEnabled() && workbenchState().open && workbenchState().tab === "browser" ? workbench.key() : null,
     (scope) => { if (scope) setBrowserStarted(scope) })
   const browserState = () => browser.readySessionId === currentSession() ? browser.state : null
+  const addressScope = createMemo(() => browserAddressDraftScope(workbench.key(), browserState()), {
+    equals: sameBrowserAddressDraftScope,
+  })
+  const currentBrowserEntry = createMemo(() => {
+    const scope = workbench.key()
+    const authority = addressScope()
+    const entry = browserEntry()
+    if (entry.scope === scope && sameBrowserAddressDraftScope(entry.addressScope, authority)) return entry
+    const draft = readBrowserAddressDraft(authority, "entry")
+    if (draft !== undefined) return { scope, addressScope: authority, open: true, draft, resumeUntouched: false }
+    if (entry.scope === scope && entry.open && entry.resumeUntouched && !entry.addressScope) {
+      return { ...entry, addressScope: authority }
+    }
+    return { scope, addressScope: authority, open: false, draft: "", resumeUntouched: false }
+  })
+  const browserEntryOpen = () => currentBrowserEntry().open
+  const resetBrowserEntry = (open: boolean, resumeUntouched = false) => {
+    const scope = workbench.key()
+    const authority = addressScope()
+    if (!open) discardBrowserAddressDraft(authority, "entry")
+    const draft = open ? readBrowserAddressDraft(authority, "entry") ?? "" : ""
+    setBrowserEntry({ scope, addressScope: authority, open, draft, resumeUntouched: resumeUntouched && !draft })
+  }
+  const editBrowserEntry = (draft: string) => {
+    const scope = workbench.key()
+    const authority = addressScope()
+    writeBrowserAddressDraft(authority, "entry", draft)
+    setBrowserEntry({ scope, addressScope: authority, open: true, draft, resumeUntouched: false })
+  }
+  const browserTabIds = createMemo(() => browserState()?.tabs?.map((tab) => tab.tab_id), {
+    equals: (before, after) => before?.length === after?.length && (!before || before.every((id, index) => id === after?.[index])),
+  })
+  createEffect(() => ({ scope: addressScope(), tabIds: browserTabIds() }), ({ scope, tabIds }) => {
+    if (scope) reconcileBrowserAddressDrafts(scope, tabIds)
+  })
+  createEffect(() => browser.closedSessionId, (closedSession) => {
+    const scope = workbench.key()
+    if (!scope || !closedSession || closedSession !== currentSession()) return
+    discardBrowserAddressDrafts(scope)
+    const entry = browserEntry()
+    // The first read can find a closed browser while an explicit open is pending.
+    if (entry.scope === scope && (entry.addressScope || entry.draft)) resetBrowserEntry(false)
+  })
   const ownsBrowserLink = (intent: BrowserLink) => browserEnabled() && intent.scope === workbench.key()
     && intent.sessionId === currentSession() && appStore.getState().currentSessionId === intent.sessionId
     && intent.navigation === navigationVersion && browserLink() === intent
@@ -514,7 +575,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     },
   )
   createEffect(
-    () => ({ entry: browserEntry(), state: browserState(), scope: workbench.key(), intent: browserLink() }),
+    () => ({ entry: currentBrowserEntry(), state: browserState(), scope: workbench.key(), intent: browserLink() }),
     ({ entry, state, scope, intent }) => {
       if (entry.scope !== scope || !entry.open || !entry.resumeUntouched || !state || intent) return
       const hasPage = state.tabs ? state.tabs.length > 0 : Boolean(state.url && state.url !== "about:blank")
@@ -531,7 +592,37 @@ export function SolidApp(props: { ownerAccess: boolean }) {
 
   const reviewing = () => workbenchVisible() && visibleWorkbenchTab() === "review"
   const inspecting = () => workbenchVisible() && visibleWorkbenchTab() === "inspector"
-  const environment = createEnvironment({ sessionId: currentSession, pageVisible: chatPageVisible, sidePaneOpen: workbenchVisible })
+  const environment = createEnvironment({
+    sessionId: currentSession, pageVisible: chatPageVisible, sidePaneOpen: workbenchVisible, temporaryOpen: environmentFromWorkbench,
+  })
+  const canSwitchToEnvironment = () => Boolean(currentSession() && chatPageVisible() && !paletteOpen() && workbenchVisible())
+  const switchToEnvironment = () => {
+    if (!canSwitchToEnvironment()) return
+    const visit = sessionView()
+    environment.clearDismissal()
+    setEnvironmentHandoff(visit)
+    requestAnimationFrame(() => {
+      if (sessionView() === visit && environmentFromWorkbench() && environment.visible()) {
+        document.getElementById(environment.controlsId)?.focus({ preventScroll: true })
+      }
+    })
+  }
+  const returnToWorkbench = () => {
+    const visit = sessionView()
+    setEnvironmentHandoff(undefined)
+    requestAnimationFrame(() => {
+      if (sessionView() !== visit || !chatPageVisible() || !workbenchVisible()) return
+      const panel = document.getElementById("right-workbench")
+      const target = panel?.querySelector<HTMLElement>(
+        '[role="tab"][aria-selected="true"]:not([hidden], [aria-hidden="true"], :disabled)',
+      ) ?? panel
+      target?.focus({ preventScroll: true })
+    })
+  }
+  const workbenchLauncherLabel = () => {
+    if (environmentFromWorkbench()) return text("return_to_workbench")
+    return text(workbenchVisible() ? "collapse_side_panel_e7d2fdd8" : "open_side_panel_732ea38b")
+  }
   const [draftAttachments, setDraftAttachments] = createSignal<readonly ChatImageAttachment[]>([])
   const prefix = createHistoryPrefix({
     sessionId: currentSession, connectionScope: workbench.key,
@@ -656,7 +747,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       return
     }
     browserSelectionVersion += 1
-    if (tab === null) { workbench.capture().setField("tab", null); return }
+    if (tab === null) {
+      if (workbenchState().tab === "browser" && browserEntryOpen()) resetBrowserEntry(false)
+      workbench.capture().setField("tab", null)
+      return
+    }
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     workbench.capture().update((state) => activateWorkbenchTab(state, tab))
     if (tab === "browser" && browserEnabled()) {
@@ -730,6 +826,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     openWorkbenchTab("side-chat")
   }
   const openReview = (fileId?: string) => {
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     browserSelectionVersion += 1
     workbench.capture().update((state) => ({ ...activateWorkbenchTab(state, "review"), reviewTarget: fileId ?? null }))
@@ -767,6 +864,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     },
   )
   const selectWorkbenchActor = (id: string) => {
+    setEnvironmentHandoff(undefined)
     setProjectWork(null)
     browserSelectionVersion += 1
     const root = id === rootId()
@@ -1132,6 +1230,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: discussionBindings(), selected: discussionId(), sending: discussionSending(), onSelect: openDiscussion,
+            isUnread: binding => discussionUnread.status(binding)?.unread ?? false,
             onCreate: () => { dismissSidebar(); setDiscussionSetup({}) },
           } : undefined}
           projects={projects()} sections={sections} ownerAccess={props.ownerAccess}
@@ -1174,6 +1273,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         workbench={<Show when={!activeDiscussion() && (workbenchState().open || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
           <Loading fallback={<aside id="right-workbench" hidden />}>
             <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={taskExpanded()} pageVisible={!settingsOpen() && !projectWork()} width="100%"
+              environmentAction={<Show when={canSwitchToEnvironment() && !docked()}>
+                <EnvironmentLauncher environment={environment} onSwitch={switchToEnvironment}
+                  labeled={visibleTabOrder().length === 0} />
+              </Show>}
               activeTab={visibleWorkbenchTab()}
               openToolTabs={visibleWorkbenchTools()}
               workEnabled={supervisorWorkEnabled() || managerWorkProjectId() !== null}
@@ -1233,8 +1336,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               browser={<Show when={browserEnabled()}>
                 <LazyBrowserPaneView sessionId={currentSession()} browser={browser}
                   active={!settingsOpen() && workbenchVisible() && workbenchState().tab === "browser"}
-                  newTabEntry={browserEntryOpen()} entryDraft={browserEntryOpen() ? browserEntry().draft : ""}
-                  onEntryDraftChange={(draft) => setBrowserEntry({ scope: workbench.key(), open: true, draft, resumeUntouched: false })}
+                  newTabEntry={browserEntryOpen()} entryDraft={currentBrowserEntry().draft} addressDraftScope={addressScope()}
+                  onEntryDraftChange={editBrowserEntry}
                   onNewTabOpened={() => resetBrowserEntry(false)} />
               </Show>}
               inspector={<Inspector open={!settingsOpen() && inspecting()} sessionId={currentSession()}
@@ -1268,17 +1371,27 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Show>}>
         <Show when={discussionId()} keyed>
           {groupId => <Show when={discussionBindings().find(entry => entry.group_id === groupId)}>{binding => (
-            <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
-              <DiscussionChannel binding={binding()} guestAccess={supportsDiscussionGuests()} multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
-                onOpenSidebar={openSidebar}
-                onSending={setDiscussionSending}
-                onAddMember={() => setDiscussionSetup({ binding: binding() })}
-                onEditMember={member => setDiscussionSetup({ binding: binding(), member })}
-                onBindingChange={saveDiscussionBinding}
-                onOpenMemberSession={link => {
-                  void openRecordedSession(link.session_id, link.session_birth, "discussion_session_unavailable").catch(openError)
-                }} />
-            </Loading>
+            <Show when={binding().member.id} keyed>{readerId => (
+              <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
+                <DiscussionChannel binding={binding()} readerId={readerId} drafts={discussionDrafts} guestAccess={supportsDiscussionGuests()}
+                  multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
+                  reading={tracksDiscussionRead() ? {
+                    tracked: !!discussionUnread.status(binding()),
+                    unread: discussionUnread.status(binding())?.unread ?? false,
+                    visible: discussionVisible(),
+                    onDisplayed: (visible, own) => discussionUnread.recordDisplayed(binding(), visible, own),
+                    onMarkRead: () => discussionUnread.markRead(binding()),
+                  } : undefined}
+                  onOpenSidebar={openSidebar}
+                  onSending={setDiscussionSending}
+                  onAddMember={() => setDiscussionSetup({ binding: binding() })}
+                  onEditMember={member => setDiscussionSetup({ binding: binding(), member })}
+                  onBindingChange={saveDiscussionBinding}
+                  onOpenMemberSession={link => {
+                    void openRecordedSession(link.session_id, link.session_birth, "discussion_session_unavailable").catch(openError)
+                  }} />
+              </Loading>
+            )}</Show>
           )}</Show>}
         </Show>
         <main class={`relative min-h-0 min-w-0 flex-col ${activeDiscussion() || projectWorkFull() ? "hidden" : projectWork() ? "flex flex-[3]" : "flex flex-1"}`}
@@ -1371,7 +1484,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 onClick={(event) => openHeaderWorkbench(event, () => openWorkbenchTab("task-dag"))}> <Workflow class="size-4" /> </Button>
             </Show>
             <Show when={currentSession()}>
-              <EnvironmentLauncher environment={environment} />
+              <EnvironmentLauncher environment={environment}
+                onSwitch={canSwitchToEnvironment() && docked() ? switchToEnvironment : undefined} />
               <Show when={!agentsInMenu()}>
                 <Button size="icon" variant="ghost" title={text("open_subagent_tree")}
                   aria-label={text("open_subagent_tree")} onClick={(event) => openHeaderWorkbench(event, openSubagentTree)}>
@@ -1385,6 +1499,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   <MoreHorizontal class="size-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent class="min-w-44">
+                  <Show when={environment.preference() !== "auto"}>
+                    <DropdownMenuItem onSelect={() => { if (currentSession() === id) environment.restoreAutomaticLayout() }}>
+                      <Monitor />{text("environment_restore_automatic_layout")}
+                    </DropdownMenuItem>
+                  </Show>
                   <Show when={compactHeader()}>
                     <DropdownMenuItem onSelect={() => setWorkspaceOpen(true)}>
                       <FolderClosed />{text("select_working_directory_18240aa3")}
@@ -1437,10 +1556,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             )}</Show>
             <Show when={currentSession() || workbenchState().open}>
               <Button ref={(element) => { workbenchLauncher = element }} size="icon" variant="ghost"
-                aria-label={text(workbenchVisible() ? "collapse_side_panel_e7d2fdd8" : "open_side_panel_732ea38b")}
+                aria-label={workbenchLauncherLabel()} title={workbenchLauncherLabel()}
                 aria-expanded={workbenchVisible() ? "true" : "false"} aria-controls="right-workbench"
                 onClick={() => {
+                  if (environmentFromWorkbench()) { returnToWorkbench(); return }
                   const open = !workbenchVisible()
+                  setEnvironmentHandoff(undefined)
                   setProjectWork(null)
                   workbench.capture().setField("open", open)
                 }}>
@@ -1468,8 +1589,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={currentSession()}>
             <EnvironmentCard environment={environment} workspace={displayWorkspace()}
               projectName={projects()[chat.currentChat?.config?.projectId ?? ""]?.name} placement={chat.currentChat?.placement}
-              changes={fileChangeSummary()} sources={environmentSources()} hasEarlier={prefix().canRead} historyStatus={historyStatus()}
-              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={setImage} />
+              changes={fileChangeSummary()} sources={environmentSources()} hasUnreadEarlier={prefix().hasUnreadEarlier}
+              historyStatus={historyStatus()} onRetryHistory={prefix().retry}
+              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={setImage}
+              onReturnToWorkbench={environmentFromWorkbench() ? returnToWorkbench : undefined} />
           </Show>
           <Show when={!showHome()} fallback={
             <Show when={chat.booted}>

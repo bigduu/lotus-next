@@ -1,0 +1,158 @@
+import { expect, test } from "@playwright/test"
+import type { ModelLimitOverride } from "../../src/shared/types/systemConfig"
+import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
+import { selectSettingsCategory } from "../support/settingsNavigation"
+
+const labelsByLocale = {
+  "en-US": {
+    menu: "Menu", settings: "System Settings", general: "General", limits: "Model limits",
+    add: "Add model", pattern: "Model pattern", required: "Model pattern is required",
+    context: "context window", margin: "safety margin (tokens)", marginHeading: "Safety margin (tokens)",
+    save: "Save", saved: "Saved", draft: "Unsaved draft", overridden: "Overridden",
+    unverified: "Saved, window unverified", effective: "Effective window", current: "Current effective window",
+  },
+  "zh-CN": {
+    menu: "菜单", settings: "系统设置", general: "通用", limits: "模型限额",
+    add: "新增模型", pattern: "模型匹配串", required: "模型匹配串不能为空",
+    context: "上下文窗口", margin: "安全余量（Token）", marginHeading: "安全余量（Token）",
+    save: "保存", saved: "已保存", draft: "未保存的草稿", overridden: "已覆盖",
+    unverified: "已保存，窗口待确认", effective: "生效窗口", current: "当前生效窗口",
+  },
+} as const
+
+for (const locale of ["en-US", "zh-CN"] as const) {
+  test("Model Limits separates drafts from Bamboo-verified limits (" + locale + ")", async ({ page, baseURL, isMobile }, testInfo) => {
+    const labels = labelsByLocale[locale]
+    const entryUrl = new URL("/", baseURL).href
+    await page.addInitScript((language) => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", language)
+    }, locale)
+    const observation = await installArtifactRuntime(page, {
+      ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
+    }, [], { serveStaticFromLocalServer: true })
+    const original: ModelLimitOverride = {
+      model_pattern: "fixture-existing", max_context_tokens: 96_000, max_output_tokens: 8_000,
+    }
+    const added: ModelLimitOverride = {
+      model_pattern: "fixture-model", max_context_tokens: 128_000, max_output_tokens: null, safety_margin: 2_500,
+    }
+    let persisted = [original]
+    let verifyNewWindow = false
+    const saves: ModelLimitOverride[][] = []
+    const lookups: string[][] = []
+    await page.route("**/api/v1/bamboo/config", async (route) => {
+      if (route.request().method() === "POST") {
+        persisted = route.request().postDataJSON().model_limits
+        saves.push(persisted)
+      }
+      return route.fulfill({ json: { proxy_auth_mode: "auto", model_limits: persisted } })
+    })
+    await page.route("**/api/v1/bamboo/model-limits/defaults", (route) => route.fulfill({
+      json: { model_limits: [{ max_context_tokens: 475_000, max_output_tokens: null, safety_margin: 4_750 }] },
+    }))
+    await page.route("**/api/v1/bamboo/model-limits/effective", async (route) => {
+      const { models } = route.request().postDataJSON() as { models: { model: string }[] }
+      lookups.push(models.map(({ model }) => model))
+      return route.fulfill({
+        json: {
+          model_windows: models.map(({ model }) => {
+            const limit = persisted.find(({ model_pattern }) => model_pattern === model)
+            if (!limit || (model === added.model_pattern && !verifyNewWindow)) return null
+            return {
+              provider: "fixture-provider",
+              max_context_tokens: Math.min(limit.max_context_tokens, model === original.model_pattern ? 72_000 : 112_000),
+              uses_context_fallback: false,
+            }
+          }),
+        },
+      })
+    })
+
+    const settings = page.getByRole("main", { name: labels.settings, exact: true })
+    const openLimits = async () => {
+      if (!(await settings.isVisible())) {
+        if (isMobile) await page.getByRole("button", { name: labels.menu, exact: true }).click()
+        await page.getByRole("button", { name: labels.settings, exact: true }).click()
+      }
+      await selectSettingsCategory(settings, "model-limits", labels.limits)
+    }
+    await page.goto(entryUrl)
+    await openLimits()
+    const panel = settings.locator("[data-settings-model-limits]")
+    const existing = panel.getByRole("row").filter({
+      has: page.getByRole("combobox", { name: original.model_pattern + " " + labels.context, exact: true }),
+    })
+    await expect(existing.getByText(labels.effective + " 72K", { exact: true })).toBeVisible()
+    await expect(existing.getByText(labels.overridden, { exact: true })).toBeVisible()
+
+    const add = panel.getByRole("button", { name: labels.add, exact: true })
+    const save = panel.getByRole("button", { name: labels.save, exact: true })
+    await add.click()
+    const draft = panel.getByRole("row").last()
+    const model = draft.getByRole("combobox", { name: labels.pattern, exact: true })
+    await expect(model).toHaveValue("")
+    await expect(draft.getByText(labels.overridden, { exact: true })).toHaveCount(0, { timeout: 1000 })
+    const draftStatus = draft.getByText(labels.draft, { exact: true })
+    await expect(draftStatus).toBeInViewport()
+    await expect(model).toHaveAccessibleDescription(labels.required)
+    await expect(panel.getByRole("columnheader", { name: labels.marginHeading, exact: true })).toBeVisible()
+    await testInfo.attach("model-limit-draft-" + locale, {
+      body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    })
+    await save.click()
+    await expect(panel.getByRole("alert")).toHaveText(labels.required)
+    expect(saves).toEqual([])
+
+    const choose = async () => {
+      await model.click()
+      await page.getByRole("option", { name: added.model_pattern, exact: true }).click()
+      await expect(model).toHaveValue(added.model_pattern)
+    }
+    await choose()
+    await expect(draftStatus).toBeVisible()
+    expect(lookups.flat()).not.toContain(added.model_pattern)
+    const editedContext = existing.getByRole("combobox", {
+      name: original.model_pattern + " " + labels.context, exact: true,
+    })
+    await editedContext.fill("88K")
+    await editedContext.press("Escape")
+    await expect(existing.getByText(labels.draft, { exact: true })).toBeVisible()
+    await expect(existing.getByText(labels.current + " 72K", { exact: true })).toBeVisible()
+    await selectSettingsCategory(settings, "general", labels.general)
+    await selectSettingsCategory(settings, "model-limits", labels.limits)
+    await expect(panel.getByRole("row")).toHaveCount(2)
+    await expect(editedContext).toHaveValue("96K")
+    await expect(existing.getByText(labels.overridden, { exact: true })).toBeVisible()
+    expect(saves).toEqual([])
+
+    await add.click()
+    await choose()
+    const context = draft.getByRole("combobox", { name: added.model_pattern + " " + labels.context, exact: true })
+    await context.fill("128K")
+    await context.press("Escape")
+    const margin = draft.getByRole("textbox", { name: added.model_pattern + " " + labels.margin, exact: true })
+    await margin.fill("2500")
+    await save.click()
+    await expect(panel.getByRole("status")).toHaveText(labels.saved)
+    expect(saves).toEqual([[original, added]])
+    await expect(draft.getByText(labels.unverified, { exact: true })).toBeVisible()
+    await expect(draft.getByText(labels.overridden, { exact: true })).toHaveCount(0)
+
+    verifyNewWindow = true
+    await page.reload()
+    await openLimits()
+    await expect(draft.getByText(labels.overridden, { exact: true })).toBeVisible()
+    const effective = draft.getByText(labels.effective + " 112K", { exact: true })
+    await expect(effective).toBeVisible()
+    await expect(context).toHaveValue("128K")
+    await expect(margin).toHaveValue("2500")
+    await effective.scrollIntoViewIfNeeded()
+    await testInfo.attach("model-limit-effective-" + locale, {
+      body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    })
+    expect(saves).toEqual([[original, added]])
+    expect(observation.pageErrors).toEqual([])
+    expect(observation.errorResponses).toEqual([])
+  })
+}

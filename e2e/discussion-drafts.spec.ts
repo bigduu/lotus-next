@@ -1,0 +1,184 @@
+import { expect, test, type Page } from "@playwright/test"
+import type { DiscussionBinding, DiscussionMessage, DiscussionPost } from "../src/services/discussions.js"
+import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+
+const roomA = { id: "draft-room-a", title: "草稿讨论 A" }
+const roomB = { id: "draft-room-b", title: "草稿讨论 B" }
+const reader = { id: "reader", name: "Lin", role: "维护者" }
+const alpha = { id: "alpha", name: "Ada", role: "实现" }
+const beta = { id: "beta", name: "Bea", role: "验证" }
+const draftA = "请保留 A 的讨论草稿。"
+const draftB = "B 的结论等复核后再发。"
+const channel = (page: Page) => page.locator("[data-discussion-channel]")
+const composer = (page: Page) => channel(page).getByRole("textbox", { name: "讨论消息", exact: true })
+
+async function discussionFixture(page: Page) {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], { sessionFeatures: ["agent_discussions_v1", "agent_discussion_multi_mentions_v1"] })
+  const bindings = [roomA, roomB].map((room): DiscussionBinding => ({ group_id: room.id, title: room.title, member: reader,
+    local_members: [], can_add_members: false, can_manage_members: false }))
+  const submissions: { room: string; post: DiscussionPost }[] = []
+  const accepted = new Map<string, Map<string, DiscussionMessage>>()
+  let holdRead = false
+  let loseNextResponse = false
+  await page.route(/\/api\/v1\/discussions(?:[/?]|$)/, async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (url.pathname === "/api/v1/discussions") return route.fulfill({ json: bindings })
+    const binding = bindings.find(entry => url.pathname === `/api/v1/discussions/${entry.group_id}`
+      || url.pathname === `/api/v1/discussions/${entry.group_id}/messages`)
+    if (!binding) return route.abort()
+    const records = accepted.get(binding.group_id) ?? new Map<string, DiscussionMessage>()
+    accepted.set(binding.group_id, records)
+    if (request.method() === "POST") {
+      const post = request.postDataJSON() as DiscussionPost
+      submissions.push({ room: binding.group_id, post })
+      const previous = records.get(post.operation_id)
+      if (previous) expect(post).toEqual(previous.post)
+      const message = previous ?? { sequence: records.size + 1, created_at: "2026-12-08T00:00:00.000Z",
+        kind: "human" as const, author: { ...binding.member }, post }
+      records.set(post.operation_id, message)
+      if (loseNextResponse) {
+        loseNextResponse = false
+        return route.abort("failed")
+      }
+      holdRead = false
+      return route.fulfill({ json: message })
+    }
+    const history = holdRead ? [] : [...records.values()]
+    return route.fulfill({ json: { group_id: binding.group_id, title: binding.title,
+      members: [binding.member, alpha, beta], last_sequence: history.length,
+      messages: history.filter(message => message.sequence > Number(url.searchParams.get("after"))) } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("heading", { name: "All-surface acceptance" })).toBeVisible()
+  return { submissions, accepted, bindings,
+    loseNextAcknowledgment() { loseNextResponse = true; holdRead = true },
+    showAcceptedPosts() { holdRead = false },
+  }
+}
+
+async function openDiscussion(page: Page, room: typeof roomA) {
+  const menu = page.getByRole("button", { name: "菜单", exact: true })
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole("button", { name: room.title, exact: true }).click()
+  await expect(channel(page).getByRole("heading", { name: room.title, exact: true })).toBeVisible()
+}
+
+async function enterDraft(page: Page, text: string, recipient: string) {
+  await composer(page).fill(`@${recipient}`)
+  await channel(page).getByRole("listbox").getByRole("option", { name: new RegExp(recipient) }).click()
+  await composer(page).fill(text)
+}
+
+test("restores separate room drafts and mentions while switching discussions", async ({ page }) => {
+  const fixture = await discussionFixture(page)
+  await openDiscussion(page, roomA)
+  await enterDraft(page, draftA, alpha.name)
+  await openDiscussion(page, roomB)
+  await enterDraft(page, draftB, beta.name)
+  await openDiscussion(page, roomA)
+  await expect(composer(page)).toHaveValue(draftA)
+  await expect(channel(page).getByRole("button", { name: /Ada/ })).toBeVisible()
+  await expect(channel(page).getByRole("button", { name: /Bea/ })).toHaveCount(0)
+  await openDiscussion(page, roomB)
+  await expect(composer(page)).toHaveValue(draftB)
+  await expect(channel(page).getByRole("button", { name: /Bea/ })).toBeVisible()
+  expect(fixture.submissions).toHaveLength(0)
+})
+
+test("retries a committed post with the original identity after a lost acknowledgment and room switch", async ({ page }) => {
+  const fixture = await discussionFixture(page)
+  await openDiscussion(page, roomA)
+  await enterDraft(page, draftA, alpha.name)
+  fixture.loseNextAcknowledgment()
+  await channel(page).getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(channel(page).getByRole("alert")).toBeVisible()
+  await openDiscussion(page, roomB)
+  await enterDraft(page, draftB, beta.name)
+  await openDiscussion(page, roomA)
+  expect(fixture.submissions).toHaveLength(1)
+
+  await expect(composer(page)).toHaveValue(draftA)
+  await channel(page).getByRole("button", { name: "重试发送", exact: true }).click()
+  await expect.poll(() => fixture.submissions.length).toBe(2)
+  expect([...fixture.accepted.get(roomA.id)!.keys()]).toHaveLength(1)
+  expect(fixture.submissions[1]).toEqual(fixture.submissions[0])
+  await expect(composer(page)).toHaveValue("")
+  await expect(channel(page).locator("[data-discussion-message]")).toHaveCount(1)
+  await openDiscussion(page, roomB)
+  await expect(composer(page)).toHaveValue(draftB)
+})
+
+test("reconciles an accepted post from history without clearing a newer draft", async ({ page }) => {
+  const fixture = await discussionFixture(page)
+  await openDiscussion(page, roomA)
+  await enterDraft(page, draftA, alpha.name)
+  fixture.loseNextAcknowledgment()
+  await channel(page).getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(channel(page).getByRole("button", { name: "重试发送", exact: true })).toBeVisible()
+  const newer = "这是 A 尚未发送的更新。"
+  await composer(page).fill(newer)
+  await openDiscussion(page, roomB)
+  fixture.showAcceptedPosts()
+  await openDiscussion(page, roomA)
+
+  await expect(channel(page).locator("[data-discussion-message]")).toHaveCount(1)
+  await expect(channel(page).getByRole("button", { name: "重试发送", exact: true })).toHaveCount(0)
+  await expect(composer(page)).toHaveValue(newer)
+  expect(fixture.submissions).toHaveLength(1)
+  await channel(page).getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect.poll(() => fixture.submissions.length).toBe(2)
+  expect(fixture.submissions[1]!.post).toMatchObject({ text: newer, mention: alpha.id })
+  expect(fixture.submissions[1]!.post.operation_id).not.toBe(fixture.submissions[0]!.post.operation_id)
+  await expect(composer(page)).toHaveValue("")
+})
+
+test("recovers native discussion drafts after reload and confines them to the same reader", async ({ page }) => {
+  await page.addInitScript((port) => {
+    Object.assign(window, { __TAURI_INTERNALS__: { invoke: async () => null }, __BAMBOO_BACKEND_PORT__: port })
+  }, Number(new URL(standaloneScenario.origin).port))
+  const fixture = await discussionFixture(page)
+  await openDiscussion(page, roomB)
+  await enterDraft(page, draftB, beta.name)
+  await openDiscussion(page, roomA)
+  await enterDraft(page, draftA, alpha.name)
+  fixture.loseNextAcknowledgment()
+  await channel(page).getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(channel(page).getByRole("button", { name: "重试发送", exact: true })).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "All-surface acceptance" })).toBeVisible()
+  await openDiscussion(page, roomB)
+  await expect(composer(page)).toHaveValue(draftB)
+  await expect(channel(page).getByRole("button", { name: /Bea/ })).toBeVisible()
+  await openDiscussion(page, roomA)
+  await expect(composer(page)).toHaveValue(draftA)
+  await expect(channel(page).getByRole("button", { name: /Ada/ })).toBeVisible()
+  expect(fixture.submissions).toHaveLength(1)
+  await channel(page).getByRole("button", { name: "重试发送", exact: true }).click()
+  await expect.poll(() => fixture.submissions.length).toBe(2)
+  expect(fixture.submissions[1]).toEqual(fixture.submissions[0])
+  await expect(composer(page)).toHaveValue("")
+
+  const parked = "http://127.0.0.1:4179/draft-workspace-parking"
+  await page.route(parked, route => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<!doctype html><h1>工作区已停放</h1>" }))
+  await page.goto(parked)
+  await expect(page.getByRole("heading", { name: "工作区已停放" })).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole("heading", { name: /All-surface acceptance|草稿讨论 A/ })).toBeVisible()
+  await openDiscussion(page, roomB)
+  await expect(composer(page)).toHaveValue(draftB)
+
+  fixture.bindings[1]!.member = { ...reader, id: "another-reader" }
+  await page.reload()
+  await expect(page.getByRole("heading", { name: "All-surface acceptance" })).toBeVisible()
+  await openDiscussion(page, roomB)
+  await expect(composer(page)).toHaveValue("")
+  await expect(channel(page).getByRole("button", { name: /Bea/ })).toHaveCount(0)
+  expect(fixture.submissions).toHaveLength(2)
+})

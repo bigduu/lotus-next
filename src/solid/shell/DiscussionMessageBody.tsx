@@ -1,10 +1,11 @@
-import { createMemo } from "solid-js"
+import { createMemo, Show } from "solid-js"
 import type { Element, ElementContent, Root, Text } from "hast"
 import {
   discussionMentionRecipients, type DiscussionMember, type DiscussionMentionRecipient, type DiscussionMessage,
 } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { LazyMarkdownProse } from "../markdown/LazyAssistantMarkdown"
+import "./discussion.css"
 
 const textNode = (value: string): Text => ({ type: "text", value })
 const mentionMark = (label: string): Element => ({
@@ -137,7 +138,25 @@ export function DiscussionMessageBody(props: {
 }) {
   const recipients = createMemo(() => discussionMentionRecipients(props.message, props.members))
   return <LazyMarkdownProse
-    class={cn("discussion-message-body mt-1 text-[15px] leading-6", props.class)}
+    class={cn("discussion-message-body mt-1.5 text-[15px] leading-[1.65]", props.class)}
     decorateProse={tree => decorateDiscussionProse(tree, props.message.post.text, recipients())}
   >{props.message.post.text}</LazyMarkdownProse>
+}
+
+export function DiscussionMessageHeading(props: {
+  author: string
+  role?: string
+  badge?: string
+  createdAt: string
+  time: string
+  own: boolean
+}) {
+  return <header class={cn("flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground", props.own && "justify-end")}>
+    <span class="min-w-0 text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{props.author}</span>
+    <Show when={props.badge}><span class="rounded bg-muted px-1.5 py-0.5">{props.badge}</span></Show>
+    <Show when={props.role}>
+      <span class="min-w-0 max-w-full truncate" title={props.role}>{props.role}</span>
+    </Show>
+    <time class="shrink-0 tabular-nums" datetime={props.createdAt}>{props.time}</time>
+  </header>
 }

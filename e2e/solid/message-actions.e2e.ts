@@ -309,16 +309,106 @@ test("keeps the earlier attempt unconfirmed when its request settings change", a
   await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
 })
 
-test("deletes exactly the selected message and reloads the resulting history", async ({ page, baseURL }) => {
+const deleteMessageMenuItem = async (page: Page) =>
+  (await openMenu(page, answer)).getByRole("menuitem", { name: "删除", exact: true })
+const messageDeleteDialog = (page: Page) => page.getByRole("dialog", { name: "删除这条消息？" })
+const deletePath = `/api/v1/sessions/${id}/messages/${answer}`
+
+test("cancels message deletion by button, Escape, and repeated activation without a request", async ({ page, baseURL }, testInfo) => {
   const fixture = await prepare(page, baseURL!)
-  await page.route(`**/api/v1/sessions/${id}/messages/${answer}`, (route) => {
+  await page.route(`**/api/v1/sessions/${id}/messages/*`, (route) => {
     fixture.requests.push({ path: route.request().method() })
+    return route.fulfill({ status: 204 })
+  })
+  const trigger = actions(page, answer).getByRole("button", { name: "更多消息操作" })
+  const dialog = messageDeleteDialog(page)
+  const cancel = dialog.getByRole("button", { name: "取消", exact: true })
+  await (await deleteMessageMenuItem(page)).click()
+  await expect(dialog).toContainText("只会永久删除所选的这条消息。")
+  await expect(dialog.getByRole("blockquote")).toContainText("保留 Markdown")
+  await expect(cancel).toBeFocused()
+  expect(fixture.requests).toEqual([])
+  await testInfo.attach("message-deletion-confirmation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await cancel.click()
+  await expect(trigger).toBeFocused()
+
+  await (await deleteMessageMenuItem(page)).click()
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+
+  const item = await deleteMessageMenuItem(page)
+  await item.press("Enter")
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  expect(fixture.requests).toEqual([])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("confirms one DELETE for the selected message and focuses the surviving transcript", async ({ page, baseURL }) => {
+  const fixture = await prepare(page, baseURL!)
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => { finish = resolve })
+  await page.route(`**/api/v1/sessions/${id}/messages/*`, async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    fixture.requests.push({ path, body: request.method() })
+    await pending
     fixture.messages.splice(1, 1)
     return route.fulfill({ status: 204 })
   })
-  await (await openMenu(page, answer)).getByRole("menuitem", { name: "删除", exact: true }).click()
+  await (await deleteMessageMenuItem(page)).click()
+  const dialog = messageDeleteDialog(page)
+  try {
+    expect(fixture.requests).toEqual([])
+    await dialog.getByRole("button", { name: "删除消息", exact: true }).click()
+    await expect(dialog.getByRole("button", { name: "正在删除…" })).toBeDisabled()
+    await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeDisabled()
+    await expect.poll(() => fixture.requests).toEqual([{ path: deletePath, body: "DELETE" }])
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeVisible()
+  } finally {
+    finish()
+  }
+  await expect(dialog).toBeHidden()
   await expect(page.locator(`[data-message-row="${answer}"]`)).toHaveCount(0)
+  await expect(actions(page, input).getByRole("button", { name: "更多消息操作" })).toBeFocused()
+  await page.reload()
+  await expect(page.locator(`[data-message-row="${input}"]`)).toContainText("原始问题")
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toHaveCount(0)
+  expect(fixture.requests).toEqual([{ path: deletePath, body: "DELETE" }])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("keeps a refused message and retries only after a new confirmation", async ({ page, baseURL }) => {
+  const fixture = await prepare(page, baseURL!)
+  await page.route(`**${deletePath}`, (route) => {
+    fixture.requests.push({ path: route.request().method() })
+    return route.fulfill({ status: 503, headers: { "Retry-After": "0" },
+      json: { error: { code: "service_unavailable", message: "Refused" } } })
+  })
+  await (await deleteMessageMenuItem(page)).click()
+  const dialog = messageDeleteDialog(page)
+  await dialog.getByRole("button", { name: "删除消息", exact: true }).click()
+  const failure = dialog.getByRole("alert")
+  const cancel = dialog.getByRole("button", { name: "取消", exact: true })
+  await expect(failure).toHaveText("未能删除这条消息。请重试或取消。")
+  await expect(cancel).toBeFocused()
   expect(fixture.requests).toEqual([{ path: "DELETE" }])
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  await dialog.getByRole("button", { name: "重试删除", exact: true }).click()
+  await expect.poll(() => fixture.requests).toHaveLength(2)
+  await expect(failure).toHaveText("未能删除这条消息。请重试或取消。")
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(actions(page, answer).getByRole("button", { name: "更多消息操作" })).toBeFocused()
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  expect(fixture.requests).toEqual([{ path: "DELETE" }, { path: "DELETE" }])
   expect(fixture.observation.pageErrors).toEqual([])
 })
 

@@ -5,6 +5,7 @@ type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
   | "discussion_clear_mention"
   | `discussion_participation_${string}`
   | "discussion_new_session"
+  | "discussion_mark_read"
   | `discussion_session_${"project" | "section" | "no_project" | "no_section" | "section_failed" | "invalid_member" | "invalid_title"}`>
 
 export const discussionUi = {
@@ -14,6 +15,7 @@ export const discussionUi = {
     "discussion_participation_delivery": "討論組協作",
     "discussion_participation_joined": "已開始參與這個討論組。",
     "discussion_new_session": "新增會話",
+    "discussion_mark_read": "標為已讀",
     "discussion_session_project": "專案",
     "discussion_session_section": "區段",
     "discussion_session_no_project": "不指定專案",
@@ -75,6 +77,7 @@ export const discussionUi = {
     "discussion_participation_delivery": "Mise à jour de la discussion",
     "discussion_participation_joined": "A commencé à participer à la discussion.",
     "discussion_new_session": "Créer une session",
+    "discussion_mark_read": "Marquer comme lu",
     "discussion_session_project": "Projet",
     "discussion_session_section": "Section",
     "discussion_session_no_project": "Sans projet",
@@ -136,6 +139,7 @@ export const discussionUi = {
     "discussion_participation_delivery": "ディスカッションの更新",
     "discussion_participation_joined": "ディスカッションへの参加を開始しました。",
     "discussion_new_session": "新しいセッションを作成",
+    "discussion_mark_read": "既読にする",
     "discussion_session_project": "プロジェクト",
     "discussion_session_section": "セクション",
     "discussion_session_no_project": "プロジェクトなし",
@@ -197,6 +201,7 @@ export const discussionUi = {
     "discussion_participation_delivery": "चर्चा का अपडेट",
     "discussion_participation_joined": "चर्चा में भाग लेना शुरू किया।",
     "discussion_new_session": "नया सेशन बनाएँ",
+    "discussion_mark_read": "पढ़ा हुआ चिह्नित करें",
     "discussion_session_project": "प्रोजेक्ट",
     "discussion_session_section": "सेक्शन",
     "discussion_session_no_project": "कोई प्रोजेक्ट नहीं",

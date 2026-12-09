@@ -1,4 +1,5 @@
 import {
+  isRetryableHttpStatus,
   NetworkRequestError,
   RequestCancelledError,
   RequestTimeoutError,
@@ -29,7 +30,6 @@ interface CancellationContext {
 }
 
 const RETRYABLE_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
-const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 // https://fetch.spec.whatwg.org/#null-body-status
 const NULL_BODY_STATUSES = new Set([101, 103, 204, 205, 304]);
 
@@ -541,7 +541,7 @@ export class HttpTransport {
           );
 
           const shouldRetryResponse =
-            attempt < allowedAttempts && RETRYABLE_STATUSES.has(response.status);
+            attempt < allowedAttempts && isRetryableHttpStatus(response.status);
           if (!shouldRetryResponse) {
             const managedResponse = manageResponseLifecycle(response, context);
             responseOwnsLifecycle = true;

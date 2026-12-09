@@ -4,6 +4,7 @@ import type { DiscussionGuest, DiscussionInvite, DiscussionPermissions } from ".
 export const DISCUSSIONS_FEATURE = "agent_discussions_v1"
 export const DISCUSSION_MULTI_MENTIONS_FEATURE = "agent_discussion_multi_mentions_v1"
 export const DISCUSSION_PARTICIPATION_FEATURE = "agent_discussion_participation_v1"
+export const DISCUSSION_ACTIVITY_FEATURE = "agent_discussion_activity_v1"
 
 export interface DiscussionMember {
   id: string
@@ -68,6 +69,13 @@ export interface DiscussionPage {
   last_sequence: number
 }
 
+export interface DiscussionActivity {
+  group_id: string
+  member_id: string
+  last_sequence: number
+  last_incoming_sequence: number
+}
+
 const groupPath = (id: string) => `discussions/${encodeURIComponent(id)}`
 const memberPath = (id: string, memberId: string) => `${groupPath(id)}/members/${encodeURIComponent(memberId)}`
 
@@ -117,6 +125,7 @@ export const discussionsService = {
   revokeGuest: (id: string, guest: string) =>
     apiClient.deleteOnce<void>(guestPath(id, guest)),
   list: (signal?: AbortSignal) => apiClient.getOnce<DiscussionBinding[]>("discussions", { signal }),
+  activity: (signal: AbortSignal) => apiClient.getOnce<DiscussionActivity[]>("discussions/activity", { signal }),
   create: (operation_id: string, title: string, settings: DiscussionSettings) =>
     apiClient.postOnce<DiscussionBinding>("discussions", { operation_id, title, settings }),
   addMember: (id: string, settings: DiscussionSettings) =>
@@ -125,8 +134,8 @@ export const discussionsService = {
     apiClient.patch<DiscussionBinding>(memberPath(id, memberId), { role, auto_participate: autoParticipate }),
   removeMember: (id: string, memberId: string) =>
     apiClient.deleteOnce<DiscussionBinding>(memberPath(id, memberId)),
-  read: (id: string, after: number, signal: AbortSignal) =>
-    apiClient.getOnce<DiscussionPage>(`${groupPath(id)}?after=${after}`, { signal }),
-  post: (id: string, post: DiscussionPost) =>
-    apiClient.postOnce<DiscussionMessage>(`${groupPath(id)}/messages`, post),
+  read: (id: string, after: number | undefined, signal: AbortSignal) =>
+    apiClient.getOnce<DiscussionPage>(groupPath(id) + (after === undefined ? "" : `?after=${after}`), { signal }),
+  post: (id: string, post: DiscussionPost, signal?: AbortSignal) =>
+    apiClient.postOnce<DiscussionMessage>(`${groupPath(id)}/messages`, post, { signal }),
 }

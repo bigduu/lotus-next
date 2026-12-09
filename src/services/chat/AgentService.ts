@@ -1235,12 +1235,20 @@ export interface ListSchedulesResponse {
   schedules: ScheduleEntry[];
 }
 
-export interface CreateScheduleRequest {
-  name: string;
+export interface ScheduleTimingRequest {
   trigger: ScheduleTrigger;
   timezone?: string | null;
   start_at?: string | null;
   end_at?: string | null;
+}
+
+export interface SchedulePreviewResponse {
+  next_fire_at: string | null;
+  timezone: string;
+}
+
+export interface CreateScheduleRequest extends ScheduleTimingRequest {
+  name: string;
   misfire_policy?: MisfirePolicy;
   overlap_policy?: OverlapPolicy;
   enabled?: boolean;
@@ -1983,7 +1991,7 @@ export class AgentClient {
   async deleteSessionMessage(sessionId: string, messageId: string): Promise<void> {
     const encodedSessionId = encodeURIComponent(sessionId);
     const encodedMessageId = encodeURIComponent(messageId);
-    await apiClient.delete(`sessions/${encodedSessionId}/messages/${encodedMessageId}`);
+    await apiClient.deleteOnce(`sessions/${encodedSessionId}/messages/${encodedMessageId}`);
   }
 
   /**
@@ -2034,6 +2042,10 @@ export class AgentClient {
 
   async listSchedules(): Promise<ListSchedulesResponse> {
     return apiClient.get<ListSchedulesResponse>("schedules");
+  }
+
+  async previewSchedule(req: ScheduleTimingRequest, signal?: AbortSignal): Promise<SchedulePreviewResponse> {
+    return apiClient.post<SchedulePreviewResponse>("schedules/preview", req, { signal });
   }
 
   async createSchedule(req: CreateScheduleRequest): Promise<ScheduleEntry> {

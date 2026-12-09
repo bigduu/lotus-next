@@ -1,5 +1,6 @@
-import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
+import { expect, test, type Page, type Request, type WebSocketRoute } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
+import { expectComposerText } from "../support/composer.js"
 
 const root = "all-surface-session"
 const other = "environment-other-session"
@@ -121,13 +122,17 @@ test("Environment follows the actual pane width, session visit and workbench vis
       await expect(floating(page)).toHaveAttribute("data-state", visible ? "open" : "closed")
       await expect(floating(page)).toHaveAttribute("aria-hidden", String(!visible))
       await expect(visible ? close(page) : open(page)).toHaveAttribute("aria-expanded", String(visible))
-      const transitionCount = visible ? 3 : 4
+      const transitionCount = visible ? 2 : 4
       await expect(floating(page)).toHaveCSS("transition-timing-function", Array(transitionCount).fill("ease-out").join(", "))
       await expect(floating(page)).toHaveCSS("transition-duration", Array(transitionCount).fill("0.2s").join(", "))
       await expect.poll(() => inset(page)).toBe(visible ? 332 : 0)
     }
-    await close(page).click()
+    await card(page).getByRole("button", { name: /^Changes/ }).focus()
+    await page.keyboard.press("Escape")
+    await expect(card(page)).toBeHidden()
+    await expect(open(page)).toBeFocused()
     await page.setViewportSize({ width: 1400, height: 900 })
+    await expect(floating(page)).toHaveAttribute("data-placement", "inline")
   }
   await expect(open(page)).toHaveAttribute("aria-expanded", "false")
   await open(page).click()
@@ -144,9 +149,10 @@ test("Environment follows the actual pane width, session visit and workbench vis
   await expect(workbench).toBeVisible()
   await expect(floating(page)).toHaveAttribute("data-state", "closed")
   await expect.poll(() => inset(page)).toBe(0)
-  const suspendedLauncher = page.getByRole("button", { name: "Open Environment", exact: true, includeHidden: true })
-  await expect(suspendedLauncher).toBeDisabled()
-  await suspendedLauncher.dispatchEvent("click")
+  const switchToEnvironment = isMobile
+    ? workbench.getByRole("button", { name: "Open Environment", exact: true })
+    : open(page)
+  await expect(switchToEnvironment).toBeEnabled()
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click()
   await expect(card(page)).toBeVisible()
   if (!isMobile) await close(page).click()
@@ -161,7 +167,7 @@ test("Environment follows the actual pane width, session visit and workbench vis
   await expect(card(page).getByText("other", { exact: true })).toBeVisible()
   await selectSession(page, first.title, isMobile)
   await expect(placement).toHaveCount(0)
-  if (isMobile) {
+  if (!isMobile) {
     await expect(open(page)).toHaveAttribute("aria-expanded", "false")
     await open(page).click()
   }
@@ -276,5 +282,423 @@ test("loads earlier sources on demand and shares one prefix with Review without 
   if (!isMobile) await expect(page.locator("#right-workbench").getByRole("tab", { name: "Review", exact: true })).toBeFocused()
   expect(calls.filter(Boolean)).toEqual(["environment/5"])
   await expect(page.getByText("Environment message 0", { exact: true })).toHaveCount(0)
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("retries temporarily unavailable earlier sources inside Environment", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1900, height: 900 })
+  const { observed } = await installFixture(page, baseURL, Promise.resolve())
+  const earlierReads: Array<string | null> = []
+  let unavailable = true
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route((url) => url.pathname === `/api/v1/history/${root}` && url.searchParams.has("before_message_id"), async (route) => {
+    earlierReads.push(new URL(route.request().url()).searchParams.get("before_message_id"))
+    if (unavailable) return route.fulfill({ status: 503, json: { error: { code: "temporarily_unavailable" } } })
+    await pending
+    return route.fallback()
+  })
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]')
+  await editor.fill("Keep this Environment draft")
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  expect(earlierReads).toEqual([])
+  if (isMobile) await open(page).click()
+  else await card(page).getByRole("button", { name: "Load earlier sources", exact: true }).click()
+  await expect(card(page).getByRole("status")).toHaveText("Earlier conversation history is unavailable.")
+  expect(earlierReads).toEqual(Array(3).fill("environment/5"))
+  const changes = card(page).getByRole("button", { name: /^Changes/ })
+  await expect(changes).toHaveText("Changes")
+  await expect(card(page).getByText("Sources", { exact: true }).locator("..")).toHaveText("Sources")
+  await expect(card(page).getByText("This session has no source files yet.")).toHaveCount(0)
+  const retry = card(page).getByRole("button", { name: "Retry", exact: true })
+  await expect(retry).toBeVisible()
+  if (isMobile) {
+    await editor.click()
+    await expect(card(page)).toBeHidden()
+    await open(page).click()
+  } else {
+    await page.setViewportSize({ width: 1400, height: 900 })
+    await expect(card(page)).toBeHidden()
+    await page.setViewportSize({ width: 1900, height: 900 })
+  }
+  await expect(retry).toBeVisible()
+  expect(earlierReads).toEqual(Array(3).fill("environment/5"))
+  if (!isMobile) {
+    const screenshot = info.outputPath("environment-retry.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Environment retry after a temporary history failure", { path: screenshot, contentType: "image/png" })
+  }
+  try {
+    unavailable = false
+    if (isMobile) {
+      await retry.press("Enter")
+      await expect(card(page)).toBeFocused()
+      await editor.focus()
+    } else {
+      await editor.focus()
+      await retry.click()
+      await expect(editor).toBeFocused()
+    }
+    await expect(card(page).getByRole("status")).toHaveText("Loading earlier conversation history…")
+    await expect(changes).toHaveText("Changes")
+    await expect.poll(() => earlierReads).toEqual(Array(4).fill("environment/5"))
+  } finally { release() }
+
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await expect(changes).toContainText("1 changed file")
+  await expect(card(page).getByText("Sources", { exact: true }).locator("..")).toHaveText(/Sources\s*1/)
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toHaveCount(0)
+  await expect(retry).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Load earlier messages", exact: true })).toHaveCount(1)
+  await expect(page.getByText("Environment message 0", { exact: true })).toHaveCount(0)
+  await expect(editor).toBeFocused()
+  await expectComposerText(editor, "Keep this Environment draft")
+  expect(earlierReads).toEqual(Array(4).fill("environment/5"))
+  if (isMobile) {
+    await page.getByRole("button", { name: "Menu", exact: true }).click()
+    await page.getByRole("button", { name: "System Settings", exact: true }).click()
+    await page.getByRole("button", { name: "Back to chat", exact: true }).click()
+    const loadEarlier = card(page).getByRole("button", { name: "Load earlier sources", exact: true })
+    await expect(loadEarlier).toBeVisible()
+    await expect(changes).toHaveText("Changes")
+    expect(earlierReads).toEqual(Array(4).fill("environment/5"))
+    await loadEarlier.click()
+    await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+    await expectComposerText(editor, "Keep this Environment draft")
+    expect(earlierReads).toEqual(Array(5).fill("environment/5"))
+  }
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("withholds counts and retry for a stale earlier-history cursor in Environment", async ({ page, baseURL, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1900, height: 900 })
+  const { observed } = await installFixture(page, baseURL, Promise.resolve())
+  const earlierReads: Array<string | null> = []
+  await page.route((url) => url.pathname === `/api/v1/history/${root}` && url.searchParams.has("before_message_id"), (route) => {
+    earlierReads.push(new URL(route.request().url()).searchParams.get("before_message_id"))
+    return route.fulfill({ status: 409, json: { error: { code: "history_cursor_stale" } } })
+  })
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  if (isMobile) await open(page).click()
+  else await card(page).getByRole("button", { name: "Load earlier sources", exact: true }).click()
+
+  await expect(card(page).getByRole("status")).toHaveText("Earlier conversation history is unavailable.")
+  await expect(card(page).getByRole("button", { name: /^Changes/ })).toHaveText("Changes")
+  await expect(card(page).getByText("Sources", { exact: true }).locator("..")).toHaveText("Sources")
+  await expect(card(page).getByText("This session has no source files yet.")).toHaveCount(0)
+  await expect(card(page).getByRole("button", { name: "Retry", exact: true })).toHaveCount(0)
+  expect(earlierReads).toEqual(["environment/5"])
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("remembers explicitly closed Environment in a wide chat across a revisit and reload", async ({ page, baseURL, isMobile }) => {
+  test.skip(isMobile, "wide desktop layout")
+  await page.setViewportSize({ width: 1900, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await card(page).getByRole("button", { name: "Load earlier sources", exact: true }).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(card(page)).toBeHidden()
+  await page.reload()
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(card(page)).toBeHidden()
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page)).toBeVisible()
+  await close(page).click()
+  await expect(card(page)).toBeHidden()
+
+  await selectSession(page, second.title, isMobile)
+  await expect(card(page).getByText("other", { exact: true })).toBeVisible()
+  await selectSession(page, first.title, isMobile)
+  await expect(floating(page)).toHaveAttribute("data-state", "closed")
+
+  await page.reload()
+  await expect(page.getByRole("heading", { name: first.title, exact: true })).toBeVisible()
+  await expect(floating(page)).toHaveAttribute("data-state", "closed")
+  await expect(open(page)).toHaveAttribute("aria-expanded", "false")
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("restores automatic Environment layout for only the current session", async ({ page, baseURL, isMobile }) => {
+  test.skip(isMobile, "wide desktop layout")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(card(page)).toBeHidden()
+  await open(page).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await close(page).click()
+
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(floating(page)).toHaveAttribute("data-placement", "floating")
+  await expect(card(page)).toBeHidden()
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  await page.locator("#right-workbench").getByRole("button", { name: "Collapse workbench", exact: true }).click()
+  await selectSession(page, second.title, isMobile)
+  await expect(card(page)).toBeVisible()
+  await close(page).click()
+  await selectSession(page, first.title, isMobile)
+  await expect(card(page)).toBeHidden()
+
+  const layouts = () => page.evaluate(() => Object.fromEntries(Object.keys(localStorage)
+    .filter((key) => key.startsWith("lotus-next.environment.v1:") || key.startsWith("lotus-next.workbench.v1:"))
+    .map((key) => [key, localStorage.getItem(key)])))
+  const stored = await layouts()
+  const keyFor = (kind: string, id: string) => Object.keys(stored).find((key) =>
+    key.startsWith(`lotus-next.${kind}.v1:`) && key.endsWith(`:${encodeURIComponent(id)}`))
+  const firstLayout = keyFor("environment", root)!
+  const secondLayout = keyFor("environment", other)!
+  const workbenchLayout = keyFor("workbench", root)!
+  expect(stored[firstLayout]).toBe("closed")
+  expect(stored[secondLayout]).toBe("closed")
+  expect(stored[workbenchLayout]).toBeTruthy()
+
+  const more = page.getByRole("banner").getByRole("button", { name: "More", exact: true })
+  const auto = page.getByRole("menuitem", { name: "Use automatic Environment layout", exact: true })
+  const restoreAutomatic = async () => {
+    await more.focus()
+    await more.press("ArrowDown")
+    await expect(auto).toBeFocused()
+    await auto.press("Enter")
+    await expect(more).toBeFocused()
+  }
+  await restoreAutomatic()
+  await expect(card(page)).toBeVisible()
+  const expected = { ...stored }
+  delete expected[firstLayout]
+  expect(await layouts()).toEqual(expected)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(card(page)).toBeHidden()
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page)).toBeVisible()
+  await selectSession(page, second.title, isMobile)
+  await expect(card(page)).toBeHidden()
+  await selectSession(page, first.title, isMobile)
+  await expect(card(page)).toBeVisible()
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(card(page)).toBeHidden()
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toBeVisible()
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(card(page)).toBeHidden()
+  await open(page).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  const explicitReads = calls.filter(Boolean)
+  await restoreAutomatic()
+  await expect(card(page)).toBeHidden()
+  await page.setViewportSize({ width: 1900, height: 900 })
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toBeVisible()
+  expect(calls.filter(Boolean)).toEqual(explicitReads)
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(card(page)).toBeHidden()
+  await open(page).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  const readsBeforeDetour = calls.filter(Boolean)
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  await open(page).click()
+  await expect(card(page)).toBeFocused()
+  await restoreAutomatic()
+  await expect(card(page)).toBeVisible()
+  await page.getByRole("button", { name: "Return to workbench", exact: true }).click()
+  await page.locator("#right-workbench").getByRole("button", { name: "Collapse workbench", exact: true }).click()
+  await expect(card(page)).toBeHidden()
+  expect(await layouts()).toEqual(expected)
+  expect(calls.filter(Boolean)).toEqual(readsBeforeDetour)
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("remembers explicitly open Environment in a narrow chat without restoring a history read", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  const olderReads = () => calls.filter(Boolean)
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  const archive = card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })
+  await open(page).click()
+  await expect(archive).toBeVisible()
+  await page.locator("[data-composer-editor]").click()
+  await expect(card(page)).toBeHidden()
+  await open(page).click()
+  await expect(archive).toBeVisible()
+  expect(olderReads()).toEqual(["environment/5"])
+
+  await selectSession(page, second.title, isMobile)
+  await expect(open(page)).toHaveAttribute("aria-expanded", "false")
+  await selectSession(page, first.title, isMobile)
+  const loadEarlier = card(page).getByRole("button", { name: "Load earlier sources", exact: true })
+  await expect(loadEarlier).toBeVisible()
+  expect(olderReads()).toEqual(["environment/5"])
+
+  await page.reload()
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await expect(loadEarlier).toBeVisible()
+  expect(olderReads()).toEqual(["environment/5"])
+  if (!isMobile) {
+    const screenshot = info.outputPath("restored-environment.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Restored Environment with Load earlier sources", { path: screenshot, contentType: "image/png" })
+  }
+
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const admitted: Array<string | null> = []
+  const isEarlierRead = (url: URL) => url.pathname === `/api/v1/history/${root}` && url.searchParams.has("before_message_id")
+  let readSettled = false
+  const settleEarlierRead = (request: Request) => {
+    if (isEarlierRead(new URL(request.url()))) readSettled = true
+  }
+  page.on("requestfinished", settleEarlierRead)
+  page.on("requestfailed", settleEarlierRead)
+  await page.route(isEarlierRead, async (route) => {
+    admitted.push(new URL(route.request().url()).searchParams.get("before_message_id"))
+    await pending
+    return route.fallback()
+  })
+  try {
+    await loadEarlier.click()
+    await expect(card(page).getByText("Loading earlier conversation history…", { exact: true })).toBeVisible()
+    await expect.poll(() => admitted).toEqual(["environment/5"])
+    await selectSession(page, second.title, isMobile)
+    await open(page).click()
+    await expect(page.getByText("Other session message", { exact: true })).toBeVisible()
+  } finally { release() }
+
+  await expect.poll(() => readSettled).toBe(true)
+  await expect(card(page).getByText("other", { exact: true })).toBeVisible()
+  await expect(card(page).getByRole("button", { name: /^Changes/ })).toContainText("0 changed files")
+  await expect(archive).toHaveCount(0)
+  await selectSession(page, first.title, isMobile)
+  await expect(loadEarlier).toBeVisible()
+  expect(admitted).toEqual(["environment/5"])
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("switches from an empty workbench directly to Environment", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
+  const { observed } = await installFixture(page, baseURL)
+  await open(page).click()
+  await expect(card(page)).toBeVisible()
+
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  const workbench = page.locator("#right-workbench")
+  await expect(workbench).toBeVisible()
+  await expect(workbench.getByRole("tab")).toHaveCount(0)
+  await expect(card(page)).toBeHidden()
+  if (isMobile) await expect(workbench).toHaveAttribute("aria-modal", "true")
+
+  const switchToEnvironment = isMobile
+    ? workbench.getByRole("button", { name: "Open Environment", exact: true })
+    : open(page)
+  await expect(switchToEnvironment).toBeEnabled()
+  if (isMobile) {
+    await workbench.getByRole("button", { name: /^Session task DAG/ }).focus()
+    await page.keyboard.press("Tab")
+    await expect(workbench.getByRole("button", { name: "Open workbench tab", exact: true })).toBeFocused()
+    await page.keyboard.press("Tab")
+    await expect(switchToEnvironment).toBeFocused()
+    const screenshot = info.outputPath("mobile-environment-switch.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Environment action inside the narrow workbench", { path: screenshot, contentType: "image/png" })
+  }
+  await switchToEnvironment.click()
+  await expect(workbench).toBeHidden()
+  await expect(card(page)).toBeVisible()
+  await expect(card(page)).toBeFocused()
+
+  await page.getByRole("button", { name: "Return to workbench", exact: true }).click()
+  await expect(workbench).toBeVisible()
+  await expect(workbench).toBeFocused()
+  await expect(workbench.getByRole("tab")).toHaveCount(0)
+  await expect(card(page)).toBeHidden()
+  await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click()
+  await expect(card(page)).toBeVisible()
+  expect(observed.pageErrors).toEqual([])
+})
+
+test("restores the chosen workbench tab, size and chat after detouring to Environment", async ({ page, baseURL, isMobile }, info) => {
+  if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
+  const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  await open(page).click()
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png", exact: true })).toBeVisible()
+  await close(page).click()
+  await expect(card(page)).toBeHidden()
+  const draft = "Keep this draft while switching side panes"
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]')
+  await editor.fill(draft)
+  const viewport = page.locator("[data-history-viewport]")
+  const scrollTop = () => viewport.evaluate((node) => node.scrollTop)
+  await viewport.hover()
+  await page.mouse.wheel(0, -100_000)
+  await expect.poll(scrollTop).toBe(0)
+  await expect(page.getByRole("button", { name: "Scroll to bottom", exact: true })).toBeVisible()
+
+  await page.getByRole("button", { name: "Open side panel", exact: true }).click()
+  const workbench = page.locator("#right-workbench")
+  await workbench.getByRole("button", { name: /^Subagents/ }).click()
+  const selected = workbench.getByRole("tab", { name: "Subagents", exact: true })
+  await expect(selected).toHaveAttribute("aria-selected", "true")
+  const width = () => workbench.evaluate((panel) => panel.getBoundingClientRect().width)
+  if (!isMobile) {
+    const initialWidth = await width()
+    await page.getByRole("separator", { name: "Resize workbench" }).press("ArrowLeft")
+    await expect.poll(width).toBeGreaterThan(initialWidth)
+  }
+  const preferredWidth = await width()
+  await viewport.evaluate((node) => { node.scrollTop = 650 })
+  await expect.poll(scrollTop).toBe(650)
+
+  const switchToEnvironment = isMobile
+    ? workbench.getByRole("button", { name: "Open Environment", exact: true })
+    : open(page)
+  await switchToEnvironment.press("Enter")
+  await expect(card(page)).toBeFocused()
+  await expect(workbench).toBeHidden()
+  await expect(card(page).getByRole("button", { name: "Load earlier sources", exact: true })).toBeVisible()
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
+  await expectComposerText(editor, draft)
+  await expect.poll(scrollTop).toBe(650)
+  if (!isMobile) {
+    const screenshot = info.outputPath("environment-handoff.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Environment after switching from a docked workbench", { path: screenshot, contentType: "image/png" })
+  }
+
+  await page.keyboard.press("Escape")
+  await expect(card(page)).toBeHidden()
+  await expect(selected).toHaveAttribute("aria-selected", "true")
+  await expect(selected).toBeFocused()
+  await expect.poll(width).toBeCloseTo(preferredWidth, 0)
+  await expect.poll(scrollTop).toBe(650)
+  if (!isMobile) {
+    await page.route(`**/api/v1/browser/sessions/${root}`, (route) => route.fulfill({ json: {
+      page_epoch: 1, frame_seq: 1, active_tab_id: null, tabs: [], url: "", title: "",
+      viewport: { width: 640, height: 480 }, can_go_back: false, can_go_forward: false,
+    } }))
+    await workbench.getByRole("button", { name: "Open workbench tab", exact: true }).click()
+    await page.getByRole("menuitem", { name: "Browser", exact: true }).click()
+    const browser = workbench.getByRole("region", { name: "Built-in browser", exact: true })
+    await expect(browser.getByRole("textbox", { name: "Page address", exact: true })).toBeVisible()
+    await expect(selected).toHaveAttribute("aria-selected", "false")
+
+    await open(page).click()
+    await expect(card(page)).toBeFocused()
+    await page.getByRole("button", { name: "Return to workbench", exact: true }).click()
+    await expect(browser).toBeVisible()
+    await expect(selected).toHaveAttribute("aria-selected", "false")
+    await expect.poll(() => workbench.evaluate((panel) => panel.contains(panel.ownerDocument.activeElement))).toBe(true)
+  }
+  await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click()
+  await expect(card(page)).toBeHidden()
+  await expectComposerText(editor, draft)
+  expect(calls.filter(Boolean)).toEqual(["environment/5"])
   expect(observed.pageErrors).toEqual([])
 })
