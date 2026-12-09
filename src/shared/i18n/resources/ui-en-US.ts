@@ -56,6 +56,7 @@ export const uiEnUs = {
   "discussion_name": "Discussion name",
   "discussion_session": "Local agent session",
   "discussion_new_session": "Create new session",
+  "discussion_mark_read": "Mark as read",
   "discussion_session_project": "Project",
   "discussion_session_section": "Section",
   "discussion_session_no_project": "No project",
