@@ -71,6 +71,8 @@ export function InstanceEditor(props: InstanceEditorProps) {
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   const [presetId, setPresetId] = createSignal("")
+  const [hasCustomName, setHasCustomName] = createSignal(false)
+  const presetHintId = createUniqueId()
   const litellmId = createUniqueId()
   const locked = () => saving() || props.locked === true
 
@@ -78,6 +80,11 @@ export function InstanceEditor(props: InstanceEditorProps) {
     if (!locked()) setDraft(change)
   }
   const patch = (changes: Partial<Draft>) => changeDraft((current) => ({ ...current, ...changes }))
+  const changeName = (label: string) => {
+    if (locked()) return
+    setHasCustomName(label.trim().length > 0)
+    patch({ label })
+  }
   const edit = () => props.instance !== null
   const type = () => draft().type
   const baseUrlPlaceholder = () => {
@@ -105,10 +112,13 @@ export function InstanceEditor(props: InstanceEditorProps) {
     const matching = VENDOR_PRESETS.find((candidate) => candidate.id === id)
     if (!matching || (edit() && matching.provider_type !== type())) return
     setPresetId(id)
-    changeDraft((value) => ({
-      ...value, type: matching.provider_type, baseUrl: matching.base_url,
-      label: value.label.trim() ? value.label : matching.label,
-    }))
+    changeDraft((value) => {
+      const keepName = hasCustomName() || (edit() && value.label.trim().length > 0)
+      return {
+        ...value, type: matching.provider_type, baseUrl: matching.base_url,
+        label: keepName ? value.label : matching.label,
+      }
+    })
   }
 
   const submit = async () => {
@@ -153,11 +163,11 @@ export function InstanceEditor(props: InstanceEditorProps) {
     <div class="space-y-2.5 rounded-lg border bg-muted/30 p-3">
       <fieldset disabled={locked()} aria-busy={saving() ? "true" : undefined} class="min-w-0 space-y-2.5">
         <div>
-          <span class="mb-1 block text-xs text-muted-foreground">
-            {text("vendor_preset_optional_fills_the_form_without_being_sav_b2935f04")}
+          <span id={presetHintId} class="mb-1 block text-xs text-muted-foreground">
+            {text("vendor_preset_form_hint")}
           </span>
           <Select label={text("vendor_preset_65edf224")} class="w-full" value={presetId() || UNSET} disabled={locked()}
-            onValueChange={applyPreset}
+            onValueChange={applyPreset} describedBy={presetHintId}
             options={[
               { value: UNSET, label: text("no_preset_64c25942") },
               ...VENDOR_PRESETS.map((entry) => ({
@@ -180,7 +190,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
             }} />
         </div>
 
-        <Field label={text("name_d44e9b3d")} value={draft().label} onChange={(label) => patch({ label })}
+        <Field label={text("name_d44e9b3d")} value={draft().label} onChange={changeName}
           placeholder={text("e_g_my_c85274e7", { v0: PROVIDER_LABELS[type()] })} />
         <div class="flex items-center justify-between rounded-md border bg-background px-2.5 py-2">
           <span class="text-sm">{text("enable_this_instance_271435c3")}</span>

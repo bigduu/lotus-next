@@ -6,6 +6,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    vendor_preset_form_hint: "प्रीसेट प्रदाता का प्रकार और बेस URL भरते हैं। आपका दिया हुआ नाम सुझाए गए नाम पर प्राथमिकता रखता है। बदलाव लागू करने के लिए सहेजें।",
     notification_test_saved_channels: "सहेजे गए चैनलों की जाँच करें",
     notification_test_save_first: "जाँच करने से पहले अपने बदलाव सहेजें।",
     notification_test_requested: "{{v0}} की जाँच का अनुरोध किया गया",

@@ -6,6 +6,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    vendor_preset_form_hint: "プリセットでプロバイダーの種類とベース URL が入力されます。手入力した名前が候補より優先されます。変更を適用するには保存してください。",
     notification_test_saved_channels: "保存済みのチャネルをテスト",
     notification_test_save_first: "テストする前に変更を保存してください。",
     notification_test_requested: "テストを要求しました（{{v0}}）",
