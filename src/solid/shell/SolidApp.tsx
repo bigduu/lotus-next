@@ -87,6 +87,7 @@ import type { WorkbenchTabDrag } from "../workbench/RightWorkbench"
 import { reorderVisibleWorkbenchTabIds, visibleWorkbenchTabIds } from "@/lib/workbenchTabs"
 import { collectLiveSessionFileChanges, collectSessionFileChanges, groupSessionFileChanges, mergeSessionFileChanges, orderPersistedFileChanges, summarizeSessionFileChangeGroups } from "@/lib/sessionFileChanges"
 import { isPhoneDevice } from "@/lib/browserAvailability"
+import { getRuntimeConfig } from "@/runtime/runtimeConfig"
 import { createBrowserSession } from "../workbench/browser/createBrowserSession"
 import { LazyBrowserPaneView } from "../workbench/browser/LazyBrowserPaneView"
 import {
@@ -94,6 +95,7 @@ import {
   reconcileBrowserAddressDrafts, sameBrowserAddressDraftScope, writeBrowserAddressDraft, type BrowserAddressDraftScope,
 } from "../workbench/browser/browserAddressDrafts"
 import { createWorkbenchState } from "../workbench/createWorkbenchState"
+import { createWorkbenchHistory } from "../workbench/createWorkbenchHistory"
 import { createWorkbenchWidth } from "../workbench/createWorkbenchWidth"
 import { createWorkbenchBrowserSelection } from "../workbench/createWorkbenchBrowserSelection"
 import { createSessionTaskDag } from "../workbench/tasks/createSessionTaskDag"
@@ -438,7 +440,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return tab && visibleWorkbenchTools().includes(tab) ? tab : null
   }
   const environmentFromWorkbench = () => environmentHandoff() === sessionView() && workbenchState().open
-  const workbenchVisible = () => !activeDiscussion() && !projectWork() && workbenchState().open && !environmentFromWorkbench()
+  const workbenchAvailable = () => !activeDiscussion() && !projectWork() && !environmentFromWorkbench()
+  const workbenchVisible = () => workbenchAvailable() && workbenchState().open
   let sidebarLauncher: HTMLButtonElement | undefined
   let projectManagerLauncher: HTMLButtonElement | undefined
   const openProjects = (opener: HTMLButtonElement) => {
@@ -503,6 +506,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (scope !== expandedDagScope()) setExpandedDagScope(null)
   })
   const docked = () => workbenchVisible() && !taskExpanded() && workbenchWidth.canDock()
+  if (getRuntimeConfig().host.kind !== "bodhi-desktop") {
+    createWorkbenchHistory(
+      () => ({
+        ready: chat.booted,
+        scope: workbenchAvailable() && !settingsOpen() && !workbenchWidth.canDock() ? workbench.key() : null,
+        open: workbenchState().open,
+      }),
+      (open) => workbench.capture().setField("open", open),
+    )
+  }
   const browserEnabled = () => containerWidth() >= 768 && !isPhoneDevice()
   const [browserEntry, setBrowserEntry] = createSignal({
     scope: null as string | null, addressScope: null as BrowserAddressDraftScope | null,
