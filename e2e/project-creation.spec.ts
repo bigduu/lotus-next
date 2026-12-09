@@ -1,0 +1,254 @@
+import { expect, test, type Page } from "@playwright/test"
+import type { CreateProjectRequest, ProjectManifest } from "../src/services/project/types.js"
+import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { expectComposerText, revealComposerSettings } from "./support/composer.js"
+
+const root = "/srv/projects"
+const projectPath = root + "/field-notes"
+const canonicalPath = root + "/Field Notes"
+const time = "2026-12-09T00:00:00Z"
+const name = "Field Notes"
+
+function apiError(message: string) {
+  return { error: { type: "api_error", message } }
+}
+
+async function install(page: Page, { legacy = false, createConflict = false, beforeValidate, beforeCreate }: {
+  legacy?: boolean
+  createConflict?: boolean
+  beforeValidate?: () => Promise<void>
+  beforeCreate?: () => Promise<void>
+} = {}) {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], {
+    sessionFeatures: legacy ? [] : ["workspace_folder_picker"],
+  })
+  const validates: Array<{ path: string; scope?: string }> = []
+  const creates: CreateProjectRequest[] = []
+  const sends: unknown[] = []
+  let saved: ProjectManifest | undefined
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    if (path === "/api/v1/workspace/validate") {
+      const body = request.postDataJSON() as (typeof validates)[number]
+      validates.push(body)
+      await beforeValidate?.()
+      if (body.path === projectPath || body.path === canonicalPath) {
+        return route.fulfill({ json: { path: canonicalPath, is_valid: true } })
+      }
+      if (legacy) return route.fulfill({ json: { path: body.path, is_valid: false, error_message: "No such file or directory (os error 2)" } })
+      if (body.path === "/outside") return route.fulfill({ status: 403, json: apiError("Outside the workspace root") })
+      return route.fulfill({ status: body.path.startsWith("/") ? 404 : 400, json: apiError("Select an existing absolute directory") })
+    }
+    if (path === "/api/v1/workspace/browse-folder") {
+      const { path: requested = root } = request.postDataJSON() as { path?: string }
+      return route.fulfill({ json: {
+        current_path: requested, parent_path: requested === root ? null : root,
+        folders: requested === root ? [{ name: "Field Notes", path: canonicalPath }] : [],
+        breadcrumbs: [{ name: "projects", path: root }, ...(requested === root ? [] : [{ name: "Field Notes", path: canonicalPath }])],
+      } })
+    }
+    if (path === "/api/v1/projects" && method === "GET") return route.fulfill({ json: { projects: saved ? [saved] : [] } })
+    if (path === "/api/v1/projects" && method === "POST") {
+      const body = request.postDataJSON() as CreateProjectRequest
+      creates.push(body)
+      await beforeCreate?.()
+      if (createConflict) return route.fulfill({ status: 409, json: {
+        error: { type: "api_error", code: "project_path_conflict", message: "Project path belongs to another Project" },
+      } })
+      saved = {
+        id: "new-project", name: body.name, project_path: body.project_path, project_path_status: "configured",
+        status: "active", revision: 1, resource_revision: 1, schema_version: 3, workspace_bindings: [],
+        workspace_count: 1, created_at: time, updated_at: time,
+      }
+      return route.fulfill({ status: 201, json: saved })
+    }
+    if (path === "/api/v1/projects/new-project" && saved) return route.fulfill({ json: saved, headers: { ETag: '"1"' } })
+    if (path === "/api/v1/chat" && method === "POST") {
+      sends.push(request.postDataJSON())
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
+    }
+    return route.fallback()
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  return { validates, creates, sends }
+}
+
+async function sidebarAction(page: Page, label: string) {
+  const button = page.getByRole("button", { name: label, exact: true })
+  const box = await button.boundingBox()
+  if (!box || box.x < 0 || box.x + box.width > page.viewportSize()!.width) {
+    await page.getByRole("button", { name: "菜单", exact: true }).click()
+  }
+  await button.click()
+  return button
+}
+
+async function manager(page: Page) {
+  const trigger = await sidebarAction(page, "管理项目")
+  const dialog = page.getByRole("dialog", { name: "管理项目", exact: true })
+  return {
+    trigger, dialog,
+    projectName: dialog.getByRole("textbox", { name: "名称", exact: true }),
+    path: dialog.getByRole("textbox", { name: "主目录（绝对路径）", exact: true }),
+    submit: dialog.getByRole("button", { name: "创建", exact: true }),
+  }
+}
+
+test("shows localized field errors and recovers the project draft and focus after closing", async ({ page }) => {
+  const { validates, creates } = await install(page, { legacy: true })
+  const first = await manager(page)
+  await expect(first.projectName).toBeFocused()
+  await expect(first.dialog.getByRole("button", { name: "关闭", exact: true })).toBeVisible()
+  await expect(first.dialog.getByText("Bamboo Host · " + new URL(standaloneScenario.origin).host)).toBeVisible()
+  await first.projectName.fill(name)
+  await first.path.fill("relative")
+  await first.projectName.press("Enter")
+  await expect(first.dialog.getByRole("alert")).toHaveText("请输入 Bamboo Host 上的绝对目录路径。")
+  await expect(first.path).toBeFocused()
+  await expect(first.path).toHaveAttribute("aria-invalid", "true")
+  expect(validates).toEqual([])
+
+  await first.path.fill(root + "/missing")
+  await first.projectName.press("Enter")
+  await expect(first.dialog.getByRole("alert")).toHaveText("Bamboo Host 无法打开此目录。请检查路径后重试。")
+  await expect(first.path).toHaveAttribute("aria-describedby", "project-path-host project-path-error")
+  expect(validates).toEqual([{ path: root + "/missing" }])
+  expect(creates).toEqual([])
+
+  await page.keyboard.press("Escape")
+  await expect(first.dialog).toHaveCount(0)
+  const returnTarget = page.viewportSize()!.width >= 768 ? first.trigger : page.getByRole("button", { name: "菜单", exact: true })
+  await expect(returnTarget).toBeFocused()
+  const second = await manager(page)
+  await expect(second.projectName).toBeFocused()
+  await expect(second.projectName).toHaveValue(name)
+  await expect(second.path).toHaveValue(root + "/missing")
+  await second.dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(second.dialog).toHaveCount(0)
+  await expect(returnTarget).toBeFocused()
+})
+
+test("creates with the selected Host directory and starts a project chat only on explicit action", async ({ page }) => {
+  const { validates, creates, sends } = await install(page)
+  await sidebarAction(page, "新建会话")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const draft = "Unsent draft before creating a project"
+  await editor.fill(draft)
+
+  const form = await manager(page)
+  await form.projectName.fill(name)
+  await form.path.fill("/outside")
+  await form.projectName.press("Enter")
+  await expect(form.dialog.getByRole("alert")).toHaveText("请选择 Bamboo Host 允许访问的目录。")
+  await form.dialog.getByRole("button", { name: "浏览文件夹", exact: true }).click()
+  const browser = page.getByRole("dialog", { name: "浏览文件夹", exact: true })
+  await expect(browser.locator("[data-host-folder-path]")).toHaveText(root)
+  await browser.getByRole("button", { name, exact: true }).click()
+  await expect(browser.locator("[data-host-folder-path]")).toHaveText(canonicalPath)
+  await browser.getByRole("button", { name: "选择此文件夹", exact: true }).click()
+  await expect(form.path).toHaveValue(canonicalPath)
+  expect(creates).toEqual([])
+
+  await form.projectName.press("Enter")
+  const confirmation = form.dialog.getByRole("status").filter({ hasText: "已创建 " + name })
+  await expect(confirmation.getByText("项目目录 · " + canonicalPath, { exact: true })).toBeVisible()
+  const startChat = form.dialog.getByRole("button", { name: "在此项目中开始会话", exact: true })
+  await expect(startChat).toBeFocused()
+  await expect(form.dialog.getByText("未发送的新会话草稿将用于此项目。")).toBeVisible()
+  expect(creates).toEqual([{ name, project_path: canonicalPath }])
+  expect(validates).toEqual([
+    { path: "/outside", scope: "workspace" },
+    { path: canonicalPath, scope: "workspace" },
+    { path: canonicalPath, scope: "workspace" },
+  ])
+  expect(sends).toEqual([])
+
+  await form.dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(form.dialog).toHaveCount(0)
+  await expectComposerText(editor, draft)
+  await expect(page.getByText("项目目录 · " + canonicalPath, { exact: true })).toHaveCount(0)
+  await revealComposerSettings(page)
+  await expect(page.locator('[data-composer-secondary-controls] button[title="默认工作目录"]').filter({ visible: true })).toBeVisible()
+
+  await manager(page)
+  await startChat.click()
+  await expect(form.dialog).toHaveCount(0)
+  await expect(editor).toBeFocused()
+  await expectComposerText(editor, draft)
+  await expect(page.getByText("项目目录 · " + canonicalPath, { exact: true })).toBeVisible()
+  expect(sends).toEqual([])
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect.poll(() => sends).toMatchObject([{ project_id: "new-project", workspace_path: canonicalPath }])
+})
+
+test("dismissal during validation preserves the form and does not create a project", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  const state = await install(page, { beforeValidate: () => held.promise })
+  try {
+    const form = await manager(page)
+    await form.projectName.fill(name)
+    await form.path.fill(projectPath)
+    await form.submit.click()
+    await expect.poll(() => state.validates).toHaveLength(1)
+    await page.keyboard.press("Escape")
+    await expect(form.dialog).toHaveCount(0)
+    held.resolve()
+
+    const reopened = await manager(page)
+    await expect(reopened.projectName).toHaveValue(name)
+    await expect(reopened.path).toHaveValue(projectPath)
+    expect(state.creates).toEqual([])
+    await expect(reopened.submit).toBeEnabled()
+    await reopened.projectName.press("Enter")
+    await expect(reopened.dialog.getByText("已创建 " + name, { exact: true })).toBeVisible()
+    expect(state.creates).toEqual([{ name, project_path: canonicalPath }])
+  } finally {
+    held.resolve()
+  }
+})
+
+test("puts a Project directory conflict on the path field and preserves the form", async ({ page }) => {
+  const { validates, creates } = await install(page, { createConflict: true })
+  const form = await manager(page)
+  await form.projectName.fill(name)
+  await form.path.fill(projectPath)
+  await form.projectName.press("Enter")
+  await expect(form.dialog.getByRole("alert")).toHaveText("此目录已被其他项目使用。请选择其他目录。")
+  await expect(form.path).toBeFocused()
+  await expect(form.path).toHaveAttribute("aria-invalid", "true")
+  await expect(form.projectName).toHaveValue(name)
+  await expect(form.path).toHaveValue(canonicalPath)
+  expect(validates).toEqual([{ path: projectPath, scope: "workspace" }])
+  expect(creates).toEqual([{ name, project_path: canonicalPath }])
+})
+
+test("a creation acknowledged after dismissal leaves a confirmation and cannot be resubmitted", async ({ page }) => {
+  const held = Promise.withResolvers<void>()
+  const state = await install(page, { beforeCreate: () => held.promise })
+  try {
+    const form = await manager(page)
+    await form.projectName.fill(name)
+    await form.path.fill(projectPath)
+    await form.projectName.press("Enter")
+    await expect.poll(() => state.creates).toHaveLength(1)
+    await form.dialog.getByRole("button", { name: "关闭", exact: true }).click()
+    await expect(form.dialog).toHaveCount(0)
+    held.resolve()
+
+    const reopened = await manager(page)
+    await expect(reopened.dialog.getByText("已创建 " + name, { exact: true })).toBeVisible()
+    await expect(reopened.projectName).toHaveValue("")
+    await expect(reopened.path).toHaveValue("")
+    await expect(reopened.submit).toBeDisabled()
+    expect(state.creates).toEqual([{ name, project_path: canonicalPath }])
+  } finally {
+    held.resolve()
+  }
+})
