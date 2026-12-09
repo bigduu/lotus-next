@@ -17,7 +17,7 @@ vi.mock("@kobalte/core/popover", async () => {
   return vi.importActual(entry.replace(/\.jsx$/, ".js"))
 })
 vi.mock("@lucide/solid", () => ({ AlertCircle: () => null, Check: () => null, ChevronDown: () => null,
-  FolderGit2: () => null, GitBranch: () => null, LoaderCircle: () => null, RefreshCw: () => null }))
+  FolderGit2: () => null, GitBranch: () => null, LoaderCircle: () => null, RefreshCw: () => null, Search: () => null }))
 
 const inventory = (projectId = "project-a"): ProjectWorktrees => ({
   project_id: projectId, default_root: "/external/worktrees", repositories: [
@@ -41,6 +41,7 @@ async function settle(action: () => unknown) {
   }
 }
 const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button:not([aria-haspopup])')].find((entry) => entry.textContent?.trim() === label)!
+const sourcePicker = () => document.querySelector<HTMLButtonElement>('button[aria-label="Source checkout"]')!
 const field = (label: string) => {
   const id = [...document.querySelectorAll("label")].find((entry) => entry.textContent === label)?.htmlFor
   return document.getElementById(id!) as HTMLInputElement
@@ -128,8 +129,10 @@ describe("NewChatWorktreeControl", () => {
     dispatch(() => button("New worktree").click())
     expect(h.onChange.mock.lastCall![0].repository).toBe("/second")
     expect(document.querySelector('[role="note"]')).toBeNull()
-    const select = field("Source checkout") as unknown as HTMLSelectElement
-    dispatch(() => { select.value = "/repo"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await settle(() => sourcePicker().click())
+    const source = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("/repo"))
+    expect(source).toBeDefined()
+    await settle(() => source!.click())
     expect(h.onChange.mock.lastCall![0].repository).toBe("/repo")
     expect(document.querySelector('[role="note"]')?.textContent).toContain("/second/")
   })
@@ -139,10 +142,9 @@ describe("NewChatWorktreeControl", () => {
     await open()
     dispatch(() => button("New worktree").click())
     expect(h.onChange.mock.lastCall![0].repository).toBe("/repo")
-    expect(field("Source checkout").value).toBe("/repo")
+    expect(sourcePicker().title).toBe("/repo")
     expect(document.querySelector('[role="note"]')?.textContent).toContain("not the selected workspace's HEAD")
     expect(document.body.textContent).not.toContain("abc123")
-    expect(document.querySelectorAll("select")).toHaveLength(1)
   })
 
   it("shows loading, rejects stale project results, and never emits defaults from a late response", async () => {
@@ -233,7 +235,8 @@ describe("NewChatWorktreeControl", () => {
     await open()
     expect(button("Current workspace").disabled).toBe(true)
     expect(button("New worktree").disabled).toBe(true)
-    for (const name of ["Source checkout", "Destination root", "Folder name", "New branch"]) expect(field(name).disabled).toBe(true)
+    expect(sourcePicker().disabled).toBe(true)
+    for (const name of ["Destination root", "Folder name", "New branch"]) expect(field(name).disabled).toBe(true)
     if (props.error) expect(document.querySelector('[role="alert"]')?.textContent).toContain("Inspect Worktree Manager")
     if (props.preparedPath) expect(document.querySelector('[role="status"]')?.textContent).toContain(props.preparedPath)
     expect(h.onChange).not.toHaveBeenCalled()
@@ -243,7 +246,7 @@ describe("NewChatWorktreeControl", () => {
   it("preserves an unavailable draft source and flags invalid names without silently replacing them", async () => {
     const h = mount({ value: { ...selection(), repository: "/removed-source", name: "../bad" } })
     await open()
-    expect(field("Source checkout").value).toBe("/removed-source")
+    expect(sourcePicker().title).toBe("/removed-source")
     expect(field("Folder name").getAttribute("aria-invalid")).toBe("true")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("not available in the current Project inventory")
     expect(h.onChange).not.toHaveBeenCalled()
