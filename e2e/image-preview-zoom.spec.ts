@@ -268,3 +268,54 @@ test("preview wheel and keyboard gestures stay inside the dialog with native zoo
   })
   expect(await calls()).toEqual(["=", "mousewheel"])
 })
+
+const previewLocales = [
+  {
+    locale: "zh-TW", close: "關閉預覽", zoomIn: "放大", zoomOut: "縮小",
+    fit: "適應視窗", viewport: "圖片檢視區",
+  },
+  {
+    locale: "fr-FR", close: "Fermer l’aperçu", zoomIn: "Agrandir", zoomOut: "Réduire",
+    fit: "Ajuster à la fenêtre", viewport: "Zone de visualisation de l’image",
+  },
+  {
+    locale: "ja-JP", close: "プレビューを閉じる", zoomIn: "拡大", zoomOut: "縮小",
+    fit: "ウィンドウに合わせる", viewport: "画像表示領域",
+  },
+  {
+    locale: "hi-IN", close: "प्रीव्यू बंद करें", zoomIn: "ज़ूम इन", zoomOut: "ज़ूम आउट",
+    fit: "विंडो में फ़िट करें", viewport: "चित्र देखने का क्षेत्र",
+  },
+] as const
+
+for (const labels of previewLocales) {
+  test(`image preview uses ${labels.locale} controls in a narrow chat`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone-chromium", "Check translated controls in the narrow layout")
+    await page.setViewportSize({ width: 320, height: 700 })
+    await page.addInitScript((locale) => localStorage.setItem("lotus_ui_locale_v1", locale), labels.locale)
+    const observation = await openImageHistory(page)
+    await expect(page.locator("html")).toHaveAttribute("lang", labels.locale)
+
+    await page.locator('[data-message-row="attached-image"] img').locator("..").click()
+    const dialog = page.getByRole("dialog")
+    await expect(dialog).toHaveAccessibleName(labels.close)
+    await finishOpening(dialog)
+    await expect(dialog.getByRole("region", { name: labels.viewport, exact: true })).toBeVisible()
+    const zoomIn = dialog.getByRole("button", { name: labels.zoomIn, exact: true })
+    const zoomOut = dialog.getByRole("button", { name: labels.zoomOut, exact: true })
+    const fit = dialog.getByRole("button", { name: labels.fit, exact: true })
+    const close = dialog.getByRole("button", { name: labels.close, exact: true })
+    await expect(zoomOut).toBeDisabled()
+    await zoomIn.click()
+    await expect(zoomOut).toBeEnabled()
+    await testInfo.attach(`Image preview in ${labels.locale}`, {
+      body: await page.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    })
+    await fit.click()
+    await expect(zoomOut).toBeDisabled()
+    await close.click()
+    await expect(dialog).toBeHidden()
+    expect(observation.pageErrors).toEqual([])
+  })
+}
