@@ -1,18 +1,33 @@
 import { Info, Loader2, X } from "@lucide/solid"
-import { createEffect, createSignal, Show } from "solid-js"
+import { createEffect, createSignal, Show, type Accessor } from "solid-js"
 import { surfaceMotion } from "@shared/theme/motion"
 import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
 import { createUiText } from "./uiText"
+
+export type NoticeAction = {
+  label: Accessor<string>
+  disabled: Accessor<boolean>
+  onClick: () => void
+}
 
 export interface ToastNotice {
   id: number
   message: string
   kind: "info" | "error"
   details?: string
+  action?: NoticeAction
 }
 
-function Notice(props: { notice: ToastNotice; onDismiss: () => void; onRestoreFocus?: () => void }) {
+export function NoticeActionButton(props: { action: NoticeAction }) {
+  const disabled = () => props.action.disabled()
+  return <Button variant="outline" size="sm" class="mt-2 aria-disabled:opacity-50" type="button"
+    aria-disabled={disabled() ? "true" : undefined} onClick={() => { if (!disabled()) props.action.onClick() }}>
+    {props.action.label()}
+  </Button>
+}
+
+export function ToastCard(props: { notice: ToastNotice; onDismiss: () => void; onRestoreFocus?: () => void }) {
   const text = createUiText()
   const [hovered, setHovered] = createSignal(false)
   const [focused, setFocused] = createSignal(false)
@@ -21,7 +36,7 @@ function Notice(props: { notice: ToastNotice; onDismiss: () => void; onRestoreFo
   let returnFocus: HTMLElement | null = null
   let remaining = 5_000
 
-  createEffect(() => props.notice.kind === "error" || hovered() || focused() || expanded(), (paused) => {
+  createEffect(() => props.notice.kind === "error" || Boolean(props.notice.action) || hovered() || focused() || expanded(), (paused) => {
     if (paused) return
     const started = Date.now()
     const timer = setTimeout(() => props.onDismiss(), remaining)
@@ -67,6 +82,7 @@ function Notice(props: { notice: ToastNotice; onDismiss: () => void; onRestoreFo
         <Show when={props.notice.kind === "error"}><strong class="block text-destructive">{failure()}</strong></Show>
         <Show when={props.notice.kind === "info" || summary() !== failure()}>{summary()}</Show>
       </div>
+      <Show when={props.notice.action}>{(action) => <NoticeActionButton action={action()} />}</Show>
       <Show when={details()}>{(detail) => <details class="mt-2" onToggle={(event) => setExpanded(event.currentTarget.open)}>
         <summary class="cursor-pointer rounded outline-none focus-visible:ring-2">
           {text(expanded() ? "hide_details_2e1b7da4" : "show_details_448d5d38")}
@@ -85,7 +101,7 @@ export function Toasts(props: { forking: boolean; toast: ToastNotice | null; onD
   return <Show when={props.forking || props.toast}>
     <div class="pointer-events-none fixed inset-x-0 bottom-28 z-[110] flex justify-center px-4">
       <Show when={props.forking} fallback={<Show when={props.toast?.id} keyed>{(_id) => (
-        <Notice notice={props.toast!} onDismiss={props.onDismiss} onRestoreFocus={props.onRestoreFocus} />
+        <ToastCard notice={props.toast!} onDismiss={props.onDismiss} onRestoreFocus={props.onRestoreFocus} />
       )}</Show>}>
         <div role="status" aria-atomic="true" class="flex items-center gap-2 rounded-2xl border bg-card px-4 py-3 text-sm shadow-lg">
           <Loader2 class="size-4 animate-spin text-primary" aria-hidden="true" />{text("forking_bed88cb0")}

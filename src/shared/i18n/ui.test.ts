@@ -45,6 +45,18 @@ describe("English UI localization", () => {
     }
   })
 
+  it("localizes acknowledged fork recovery in every supported locale", async () => {
+    const keys = ["session_fork_created_not_opened", "session_fork_retry_open", "session_fork_opening"] as const
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      for (const key of keys) {
+        const value = i18n.getResource(locale, "translation", `ui.${key}`)
+        expect(value, locale).toEqual(expect.any(String))
+        if (locale !== "en-US") expect(value, locale).not.toBe(uiEnUs[key])
+      }
+    }
+  })
+
   it("uses saved preference before browser language and defaults to English", () => {
     const language = vi.spyOn(window.navigator, "language", "get")
     for (const [browser, expected] of [["en-GB", "en-US"], ["zh-Hans", "zh-CN"], ["zh-HK", "zh-TW"], ["de-DE", "en-US"]]) {
