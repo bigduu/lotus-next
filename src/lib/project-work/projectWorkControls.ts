@@ -1,12 +1,13 @@
-import type { ScopeBinding, WorkState } from "@services/tickets/types"
+import type { ProjectBoardOrder } from "@services/tickets/projectBoard"
+import { workPriorities, type ScopeBinding, type WorkPriority, type WorkState } from "@services/tickets/types"
 
-// Presentation ports only. These names are not an HTTP/operation DTO.
-export const workPriorities = ["low", "medium", "high", "critical"] as const
-export type WorkPriority = typeof workPriorities[number]
+export { workPriorities, type WorkPriority }
+
+// Presentation ports. The live board translates the query to the producer's DTO.
 export interface WorkPlanningValue { priority: WorkPriority; expectedCompletionAt: string | null }
 export interface WorkPlanningDraft { priority: WorkPriority; expectedCompletionAt: string }
 export interface WorkPlanningQuery {
-  order: "updated" | "priority" | "expected_completion"
+  order: ProjectBoardOrder | null
   priority: WorkPriority | null
   deadline: "any" | "overdue" | "unset"
   asOf: string | null
@@ -47,6 +48,8 @@ type WorkIdentity = { id: string; generation: number; recordRevision: number; st
 
 export interface ProjectWorkPlanningControlsProps {
   work: WorkIdentity
+  editorOnly?: boolean
+  reviewDraft?: boolean
   current: WorkPlanningValue | null
   draft: WorkPlanningDraft
   query: WorkPlanningQuery
@@ -57,6 +60,7 @@ export interface ProjectWorkPlanningControlsProps {
   request: WorkRequestStatus
   copy: WorkControlCopy
   onDraftChange: (value: WorkPlanningDraft) => void
+  onDraftPatch?: (value: Partial<WorkPlanningDraft>) => void
   onQueryChange: (query: WorkPlanningQuery) => void
   onSavePlanning: (value: WorkPlanningValue, context: WorkCommandContext) => Promise<WorkRequestReceipt>
   onReload: () => void
@@ -81,6 +85,7 @@ export type WorkOwnerIntent = { kind: "pause" | "resume" | "cancel" }
 export interface ProjectWorkOwnerControlsProps {
   work: WorkIdentity & { contractRevision: number; currentSubmissionId: string | null; paused: boolean | null }
   owner: boolean
+  acceptanceOnly?: boolean
   capabilities: Record<WorkOwnerAction, ControlCapability>
   commands: Partial<Record<WorkOwnerAction, WorkCommandContext>>
   request: WorkRequestStatus
@@ -96,21 +101,23 @@ export interface ProjectWorkOwnerControlsProps {
 
 /** A known offset is required. In RFC3339, -00:00 means the offset is unknown. */
 export function deadlineInstant(value: string | null | undefined): bigint | null {
-  if (typeof value !== "string") return null
-  const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?([Zz]|[+-]\d{2}:\d{2})$/.exec(value)
+  if (typeof value !== "string" || value.length > 64) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}:\d{2})$/.exec(value)
   if (!match || match[8] === "-00:00") return null
-  const [, yearText, monthText, dayText, hourText, minuteText, secondText, , offset] = match
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, fraction, offset] = match
   const [year, month, day, hour, minute, second] = [yearText, monthText, dayText, hourText, minuteText, secondText].map(Number)
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
   if (month < 1 || month > 12 || day < 1 || day > days[month - 1]
-    || hour > 23 || minute > 59 || second > 59
+    || hour > 23 || minute > 59 || second > 60
     || (offset.toUpperCase() !== "Z" && (Number(offset.slice(1, 3)) > 23 || Number(offset.slice(4, 6)) > 59))) return null
-  const instant = Date.parse(value)
+  const leapSecond = second === 60
+  const baseSecond = leapSecond ? "59" : secondText
+  const instant = Date.parse(`${yearText}-${monthText}-${dayText}T${hourText}:${minuteText}:${baseSecond}${offset.toUpperCase()}`)
   if (!Number.isFinite(instant)) return null
-  // Preserve RFC3339 sub-millisecond ordering at the explicit snapshot boundary.
-  const fraction = (match[7] ?? "").padEnd(9, "0")
-  return BigInt(instant) * 1_000_000n + BigInt(fraction.slice(3))
+  // Chrono truncates to nanoseconds and orders a leap second before the next UTC second.
+  const nanoseconds = BigInt((fraction ?? "").slice(0, 9).padEnd(9, "0"))
+  return BigInt(instant) * 2_000_000n + (leapSecond ? 1_000_000_000n : 0n) + nanoseconds
 }
 export type DeadlineStatus = "unknown" | "unset" | "invalid" | "as_of_unknown" | "overdue" | "within_deadline" | "terminal"
 export function workDeadlineStatus(value: string | null | undefined, asOf: string | null, state: WorkState): DeadlineStatus {
@@ -129,10 +136,10 @@ export function planningValue(draft: WorkPlanningDraft): WorkPlanningValue | nul
   if (value && deadlineInstant(value) === null) return null
   return { priority: draft.priority, expectedCompletionAt: value || null }
 }
-export function commandMatches(context: WorkCommandContext | null | undefined, work: { id: string; generation: number; recordRevision: number }): context is WorkCommandContext {
+export function commandMatches(context: WorkCommandContext | null | undefined, work: { id: string; generation: number; recordRevision: number }, minimumGeneration: 0 | 1 = 1): context is WorkCommandContext {
   return !!context?.operationId && context.workId === work.id && context.generation === work.generation
     && context.recordRevision === work.recordRevision && !!context.binding?.scope_id
-    && Number.isSafeInteger(context.generation) && context.generation >= 1
+    && Number.isSafeInteger(context.generation) && context.generation >= minimumGeneration
     && Number.isSafeInteger(context.recordRevision) && context.recordRevision >= 1
     && !!context.binding.supervisor_session_id && Number.isSafeInteger(context.binding.binding_revision) && context.binding.binding_revision >= 1
     && Number.isSafeInteger(context.expectedSeq) && context.expectedSeq >= 0

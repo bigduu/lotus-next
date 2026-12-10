@@ -135,16 +135,18 @@ test("diagnostics can reopen after the optional dialog chunk fails without reloa
   await expect(dialog.getByRole("button", { name: "Download diagnostic JSON" })).toHaveCount(0)
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(dialog).toBeHidden()
+  expect(f.detailReads).toBe(baseline)
   await open.click()
-  await expect(dialog.locator("pre")).toContainText('"canonical_status": "not_checked"')
+  await expect(dialog.locator("pre")).toContainText('"canonical_status": "confirmed"')
   expect(requests).toEqual([original, alternate])
   expect(navigations).toBe(0)
-  expect(f.detailReads).toBe(baseline)
+  expect(f.detailReads).toBe(baseline + 1)
   expect(f.writes).toEqual([])
   expect(f.observed.pageErrors).toEqual([])
 })
 
-test("Solid diagnostics read only on request, export the reviewed report, and withdraw absent details", async ({ page, baseURL }) => {
+test("Solid diagnostics load the saved error on open, export the reviewed report, and withdraw absent details", async ({ page, baseURL, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
   const f = await fixture(page, baseURL, "diagnostic")
   const open = page.getByRole("button", { name: "View diagnostics", exact: true })
   await expect(open).toBeVisible()
@@ -153,19 +155,26 @@ test("Solid diagnostics read only on request, export the reviewed report, and wi
   await open.click()
   const dialog = page.getByRole("dialog", { name: "Run diagnostics", exact: true })
   const read = dialog.getByRole("button", { name: "Read service diagnostics", exact: true })
+  const copy = dialog.getByRole("button", { name: "Copy diagnostics", exact: true })
   const preview = dialog.locator('pre[aria-label="Diagnostic JSON preview"]')
-  await expect(preview).toContainText('"canonical_status": "not_checked"')
-  expect(f.detailReads).toBe(baseline)
-  await read.click()
+  await expect(preview).toContainText('"canonical_status": "confirmed"')
+  expect(f.detailReads).toBe(baseline + 1)
   await expect(dialog.getByRole("status")).toContainText("Read from the current saved session error.")
   await expect(dialog.locator("dl")).toContainText("No model stream activity")
   await expect(dialog.locator("dl")).toContainText("This request cannot be replayed automatically")
-  const report = JSON.parse(await preview.textContent() ?? "null")
+  const json = await preview.textContent() ?? ""
+  const report = JSON.parse(json)
+  expect(report.error).toBe(timeoutError)
   expect(report.diagnostic).toMatchObject({
     kind: "stream_timeout", source: "canonical_read", canonical_status: "confirmed", model: "gpt-6-astra",
     deadline_ms: 120000, last_transport_ms_ago: 120002, last_semantic_ms_ago: 120002,
-    semantic_output_started: true, retry_safe: false, attempt: null, request_id: null,
+    semantic_output_started: true, retry_safe: false,
   })
+  expect(report.diagnostic).not.toHaveProperty("attempt")
+  expect(report.diagnostic).not.toHaveProperty("request_id")
+  await copy.click()
+  await expect(dialog.getByText("Diagnostics copied.", { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(json)
   const requested = page.waitForEvent("download")
   await dialog.getByRole("button", { name: "Download diagnostic JSON", exact: true }).click()
   const download = await requested
@@ -173,19 +182,21 @@ test("Solid diagnostics read only on request, export the reviewed report, and wi
   const stream = await download.createReadStream()
   const chunks: Buffer[] = []
   for await (const chunk of stream!) chunks.push(Buffer.from(chunk))
-  expect(JSON.parse(Buffer.concat(chunks).toString("utf8"))).toEqual(report)
+  expect(Buffer.concat(chunks).toString("utf8")).toBe(json)
 
   f.withdrawDiagnostic()
   await read.click()
   await expect(preview).toContainText('"canonical_status": "not_provided"')
   await expect(dialog.locator("dl")).not.toContainText("120000 ms")
-  expect(JSON.parse(await preview.textContent() ?? "null").diagnostic).toMatchObject({
-    kind: null, deadline_ms: null, last_transport_ms_ago: null, last_semantic_ms_ago: null,
-  })
+  const fallback = JSON.parse(await preview.textContent() ?? "null")
+  expect(fallback.error).toContain("timed out")
+  expect(fallback.diagnostic).not.toHaveProperty("deadline_ms")
+  expect(fallback.diagnostic).not.toHaveProperty("kind")
   expect(f.detailReads).toBe(baseline + 2)
   f.changeCanonicalFailure()
   await read.click()
-  await expect(preview).toHaveText("null")
+  await expect(preview).toHaveCount(0)
+  await expect(copy).toBeDisabled()
   await expect(dialog.getByRole("button", { name: "Download diagnostic JSON", exact: true })).toBeDisabled()
   expect(f.writes).toEqual([])
   expect(f.observed.pageErrors).toEqual([])

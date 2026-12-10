@@ -1,20 +1,39 @@
-import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UsersRound, X } from "@lucide/solid"
-import { For, Show, createMemo, createSignal, onSettled } from "solid-js"
-import { discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
+import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js"
+import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
+import { discardDiscussionDrafts } from "@/lib/composer/recoverableDrafts"
+import { getBackendStorageScope, isApiError } from "@services/api"
+import { DiscussionGuestError, discussionInvitationUrl, type DiscussionGuest, type DiscussionPermissions } from "@services/discussionGuests"
+import { DiscussionGuestInvite, DiscussionGuestSettings } from "./DiscussionGuestForms"
 import { Button } from "../ui/button"
 import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
-import { Textarea } from "../ui/textarea"
+import { DiscussionMentionInput, DiscussionRecipientChips } from "./DiscussionMentionInput"
 import { VirtualHistory } from "../history/VirtualHistory"
 import { createStickyHistoryFollow } from "../chat/history/createStickyHistoryFollow"
 import { createUiLocale, createUiText } from "./uiText"
+import { DiscussionMessageBody, DiscussionMessageHeading } from "./DiscussionMessageBody"
+import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
+import { createDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
 type Entry = { key: string; message: DiscussionMessage; newDay: boolean }
 
+function messagesAfter(messages: readonly DiscussionMessage[], sequence: number) {
+  return messages.filter((message) => {
+    if (message.sequence <= sequence) return false
+    sequence = message.sequence
+    return true
+  })
+}
+
+function contiguousAfter(messages: readonly DiscussionMessage[], sequence: number) {
+  return messages.every((message, index) => message.sequence === sequence + index + 1)
+}
+
 function Avatar(props: { name: string; human?: boolean; primary?: boolean }) {
-  return <span aria-hidden="true" class={`flex size-8 shrink-0 items-center justify-center rounded-lg text-sm font-semibold ${props.human
+  return <span aria-hidden="true" class={`flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${props.human
     ? "bg-muted text-muted-foreground"
     : props.primary ? "bg-blue-500/12 text-blue-800 dark:text-blue-200" : "bg-teal-500/12 text-teal-800 dark:text-teal-200"}`}>
     <Show when={props.human} fallback={Array.from(props.name.trim())[0]?.toUpperCase() ?? "?"}>
@@ -25,7 +44,18 @@ function Avatar(props: { name: string; human?: boolean; primary?: boolean }) {
 
 export function DiscussionChannel(props: {
   binding: DiscussionBinding
+  readerId: string
+  drafts: DiscussionDrafts
+  guestAccess: boolean
+  multipleMentions: boolean
   sidebarCollapsed: boolean
+  reading?: {
+    tracked: boolean
+    unread: boolean
+    visible: boolean
+    onDisplayed: (visible: readonly number[], own: readonly number[]) => void
+    onMarkRead: () => void
+  }
   onOpenSidebar: () => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
   onAddMember: () => void
@@ -39,16 +69,24 @@ export function DiscussionChannel(props: {
   const [messages, setMessages] = createSignal<DiscussionMessage[]>([])
   const [ready, setReady] = createSignal(false)
   const [readError, setReadError] = createSignal("")
+  const [earlierStatus, setEarlierStatus] = createSignal<"idle" | "loading" | "failed">("idle")
   const [actionError, setActionError] = createSignal("")
-  const [draft, setDraft] = createSignal("")
-  const [mention, setMention] = createSignal("")
+  const [accessLost, setAccessLost] = createSignal(false)
   const [sending, setSending] = createSignal(false)
   const [rosterOpen, setRosterOpen] = createSignal(false)
+  const [inviting, setInviting] = createSignal(false)
+  const [editingGuest, setEditingGuest] = createSignal<DiscussionGuest>()
   const [removal, setRemoval] = createSignal<DiscussionMember>()
   const [removing, setRemoving] = createSignal(false)
+  const [readViewport, setReadViewport] = createSignal<HTMLDivElement | null>(null)
   const [removalError, setRemovalError] = createSignal("")
+  const firstSequence = () => messages()[0]?.sequence ?? 1
   const sticky = createStickyHistoryFollow(true)
   const groupId = props.binding.group_id
+  const draftOrigin = useComposerDraftOrigin()
+  const composer = createDiscussionDraft(props.drafts, { backend: getBackendStorageScope(), group: groupId, reader: props.readerId },
+    () => draftOrigin() !== null, () => props.multipleMentions)
+  const composerDisabled = () => sending() || accessLost()
   const dateFormat = createMemo(() => new Intl.DateTimeFormat(locale(), { month: "long", day: "numeric", weekday: "short" }))
   const timeFormat = createMemo(() => new Intl.DateTimeFormat(locale(), { hour: "numeric", minute: "2-digit" }))
   const entries = createMemo<Entry[]>(() => {
@@ -61,14 +99,66 @@ export function DiscussionChannel(props: {
     })
   })
   const primary = (id: string) => id === props.binding.member.id
+  const ownMessages = createMemo(() => messages().filter(message => message.kind === "human" && primary(message.author.id))
+    .map(message => message.sequence))
   const sessionLink = (id: string) => props.binding.local_members?.find(link => link.member_id === id)
-  const recipient = createMemo(() => members().find(member => member.id === mention()))
   const controller = new AbortController()
-  let cursor = 0
-  let pending: DiscussionPost | undefined
+  let cursor: number | undefined
+  let latestWindowSize = 0
   let reading = false
+  let readingEarlier = false
+  let postInFlight = false
   let rosterRevision = 0
   let editor: HTMLTextAreaElement | undefined
+  let captureBeforePrepend: (() => void) | undefined
+  let readFrame: number | undefined
+
+  const canRecordRead = () => props.reading?.tracked && props.reading.visible && !accessLost()
+    && !inviting() && !editingGuest() && !removal() && document.visibilityState !== "hidden"
+  const recordReading = () => {
+    if (readFrame !== undefined || !canRecordRead()) return
+    // Give the virtual rows and sticky follower time to finish applying the new window.
+    readFrame = requestAnimationFrame(() => {
+      readFrame = requestAnimationFrame(() => {
+        readFrame = undefined
+        const viewport = readViewport()
+        if (!viewport || !canRecordRead() || viewport.clientHeight === 0) return
+        if (sticky.following() && viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop > 2) return
+        const bounds = viewport.getBoundingClientRect()
+        const top = Math.max(0, bounds.top)
+        const bottom = Math.min(window.innerHeight, bounds.bottom)
+        const visible: number[] = []
+        for (const message of viewport.querySelectorAll<HTMLElement>("[data-discussion-message]")) {
+          const body = message.querySelector("[data-history-reading-content]") ?? message
+          const rect = body.getBoundingClientRect()
+          if (rect.height > 0 && Math.min(bottom, rect.bottom) - Math.max(top, rect.top) >= Math.min(20, rect.height)) {
+            visible.push(Number(message.dataset.discussionMessage))
+          }
+        }
+        props.reading?.onDisplayed(visible, ownMessages())
+      })
+    })
+  }
+
+  createEffect(() => [readViewport(), props.reading?.tracked] as const, ([viewport, tracked]) => {
+    if (!viewport || !tracked) return
+    const observer = new ResizeObserver(recordReading)
+    observer.observe(viewport)
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild)
+    return () => observer.disconnect()
+  })
+  createEffect(() => [messages(), readViewport(), canRecordRead()] as const, recordReading)
+
+  const checkAccessFailure = (error: unknown) => {
+    if (!isApiError(error) || ![401, 403, 404].includes(error.status)) return false
+    setAccessLost(true)
+    composer.discard()
+    if (error.status === 401) {
+      props.drafts.clear()
+      discardDiscussionDrafts()
+    }
+    return true
+  }
 
   const refresh = async () => {
     if (reading || controller.signal.aborted) return
@@ -76,19 +166,28 @@ export function DiscussionChannel(props: {
     const revision = rosterRevision
     try {
       do {
-        const page = await discussionsService.read(groupId, cursor, controller.signal)
+        const after = cursor
+        const page = await discussionsService.read(groupId, after, controller.signal)
         if (controller.signal.aborted || revision !== rosterRevision) return
+        const incoming = messagesAfter(page.messages, after ?? 0)
+        const tail = incoming.at(-1)?.sequence ?? after ?? 0
+        const previousSequence = after ?? page.last_sequence - incoming.length
+        if (page.group_id !== groupId || !contiguousAfter(incoming, previousSequence)
+          || tail > page.last_sequence || (after === undefined && tail !== page.last_sequence)) {
+          throw new Error(text("discussion_read_failed"))
+        }
+        if (after === undefined) latestWindowSize = incoming.length
+        cursor = tail
+        setAccessLost(false)
+        composer.reconcile(page.messages)
         setMembers(page.members)
+        if (incoming.length) setMessages(previous => [...previous, ...incoming])
         setReady(true)
         setReadError("")
-        const last = page.messages.at(-1)
-        if (!last || last.sequence <= cursor) break
-        cursor = last.sequence
-        setMessages(previous => [...previous, ...page.messages])
-        if (cursor >= page.last_sequence) break
+        if (!incoming.length || cursor >= page.last_sequence) break
       } while (!controller.signal.aborted)
       const observedBinding = props.binding
-      const roster = members()
+      const roster = members().filter(member => !member.guest_kind)
       if (observedBinding.can_manage_members &&
           (observedBinding.local_members.length !== roster.length || roster.some(member => !sessionLink(member.id)))) {
         const bindings = await discussionsService.list(controller.signal)
@@ -98,41 +197,114 @@ export function DiscussionChannel(props: {
         }
       }
     } catch (error) {
-      if (!controller.signal.aborted) setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+      if (!controller.signal.aborted) {
+        checkAccessFailure(error)
+        setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+      }
     } finally {
       reading = false
+    }
+  }
+
+  const loadEarlier = async () => {
+    const before = firstSequence()
+    if (before <= 1 || readingEarlier || accessLost() || controller.signal.aborted) return
+    // Bamboo assigns contiguous one-based sequences and returns a bounded page
+    // after a cursor. Request the preceding range and discard any overlap at the beginning of the room.
+    const after = Math.max(0, before - latestWindowSize - 1)
+    readingEarlier = true
+    sticky.pause()
+    setEarlierStatus("loading")
+    let status: "idle" | "failed" = "idle"
+    try {
+      const page = await discussionsService.read(groupId, after, controller.signal)
+      if (controller.signal.aborted || accessLost()) return
+      const older = messagesAfter(page.messages, after).filter(message => message.sequence < before)
+      if (page.group_id !== groupId || older.length !== before - after - 1 || !contiguousAfter(older, after)) {
+        status = "failed"
+        return
+      }
+      composer.reconcile(older)
+      // Restore the visible message body, which can move when its date heading is removed.
+      if (!sticky.following()) captureBeforePrepend?.()
+      setMessages(current => [...older, ...current])
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (checkAccessFailure(error)) setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+      else status = "failed"
+    } finally {
+      readingEarlier = false
+      if (!controller.signal.aborted) setEarlierStatus(status)
     }
   }
 
   onSettled(() => {
     void refresh()
     const interval = window.setInterval(() => { void refresh() }, 2000)
-    return () => { controller.abort(); window.clearInterval(interval) }
+    document.addEventListener("visibilitychange", recordReading)
+    return () => {
+      controller.abort()
+      window.clearInterval(interval)
+      document.removeEventListener("visibilitychange", recordReading)
+      if (readFrame !== undefined) cancelAnimationFrame(readFrame)
+      props.onSending(false)
+    }
   })
 
-  const send = async (event: SubmitEvent) => {
-    event.preventDefault()
-    const body = draft().trim()
-    const target = mention() || null
-    if (!body || sending()) return
-    if (pending?.text !== body || pending.mention !== target) {
-      pending = { text: body, mention: target, operation_id: crypto.randomUUID() }
-    }
+  const sendPost = async (post: DiscussionPost, fresh: boolean) => {
+    if (postInFlight || composerDisabled() || !composer.hasPending(post.operation_id)) return
+    postInFlight = true
     setSending(true)
     props.onSending(true)
     setActionError("")
     try {
-      await discussionsService.post(groupId, pending)
-      pending = undefined
-      setDraft("")
-      setMention("")
-      sticky.resume()
+      await discussionsService.post(groupId, post, controller.signal)
+      if (controller.signal.aborted || accessLost()) return
+      composer.confirm(post.operation_id)
+      if (!props.reading || sticky.following()) sticky.resume()
       await refresh()
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : text("discussion_write_failed"))
+      if (controller.signal.aborted) return
+      if (checkAccessFailure(error) || (fresh && isApiError(error) && [400, 422].includes(error.status))) {
+        composer.reject(post.operation_id)
+        setActionError(error instanceof Error ? error.message : text("discussion_write_failed"))
+      }
     } finally {
-      setSending(false)
-      props.onSending(false)
+      postInFlight = false
+      if (!controller.signal.aborted) {
+        setSending(false)
+        props.onSending(false)
+      }
+    }
+  }
+
+  const send = (event: SubmitEvent) => {
+    event.preventDefault()
+    if (postInFlight || composerDisabled()) return
+    const attempt = composer.prepare()
+    if (attempt) void sendPost(attempt.post, attempt.fresh)
+  }
+
+  const createInvite = async (permissions: DiscussionPermissions) => {
+    try {
+      const invitation = await discussionsService.inviteGuest(groupId, permissions)
+      return discussionInvitationUrl(invitation.origin ?? discussionServerOrigin(), groupId, invitation.code)
+    } catch (error) {
+      if (isApiError(error)) throw new DiscussionGuestError(error.status)
+      throw error
+    }
+  }
+
+  const openGuest = async (member: DiscussionMember) => {
+    setActionError("")
+    try {
+      const guest = (await discussionsService.guests(groupId, controller.signal))
+        .find(guest => guest.member.id === member.id)
+      if (!guest) throw new Error("Guest is unavailable")
+      setRosterOpen(false)
+      setEditingGuest(guest)
+    } catch {
+      if (!controller.signal.aborted) setActionError(text("discussion_guest_error"))
     }
   }
 
@@ -145,7 +317,6 @@ export function DiscussionChannel(props: {
       rosterRevision += 1
       props.onBindingChange(binding)
       setMembers(previous => previous.filter(entry => entry.id !== member.id))
-      if (mention() === member.id) setMention("")
       setRemoval(undefined)
       await refresh()
     } catch (error) {
@@ -155,12 +326,22 @@ export function DiscussionChannel(props: {
     }
   }
 
-  return <main class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
+  return <main class="discussion-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
     <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
       <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
         aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <h1 class="min-w-0 flex-1 truncate text-sm font-semibold">{props.binding.title}</h1>
+      <Show when={props.reading?.unread && !accessLost()}>
+        <Button type="button" size="sm" variant="ghost" onClick={() => props.reading?.onMarkRead()}>
+          {text("discussion_mark_read")}
+        </Button>
+      </Show>
+      <Show when={props.guestAccess}>
+        <Button type="button" size="sm" variant="outline" onClick={() => setInviting(true)}>
+          <UserRoundPlus class="size-4" />{text("discussion_guest_invite")}
+        </Button>
+      </Show>
       <Popover open={rosterOpen()} onOpenChange={setRosterOpen} placement="bottom-end">
         <PopoverTrigger as={Button} type="button" size="sm" variant="ghost" aria-label={text("discussion_members")}>
           <UsersRound class="size-4" /> <span class="tabular-nums">{members().length || 1}</span>
@@ -173,7 +354,7 @@ export function DiscussionChannel(props: {
                 <Avatar name={member().name} primary={primary(member().id)} />
                 <span class="min-w-0 flex-1">
                   <span class="block break-words text-sm font-medium">{member().name}</span>
-                  <span class="block break-words text-xs text-muted-foreground">{member().role}</span>
+                  <span class="block break-words text-xs text-muted-foreground">{member().role || text("discussion_guest_role_unset")}</span>
                 </span>
               </>
               const editLabel = () => text("discussion_edit_member_role", { v0: member().name })
@@ -185,6 +366,13 @@ export function DiscussionChannel(props: {
                     onClick={() => { setRosterOpen(false); props.onOpenMemberSession(link()) }}>
                     {details()}<ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   </button>}
+                </Show>
+                <Show when={props.guestAccess && member().guest_kind}>
+                  <Button type="button" variant="ghost" size="icon" class="size-7 shrink-0 text-muted-foreground"
+                    aria-label={text("discussion_guest_settings_for", { v0: member().name })}
+                    onClick={() => { void openGuest(member()) }}>
+                    <Pencil class="size-3.5" />
+                  </Button>
                 </Show>
                 <Show when={props.binding.can_manage_members && sessionLink(member().id)}>
                   <Button type="button" variant="ghost" size="icon" class="size-7 shrink-0 text-muted-foreground"
@@ -214,20 +402,49 @@ export function DiscussionChannel(props: {
         </PopoverContent>
       </Popover>
     </header>
+    <Show when={inviting()}>
+      <DiscussionGuestInvite title={props.binding.title} create={createInvite} onClose={() => setInviting(false)} />
+    </Show>
+    <Show when={editingGuest()} keyed>{guest =>
+      <DiscussionGuestSettings guest={guest} onClose={() => setEditingGuest(undefined)}
+        save={async (role, permissions) => {
+          await discussionsService.updateGuest(groupId, guest.member.id, role, permissions)
+          await refresh()
+        }}
+        revoke={async () => {
+          await discussionsService.revokeGuest(groupId, guest.member.id)
+          await refresh()
+        }} />
+    }</Show>
     <section class="relative flex min-h-0 min-w-0 flex-1" aria-label={text("discussion_messages")}>
-      <VirtualHistory class="w-full" entries={entries()} estimateSize={entry => entry.newDay ? 108 : 68}
-        followingLatest={sticky.following()} onScrollElement={sticky.bind} onScroll={sticky.onScroll}
-        before={<Show when={!messages().length}><div class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground">
-          <Hash class="size-7" aria-hidden="true" />{text(ready() ? "discussion_no_messages" : "discussion_loading")}
-        </div></Show>}
+      <VirtualHistory class="w-full" contentClass="discussion-column" entries={entries()} estimateSize={entry => entry.newDay ? 116 : 76} keepVisibleRowPosition
+        registerCaptureBeforePrepend={capture => { captureBeforePrepend = capture ?? undefined }}
+        followingLatest={sticky.following()} onScrollElement={element => { sticky.bind(element); setReadViewport(element) }}
+        onScroll={() => { sticky.onScroll(); recordReading() }}
+        before={<>
+          <Show when={firstSequence() > 1 && !accessLost()}>
+            <div class="flex flex-col items-center pb-3">
+              <Button type="button" variant="ghost" size="sm" disabled={earlierStatus() === "loading"} onClick={() => { void loadEarlier() }}>
+                <span aria-live="polite">{text(earlierStatus() === "loading" ? "loading_earlier_messages" : "load_earlier_messages")}</span>
+              </Button>
+              <Show when={earlierStatus() === "failed"}>
+                <p role="alert" class="text-xs text-destructive">{text("load_earlier_messages_failed")}</p>
+              </Show>
+            </div>
+          </Show>
+          <Show when={!messages().length}>
+            <div class="flex flex-col items-center gap-3 py-16 text-center text-sm text-muted-foreground">
+              <Hash class="size-7" aria-hidden="true" />{text(ready() ? "discussion_no_messages" : "discussion_loading")}
+            </div>
+          </Show>
+        </>}
         renderEntry={entry => {
           const message = () => entry().message
-          const target = () => message().mention_name ?? members().find(member => member.id === message().post.mention)?.name
           const agent = () => message().kind === "agent"
           const mine = () => !agent() && primary(message().author.id)
           const author = () => mine() ? text("discussion_you") : message().author.name
           const avatar = () => <Avatar name={author()} human={!agent()} primary={primary(message().author.id)} />
-          return <article class="min-w-0 px-2 py-2 sm:px-3" data-discussion-message={message().sequence}>
+          return <article class={cn("min-w-0 py-4", !entry().newDay && "border-t border-border/70")} data-discussion-message={message().sequence}>
             <Show when={entry().newDay}>
               <div class="mb-4 flex items-center gap-3 text-xs text-muted-foreground">
                 <span class="h-px flex-1 bg-border" aria-hidden="true" />
@@ -235,25 +452,20 @@ export function DiscussionChannel(props: {
                 <span class="h-px flex-1 bg-border" aria-hidden="true" />
               </div>
             </Show>
-            <div class={cn("flex min-w-0 gap-3", mine() && "justify-end")}>
+            <div data-history-reading-content class={cn("flex min-w-0 gap-3", mine() && "justify-end")}>
               <Show when={!mine()}>
                 <Show when={agent() && sessionLink(message().author.id)} fallback={avatar()}>
-                  {link => <button type="button" class="self-start rounded-lg outline-none hover:ring-2 hover:ring-ring/40 focus-visible:ring-2 focus-visible:ring-ring"
+                  {link => <button type="button" class="self-start rounded-full outline-none hover:ring-2 hover:ring-ring/40 focus-visible:ring-2 focus-visible:ring-ring"
                     disabled={sending()} aria-label={text("discussion_open_member_session", { v0: author() })}
                     onClick={() => props.onOpenMemberSession(link())}>{avatar()}</button>}
                 </Show>
               </Show>
               <div class={cn("min-w-0", mine() ? "max-w-[85%]" : "flex-1")}>
-                <div class={cn("flex flex-wrap items-baseline gap-x-2 gap-y-0.5", mine() && "justify-end")}>
-                  <span class="break-words text-sm font-semibold">{author()}</span>
-                  <time class="text-xs tabular-nums text-muted-foreground" datetime={message().created_at}>{timeFormat().format(new Date(message().created_at))}</time>
-                </div>
-                <p class={cn("mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]", mine()
-                  ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2 text-base leading-7"
-                  : "text-[15px] leading-relaxed")}>
-                  <Show when={target()}>{name => <strong class="rounded bg-teal-500/12 px-1.5 py-0.5 font-medium text-teal-800 dark:text-teal-200">@{name()}</strong>}</Show>
-                  {target() ? " " : ""}{message().post.text}
-                </p>
+                <DiscussionMessageHeading author={author()} own={mine()} role={agent() ? message().author.role : undefined}
+                  badge={agent() && message().author.guest_kind === "agent" ? text("discussion_guest_external_agent") : undefined}
+                  createdAt={message().created_at} time={timeFormat().format(new Date(message().created_at))} />
+                <DiscussionMessageBody message={message()} members={members()}
+                  class={mine() ? "user-message-surface ml-auto w-fit rounded-2xl px-3.5 py-2" : undefined} />
               </div>
             </div>
           </article>
@@ -264,35 +476,45 @@ export function DiscussionChannel(props: {
         </div>
       </Show>
     </section>
-    <div class="chat-column shrink-0 pb-3 pt-1">
+    <div class="discussion-column shrink-0 pb-3 pt-1">
       <Show when={readError()}><p role="status" class="pb-2 text-sm text-destructive">{readError()}</p></Show>
       <Show when={actionError()}><p role="alert" class="pb-2 text-sm text-destructive">{actionError()}</p></Show>
+      <Show when={!composerDisabled() && composer.draft().pending.length}>
+        <div class="pb-2 text-sm">
+          <p role="alert" class="text-muted-foreground">{text("discussion_send_unconfirmed")}</p>
+          <div class="max-h-44 overflow-y-auto">
+            <For each={composer.draft().pending}>{entry => {
+              const description = `discussion-pending-${entry.post.operation_id}`
+              return <div class="flex min-w-0 items-center gap-2">
+                <span id={description} class="min-w-0 flex-1 truncate" title={entry.post.text}>{entry.post.text}</span>
+                <Button type="button" size="sm" variant="outline" aria-describedby={description}
+                  onClick={() => { void sendPost(entry.post, false) }}>{text("discussion_retry_send")}</Button>
+              </div>
+            }}</For>
+          </div>
+        </div>
+      </Show>
       <form class="min-w-0 rounded-2xl border border-input bg-card px-2 pb-2 focus-within:border-ring/50" onSubmit={send}>
-        <Show when={recipient()}>{member => <div class="px-2 pt-2">
-          <button type="button" class="inline-flex max-w-full items-center gap-1.5 rounded-md bg-teal-500/12 px-2 py-1 text-xs font-medium text-teal-800 outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-teal-200"
-            onClick={() => setMention("")} disabled={sending()} aria-label={text("discussion_clear_mention", { v0: member().name })}>
-            <span class="truncate">@{member().name}</span><X class="size-3 shrink-0" />
-          </button>
-        </div>}</Show>
-        <Textarea ref={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1} maxlength={4096} aria-label={text("discussion_message")}
-          placeholder={text("discussion_write_to", { v0: props.binding.title })} value={draft()} onInput={event => setDraft(event.currentTarget.value)} disabled={sending()}
-          onKeyDown={event => {
-            if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return
-            event.preventDefault()
-            event.currentTarget.form?.requestSubmit()
-          }} />
+        <DiscussionRecipientChips members={composer.selected()} disabled={composerDisabled()}
+          label={name => text("discussion_clear_mention", { v0: name })} onRemove={composer.removeRecipient} />
+        <DiscussionMentionInput inputRef={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1}
+          label={text("discussion_message")} suggestionLabel={text("discussion_guest_mention")}
+          placeholder={text("discussion_write_to", { v0: props.binding.title })} value={composer.draft().text}
+          members={members()} selected={composer.selected().map(member => member.id)} onInput={composer.edit}
+          onMention={composer.addRecipient} disabled={composerDisabled()}
+          onEnter={form => form?.requestSubmit()} />
         <div class="flex items-center justify-between gap-2 px-1">
           <DropdownMenu placement="top-start">
             <DropdownMenuTrigger as={Button} type="button" size="icon" variant="ghost" class="size-8 text-muted-foreground" aria-label={text("discussion_mention")}
-              disabled={sending() || !members().length}><AtSign class="size-4" /></DropdownMenuTrigger>
+              disabled={composerDisabled() || !members().length}><AtSign class="size-4" /></DropdownMenuTrigger>
             <DropdownMenuContent class="max-h-56 max-w-72 overflow-y-auto">
               <For each={members()} keyed={member => member.id}>{member => <DropdownMenuItem onSelect={() => {
-                setMention(member().id)
+                composer.addRecipient(member())
                 requestAnimationFrame(() => editor?.focus())
               }}>@{member().name}</DropdownMenuItem>}</For>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button type="submit" size="sm" disabled={!draft().trim() || sending()}><Send class="size-4" />{text("send_message_00881483")}</Button>
+          <Button type="submit" size="sm" disabled={!composer.draft().text.trim() || composerDisabled()}><Send class="size-4" />{text("send_message_00881483")}</Button>
         </div>
       </form>
     </div>

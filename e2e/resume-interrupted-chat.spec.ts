@@ -9,7 +9,7 @@ const title = "Interrupted conversation"
 const image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 const sessionPath = `/api/v1/sessions/${sessionId}`
 const historyPath = `/api/v1/history/${sessionId}`
-const executePath = `/api/v1/execute/${sessionId}`
+const resumePath = "/api/v1/chat"
 const message = (id: string, role: "user" | "assistant", content: string) => ({
   id, role, content, created_at: timestamp,
 })
@@ -65,7 +65,7 @@ test("resumes an interrupted conversation without adding a user message", async 
       if (path === historyPath) return route.fulfill({ json: { session_id: sessionId, messages: history } })
     } else if (/^\/api\/v1\/(chat|execute|sessions|history)(?:\/|$)/.test(path)) {
       writes.push({ method, path, body: request.postData() ? request.postDataJSON() : null })
-      if (method === "POST" && path === executePath) {
+      if (method === "POST" && path === resumePath) {
         status = "running"
         return route.fulfill({ json: { status: "started", session_id: sessionId, run_id: runId } })
       }
@@ -89,7 +89,9 @@ test("resumes an interrupted conversation without adding a user message", async 
   await input.fill("A new follow-up would be sent as a message.")
   await expect(send).toBeEnabled()
   await expect(play).toHaveCount(0)
-  await input.fill("")
+  await input.press("ControlOrMeta+a")
+  await input.press("Backspace")
+  await expect(input).toHaveText("")
   await expect(play).toBeEnabled()
   await page.locator('input[type="file"]').setInputFiles({
     name: "resume-fixture.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
@@ -102,7 +104,7 @@ test("resumes an interrupted conversation without adding a user message", async 
 
   await play.click()
   await expect.poll(() => writes).toEqual([
-    { method: "POST", path: executePath, body: { resume_interrupted: true } },
+    { method: "POST", path: resumePath, body: { action: "resume", session_id: sessionId, execution: { resume_interrupted: true } } },
   ])
   await expect(stop).toBeVisible()
   await expect(play).toHaveCount(0)
@@ -124,7 +126,7 @@ test("resumes an interrupted conversation without adding a user message", async 
   await expect(send).toBeDisabled()
   await expect(page.locator('[data-message-row="previous-answer"]')).toHaveText("The completed first answer.")
   await expect(page.locator('[data-message-role="user"]')).toHaveCount(2)
-  expect(writes.map(({ path }) => path)).toEqual([executePath])
+  expect(writes.map(({ path }) => path)).toEqual([resumePath])
   expect(observation.pageErrors).toEqual([])
   expect(observation.errorResponses).toEqual([])
 })

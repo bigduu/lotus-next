@@ -346,6 +346,110 @@ test("legacy tabless browser opens its page and keeps a URL draft during model n
   expect(observation.pageErrors).toEqual([])
 })
 
+for (const protocol of ["legacy", "tabs"] as const) {
+  test(`same-session reload restores the unsent ${protocol} browser address`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name === "phone-chromium", "The phone workbench does not expose the browser")
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_next_last_session", "all-surface-session")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    await page.route("**/api/v1/task/all-surface-session", (route) =>
+      route.fulfill({ json: { session_id: "all-surface-session", title: null, items: [] } }),
+    )
+    const browserPath = "/api/v1/browser/sessions/all-surface-session"
+    const navigations: string[] = []
+    const modern = protocol === "tabs"
+    const url = modern ? "https://existing.test/" : "about:blank"
+    let state = {
+      page_epoch: 1, frame_seq: 1, url, title: "Existing page",
+      viewport: { width: 640, height: 480 }, can_go_back: false, can_go_forward: false,
+      ...(modern ? {
+        active_tab_id: "tab-a", tabs: [{ tab_id: "tab-a", url, title: "Existing page", active: true }],
+        profile_mode: "shared", storage_shared: true,
+      } : {}),
+    }
+    await page.route("**/api/v1/browser/sessions/all-surface-session**", async (route) => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (path === browserPath && (request.method() === "GET" || request.method() === "PUT")) {
+        return route.fulfill({ json: state })
+      }
+      if (path === `${browserPath}/frame`) {
+        await new Promise((resolve) => setTimeout(resolve, 80))
+        return route.fulfill({ status: 204 })
+      }
+      if (path === `${browserPath}/navigate` || path === `${browserPath}/tabs`) navigations.push(path)
+      if (path === `${browserPath}/viewport` || path === `${browserPath}/tabs/activate`) {
+        return route.fulfill({ json: state })
+      }
+      return route.fulfill({ status: 404 })
+    })
+
+    await page.goto(standaloneScenario.entryUrl, { waitUntil: "domcontentloaded" })
+    await page.getByRole("button", { name: "打开侧边面板" }).click()
+    const panel = workbenchPanel(page)
+    await panel.getByRole("button", { name: /浏览器.*输入网址后打开/ }).click()
+    const browser = panel.getByRole("region", { name: "内置浏览器" })
+    const address = browser.getByRole("textbox", { name: "网页地址" })
+    if (modern) {
+      await expect(panel.getByRole("tab", { name: "浏览器标签页 1：Existing page" })).toBeVisible()
+      await panel.getByRole("button", { name: "打开工作面板标签页" }).click()
+      await page.getByRole("menuitem", { name: "浏览器" }).click()
+    }
+    await address.fill("draft.test/new")
+    await expect(address).toHaveValue("draft.test/new")
+    await page.reload({ waitUntil: "domcontentloaded" })
+    await expect(address).toBeVisible()
+    expect(navigations).toEqual([])
+    await expect(address).toHaveValue("draft.test/new")
+    const screenshot = testInfo.outputPath(`restored-${protocol}-address.png`)
+    await page.screenshot({ path: screenshot })
+    await testInfo.attach(`restored-${protocol}-address`, { path: screenshot, contentType: "image/png" })
+
+    await address.fill("https://fixture-user:fixture-secret@draft.test/")
+    await expect(address).toHaveValue("https://fixture-user:fixture-secret@draft.test/")
+    expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("fixture-secret")
+    await page.reload({ waitUntil: "domcontentloaded" })
+    await expect(address).toHaveValue(url)
+
+    await panel.getByRole("button", { name: "打开工作面板标签页" }).click()
+    await page.getByRole("menuitem", { name: "浏览器" }).click()
+    await address.fill("draft.test/discard")
+    if (modern) {
+      // Choosing an existing tab dismisses the pending new-page entry.
+      await panel.getByRole("tab", { name: "浏览器标签页 1：Existing page" }).click()
+      await page.reload({ waitUntil: "domcontentloaded" })
+      await expect(address).toHaveValue(url)
+
+      await address.fill("draft.test/live-tab")
+      await page.reload({ waitUntil: "domcontentloaded" })
+      await expect(address).toHaveValue("draft.test/live-tab")
+
+      state = { ...state, profile_mode: "clean", storage_shared: false }
+      await page.reload({ waitUntil: "domcontentloaded" })
+      await expect(address).toHaveValue(url)
+
+      await address.fill("draft.test/old-tab")
+      const replacement = "https://replacement.test/"
+      state = {
+        ...state, page_epoch: 2, active_tab_id: "tab-b", url: replacement, title: "Replacement page",
+        tabs: [{ tab_id: "tab-b", url: replacement, title: "Replacement page", active: true }],
+      }
+      await page.reload({ waitUntil: "domcontentloaded" })
+      await expect(panel.getByRole("tab", { name: "浏览器标签页 1：Replacement page" })).toHaveAttribute("aria-selected", "true")
+      await expect(panel.getByRole("tab", { name: "浏览器标签页 1：Existing page" })).toHaveCount(0)
+      await expect(address).toHaveValue(replacement)
+    } else {
+      await panel.getByRole("button", { name: "工作面板", exact: true }).click()
+      await panel.getByRole("button", { name: /浏览器.*输入网址后打开/ }).click()
+      await expect(address).toHaveValue("")
+    }
+    expect(navigations).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
 test("workbench tabs follow human commands and an agent-opened popup on desktop and tablet", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "phone-chromium", "The phone workbench does not expose the browser")
   const picturePage = await page.context().newPage()

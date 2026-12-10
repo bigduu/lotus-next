@@ -1,8 +1,9 @@
 import { Archive, ArchiveRestore, Check, FolderPlus, Loader2, Plus, X } from "@lucide/solid"
-import { createMemo, createSignal, For, onSettled } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { uiText } from "@shared/i18n/text"
 import { appStore } from "@shared/store/appStore/state"
-import { isApiError } from "@services/api"
+import { getBackendHost, isApiError } from "@services/api"
+import { getApiErrorCode } from "@services/api/errors"
 import type { ProjectManifest } from "@services/project"
 import { workspaceService } from "@services/workspace"
 import { cn } from "@/lib/utils"
@@ -10,6 +11,8 @@ import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { createStoreSelector } from "../state/createStoreSelector"
+import { HostFolderBrowseButton } from "../workspace/HostFolderBrowser"
+import { createWorkspaceFolderSelection, isAbsoluteHostFolder } from "../workspace/workspaceFolderSelection"
 import { createUiText } from "./uiText"
 
 const errorMessage = (error: unknown, fallback: string): string => {
@@ -21,77 +24,13 @@ const errorMessage = (error: unknown, fallback: string): string => {
   return error instanceof Error ? error.message : fallback
 }
 
-/** Create-project inline form. The primary path is a real existing folder. */
-function CreateProjectForm({ onCreated }: { onCreated: (project: ProjectManifest) => void }) {
-  const text = createUiText()
-  const createProject = appStore.getState().createProject
-  const [name, setName] = createSignal("")
-  const [path, setPath] = createSignal("")
-  const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
-
-  const submit = async () => {
-    const trimmedName = name().trim()
-    const trimmedPath = path().trim().replace(/\/+$/, "")
-    if (!trimmedName || !trimmedPath || busy()) return
-    setBusy(true)
-    setError(null)
-    try {
-      const ws = await workspaceService.validatePath(trimmedPath)
-      if (!ws.is_valid) {
-        setError(ws.error_message || text("invalid_path_1f83ecf9"))
-        return
-      }
-      const manifest = await createProject({
-        name: trimmedName,
-        project_path: trimmedPath,
-      })
-      onCreated(manifest)
-      setName("")
-      setPath("")
-    } catch (err) {
-      setError(errorMessage(err, text("could_not_create_7e6a71ef")))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div class="space-y-2 rounded-md border p-3">
-      <div class="text-xs font-medium text-muted-foreground">{text("new_project_0e1a7040")}</div>
-      <div class="grid gap-2">
-        <div class="grid gap-1">
-          <label for="project-name" class="text-xs">{text("name_d44e9b3d")}</label>
-          <Input
-            id="project-name"
-            class="h-8"
-            placeholder={text("e_g_zenith_60cf008b")}
-            value={name()}
-            onInput={(e) => setName(e.currentTarget.value)}
-          />
-        </div>
-        <div class="grid gap-1">
-          <label for="project-path" class="text-xs">{text("primary_directory_absolute_path_35a7dd77")}</label>
-          <Input
-            id="project-path"
-            class="h-8"
-            placeholder="/Users/you/project"
-            value={path()}
-            onInput={(e) => setPath(e.currentTarget.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void submit()
-            }}
-          />
-        </div>
-      </div>
-      {error() ? <p class="text-xs text-destructive">{error()}</p> : null}
-      <Button size="sm" class="w-full" onClick={submit} disabled={!name().trim() || !path().trim() || busy()}>
-        {busy() ? <Loader2 class="size-4 animate-spin" /> : <Plus class="size-4" />} {text("create_cde2cd07")}</Button>
-    </div>
-  )
-}
-
-export function ProjectManagerModal(props: { onClose: () => void }) {
+export function ProjectManagerModal(props: {
+  open: boolean
+  hasNewChatDraft: boolean
+  onClose: () => void
+  onRestoreFocus: (startedChat: boolean) => void
+  onStartChat: (projectId: string) => boolean
+}) {
   const text = createUiText()
   const projects = createStoreSelector(appStore, (state) => state.projects)
   const projectsLoading = createStoreSelector(appStore, (state) => state.projectsLoading)
@@ -102,7 +41,94 @@ export function ProjectManagerModal(props: { onClose: () => void }) {
   const [bindingFor, setBindingFor] = createSignal<string | null>(null)
   const [bindingPath, setBindingPath] = createSignal("")
 
-  onSettled(() => { void appStore.getState().loadProjects().catch(() => {}) })
+  // The dialog content can unmount while the create draft remains recoverable.
+  const directory = createWorkspaceFolderSelection()
+  const [name, setName] = createSignal("")
+  const [path, setPath] = createSignal("")
+  const [creating, setCreating] = createSignal(false)
+  const [pathError, setPathError] = createSignal<string | null>(null)
+  const [createError, setCreateError] = createSignal<string | null>(null)
+  const [created, setCreated] = createSignal<ProjectManifest>()
+  let nameInput: HTMLInputElement | undefined
+  let pathInput: HTMLInputElement | undefined
+  let startChatButton: HTMLButtonElement | undefined
+  let validation: AbortController | undefined
+  let startedChat = false
+
+  createEffect(() => props.open, (open) => {
+    if (open) void appStore.getState().loadProjects().catch(() => {})
+  })
+  onSettled(() => () => validation?.abort())
+
+  const close = () => {
+    validation?.abort()
+    setBindingFor(null)
+    setActionError(null)
+    props.onClose()
+  }
+
+  const changePath = (value: string) => {
+    setPath(value)
+    setPathError(null)
+    setCreateError(null)
+  }
+
+  const showPathError = (message: string) => {
+    setPathError(message)
+    if (props.open) pathInput?.focus()
+  }
+
+  const submitProject = async () => {
+    const trimmedName = name().trim()
+    const trimmedPath = path().trim()
+    if (!trimmedName || !trimmedPath || creating() || !props.open) return
+    setCreateError(null)
+    if (!isAbsoluteHostFolder(trimmedPath)) {
+      showPathError(text("project_creation_absolute_path"))
+      return
+    }
+
+    const request = new AbortController()
+    validation = request
+    pathInput?.focus({ preventScroll: true })
+    setPathError(null)
+    setCreating(true)
+    try {
+      let selectedPath: string
+      try {
+        selectedPath = await directory.validate(trimmedPath, request.signal)
+      } catch (failure) {
+        if (!request.signal.aborted) {
+          showPathError(text(isApiError(failure) && failure.status === 403
+            ? "host_folder_denied" : "project_creation_invalid_directory"))
+        }
+        return
+      } finally {
+        validation = undefined
+      }
+      if (request.signal.aborted) return
+      setPath(selectedPath)
+      const project = await appStore.getState().createProject({ name: trimmedName, project_path: selectedPath })
+      setCreated(project)
+      setActionError(null)
+      setName("")
+      setPath("")
+      requestAnimationFrame(() => {
+        if (props.open && created() === project) startChatButton?.focus()
+      })
+    } catch (failure) {
+      const code = isApiError(failure) ? getApiErrorCode(failure) : undefined
+      if (code === "project_path_conflict") {
+        showPathError(text("project_creation_directory_conflict"))
+      } else if (code === "project_path_unavailable" || code === "project_path_missing") {
+        showPathError(text("project_creation_invalid_directory"))
+      } else {
+        setCreateError(errorMessage(failure, text("could_not_create_7e6a71ef")))
+      }
+    } finally {
+      setCreating(false)
+    }
+  }
 
   const sorted = createMemo(() =>
     Object.values(projects()).sort((a, b) => {
@@ -137,16 +163,20 @@ export function ProjectManagerModal(props: { onClose: () => void }) {
   }
 
   return (
-    <ResponsiveDialog
-      open
-      onOpenChange={(o) => {
-        if (!o) props.onClose()
-      }}
-    >
-      <ResponsiveDialogContent showCloseButton={false} class="p-0 sm:max-w-2xl">
+    <ResponsiveDialog open={props.open} onOpenChange={(open) => { if (!open) close() }}>
+      <ResponsiveDialogContent showCloseButton={false} class="p-0 sm:max-w-2xl"
+        onOpenAutoFocus={(event: Event) => {
+          event.preventDefault()
+          nameInput?.focus()
+        }}
+        onCloseAutoFocus={(event: Event) => {
+          event.preventDefault()
+          if (!props.open) props.onRestoreFocus(startedChat)
+          startedChat = false
+        }}>
         <div class="flex items-center justify-between border-b px-4 py-3">
           <ResponsiveDialogTitle>{text("manage_projects_302f96cf")}</ResponsiveDialogTitle>
-          <Button size="icon" variant="ghost" onClick={props.onClose}>
+          <Button size="icon" variant="ghost" aria-label={text("close_3fd47edc")} onClick={close}>
             <X />
           </Button>
         </div>
@@ -163,7 +193,67 @@ export function ProjectManagerModal(props: { onClose: () => void }) {
             </p>
           ) : null}
 
-          <CreateProjectForm onCreated={() => setActionError(null)} />
+          <form class="space-y-2 rounded-md border p-3" onSubmit={(event) => {
+            event.preventDefault()
+            void submitProject()
+          }}>
+            <div class="text-xs font-medium text-muted-foreground">{text("new_project_0e1a7040")}</div>
+            <div class="grid gap-2">
+              <div class="grid gap-1">
+                <label for="project-name" class="text-xs">{text("name_d44e9b3d")}</label>
+                <Input id="project-name" class="h-8" placeholder={text("e_g_zenith_60cf008b")}
+                  ref={(element) => { nameInput = element }} value={name()} readonly={creating()}
+                  onInput={(event) => { setName(event.currentTarget.value); setCreateError(null) }} />
+              </div>
+              <div class="grid gap-1">
+                <label for="project-path" class="text-xs">{text("primary_directory_absolute_path_35a7dd77")}</label>
+                <div class="flex items-center gap-2">
+                  <Input id="project-path" class="h-8 min-w-0 flex-1" placeholder="/Users/you/project"
+                    ref={(element) => { pathInput = element }} value={path()} readonly={creating()}
+                    aria-invalid={pathError() ? "true" : undefined}
+                    aria-describedby={pathError() ? "project-path-host project-path-error" : "project-path-host"}
+                    onInput={(event) => changePath(event.currentTarget.value)} />
+                  <Show when={directory.scope()}>{(scope) =>
+                    <HostFolderBrowseButton scope={scope()} label={text("host_folder_browse")}
+                      initialPath={!pathError() && isAbsoluteHostFolder(path().trim()) ? path().trim() : undefined}
+                      selectLabel={text("host_folder_select")} disabled={creating()} validate={directory.validate}
+                      onSelect={changePath} />
+                  }</Show>
+                </div>
+                <p id="project-path-host" class="text-xs text-muted-foreground">{text("host_folder_server", { host: getBackendHost() })}</p>
+                <Show when={pathError()}>
+                  <p id="project-path-error" role="alert" class="text-xs text-destructive">{pathError()}</p>
+                </Show>
+              </div>
+            </div>
+            <Show when={createError()}><p role="alert" class="text-xs text-destructive">{createError()}</p></Show>
+            <Button type="submit" size="sm" class="w-full" disabled={!name().trim() || !path().trim() || creating()}>
+              {creating() ? <Loader2 class="size-4 animate-spin" /> : <Plus class="size-4" />}
+              {text("create_cde2cd07")}
+            </Button>
+          </form>
+
+          <Show when={created()}>{(project) =>
+            <div class="space-y-2 rounded-md border p-3">
+              <div role="status" class="space-y-1">
+                <p class="text-sm font-medium">{text("project_creation_created", { name: project().name })}</p>
+                <Show when={project().project_path}>{(path) =>
+                  <p class="break-all text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
+                }</Show>
+              </div>
+              <Show when={projects()[project().id]?.status === "active" && projects()[project().id]?.project_path_status === "configured"}>
+                <Show when={props.hasNewChatDraft}>
+                  <p class="text-xs text-muted-foreground">{text("project_creation_use_chat_draft")}</p>
+                </Show>
+                <Button type="button" size="sm" ref={(element) => { startChatButton = element }} onClick={() => {
+                  if (!props.onStartChat(project().id)) return
+                  startedChat = true
+                  setCreated(undefined)
+                  close()
+                }}>{text("project_creation_start_chat")}</Button>
+              </Show>
+            </div>
+          }</Show>
 
           {projectsLoading() && sorted().length === 0 ? (
             <p class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p>

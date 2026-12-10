@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { FEATURE_BAMBOO_HOST_REVISION, REAL_BAMBOO_REVISION } from "./support/realBambooRuntime.ts";
+import { expectedRealBambooRevision, FEATURE_BAMBOO_HOST_REVISION } from "./support/realBambooRuntime.ts";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -100,19 +100,21 @@ const queryMemory = async (
   return { data, items };
 };
 
-test("isolated published Bamboo runtime exposes the canonical contract", async () => {
+test("isolated Bamboo runtime exposes the canonical contract", async () => {
   const baseUrl = new URL(requiredEnvironment("LOTUS_REAL_BAMBOO_BASE_URL"));
   const sessionId = requiredEnvironment("LOTUS_REAL_BAMBOO_SESSION_ID");
   const revision = requiredEnvironment("LOTUS_REAL_BAMBOO_REVISION");
+  const paired = Boolean(process.env.BAMBOO_E2E_CANDIDATE_DIR);
+  const expectedRevision = expectedRealBambooRevision();
   const observationsPath = requiredEnvironment(
     "LOTUS_REAL_PROVIDER_OBSERVATIONS_PATH",
   );
 
   expect(baseUrl.protocol).toBe("http:");
   expect(baseUrl.hostname).toBe("127.0.0.1");
-  expect(revision).toBe(REAL_BAMBOO_REVISION);
+  expect(revision).toBe(expectedRevision);
   expect(requiredEnvironment("LOTUS_REAL_BAMBOO_HOST_REVISION")).toBe(
-    process.env.BAMBOO_E2E_HOST_SOURCE_DIR ? FEATURE_BAMBOO_HOST_REVISION : REAL_BAMBOO_REVISION,
+    process.env.BAMBOO_E2E_HOST_SOURCE_DIR ? FEATURE_BAMBOO_HOST_REVISION : expectedRevision,
   );
   expect(requiredEnvironment("LOTUS_REAL_BAMBOO_HOST_SHA256")).toMatch(/^[0-9a-f]{64}$/);
   expect(sessionId).toMatch(/^[0-9a-f-]{36}$/i);
@@ -145,6 +147,20 @@ test("isolated published Bamboo runtime exposes the canonical contract", async (
   );
   expect(history.status).toBe(200);
   expect(Array.isArray(asRecord(history.body)?.messages)).toBe(true);
+  if (paired) {
+    expect(bootstrapBody?.capabilities).toContain("http.single_chat_turn.v1");
+    for (const endpoint of [
+      `/api/v1/execute/${encodeURIComponent(sessionId)}`,
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/execute`,
+    ]) {
+      const response = await fetch(new URL(endpoint, baseUrl), {
+        method: "POST",
+        signal: AbortSignal.timeout(30_000),
+      });
+      expect(response.status).toBe(404);
+      await response.body?.cancel();
+    }
+  }
 
   const observations = asRecord(
     JSON.parse(await readFile(observationsPath, "utf8")) as unknown,

@@ -7,9 +7,14 @@ import { createWorktreeSelection, type NewChatWorktreeControlProps } from "@serv
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
+import { SearchablePicker } from "../ui/searchable-picker"
+import { DialogLayerMount } from "../ui/layer-scope"
 import { composerControlClassName } from "@/lib/composer/composerStyles"
 import { cn } from "@/lib/utils"
 import { environmentPathName } from "../chat/environment/environmentSources"
+import { repositoryPickerOption } from "./pickerOptions"
+import { effectiveWorktreeRoot, WorktreeDefaultRoot, WorktreeDestination } from "./WorktreeDestination"
+import { WorktreeRootField } from "./WorktreeRootField"
 
 const normalizePath = (path: string | null | undefined) => path?.replace(/\/+$/, "") || "/"
 const folderName = (path: string) => path.split("/").filter(Boolean).at(-1) || path
@@ -26,12 +31,14 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
   const uiText = createUiText()
   const id = createUniqueId()
   const [open, setOpen] = createSignal(false)
+  const [layer, setLayer] = createSignal<HTMLDivElement>()
   const [revision, setRevision] = createSignal(0)
   const [inventory, setInventory] = createSignal<Inventory | null>(null)
   const context = () => JSON.stringify([props.projectId, props.workspacePath ?? null])
   const current = () => inventory()?.context === context() ? inventory() : null
   const loading = () => Boolean(props.projectId && (!current() || current()?.loading))
   const repositories = createMemo(() => current()?.data?.repositories.filter((repo) => !repo.error) ?? [])
+  const repositoryOptions = createMemo(() => repositories().map((repo) => repositoryPickerOption(repo.path)))
   const selectedSource = () => repositories().find((repo) => repo.path === props.value?.repository)
   const defaultSource = () => repositories().find((repo) => normalizePath(repo.path) === normalizePath(props.workspacePath)) ?? repositories()[0]
   const source = () => props.value ? selectedSource() : defaultSource()
@@ -39,7 +46,7 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
   const locked = () => props.disabled || Boolean(props.preparedPath)
   const newWorktree = () => props.automatic || Boolean(props.value)
   const validName = () => !props.value || /^[A-Za-z0-9_-]{1,80}$/.test(props.value.name)
-  const target = () => props.value?.root && props.value.name ? `${props.value.root.replace(/\/+$/, "")}/${props.value.name}` : null
+  const defaultRoot = createMemo(() => effectiveWorktreeRoot(current()?.data))
 
   createEffect(
     () => ({ open: open(), projectId: props.projectId, context: context(), revision: revision() }),
@@ -71,8 +78,9 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
             : props.showWorkspaceName && props.workspacePath ? environmentPathName(props.workspacePath) : uiText("chat_worktree_current")}</span>
           <ChevronDown class="size-3 shrink-0 opacity-60" />
       </PopoverTrigger>
-      <PopoverContent class="space-y-4 rounded-xl p-4" aria-label={uiText("chat_worktree_control")}
-        style={{ width: "25rem", "max-width": "calc(100vw - 24px)", "max-height": "min(38rem, 75dvh)", "overflow-y": "auto" }}>
+      <PopoverContent ref={setLayer} class="rounded-xl p-0" aria-label={uiText("chat_worktree_control")}
+        style={{ width: "25rem", "max-width": "calc(100vw - 24px)" }}>
+        <DialogLayerMount value={layer}><div class="space-y-4 overflow-y-auto p-4" style={{ "max-height": "min(38rem, 75dvh)" }}>
         <div class="space-y-1">
           <h3 class="text-sm font-semibold">{uiText("chat_worktree_control")}</h3>
           <p class="text-xs leading-relaxed text-muted-foreground">{uiText("chat_worktree_draft_hint")}</p>
@@ -87,7 +95,10 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
             <GitBranch class="size-3.5" />{uiText("chat_worktree_new")}
           </button>
         </div>
-        {props.automatic && !props.value && <p class="text-xs text-muted-foreground">{uiText("chat_worktree_project_default")}</p>}
+        {props.automatic && !props.value && <div class="space-y-1">
+          <p class="text-xs text-muted-foreground">{uiText("chat_worktree_project_default")}</p>
+          <Show when={current()?.data}><WorktreeDefaultRoot root={defaultRoot()} /></Show>
+        </div>}
         {!newWorktree() && <div class="space-y-1 text-xs">
           <p class="font-medium">{uiText("chat_worktree_selected_workspace")}</p>
           <p class="break-all text-muted-foreground">{props.workspacePath || uiText("chat_worktree_default_workspace")}</p>
@@ -101,20 +112,22 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
           <Show when={props.value}>{(selection) => <div class="space-y-3">
             <div class="space-y-1.5">
               <label for={`${id}-source`} class="text-xs font-medium">{uiText("chat_worktree_source")}</label>
-              <select id={`${id}-source`} value={selection().repository} disabled={locked() || loading() || !repositories().length}
-                class="h-9 w-full min-w-0 rounded-md border bg-background px-2 text-xs disabled:opacity-50"
-                onChange={(event) => { if (!locked() && repositories().some((repo) => repo.path === event.currentTarget.value)) props.onChange({ ...selection(), repository: event.currentTarget.value }) }}>
-                {!selectedSource() && <option value={selection().repository}>{selection().repository}</option>}
-                <For each={repositories()}>{(repo) => <option value={repo.path}>{repo.path}</option>}</For>
-              </select>
+              <SearchablePicker id={`${id}-source`} label={uiText("chat_worktree_source")} searchLabel={uiText("picker_search_repositories")}
+                options={repositoryOptions()} value={selection().repository} disabled={locked() || loading()}
+                selectedLabel={environmentPathName(selection().repository)} title={selection().repository}
+                onSelect={(repository) => {
+                  if (!locked() && !loading() && repositories().some((repo) => repo.path === repository)) {
+                    props.onChange({ ...selection(), repository })
+                  }
+                }} />
               <p class="break-all text-xs text-muted-foreground">{uiText("chat_worktree_source_head", { path: selection().repository })}</p>
               {sourceDiffers() && <p role="note" class="text-xs text-amber-600 dark:text-amber-400">{uiText("chat_worktree_source_differs", { workspace: props.workspacePath })}</p>}
               {!loading() && current()?.data && !selectedSource() && <p role="alert" class="text-xs text-destructive">{uiText("chat_worktree_source_unavailable")}</p>}
             </div>
             <div class="space-y-1.5">
-              <label for={`${id}-root`} class="text-xs font-medium">{uiText("chat_worktree_root")}</label>
-              <Input id={`${id}-root`} value={selection().root} disabled={locked()} placeholder="/Volumes/External/worktrees" autocomplete="off"
-                onInput={(event) => { if (!locked()) props.onChange({ ...selection(), root: event.currentTarget.value }) }} />
+              <WorktreeRootField id={`${id}-root`} label={uiText("chat_worktree_root")} value={selection().root}
+                disabled={locked()} placeholder="/Volumes/External/worktrees"
+                onChange={(root) => { if (!locked()) props.onChange({ ...selection(), root }) }} />
               <p class="text-xs leading-relaxed text-muted-foreground">{uiText("chat_worktree_root_hint")}</p>
             </div>
             <div class="grid grid-cols-2 gap-3">
@@ -126,14 +139,15 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
                   onInput={(event) => { if (!locked()) props.onChange({ ...selection(), branch: event.currentTarget.value }) }} /></div>
             </div>
             <p id={`${id}-name-hint`} class={`text-xs ${validName() ? "text-muted-foreground" : "text-destructive"}`}>{uiText("chat_worktree_name_hint")}</p>
-            <div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs"><p class="font-medium">{uiText("chat_worktree_target")}</p>
-              <p class="break-all font-mono" data-worktree-target>{target() || uiText("chat_worktree_target_empty")}</p></div>
+            <WorktreeDestination root={selection().root} name={selection().name} defaultRoot={defaultRoot()} disabled={locked() || loading()}
+              onUseDefault={(root) => { if (!locked()) props.onChange({ ...selection(), root }) }} />
             <p class="text-xs leading-relaxed text-muted-foreground">{uiText("chat_worktree_clean_hint")}</p>
           </div>}</Show>
         </>}
         {props.error && <p class="break-words text-xs text-destructive">{props.error}</p>}
         {props.preparedPath && <p role="status" class="break-all rounded-lg bg-primary/10 p-2.5 text-xs">{uiText("chat_worktree_created", { path: props.preparedPath })}</p>}
         {locked() && <p class="text-xs text-muted-foreground">{uiText("chat_worktree_locked")}</p>}
+        </div></DialogLayerMount>
       </PopoverContent>
     </Popover>
     {props.preparedPath && <p class="truncate text-xs text-muted-foreground" style={{ "max-width": "16rem" }} title={props.preparedPath}>{folderName(props.preparedPath)} · {props.preparedPath}</p>}

@@ -1,0 +1,273 @@
+import { expect, test, type Page } from "@playwright/test"
+import type { ProjectManifest } from "../src/services/project/types.js"
+import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { expectComposerText, revealComposerSettings } from "./support/composer.js"
+
+const globalRoot = "/data/defaults/global"
+const projectRoot = "/data/defaults/project"
+const foldersRoot = "/data/destinations"
+const customRoot = foldersRoot + "/one-off"
+const rejectedRoot = foldersRoot + "/unavailable"
+const checkoutName = "release-review"
+const branchName = "feature/release-review"
+const source = "/repo/tools"
+const time = "2026-11-01T00:00:00Z"
+const folderNames: Record<string, string[]> = {
+  [foldersRoot]: ["one-off", "unavailable"],
+  [customRoot]: [],
+  [rejectedRoot]: [],
+  [globalRoot]: [],
+  [projectRoot]: [],
+}
+const checkout = { repository: source, root: customRoot, name: checkoutName, branch: branchName }
+const expectedPath = customRoot + "/" + checkoutName
+const browseName = (label: string) => "浏览目录 · " + label
+
+async function install(page: Page, withDefaults: boolean) {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], { sessionFeatures: ["worktree_root_validation"] })
+  const projects = new Map<string, ProjectManifest>(["Atlas", "Boreal"].map((name, index) => {
+    const id = "project-" + (index + 1)
+    return [id, {
+      id, name, status: "active", revision: 1, resource_revision: 1, schema_version: 3,
+      project_path: "/repo/core", project_path_status: "configured", workspace_bindings: [],
+      workspace_count: 1, created_at: time, updated_at: time,
+    }]
+  }))
+  const preferences = { default_root: withDefaults ? globalRoot : null,
+    project_roots: withDefaults ? { "project-2": projectRoot } : {} }
+  const preferenceWrites: unknown[] = []
+  const creates: unknown[] = []
+  const bindings: unknown[] = []
+  const chats: unknown[] = []
+  const order: string[] = []
+  const validations: string[] = []
+
+  await page.route("**/api/v1/**", (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    if (path === "/api/v1/projects") return route.fulfill({ json: { projects: [...projects.values()] } })
+    if (path === "/api/v1/worktrees/preferences") {
+      if (method === "PUT") preferenceWrites.push(request.postDataJSON())
+      return route.fulfill({ json: preferences })
+    }
+    if (path === "/api/v1/workspace/browse-folder") {
+      const requested = (request.postDataJSON() as { path?: string }).path ?? foldersRoot
+      return route.fulfill({ json: { current_path: requested, parent_path: requested === foldersRoot ? null : foldersRoot,
+        folders: folderNames[requested]!.map((name) => ({ name, path: requested + "/" + name })),
+      } })
+    }
+    if (path === "/api/v1/worktrees/validate-root") {
+      const { root } = request.postDataJSON() as { root: string }
+      validations.push(root)
+      return root === rejectedRoot
+        ? route.fulfill({ status: 400, json: { error: { type: "api_error", message: "Worktree root cannot be used" } } })
+        : route.fulfill({ json: { path: root } })
+    }
+    if (path === "/api/v1/chat" && method === "POST") {
+      chats.push(request.postDataJSON())
+      order.push("chat")
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
+    }
+    const match = /^\/api\/v1\/projects\/(project-\d+)(?:\/(worktrees|workspaces))?$/.exec(path)
+    if (!match) return route.fallback()
+    const id = match[1]!
+    const project = projects.get(id)!
+    if (!match[2]) return route.fulfill({ json: project, headers: { ETag: '"' + project.revision + '"' } })
+    if (match[2] === "workspaces") {
+      const binding = request.postDataJSON() as { path: string }
+      bindings.push(binding)
+      order.push("bind")
+      const saved = { ...project, revision: project.revision + 1, workspace_count: 2, workspace_bindings: [binding] }
+      projects.set(id, saved)
+      return route.fulfill({ json: saved })
+    }
+    if (method === "POST") {
+      const body = request.postDataJSON() as typeof checkout
+      creates.push(body)
+      order.push("create")
+      return route.fulfill({ status: 201, json: { path: body.root + "/" + body.name } })
+    }
+    const override = id === "project-2" ? preferences.project_roots["project-2"] : undefined
+    return route.fulfill({ json: {
+      project_id: id,
+      default_root: override ?? preferences.default_root,
+      default_root_source: override ? "project" : preferences.default_root ? "global" : null,
+      repositories: ["/repo/core", source].map((path) => ({ path, error: null, worktrees: [] })),
+    } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  return { observation, preferenceWrites, creates, bindings, chats, order, validations }
+}
+
+async function openSidebarAction(page: Page, label: string) {
+  const button = page.getByRole("button", { name: label, exact: true })
+  const bounds = await button.boundingBox()
+  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > page.viewportSize()!.width) {
+    await page.getByRole("button", { name: "菜单", exact: true }).click()
+  }
+  await button.click()
+}
+
+async function browse(page: Page, field: string) {
+  const name = browseName(field)
+  await page.getByRole("button", { name, exact: true }).click()
+  const dialog = page.getByRole("dialog", { name, exact: true })
+  await expect(dialog.locator("[data-host-folder-path]")).not.toBeEmpty()
+  return dialog
+}
+
+async function pickCustomFolder(page: Page, field: string) {
+  const dialog = await browse(page, field)
+  await dialog.getByRole("button", { name: "主目录", exact: true }).click()
+  await dialog.getByRole("button", { name: "one-off", exact: true }).click()
+  await expect(dialog.locator("[data-host-folder-path]")).toHaveText(customRoot)
+  await dialog.getByRole("button", { name: "使用此目录", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
+
+async function chooseSource(page: Page, label: string) {
+  const selector = page.getByRole("button", { name: label, exact: true })
+  await selector.click()
+  await page.getByRole("combobox", { name: "搜索源仓库" }).fill("tools")
+  await page.getByRole("listbox", { name: label, exact: true }).getByText(source, { exact: true }).click()
+  await expect(selector).toHaveAttribute("title", source)
+}
+
+test("uses saved destination scopes and a browsed one-off root in Worktree Manager", async ({ page }) => {
+  const state = await install(page, true)
+  const label = "本次创建的根目录"
+  await openSidebarAction(page, "Worktree 管理")
+  const manager = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+  const root = manager.getByRole("textbox", { name: label, exact: true })
+  const preview = manager.locator("[data-worktree-target]")
+  await expect(root).toHaveValue(globalRoot)
+  await expect(manager.getByText("全局默认目录 · " + globalRoot, { exact: true })).toBeVisible()
+
+  await pickCustomFolder(page, "全局 worktree 根目录")
+  await expect(manager.getByRole("textbox", { name: "全局 worktree 根目录", exact: true })).toHaveValue(customRoot)
+  await pickCustomFolder(page, "项目 worktree 根目录")
+  await expect(manager.getByRole("textbox", { name: "项目 worktree 根目录", exact: true })).toHaveValue(customRoot)
+  await expect(root).toHaveValue(globalRoot)
+  expect(state.preferenceWrites).toEqual([])
+  expect(state.creates).toEqual([])
+
+  await manager.getByRole("button", { name: "项目", exact: true }).click()
+  await manager.getByRole("option", { name: /Boreal/ }).click()
+  await expect(root).toHaveValue(projectRoot)
+  await expect(manager.getByText("项目默认目录 · " + projectRoot, { exact: true })).toBeVisible()
+  await manager.getByRole("textbox", { name: "目录名", exact: true }).fill(checkoutName)
+  await manager.getByRole("textbox", { name: "从当前 HEAD 创建新分支", exact: true }).fill(branchName)
+
+  const cancelled = await browse(page, label)
+  await cancelled.getByRole("button", { name: "主目录", exact: true }).click()
+  await cancelled.getByRole("button", { name: "one-off", exact: true }).click()
+  await cancelled.getByRole("button", { name: "取消", exact: true }).click()
+  await expect(manager).toBeVisible()
+  await expect(root).toHaveValue(projectRoot)
+  expect(state.validations).toEqual([customRoot, customRoot])
+  expect(state.preferenceWrites).toEqual([])
+  expect(state.creates).toEqual([])
+
+  await pickCustomFolder(page, label)
+  await expect(preview).toHaveText(expectedPath)
+  await expect(manager.getByText("仅本次检出", { exact: true })).toBeVisible()
+  await manager.getByRole("button", { name: "使用默认目录", exact: true }).click()
+  await expect(preview).toHaveText(projectRoot + "/" + checkoutName)
+  await pickCustomFolder(page, label)
+  await chooseSource(page, "源仓库")
+  await expect(preview).toHaveText(expectedPath)
+  await manager.getByRole("button", { name: "创建 worktree", exact: true }).click()
+  await expect.poll(() => state.creates).toEqual([checkout])
+  expect(state.preferenceWrites).toEqual([])
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+async function openChatWorktree(page: Page, project: RegExp) {
+  await revealComposerSettings(page)
+  await page.getByRole("button", { name: "选择项目", exact: true }).click()
+  await page.getByRole("option", { name: project }).click()
+  await revealComposerSettings(page)
+  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  const workspace = page.getByRole("dialog", { name: "会话工作区", exact: true })
+  await workspace.getByRole("button", { name: "新建 worktree", exact: true }).click()
+  return workspace
+}
+
+async function closeChatWorktree(page: Page) {
+  await page.keyboard.press("Escape")
+  if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+}
+
+test("labels inherited and Project default destinations in new chat", async ({ page }) => {
+  const state = await install(page, true)
+  await openSidebarAction(page, "新建会话")
+  for (const [project, origin, path] of [
+    [/Atlas/, "全局默认目录", globalRoot],
+    [/Boreal/, "项目默认目录", projectRoot],
+  ] as const) {
+    const workspace = await openChatWorktree(page, project)
+    await expect(workspace.getByRole("textbox", { name: "目标根目录", exact: true })).toHaveValue(path)
+    await expect(workspace.getByText(origin + " · " + path, { exact: true })).toBeVisible()
+    await closeChatWorktree(page)
+  }
+  expect(state.validations).toEqual([])
+  expect(state.preferenceWrites).toEqual([])
+  expect(state.order).toEqual([])
+})
+
+test("browses a new chat destination without a default and creates only on first send", async ({ page }) => {
+  const state = await install(page, false)
+  await openSidebarAction(page, "新建会话")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await editor.fill("Draft with a selected Worktree destination")
+  const workspace = await openChatWorktree(page, /Atlas/)
+  const root = workspace.getByRole("textbox", { name: "目标根目录", exact: true })
+  await expect(root).toHaveValue("")
+  await expect(workspace.getByText("未设置默认目录", { exact: true })).toBeVisible()
+
+  const chooser = await browse(page, "目标根目录")
+  const bounds = await chooser.boundingBox()
+  expect(bounds!.x).toBeGreaterThanOrEqual(0)
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width + 1)
+  await chooser.getByRole("button", { name: "unavailable", exact: true }).click()
+  await chooser.getByRole("button", { name: "使用此目录", exact: true }).click()
+  await expect(chooser.getByRole("alert")).toContainText("Worktree root cannot be used")
+  await expect(root).toHaveValue("")
+  expect(state.creates).toEqual([])
+  expect(state.preferenceWrites).toEqual([])
+
+  await chooser.getByRole("button", { name: "上级目录", exact: true }).click()
+  await chooser.getByRole("button", { name: "one-off", exact: true }).click()
+  await chooser.getByRole("button", { name: "使用此目录", exact: true }).click()
+  await expect(chooser).toHaveCount(0)
+  await expect(workspace).toBeVisible()
+  await expect(root).toHaveValue(customRoot)
+  await workspace.getByRole("textbox", { name: "文件夹名称", exact: true }).fill(checkoutName)
+  await workspace.getByRole("textbox", { name: "新分支", exact: true }).fill(branchName)
+  await chooseSource(page, "来源检出目录")
+  await expect(workspace.locator("[data-worktree-target]")).toHaveText(expectedPath)
+  const cancelled = await browse(page, "目标根目录")
+  await page.keyboard.press("Escape")
+  await expect(cancelled).toHaveCount(0)
+  await expect(workspace).toBeVisible()
+  await expect(root).toHaveValue(customRoot)
+  expect(state.order).toEqual([])
+  expect(state.validations).toEqual([rejectedRoot, customRoot])
+
+  await closeChatWorktree(page)
+  await expectComposerText(editor, "Draft with a selected Worktree destination")
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect.poll(() => state.order).toEqual(["create", "bind", "chat"])
+  expect(state.creates).toEqual([checkout])
+  expect(state.bindings).toEqual([{ path: expectedPath }])
+  expect(state.chats).toEqual([expect.objectContaining({ project_id: "project-1", workspace_path: expectedPath })])
+  expect(state.preferenceWrites).toEqual([])
+  expect(state.observation.pageErrors).toEqual([])
+})

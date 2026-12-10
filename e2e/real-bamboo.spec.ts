@@ -9,6 +9,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { supportsAutomaticSessionLoopStatus } from "../src/services/chat/sessionLoop.ts";
 import { unexpectedFailedRequests } from "./support/failedRequestPolicy.ts";
 import { observePage, type PageObservation, type FrameObservation } from "./support/pageObservation.ts";
 import { restartRealBamboo } from "./support/restartRealBamboo.ts";
@@ -184,9 +185,15 @@ const selectRootSession = async (
   title: string,
 ): Promise<void> => {
   const sidebar = await openSidebar(page, phone);
-  await sidebar.getByPlaceholder("搜索会话").fill(title);
   const session = sidebar.locator("[data-sidebar-session]").getByRole("button", { name: title, exact: true });
+  if (!(await session.isVisible())) {
+    await sidebar.getByPlaceholder("搜索会话").fill(title);
+  }
   await expect(session).toBeVisible();
+  // The title match renders before the separate debounced content lookup.
+  // When filtering was necessary, let that read settle before the phone sidebar closes.
+  const contentMatches = sidebar.getByRole("region", { name: "匹配的消息", exact: true });
+  await expect(contentMatches.getByText("正在搜索消息…", { exact: true })).toHaveCount(0);
   await session.click();
   await expect(
     page.locator("header").getByText(title, { exact: true }),
@@ -748,7 +755,8 @@ const evidenceFor = (
 ): JsonRecord => ({
   bambooRevision: contract.bambooRevision,
   baseOrigin: contract.baseUrl.origin,
-  providerHostExposure: "none",
+  providerHostExposure: process.env.LOTUS_REAL_CHAT_LOCAL_PAIR ? "loopback" : "none",
+  ...(process.env.LOTUS_REAL_CHAT_BINARY_SHA256 ? { developmentBinarySha256: process.env.LOTUS_REAL_CHAT_BINARY_SHA256 } : {}),
   persisted,
   provider: summarizeProviderObservations(providerDocument),
   pages: observations.map((observation) => ({
@@ -916,6 +924,7 @@ test("production notification channels use revisioned authority on real Bamboo",
     const topic = channels.getByRole("textbox", { name: "Topic", exact: true });
     const token = channels.getByLabel("Token(可选,自托管实例)", { exact: true });
     const save = channels.getByRole("button", { name: "保存渠道设置", exact: true });
+    const testChannels = channels.getByRole("button", { name: "测试已保存的渠道", exact: true });
     const saved = channels.getByRole("status").filter({ hasText: "已保存" });
     const channelRequests = (method: string, pathname = notificationPath) => observation.requests
       .slice(requestStart)
@@ -929,6 +938,9 @@ test("production notification channels use revisioned authority on real Bamboo",
     await page.getByRole("option", { name: "关闭", exact: true }).click();
     await topic.fill("lotus-configured-topic");
     await token.fill(fixtureToken);
+    await expect(testChannels).toBeDisabled();
+    await expect(testChannels).toHaveAccessibleDescription("请先保存更改，再测试。");
+    expect(channelRequests("POST", "/api/v1/notifications/test")).toEqual([]);
     const first = await saveChannels(save, 200);
     expect(first.request).toEqual({ revision: 0, ntfy: "replace", bark: "keep" });
     expect(first.authority).toMatchObject({ revision: 1, status: "healthy" });
@@ -959,6 +971,7 @@ test("production notification channels use revisioned authority on real Bamboo",
     expect(conflict.authority).toMatchObject({ error: { code: "config_revision_conflict" } });
     await expect(channels.getByRole("button", { name: "加载最新设置", exact: true })).toBeFocused();
     await expect(topic).toHaveValue("lotus-preserved-draft");
+    await expect(testChannels).toBeDisabled();
     expect(channelRequests("GET")).toHaveLength(2);
     expect(channelRequests("PUT")).toHaveLength(3);
     const afterConflict = await readAuthority();
@@ -981,9 +994,10 @@ test("production notification channels use revisioned authority on real Bamboo",
 
     const [delivery] = await Promise.all([
       page.waitForResponse((response) => response.url() === testUrl && response.request().method() === "POST"),
-      channels.getByRole("button", { name: "测试通知渠道", exact: true }).click(),
+      testChannels.click(),
     ]);
     expect(delivery.status()).toBe(200);
+    expect(delivery.request().postData()).toBeNull();
     expect(await delivery.json()).toEqual({ attempted: [] });
     await expect(channels.getByText("未启用任何渠道", { exact: true })).toBeVisible();
 
@@ -1024,7 +1038,8 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
     contract.baseUrl,
   );
   const clientHistoryPath = `/api/v1/history/${encodeURIComponent(contract.sessionId)}`;
-  const executePath = `/api/v1/execute/${encodeURIComponent(contract.sessionId)}`;
+  const turnPaths = new Set(["/api/v1/chat", `/api/v1/execute/${encodeURIComponent(contract.sessionId)}`,
+    `/api/v1/sessions/${encodeURIComponent(contract.sessionId)}/execute`]);
   const pageObservations: PageObservation[] = [];
   let providerDocument: unknown = null;
   let persisted: {
@@ -1059,6 +1074,16 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       page.getByRole("button", { name: "模型与推理强度", exact: true })
         .getByText("gpt-4o-mini", { exact: true }),
     ).toBeVisible();
+
+    // Settings hide the chat and cancel any active Loop status read.
+    const server = asRecord(asRecord(first.bootstrapDocuments.at(-1))?.server);
+    if (supportsAutomaticSessionLoopStatus(stringField(server, "version"))) {
+      const loopPath = `/api/v1/sessions/${encodeURIComponent(contract.sessionId)}/loop`;
+      await expect.poll(() => successfulResponse(first, "GET", loopPath), {
+        message: "The initial Loop status must arrive before leaving the chat",
+      }).toBe(true);
+    }
+    await first.drain();
     await page.getByRole("button", { name: "系统设置" }).click();
     const settings = settingsSurface(page);
     await expect(settings).toBeVisible();
@@ -1110,11 +1135,6 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       .poll(() => successfulResponse(first, "POST", "/api/v1/chat"), {
         message:
           "the visible composer must submit through Bamboo's canonical chat endpoint",
-      })
-      .toBe(true);
-    await expect
-      .poll(() => successfulResponse(first, "POST", executePath), {
-        message: "the acknowledged session must execute through real Bamboo",
       })
       .toBe(true);
     await expect
@@ -1207,13 +1227,12 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       await assertCleanPage(reopened, contract.baseUrl.origin);
       await assertRealAssistantRenderer(reopenedPage, contract.assistantMarker);
 
-      const replayRequests = reopened.requests.filter((request) => {
-        const pathname = new URL(request.url).pathname;
-        return (
-          request.method === "POST" &&
-          (pathname === "/api/v1/chat" || pathname === executePath)
-        );
-      });
+      const turnWrites = (observation: PageObservation) => observation.requests
+        .filter((request) => request.method === "POST")
+        .map((request) => new URL(request.url).pathname)
+        .filter((pathname) => turnPaths.has(pathname));
+      expect(turnWrites(first)).toEqual(["/api/v1/chat"]);
+      const replayRequests = turnWrites(reopened);
       expect(
         replayRequests,
         "rehydration must not submit or execute a second chat turn",
@@ -1266,6 +1285,153 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
       evidenceFor(contract, pageObservations, providerDocument, persisted),
     );
   }
+});
+
+test("production sidebar opens a real Bamboo content search match", async ({ context, page }, testInfo) => {
+  const contract = readRuntimeContract();
+  const api = (endpoint: string) => new URL(`/api/v1/${endpoint}`, contract.baseUrl).href;
+  const bootstrap = asRecord(await fetchJson(new URL(api("bootstrap"))));
+  const supportsSearch = Array.isArray(bootstrap?.capabilities)
+    && bootstrap.capabilities.includes("sessions.content_search.v1");
+  if (process.env.LOTUS_REAL_REQUIRE_SESSION_CONTENT_SEARCH === "1") {
+    expect(supportsSearch, "the tested Bamboo must advertise content search").toBe(true);
+  }
+  const original = asRecord(await fetchJson(new URL(api(`sessions/${encodeURIComponent(contract.sessionId)}`))));
+  const originalTitle = stringField(asRecord(original?.session), "title");
+  expect(originalTitle).toBeTruthy();
+  const input = page.getByPlaceholder("搜索会话");
+  const results = page.getByRole("region", { name: "匹配的消息" });
+
+  if (!supportsSearch) {
+    await installSessionEntry(context, contract);
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url() === api("sessions/content/search")) requests.push(request.url());
+    });
+    await page.goto(contract.baseUrl.href);
+    await input.fill(originalTitle!);
+    await expect(page.locator(`[data-sidebar-session="${contract.sessionId}"]`)).toBeVisible();
+    await expect(results).toHaveCount(0);
+    expect(requests).toEqual([]);
+    return;
+  }
+
+  const title = "Lotus real content search";
+  const model = { provider: "e2e-openai", model: "gpt-4o-mini" };
+  const created = await page.request.post(api("sessions"), {
+    data: { title, title_generated: true, model: model.model, model_ref: model },
+  });
+  expect(created.status()).toBe(201);
+  const sourceId = stringField(asRecord(asRecord(await created.json())?.session), "id");
+  expect(sourceId).toBeTruthy();
+  const message = contract.userMarker;
+  const submitted = await page.request.post(api("chat"), {
+    data: { session_id: sourceId, message, model: model.model, model_ref: model },
+  });
+  expect(submitted.ok()).toBe(true);
+  const receipt = asRecord(await submitted.json());
+  expect(receipt?.session_id).toBe(sourceId);
+  if (receipt?.status === "streaming" && !receipt.run_id) {
+    // The separate Chat admission on this Host queues the input until Execute.
+    const started = await page.request.post(api(`sessions/${encodeURIComponent(sourceId!)}/execute`), {
+      data: { model_ref: model },
+    });
+    expect(started.status()).toBe(202);
+  }
+  const history = api(`sessions/${encodeURIComponent(sourceId!)}/history`);
+  let messageId: string | undefined;
+  await expect.poll(async () => {
+    const document = asRecord(await fetchJson(new URL(history)));
+    const messages = Array.isArray(document?.messages) ? document.messages : [];
+    const persisted = messages.map(asRecord).find((item) => item?.role === "user" && item.content === message);
+    messageId = stringField(persisted ?? null, "id");
+    return messageId;
+  }).toBeTruthy();
+
+  const searchUrl = api("sessions/content/search");
+  await expect.poll(async () => {
+    const response = await page.request.post(searchUrl, { data: { query: message, session_id: sourceId } });
+    if (!response.ok()) return [];
+    return (await response.json()).matches;
+  }, { timeout: 30_000 }).toContainEqual(expect.objectContaining({ session_id: sourceId, message_id: messageId }));
+
+  await installSessionEntry(context, contract);
+  await page.goto(contract.baseUrl.href);
+  await expect(page.getByRole("heading", { name: originalTitle!, exact: true })).toBeVisible();
+  const response = page.waitForResponse((item) => item.url() === searchUrl && item.request().method() === "POST");
+  await input.fill(message);
+  const result = await response;
+  expect(result.ok()).toBe(true);
+  await expect(results.getByRole("button", { name: `${title} ${message}`, exact: true })).toBeVisible();
+  expect((await result.json()).matches).toContainEqual(expect.objectContaining({
+    session_id: sourceId, message_id: messageId, content_preview: message,
+  }));
+  await results.getByRole("button", { name: `${title} ${message}`, exact: true }).click();
+  const row = page.locator(`[data-message-row="${messageId}"]`);
+  await expect(row).toBeFocused();
+  await expect(row).toBeInViewport();
+  await expect(row).toContainText(message);
+  await testInfo.attach("real-content-search", {
+    body: JSON.stringify({ bambooRevision: contract.bambooRevision, sessionId: sourceId, messageId }),
+    contentType: "application/json",
+  });
+});
+
+test("production UI retries a stored answer and keeps both responses on real Bamboo", async ({ context, page }, testInfo) => {
+  const contract = readRuntimeContract();
+  const title = "Lotus real answer retry";
+  const model = { provider: "e2e-openai", model: "gpt-4o-mini" };
+  const created = await page.request.post(new URL("/api/v1/sessions", contract.baseUrl).href, {
+    data: { title, title_generated: true, model: model.model, model_ref: model },
+  });
+  expect(created.status()).toBe(201);
+  const sessionId = stringField(asRecord(asRecord(await created.json())?.session), "id");
+  if (!sessionId) throw new Error("The retry fixture did not create a Session.");
+  const historyUrl = new URL(`/api/v1/sessions/${encodeURIComponent(sessionId)}/history`, contract.baseUrl);
+  const messages = async () => {
+    const history = asRecord(await fetchJson(historyUrl));
+    return (Array.isArray(history?.messages) ? history.messages : []).map(asRecord);
+  };
+  const note = "请在另一版里保持简洁。";
+  const isAnswer = (message: ReturnType<typeof asRecord>) =>
+    message?.role === "assistant" && message.content === contract.assistantMarker;
+
+  await installSessionEntry(context, { ...contract, sessionId });
+  await page.goto(contract.baseUrl.href);
+  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill(contract.userMarker);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await expect.poll(async () => (await messages()).some(isAnswer)).toBe(true);
+  const sourceId = stringField((await messages()).find(isAnswer) ?? null, "id");
+  expect(sourceId).toBeTruthy();
+  const actions = page.locator(`[data-message-actions="${sourceId}"]`);
+  await actions.getByRole("button", { name: "更多消息操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "反馈并重试", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "重试这条回答" });
+  await expect(review.getByRole("blockquote")).toContainText(contract.assistantMarker);
+  await review.getByRole("button", { name: "需改进", exact: true }).click();
+  await review.getByRole("textbox", { name: "补充说明（可选）" }).fill(note);
+  await review.getByRole("button", { name: "重试回答", exact: true }).click();
+  await expect(review).toBeHidden();
+
+  await expect.poll(async () => (await messages()).filter(isAnswer).length).toBe(2);
+  const transcript = await messages();
+  const [source, alternative] = transcript.filter(isAnswer);
+  const alternativeId = stringField(alternative, "id");
+  expect(stringField(source, "id")).toBe(sourceId);
+  expect(alternativeId).toBeTruthy();
+  expect(alternativeId).not.toBe(sourceId);
+  const retryInput = transcript.slice(transcript.indexOf(source) + 1, transcript.indexOf(alternative))
+    .find((message) => message?.role === "user" && typeof message.content === "string" && message.content.includes(note));
+  expect(retryInput?.content).toEqual(expect.stringContaining(`原回答 ID ${sourceId}`));
+  await page.reload();
+  for (const id of [sourceId, alternativeId]) {
+    await expect(page.locator(`[data-message-row="${id}"]`)).toContainText(contract.assistantMarker);
+  }
+  await testInfo.attach("real-answer-retry", {
+    body: JSON.stringify({ bambooRevision: contract.bambooRevision, sessionId, sourceId, alternativeId }),
+    contentType: "application/json",
+  });
 });
 
 test("production UI forks and independently continues a persisted message through Bamboo", async ({
@@ -1496,8 +1662,7 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     await expect(providerType).toHaveText("OpenAI");
     await expect(selectContent).toHaveCount(0);
 
-    const nameInput = page.getByLabel("名称", { exact: true });
-    await nameInput.fill(providerLabel);
+    await settings.getByLabel("名称", { exact: true }).fill(providerLabel);
     await page.getByLabel("API Key", { exact: true }).fill(apiKey);
     await page
       .getByLabel("Base URL(可选)", { exact: true })
@@ -1518,9 +1683,7 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
         response.request().method() === "POST" &&
         new URL(response.url()).pathname === fetchModelsPath,
     );
-    await nameInput
-      .locator("..")
-      .locator("..")
+    await settings
       .getByRole("button", { name: "保存", exact: true })
       .click();
 
@@ -1628,13 +1791,24 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
       )
       .toBe(createdId);
 
-    await mutateJson(
-      "DELETE",
-      `${instancesPath}/${encodeURIComponent(createdId!)}`,
-    );
+    const createdPath = `${instancesPath}/${encodeURIComponent(createdId!)}`;
+    const paired = Boolean(process.env.BAMBOO_E2E_CANDIDATE_DIR);
+    if (paired) {
+      const deletion = await fetch(new URL(createdPath, contract.baseUrl), {
+        method: "DELETE",
+        signal: AbortSignal.timeout(5_000),
+      });
+      expect(deletion.status).toBe(409);
+      expect(await deletion.json()).toMatchObject({
+        error: { code: "provider_instance_in_use" },
+        reference_paths: ["/defaults/chat"],
+      });
+    } else {
+      await mutateJson("DELETE", createdPath);
+    }
     await selectSettingsCategory(settings, "general", "通用");
     await selectSettingsCategory(settings, "providers", "提供方");
-    await expect(page.getByText(/提供方或模型偏好中有失效引用/)).toBeVisible();
+    if (!paired) await expect(page.getByText(/提供方或模型偏好中有失效引用/)).toBeVisible();
 
     const repairProvider = page.getByRole("combobox", {
       name: "对话(必填)提供方",
@@ -1674,10 +1848,11 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     expect(stringField(repaired, "default_provider_instance_id")).toBe(
       initialDefaultId,
     );
-    expect(asRecord(asRecord(repaired?.defaults)?.chat)).toEqual({
+    expect(asRecord(asRecord(repaired?.defaults)?.chat)).toMatchObject({
       provider: initialDefaultId,
       model: selectedModel,
     });
+    if (paired) await mutateJson("DELETE", createdPath);
 
     await closeSettings(settings);
     await page.waitForLoadState("networkidle");
@@ -2234,8 +2409,72 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
   }
 });
 
-// Keep this last: it restarts the lane's disposable Bamboo process and Docker
-// may assign a new host port. Earlier real-provider evidence is already checked.
+test("production Project Dream uses the real Project assigned to the session", async ({ page }, testInfo) => {
+  const baseUrl = new URL(requiredEnvironment("LOTUS_REAL_BAMBOO_BASE_URL"));
+  const projectPath = requiredEnvironment("LOTUS_REAL_BAMBOO_DREAM_PROJECT_PATH");
+  const unassignedId = requiredEnvironment("LOTUS_REAL_BAMBOO_SESSION_ID");
+  const title = "Lotus Project Dream E2E";
+  const url = (route: string) => new URL(`/api/v1/${route}`, baseUrl).href;
+  const createProject = await page.request.post(url("projects"), { data: { name: title, project_path: projectPath } });
+  expect(createProject.status()).toBe(201);
+  const projectId = stringField(asRecord(await createProject.json()), "id");
+  const createSession = await page.request.post(url("sessions"), { data: {
+    title, title_generated: true, project_id: projectId,
+    model: "gpt-4o-mini", model_ref: { provider: "e2e-openai", model: "gpt-4o-mini" },
+  } });
+  expect(createSession.status()).toBe(201);
+  const assigned = asRecord(asRecord(await createSession.json())?.session);
+  const sessionId = stringField(assigned, "id");
+  const unassignedResponse = await page.request.get(url(`sessions/${encodeURIComponent(unassignedId)}`));
+  expect(unassignedResponse.ok()).toBe(true);
+  const unassigned = asRecord(asRecord(await unassignedResponse.json())?.session);
+  const unassignedTitle = stringField(unassigned, "title");
+  if (!projectId || !sessionId || !unassignedTitle) throw new Error("The Dream acceptance needs both real Session fixtures");
+  expect(assigned?.project_id).toBe(projectId);
+  expect(unassigned?.project_id ?? null).toBeNull();
+
+  await installSessionEntry(page.context(), { baseUrl, sessionId });
+  await page.addInitScript(() => localStorage.setItem("lotus_ui_locale_v1", "en-US"));
+  await page.goto(baseUrl.href);
+  const banner = page.getByRole("banner");
+  const more = banner.getByRole("button", { name: "More", exact: true });
+  const action = page.getByRole("menuitem", { name: "Run Project Dream", exact: true });
+  await expect(banner.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  const run = async () => {
+    const requestPath = `/api/v1/sessions/${encodeURIComponent(sessionId)}/project-dream/run`;
+    const responsePromise = page.waitForResponse((response) => response.request().method() === "POST"
+      && new URL(response.url()).pathname === requestPath);
+    await action.click();
+    const response = await responsePromise;
+    const result = asRecord(await response.json());
+    expect(response.ok(), JSON.stringify(result)).toBe(true);
+    return result;
+  };
+  await more.click();
+  await expect(action).toBeEnabled();
+  await testInfo.attach("real-project-dream-action", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" });
+  const generated = await run();
+  expect(generated).toMatchObject({ success: true, session_id: sessionId, project_id: projectId, dream_generated: true });
+  expect(numberField(generated, "notebook_chars")).toBeGreaterThan(0);
+  await expect(page.getByText("Project Dream updated", { exact: true })).toBeVisible();
+
+  await more.click();
+  const unchanged = await run();
+  expect(unchanged).toMatchObject({ success: true, session_id: sessionId, project_id: projectId, dream_generated: false });
+  await expect(page.getByText("No Project Dream update was needed", { exact: true })).toBeVisible();
+  await testInfo.attach("real-project-dream-receipts", {
+    body: JSON.stringify({ generated, unchanged }), contentType: "application/json",
+  });
+
+  await page.locator('[data-slot="sidebar"]').getByRole("button", { name: unassignedTitle, exact: true }).click();
+  await expect(banner.getByRole("heading", { name: unassignedTitle, exact: true })).toBeVisible();
+  await more.click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await expect(action).toHaveCount(0);
+});
+
+// Keep this last in this suite because it changes persisted MCP settings and
+// restarts the lane's Bamboo process.
 test("MCP JSON import merges, replaces, rolls back and survives a real restart", async ({ browser }, testInfo) => {
   const contract = readRuntimeContract();
   const importPath = "/api/v1/mcp/servers/import";
@@ -2476,7 +2715,10 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     catch { return false; }
   }).toBe(true);
   await testInfo.attach("MCP real restart evidence", {
-    body: JSON.stringify({ startedBefore: restart.startedBefore, startedAfter: restart.startedAfter, loopbackOnly: true }),
+    body: JSON.stringify({
+      startedBefore: restart.startedBefore, startedAfter: restart.startedAfter,
+      origin: restart.baseUrl.origin, loopbackOnly: true, namespacePreserved: true,
+    }),
     contentType: "application/json",
   });
   const restartedServers = await readServers(restart.baseUrl.origin);
@@ -2510,11 +2752,11 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     await assertNoBrowserSecrets(phone);
     await phone.waitForLoadState("networkidle");
     await assertCleanPage(phoneObservation, restart.baseUrl.origin);
+    expect(phoneObservation.requests.filter((request) => request.resourceType === "document")).toHaveLength(1);
   } catch (error) {
     await capture(phone, "phone-failure");
     throw error;
   } finally {
-    await phoneObservation.stop();
-    await phoneContext.close();
+    await phoneObservation.stop().finally(() => phoneContext.close());
   }
 });

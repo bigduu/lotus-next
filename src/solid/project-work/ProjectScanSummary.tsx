@@ -49,13 +49,20 @@ export function ProjectScanSummary({ scan }: { scan: ReturnType<typeof createPro
                     const detail = () => {
                       const reason = blocker()
                       const key = projectScanBlockerText[reason.kind]
-                      return reason.kind === "required_file_unavailable" ? text(key, { path: reason.path }) : text(key)
+                      if (reason.kind === "required_file_unavailable") return text(key, { path: reason.path })
+                      if (reason.kind === "dispatch_unavailable") return text(key, { reason: reason.reason })
+                      return text(key)
                     }
                     return <p class="text-muted-foreground">{detail()}</p>
                   }}</Show>
                   <Show when={check().summary}>{(summary) => <p class="text-muted-foreground">{summary()}</p>}</Show>
                 </div>
               )}</Show>
+              <Show when={value().last_dispatch}>{(dispatch) =>
+                <p class="mt-2 break-all text-xs text-muted-foreground">
+                  {text("project_scan_last_worker", { worker: dispatch().worker_session_id })}
+                </p>
+              }</Show>
             </>
           )
         }}</Show>

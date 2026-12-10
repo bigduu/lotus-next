@@ -91,7 +91,7 @@ export interface SystemMessage extends BaseMessage {
 
 export type SessionDelivery = (
   | { kind: "session" | "child"; sessionId: string }
-  | { kind: "discussion"; groupTitle?: string; agentName?: string }
+  | { kind: "discussion"; groupTitle?: string; agentName?: string; participation?: "joined" | "message" }
   | { kind: "runtime" }
 ) & { displayText?: string };
 
@@ -103,6 +103,7 @@ export interface UserMessage extends BaseMessage {
   inReplyTo?: string;
   correlationId?: string;
   delivery?: SessionDelivery;
+  submittedByUser?: true;
 }
 
 export interface UserFileReferenceMessage extends BaseMessage {
@@ -112,12 +113,18 @@ export interface UserFileReferenceMessage extends BaseMessage {
   displayText: string;
 }
 
+export interface TurnStats {
+  completedAt?: string;
+  totalTokens?: number;
+}
+
 export interface AssistantTextMessage extends BaseMessage {
   role: "assistant";
   type: "text";
   content: string;
   images?: MessageImage[];
   phase?: "commentary" | "final_answer";
+  turnStats?: TurnStats;
   model?: string;
   finishReason?: "stop" | "length" | "error";
   tokenUsage?: { promptTokens: number; completionTokens: number };
@@ -219,6 +226,7 @@ export interface ChatHistoryWindow {
 
 export interface ChatItem {
   id: string;
+  localTextChat?: boolean;
   historyWindow?: ChatHistoryWindow;
   // Backend session metadata (V2).
   kind?: "root" | "child";

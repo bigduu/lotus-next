@@ -21,7 +21,6 @@ for (const running of [false, true]) {
     await page.route("**/api/v1/sessions/all-surface-session", (route) => route.fulfill({ json: { session }, headers: { ETag: '"1"' } }))
     await page.route("**/api/v1/task/all-surface-session", (route) => route.fulfill({ json: { session_id: session.id, items: [] } }))
     await page.route("**/api/v1/commands", (route) => route.fulfill({ json: { commands: [] } }))
-    await page.route("**/api/v1/execute/all-surface-session", (route) => route.fulfill({ json: { status: "started", session_id: session.id } }))
     const requests: Array<{ message?: string; text?: string; mode?: string }> = []
     let acknowledge: () => void = () => {}
     const acknowledgement = new Promise<void>((resolve) => { acknowledge = resolve })
@@ -35,7 +34,7 @@ for (const running of [false, true]) {
       await acknowledgement
       await route.fulfill(running
         ? { status: 202, json: { id: body.id, activation_pending: false } }
-        : { json: { session_id: session.id, status: "success" } })
+        : { json: { session_id: session.id, status: "started" } })
     })
     await page.goto(standaloneScenario.entryUrl)
     // Session restoration replaces the home composer and its draft key.

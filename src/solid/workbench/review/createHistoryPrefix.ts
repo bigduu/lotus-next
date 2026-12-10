@@ -1,5 +1,7 @@
 import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
+import { isApiError, isRetryableHttpStatus, NetworkRequestError, RequestTimeoutError } from "@services/api/errors"
 import { appStore, selectSessionById, type AppState } from "@shared/store/appStore/state"
+import type { HistoryPrefixSelection } from "@shared/store/appStore/slices/chatSessionSlice/types"
 import type { Message } from "@shared/types/chatMessages"
 import { createStoreSelector } from "../../state/createStoreSelector"
 
@@ -7,6 +9,7 @@ interface Options {
   sessionId: Accessor<string | null>
   connectionScope: Accessor<string | null>
   enabled: Accessor<boolean>
+  selection?: Accessor<HistoryPrefixSelection>
 }
 
 interface Boundary {
@@ -23,17 +26,22 @@ interface Boundary {
 interface Request {
   boundary: Boundary
   scope: string | null
+  selection: HistoryPrefixSelection | undefined
+  attempt: number
 }
 
 interface Result {
   request: Request
   messages: readonly Message[] | null
+  retryable?: boolean
 }
 
 interface HistoryPrefix {
   messages: readonly Message[]
   status: "loading" | "unavailable" | null
   canRead: boolean
+  hasUnreadEarlier: boolean
+  retry?: () => void
 }
 
 const EMPTY_MESSAGES: readonly Message[] = []
@@ -63,10 +71,11 @@ function sameBoundary(previous: Boundary | null, next: Boundary | null): boolean
     && previous.invalidated === next.invalidated && previous.binding === next.binding && previous.clear === next.clear)
 }
 
-/** Read the omitted prefix for workbench consumers without prepending to the chat viewport. */
+/** Read omitted history without prepending to the chat viewport. */
 export function createHistoryPrefix(options: Options): Accessor<HistoryPrefix> {
   const boundary = createStoreSelector(appStore, (state) => readBoundary(state, options.sessionId()), sameBoundary)
   const [result, setResult] = createSignal<Result | null>(null)
+  const [attempt, setAttempt] = createSignal(0)
   const canRead = () => {
     const current = boundary()
     return Boolean(current?.beforeMessageId && !current.invalidated)
@@ -74,32 +83,39 @@ export function createHistoryPrefix(options: Options): Accessor<HistoryPrefix> {
   const request = createMemo<Request | null>(() => {
     const current = boundary()
     return options.enabled() && current?.beforeMessageId && !current.invalidated
-      ? { boundary: current, scope: options.connectionScope() }
+      ? { boundary: current, scope: options.connectionScope(), selection: options.selection?.(), attempt: attempt() }
       : null
   }, {
     equals: (previous, next) => previous === next || Boolean(previous && next
-      && previous.scope === next.scope && previous.boundary === next.boundary),
+      && previous.scope === next.scope && previous.boundary === next.boundary
+      && previous.selection === next.selection && previous.attempt === next.attempt),
   })
+  const isCurrent = (reading: Request) => request() === reading
+    && options.connectionScope() === reading.scope
+    && sameBoundary(readBoundary(appStore.getState(), reading.boundary.sessionId), reading.boundary)
 
   createEffect(request, (reading) => {
     setResult(null)
     if (!reading) return
-    const { boundary, scope } = reading
-    const { sessionId } = boundary
+    const { sessionId } = reading.boundary
     const controller = new AbortController()
-    const isCurrent = () => !controller.signal.aborted && request() === reading
-      && options.connectionScope() === scope && sameBoundary(readBoundary(appStore.getState(), sessionId), boundary)
+    const isReadCurrent = () => !controller.signal.aborted && isCurrent(reading)
 
     const state = appStore.getState()
     const window = selectSessionById(sessionId)(state)?.historyWindow
-    if (!window || !isCurrent()) {
+    if (!window || !isReadCurrent()) {
       setResult({ request: reading, messages: null })
       return
     }
 
-    void state.readHistoryPrefix(sessionId, window, isCurrent, controller.signal).then(
-      (messages) => { if (isCurrent()) setResult({ request: reading, messages }) },
-      () => { if (isCurrent()) setResult({ request: reading, messages: null }) },
+    void state.readHistoryPrefix(sessionId, window, isReadCurrent, controller.signal, reading.selection).then(
+      (messages) => { if (isReadCurrent()) setResult({ request: reading, messages }) },
+      (error: unknown) => {
+        if (!isReadCurrent()) return
+        const retryable = error instanceof NetworkRequestError || error instanceof RequestTimeoutError
+          || (isApiError(error) && isRetryableHttpStatus(error.status))
+        setResult({ request: reading, messages: null, retryable })
+      },
     )
     return () => controller.abort()
   })
@@ -111,6 +127,17 @@ export function createHistoryPrefix(options: Options): Accessor<HistoryPrefix> {
     let status: HistoryPrefix["status"] = null
     if (boundary()?.invalidated || (reading && latest?.messages === null)) status = "unavailable"
     else if (reading && !latest) status = "loading"
-    return { messages: latest?.messages ?? EMPTY_MESSAGES, status, canRead: canRead() }
+    const retry = latest?.retryable ? () => {
+      if (result() !== latest || !isCurrent(latest.request)) return
+      setAttempt((current) => current === latest.request.attempt ? current + 1 : current)
+    } : undefined
+    const canReadEarlier = canRead()
+    return {
+      messages: latest?.messages ?? EMPTY_MESSAGES,
+      status,
+      canRead: canReadEarlier,
+      hasUnreadEarlier: canReadEarlier && !latest?.messages,
+      retry,
+    }
   })
 }

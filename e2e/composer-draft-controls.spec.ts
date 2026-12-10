@@ -49,11 +49,8 @@ test("switches the next chat's Project without changing the draft or manually pi
   const chats: Array<Record<string, unknown>> = []
   await page.route("**/api/v1/chat", (route) => {
     chats.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success", message_id: "new-project-user" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started", run_id: "new-project-run", message_id: "new-project-user" } })
   })
-  await page.route(`**/api/v1/execute/${sessionId}`, (route) => route.fulfill({
-    json: { session_id: sessionId, status: "started", events_url: "/v2/stream", run_id: "new-project-run" },
-  }))
   await enterBlankChat(page)
   const workspaces = page.getByRole("button", { name: "选择工作目录", exact: true })
   const editor = messages(page)
@@ -62,25 +59,24 @@ test("switches the next chat's Project without changing the draft or manually pi
   await revealComposerSettings(page)
   const choose = page.getByRole("button", { name: "选择项目", exact: true })
   await choose.click()
-  await expect(page.getByRole("menuitem", { name: "Archived", exact: true })).toHaveCount(0)
-  await page.getByRole("menuitem", { name: project.name, exact: true }).click()
-  const selected = page.getByRole("button", { name: project.name, exact: true }).and(page.locator('[data-slot="dropdown-menu-trigger"]'))
-  await expect(selected).toBeVisible()
+  await expect(page.getByRole("option", { name: "Archived", exact: true })).toHaveCount(0)
+  await page.getByRole("option").filter({ hasText: project.project_path ?? "" }).click()
+  await expect(choose).toHaveText(project.name)
   await expect(workspaces).toHaveCount(0)
   const worktree = page.locator("[data-new-chat-worktree-control]")
   await expect(worktree).toBeVisible()
-  expect(await worktree.evaluate((node) => node.previousElementSibling?.getAttribute("data-slot"))).toBe("dropdown-menu-trigger")
+  expect(await worktree.evaluate((node) => node.previousElementSibling?.getAttribute("data-slot"))).toBe("popover-trigger")
   await expectComposerText(editor, "Keep this exact draft")
-  await selected.click()
-  await page.getByRole("menuitem", { name: "不指定项目", exact: true }).click()
+  await choose.click()
+  await page.getByRole("option", { name: "不指定项目", exact: true }).click()
   await expect(workspaces).toBeVisible()
   await choose.click()
-  await page.getByRole("menuitem", { name: project.name, exact: true }).click()
+  await page.getByRole("option").filter({ hasText: project.project_path ?? "" }).click()
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect.poll(() => chats).toEqual([expect.objectContaining({
     message: "Keep this exact draft", project_id: project.id, workspace_path: project.project_path,
   })])
-  await expect(selected).toHaveCount(0)
+  await expect(choose).toHaveCount(0)
   await expect(worktree).toHaveCount(0)
   expect(observed.pageErrors).toEqual([])
   expect(observed.errorResponses).toEqual([])
@@ -107,7 +103,7 @@ for (const [configured, label] of [[undefined, "自动"], ["max", "最大"], ["n
     } }))
     await page.route("**/api/v1/chat", (route) => {
       chats.push(route.request().postDataJSON())
-      return route.fulfill({ json: { session_id: sessionId, status: "success", message_id: "effort-user" } })
+      return route.fulfill({ json: { session_id: sessionId, status: "started", message_id: "effort-user" } })
     })
     await enterBlankChat(page)
     if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
@@ -145,7 +141,7 @@ test("invalidates the first send if the user leaves while execution capability i
   const chats: unknown[] = []
   await page.route("**/api/v1/chat", (route) => {
     chats.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started" } })
   })
   try {
     await enterBlankChat(page)
@@ -197,6 +193,7 @@ test("opens the saved default prompt preset once and restores focus after Escape
   await expect(trigger).toBeVisible()
   await trigger.press("Enter")
   await expect(page.getByRole("menuitem")).toHaveText(["Bodhi"])
+  await expect(page.getByRole("menuitem", { name: "Bodhi", exact: true })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(page.getByRole("menuitem")).toHaveCount(0)
   if (compact) await expect(more).toBeVisible()
@@ -221,7 +218,7 @@ test("keeps compact More when cancelling Worktree and closes it before opening t
 
   const more = page.getByRole("dialog", { name: "更多", exact: true })
   await more.getByRole("button", { name: "选择项目", exact: true }).click()
-  await page.getByRole("menuitem", { name: project.name, exact: true }).click()
+  await page.getByRole("option").filter({ hasText: project.project_path ?? "" }).click()
   const worktree = more.getByRole("button", { name: "会话工作区", exact: true })
   await expect(more.locator("[data-composer-secondary-controls]").getByRole("button", { name: "会话工作区" })).toBeVisible()
   await worktree.click()
@@ -232,8 +229,8 @@ test("keeps compact More when cancelling Worktree and closes it before opening t
   await expect(more).toBeVisible()
   await expect(worktree).toBeFocused()
 
-  await more.getByRole("button", { name: project.name, exact: true }).click()
-  await page.getByRole("menuitem", { name: "不指定项目", exact: true }).click()
+  await more.getByRole("button", { name: "选择项目", exact: true }).click()
+  await page.getByRole("option", { name: "不指定项目", exact: true }).click()
   await more.getByRole("button", { name: "选择工作目录", exact: true }).click()
   const workspaceDialog = page.getByRole("dialog", { name: "选择工作目录", exact: true })
   await expect(more).toHaveCount(0)

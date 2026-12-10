@@ -1,0 +1,120 @@
+name: Promote Lotus Next 2026.12.6 npm tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      promotion_pr:
+        description: Merged Main promotion of the exact 2026.12.6 release
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: publish-lotus-next-2026.12.6
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Promote the admitted paired package to latest
+    if: github.repository == 'bigduu/lotus-next' && github.ref == 'refs/heads/dev' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REGISTRY_TAGS_URL: https://registry.npmjs.org/-/package/@bigduu%2flotus-next/dist-tags
+    steps:
+      - name: Check out protected Dev controls
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Set up npm
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          scope: "@bigduu"
+          package-manager-cache: false
+
+      - name: Verify the admitted source and original public archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_PR: ${{ inputs.promotion_pr }}
+        shell: bash
+        run: |
+          [[ "$PROMOTION_PR" =~ ^[1-9][0-9]*$ ]]
+          RELEASE_SOURCE="$(gh api repos/bigduu/lotus-next/commits/lotus-next-v2026.12.6 --jq .sha)"
+          [[ "$RELEASE_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          export RELEASE_SOURCE
+          source_tree="$(gh api "repos/bigduu/lotus-next/git/commits/$RELEASE_SOURCE" --jq .tree.sha)"
+          promotion="$(gh api "repos/bigduu/lotus-next/pulls/$PROMOTION_PR")"
+          merge="$(jq -er --arg source "$RELEASE_SOURCE" '
+            select(.merged and .base.ref == "main" and .head.sha == $source
+              and .head.ref == ("release/" + $source) and .head.repo.full_name == "bigduu/lotus-next")
+            | .merge_commit_sha | select(test("^[0-9a-f]{40}$"))' <<< "$promotion")"
+          base="$(jq -er '.base.sha' <<< "$promotion")"
+          gh api "repos/bigduu/lotus-next/git/commits/$merge" |
+            jq -e --arg tree "$source_tree" --arg source "$RELEASE_SOURCE" --arg base "$base" '
+              .tree.sha == $tree and [.parents[].sha] == [$base, $source]'
+          gh api repos/bigduu/lotus-next/branches/main | jq -e '.protected'
+          gh api "repos/bigduu/lotus-next/compare/$merge...main" |
+            jq -e --arg merge "$merge" '.merge_base_commit.sha == $merge and (.status == "ahead" or .status == "identical")'
+          node --input-type=module - <<'NODE'
+          import assert from "node:assert/strict"
+          import { execFileSync } from "node:child_process"
+          import { mkdtempSync, rmSync } from "node:fs"
+          import { tmpdir } from "node:os"
+          import { join } from "node:path"
+          import { verifyPublishedBytes, verifyPublisherProvenance } from "./scripts/main-promotion.mjs"
+
+          const version = "2026.12.6"
+          const registry = "https://registry.npmjs.org"
+          async function read(path) {
+            const response = await fetch(registry + path, { redirect: "error", signal: AbortSignal.timeout(30_000) })
+            assert.ok(response.ok, `npm readback returned HTTP ${response.status}`)
+            return response
+          }
+          const metadata = await (await read(`/@bigduu%2flotus-next/${version}`)).json()
+          const archive = Buffer.from(await (await read(`/@bigduu/lotus-next/-/lotus-next-${version}.tgz`)).arrayBuffer())
+          const attestations = await (await read(`/-/npm/v1/attestations/@bigduu%2flotus-next@${version}`)).json()
+          const proof = verifyPublisherProvenance(attestations, metadata, version)
+          const run = JSON.parse(execFileSync("gh", ["api", `repos/bigduu/lotus-next/actions/runs/${proof.runId}`], { encoding: "utf8" }))
+          assert.equal(run.path, ".github/workflows/publish-npm.yml")
+          assert.equal(run.head_sha, proof.controller)
+          assert.equal(run.head_branch, "dev")
+          assert.equal(run.display_title, `Publish @bigduu/lotus-next@${version}`)
+          assert.equal(run.status, "completed")
+          assert.equal(run.conclusion, "success")
+          const scratch = mkdtempSync(join(tmpdir(), "lotus-tag-promotion-"))
+          try {
+            verifyPublishedBytes(metadata, archive, version, process.env.RELEASE_SOURCE, join(scratch, "original"))
+          } finally {
+            rmSync(scratch, { recursive: true, force: true })
+          }
+          NODE
+
+      - name: Move latest to the published version and verify both tags
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
+        run: |
+          current="$(curl -q -fsS --retry 3 --max-time 20 "$REGISTRY_TAGS_URL" |
+            jq -er 'select(."chat-cutover-2026-12-6" == "2026.12.6") | .latest
+              | select(. == "2026.12.5" or . == "2026.12.6")')"
+          if [[ "$current" == 2026.12.5 ]]; then
+            test -n "$NODE_AUTH_TOKEN"
+            npm dist-tag add @bigduu/lotus-next@2026.12.6 latest --fetch-retries=0
+          fi
+          for _ in {1..24}; do
+            if curl -q -fsS --max-time 15 "$REGISTRY_TAGS_URL" |
+              jq -e '.latest == "2026.12.6" and ."chat-cutover-2026-12-6" == "2026.12.6"'; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::npm has not confirmed both tags for Lotus 2026.12.6"
+          exit 1

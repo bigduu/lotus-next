@@ -4,6 +4,8 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, Match, omi
 
 import "@/shared/theme/process-activity.css"
 import { cn } from "@/lib/utils"
+import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
+import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
 
 import { createUiText } from "../../shell/uiText"
@@ -12,7 +14,7 @@ import type { SideChatSources } from "./SideChatSourceActions"
 import type { createMessageActions } from "../message-actions/createMessageActions"
 import { MessageActions, MessageEdit } from "../message-actions/MessageActions"
 import {
-  formatElapsedDuration, itemTimestamp, messageRuntimeNotice, renderItemKey, toolCallCount,
+  formatElapsedDuration, messageRuntimeNotice, renderItemKey, toolCallCount,
   type DisplayItem, type ProcessItem, type ProcessPart, type RenderItem, type TurnCollapseItem,
 } from "./historyProjection"
 import { extractProcessBrief } from "./processBrief"
@@ -26,6 +28,8 @@ type RowActions = {
   sideChat?: SideChatSources
   messageActions?: ReturnType<typeof createMessageActions>
   afterProcess?: (key: string) => JSX.Element
+  onInspectBackgroundCommand?: (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => void
+  revealTurnKey?: string
 }
 
 type ReasoningPart = Extract<ProcessPart, { kind: "reasoning" }>
@@ -162,19 +166,14 @@ function ProcessPreview(props: RowActions & { item: ProcessItem; open: boolean }
   )
 }
 
-function Process(props: RowActions & { item: ProcessItem; live?: boolean }) {
+function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferDetails?: boolean }) {
   const text = createUiText()
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
+  const showDetails = createMemo<boolean>((mounted) => mounted || !props.deferDetails || open())
   let trigger!: HTMLButtonElement
   const count = createMemo(() => toolCallCount([props.item]))
-  const label = createMemo(() => {
-    const start = itemTimestamp(props.item)
-    const end = itemTimestamp(props.item, "last")
-    const duration = !props.live && count() && start !== null && end !== null ? formatElapsedDuration(end - start, text) : null
-    return duration ? text("processed_db5f0926", { v0: duration })
-      : text(props.item.active && props.item.thinking ? "thinking_64088d8c" : "process_activity")
-  })
+  const label = () => text(props.item.active && props.item.thinking ? "thinking_64088d8c" : "process_activity")
   const toolCountLabel = () => count() > 0 ? text("process_tool_count", { count: count() }) : ""
   const newestReasoning = () => props.item.parts.findLast((part) => part.kind === "reasoning") as ReasoningPart | undefined
   const newestTool = () => props.item.parts.findLast((part) => part.kind === "tools" && !!part.runningCallIds?.size) as ToolPart | undefined
@@ -211,51 +210,86 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean }) {
         <Show when={props.live}><ProcessPreview {...props} open={open()} /></Show>
         <DisclosurePanel id={contentId} data-process-content="" role="region" aria-label={label()} expanded={open()} trigger={() => trigger}
           class="process-activity-content">
-          <div class="process-activity-content-body">
-            <div class="-mx-3.5 flex flex-col gap-2">
-              <For each={props.item.parts} keyed={false}>{(part, index) => {
-                const reasoning = () => {
-                  const value = part()
-                  return value.kind === "reasoning" ? value : undefined
-                }
-                const toolDetails = () => {
-                  const value = part()
-                  return value.kind === "tools" ? value : undefined
-                }
-                return (
-                  <Switch>
-                    <Match when={reasoning()}>{(thought) => (
-                      <Reasoning part={thought()} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
-                    )}</Match>
-                    <Match when={toolDetails()}>{(tools) => (
-                      <div data-expansion-key={`tools-${tools().items[0]?.id}`}>
-                        <ToolActivity part={tools()} groupKey={`${props.item.key}:tools:${index}`}
-                          expandedSingle={count() === 1} active={props.item.active}
-                          disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
-                      </div>
-                    )}</Match>
-                  </Switch>
-                )
-              }}</For>
+          <Show when={showDetails()}>
+            <div class="process-activity-content-body">
+              <div class="-mx-3.5 flex flex-col gap-2">
+                <For each={props.item.parts} keyed={false}>{(part, index) => {
+                  const reasoning = () => {
+                    const value = part()
+                    return value.kind === "reasoning" ? value : undefined
+                  }
+                  const toolDetails = () => {
+                    const value = part()
+                    return value.kind === "tools" ? value : undefined
+                  }
+                  return (
+                    <Switch>
+                      <Match when={reasoning()}>{(thought) => (
+                        <Reasoning part={thought()} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
+                      )}</Match>
+                      <Match when={toolDetails()}>{(tools) => (
+                        <div data-expansion-key={`tools-${tools().items[0]?.id}`}>
+                          <ToolActivity part={tools()} groupKey={`${props.item.key}:tools:${index}`}
+                            expandedSingle={count() === 1} active={props.item.active}
+                            disclosure={props.disclosure} onPreviewImage={props.onPreviewImage} />
+                        </div>
+                      )}</Match>
+                    </Switch>
+                  )
+                }}</For>
+              </div>
             </div>
-          </div>
+          </Show>
         </DisclosurePanel>
       </Show>
     </div>
   )
 }
 
+function turnTokenCount(totalTokens: number | undefined, text: ReturnType<typeof createUiText>) {
+  return totalTokens === undefined ? null : text("turn_token_count", { count: totalTokens })
+}
+
+const FIRST_TURN_DETAIL_ROWS = 4
+const TURN_DETAIL_ROWS_PER_FRAME = 8
+
 function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   const text = createUiText()
   const contentId = createUniqueId()
   const open = () => props.disclosure.isOpen(props.item.key)
+  // Keep the inspected subtree for closing motion, focus and nested disclosure state.
+  const hasOpened = createMemo<boolean>((previous) => previous || open())
+  const [mountedRows, setMountedRows] = createSignal(FIRST_TURN_DETAIL_ROWS)
+  const revealRequested = () => props.revealTurnKey === props.item.key
+  const detailRows = createMemo(() => {
+    const rows = props.item.items
+    return revealRequested() || rows.length <= TURN_DETAIL_ROWS_PER_FRAME ? rows : rows.slice(0, mountedRows())
+  })
+  createEffect(() => [open(), props.item.items.length, revealRequested()] as const, ([expanded, size, reveal]) => {
+    if (reveal || size <= TURN_DETAIL_ROWS_PER_FRAME) {
+      // A direct jump needs the target immediately. Keep those rows once mounted.
+      setMountedRows((count) => Math.max(count, size))
+      return
+    }
+    if (!expanded || mountedRows() >= size) return
+    const append = () => {
+      const count = Math.min(size, mountedRows() + TURN_DETAIL_ROWS_PER_FRAME)
+      setMountedRows(count)
+      if (count < size) frame = requestAnimationFrame(append)
+    }
+    // Give the initial content one paint before preparing the rest.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(append) })
+    return () => cancelAnimationFrame(frame)
+  })
   let trigger!: HTMLButtonElement
   const detail = createMemo(() => {
-    const { startedAt, finishedAt, toolCalls } = props.item
-    const elapsed = startedAt !== null && finishedAt !== null ? formatElapsedDuration(finishedAt - startedAt, text) : null
-    if (elapsed) return toolCalls > 0 ? text("turn_collapse_processed_with_tools", { v0: elapsed, count: toolCalls })
-      : text("processed_db5f0926", { v0: elapsed })
-    return toolCalls > 0 ? text("process_tool_count", { count: toolCalls }) : text("process_activity")
+    const { durationMs, totalTokens, toolCalls } = props.item
+    const elapsed = durationMs === undefined ? null : formatElapsedDuration(durationMs, text)
+    const activity = elapsed
+      ? (toolCalls > 0 ? text("turn_collapse_processed_with_tools", { v0: elapsed, count: toolCalls })
+        : text("processed_db5f0926", { v0: elapsed }))
+      : (toolCalls > 0 ? text("process_tool_count", { count: toolCalls }) : text("process_activity"))
+    return [activity, turnTokenCount(totalTokens, text)].filter(Boolean).join(" · ")
   })
   return (
     <div data-turn-collapse={props.item.key} data-expansion-key={props.item.key}>
@@ -263,14 +297,16 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
         aria-label={detail()} class="flex w-full items-center gap-3 py-1 text-xs text-muted-foreground"
         onClick={() => props.disclosure.toggle(props.item.key)}>
         <span class="h-px flex-1 bg-border" aria-hidden="true" />
-        <span class="whitespace-nowrap" data-turn-brief="">{detail()}</span>
+        <span class="min-w-0 text-center tabular-nums" data-turn-brief="">{detail()}</span>
         <ChevronRight class={cn("size-3 shrink-0", open() && "rotate-90")} aria-hidden="true" />
         <span class="h-px flex-1 bg-border" aria-hidden="true" />
       </button>
       <DisclosurePanel id={contentId} expanded={open()} trigger={() => trigger} class="turn-collapse-content">
-        <div class="flex flex-col gap-2 pt-1">
-          <For each={props.item.items} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} />}</For>
-        </div>
+        <Show when={hasOpened()}>
+          <div class="flex flex-col gap-2 pt-1">
+            <For each={detailRows()} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} deferProcessDetails />}</For>
+          </div>
+        </Show>
       </DisclosurePanel>
     </div>
   )
@@ -290,6 +326,16 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
   </Show>
   const runtimeNotice = createMemo(() => messageRuntimeNotice(props.item.m))
+  const noticeTitle = () => {
+    const summary = runtimeNotice()?.summary
+    return summary?.name ?? text(summary?.kind === "test" ? "background_command_test_title"
+      : summary?.kind === "script" ? "background_command_script_title" : "runtime_notice_background_exec_title_1b8a7ef0")
+  }
+  const noticeIcon = () => (
+    <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground" aria-hidden="true">
+      <Terminal class="size-4" />
+    </span>
+  )
   return (
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
@@ -302,22 +348,45 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
                 onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
             }>
               {(notice) => (
-                <div data-runtime-notice={notice().runtimeKind}
-                  class="flex items-start gap-2.5 rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5 text-sm text-muted-foreground">
-                  <Terminal class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                  <div class="min-w-0 flex-1">
-                    <div class="font-medium text-foreground">{text("runtime_notice_background_exec_title_1b8a7ef0")}</div>
-                    <div class="mt-0.5">{text("runtime_notice_background_exec_body_c90c9f52")}</div>
-                    <Show when={notice().execSessionId}>{(handle) => (
-                      <div class="mt-1 break-all font-mono text-xs opacity-70">
-                        {text("runtime_notice_background_exec_handle_0f9a6d34", { v0: handle() })}
+                <Show when={props.onInspectBackgroundCommand && validBackgroundCommandIdentity(notice().execSessionId, notice().runId)}
+                  fallback={
+                    <div data-runtime-notice={notice().runtimeKind}
+                      class="flex items-start gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5">
+                      {noticeIcon()}
+                      <div class="min-w-0 flex-1 text-sm">
+                        <p class="font-medium">{noticeTitle()}</p>
+                        <Show when={notice().execSessionId}>{(handle) => (
+                          <p class="mt-0.5 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                            {text("runtime_notice_background_exec_handle_0f9a6d34", { v0: handle() })}
+                          </p>
+                        )}</Show>
                       </div>
-                    )}</Show>
-                  </div>
-                </div>
+                    </div>
+                  }>
+                  <button type="button" data-runtime-notice={notice().runtimeKind}
+                    aria-label={text("background_command_inspect_named", { name: noticeTitle() })} aria-haspopup="dialog"
+                    class="flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card px-3 py-2.5 text-start transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={(event) => props.onInspectBackgroundCommand?.(notice(), event.currentTarget)}>
+                    {noticeIcon()}
+                    <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                      <span data-background-command-name="" class="block text-sm font-medium">{noticeTitle()}</span>
+                      <span class="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+                        <Show when={notice().summary?.name && notice().summary?.kind !== "command"}>
+                          <span>{text(notice().summary?.kind === "test" ? "background_command_test_title" : "background_command_script_title")}</span>
+                          <span aria-hidden="true">·</span>
+                        </Show>
+                        <span>{text("background_command_inspect")}</span>
+                      </span>
+                    </span>
+                    <ChevronRight class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                </Show>
               )}
             </Show>
           </div>
+          <Show when={turnTokenCount(props.item.totalTokens, text)}>
+            {(detail) => <div data-turn-stats="" class="mt-1 px-3.5 text-xs text-muted-foreground tabular-nums">{detail()}</div>}
+          </Show>
           <Show when={!user()}>{actions()}</Show>
         </div>
       }>
@@ -327,7 +396,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   )
 }
 
-export function RenderHistoryRow(props: RowActions & { item: DisplayItem; live?: boolean }) {
+export function RenderHistoryRow(props: RowActions & { item: DisplayItem; live?: boolean; deferProcessDetails?: boolean }) {
   return (
     <Switch>
       <Match when={props.item.kind === "collapsedTurn" ? props.item : undefined}>{(turn) => (
@@ -335,7 +404,7 @@ export function RenderHistoryRow(props: RowActions & { item: DisplayItem; live?:
       )}</Match>
       <Match when={props.item.kind === "process" ? props.item : undefined}>{(process) => (
         <>
-          <Process {...props} item={process()} />
+          <Process {...props} item={process()} deferDetails={props.deferProcessDetails} />
           {props.afterProcess?.(process().key)}
         </>
       )}</Match>

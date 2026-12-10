@@ -315,6 +315,28 @@ test("navigation-armed observer retains main navigation HTTP and transport failu
   expect(observation.failedRequests).toEqual(["GET http://localhost/ failed transport"]);
 });
 
+test("an unfinished fetch from a committed browser document fails the drain", async ({ page }) => {
+  const origin = "http://request-observation.test";
+  const pendingUrl = `${origin}/api/v1/history/unfinished?token=fixture-only`;
+  await page.route(`${origin}/`, (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<!doctype html><link rel="icon" href="data:,"><title>Request observation</title>',
+  }));
+  let heldRequest: Route | undefined;
+  await page.route(pendingUrl, (route) => { heldRequest = route; });
+  await page.goto(origin);
+  const observation = observePage(page, "committed document", { drainTimeoutMs: 50 });
+  try {
+    await page.evaluate((url) => { void fetch(url).catch(() => {}); }, pendingUrl);
+    await expect.poll(() => heldRequest !== undefined).toBe(true);
+    await expect(observation.stop()).rejects.toThrow(
+      "pending requests: 1 [GET http://request-observation.test/api/v1/history/unfinished]",
+    );
+  } finally {
+    await heldRequest?.abort();
+  }
+});
+
 for (const unfinished of ["request", "body"] as const) {
   test(`unfinished owned ${unfinished} fails explicitly with bounded redacted diagnostics`, async () => {
     const events = new EventEmitter();

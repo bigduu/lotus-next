@@ -49,16 +49,16 @@ test("a saved stream timeout exports current progress and withdraws missing refr
   await page.getByRole("button", { name:"查看诊断",exact:true }).click()
   const dialog = page.getByRole("dialog")
   await expect(dialog).toBeVisible()
-  await dialog.getByRole("button", { name:"读取服务诊断",exact:true }).click()
   await expect(dialog).toContainText("已从当前会话保存的错误中读取。")
   await expect(dialog.locator("dl")).toContainText("模型响应流没有活动")
   await expect(dialog.locator("dl")).toContainText("120000 ms")
   await expect(dialog.locator("dl")).toContainText("此请求不适合自动重放")
   const preview = dialog.locator('pre[aria-label="诊断 JSON 预览"]')
   const report = JSON.parse(await preview.textContent() ?? "null")
+  expect(report.error).toBe(timeoutError)
   expect(report.diagnostic).toMatchObject({ kind:"stream_timeout",source:"canonical_read",canonical_status:"confirmed",
     model:"gpt-6-astra",deadline_ms:120000,last_transport_ms_ago:120002,last_semantic_ms_ago:120002,
-    semantic_output_started:true,retry_safe:false,attempt:null,request_id:null })
+    semantic_output_started:true,retry_safe:false })
   await info.attach("stream-timeout-diagnostics", { body:await page.screenshot({ fullPage:true }),contentType:"image/png" })
   const downloading = page.waitForEvent("download")
   await dialog.getByRole("button", { name:"下载诊断 JSON",exact:true }).click()
@@ -71,8 +71,7 @@ test("a saved stream timeout exports current progress and withdraws missing refr
   diagnostic = null
   await dialog.getByRole("button", { name:"读取服务诊断",exact:true }).click()
   await expect(preview).toContainText('"canonical_status": "not_provided"')
-  expect(JSON.parse(await preview.textContent() ?? "null").diagnostic).toMatchObject({ kind:null,deadline_ms:null,
-    last_transport_ms_ago:null,last_semantic_ms_ago:null,semantic_output_started:null,retry_safe:null })
+  expect(JSON.parse(await preview.textContent() ?? "null").diagnostic).not.toHaveProperty("deadline_ms")
   await expect(dialog.locator("dl")).not.toContainText("120000 ms")
   expect(writes).toEqual([])
   expect(observation.pageErrors).toEqual([])

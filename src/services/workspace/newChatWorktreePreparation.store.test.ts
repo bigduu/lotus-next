@@ -27,6 +27,7 @@ beforeEach(() => {
   runtime.store = store
   store.setState({ projects: { p1: manifest(1) }, activeProjectId: "p1" })
   vi.spyOn(projectService, "getProject").mockResolvedValue(manifest(1))
+  vi.spyOn(worktreeService, "list").mockResolvedValue({ project_id: "p1", default_root: "/trees", repositories: [] })
   vi.spyOn(worktreeService, "create").mockResolvedValue({ path })
   vi.spyOn(projectService, "bindWorkspace").mockResolvedValue(manifest(2, true))
 })

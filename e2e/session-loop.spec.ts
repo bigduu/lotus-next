@@ -152,7 +152,7 @@ test("sends a natural loop prompt unchanged after confirming support in an idle 
     expect(route.request().method()).toBe("POST")
     expect(route.request().postDataJSON()).toMatchObject({ session_id: sessionId, message: prompt })
     requests.push("chat")
-    return route.fulfill({ json: { session_id: sessionId, message_id: "spoken-loop-user", status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, message_id: "spoken-loop-user", status: "started", run_id: "spoken-loop-run" } })
   })
   await page.route(`**/api/v1/execute/${sessionId}`, (route) => {
     expect(route.request().method()).toBe("POST")
@@ -172,7 +172,7 @@ test("sends a natural loop prompt unchanged after confirming support in an idle 
   await page.keyboard.insertText("每隔五分钟检查构建")
   await expectComposerText(input, prompt)
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
-  await expect.poll(() => requests.filter((request) => request !== "loop status")).toEqual(["chat", "execute"])
+  await expect.poll(() => requests.filter((request) => request !== "loop status")).toEqual(["chat"])
   expect(requests.slice(beforeSubmit, requests.indexOf("chat"))).toContain("loop status")
   await expectComposerText(input, "")
   expect(observation.pageErrors).toEqual([])

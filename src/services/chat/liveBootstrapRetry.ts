@@ -43,8 +43,8 @@ export async function readLiveBootstrapOffer(sessionId: string, offerTimeoutMs: 
 /** Confirmation selects the original run and cannot change model or input. */
 export async function confirmLiveBootstrapOffer(sessionId: string, runId: string): Promise<void> {
   if (!isRetryRunId(runId)) throw new Error("Invalid retry run identity")
-  const result = await apiClient.postOnce<unknown>(`execute/${encodeURIComponent(sessionId)}`,
-    { upstream_retry: { mode: "until_cancelled" } }, { headers: { "Bamboo-Run-Id": runId } })
+  const result = await apiClient.postOnce<unknown>("chat",
+    { action: "resume", session_id: sessionId, execution: { upstream_retry: { mode: "until_cancelled" } } }, { headers: { "Bamboo-Run-Id": runId } })
   if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("Invalid retry confirmation")
   const value = result as Record<string, unknown>
   if (value.session_id !== sessionId || value.run_id !== runId || value.status !== "retry_continuing")

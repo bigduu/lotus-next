@@ -1,10 +1,20 @@
-import { bundledLanguages, bundledLanguagesInfo, createHighlighter, type BundledLanguage, type ThemedToken } from "shiki"
+import type { BundledLanguage, ThemedToken } from "shiki"
+import { createBundledHighlighter } from "shiki/core"
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript"
+import { bundledLanguages, bundledLanguagesInfo } from "shiki/langs"
 
 export type HighlightedCode = readonly (readonly ThemedToken[])[]
 
 const themes = { light: "github-light", dark: "github-dark-default" } as const
 const engine = createJavaScriptRegexEngine({ forgiving: true })
+const createHighlighter = createBundledHighlighter({
+  langs: bundledLanguages,
+  themes: {
+    [themes.light]: () => import("@shikijs/themes/github-light"),
+    [themes.dark]: () => import("@shikijs/themes/github-dark-default"),
+  },
+  engine: () => engine,
+})
 const aliases = new Map(bundledLanguagesInfo.flatMap(({ id, aliases }) => aliases?.map((alias) => [alias, id] as const) ?? []))
 
 let highlighterRequest: ReturnType<typeof createHighlighter> | undefined
@@ -15,7 +25,7 @@ const maxCachedLength = 16_384
 
 function getHighlighter() {
   if (!highlighterRequest) {
-    const request = createHighlighter({ themes: [themes.light, themes.dark], langs: [], engine })
+    const request = createHighlighter({ themes: [themes.light, themes.dark], langs: [] })
     highlighterRequest = request
     void request.catch(() => { if (highlighterRequest === request) highlighterRequest = undefined })
   }

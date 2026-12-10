@@ -65,8 +65,7 @@ async function startCaretFixture(page: Page, history: readonly unknown[] = []) {
       if (frame.type === "subscribe" && frame.ch === `agent.${SESSION_ID}`) subscribed = true
     })
   })
-  await page.route("**/api/v1/chat", (route) => route.fulfill({ json: { session_id: SESSION_ID, status: "success" } }))
-  await page.route(`**/api/v1/execute/${SESSION_ID}`, (route) => {
+  await page.route("**/api/v1/chat", (route) => {
     running = true
     return route.fulfill({ json: { status: "started", session_id: SESSION_ID } })
   })

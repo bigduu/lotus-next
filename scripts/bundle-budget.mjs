@@ -111,15 +111,17 @@ export const BUNDLE_BUDGET = Object.freeze({
   // 2026-11-01 (#518): the turn-collapse divider composed on #494 moves the
   // measured gzip reduction to -4.80%; the floor follows by the same smallest
   // 0.1% step.
-  // 2026-11-01 (release): the published build stamps the real version into the
-  // bundle (0.0.0 locally, 2026.11.x in publication), which measured -4.80%
-  // against the -4.8% floor and failed the 2026.11.1 publication. The floor
-  // follows by the minimum 0.1% step to keep the accepted #518 increment.
-  minimumGzipReduction: -0.049,
+  // The 2026.11.1 stamped build exposed rounding at this boundary.
+  // The original floor permits up to 594,721 gzip bytes.
+  minimumGzipReduction: -0.048,
   // Preserve #254's accepted CSS ceilings, verified by the composed build above.
   cssRawBytes: 109_000,
   cssGzipBytes: 18_500,
 })
+
+// #270 measures the extra static imports for code highlighting after startup and plain Markdown.
+// The two fixed themes and selected grammar are loaded separately.
+export const CODE_HIGHLIGHTING_BUDGET = Object.freeze({ rawBytes: 200_000, gzipBytes: 64_000 })
 
 const optionalFeatureEntries = Object.freeze([
   { label: "ProjectWorkBoard", source: "src/solid/project-work/ProjectWorkBoard.tsx" },
@@ -395,10 +397,20 @@ export function analyzeBundleBudget(distDirectory = defaultDistDirectory) {
     (packageName) => !settingsOwnedPackages.includes(packageName),
   )
   const assistantMarkdown = optionalFeatures.find((feature) => feature.label === "AssistantMarkdown")
-  const assistantMarkdownPackages = assistantMarkdown
-    ? [...new Set([...collectStaticClosure(manifest, [assistantMarkdown.key])]
-      .flatMap((key) => readChunkOwnership(manifest[key].file).packages))].sort()
-    : []
+  const highlightCode = optionalFeatures.find((feature) => feature.label === "highlightCode")
+  if (!assistantMarkdown || !highlightCode) throw new Error("Markdown feature ownership is incomplete.")
+  const assistantMarkdownFiles = [...collectStaticClosure(manifest, [assistantMarkdown.key])]
+    .map((key) => manifest[key].file)
+  const assistantMarkdownPackages = [...new Set(assistantMarkdownFiles.flatMap((file) =>
+    readChunkOwnership(file).packages,
+  ))].sort()
+  const alreadyLoadedFiles = new Set([...closureFiles, ...assistantMarkdownFiles])
+  const highlightingFiles = new Set([...collectStaticClosure(manifest, [highlightCode.key])]
+    .map((key) => manifest[key].file)
+    .filter((file) => !alreadyLoadedFiles.has(file)))
+  const codeHighlighting = sumSizes([...highlightingFiles].map((file) =>
+    deterministicSizes(assetFile(distDirectory, file)),
+  ))
   const rootKey = Object.entries(manifest).find(([, manifestEntry]) =>
     manifestEntry.src === "src/solid/shell/SolidApp.tsx"
   )?.[0]
@@ -429,10 +441,13 @@ export function analyzeBundleBudget(distDirectory = defaultDistDirectory) {
     optionalFeatures,
     javascript,
     css,
+    codeHighlighting,
   }
 }
 
 const percent = (value) => `${(value * 100).toFixed(2)}%`
+const maximumBytesAtReduction = (baselineBytes, minimumReduction) =>
+  Math.floor(baselineBytes * (1 - minimumReduction))
 
 export function findBundleBudgetViolations(report) {
   const violations = []
@@ -489,12 +504,12 @@ export function findBundleBudgetViolations(report) {
     }
   }
 
-  const rawReduction =
-    (BUNDLE_BASELINE.javascriptRawBytes - report.javascript.rawBytes) /
-    BUNDLE_BASELINE.javascriptRawBytes
-  const gzipReduction =
-    (BUNDLE_BASELINE.javascriptGzipBytes - report.javascript.gzipBytes) /
-    BUNDLE_BASELINE.javascriptGzipBytes
+  const rawReductionLimit = maximumBytesAtReduction(
+    BUNDLE_BASELINE.javascriptRawBytes, BUNDLE_BUDGET.minimumRawReduction,
+  )
+  const gzipReductionLimit = maximumBytesAtReduction(
+    BUNDLE_BASELINE.javascriptGzipBytes, BUNDLE_BUDGET.minimumGzipReduction,
+  )
 
   if (report.javascript.rawBytes > BUNDLE_BUDGET.javascriptRawBytes) {
     violations.push(
@@ -506,14 +521,14 @@ export function findBundleBudgetViolations(report) {
       `Startup JavaScript gzip size ${report.javascript.gzipBytes} exceeds ${BUNDLE_BUDGET.javascriptGzipBytes}.`,
     )
   }
-  if (rawReduction < BUNDLE_BUDGET.minimumRawReduction) {
+  if (report.javascript.rawBytes > rawReductionLimit) {
     violations.push(
-      `Startup JavaScript raw reduction ${percent(rawReduction)} is below ${percent(BUNDLE_BUDGET.minimumRawReduction)}.`,
+      `Startup JavaScript raw size ${report.javascript.rawBytes} bytes exceeds the ${rawReductionLimit} byte limit for a minimum reduction of ${percent(BUNDLE_BUDGET.minimumRawReduction)} from ${BUNDLE_BASELINE.javascriptRawBytes} bytes.`,
     )
   }
-  if (gzipReduction < BUNDLE_BUDGET.minimumGzipReduction) {
+  if (report.javascript.gzipBytes > gzipReductionLimit) {
     violations.push(
-      `Startup JavaScript gzip reduction ${percent(gzipReduction)} is below ${percent(BUNDLE_BUDGET.minimumGzipReduction)}.`,
+      `Startup JavaScript gzip size ${report.javascript.gzipBytes} bytes exceeds the ${gzipReductionLimit} byte limit for a minimum reduction of ${percent(BUNDLE_BUDGET.minimumGzipReduction)} from ${BUNDLE_BASELINE.javascriptGzipBytes} bytes.`,
     )
   }
   if (report.css.rawBytes > BUNDLE_BUDGET.cssRawBytes) {
@@ -522,6 +537,16 @@ export function findBundleBudgetViolations(report) {
   if (report.css.gzipBytes > BUNDLE_BUDGET.cssGzipBytes) {
     violations.push(
       `Startup CSS gzip size ${report.css.gzipBytes} exceeds ${BUNDLE_BUDGET.cssGzipBytes}.`,
+    )
+  }
+  if (report.codeHighlighting.rawBytes > CODE_HIGHLIGHTING_BUDGET.rawBytes) {
+    violations.push(
+      `Code highlighting static JavaScript raw size ${report.codeHighlighting.rawBytes} exceeds ${CODE_HIGHLIGHTING_BUDGET.rawBytes}.`,
+    )
+  }
+  if (report.codeHighlighting.gzipBytes > CODE_HIGHLIGHTING_BUDGET.gzipBytes) {
+    violations.push(
+      `Code highlighting static JavaScript gzip size ${report.codeHighlighting.gzipBytes} exceeds ${CODE_HIGHLIGHTING_BUDGET.gzipBytes}.`,
     )
   }
 
@@ -539,6 +564,7 @@ export function formatBundleBudgetReport(report) {
   return [
     `Ordinary-chat startup JS: ${report.javascript.rawBytes} raw / ${report.javascript.gzipBytes} gzip (${percent(rawReduction)} raw, ${percent(gzipReduction)} gzip reduction vs historical pre-editor baseline).`,
     `Initial CSS: ${report.css.rawBytes} raw / ${report.css.gzipBytes} gzip.`,
+    `Additional static code highlighting JS: ${report.codeHighlighting.rawBytes} raw / ${report.codeHighlighting.gzipBytes} gzip.`,
     `Settings feature: ${settings?.file ?? "missing"}; startup closure: ${report.closureFiles.join(", ")}.`,
   ].join("\n")
 }

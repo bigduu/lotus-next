@@ -52,7 +52,7 @@ test("creation and message-free Root switches survive reload and typed rejection
     const body = route.request().postDataJSON() as Record<string, unknown>; chats.push(body)
     if (body.session_id) { expect(body.root_orchestration_only).toBeUndefined(); expect(body.thinking_mode).toBeUndefined() }
     else { created = true; durable = body.root_orchestration_only === true }
-    return route.fulfill({ json: { session_id: sessionId, status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started" } })
   })
   await page.route(`**/api/v1/sessions/${sessionId}/root-mode-operations/**`, (route) => {
     const path = new URL(route.request().url()).pathname.split("/")
@@ -73,7 +73,6 @@ test("creation and message-free Root switches survive reload and typed rejection
       code: "root_orchestration_incompatible_mode", message: "Exit legacy PlanMode before enabling Root mode",
     } } }) : route.fulfill({ json: receipt })
   })
-  await page.route(`**/api/v1/execute/${sessionId}`, (route) => route.fulfill({ json: { status: "started", session_id: sessionId } }))
 
   await page.goto(standaloneScenario.entryUrl)
   const mode = modelEffortPicker(page)
@@ -296,7 +295,7 @@ test("a timed-out mode operation recovers after reload without chat replay", asy
   })
   await page.route("**/api/v1/chat", (route) => {
     chats += 1; expect(route.request().postDataJSON().root_orchestration_only).toBeUndefined()
-    return route.fulfill({ json: { session_id: sessionId, status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started" } })
   })
   await page.route(`**/api/v1/execute/${sessionId}`, (route) => {
     executes += 1; return route.fulfill({ json: { status: "started", session_id: sessionId } })
@@ -324,7 +323,7 @@ test("a timed-out mode operation recovers after reload without chat replay", asy
   expect(chats).toBe(0); expect(executes).toBe(0)
   await composer.fill("continue after terminal recovery")
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
-  await expect.poll(() => chats).toBe(1); await expect.poll(() => executes).toBe(1)
+  await expect.poll(() => chats).toBe(1); expect(executes).toBe(0)
   expect(await page.locator("html").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
   const recoveredScreenshot = testInfo.outputPath("root-mode-recovered-after-reload.png")
   await page.screenshot({ path: recoveredScreenshot })
@@ -449,7 +448,7 @@ test("selected Skill runs in Ultra with no mode switch", async ({ page }, info) 
   })
   await page.route("**/api/v1/chat", (route) => {
     requests.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: sessionId, status: "success" } })
+    return route.fulfill({ json: { session_id: sessionId, status: "started" } })
   })
   await page.goto(standaloneScenario.entryUrl)
   await expectModeStatus(page, "服务器已确认 Ultra 编排")
@@ -464,7 +463,8 @@ test("selected Skill runs in Ultra with no mode switch", async ({ page }, info) 
   expect(requests).toHaveLength(0)
   await composer.fill("Apply the selected Skill")
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
-  await expect.poll(() => executions).toBe(1)
+  await expect.poll(() => requests.length).toBe(1)
+  expect(executions).toBe(0)
   expect(requests).toHaveLength(1)
   expect(requests[0]).toMatchObject({ session_id: sessionId, selected_skill_ids: [skill.id] })
   expect(requests[0]).not.toHaveProperty("root_orchestration_only")

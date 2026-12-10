@@ -10,7 +10,7 @@ import RunSession from "./WorkflowRunsContent"
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  return { ArrowLeft: Icon, Plus: Icon }
+  return { ArrowLeft: Icon, Check: Icon, ChevronDown: Icon, Plus: Icon, RefreshCw: Icon, Search: Icon, X: Icon }
 })
 
 // Chromium covers the real responsive portal/Escape path. Exercise the
@@ -98,9 +98,13 @@ function button(label: string) {
   return found
 }
 async function click(element: HTMLElement) { await settle(() => element.click()) }
-async function choose(revision = 7) {
-  const select = body().querySelector<HTMLSelectElement>("select")!
-  await settle(() => { select.value = `user:review:${revision}`; select.dispatchEvent(new Event("change", { bubbles: true })) })
+async function choose(revision = 7, source: WorkflowCatalogEntry["source"] = "user") {
+  await click(button("选择编排"))
+  const detail = `${uiText(`workflow_picker_source_${source}`)} · r${revision}`
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find((item) => item.getAttribute("aria-disabled") !== "true" && item.textContent?.includes(detail))
+  if (!option) throw new Error(`Missing enabled workflow: ${detail}`)
+  await click(option)
 }
 async function args(value: string) {
   const field = body().querySelector<HTMLTextAreaElement>("textarea")!
@@ -111,6 +115,26 @@ async function args(value: string) {
 }
 
 describe("Workflow Run loading boundary", () => {
+  it("receives Escape on the panel when initial focus on Close has not landed", async () => {
+    const opener = document.body.appendChild(document.createElement("button"))
+    opener.focus()
+    const focus = HTMLElement.prototype.focus
+    const delayedClose = vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options) {
+      if (!this.matches('[data-slot="responsive-dialog-close"]')) focus.call(this, options)
+    })
+    try {
+      const { close, unmount } = await mount()
+      expect(document.activeElement).toBe(body())
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+      expect(close).toHaveBeenCalledOnce()
+      unmount()
+      await vi.waitFor(() => expect(document.activeElement).toBe(opener))
+    } finally {
+      delayedClose.mockRestore()
+      opener.remove()
+    }
+  })
+
   it("shows the focused, dismissable shell during loading and never mounts content after close", async () => {
     const pending = deferred<Awaited<ReturnType<WorkflowRunsContentLoader>>>()
     const loadContent = vi.fn(() => pending.promise)
@@ -180,27 +204,54 @@ describe("Workflow Run dialog", () => {
     await settle(() => { start.click(); start.click() })
     expect(mocks.start).toHaveBeenCalledExactlyOnceWith("primary", { entry, argsText: '{"file":"docs/one.md"}' })
     expect(body().querySelector<HTMLTextAreaElement>("textarea")!.disabled).toBe(true)
-    expect(body().querySelector<HTMLSelectElement>("select")!.disabled).toBe(true)
+    expect(button("选择编排").disabled).toBe(true)
     mocks.list.mockResolvedValue([snapshot()])
     await settle(() => pending.resolve(snapshot()))
     expect(body().textContent).toContain("运行中")
     expect(body().textContent).toContain("已跳过")
     expect(body().textContent).toContain("金额用量：未计量")
   })
-  it("preserves exact revision and arguments after catalog refresh and a rejected start", async () => {
+  it("keeps a removed revision's arguments and requires an available revision before starting", async () => {
     mocks.start.mockRejectedValue(new ApiError("PRIVATE_PATH_TOKEN", 400, "Bad"))
     await mount(); await choose(); await args('{"file":"keep/me.md"}')
-    mocks.catalog.mockResolvedValue({ revision: 2, entries: [{ ...entry, revision: 8 }] })
+    const updatedEntry = { ...entry, revision: 8 }
+    mocks.catalog.mockResolvedValue({ revision: 2, entries: [updatedEntry] })
     await click(button("刷新"))
-    expect(body().querySelector<HTMLSelectElement>("select")!.value).toBe("user:review:7")
+    expect(button("选择编排").textContent).toContain("用户 · r7")
     expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe('{"file":"keep/me.md"}')
+    expect(button("启动运行").disabled).toBe(true)
+    expect(body().textContent).toContain(uiText("workflow_run_revision_unavailable"))
+    expect(mocks.start).not.toHaveBeenCalled()
+    await choose(8); expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("{}")
+    await args('{"file":"new.md"}')
     await click(button("启动运行"))
-    expect(mocks.start).toHaveBeenCalledTimes(1)
-    expect(mocks.start.mock.calls[0][1].entry.revision).toBe(7)
+    expect(mocks.start).toHaveBeenCalledExactlyOnceWith("primary", { entry: updatedEntry, argsText: '{"file":"new.md"}' })
     expect(body().textContent).toContain("已保留选择")
     expect(body().textContent).not.toContain("PRIVATE_PATH_TOKEN")
-    expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe('{"file":"keep/me.md"}')
-    await choose(8); expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("{}")
+    expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe('{"file":"new.md"}')
+  })
+  it("keeps separate argument drafts when the active source changes at the same revision", async () => {
+    const projectEntry: WorkflowCatalogEntry = { ...entry, source: "project" }
+    const { render } = await mount()
+    await choose(); await args('{"file":"user.md"}')
+    mocks.catalog.mockResolvedValue({ revision: 2, entries: [{ ...entry, winner: false }, projectEntry] })
+    await click(button("刷新"))
+    expect(button("启动运行").disabled).toBe(true)
+    await choose(7, "project")
+    expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("{}")
+    await args('{"file":"project.md"}')
+
+    mocks.catalog.mockResolvedValue({ revision: 3, entries: [entry, { ...projectEntry, winner: false }] })
+    await click(button("刷新"))
+    expect(button("启动运行").disabled).toBe(true)
+    await choose()
+    expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe('{"file":"user.md"}')
+    expect(button("启动运行").disabled).toBe(false)
+
+    await render("other")
+    await choose()
+    expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("{}")
+    expect(mocks.start).not.toHaveBeenCalled()
   })
   it.each([
     { cost: 50, limit: 2000, expected: "50/2000" },
@@ -223,7 +274,7 @@ describe("Workflow Run dialog", () => {
     expect(body().textContent).toContain("编排状态已变化")
     expect(body().textContent).not.toContain("此运行已结束")
     expect(body().textContent).not.toContain("PRIVATE_CONFLICT")
-    expect(body().querySelector<HTMLSelectElement>("select")!.value).toBe("user:review:7")
+    expect(button("选择编排").textContent).toContain("用户 · r7")
     expect(body().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe('{"file":"keep/me.md"}')
     expect(mocks.start).toHaveBeenCalledTimes(1)
   })

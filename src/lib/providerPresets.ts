@@ -4,10 +4,8 @@ import type { NewProviderKind } from "@shared/types/providerConfig"
 /**
  * Vendor presets for the provider InstanceEditor.
  *
- * Picking a preset only prefills the form (provider type + base URL, label if
- * empty) and surfaces suggested model ids as the model input's placeholder —
- * nothing about the selection itself is persisted, and the saved config shape
- * is unchanged.
+ * Picking a preset fills the draft's provider type and base URL and suggests
+ * a name for a new provider. Suggested model IDs appear as a placeholder.
  *
  * Preset data intentionally mirrors the legacy lotus vendor-preset catalog so
  * both frontends stay in sync. Every base URL below was verified against the

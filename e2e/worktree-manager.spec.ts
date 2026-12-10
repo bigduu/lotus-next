@@ -73,7 +73,7 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
     }
     if (path === "/api/v1/chat" && request.method() === "POST") {
       chats.push(request.postDataJSON())
-      return route.fulfill({ json: { session_id: "all-surface-session", status: "success" } })
+      return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
     }
     await route.fallback()
   })
@@ -107,7 +107,9 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
   await expect(directoryName).toHaveValue("task")
   await expect(branchName).toHaveValue("feature/task")
 
-  await dialog.getByLabel("源仓库", { exact: true }).selectOption("/repo/tools")
+  const repository = dialog.getByRole("button", { name: "源仓库", exact: true })
+  await repository.click()
+  await dialog.getByRole("listbox", { name: "源仓库", exact: true }).getByText("/repo/tools", { exact: true }).click()
   await dialog.getByLabel("项目 worktree 根目录", { exact: true }).fill("/Volumes/Project/worktrees")
   await dialog.getByRole("button", { name: "保存", exact: true }).nth(1).click()
   await expect(dialog.getByLabel("本次创建的根目录", { exact: true })).toHaveValue("/Volumes/Project/worktrees")
@@ -117,7 +119,7 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
   const checkout = dialog.getByRole("article", { name: target, exact: true })
   await expect(checkout).toContainText("干净")
   expect(creates).toEqual([{ repository: "/repo/tools", root: "/Volumes/OneOff/worktrees", name: "task", branch: "feature/task" }])
-  await expect(dialog.getByLabel("源仓库", { exact: true })).toHaveValue("/repo/tools")
+  await expect(repository).toHaveAttribute("title", "/repo/tools")
   expect(preferences.project_roots!["project-a"]).toBe("/Volumes/Project/worktrees")
   expect(project.project_path).toBe("/repo")
   await page.screenshot({ path: info.outputPath("worktree-manager.png"), fullPage: true, animations: "disabled" })

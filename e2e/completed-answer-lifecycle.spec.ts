@@ -12,6 +12,25 @@ const prompts = ["Synthetic first question", "Synthetic first follow-up", "Synth
 const answers = ["Synthetic completed answer one.", "Synthetic completed answer two.", "Synthetic completed answer three."]
 const otherAnswer = "Synthetic other session answer."
 const monitoredHandle = "e9511561-7f99-4389-a7de-0c9e7a39ffe7"
+const monitoredRun = "fixture-background-run"
+const commandFailure = "fatal: artifact download failed"
+const testInvocation = {
+  summary: { kind: "test", name: "npm run test:unit" },
+  command: "npm run test:unit -- --grep " + "lifecycle_case".repeat(8),
+  script: null,
+}
+const scriptPath = "./scripts/check-artifact.sh"
+const scriptInvocation = {
+  summary: { kind: "script", name: "check-artifact.sh" },
+  command: "bash " + scriptPath + " --format=json",
+  script: {
+    path: scriptPath,
+    content: ["#!/usr/bin/env bash", "set -euo pipefail", "artifact_sha256=" + "192fa87c".repeat(12),
+      'printf "Checking artifact %s\\n" "$artifact_sha256"'].join("\n"),
+    truncated: false,
+  },
+}
+const commandLog = ["Downloading build artifact…", `sha256:${"192fa87c".repeat(12)}`].join("\n")
 
 type FixtureMessage = {
   id: string; role: "user" | "assistant" | "tool"; content: string; created_at: string
@@ -44,7 +63,11 @@ const gate = () => {
   return { promise, release }
 }
 
-async function prepare(page: Page, options: { waitingForCommand?: boolean; commandStop?: "cancelled" | "unavailable" } = {}) {
+async function prepare(page: Page, options: {
+  waitingForCommand?: boolean
+  commandStop?: "cancelled" | "unavailable"
+  commandOutput?: "test" | "script" | "legacy" | "unconfirmed"
+} = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
@@ -52,15 +75,20 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     localStorage.setItem("copilot_ui_theme_v1", "light")
   })
   const observation = await installArtifactRuntime(page, standaloneScenario)
-  let waitingForCommand = Boolean(options.waitingForCommand || options.commandStop)
+  let waitingForCommand = Boolean(options.waitingForCommand || options.commandStop || options.commandOutput)
+  const invocation = options.commandOutput === "test" ? testInvocation : options.commandOutput === "script" ? scriptInvocation : null
+  let commandFailed = false, allowWelcome = true, heldWelcome: WebSocketRoute | undefined
+  const commandReadBirths: (string | undefined)[] = []
   const histories: Record<string, FixtureMessage[]> = {
     [primary]: waitingForCommand ? [item("wait-user", "user", prompts[0]), ...toolHistory(1)] : [],
     [other]: otherHistory,
   }
-  if (options.commandStop) {
+  if (options.commandStop || options.commandOutput) {
     histories[primary].push({
       ...item("command-wait", "assistant", "A command was transferred to background monitoring."),
-      metadata: { runtime_kind: "background_exec_wait", source: "runtime", exec_session_id: monitoredHandle },
+      metadata: { runtime_kind: "background_exec_wait", source: "runtime", exec_session_id: monitoredHandle,
+        ...(options.commandOutput ? { run_id: monitoredRun } : {}),
+        ...(invocation ? { background_exec_summary: invocation.summary } : {}) },
     })
   }
   let running = false, socket: WebSocketRoute | undefined, seq = 0, feedSeq = 0, subscriptions = 0
@@ -79,7 +107,7 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     ...(id === primary && waitingForCommand
       ? { last_run_status: "suspended", activity: "waiting_bash" }
       : { last_run_status: id === primary
-        ? running ? "running" : options.commandStop === "cancelled" ? "cancelled" : "completed"
+        ? running ? "running" : options.commandStop === "cancelled" ? "cancelled" : commandFailed ? "error" : "completed"
         : "completed" }),
     permission_mode: "default", has_pending_question: false, spawn_depth: 0, pinned: false,
     bypass_permissions: false, root_orchestration_only: false, thinking_mode: "standard", reasoning_effort: "medium",
@@ -92,7 +120,8 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
       const frame = JSON.parse(String(raw)) as { type?: string; ch?: string; session_id?: string }
       if (frame.type === "hello") {
         connections += 1
-        ws.send(JSON.stringify({ type: "welcome" }))
+        if (allowWelcome) ws.send(JSON.stringify({ type: "welcome" }))
+        else heldWelcome = ws
       }
       if (frame.type === "ping") ws.send(JSON.stringify({ type: "pong" }))
       if (frame.type === "stop" && frame.session_id) generationStops.push(frame.session_id)
@@ -107,6 +136,23 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
     const request = route.request(), url = new URL(request.url()), path = url.pathname
     const method = request.method()
     if (method !== "GET") writes.push({ path, body: request.postData() ? request.postDataJSON() : null })
+    if (options.commandOutput && method === "GET"
+      && path === `/api/v1/sessions/${primary}/runs/${monitoredRun}/background-commands/${monitoredHandle}`) {
+      commandReadBirths.push(request.headers()["bamboo-session-created-at"])
+      const unconfirmed = options.commandOutput === "unconfirmed"
+      return route.fulfill({ json: {
+        schema_version: 1, session_id: primary, session_created_at: at, run_id: monitoredRun,
+        command_id: monitoredHandle, observed_at: at,
+        ...(invocation ? { invocation } : {}),
+        observation: {
+          status: commandFailed ? "failed" : unconfirmed ? "unconfirmed" : "running",
+          exit_code: commandFailed ? 7 : null,
+          output: commandFailed || unconfirmed ? commandLog : "checking build cache",
+          last_output_at: at, finished_at: commandFailed ? at : null,
+          output_truncated: false, error: commandFailed || unconfirmed ? commandFailure : null,
+        },
+      } })
+    }
     if (options.commandStop && method === "POST" && path === `/api/v1/sessions/${primary}/background-command-wait/cancel`) {
       await commandStop.promise
       if (options.commandStop === "unavailable") return route.fulfill({ status: 404 })
@@ -153,13 +199,10 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
       expect(body).toMatchObject({ session_id: primary, message: prompts[index] })
       const messageId = `user-${index + 1}`
       histories[primary].push(item(messageId, "user", prompts[index]))
-      return route.fulfill({ json: { session_id: primary, status: "success", message_id: messageId } })
-    }
-    if (method === "POST" && path === `/api/v1/execute/${primary}`) {
       running = true
       const runId = `synthetic-run-${executions.length + 1}`
       executions.push(runId)
-      return route.fulfill({ json: { status: "started", session_id: primary, run_id: runId } })
+      return route.fulfill({ json: { status: "started", session_id: primary, run_id: runId, message_id: messageId } })
     }
     return route.fallback()
   })
@@ -169,6 +212,17 @@ async function prepare(page: Page, options: { waitingForCommand?: boolean; comma
   const emit = (event: object) => socket!.send(JSON.stringify({ ch: `agent.${primary}`, seq: ++seq, event }))
   return { observation, writes, executions, channels, emit, generationStops, releaseCommandStop: commandStop.release,
     get subscriptions() { return subscriptions },
+    commandReadBirths,
+    disconnectCommandReader() {
+      allowWelcome = false
+      return socket!.close({ code: 1012, reason: "fixture reader offline" })
+    },
+    reconnectCommandReader() {
+      allowWelcome = true
+      heldWelcome?.send(JSON.stringify({ type: "welcome" }))
+      heldWelcome = undefined
+    },
+    failCommandWhileAway() { commandFailed = true; waitingForCommand = false },
     get connections() { return connections },
     get delayedIndexRequests() { return delayedIndexRequests },
     holdSessionIndex() { holdIndex = true },
@@ -514,6 +568,96 @@ test("server-projected command wait keeps observation active and shows the right
   await page.screenshot({ path: info.outputPath("waiting-for-command.png") })
 })
 
+test("an unconfirmed background command still shows the captured output and error", async ({ page }) => {
+  await prepare(page, { commandOutput: "unconfirmed" })
+  await page.getByRole("button", { name: "查看命令详情 · 后台命令", exact: true }).click()
+  const detail = page.getByRole("dialog", { name: "命令详情" })
+  await expect(detail.getByRole("status")).toHaveText("命令状态待确认")
+  await expect(detail.getByText(commandFailure, { exact: true })).toBeVisible()
+  await expect(detail.locator("[data-background-command-output]")).toHaveText(commandLog)
+  await expect(detail.getByText("确认时间", { exact: true })).toHaveCount(0)
+})
+
+test("a background command exposes its saved failure after the reader reconnects and reloads", async ({ page }, info) => {
+  if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
+  const f = await prepare(page, { commandOutput: "script" })
+  const inspect = page.getByRole("button", { name: "查看命令详情 · check-artifact.sh", exact: true })
+  await expect(inspect).toHaveCount(1)
+  await expect(inspect.getByText("脚本", { exact: true })).toBeVisible()
+  await inspect.click()
+  const detail = page.getByRole("dialog", { name: "命令详情" })
+  const command = detail.locator("[data-background-command-invocation]")
+  const script = detail.locator("[data-background-command-script]")
+  await expect(command).toHaveText(scriptInvocation.command)
+  await expect(script).toBeHidden()
+  await detail.getByText("脚本内容", { exact: true }).click()
+  await expect(script).toHaveText(scriptInvocation.script.content)
+  await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
+
+  await f.disconnectCommandReader()
+  await expect(detail.getByText("上次确认的结果", { exact: true })).toBeVisible()
+  await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
+  await expect(script).toHaveText(scriptInvocation.script.content)
+  f.failCommandWhileAway()
+  f.reconnectCommandReader()
+  await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
+  await expect(detail.getByText(commandFailure, { exact: true })).toBeVisible()
+  await expect(page.locator('[role="alert"]').getByText("消息已发送，但生成中断", { exact: true })).toBeVisible()
+  await expect(page.getByText("思考中…", { exact: true })).toHaveCount(0)
+  const output = detail.locator("[data-background-command-output]")
+  await expect(output).toHaveText(commandLog)
+  for (const block of [command, output, script]) {
+    expect(await block.evaluate((element) => element.scrollWidth)).toBe(await block.evaluate((element) => element.clientWidth))
+  }
+  const dialogBox = await detail.boundingBox()
+  const outputBox = await output.boundingBox()
+  expect(outputBox!.x - dialogBox!.x).toBeGreaterThanOrEqual(12)
+  expect(dialogBox!.x + dialogBox!.width - outputBox!.x - outputBox!.width).toBeGreaterThanOrEqual(12)
+  await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
+  await expect(detail.getByText("上次确认的结果", { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("background-script-details.png"), animations: "disabled", scale: "css" })
+
+  await detail.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(inspect).toBeFocused()
+  await page.reload()
+  await inspect.click()
+  await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
+  await expect(command).toHaveText(scriptInvocation.command)
+  await detail.getByText("脚本内容", { exact: true }).click()
+  await expect(script).toHaveText(scriptInvocation.script.content)
+  expect(f.commandReadBirths.length).toBeGreaterThanOrEqual(3)
+  expect([...new Set(f.commandReadBirths)]).toEqual([at])
+  expect(f.executions).toEqual([])
+})
+
+for (const kind of ["test", "legacy"] as const) {
+  test("a background command card opens the recorded details (" + kind + ")", async ({ page }, info) => {
+    if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
+    const f = await prepare(page, { commandOutput: kind })
+    const title = kind === "test" ? testInvocation.summary.name : "后台命令"
+    const inspect = page.getByRole("button", { name: "查看命令详情 · " + title, exact: true })
+    await expect(inspect.locator("[data-background-command-name]")).toHaveText(title)
+    if (kind === "test") {
+      await expect(inspect.getByText("测试", { exact: true })).toBeVisible()
+      await page.screenshot({ path: info.outputPath("background-test-card.png"), animations: "disabled", scale: "css" })
+    }
+    expect(f.commandReadBirths).toHaveLength(0)
+    await inspect.click()
+    const detail = page.getByRole("dialog", { name: "命令详情" })
+    await expect(detail.getByText("checking build cache", { exact: true })).toBeVisible()
+    const command = detail.locator("[data-background-command-invocation]")
+    if (kind === "test") {
+      await expect(command).toHaveText(testInvocation.command)
+      expect(await command.evaluate((element) => element.scrollWidth)).toBe(await command.evaluate((element) => element.clientWidth))
+    } else {
+      await expect(command).toHaveCount(0)
+    }
+    await expect(detail.getByText("脚本内容", { exact: true })).toHaveCount(0)
+    await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
+    expect(f.executions).toEqual([])
+  })
+}
+
 for (const finishesOffline of [false, true]) {
   test(`a background wait stays unconfirmed through reconnect (finished offline=${finishesOffline})`, async ({ page }, info) => {
     const f = await prepare(page, { waitingForCommand: true })
@@ -798,8 +942,7 @@ test("completed answers survive compression, stale history, follow-ups, session 
 
   expect(f.executions).toEqual(["synthetic-run-1", "synthetic-run-2", "synthetic-run-3"])
   expect(f.writes.filter(({ path }) => path === "/api/v1/chat")).toHaveLength(3)
-  expect(f.writes.filter(({ path }) => path === `/api/v1/execute/${primary}`)).toHaveLength(3)
-  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat" && path !== `/api/v1/execute/${primary}`)).toEqual([])
+  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat")).toEqual([])
   expect(f.observation.pageErrors).toEqual([])
   expect(f.observation.consoleErrors).toEqual([])
   expect(f.observation.failedRequests).toEqual([])
@@ -869,6 +1012,7 @@ test("completed answers remain outside folded tool activity after compression an
   const f = await prepare(page)
   const transcript = page.locator("[data-message-list-content]").first()
   const process = transcript.locator("[data-process-activity]")
+  const activities = transcript.locator("[data-turn-toggle], [data-process-activity]:not([inert] *)")
   for (let index = 0; index < 2; index++) {
     await page.getByRole("textbox", { name: "消息", exact: true }).fill(prompts[index])
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
@@ -884,7 +1028,7 @@ test("completed answers remain outside folded tool activity after compression an
     }
     f.emit({ type: "tool_start", tool_call_id: `tool-${index + 1}`, tool_name: "Read",
       arguments: { file_path: "/synthetic/example.txt" } })
-    await expect(process).toHaveCount(index + 1)
+    await expect(activities).toHaveCount(index + 1)
     await expect(process.last().locator("[data-process-toggle]")).toHaveAttribute("aria-expanded", "false")
     f.emit({ type: "tool_complete", tool_call_id: `tool-${index + 1}`, result: { success: true, result: "Synthetic tool result" } })
     f.emit({ type: "token", content: answers[index] })
@@ -892,7 +1036,7 @@ test("completed answers remain outside folded tool activity after compression an
     f.persistTool(index + 1)
     f.complete()
     await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeVisible({ timeout: 15_000 })
-    await expect(process).toHaveCount(index + 1)
+    await expect(activities).toHaveCount(index + 1)
     await expectAnswers(page, answers.slice(0, index + 1))
     for (const toggle of await process.locator("[data-process-toggle]").all()) await expect(toggle).toHaveAttribute("aria-expanded", "false")
   }
@@ -902,14 +1046,15 @@ test("completed answers remain outside folded tool activity after compression an
   f.notifyCanonical("answer-2")
   await expect(transcript.locator('[data-message-row="answer-1"]')).toContainText(answers[0])
   await expect(transcript.locator('[data-message-row="answer-2"]')).toContainText(answers[1])
-  await expect(process).toHaveCount(2)
+  const turns = transcript.locator("[data-turn-toggle]")
+  await expect(turns).toHaveCount(2)
+  await expect(process).toHaveCount(0)
   await expectAnswers(page, answers.slice(0, 2))
   await expect(transcript.locator('[data-message-row^="completed-answer-handoff-"]')).toHaveCount(0)
-  for (const toggle of await process.locator("[data-process-toggle]").all()) await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  for (const toggle of await turns.all()) await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await page.screenshot({ path: info.outputPath("folded-activity-after-canonical.png"), animations: "disabled" })
   expect(f.writes.filter(({ path }) => path === "/api/v1/chat")).toHaveLength(2)
-  expect(f.writes.filter(({ path }) => path === `/api/v1/execute/${primary}`)).toHaveLength(2)
-  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat" && path !== `/api/v1/execute/${primary}`)).toEqual([])
+  expect(f.writes.filter(({ path }) => path !== "/api/v1/chat")).toEqual([])
   expect(f.observation.pageErrors).toEqual([])
   expect(f.observation.consoleErrors).toEqual([])
   expect(f.observation.failedRequests).toEqual([])

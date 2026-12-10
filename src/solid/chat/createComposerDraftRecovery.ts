@@ -11,6 +11,7 @@ export function createComposerDraftRecovery(
   session: Accessor<string | null>,
   birthToken: Accessor<string | undefined>,
   mode: Accessor<ComposerDraftMode>,
+  originalDraftText?: (sessionId: string, revision: number) => string | undefined,
 ) {
   const admittedOrigin = createMemo(origin)
   const context = createMemo(() => {
@@ -52,6 +53,8 @@ export function createComposerDraftRecovery(
 
     let timer: ReturnType<typeof setTimeout> | undefined
     let pending = !recycled && !workDrafts.has(id) && input.contentRevision !== 0
+    const recoverableText = (draft: { contentRevision: number; content: string }) =>
+      originalDraftText?.(id, draft.contentRevision) ?? draft.content
     const cancel = () => {
       clearTimeout(timer)
       timer = undefined
@@ -61,18 +64,22 @@ export function createComposerDraftRecovery(
       if (!pending || !canSave()) return
       pending = false
       const state = appStore.getState().inputStates[id]
-      saveComposerDraft(scope, state && state.contentRevision !== submitted.get(id) ? state.content : "")
+      saveComposerDraft(scope, state && state.contentRevision !== submitted.get(id) ? recoverableText(state) : "")
     }
-    const schedule = () => {
+    const schedule = (delay = writeDelayMs) => {
       pending = true
-      if (timer === undefined) timer = setTimeout(flush, writeDelayMs)
+      if (timer === undefined) timer = setTimeout(flush, delay)
     }
     const unsubscribe = appStore.subscribe((state) => state.inputStates[id]?.contentRevision, (revision) => {
       lastInput.set(id, { birthToken: scope.birthToken, revision: revision ?? 0 })
       if (revision !== submitted.get(id)) submitted.delete(id)
       if (!revision || !appStore.getState().inputStates[id]?.content) {
         pending = true
-        flush()
+        if (revision && originalDraftText) {
+          // The editor records the recall's new revision after the store write.
+          cancel()
+          schedule(0)
+        } else flush()
       } else schedule()
     })
     if (pending) schedule()
@@ -93,7 +100,7 @@ export function createComposerDraftRecovery(
           const state = appStore.getState().inputStates[id]
           const last = lastInput.get(id)
           if (state?.contentRevision === revision && last?.revision === revision && last.birthToken === scope.birthToken) {
-            saveComposerDraft(scope, state.content)
+            saveComposerDraft(scope, recoverableText(state))
           }
         }
       },

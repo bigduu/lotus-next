@@ -1,4 +1,4 @@
-import { createEffect, createSignal, untrack, type Accessor } from "solid-js"
+import { createEffect, createMemo, createSignal, untrack, type Accessor } from "solid-js"
 import { isApiError } from "@services/api/errors"
 import { agentClient } from "@services/chat/AgentService"
 import { readSessionLoopStatus, type SessionLoopStatus } from "@services/chat/sessionLoop"
@@ -39,6 +39,8 @@ export function createSessionLoopStatus(
   automaticReads: boolean,
   backendScope?: string,
 ) {
+  // Chat state can replace the active session record during a turn.
+  const activeSessionId = createMemo(sessionId)
   const [snapshot, setSnapshot] = createSignal<SessionLoopView | null>(null)
   const storageKey = backendScope ? `lotus-next.recent-loops.v1.${encodeURIComponent(backendScope)}` : undefined
   const recentLoops = restoreRecentLoops(automaticReads ? storageKey : undefined)
@@ -60,16 +62,23 @@ export function createSessionLoopStatus(
     saveRecentLoops()
   }
 
-  createEffect(sessionId, (id) => {
+  createEffect(activeSessionId, (id) => {
     setSnapshot(id ? recentLoops.get(id) ?? null : null)
     if (!id) return
 
     let request: AbortController | undefined
+    let refreshPending = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let supported = confirmedSupport
-    const activeSession = () => untrack(sessionId) === id
+    const activeSession = () => untrack(activeSessionId) === id
     const visible = () => document.visibilityState !== "hidden" && activeSession()
 
+    const cancelRead = () => {
+      const current = request
+      request = undefined
+      refreshPending = false
+      current?.abort()
+    }
     const schedule = () => {
       clearTimeout(timer)
       if (supported && visible()) timer = setTimeout(refresh, refreshIntervalMs)
@@ -78,10 +87,13 @@ export function createSessionLoopStatus(
       clearTimeout(timer)
       if (!supported || !visible()) return
 
-      request?.abort()
+      if (request) {
+        refreshPending = true
+        return
+      }
       const current = new AbortController()
       request = current
-      const ownsRead = () => request === current && !current.signal.aborted && activeSession()
+      const ownsRead = () => request === current && !refreshPending && !current.signal.aborted && activeSession()
       void agentClient.applySessionLoop(id, { action: "status" }, current.signal).then((status) => {
         if (!ownsRead()) return
         const confirmed = loopView(status)
@@ -105,8 +117,12 @@ export function createSessionLoopStatus(
           setSnapshot(stale)
         }
       }).finally(() => {
-        if (request === current) {
-          request = undefined
+        if (request !== current) return
+        request = undefined
+        if (refreshPending) {
+          refreshPending = false
+          refresh()
+        } else {
           schedule()
         }
       })
@@ -114,7 +130,7 @@ export function createSessionLoopStatus(
     const visibilityChanged = () => {
       if (visible()) refresh()
       else {
-        request?.abort()
+        cancelRead()
         clearTimeout(timer)
       }
     }
@@ -122,8 +138,7 @@ export function createSessionLoopStatus(
     acceptCurrent = (status) => {
       if (status.session_id !== id || !activeSession()) return
       // A GET that began before a command acknowledgement cannot replace it.
-      request?.abort()
-      request = undefined
+      cancelRead()
       supported = true
       setSnapshot(status)
       schedule()
@@ -131,8 +146,7 @@ export function createSessionLoopStatus(
     document.addEventListener("visibilitychange", visibilityChanged)
     refresh()
     return () => {
-      request?.abort()
-      request = undefined
+      cancelRead()
       clearTimeout(timer)
       document.removeEventListener("visibilitychange", visibilityChanged)
       refreshCurrent = undefined
@@ -145,7 +159,7 @@ export function createSessionLoopStatus(
 
   return {
     get snapshot() {
-      const id = sessionId()
+      const id = activeSessionId()
       if (!id) return null
       const current = snapshot()
       return current?.session_id === id ? current : recentLoops.get(id) ?? null

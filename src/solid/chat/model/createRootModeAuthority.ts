@@ -6,6 +6,7 @@ import {
 } from "@services/chat/AgentService"
 import { isReasoningEffort } from "@shared/utils/reasoningEffort"
 import { getErrorMessage, isApiError } from "@services/api/errors"
+import { isLocalTextChat } from "@services/chat/localTextChat"
 import { appStore } from "@shared/store/appStore/state"
 import {
   beginRootModeOperation, finishRootModeOperation, readRootModeFence,
@@ -26,6 +27,7 @@ export type RootModeChangeResult = { status: Outcome | "unchanged" | "unconfirme
 type RecoveryResult = { outcomes: Map<string, Outcome>; authority: RootModeAuthority | null }
 type SavedSelection = {
   liveModelSelection?: boolean
+  localText?: true
   sessionId: string
   kind: SessionKind | null
   authority: RootModeAuthority | null
@@ -127,6 +129,13 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
       const session = response.session
       if (session.id === id && session.kind === "child") {
         setSaved({ sessionId: id, kind: "child", liveModelSelection: session.live_model_selection === true, authority: null, loading: false, error: null })
+        return null
+      }
+      if (session.id === id && isLocalTextChat(session)) {
+        setSaved({
+          sessionId: id, kind: "root", localText: true, liveModelSelection: false,
+          authority: null, loading: false, error: null,
+        })
         return null
       }
       if (session.id !== id || session.kind !== "root" || typeof session.root_orchestration_only !== "boolean"
@@ -251,8 +260,9 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
     return current?.sessionId === sessionId() ? current : null
   })
   const child = () => Boolean(sessionId() && (kind() === "child" || detail()?.kind === "child"))
+  const localText = () => detail()?.localText === true
   const authority = () => detail()?.authority ?? null
-  const confirmed = () => unsafe() || detail()?.loading ? null : authority()?.enabled ?? null
+  const confirmed = () => unsafe() || detail()?.loading ? null : localText() ? false : authority()?.enabled ?? null
   const selected = () => sessionId() ? confirmed() : newSelection()
   const loading = () => Boolean(sessionId() && !child() && (!detail() || detail()?.loading))
 
@@ -312,6 +322,7 @@ export function createRootModeAuthority(sessionId: Accessor<string | null>, kind
 
   return {
     get child() { return child() },
+    get localText() { return localText() },
     get unsafe() { return unsafe() },
     get selected() { return selected() },
     get confirmed() { return confirmed() },

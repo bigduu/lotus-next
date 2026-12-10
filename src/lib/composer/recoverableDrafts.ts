@@ -1,4 +1,5 @@
 const storageKey = "lotus-next.recoverable-composer-drafts.v1"
+export const discussionDraftPrefix = "lotus-next.discussion-drafts.v1:"
 const maxDrafts = 4
 const maxTextLength = 8_192
 const lifetimeMs = 8 * 60 * 60 * 1_000
@@ -81,4 +82,13 @@ export function discardComposerDraftForSession(origin: string, sessionId: string
 
 export function discardComposerDrafts(): void {
   try { sessionStorage.removeItem(storageKey) } catch { /* Storage may be unavailable. */ }
+}
+
+export function discardDiscussionDrafts(): void {
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index -= 1) {
+      const key = sessionStorage.key(index)
+      if (key?.startsWith(discussionDraftPrefix)) sessionStorage.removeItem(key)
+    }
+  } catch { /* Storage may be unavailable. */ }
 }

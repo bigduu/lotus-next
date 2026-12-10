@@ -199,6 +199,54 @@ it("labels closed Sprint current counts separately from frozen closure and keeps
   expect(sprintClient.command).not.toHaveBeenCalled()
 })
 
+it("waits for the inspected Sprint revision after start before letting the owner review and close", async () => {
+  let finishInspection!: () => void
+  const pendingInspection = new Promise<void>((resolve) => { finishInspection = resolve })
+  vi.mocked(sprintClient.inspect).mockImplementation(async (_project, id, fixed) => {
+    const result = inspection(id, fixed)
+    if (fixed.seq === 10) {
+      result.data.sprint.status = "planned"
+      result.data.sprint.revision = 3
+    } else {
+      await pendingInspection
+    }
+    return result
+  })
+  vi.mocked(sprintClient.command).mockImplementationOnce(async (command) => {
+    at = snapshot(11)
+    inspectRevision = 4
+    return receipt(command)
+  })
+  await render()
+  await chooseFilter("sprint:sprint-active")
+  await click(copy.start)
+
+  expect(sprintClient.inspect).toHaveBeenCalledWith(project.id, "sprint-active", at, expect.any(AbortSignal))
+  expect(document.body.textContent).toContain(copy.committed)
+  expect(findButton(copy.reviewLatest)!.disabled).toBe(true)
+  expect(sprintClient.command).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    expected_seq: 10, action: { op: "start", expected_revision: 3 },
+  }))
+
+  await settle(finishInspection)
+  expect(findButton(copy.reviewLatest)!.disabled).toBe(false)
+  const destination = document.querySelector<HTMLSelectElement>('[data-testid="sprint-owner-controls"] select')!
+  expect(destination.disabled).toBe(true)
+  await click(copy.reviewLatest)
+  expect(destination.disabled).toBe(false)
+  expect(findButton(copy.close)!.disabled).toBe(true)
+  await settle(() => {
+    destination.value = "backlog"
+    destination.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await click(copy.close)
+  expect(sprintClient.command).toHaveBeenCalledTimes(2)
+  expect(sprintClient.command).toHaveBeenLastCalledWith(expect.objectContaining({
+    expected_seq: 11, expected_epoch: 1,
+    action: { op: "close", expected_revision: 4, dispositions: { "work-a": { destination: "backlog" } }, target_revisions: {} },
+  }))
+})
+
 it("preserves a conflicting edit through real parent refresh and requires another explicit review after the new revision arrives", async () => {
   vi.mocked(sprintClient.command).mockRejectedValueOnce(new ApiError("revision conflict", 409, "Conflict"))
   await render()

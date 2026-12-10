@@ -133,12 +133,19 @@ export class NewChatWorktreePreparation {
         throw new NewChatWorktreePreparationError("invalid")
       }
       let owned = isBound(project, this.path) || this.projectOwnedAtRevision === project.revision
-      if (!owned && this.projectOwnedAtRevision !== null) {
+      if (!owned) {
+        // Older Hosts return only the path from creation. Inventory can still
+        // confirm that checkout belongs to the Project.
         const inventory = await this.dependencies.list(this.projectId)
         assertCurrent()
-        owned = inventory.project_id === project.id && inventory.repositories.some((repo) =>
-          repo.worktrees.some((worktree) => worktree.path === this.path && worktree.project_owned === true
-            && worktree.openable === true))
+        const checkout = inventory.project_id === project.id
+          ? inventory.repositories.flatMap((repo) => repo.worktrees)
+            .find((worktree) => worktree.path === this.path && worktree.project_owned === true)
+          : undefined
+        if (checkout?.openable === false || checkout?.path_encoding === "escaped") {
+          throw new NewChatWorktreePreparationError("failed")
+        }
+        owned = checkout !== undefined
       }
       if (!owned) {
         project = await this.dependencies.bindWorkspace(this.projectId, project.revision, { path: this.path })

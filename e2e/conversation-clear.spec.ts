@@ -55,10 +55,7 @@ async function fixture(page: Page, failure: Failure = null, setup?: () => Promis
       expect(cleared.has(supervisor)).toBe(true)
       const messageId = "retained-next-turn"
       newMessages.push({ id: messageId, role: "user", content: input.message, created_at: "2026-10-22T00:00:02Z" })
-      return route.fulfill({ status: 201, json: { session_id: supervisor, message_id: messageId, status: "success" } })
-    }
-    if (children.length > 0 && path === `/api/v1/execute/${supervisor}` && method === "POST") {
-      return route.fulfill({ json: { session_id: supervisor, status: "started" } })
+      return route.fulfill({ status: 201, json: { session_id: supervisor, message_id: messageId, status: "started" } })
     }
     for (const id of [ordinary, supervisor]) {
       if (path === `/api/v1/sessions/${id}` && method === "GET") return route.fulfill({ json: { session: session(id) }, headers: { ETag: '"1"' } })

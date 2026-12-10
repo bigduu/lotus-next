@@ -71,6 +71,107 @@ it("appends a canonical page once without fetching candidates or creating links"
   expect(h.controller.rows().map((row) => row.session_id)).toEqual(["root-a", "child-a", "root-b"])
   expect(h.controller.view().nextAfter).toBeNull(); expect(h.candidates).not.toHaveBeenCalled(); expect(h.update).not.toHaveBeenCalled()
 })
+
+it("keeps the previously loaded directory and exact target labels until all revalidated pages settle", async () => {
+  const first = currentUserManagedSessionsFixture("child-a")
+  const root = first.sessions[0]!
+  const later = { ...root, session_id: "root-b", root_session_id: "root-b",
+    current_user_target: { ...root.current_user_target!, session_id: "root-b", root_session_id: "root-b" } }
+  const second = { ...first, sessions: [later], next_after: null }
+  const replay = deferred<ManagedSessionsResponse>()
+  const labels = deferred<readonly SessionCandidate[]>()
+  const read = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+    .mockResolvedValueOnce(first).mockReturnValueOnce(replay.promise)
+  const describe = vi.fn(async (links: ManagedSessionsResponse["sessions"]): Promise<readonly SessionCandidate[]> => links.map((link) => ({
+    session_id: link.session_id, title: `Title ${link.session_id}`, project_id: link.target_project_id,
+    model: "x", is_running: false, observedTarget: link.current_user_target!,
+  })))
+  const { controller } = await mountController({ read, describe, candidates: vi.fn(), update: vi.fn() })
+  await settle(controller.loadMore)
+  expect(controller.rows().map((row) => row.summary?.title)).toEqual(["Title root-a", "Title child-a", "Title root-b"])
+  describe.mockImplementation(() => labels.promise)
+
+  const refreshing = controller.refresh()
+  await settle(() => {})
+  expect(controller.rows().map((row) => row.session_id)).toEqual(["root-a", "child-a", "root-b"])
+  expect(read).toHaveBeenLastCalledWith(expect.any(AbortSignal), { after: "child-a", limit: 20 })
+  expect(controller.navigationGuard()()).toBe(false)
+
+  await settle(async () => { replay.resolve(second); await refreshing })
+  expect(controller.rows().map((row) => row.summary?.title)).toEqual(["Title root-a", "Title child-a", "Title root-b"])
+  expect(controller.navigationGuard()()).toBe(true)
+  labels.resolve([])
+})
+
+it("keeps the legacy display on transient failure and withdraws it on access refusal", async () => {
+  const h = await mount()
+  const open = h.controller.navigationGuard()
+  expect(open()).toBe(true)
+  h.read.mockRejectedValueOnce(new ApiError("unavailable", 503, ""))
+  await h.refresh()
+  expect(h.controller.rows().map((row) => row.summary?.title)).toEqual(["Session A", "Session B"])
+  expect(h.controller.view().problem?.kind).toBe("unavailable")
+  expect(open()).toBe(false)
+  expect(h.controller.navigationGuard()()).toBe(false)
+  expect(h.controller.canManage()).toBe(false)
+
+  h.read.mockRejectedValueOnce(new ApiError("denied", 403, ""))
+  await h.refresh()
+  expect(h.controller.view().problem?.kind).toBe("forbidden")
+  expect(h.controller.rows()).toEqual([])
+})
+
+it("revalidates after reconnect and never carries an old range into a new Supervisor incarnation", async () => {
+  const first = currentUserManagedSessionsFixture("child-a")
+  const later = { ...first, sessions: [], next_after: null }
+  const changed = { ...first, sessions: [], next_after: null,
+    scope: { ...first.scope, supervisor: { ...first.scope.supervisor, incarnation_id: "22222222-2222-4222-8222-222222222222" } } }
+  const read = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(later).mockResolvedValueOnce(changed)
+  let reconnect!: () => void
+  const unsubscribe = vi.fn()
+  const { controller, render } = await mountController({
+    read, candidates: vi.fn(), update: vi.fn(),
+    onReconnected(listener) { reconnect = listener; return unsubscribe },
+  })
+  await settle(controller.loadMore)
+  const open = controller.navigationGuard()
+  expect(open()).toBe(true)
+  await settle(() => { reconnect(); expect(open()).toBe(false) })
+  expect(read).toHaveBeenCalledTimes(3)
+  expect(controller.view().observation?.scope.supervisor).toEqual(changed.scope.supervisor)
+  expect(controller.rows()).toEqual([])
+  await render(false)
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  await settle(reconnect)
+  expect(read).toHaveBeenCalledTimes(3)
+})
+
+it("does not reload when a parent update leaves the directory visible", async () => {
+  const [panel, setPanel] = createSignal({ visible: true, running: true })
+  const read = vi.fn(async () => fixture())
+  const unsubscribe = vi.fn()
+  const subscribe = vi.fn(() => unsubscribe)
+  const controller = createRoot((dispose) => {
+    roots.push(dispose)
+    return createSupervisorManagedSessions(() => panel().visible, {
+      read, candidates: vi.fn(async () => ({ sessions: [], nextOffset: null })), update: vi.fn(), onReconnected: subscribe,
+    })
+  })
+  await settle(() => {})
+  const open = controller.navigationGuard()
+  expect(open()).toBe(true)
+
+  await settle(() => setPanel({ visible: true, running: false }))
+  expect(read).toHaveBeenCalledOnce()
+  expect(subscribe).toHaveBeenCalledOnce()
+  expect(unsubscribe).not.toHaveBeenCalled()
+  expect(open()).toBe(true)
+
+  await settle(() => setPanel({ visible: false, running: false }))
+  expect(unsubscribe).toHaveBeenCalledOnce()
+  expect(controller.rows()).toEqual([])
+  expect(open()).toBe(false)
+})
 it("withdraws canonical rows after application access is refused on a page read", async () => {
   const h = await mount(currentUserManagedSessionsFixture("child-a"))
   h.read.mockRejectedValueOnce(new ApiError("denied", 403, "", "{}"))
@@ -137,7 +238,7 @@ it("shows unverifiable targets without an enable action, retaining explicit deta
 })
 it("discards candidate pages that finish after a canonical refresh", async () => {
   const h = await mount(), pending = deferred<SessionCandidatesPage>()
-  h.candidates.mockResolvedValueOnce({ sessions: [], nextOffset: 100 }); await h.refresh()
+  h.candidates.mockResolvedValueOnce({ sessions: h.controller.view().candidates, nextOffset: 100 }); await h.refresh()
   h.candidates.mockReturnValueOnce(pending.promise)
   const page = h.controller.loadMore()
   await h.refresh()

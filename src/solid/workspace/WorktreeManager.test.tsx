@@ -6,7 +6,10 @@ import type { ProjectManifest } from "@services/project"
 import type { ProjectWorktrees } from "@services/workspace/WorktreeService"
 
 const mocks = vi.hoisted(() => ({ preferences: vi.fn(), list: vi.fn(), saveRoot: vi.fn(), create: vi.fn(), getProject: vi.fn() }))
-vi.mock("@services/workspace/WorktreeService", () => ({ worktreeService: mocks }))
+vi.mock("@services/workspace/WorktreeService", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@services/workspace/WorktreeService")>(),
+  worktreeService: mocks,
+}))
 vi.mock("@services/project", () => ({ projectService: { getProject: mocks.getProject } }))
 import { WorktreeManager } from "./WorktreeManager"
 
@@ -17,8 +20,10 @@ const compiledPrimitive = vi.hoisted(() => async (name: string) => {
   return vi.importActual(createRequire(import.meta.url).resolve(name).replace(/\.jsx$/, ".js"))
 })
 vi.mock("@kobalte/core/dialog", () => compiledPrimitive("@kobalte/core/dialog"))
+vi.mock("@kobalte/core/popover", () => compiledPrimitive("@kobalte/core/popover"))
 vi.mock("@kobalte/core/switch", () => compiledPrimitive("@kobalte/core/switch"))
-vi.mock("@lucide/solid", () => ({ GitBranch: () => null, RefreshCw: () => null, X: () => null }))
+vi.mock("@lucide/solid", () => ({ Check: () => null, ChevronDown: () => null, Folder: () => null, GitBranch: () => null, RefreshCw: () => null,
+  Search: () => null, X: () => null }))
 
 const project = { id: "project-a", name: "Zenith", status: "active", project_path: "/repo", workspace_bindings: [], revision: 7 } as unknown as ProjectManifest
 const listing = (): ProjectWorktrees => ({ project_id: project.id, default_root: "/Volumes/External/worktrees", repositories: [{
@@ -40,11 +45,14 @@ const fill = (id: string, value: string) => dispatch(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(id), value)
   input(id).dispatchEvent(new Event("input", { bubbles: true }))
 })
-const selectRepository = (value: string) => dispatch(() => {
-  const select = document.getElementById("worktree-repository") as HTMLSelectElement
-  select.value = value
-  select.dispatchEvent(new Event("change", { bubbles: true }))
-})
+const repositoryPicker = () => document.querySelector<HTMLButtonElement>('button[aria-label="源仓库"]')!
+const repositoryOptions = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+async function selectRepository(path: string) {
+  if (repositoryPicker().getAttribute("aria-expanded") !== "true") await settle(() => repositoryPicker().click())
+  const option = repositoryOptions().find((entry) => [...entry.querySelectorAll("span")].some((element) => element.textContent === path))
+  expect(option).toBeDefined()
+  await settle(() => option!.click())
+}
 const buttons = (text: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter((button) => button.textContent?.trim() === text)
 const mount = async (onOpen = vi.fn(), onSession = vi.fn()) => {
   const host = document.body.appendChild(document.createElement("div"))
@@ -168,14 +176,14 @@ it("creates from the selected child repository while retaining nonfatal discover
   mocks.list.mockResolvedValue(nested)
   await mount()
   expect(document.body.textContent).toContain("Discovery reached its depth limit")
-  const select = document.getElementById("worktree-repository") as HTMLSelectElement
-  expect([...select.options].map((option) => option.value)).toEqual(["/repo/frontend", "/repo/backend"])
-  selectRepository("/repo/backend")
+  await settle(() => repositoryPicker().click())
+  expect(repositoryOptions().map((option) => option.querySelector("span span:last-child")?.textContent)).toEqual(["/repo/frontend", "/repo/backend"])
+  await selectRepository("/repo/backend")
   fill("worktree-name", "task")
   fill("worktree-branch", "feature/task")
   await settle(async () => { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })) })
   expect(mocks.create).toHaveBeenCalledWith("project-a", { repository: "/repo/backend", root: "/Volumes/External/worktrees", name: "task", branch: "feature/task" })
-  expect(select.value).toBe("/repo/backend")
+  expect(repositoryPicker().title).toBe("/repo/backend")
   expect(appStore.getState().projects[project.id]?.project_path).toBe("/repo")
 })
 
@@ -187,15 +195,15 @@ it("preserves a valid source choice on refresh and replaces a removed or failed 
   ]
   mocks.list.mockResolvedValue(nested)
   await mount()
-  selectRepository("/repo/backend")
+  await selectRepository("/repo/backend")
   await settle(async () => buttons("刷新")[0]!.click())
-  expect(input("worktree-repository").value).toBe("/repo/backend")
+  expect(repositoryPicker().title).toBe("/repo/backend")
   mocks.list.mockResolvedValueOnce({ ...nested, repositories: [nested.repositories[0]] })
   await settle(async () => buttons("刷新")[0]!.click())
-  expect(input("worktree-repository").value).toBe("/repo/frontend")
+  expect(repositoryPicker().title).toBe("/repo/frontend")
   mocks.list.mockResolvedValueOnce({ ...nested, repositories: [{ ...nested.repositories[0], error: "Repository is unavailable" }] })
   await settle(async () => buttons("刷新")[0]!.click())
-  expect(input("worktree-repository").value).toBe("")
+  expect(repositoryPicker().disabled).toBe(true)
   expect(buttons("创建 worktree")[0]!.disabled).toBe(true)
 })
 
@@ -203,9 +211,9 @@ it("selects a repository discovered after refreshing an initially empty Project"
   mocks.list.mockResolvedValueOnce({ ...listing(), repositories: [] })
   await mount()
   expect(document.body.textContent).toContain("未在该项目的源目录中发现 Git 仓库")
-  expect(input("worktree-repository").value).toBe("")
+  expect(repositoryPicker().disabled).toBe(true)
   await settle(async () => buttons("刷新")[0]!.click())
-  expect(input("worktree-repository").value).toBe("/repo")
+  expect(repositoryPicker().title).toBe("/repo")
 })
 
 it("opens a native worktree when Project GET omits empty workspace bindings", async () => {

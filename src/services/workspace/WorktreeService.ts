@@ -1,5 +1,7 @@
 import { apiClient } from "../api"
 
+export const WORKTREE_ROOT_VALIDATION_FEATURE = "worktree_root_validation"
+
 export interface WorktreePreferences {
   default_root?: string | null
   project_roots?: Record<string, string>
@@ -31,10 +33,13 @@ export interface WorktreeRepository {
 export interface ProjectWorktrees {
   project_id: string
   default_root: string | null
+  default_root_source?: "global" | "project" | null
   repositories: WorktreeRepository[]
 }
 export const worktreeService = {
   preferences: () => apiClient.get<WorktreePreferences>("worktrees/preferences"),
+  validateRoot: (root: string, signal: AbortSignal) =>
+    apiClient.post<{ path: string }>("worktrees/validate-root", { root }, { signal }),
   saveRoot: (root: string | null, projectId?: string) =>
     apiClient.putOnce<WorktreePreferences>("worktrees/preferences", { root, ...(projectId ? { project_id: projectId } : {}) }),
   list: (projectId: string, { sourcesOnly = false }: { sourcesOnly?: boolean } = {}) =>

@@ -756,12 +756,13 @@ describe("admitted bootstrap access handoff", () => {
     ["open", "unauthenticated", false],
     ["open", "local_bypass", false],
     ["credential_required", "authenticated", true],
-  ])("passes the validated %s/%s request state and server version without another HTTP request", async (policy, state, password) => {
+  ])("passes the validated %s/%s request state, version and capabilities in one request", async (policy, state, password) => {
     const admitted = vi.fn()
     const document = withAuth(policy, state, password, false)
+    document.capabilities.push("sessions.content_search.v1")
     apiMock.fetchRaw.mockResolvedValueOnce(jsonResponse(document))
     expect(await requestServerBootstrap(new AbortController().signal, admitted)).toEqual({ kind: "ready" })
-    expect(admitted).toHaveBeenCalledExactlyOnceWith(state, document.server.version)
+    expect(admitted).toHaveBeenCalledExactlyOnceWith(state, document.server.version, document.capabilities)
     expect(apiMock.fetchRaw).toHaveBeenCalledTimes(1)
   })
 

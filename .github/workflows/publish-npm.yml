@@ -317,6 +317,8 @@ jobs:
           const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/accepted-source/release-source-receipt.json"))
           for (const [key, value] of Object.entries({ sourceSha: process.env.LOTUS_NEXT_EXPECTED_SOURCE_REVISION,
             version: process.env.LOTUS_NEXT_RELEASE_VERSION, workflowSha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID })) assert.equal(source[key], value)
+          assert.match(source.npmTag, /^(?:latest|chat-cutover-[0-9]+-[0-9]+-[0-9]+)$/)
+          appendFileSync(process.env.GITHUB_ENV, `LOTUS_NEXT_NPM_DIST_TAG=${source.npmTag}\n`)
           assert.ok(Number(source.runAttempt) > 0 && Number(source.runAttempt) <= Number(process.env.GITHUB_RUN_ATTEMPT))
           NODE
       - name: Verify the exact local tarball
@@ -354,16 +356,23 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          node --input-type=module -e 'import assert from "node:assert/strict"; import {readFileSync} from "node:fs"; const source=JSON.parse(readFileSync(process.env.RUNNER_TEMP + "/fresh-release-source-receipt.json")); assert.equal(source.npmTag, process.env.LOTUS_NEXT_NPM_DIST_TAG)'
           if npm view "@bigduu/lotus-next@${LOTUS_NEXT_RELEASE_VERSION}" dist --json > "${RUNNER_TEMP}/existing-version.json" 2> "${RUNNER_TEMP}/publish-vacancy.err"; then
             echo "Verify the existing version against the original tarball below."
           else
             grep -q E404 "${RUNNER_TEMP}/publish-vacancy.err"
             test -n "${NODE_AUTH_TOKEN}"
-            npm publish "${PACKED_FILENAME}" --ignore-scripts --provenance --access public
+            npm publish "${PACKED_FILENAME}" --ignore-scripts --provenance --access public --tag "${LOTUS_NEXT_NPM_DIST_TAG}"
           fi
 
       - name: Wait for the immutable registry version
         run: node scripts/wait-for-registry-version.mjs "@bigduu/lotus-next" "${LOTUS_NEXT_RELEASE_VERSION}"
+
+      - name: Verify the paired package tag in the registry
+        run: |
+          if [[ "${LOTUS_NEXT_NPM_DIST_TAG}" != latest ]]; then
+            test "$(npm view "@bigduu/lotus-next@${LOTUS_NEXT_NPM_DIST_TAG}" version --prefer-online)" = "${LOTUS_NEXT_RELEASE_VERSION}"
+          fi
 
       - name: Download and verify the registry copy
         env:
@@ -375,10 +384,8 @@ jobs:
           READBACK_DEADLINE=$((SECONDS + 600))
           test ! -e "${RUNNER_TEMP}/registry-dist.json"
           mkdir -p "${RUNNER_TEMP}/registry-roundtrip"
-          # Publication happened once above. Only this exact public version's
-          # ETARGET propagation response may retry; every attempt owns new bytes
-          # and cache. Authentication, network, integrity and provenance errors
-          # retain their original failure behavior.
+          # Retry propagation of the exact public version or its tarball. Each
+          # attempt uses a fresh cache and download directory.
           for READBACK_ATTEMPT in {1..121}; do
             REGISTRY_CACHE="${RUNNER_TEMP}/registry-roundtrip-cache-${READBACK_ATTEMPT}"
             READBACK_DIR="${RUNNER_TEMP}/registry-readback-${READBACK_ATTEMPT}"
@@ -402,8 +409,16 @@ jobs:
           const [errorPath, version] = process.argv.slice(2)
           const error = stripVTControlCharacters(readFileSync(errorPath, "utf8"))
           const codes = [...error.matchAll(/^npm (?:error|ERR!) code (\S+)\s*$/gm)].map((match) => match[1])
-          assert.ok(codes.length && codes.every((code) => code === "ETARGET"), "Registry readback failed outside ETARGET propagation")
-          assert.ok(error.includes(`No matching version found for @bigduu/lotus-next@${version}.`), "Registry error identifies another version")
+          const [code] = codes
+          const expectedTarball = `https://registry.npmjs.org/@bigduu/lotus-next/-/lotus-next-${version}.tgz`
+          const missingDownloads = [...error.matchAll(/^npm (?:error|ERR!) 404 Not Found - GET (\S+)/gm)]
+          const versionPending = code === "ETARGET" && error.includes(`No matching version found for @bigduu/lotus-next@${version}.`)
+          const tarballPending = code === "E404" && missingDownloads.length > 0 &&
+            missingDownloads.every(([, url]) => url === expectedTarball)
+          assert.ok(
+            (versionPending || tarballPending) && codes.every((reportedCode) => reportedCode === code),
+            "Registry readback failed outside exact version or tarball propagation",
+          )
           NODE
             if [ "${READBACK_ATTEMPT}" -ge 121 ] || [ "${SECONDS}" -ge "${READBACK_DEADLINE}" ]; then
               echo "::error::The exact registry version stayed unavailable within the bounded readback window."

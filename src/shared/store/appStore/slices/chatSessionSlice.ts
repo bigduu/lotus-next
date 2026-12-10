@@ -10,8 +10,9 @@ import {
   parseSessionPermissionMode,
   type HistoryPageRequest,
   type HistoryResponse,
+  type SessionSummary,
 } from "@services/chat/AgentService";
-import { ApiError } from "@services/api";
+import { ApiError, getBackendStorageScope } from "@services/api";
 import { getApiErrorCode } from "@services/api/errors";
 import { ConversationClearError, readClearedConversation, requestConversationClear } from "@services/chat/conversationClear";
 import { isWorkChildSessionId, readSessionExecutionDetail } from "@services/chat/sessionExecutionCompatibility";
@@ -19,7 +20,7 @@ import type { AppState } from "../";
 import { providerStore } from "./providerState";
 import { tokenBudgetRevision } from "./tokenBudgetSlice";
 import { mapTokenBudgetUsage } from "@shared/types/tokenBudget";
-import { applyExecutionEvent } from "./executionStateSlice";
+import { applyExecutionEvent, applySessionSummaries } from "./executionStateSlice";
 import { applyReplayableSessionEventToList, isSessionMetadataEvent } from "./sessionMetadataSlice";
 import i18n from "@shared/i18n/runtime";
 import { isReasoningEffort } from "@shared/utils/reasoningEffort";
@@ -276,12 +277,14 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
   },
 
   deleteSession: async (sessionId) => {
+    const scope = getBackendStorageScope();
+    const original = get().chats.find((chat) => chat.id === sessionId);
+    const createdAt = original?.createdAtExact ?? original?.createdAt;
+    await agentClient.deleteSession(sessionId);
+    if (getBackendStorageScope() !== scope) return;
+    const current = get().chats.find((chat) => chat.id === sessionId);
+    if (current && (current.createdAtExact ?? current.createdAt) !== createdAt) return;
     get().invalidateSessionNavigation(sessionId);
-    try {
-      await agentClient.deleteSession(sessionId);
-    } catch (error) {
-      console.error(`[ChatSlice] Failed to delete backend session ${sessionId}:`, error);
-    }
 
     const removedIds = get().chats
       .filter((chat) => chat.id === sessionId || chat.rootSessionId === sessionId)
@@ -726,11 +729,22 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     return refreshPromise;
   },
 
-  loadChats: async (preferredSessionId) => {
+  loadChats: async (preferredSessionId, providerReady) => {
     debugLog("[ChatSlice]", "loadChats.start", {});
     // First send admits a draft with its current model and workspace. Creating
     // a Root during bootstrap can persist a missing model before setup finishes.
-    const sessions = await listAllSessionPages({ kind: "root" });
+    const query = { kind: "root" } as const;
+    const initialRevision = get().sessionIndexRevision;
+    let sessions: SessionSummary[];
+    try {
+      sessions = await listAllSessionPages(query);
+    } finally {
+      await providerReady;
+    }
+    if (providerReady && get().sessionIndexRevision !== initialRevision) {
+      // A feed refresh applied newer membership while defaults were loading.
+      sessions = await listAllSessionPages(query);
+    }
 
     const chats = sessions.map(sessionSummaryToChatItem);
     const currentSessionId = sessions.find((session) => session.id === preferredSessionId)?.id
@@ -742,14 +756,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     });
 
     // Reconcile executionBySession against every summary.
-    let executionBySession = get().executionBySession;
-    for (const summary of sessions) {
-      executionBySession = applyExecutionEvent(executionBySession, {
-        type: "applySessionSummary",
-        sessionId: summary.id,
-        summary,
-      });
-    }
+    let executionBySession = applySessionSummaries(get().executionBySession, sessions);
 
     // Replay active running sessions so the UI reflects live state immediately
     // after boot (removes the need for OPTIMISTIC_RACE_WINDOW_MS).
@@ -1033,7 +1040,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
 
   reconcileClearedConversation: (sessionId) => reconcileClear(sessionId, true),
 
-  readHistoryPrefix: async (sessionId, window, isOriginCurrent, originSignal) => {
+  readHistoryPrefix: async (sessionId, window, isOriginCurrent, originSignal, selection) => {
     const initial = get();
     const chat = initial.chats.find((item) => item.id === sessionId);
     const binding = initial.managedHistoryBindings[sessionId];
@@ -1069,14 +1076,17 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       const pages: Message[][] = [];
       let start = window.startIndex;
       let cursor = window.beforeMessageId;
-      while (cursor) {
+      let remaining = selection?.limit ?? Infinity;
+      while (cursor && remaining > 0) {
         assertCurrent();
         const response = await readPage({ ...RECENT_HISTORY_PAGE, before_message_id: cursor });
         assertCurrent();
         if (response.session_id !== sessionId) throw new Error("History session mismatch");
         const earlier = readHistoryWindow(sessionId, response);
         if (!earlier || !isEarlierHistoryPage(earlier.window, start)) throw changed();
-        pages.push(earlier.messages);
+        const messages = selection ? earlier.messages.filter(selection.include).slice(-remaining) : earlier.messages;
+        if (messages.length) pages.push(messages);
+        remaining -= messages.length;
         start = earlier.window.startIndex;
         cursor = earlier.window.beforeMessageId;
       }
@@ -1377,7 +1387,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
             // newest matching ID, while earlier duplicates use their own row.
             const newestById = paged && unpositionedById.size
               ? new Map(nextMessages.map((message) => [message.id, message])) : undefined;
-            let assistantBodyEnriched = false;
+            let assistantEnriched = false;
             nextMessages = nextMessages.map((next) => {
               const previousLive = next.historyIndex === undefined || newestById?.get(next.id) === next
                 ? unpositionedById.get(next.id) : undefined;
@@ -1397,11 +1407,22 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 && previousImages.every((image, index) => image.url === nextImages[index].url);
               const retainImages = previousImages.length > nextImages.length
                 && nextImages.every((image, index) => image.url === previousImages[index].url);
-              if (textEnriched || imagesEnriched) assistantBodyEnriched = true;
-              return retainText || retainImages ? {
+              const statsEnriched = (previous.turnStats?.completedAt === undefined && next.turnStats?.completedAt !== undefined)
+                || (previous.turnStats?.totalTokens === undefined && next.turnStats?.totalTokens !== undefined);
+              const retainStats = (previous.turnStats?.completedAt !== undefined && next.turnStats?.completedAt === undefined)
+                || (previous.turnStats?.totalTokens !== undefined && next.turnStats?.totalTokens === undefined);
+              if (textEnriched || imagesEnriched || statsEnriched) assistantEnriched = true;
+              return retainText || retainImages || retainStats ? {
                 ...next,
                 ...(retainText ? { content: previous.content } : {}),
                 ...(retainImages ? { images: previous.images } : {}),
+                ...(retainStats ? {
+                  phase: "final_answer" as const,
+                  turnStats: {
+                    completedAt: next.turnStats?.completedAt ?? previous.turnStats?.completedAt,
+                    totalTokens: next.turnStats?.totalTokens ?? previous.turnStats?.totalTokens,
+                  },
+                } : {}),
               } : next;
             });
             const prevLen = prevMessages.length;
@@ -1425,7 +1446,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 typeof prevLastId === "string" &&
                 typeof nextLastId === "string" &&
                 prevLastId !== nextLastId;
-              shouldReplace = resolvedUserTail || terminalChanged || assistantBodyEnriched;
+              shouldReplace = resolvedUserTail || terminalChanged || assistantEnriched;
             }
             if (historyWindow && currentChat.historyWindow && currentChat.config.syncCursor) {
               const prior = currentChat.config.syncCursor;

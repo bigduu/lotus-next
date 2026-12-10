@@ -80,31 +80,41 @@ function settleSections(filters: MetricsFilters) {
   return Promise.allSettled(fetchSections(filters))
 }
 
-const SECTION_LABELS = [
-  "overview_a33db573",
-  "trend_9b59e637",
-  "model_distribution_39f1a54a",
-  "usage_breakdown_38f4c70c",
-  "sessions_c980de33",
-  "forward_endpoints_3e1263a7",
-  "forward_requests_549199b5",
-  "memory_trend_73d9cf2f",
-] as const
+const SECTIONS = [
+  ["summary", "overview_a33db573"],
+  ["timeline", "trend_9b59e637"],
+  ["models", "model_distribution_39f1a54a"],
+  ["usage", "usage_breakdown_38f4c70c"],
+  ["sessions", "sessions_c980de33"],
+  ["forwardEndpoints", "forward_endpoints_3e1263a7"],
+  ["forwardRequests", "forward_requests_549199b5"],
+  ["memoryTimeline", "memory_trend_73d9cf2f"],
+] as const satisfies ReadonlyArray<readonly [keyof DashboardData, string]>
 
 interface SectionError {
-  label: (typeof SECTION_LABELS)[number]
+  label: (typeof SECTIONS)[number][1]
   message: string
 }
 
+type SettledSectionStatus = "available" | "stale" | "unavailable"
+export type MetricsSectionStatus = "loading" | SettledSectionStatus
+
+interface DashboardSnapshot {
+  data: DashboardData
+  statuses: Partial<Record<keyof DashboardData, SettledSectionStatus>>
+  errors: SectionError[]
+  lastUpdated: number | null
+}
+
 export function createMetricsDashboard(filters: () => MetricsFilters) {
-  const [data, setData] = createSignal<DashboardData>(EMPTY_DATA)
-  const [errors, setErrors] = createSignal<SectionError[]>([])
+  const [snapshot, setSnapshot] = createSignal<DashboardSnapshot>({
+    data: EMPTY_DATA, statuses: {}, errors: [], lastUpdated: null,
+  })
   const [refreshing, setRefreshing] = createSignal(true)
-  const [lastUpdated, setLastUpdated] = createSignal<number | null>(null)
 
   let generation = 0
   let inFlight = false
-  let updatedAt = 0
+  let lastAttemptFinishedAt = 0
 
   async function load(range: MetricsFilters) {
     const request = ++generation
@@ -114,17 +124,30 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
     if (request !== generation) return
 
     inFlight = false
-    setData((previous) => mergeSections(results, previous))
-    setErrors(results.flatMap((result, index) => {
-      if (result.status === "fulfilled") return []
-      const reason: unknown = result.reason
-      return [{
-        label: SECTION_LABELS[index],
-        message: reason instanceof Error ? reason.message : String(reason),
-      }]
-    }))
-    updatedAt = Date.now()
-    setLastUpdated(updatedAt)
+    const completedAt = Date.now()
+    lastAttemptFinishedAt = completedAt
+    setSnapshot((previous) => {
+      const statuses = { ...previous.statuses }
+      const errors: SectionError[] = []
+      results.forEach((result, index) => {
+        const [section, label] = SECTIONS[index]
+        if (result.status === "fulfilled") {
+          statuses[section] = "available"
+          return
+        }
+
+        const priorStatus = previous.statuses[section]
+        statuses[section] = priorStatus === "available" || priorStatus === "stale" ? "stale" : "unavailable"
+        const reason: unknown = result.reason
+        errors.push({ label, message: reason instanceof Error ? reason.message : String(reason) })
+      })
+      return {
+        data: mergeSections(results, previous.data),
+        statuses,
+        errors,
+        lastUpdated: errors.length < results.length ? completedAt : previous.lastUpdated,
+      }
+    })
     setRefreshing(false)
   }
 
@@ -139,7 +162,7 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
       if (!inFlight && document.visibilityState === "visible") void refresh()
     }, POLL_INTERVAL_MS)
     const onVisibility = () => {
-      if (document.visibilityState === "visible" && Date.now() - updatedAt > POLL_INTERVAL_MS) {
+      if (document.visibilityState === "visible" && Date.now() - lastAttemptFinishedAt > POLL_INTERVAL_MS) {
         void refresh()
       }
     }
@@ -150,5 +173,12 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
     }
   })
 
-  return { data, errors, refreshing, lastUpdated, refresh }
+  return {
+    data: () => snapshot().data,
+    errors: () => snapshot().errors,
+    sectionStatus: (section: keyof DashboardData): MetricsSectionStatus => snapshot().statuses[section] ?? "loading",
+    lastUpdated: () => snapshot().lastUpdated,
+    refreshing,
+    refresh,
+  }
 }

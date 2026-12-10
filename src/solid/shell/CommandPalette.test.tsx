@@ -100,20 +100,37 @@ describe("CommandPalette session scope", () => {
     expect(options().at(-1)).toBe("Session 49")
   })
 
+  it("stops after fifty eligible matches and still finds the last matching root", () => {
+    const tail = chat("last", "唯一 late result")
+    const readTail = vi.spyOn(Object.defineProperty(tail, "kind", {
+      configurable: true, get: () => "root",
+    }), "kind", "get")
+    const sessions = Array.from({ length: 80 }, (_, i) => chat(String(i), `Result ${i}`,
+      i % 4 === 0 ? { kind: "child", parentSessionId: "parent" } : { kind: "root" }))
+    palette({ chats: [...sessions, tail] })
+    expect(options()).toHaveLength(52)
+    expect(readTail).not.toHaveBeenCalled()
+    search("唯一")
+    expect(options()).toEqual(["唯一 late result"])
+    expect(readTail).toHaveBeenCalled()
+  })
+
   it("uses Command navigation without looping and picks the current live result", () => {
     const onSelect = vi.fn(), onClose = vi.fn()
     const view = palette({ chats: [chat("alpha", "Alpha"), chat("beta", "Beta")], onSelect, onClose })
     expect(input().getAttribute("aria-activedescendant")).toBe(active()?.id)
     press("ArrowUp")
     expect(active()?.textContent).toBe(uiText("new_conversation_6897a8ef"))
-    press("End")
-    expect(active()?.textContent).toBe("Beta")
+    for (const title of [uiText("system_settings_68ea5dd4"), "Alpha", "Beta"]) {
+      press("ArrowDown")
+      expect(active()?.textContent).toBe(title)
+    }
     press("ArrowDown")
     expect(active()?.textContent).toBe("Beta")
-    press("Home")
-    expect(active()?.textContent).toBe(uiText("new_conversation_6897a8ef"))
     view.update({ chats: [chat("gamma", "Gamma")] })
-    press("End")
+    expect(active()?.textContent).toBe(uiText("new_conversation_6897a8ef"))
+    press("ArrowDown")
+    press("ArrowDown")
     press("Enter")
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("gamma")
     expect(onClose).toHaveBeenCalledOnce()

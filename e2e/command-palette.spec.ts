@@ -50,6 +50,65 @@ async function setup(page: Page) {
   return observation
 }
 
+test("Command search preserves native caret and selection with matching results", async ({ page }, info) => {
+  const observation = await setup(page)
+  if (info.project.name === "phone-chromium") await page.keyboard.press("Escape")
+  const composer = page.getByRole("textbox", { name: "消息", exact: true }).first()
+  await composer.fill("Keep the search draft")
+  await page.keyboard.press("Control+k")
+  const dialog = page.getByRole("dialog", { name: "搜索会话或操作…", exact: true })
+  const search = dialog.getByRole("combobox")
+  await expect(search).toBeFocused()
+  const writes: string[] = []
+  page.on("request", (request) => {
+    if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method())) writes.push(new URL(request.url()).pathname)
+  })
+
+  async function readKeyEdits() {
+    const edits = []
+    for (const key of ["Home", "End", "Shift+Home", "Shift+End"]) {
+      await search.evaluate((input: HTMLInputElement) => input.setSelectionRange(2, 2))
+      await search.press(key)
+      edits.push(await search.evaluate((input: HTMLInputElement, pressedKey) => ({
+        key: pressedKey,
+        range: [input.selectionStart, input.selectionEnd],
+        direction: input.selectionDirection,
+        activeId: input.getAttribute("aria-activedescendant"),
+      }), key))
+    }
+    return edits
+  }
+
+  await search.fill("没有匹配")
+  await expect(dialog.getByRole("option")).toHaveCount(0)
+  const nativeEdits = await readKeyEdits()
+
+  await search.fill("中文会话")
+  await expect(dialog.getByRole("option")).toHaveText(["中文会话一", "中文会话二"])
+  await search.press("ArrowDown")
+  const highlighted = dialog.getByRole("option", { name: "中文会话二", exact: true })
+  await expect(highlighted).toHaveAttribute("aria-selected", "true")
+  const activeId = await highlighted.getAttribute("id")
+  await expect(search).toHaveAttribute("aria-activedescendant", activeId ?? "")
+  const matchedEdits = await readKeyEdits()
+  expect(nativeEdits.slice(2).map((edit) => edit.range)).toEqual([[0, 2], [2, 4]])
+  expect(matchedEdits).toEqual(nativeEdits.map((edit) => ({ ...edit, activeId })))
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue("中文会话")
+  await expect(page.getByRole("banner", { includeHidden: true })).toContainText("Command main")
+  if (info.project.name === "desktop-chromium") {
+    const screenshot = info.outputPath("command-search-selection.png")
+    await page.screenshot({ path: screenshot, animations: "disabled" })
+    await info.attach("Command search text selection", { path: screenshot, contentType: "image/png" })
+  }
+  await search.press("Escape")
+  await expect(search).toBeHidden()
+  await expect(composer).toBeFocused()
+  await expectComposerText(composer, "Keep the search draft")
+  expect(writes).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("Command palette keeps IME candidates local, switches the current root and preserves drafts", async ({ page }, info) => {
   const observation = await setup(page)
   if (info.project.name === "phone-chromium") await page.keyboard.press("Escape")
@@ -59,15 +118,20 @@ test("Command palette keeps IME candidates local, switches the current root and 
   const search = page.getByPlaceholder("搜索会话或操作…")
   const dialog = page.getByRole("dialog", { name: "搜索会话或操作…", exact: true })
   await expect(search).toBeFocused()
-  await expect(dialog.getByRole("option")).toHaveText(["新建对话", "系统设置", "Command main", "中文会话一", "中文会话二"])
+  const optionTitles = ["新建对话", "系统设置", "Command main", "中文会话一", "中文会话二"]
+  await expect(dialog.getByRole("option")).toHaveText(optionTitles)
   const selected = dialog.locator('[role="option"][aria-selected="true"]')
   await expect(search).toHaveAttribute("aria-activedescendant", await selected.getAttribute("id") ?? "")
-  await search.press("End")
-  await expect(selected).toHaveText("中文会话二")
+  for (const title of optionTitles.slice(1)) {
+    await search.press("ArrowDown")
+    await expect(selected).toHaveText(title)
+  }
   await search.press("ArrowDown")
   await expect(selected).toHaveText("中文会话二")
-  await search.press("Home")
-  await expect(selected).toHaveText("新建对话")
+  for (const title of optionTitles.slice(0, -1).reverse()) {
+    await search.press("ArrowUp")
+    await expect(selected).toHaveText(title)
+  }
   await search.evaluate((input) => input.dispatchEvent(new input.ownerDocument.defaultView!.CompositionEvent("compositionstart", { bubbles: true, data: "中" })))
   await search.fill("中文")
   await expect(dialog.getByRole("option")).toHaveText(["中文会话一", "中文会话二"])

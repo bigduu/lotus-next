@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   BUNDLE_BASELINE,
   BUNDLE_BUDGET,
+  CODE_HIGHLIGHTING_BUDGET,
   analyzeBundleBudget,
   findBundleBudgetViolations,
 } from "./bundle-budget.mjs"
@@ -178,7 +179,37 @@ describe("ordinary-chat production bundle budget", () => {
     // generous ceiling with different compressor output.
     expect(report.javascript).toEqual({ rawBytes: 104, gzipBytes: 224 })
     expect(report.css).toEqual({ rawBytes: 17, gzipBytes: 37 })
+    expect(report.codeHighlighting.rawBytes).toBe(24)
     expect(findBundleBudgetViolations(report)).toEqual([])
+  })
+
+  it("budgets highlighter imports that are additional to startup and plain Markdown", async () => {
+    const directory = await createFixture()
+    const manifestPath = path.join(directory, "asset-manifest.json")
+    const ownershipPath = path.join(directory, "bundle-ownership.json")
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
+    const ownership = JSON.parse(await readFile(ownershipPath, "utf8"))
+    const parser = manifest["src/solid/markdown/AssistantMarkdown.tsx"]
+    const highlighter = manifest["src/solid/markdown/highlight/highlightCode.ts"]
+    const additionalBytes = CODE_HIGHLIGHTING_BUDGET.rawBytes + 1
+    for (const name of ["shared-markdown", "highlighter-runtime", "lazy-grammar"]) {
+      const file = `assets/${name}.js`
+      manifest[`_${name}.js`] = { file, name }
+      ownership.chunks[file] = { modules: [], packages: [] }
+      await writeFile(path.join(directory, file), "x".repeat(additionalBytes))
+    }
+    parser.imports.push("_shared-markdown.js")
+    highlighter.imports.push("_shared-markdown.js", "_highlighter-runtime.js")
+    highlighter.dynamicImports = ["_lazy-grammar.js"]
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await writeFile(ownershipPath, JSON.stringify(ownership))
+
+    const report = analyzeBundleBudget(directory)
+    expect(report.javascript.rawBytes).toBe(104)
+    expect(report.codeHighlighting.rawBytes).toBe(24 + additionalBytes)
+    expect(findBundleBudgetViolations(report)).toEqual([
+      `Code highlighting static JavaScript raw size ${24 + additionalBytes} exceeds ${CODE_HIGHLIGHTING_BUDGET.rawBytes}.`,
+    ])
   })
 
   it("rejects a Settings static-import regression even when the chunk still exists", async () => {
@@ -297,7 +328,7 @@ describe("ordinary-chat production bundle budget", () => {
     expect(BUNDLE_BASELINE).toEqual({ javascriptRawBytes: 1_949_302, javascriptGzipBytes: 567_482 })
     expect(BUNDLE_BUDGET).toEqual({
       javascriptRawBytes: 1_900_000, javascriptGzipBytes: 595_000,
-      minimumRawReduction: 0.02, minimumGzipReduction: -0.049,
+      minimumRawReduction: 0.02, minimumGzipReduction: -0.048,
       cssRawBytes: 109_000, cssGzipBytes: 18_500,
     })
   })
@@ -312,10 +343,28 @@ describe("ordinary-chat production bundle budget", () => {
 
     expect(violations).toMatch(/raw size 1950000 exceeds 1900000/)
     expect(violations).toMatch(new RegExp(`gzip size 600000 exceeds ${BUNDLE_BUDGET.javascriptGzipBytes}`))
-    expect(violations).toMatch(/raw reduction .* is below 2\.00%/)
-    expect(violations).toMatch(/gzip reduction .* is below -4\.90%/)
+    expect(violations).toContain(
+      "Startup JavaScript raw size 1950000 bytes exceeds the 1910315 byte limit for a minimum reduction of 2.00% from 1949302 bytes.",
+    )
+    expect(violations).toContain(
+      "Startup JavaScript gzip size 600000 bytes exceeds the 594721 byte limit for a minimum reduction of -4.80% from 567482 bytes.",
+    )
     expect(violations).toContain(`CSS raw size ${BUNDLE_BUDGET.cssRawBytes + 1} exceeds ${BUNDLE_BUDGET.cssRawBytes}`)
     expect(violations).toContain(`CSS gzip size ${BUNDLE_BUDGET.cssGzipBytes + 1} exceeds ${BUNDLE_BUDGET.cssGzipBytes}`)
+  })
+
+  it("accepts the final gzip byte and reports the exact limit for the first excess byte", async () => {
+    const report = analyzeBundleBudget(await createFixture())
+    expect(findBundleBudgetViolations({
+      ...report,
+      javascript: { ...report.javascript, gzipBytes: 594_721 },
+    })).toEqual([])
+    expect(findBundleBudgetViolations({
+      ...report,
+      javascript: { ...report.javascript, gzipBytes: 594_722 },
+    })).toEqual([
+      "Startup JavaScript gzip size 594722 bytes exceeds the 594721 byte limit for a minimum reduction of -4.80% from 567482 bytes.",
+    ])
   })
 
   it("freezes the two immediate bootstrap owners and Root-owned Settings entry", async () => {

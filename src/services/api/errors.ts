@@ -4,6 +4,12 @@
 
 export type RequestErrorKind = "http" | "network" | "timeout" | "cancelled";
 
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+export function isRetryableHttpStatus(status: number): boolean {
+  return RETRYABLE_HTTP_STATUSES.has(status);
+}
+
 export class ApiError extends Error {
   readonly kind = "http" as const;
 

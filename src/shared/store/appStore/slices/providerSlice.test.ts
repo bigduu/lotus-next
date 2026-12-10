@@ -11,6 +11,7 @@ const service = vi.hoisted(() => ({
 
 vi.mock("@services/config/SettingsService", () => ({ settingsService: service }));
 
+import { ApiError, NetworkRequestError, RequestTimeoutError } from "@services/api/errors";
 import { providerStore } from "./providerState";
 import { resolveNewChatModelRef, type ProviderInstancesConfig } from "@shared/types/providerConfig";
 
@@ -225,6 +226,57 @@ describe("provider instance authority", () => {
     expect(JSON.stringify(providerStore.getState())).not.toContain(canary);
   });
 
+  it.each([
+    ["model_discovery_authentication", "authentication"],
+    ["model_discovery_endpoint", "endpoint"],
+    ["model_discovery_network", "network"],
+    ["model_discovery_unknown", "unknown"],
+    ["future_code", "unknown"],
+    [undefined, "unknown"],
+  ] as const)("turns model discovery error code %s into safe reason %s", async (code, reason) => {
+    const canary = "HTTP 401 Unauthorized: upstream-secret-canary";
+    const body = JSON.stringify({ error: { type: "api_error", message: canary, code } });
+    service.fetchCatalogModels.mockRejectedValue(new ApiError(canary, 400, "Bad Request", body));
+
+    const failure = await providerStore.getState().fetchCatalogModels("work").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ reason, message: "Provider model discovery failed" });
+    expect(failure).not.toHaveProperty("body");
+    expect(failure).not.toHaveProperty("cause");
+    expect(String(failure)).not.toContain(canary);
+    expect(providerStore.getState().isCatalogFetching).toBe(false);
+  });
+
+  it.each([
+    new NetworkRequestError(),
+    new RequestTimeoutError(),
+  ])("treats a typed %s transport failure as a network discovery error", async (failure) => {
+    service.fetchCatalogModels.mockRejectedValue(failure);
+
+    await expect(providerStore.getState().fetchCatalogModels("work")).rejects.toMatchObject({
+      reason: "network",
+      message: "Provider model discovery failed",
+    });
+  });
+
+  it("keeps bulk discovery suggestions from successful providers", async () => {
+    const model = {
+      reference: { provider: "work", model: "available-model" },
+      display_name: "Available model",
+      provider_display_name: "Work",
+      capabilities: { supports_tools: true, supports_vision: false, supports_reasoning: false },
+    };
+    service.fetchCatalogModels.mockResolvedValue({
+      fetched: [
+        { provider: "broken", error_code: "model_discovery_endpoint" },
+        { provider: "work", models: [model] },
+      ],
+    });
+
+    await providerStore.getState().fetchCatalogModels();
+    expect(providerStore.getState().discoveredModelsByProvider).toEqual({ work: [model] });
+    expect(providerStore.getState().isCatalogFetching).toBe(false);
+  });
+
   it("stores targeted discoveries separately without admitting them or refetching providers", async () => {
     const discovered = {
       reference: { provider: "work", model: "gpt-new" },
@@ -355,7 +407,7 @@ describe("provider instance authority", () => {
     expect(providerStore.getState().providerSnapshot?.defaults?.chat.model).toBe("refreshed");
   });
 
-  it("returns the exact server-created instance after refreshing authority", async () => {
+  it("returns the refreshed state for the exact server-created instance", async () => {
     const created = {
       id: "server-generated-id",
       type: "openai",
@@ -363,10 +415,11 @@ describe("provider instance authority", () => {
       enabled: true,
       config: { api_key: "****...****" },
     } as const;
+    const confirmed = { ...created, enabled: false };
     service.createProviderInstance.mockResolvedValue(created);
     service.getProviderInstances.mockResolvedValue({
       ...snapshot(),
-      instances: [...snapshot().instances, created],
+      instances: [...snapshot().instances, confirmed],
     });
 
     const result = await providerStore.getState().createProviderInstance({
@@ -375,12 +428,12 @@ describe("provider instance authority", () => {
     });
 
     expect(result).toEqual({
-      instance: created,
+      instance: confirmed,
       responseValid: true,
       authorityRefreshed: true,
       instanceConfirmed: true,
     });
-    expect(result.instance).toBe(created);
+    expect(result.instance).toBe(confirmed);
     expect(service.getProviderInstances).toHaveBeenCalledOnce();
   });
 

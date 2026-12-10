@@ -1,8 +1,8 @@
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { execFileSync, spawnSync } from "node:child_process"
 import { tmpdir } from "node:os"
-import { delimiter, join, resolve } from "node:path"
-import { describe, expect, it } from "vitest"
+import { delimiter, join } from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { acceptanceJobNames, devFeatureJobNames, verifyDevAcceptance, verifyProtectedDevMerge,
   versionTagOwner, verifyVersionTagRuleset, readOwnedVersionTag, claimVersionTag, assertUnclaimedTagRetry } from "./release-source.mjs"
 
@@ -200,19 +200,20 @@ describe("publication trusts normal protected Dev admission", () => {
       head: { sha: "f".repeat(40), repo: { full_name: "bigduu/lotus-next" } } },
     merged: { sha: "d".repeat(40), parents: [{ sha: "b".repeat(40) }, { sha: "f".repeat(40) }], tree: { sha: "c".repeat(40) } } })
   const verify = (x, ci = workflow) => verifyProtectedDevMerge(x.source, x.pr, x.merged, ci)
+  const candidate = /^      BAMBOO_E2E_REVISION: ([0-9a-f]{40})$/m.exec(workflow)[1]
   it("accepts a normal merged Dev source without claiming a historical CI snapshot or attempt", () => {
-    expect(verify(fixture())).toEqual({ sourceTree: "c".repeat(40) })
+    expect(verify(fixture())).toEqual({ sourceTree: "c".repeat(40), bambooCandidate: candidate })
   })
   it("also accepts the unchanged complete historical Dev graph", () => {
     const historical = readFileSync("scripts/fixtures/ci-dev-feature-v1.yml", "utf8")
     expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40) })
   })
   it("retains Dev source acceptance for the previous package uploader", () => {
-    const historical = workflow.replaceAll(
-      "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0",
+    const historical = workflow.replace(
+      /(?<=name: Upload the original test package\n        id: upload\n        uses: )actions\/upload-artifact@[^\n]+/,
       "actions/upload-artifact@v5",
     )
-    expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40) })
+    expect(verify(fixture(), historical)).toEqual({ sourceTree: "c".repeat(40), bambooCandidate: candidate })
   })
   it.each([
     ["unmerged PR", x => { x.pr.merged = false }], ["open PR", x => { x.pr.state = "open" }],
@@ -237,9 +238,13 @@ describe("publication trusts normal protected Dev admission", () => {
     ["conditional owner", s => s.replace("  real-bamboo:\n", "  real-bamboo:\n    if: false\n")],
     ["ignored failure", s => s.replace("  verify:\n", "  verify:\n    continue-on-error: true\n")],
     ["missing aggregate always", s => s.replace("    name: Feature acceptance\n    if: ${{ always() }}", "    name: Feature acceptance\n    if: success()")],
-    ["missing runtime need", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]", "[source, verify, browser-summary, native-actor]")],
+    ["missing runtime need", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]", "[source, verify, browser-summary, native-actor, bamboo-candidate]")],
     ["missing browser need", s => s.replace("needs: [verify, browser]", "needs: [verify]")],
-    ["missing package owner", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor]", "[source, verify, browser-summary, real-bamboo, real-bamboo-surface, native-actor]")],
+    ["missing package owner", s => s.replace("[source, verify, browser-summary, real-bamboo, real-bamboo-package, real-bamboo-surface, native-actor, bamboo-candidate]", "[source, verify, browser-summary, real-bamboo, real-bamboo-surface, native-actor, bamboo-candidate]")],
+    ["forged candidate result", s => s.replace("BAMBOO_CANDIDATE_RESULT: ${{ needs.bamboo-candidate.result }}", "BAMBOO_CANDIDATE_RESULT: success")],
+    ["unbound candidate artifact", s => s.replace("artifact-ids: ${{ needs.bamboo-candidate.outputs.artifact_id }}", "artifact-ids: 42")],
+    ["unbound candidate hash", s => s.replace("BAMBOO_CANDIDATE_SHA256: ${{ needs.bamboo-candidate.outputs.binary_sha256 }}", "BAMBOO_CANDIDATE_SHA256: fake")],
+    ["different source and executable", s => s.replace(`BAMBOO_E2E_REVISION: ${candidate}`, `BAMBOO_E2E_REVISION: ${"e".repeat(40)}`)],
     ["forged package result", s => s.replace("REAL_BAMBOO_PACKAGE_RESULT: ${{ needs.real-bamboo-package.result }}", "REAL_BAMBOO_PACKAGE_RESULT: success")],
     ["forged surface result", s => s.replace("REAL_BAMBOO_SURFACE_RESULT: ${{ needs.real-bamboo-surface.result }}", "REAL_BAMBOO_SURFACE_RESULT: success")],
     ["fake package guard", s => s.replace("run: node scripts/feature-bamboo-package.mjs guard", "run: echo success")],
@@ -273,7 +278,8 @@ describe("split Dev feature receipt", () => {
     const run = { id: 10, run_attempt: 2, workflow_id: 1, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: head,
       repository: { full_name: "bigduu/lotus-next" }, head_repository: { full_name: "bigduu/lotus-next" }, status: "completed", conclusion: "success" }
     const steps = { "Node 22": ["Verify Node 22 Unit compatibility"], "Node 24": ["Verify architecture, build, and package contents"],
-      "Real Bamboo / Node 24": ["Verify a real chat round trip with the pinned published Bamboo"],
+      "Real Bamboo / Node 24": ["Verify a real chat round trip with the pinned Bamboo candidate"],
+      "Prepare pinned Bamboo candidate": ["Build the exact Bamboo candidate", "Upload the verified Bamboo candidate"],
       "Prepare real Bamboo test package": ["Pack the exact-source test artifact", "Upload the original test package"],
       "Real Bamboo local / Node 24": ["Verify the current source artifact on the selected browser surface"],
       "Real Bamboo remote / Node 24": ["Verify the current source artifact on the selected browser surface"],
@@ -287,7 +293,7 @@ describe("split Dev feature receipt", () => {
     const receipt = { schemaVersion: 2, kind: "lotus-feature-acceptance/v2", source: { repository: "bigduu/lotus-next", pullRequest: 482,
       baseRef: "dev", headSha: head, baseSha: base, runId: "10", sourceRunAttempt: 1, testedSnapshot: snapshot, testedTree: tree },
       gates: { source: "success", verify: "success", browser: "success", realBamboo: "success", realBambooPackage: "success",
-        realBambooSurface: "success", nativeActor: "success" }, acceptanceRunAttempt: 2 }
+        realBambooSurface: "success", nativeActor: "success", bambooCandidate: "success" }, acceptanceRunAttempt: 2 }
     const merged = { sha: source, parents: [{ sha: base }, { sha: head }], tree: { sha: tree } }
     const tested = { ...clone(merged), sha: snapshot }
     return { source, pr, run, jobs, receipt, merged, tested }
@@ -296,7 +302,7 @@ describe("split Dev feature receipt", () => {
   it("accepts earlier successful siblings and the original package with a later HTTPS result", () => {
     expect(() => verify(fixture())).not.toThrow()
   })
-  it.each(["Prepare real Bamboo test package", "Real Bamboo / Node 24", "Real Bamboo local / Node 24", "Real Bamboo remote / Node 24"])(
+  it.each(["Prepare pinned Bamboo candidate", "Prepare real Bamboo test package", "Real Bamboo / Node 24", "Real Bamboo local / Node 24", "Real Bamboo remote / Node 24"])(
     "rejects an incomplete split owner: %s", name => {
       const x = fixture(); x.jobs.jobs.find(job => job.name === name).conclusion = "skipped"
       expect(() => verify(x)).toThrow()
@@ -307,40 +313,63 @@ describe("split Dev feature receipt", () => {
   })
 })
 
-describe("protected Dev publication CLI", () => {
+// The shallow-history case can run two CLI processes with a 10 s deadline each.
+describe("protected Dev publication CLI", { timeout: 30_000 }, () => {
+  let seedRepo
+  let history
+  const git = (repo, ...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
+
+  beforeAll(() => {
+    seedRepo = realpathSync(mkdtempSync(join(tmpdir(), "lotus-dev-merge-seed-")))
+    mkdirSync(join(seedRepo, "scripts"))
+    mkdirSync(join(seedRepo, ".github", "workflows"), { recursive: true })
+    git(seedRepo, "init", "--quiet", "--initial-branch=dev")
+    git(seedRepo, "config", "user.name", "Dev source policy")
+    git(seedRepo, "config", "user.email", "dev-source@example.invalid")
+    cpSync("scripts/release-source.mjs", join(seedRepo, "scripts/release-source.mjs"))
+    cpSync(".github/workflows/ci.yml", join(seedRepo, ".github/workflows/ci.yml"))
+    writeFileSync(join(seedRepo, "package.json"), JSON.stringify({ name: "@bigduu/lotus-next", version: "0.0.0" }))
+    git(seedRepo, "add", ".")
+    git(seedRepo, "commit", "--quiet", "-m", "Dev base")
+    const base = git(seedRepo, "rev-parse", "HEAD")
+    git(seedRepo, "checkout", "--quiet", "-b", "feature")
+    writeFileSync(join(seedRepo, "feature.txt"), "feature\n")
+    git(seedRepo, "add", ".")
+    git(seedRepo, "commit", "--quiet", "-m", "Feature head")
+    const head = git(seedRepo, "rev-parse", "HEAD")
+    git(seedRepo, "checkout", "--quiet", "dev")
+    git(seedRepo, "merge", "--quiet", "--no-ff", "feature", "-m", "Normal Dev merge")
+    const source = git(seedRepo, "rev-parse", "HEAD")
+    const tree = git(seedRepo, "rev-parse", "HEAD^{tree}")
+    git(seedRepo, "commit", "--quiet", "--allow-empty", "-m", "Later trusted controller")
+    const controller = git(seedRepo, "rev-parse", "HEAD")
+    history = { base, head, source, tree, controller }
+  })
+
+  afterAll(() => {
+    if (seedRepo) rmSync(seedRepo, { recursive: true, force: true })
+  })
+
   const runSource = (change) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "lotus-dev-merge-trust-"))), repo = join(root, "repo"), bin = join(root, "bin")
-    mkdirSync(repo); mkdirSync(bin); mkdirSync(join(repo, "scripts")); mkdirSync(join(repo, ".github", "workflows"), { recursive: true })
-    const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: "pipe" }).trim()
     try {
-      git("init", "--quiet", "--initial-branch=dev"); git("config", "user.name", "Dev source policy")
-      git("config", "user.email", "dev-source@example.invalid")
-      writeFileSync(join(repo, "scripts/release-source.mjs"), readFileSync(resolve("scripts/release-source.mjs")))
-      writeFileSync(join(repo, ".github/workflows/ci.yml"), readFileSync(".github/workflows/ci.yml"))
-      writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "@bigduu/lotus-next", version: "0.0.0" }))
-      git("add", "."); git("commit", "--quiet", "-m", "Dev base")
-      const base = git("rev-parse", "HEAD")
-      git("checkout", "--quiet", "-b", "feature"); writeFileSync(join(repo, "feature.txt"), "feature\n")
-      git("add", "."); git("commit", "--quiet", "-m", "Feature head")
-      const head = git("rev-parse", "HEAD")
-      git("checkout", "--quiet", "dev"); git("merge", "--quiet", "--no-ff", "feature", "-m", "Normal Dev merge")
-      const source = git("rev-parse", "HEAD"), tree = git("rev-parse", "HEAD^{tree}")
-      git("commit", "--quiet", "--allow-empty", "-m", "Later trusted controller")
-      const controller = git("rev-parse", "HEAD")
+      cpSync(seedRepo, repo, { recursive: true })
+      mkdirSync(bin)
+      const { base, head, source, tree, controller } = history
       if (change?.startsWith("shallow ")) {
         // Model checkout@v7's shallow boundary at the accepted merge: Git's
         // history display hides its parents even though the commit object has them.
         writeFileSync(join(repo, ".git", "shallow"), `${source}\n`)
-        expect(git("show", "-s", "--format=%P", source)).toBe("")
+        expect(git(repo, "show", "-s", "--format=%P", source)).toBe("")
       }
       const owner = versionTagOwner({ LOTUS_NEXT_RELEASE_VERSION: "2026.10.30", EXPECTED_SOURCE_SHA_INPUT: source,
         GITHUB_RUN_ID: "99", GITHUB_WORKFLOW_SHA: controller })
       const reserve = ["new tag", "lost ref response", "registry published", "registry unknown"].includes(change)
-      if (!reserve) git("tag", "-a", "lotus-next-v2026.10.30", source, "-m", JSON.stringify(owner))
-      git("remote", "add", "origin", repo)
+      if (!reserve) git(repo, "tag", "-a", "lotus-next-v2026.10.30", source, "-m", JSON.stringify(owner))
+      git(repo, "remote", "add", "origin", repo)
       const pr = { number: 450, state: "closed", merged: true, merged_at: "2020-01-01T00:00:00Z", merge_commit_sha: source,
         base: { ref: "dev", sha: base, repo: { full_name: "bigduu/lotus-next" } }, head: { sha: head, repo: { full_name: "bigduu/lotus-next" } } }
-      const object = reserve ? "a".repeat(40) : git("rev-parse", "refs/tags/lotus-next-v2026.10.30")
+      const object = reserve ? "a".repeat(40) : git(repo, "rev-parse", "refs/tags/lotus-next-v2026.10.30")
       const routes = { "rulesets/7": tagRule(),
         "git/ref/tags/lotus-next-v2026.10.30": { ref: "refs/tags/lotus-next-v2026.10.30", object: { type: "tag", sha: object } },
         [`git/tags/${object}`]: { sha: object, tag: "lotus-next-v2026.10.30", object: { type: "commit", sha: source }, message: JSON.stringify(owner) },
@@ -406,6 +435,7 @@ globalThis.fetch=async(url,options)=>{if(url!=='https://registry.npmjs.org/@bigd
           SOURCE_TAG_RESERVE: String(reserve), SOURCE_LOST_REF: String(change === "lost ref response"),
           SOURCE_REGISTRY_STATUS: change === "registry published" ? "200" : change === "registry unknown" ? "503" : "404",
           SOURCE_API_LOG: calls, SOURCE_API_ROUTES: JSON.stringify(routes) } })
+      if (result.error) throw result.error
       return { ...result, source, controller, tree, receipt: result.status === 0 ? JSON.parse(readFileSync(output, "utf8")) : null,
         calls: readFileSync(calls, "utf8").trim().split("\n") }
     } finally { rmSync(root, { recursive: true, force: true }) }

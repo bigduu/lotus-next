@@ -65,7 +65,7 @@ export function createThinkingMode(input: {
   }
   const blocked = () => Boolean(sessionId() && !root.child && (root.loading || root.unsafe || root.confirmed === null))
   const running = () => Boolean(input.running?.() || root.authority?.isRunning)
-  const controlDisabled = () => disabled() || busy() || blocked() || syncing()
+  const controlDisabled = () => root.localText || disabled() || busy() || blocked() || syncing()
     || running() && (!root.liveModelSelection || selected() === true)
   createEffect(
     () => [sessionId(), key(), completion(), root.child] as const,
@@ -172,7 +172,7 @@ export function createThinkingMode(input: {
     get busy() { return busy() },
     get blocked() { return blocked() || syncing() },
     get disabled() { return controlDisabled() },
-    get allowUltra() { return root.isRoot && (!running() || syncing() || selected() !== false) },
+    get allowUltra() { return !root.localText && root.isRoot && (!running() || syncing() || selected() !== false) },
     get error() {
       const local = failure()
       if (local?.scope === captureScope()) return local.message

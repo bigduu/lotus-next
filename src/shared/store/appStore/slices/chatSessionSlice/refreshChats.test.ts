@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import { DEFAULT_SUPERVISOR_SESSION_ID } from "@/lib/supervisor";
 import {
   agentClient,
+  type ListSessionsQuery,
   type ListSessionsResponse,
   type SessionSummary,
 } from "@services/chat/AgentService";
@@ -89,6 +90,45 @@ const deferred = <T,>() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("session restoration during provider startup", () => {
+  it("restores from current membership after a feed refresh races provider startup", async () => {
+    const store = chatStore();
+    const defaults = deferred<void>();
+    const current = summary("current");
+    const list = vi.spyOn(agentClient, "listSessions")
+      .mockResolvedValueOnce(page([summary("removed")], 0))
+      .mockResolvedValueOnce(page([current], 0));
+    vi.spyOn(agentClient, "getRunningSessions").mockResolvedValue({ sessions: [] });
+    const loadHistory = vi.fn(async () => {});
+    store.setState({ loadChatHistory: loadHistory });
+
+    const restore = store.getState().loadChats("current", defaults.promise);
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    applySessionsList([current], store.setState, { kind: "roots" });
+    defaults.resolve();
+    await restore;
+
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(store.getState().chats.map(chat => chat.id)).toEqual(["current"]);
+    expect(store.getState().currentSessionId).toBe("current");
+    expect(loadHistory).toHaveBeenCalledWith("current");
+  });
+
+  it("waits for provider defaults before exposing a failed foreground read", async () => {
+    const defaults = deferred<void>();
+    const error = new Error("Startup index unavailable");
+    vi.spyOn(agentClient, "listSessions").mockRejectedValueOnce(error);
+    const failed = vi.fn();
+    const restore = chatStore().getState().loadChats(null, defaults.promise).catch(failed);
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(failed).not.toHaveBeenCalled();
+    defaults.resolve();
+    await restore;
+    expect(failed).toHaveBeenCalledWith(error);
+  });
 });
 
 describe("session activity after reconnect", () => {
@@ -185,6 +225,57 @@ describe("session title authority", () => {
 });
 
 describe("lazy session index loading", () => {
+  it("overlaps full-size root windows while checking ordered membership twice", async () => {
+    const all = Array.from({ length: 3001 }, (_, index) => summary(`s-${index}`));
+    const firstWindow = deferred<void>();
+    let waiting = true;
+    const listSessions = vi.fn(async ({ offset = 0, limit = 1000 }: ListSessionsQuery = {}) => {
+      if (offset === 1000 && waiting) {
+        waiting = false;
+        await firstWindow.promise;
+      }
+      const end = Math.min(offset + limit, all.length);
+      return { sessions: all.slice(offset, end), total: all.length, offset, limit, next_offset: end < all.length ? end : undefined };
+    });
+    const reading = listAllSessionPages({ kind: "root" }, { listSessions });
+    try {
+      await vi.waitFor(() => expect(listSessions.mock.calls.map(([query]) => query?.offset)).toEqual([0, 1000, 2000, 3000]));
+    } finally {
+      firstWindow.resolve();
+    }
+    await expect(reading).resolves.toEqual(all);
+    expect(listSessions.mock.calls.map(([query]) => query?.offset)).toEqual([0, 1000, 2000, 3000, 0, 1000, 2000, 3000]);
+  });
+
+  it("resumes the server cursor after an inconsistent prefetched window", async () => {
+    const all = Array.from({ length: 2001 }, (_, index) => summary(`s-${index}`));
+    let changed = false;
+    const listSessions = vi.fn(async ({ offset = 0, limit = 1000 }: ListSessionsQuery = {}) => {
+      const end = Math.min(offset + limit, all.length);
+      const total = offset === 2000 && !changed ? all.length + 1 : all.length;
+      if (offset === 2000) changed = true;
+      return { sessions: all.slice(offset, end), total, offset, limit, next_offset: end < total ? end : undefined };
+    });
+    await expect(listAllSessionPages({ kind: "root" }, { listSessions })).resolves.toEqual(all);
+    expect(listSessions.mock.calls.map(([query]) => query?.offset)).toEqual([0, 1000, 2000, 1000, 2000, 0, 1000, 2000]);
+  });
+
+  it.each([
+    { count: 1000, serverLimit: 1000, offsets: [0] },
+    { count: 1001, serverLimit: 1000, offsets: [0, 1000, 0, 1000] },
+    { count: 205, serverLimit: 100, offsets: [0, 100, 200, 0, 100, 200] },
+  ])("reads $count sessions with a bounded server page of $serverLimit", async ({ count, serverLimit, offsets }) => {
+    const all = Array.from({ length: count }, (_, index) => summary(`s-${index}`));
+    const listSessions = vi.fn(async ({ limit = 0, offset = 0 }: ListSessionsQuery = {}) => {
+      const served = Math.min(limit, serverLimit);
+      const end = offset + served;
+      return { sessions: all.slice(offset, end), total: count, offset, limit: served, next_offset: end < count ? end : undefined };
+    });
+    await expect(listAllSessionPages({ kind: "root" }, { listSessions })).resolves.toEqual(all);
+    expect(listSessions.mock.calls.map(([query]) => query)).toEqual(offsets.map((offset) =>
+      ({ kind: "root", limit: 1000, offset })));
+  });
+
   it("retries every page when a mutable offset overlaps and omits a row", async () => {
     const listSessions = vi.fn()
       .mockResolvedValueOnce(page([summary("root-3"), summary("root-2")], 0, 2, 3))
@@ -390,7 +481,7 @@ describe("lazy session index loading", () => {
     expect(list).toHaveBeenCalledExactlyOnceWith({
       kind: "child",
       root_session_id: "root/a",
-      limit: 200,
+      limit: 1000,
       offset: 0,
     });
 
@@ -403,10 +494,10 @@ describe("lazy session index loading", () => {
     });
     await Promise.all([first, second]);
     expect(list.mock.calls).toEqual([
-      [{ kind: "child", root_session_id: "root/a", limit: 200, offset: 0 }],
-      [{ kind: "child", root_session_id: "root/a", limit: 200, offset: 1 }],
-      [{ kind: "child", root_session_id: "root/a", limit: 200, offset: 0 }],
-      [{ kind: "child", root_session_id: "root/a", limit: 200, offset: 1 }],
+      [{ kind: "child", root_session_id: "root/a", limit: 1000, offset: 0 }],
+      [{ kind: "child", root_session_id: "root/a", limit: 1000, offset: 1 }],
+      [{ kind: "child", root_session_id: "root/a", limit: 1000, offset: 0 }],
+      [{ kind: "child", root_session_id: "root/a", limit: 1000, offset: 1 }],
     ]);
     expect(store.getState().chats.map((chat) => chat.id)).toEqual([
       "root/a",
@@ -506,10 +597,10 @@ describe("lazy session index loading", () => {
     await store.getState().loadChats();
 
     expect(list.mock.calls).toEqual([
-      [{ kind: "root", limit: 200, offset: 0 }],
-      [{ kind: "root", limit: 200, offset: 1 }],
-      [{ kind: "root", limit: 200, offset: 0 }],
-      [{ kind: "root", limit: 200, offset: 1 }],
+      [{ kind: "root", limit: 1000, offset: 0 }],
+      [{ kind: "root", limit: 1000, offset: 1 }],
+      [{ kind: "root", limit: 1000, offset: 0 }],
+      [{ kind: "root", limit: 1000, offset: 1 }],
     ]);
     expect(store.getState().chats.map((chat) => chat.id)).toEqual(["root-new", "root-old"]);
   });

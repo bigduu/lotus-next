@@ -1,8 +1,8 @@
 import { expect, test, type FrameLocator, type Page, type TestInfo } from "@playwright/test"
 import { embeddedScenario, installArtifactRuntime, standaloneScenario, type ArtifactScenario } from "./support/artifactRuntime.js"
 import { openProcessActivities } from "./support/processActivity.js"
-import type { DiscussionBinding, DiscussionMember, DiscussionMessage, DiscussionPost } from "../src/services/discussions.js"
-import type { ProjectManifest } from "../src/services/project/types.js"
+import type { DiscussionBinding, DiscussionMember, DiscussionMessage, DiscussionPost, DiscussionSettings } from "../src/services/discussions.js"
+import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
 
 const feature = "agent_discussions_v1"
 const title = "分页方案评审"
@@ -42,6 +42,7 @@ async function showSidebar(surface: Page | FrameLocator) {
 }
 
 async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: ArtifactScenario) {
+  const multipleMentions = !scenario.embedded
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -53,7 +54,8 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
     const { pathname, searchParams } = new URL(route.request().url())
     if (pathname === "/api/v1/sessions") {
       const sessions = searchParams.get("kind") === "child" ? [] : [implementation, review]
-      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: [feature] } })
+      const features = multipleMentions ? [feature, "agent_discussion_multi_mentions_v1"] : [feature]
+      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features } })
     }
     const session = [implementation, review].find(entry => pathname === `/api/v1/sessions/${entry.id}`)
     if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
@@ -88,9 +90,8 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   const privatePosts: unknown[] = []
   await page.route("**/api/v1/chat", route => {
     privatePosts.push(route.request().postDataJSON())
-    return route.fulfill({ json: { session_id: review.id, status: "success" } })
+    return route.fulfill({ json: { session_id: review.id, status: "started" } })
   })
-  await page.route(`**/api/v1/execute/${review.id}`, route => route.fulfill({ json: { session_id: review.id, status: "started" } }))
   await page.route(`**/api/v1/respond/${review.id}/pending`, route => route.fulfill({ json: { has_pending_question: false } }))
 
   let binding: DiscussionBinding | undefined
@@ -102,6 +103,7 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
     const message = {
       sequence, created_at: `2026-12-05T05:${20 + sequence}:00Z`, author: { ...author }, kind, post,
       mention_name: members.find(member => member.id === post.mention)?.name,
+      mention_members: post.mentions?.map(id => ({ ...members.find(member => member.id === id)! })),
     }
     messages.push(message)
     return message
@@ -129,9 +131,11 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
       addPost(implementer, "agent", {
         operation_id: "impl-update", text: "游标分页已接入。原来的页码参数保留，接口调用方式不用改。", mention: null,
       })
-      addPost(reviewer, "agent", {
-        operation_id: "review-update", text: "我会补查空页和重复游标，确认客户端不会重复请求。", mention: implementer.id,
+      const handoff = addPost(reviewer, "agent", {
+        operation_id: "review-update", mention: null,
+        text: `请 @${implementer.name} 看一下**重复游标**。\n\n- 连续请求两次\n- 记录第二页的结果`,
       })
+      handoff.mention_members = [{ ...implementer }]
       return route.fulfill({ json: binding })
     }
     if (pathname === `${ownerPath}/${binding.group_id}/members/${reviewer.id}`) {
@@ -196,19 +200,45 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await add.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
   await expect(history.getByText(implementer.name, { exact: true })).toBeVisible()
   await expect(history.getByText(reviewer.name, { exact: true })).toBeVisible()
+  const peerHandoff = history.locator('[data-discussion-message="2"]')
+  const confirmedMention = peerHandoff.locator("mark")
+  await expect(confirmedMention).toHaveCount(1)
+  await expect(confirmedMention).toHaveText(`@${implementer.name}`)
+  await expect(peerHandoff.locator("p").first()).toHaveText(`请 @${implementer.name} 看一下重复游标。`)
+  await expect(peerHandoff.locator("li")).toHaveCount(2)
 
-  await channel.getByRole("button", { name: "点名成员" }).click()
-  await expect(surface.getByRole("menuitem", { name: `@${implementer.name}` })).toBeVisible()
-  await surface.getByRole("menuitem", { name: `@${reviewer.name}` }).click()
   const draft = channel.getByRole("textbox", { name: "讨论消息" })
   const message = "请优先检查重复游标，确保翻页能结束。"
+  if (multipleMentions) {
+    await draft.fill("@")
+    const suggestions = channel.getByRole("listbox", { name: "点名成员" })
+    await expect(suggestions.getByRole("option")).toHaveCount(2)
+    if (testInfo.project.name === "desktop-chromium") {
+      await testInfo.attach("Discussion member and role suggestions", { body: await page.screenshot(), contentType: "image/png" })
+    }
+    await draft.fill("@检查空页")
+    await expect(suggestions.getByRole("option")).toHaveCount(1)
+    await expect(suggestions.getByRole("option")).toContainText(reviewer.name)
+    await draft.press("Enter")
+    await expect(draft).toHaveValue("")
+    await draft.fill("请＠实现游标")
+    await suggestions.getByRole("option").click()
+    await expect(draft).toHaveValue("请")
+    await expect(channel.getByRole("button", { name: `移除对 ${reviewer.name} 的点名` })).toBeVisible()
+    await expect(channel.getByRole("button", { name: `移除对 ${implementer.name} 的点名` })).toBeVisible()
+  } else {
+    await channel.getByRole("button", { name: "点名成员" }).click()
+    await expect(surface.getByRole("menuitem", { name: `@${implementer.name}` })).toBeVisible()
+    await surface.getByRole("menuitem", { name: `@${reviewer.name}` }).click()
+  }
+  const directedMessage = multipleMentions ? `@${reviewer.name} @${implementer.name} ${message}` : `@${reviewer.name} ${message}`
   await draft.fill(message)
   await channel.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect(channel.getByRole("alert")).toBeVisible()
   await expect(draft).toHaveValue(message)
   await channel.getByRole("button", { name: "发送消息", exact: true }).click()
   const myMessage = history.locator('[data-discussion-message="3"]')
-  await expect(myMessage).toContainText(`@${reviewer.name} ${message}`)
+  await expect(myMessage).toContainText(directedMessage)
   await expect.poll(() => myMessage.evaluate(row => {
     const message = row.querySelector("p")!.getBoundingClientRect()
     const bounds = row.getBoundingClientRect()
@@ -217,7 +247,8 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await expect(history.locator('[data-discussion-message="1"] p')).not.toHaveClass(/user-message-surface/)
   expect(posts).toHaveLength(2)
   expect(posts[1]).toEqual(posts[0])
-  expect(posts[1]?.mention).toBe(reviewer.id)
+  if (multipleMentions) expect(posts[1]).toMatchObject({ mention: null, mentions: [reviewer.id, implementer.id] })
+  else expect(posts[1]?.mention).toBe(reviewer.id)
   await expect(history).toContainText("复核完成。")
   await expect(history).not.toContainText(privateRequest)
 
@@ -307,7 +338,7 @@ async function exerciseDiscussion(page: Page, testInfo: TestInfo, scenario: Arti
   await confirm.getByRole("button", { name: "移出讨论组", exact: true }).click()
   await expect(confirm).toBeHidden()
   await expect(history.getByText("复核完成。", { exact: false })).toBeVisible()
-  await expect(myMessage).toContainText(`@${reviewer.name} ${message}`)
+  await expect(myMessage).toContainText(directedMessage)
   await membersButton.click()
   await expect(roster.getByText(reviewer.name, { exact: true })).toHaveCount(0)
   await roster.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
@@ -337,3 +368,205 @@ for (const scenario of [standaloneScenario, embeddedScenario]) {
   test(`${scenario.name}: opens a local discussion from the sidebar and sends group and private messages to their own contexts`,
     ({ page }, testInfo) => exerciseDiscussion(page, testInfo, scenario))
 }
+
+test("creates local Agent sessions with optional Project and Section placement and reuses them on retry", async ({ page }, testInfo) => {
+  const group = "new-local-agent"
+  const participation = "主动参与讨论并汇报进度"
+  const section = { id: "section:66cb375e-43a8-4bf0-8087-e6a8de294702", name: "验证" }
+  let sidebar: ProjectSidebar = { ...project.sidebar, sections: [section] }
+  let revision = project.revision
+  let firstCreation = true
+  let firstPlacement = true
+  const created = new Map<string, Omit<ReturnType<typeof root>, "project_id"> & { project_id: string | null }>()
+  const createAttempts: string[] = []
+  const memberRequests = new Map<string, DiscussionSettings>()
+  const memberUpdates: { role: string; auto_participate?: boolean }[] = []
+  const members: DiscussionMember[] = [implementer]
+  const binding: DiscussionBinding = {
+    group_id: group, title, member: implementer, can_add_members: true, can_manage_members: true,
+    local_members: [{ member_id: implementer.id, session_id: implementation.id, session_birth: birth }],
+  }
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.route(/\/api\/v1\/(?:sessions|history|projects|discussions)(?:[/?]|$)/, async route => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    if (path === "/api/v1/sessions" && request.method() === "POST") {
+      const key = request.headers()["idempotency-key"] ?? ""
+      expect(key).toMatch(/^[0-9a-f-]+$/)
+      createAttempts.push(key)
+      const body = request.postDataJSON() as { title: string; project_id?: string }
+      if (body.title === "保存失败的会话") {
+        return route.fulfill({ status: 500, json: { error: { code: "session_create_failed", message: "Could not save session" } } })
+      }
+      const session = created.get(key) ?? {
+        ...root("new-session-" + created.size, body.title),
+        project_id: body.project_id ?? null,
+        message_count: 0,
+      }
+      created.set(key, session)
+      if (firstCreation) {
+        firstCreation = false
+        return route.fulfill({ status: 503, json: { error: "Creation response unavailable" } })
+      }
+      return route.fulfill({ status: 201, json: { session } })
+    }
+    const allSessions = [implementation, ...created.values()]
+    if (path === "/api/v1/sessions") {
+      const sessions = url.searchParams.get("kind") === "child" ? [] : allSessions
+      return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0,
+        features: [feature, "agent_discussion_participation_v1"] } })
+    }
+    const session = allSessions.find(entry => path === "/api/v1/sessions/" + entry.id)
+    if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
+    const history = allSessions.find(entry => path === "/api/v1/history/" + entry.id)
+    if (history) return route.fulfill({ json: { session_id: history.id, messages: [] } })
+    if (path === "/api/v1/projects") return route.fulfill({ json: { projects: [{ ...project, sidebar, revision }] } })
+    if (path === "/api/v1/projects/" + project.id) {
+      if (request.method() === "PATCH") {
+        expect(request.headers()["if-match"]).toBe(`"${revision}"`)
+        const patch = request.postDataJSON() as PatchProjectRequest
+        if (firstPlacement) {
+          firstPlacement = false
+          revision += 1
+          return route.fulfill({ status: 412, json: { error: "Project changed" } })
+        }
+        sidebar = patch.sidebar!
+        revision += 1
+      }
+      return route.fulfill({ json: { ...project, sidebar, revision }, headers: { ETag: `"${revision}"` } })
+    }
+    if (path === "/api/v1/discussions") return route.fulfill({ json: [binding] })
+    if (path === `/api/v1/discussions/${group}/members`) {
+      const settings = request.postDataJSON() as DiscussionSettings
+      const joined = allSessions.find(entry => entry.id === settings.session_id)!
+      expect(joined.title).toBe(settings.name)
+      const previous = memberRequests.get(joined.id)
+      if (previous) {
+        expect(settings).toEqual(previous)
+        return route.fulfill({ json: binding })
+      }
+      memberRequests.set(joined.id, settings)
+      const member = { id: joined.id + "-member", name: settings.name, role: settings.role }
+      binding.local_members.push({ member_id: member.id, session_id: joined.id, session_birth: birth,
+        auto_participate: settings.auto_participate })
+      members.push(member)
+      if (joined.id === "new-session-2") return route.fulfill({ status: 503, json: { error: "Member response unavailable" } })
+      return route.fulfill({ json: binding })
+    }
+    if (path.startsWith(`/api/v1/discussions/${group}/members/`) && request.method() === "PATCH") {
+      const member = binding.local_members.find(entry => path.endsWith("/" + entry.member_id))!
+      const update = request.postDataJSON() as (typeof memberUpdates)[number]
+      memberUpdates.push(update)
+      if (update.auto_participate !== undefined) member.auto_participate = update.auto_participate
+      members.find(entry => entry.id === member.member_id)!.role = update.role
+      return route.fulfill({ json: binding })
+    }
+    if (path === "/api/v1/discussions/" + group) {
+      return route.fulfill({ json: { group_id: group, title, last_sequence: 0, members, messages: [] } })
+    }
+    return route.fallback()
+  })
+
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("heading", { name: implementation.title })).toBeVisible()
+  await showSidebar(page)
+  await page.getByRole("button", { name: title, exact: true }).click()
+  const channel = page.getByRole("main", { name: title })
+  const rosterButton = channel.getByRole("button", { name: "讨论组成员与角色" })
+  const names = ["独立评审", "项目测试", "分区验证"]
+  for (const [index, name] of names.entries()) {
+    await rosterButton.click()
+    await page.getByRole("button", { name: "添加本机 Agent", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "添加本机 Agent" })
+    await dialog.getByLabel("本地 Agent 会话").selectOption({ label: "新建会话" })
+    const projectSelect = dialog.getByRole("combobox", { name: "项目", exact: true })
+    const sectionSelect = dialog.getByRole("combobox", { name: "分区", exact: true })
+    await expect(projectSelect).toHaveValue("")
+    await expect(sectionSelect).toHaveCount(0)
+    if (index > 0) {
+      await projectSelect.selectOption(project.id)
+      await expect(sectionSelect).toHaveValue("")
+    }
+    if (index === 2) await sectionSelect.selectOption(section.id)
+    const displayName = dialog.getByLabel("成员显示名")
+    const role = dialog.getByLabel("Agent 角色与职责")
+    await displayName.fill(name)
+    await role.fill("检查自己的部分并在群里同步。")
+    const active = dialog.getByRole("checkbox", { name: participation })
+    await expect(active).toBeChecked()
+    if (index === 1) {
+      await active.uncheck()
+      await expect(dialog.getByRole("checkbox", { name: "被 @ 时唤醒 Agent" })).toBeVisible()
+    }
+    if (index === 2) {
+      await testInfo.attach("New Agent session placement", { body: await page.screenshot(), contentType: "image/png" })
+    }
+    const submit = dialog.getByRole("button", { name: "添加本机 Agent", exact: true })
+    if (index === 0) {
+      await displayName.fill("测".repeat(33))
+      await submit.click()
+      await expect(dialog.getByRole("alert")).toContainText("请缩短")
+      expect(createAttempts).toHaveLength(0)
+      await displayName.fill("保存失败的会话")
+      await submit.click()
+      await expect(dialog.getByRole("alert")).toBeVisible()
+      await expect(projectSelect).toBeEnabled()
+      await displayName.fill(name)
+    }
+    await submit.click()
+    if (index !== 1) {
+      await expect(dialog.getByRole("alert")).toBeVisible()
+      await expect(projectSelect).toBeDisabled()
+      await submit.click()
+    }
+    if (index === 2) {
+      await expect(dialog.getByRole("alert")).toBeVisible()
+      await expect(role).toBeDisabled()
+      await expect(sectionSelect).toBeEnabled()
+      await submit.click()
+    }
+    await expect(dialog).toBeHidden()
+    await expect(channel).toBeVisible()
+  }
+  const sessions = [...created.values()]
+  expect(sessions.map(session => session.project_id)).toEqual([null, project.id, project.id])
+  expect(createAttempts).toHaveLength(5)
+  expect(createAttempts[2]).toBe(createAttempts[1])
+  expect(new Set(createAttempts).size).toBe(4)
+  expect(sidebar.session_sections).toEqual({ [sessions[2]!.id]: section.id })
+  expect(binding.local_members.slice(1).map(member => member.auto_participate)).toEqual([true, false, true])
+  await rosterButton.click()
+  const editButton = page.getByRole("button", { name: `设置 ${names[2]} 的角色` })
+  await editButton.click()
+  const settings = page.getByRole("dialog", { name: "设置讨论组角色" })
+  await expect(settings.getByRole("checkbox", { name: participation })).toBeChecked()
+  await settings.getByRole("checkbox", { name: participation }).uncheck()
+  await settings.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(settings).toBeHidden()
+  const lastAgent = binding.local_members.at(-1)!
+  expect(lastAgent.auto_participate).toBe(false)
+
+  lastAgent.auto_participate = true
+  await rosterButton.click()
+  await editButton.click()
+  await expect(settings.getByRole("checkbox", { name: participation })).toBeChecked()
+  lastAgent.auto_participate = false
+  await settings.getByLabel("Agent 角色与职责").fill("更新角色，保留当前参与设置。")
+  await settings.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(settings).toBeHidden()
+  expect(memberUpdates).toEqual([
+    { role: "检查自己的部分并在群里同步。", auto_participate: false },
+    { role: "更新角色，保留当前参与设置。" },
+  ])
+  expect(lastAgent.auto_participate).toBe(false)
+  await rosterButton.click()
+  await page.getByRole("button", { name: `打开 ${names[2]} 的会话` }).click()
+  await expect(page.getByRole("heading", { name: names[2], exact: true })).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
