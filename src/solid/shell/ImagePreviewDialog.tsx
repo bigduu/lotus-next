@@ -135,7 +135,7 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
 
   return (
     <ResponsiveDialog open={props.src !== null} onOpenChange={(open) => { if (!open) props.onClose() }}>
-      <ResponsiveDialogContent class="h-[85dvh] gap-0 overflow-hidden sm:max-w-5xl"
+      <ResponsiveDialogContent class="gap-0 overflow-hidden sm:max-w-5xl" style={{ height: "85dvh" }}
         closeLabel={text("close_preview_1eb05d31")} onKeyDown={keyZoom}
         onOpenAutoFocus={(event: Event) => {
           const surface = viewport()
