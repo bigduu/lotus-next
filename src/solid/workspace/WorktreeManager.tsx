@@ -37,6 +37,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   const [projectRoot, setProjectRoot] = createSignal("")
   const [repository, setRepository] = createSignal("")
   const [root, setRoot] = createSignal("")
+  const [inheritedRoot, setInheritedRoot] = createSignal("")
   const [name, setName] = createSignal("")
   const [branch, setBranch] = createSignal("")
   const [busy, setBusy] = createSignal(false)
@@ -53,6 +54,10 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   )
   const selectedProject = createMemo(() => projects()[selectedProjectId()])
   const defaultRoot = createMemo(() => effectiveWorktreeRoot(listing(), preferences()))
+  const useDefaultRoot = (path: string) => {
+    setInheritedRoot(path)
+    setRoot(path)
+  }
   const preferenceDisabled = () => loading() || busy() || !preferences()
   let contextVersion = 0
   let actionInFlight = false
@@ -100,7 +105,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
       setProjectRoot(prefs.project_roots?.[id] ?? "")
       setListing(next)
       retainRepository(id, next)
-      setRoot(next?.default_root ?? "")
+      useDefaultRoot(next?.default_root ?? "")
     }).catch((failure) => { if (isCurrent()) setError(getErrorMessage(failure)) })
       .finally(() => { if (isCurrent()) setLoading(false) })
   })
@@ -143,15 +148,17 @@ export function WorktreeManager(props: WorktreeManagerProps) {
 
   const saveRoot = (projectScope: boolean) => run(async (id, isCurrent) => {
     if (projectScope && !id) return
-    // A settings save changes the inherited default, not an in-progress checkout override.
-    const followsDefault = root() === (defaultRoot()?.path ?? "")
+    // Compare against the default last applied to the form, not a possibly stale inventory refresh.
+    const followsDefault = root() === inheritedRoot()
     const value = projectScope ? projectRoot() : globalRoot()
     const next = await worktreeService.saveRoot(value.trim() ? value : null, projectScope ? id : undefined)
     if (!isCurrent()) return
     setPreferences(next)
     setGlobalRoot(next.default_root ?? "")
     setProjectRoot(next.project_roots?.[id] ?? "")
-    if (followsDefault) setRoot(next.project_roots?.[id] ?? next.default_root ?? "")
+    const nextInheritedRoot = next.project_roots?.[id] ?? next.default_root ?? ""
+    setInheritedRoot(nextInheritedRoot)
+    if (followsDefault) setRoot(nextInheritedRoot)
     await refresh(id, isCurrent)
   })
 
@@ -320,7 +327,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                   </div>
                 </div>
                 <WorktreeDestination root={root()} name={name().trim()} defaultRoot={defaultRoot()} disabled={loading() || busy()}
-                  onUseDefault={setRoot} />
+                  onUseDefault={useDefaultRoot} />
                 <Button type="submit" disabled={busy() || !canCreate()}>{text("worktrees_create")}</Button>
               </form>
             </>
