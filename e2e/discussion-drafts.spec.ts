@@ -315,3 +315,27 @@ test("opens a project Work board during a held discussion send and keeps it open
     release("rejected")
   }
 })
+
+test("opens global New Chat while a discussion send is awaiting acknowledgment", async ({ page }) => {
+  const fixture = await discussionFixture(page)
+  await openDiscussion(page, roomA)
+  await enterDraft(page, draftA, alpha.name)
+  const release = fixture.holdNextResponse()
+  try {
+    await channel(page).getByRole("button", { name: "发送消息", exact: true }).click()
+    await expect.poll(() => fixture.submissions.length).toBe(1)
+    await openSidebarIfNeeded(page)
+    await page.getByRole("button", { name: "新建会话", exact: true }).first().click()
+    await expect(channel(page)).toHaveCount(0)
+    await expect(page.locator("[data-composer-editor]")).toBeVisible()
+    const completed = page.waitForEvent("requestfinished", { predicate: request =>
+      request.method() === "POST" && request.url().endsWith(`/discussions/${roomA.id}/messages`) })
+    release("accepted")
+    await completed
+    await expect(channel(page)).toHaveCount(0)
+    await expect(page.locator("[data-composer-editor]")).toBeVisible()
+    expect(fixture.submissions).toHaveLength(1)
+  } finally {
+    release("rejected")
+  }
+})
