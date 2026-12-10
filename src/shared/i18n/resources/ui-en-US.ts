@@ -26,6 +26,7 @@ export const uiEnUs = {
   "magpie_confirm_disconnect": "Confirm removal",
   "magpie_stale_review": "The host or selection changed. Review again before applying.",
   "magpie_not_available": "Magpie setup is not available on this connection. Open provider settings on the Bamboo Host itself.",
+  "magpie_not_removed": "Bamboo kept the current chat binding. If other model defaults are set, choose another default for chat in Provider Settings before removing Magpie.",
   "magpie_not_applied": "Bamboo rejected the settings. Review your model, protocol and output limit, then try again.",
   "magpie_apply_unconfirmed": "Bamboo did not confirm the change. Review the current state before trying again.",
   "magpie_applied_default": "Magpie is set up and is now the default for chat.",

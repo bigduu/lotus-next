@@ -77,11 +77,13 @@ export function MagpieHandoffNotice(props: { visible: boolean }) {
 
   return <>
     <Show when={props.visible && !opened() && pending()}>
-      {(value) => <div class="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b bg-muted/50 px-3 py-2">
+      {(value) => <div style={{ position: "absolute", "inset-inline": "0", top: "3.5rem", "z-index": 35, "pointer-events": "none" }} class="flex justify-center px-3">
+        <div class="pointer-events-auto flex flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-lg border bg-popover px-3 py-2 shadow-lg">
         <p role="status" class="min-w-0 break-all text-sm">{noticeText(value())}</p>
         <div class="flex shrink-0 items-center gap-2">
           <Button ref={(node) => { reviewButton = node }} size="sm" variant="secondary" onClick={() => setOpened(value())}>{text(value().available ? "magpie_review" : "magpie_review_removal")}</Button>
           <Button size="sm" variant="ghost" onClick={() => setDismissed(noticeKey(value()))}>{text("magpie_pending_dismiss")}</Button>
+        </div>
         </div>
       </div>}
     </Show>

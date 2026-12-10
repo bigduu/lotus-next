@@ -26,6 +26,7 @@ export const uiZhCn = {
   "magpie_confirm_disconnect": "确认移除",
   "magpie_stale_review": "Host 或选择已变化。请重新核对后再操作。",
   "magpie_not_available": "当前连接不可设置 Magpie。请在 Bamboo Host 本机打开供应商设置。",
+  "magpie_not_removed": "Bamboo 保留了当前聊天绑定。如果配置了其他用途的默认模型，请先在供应商设置中换一个默认聊天模型，再解除 Magpie 绑定。",
   "magpie_not_applied": "Bamboo 拒绝了设置。请重新核对模型、协议和输出上限后重试。",
   "magpie_apply_unconfirmed": "Bamboo 未确认变更。请先核对当前状态，再决定是否重试。",
   "magpie_applied_default": "Magpie 设置已应用，并已设为聊天默认供应商。",

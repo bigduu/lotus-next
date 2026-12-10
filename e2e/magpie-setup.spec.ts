@@ -94,7 +94,7 @@ test("home announces model selection and invalidates the review when Magpie chan
   const writes: unknown[] = []
   const a = { model: "fixture/first", handoff_digest: "a".repeat(64) }
   const b = { model: "fixture/next", handoff_digest: "b".repeat(64) }
-  let picked: typeof a | undefined = a
+  let picked: typeof a | undefined
   let active = false
   let removals = 0
   await page.route("**/api/v1/bamboo/settings/magpie/handoff", (route) => route.fulfill({
@@ -116,7 +116,12 @@ test("home announces model selection and invalidates the review when Magpie chan
   })
   await page.goto(standaloneScenario.entryUrl)
   const entry = page.getByRole("button", { name: "Review Magpie selection" })
+  const shell = page.locator('[data-slot="chat-shell"]')
+  await expect(shell).toBeVisible()
+  const beforeNotice = await shell.boundingBox()
+  picked = a
   await expect(page.getByText(/Magpie selected fixture\/first/)).toBeVisible()
+  expect(await shell.boundingBox()).toEqual(beforeNotice)
   await entry.click()
   const dialog = page.getByRole("dialog", { name: "Review Magpie selection" })
   await expect(dialog.getByText("Model: fixture/first")).toBeVisible()

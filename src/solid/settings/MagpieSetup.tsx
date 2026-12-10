@@ -99,7 +99,7 @@ export function MagpieSetup(props: {
     }
   }
 
-  const finish = async (effect: () => Promise<MagpieReceipt>) => {
+  const finish = async (effect: () => Promise<MagpieReceipt>, removing = false) => {
     setSaving(true)
     setError(undefined)
     setConfirmed(undefined)
@@ -114,7 +114,7 @@ export function MagpieSetup(props: {
       setConfirmed(result)
       try { await props.onChanged() } catch { if (sameScope()) setProviderRefreshFailed(true) }
     } catch (failure) {
-      if (sameScope()) setError(errorKey(failure))
+      if (sameScope()) setError(errorKey(failure, removing))
     } finally {
       if (sameScope()) setSaving(false)
     }
@@ -141,7 +141,7 @@ export function MagpieSetup(props: {
       host_incarnation: value.host_incarnation, expected_revision: value.provider_revision,
       provider_instance_id: value.active_provider_instance_id,
     }
-    return finish(() => magpieHandoffService.disconnect(request))
+    return finish(() => magpieHandoffService.disconnect(request), true)
   }
 
   const resultCopy = (value: MagpieReceipt) => value.may_still_route !== undefined ? (
@@ -229,11 +229,11 @@ export function MagpieSetup(props: {
   </Show>
 }
 
-function errorKey(failure?: unknown) {
+function errorKey(failure?: unknown, removing = false) {
   if (isApiError(failure)) {
     if ([409, 412].includes(failure.status)) return "magpie_stale_review" as const
     if ([401, 403, 404].includes(failure.status)) return "magpie_not_available" as const
-    if (failure.status >= 400 && failure.status < 500) return "magpie_not_applied" as const
+    if (failure.status >= 400 && failure.status < 500) return removing ? "magpie_not_removed" as const : "magpie_not_applied" as const
   }
   return "magpie_apply_unconfirmed" as const
 }
