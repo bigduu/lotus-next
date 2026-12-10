@@ -16,7 +16,7 @@ import {
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
-import { appStore } from "@shared/store/appStore/state"
+import { appStore, selectCurrentChat, selectSessionById } from "@shared/store/appStore/state"
 import { themeStore } from "@shared/store/themeState"
 import { uiLayoutStore } from "@shared/store/uiLayoutState"
 import { copyText } from "@shared/utils/clipboard"
@@ -35,7 +35,7 @@ import type { OpenWorkSession } from "../project-work/WorkDetails"
 import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu"
-import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../ui/responsive-dialog"
+import { ImagePreviewDialog } from "./ImagePreviewDialog"
 import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
@@ -78,6 +78,7 @@ import { createSessionTitleMotion } from "./createSessionTitleMotion"
 import { createUiText } from "./uiText"
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isCommandComposing } from "@/lib/commandComposition"
+import { discussionProjectId } from "@/lib/discussionProject"
 import { captureWorkbenchFocusReturn } from "@/lib/workbenchFocusReturn"
 import { ResizableLayout } from "../ui/resizable-layout"
 import { createStoredPanelWidth } from "../ui/createPanelWidth"
@@ -190,6 +191,25 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [sessionToClear, setSessionToClear] = createSignal<ChatItem | null>(null)
   const [link, setLink] = createSignal<{ url: string; sessionId: string | null; navigation: number } | null>(null)
   const [image, setImage] = createSignal<string | null>(null)
+  let imageOpener: HTMLElement | null = null
+  const openImagePreview = (src: string) => {
+    if (image() === null) {
+      const active = document.activeElement
+      imageOpener = active instanceof HTMLElement && active !== document.body ? active : null
+    }
+    setImage(src)
+  }
+  const restoreImageFocus = () => {
+    const opener = imageOpener
+    imageOpener = null
+    requestAnimationFrame(() => {
+      if (image() !== null || !opener?.isConnected) return
+      const active = document.activeElement
+      if (active === document.body || active?.closest('[data-slot="responsive-dialog-content"][data-state="closed"]')) {
+        opener.focus({ preventScroll: true })
+      }
+    })
+  }
   const [connectionLost, setConnectionLost] = createSignal(false)
   const chat = createChat(undefined, undefined, { pageVisible: chatPageVisible })
   const visibleOnboardingStep = () => chat.booted && chatPageVisible() ? onboardingStep() : null
@@ -1207,23 +1227,39 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setNewSession(projectId ? { projectId, sectionId } : null)
     chat.newChat()
   }
+  const selectableDraftProject = (projectId?: string | null) => {
+    const state = appStore.getState()
+    const project = projectId ? state.projects[projectId] : undefined
+    return state.projectsAvailable !== false && project?.status === "active" && project.project_path_status === "configured"
+      ? project : undefined
+  }
   const selectDraftProject = (projectId: string | null) => {
     const state = appStore.getState()
     if (state.currentSessionId || projectId === (newSession()?.projectId ?? null)) return
-    if (projectId) {
-      const project = state.projects[projectId]
-      if (project?.status !== "active" || project.project_path_status !== "configured") return
-    }
+    if (projectId && !selectableDraftProject(projectId)) return
     beginNewDraft()
     setPickedWorktree(null)
     setPickedWorkspace(null)
     setNewSession(projectId ? { projectId } : null)
   }
-  const newChatFromPalette = () => {
-    setSettingsOpen(false)
+  const newGlobalChat = () => {
+    if (discussionSending()) return
+    const state = appStore.getState()
+    const discussion = activeDiscussion()
+    if (discussion || state.currentSessionId) {
+      const projectId = discussion
+        ? discussionProjectId(discussion, (id) => selectSessionById(id)(state))
+        : selectCurrentChat(state)?.config.projectId
+      newChat(selectableDraftProject(projectId)?.id)
+      return
+    }
+
+    const intent = newSession()
+    const project = selectableDraftProject(intent?.projectId)
     beginNewDraft()
-    const projectId = newSession()?.projectId
-    if (projectId && pickedWorktree()?.projectId === projectId && appStore.getState().projects[projectId]?.new_chat_worktree === true) {
+    // An existing draft can already have an explicit Project, Section, or checkout.
+    if (!project) setNewSession(null)
+    if ((intent && !project) || (project?.new_chat_worktree === true && pickedWorktree()?.projectId === project.id)) {
       setPickedWorkspace(null)
       setPickedWorktree(null)
     }
@@ -1272,7 +1308,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
           onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar}
           onToggleCollapse={() => uiLayoutStore.getState().setSidebarCollapsed(!sidebarCollapsed())}
-          onSelect={select} onNewChat={newChat}
+          onSelect={select} onNewChat={newGlobalChat} onNewProjectChat={newChat}
           onOpenProjectManager={openProjects} onOpenProjectManagerChat={openProjectManagerChat}
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
           onEditProject={setProjectToEdit}
@@ -1317,7 +1353,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               sideChatEnabled={sideChatScope() !== null}
               sideChat={<Show when={sideChatScope()} keyed>{(scope) =>
                 <SideChatPane sourceId={scope.sourceId} scope={scope.key}
-                  theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={setImage}
+                  theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={openImagePreview}
                   active={!settingsOpen() && workbenchVisible() && visibleWorkbenchTab() === "side-chat"}
                   intent={sideChatIntent()?.scope === scope ? sideChatIntent() ?? undefined : undefined}
                   onConsumeIntent={(token) => setSideChatIntent((pending) => pending?.scope === scope && pending.token === token ? null : pending)}
@@ -1384,7 +1420,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               subagents={<SubagentsPane rootId={rootId()} descendantCount={descendants()}
                 active={!settingsOpen() && workbenchVisible() && workbenchState().tab === "subagents"}
                 selection={workbenchState().subagents} readingAnchors={childAnchors()}
-                theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={setImage}
+                theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={openImagePreview}
                 onSelectChild={selectWorkbenchActor}
                 onShowTree={() => workbench.capture().update((state) => ({
                   ...state, subagents: { ...state.subagents, view: "tree" },
@@ -1625,7 +1661,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               projectName={projects()[chat.currentChat?.config?.projectId ?? ""]?.name} placement={chat.currentChat?.placement}
               changes={fileChangeSummary()} sources={environmentSources()} hasUnreadEarlier={prefix().hasUnreadEarlier}
               historyStatus={historyStatus()} onRetryHistory={prefix().retry}
-              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={setImage}
+              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={openImagePreview}
               onReturnToWorkbench={environmentFromWorkbench() ? returnToWorkbench : undefined} />
           </Show>
           <Show when={!showHome()} fallback={
@@ -1642,7 +1678,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               canRetryAnswer={!composerUsesSemanticIngress() && !needsModelSetup() && !guidanceQueue.busy && !guidanceQueue.hasUnconfirmed}
               onAnswerRetryFocus={() => document.getElementById("lotus-message-input")?.focus({ preventScroll: true })}
               pageVisible={chatPageVisible()} onOpenActor={selectWorkbenchActor}
-              onOpenLink={openLink} onPreviewImage={setImage}
+              onOpenLink={openLink} onPreviewImage={openImagePreview}
               rootAuthority={rootAuthority} onMessageNotice={reportMessageNotice}
               onForking={(active) => setForking((previous) => active ? session : previous === session ? null : previous)}
               attachments={[...runTimeline(), ...(supervisorWorkEnabled() ? supervisorApprovals.entries().map((entry) => ({
@@ -1723,7 +1759,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               if (!settingsOpen()) setFollowRequest({ view: sessionView() })
             }}
             onModelFailureChange={(active) => { modelFailureScope = active ? sessionView() : null }}
-            onPreviewImage={setImage} onAttachmentsChange={setDraftAttachments} captureSessionCreated={() => {
+            onPreviewImage={openImagePreview} onAttachmentsChange={setDraftAttachments} captureSessionCreated={() => {
               const intent = newSession()
               const guideAtSubmission = guideNeedsFirstMessage() ? onboardingVisit : null
               return (id) => {
@@ -1836,12 +1872,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={link()} keyed>{(origin) => <ExternalLinkDialog url={origin.url}
         onClose={() => { if (link() === origin) setLink(null) }}
         onOpenInApp={browserEnabled() && currentSession() ? openLinkInBrowser : undefined} />}</Show>
-      <ResponsiveDialog open={image() !== null} onOpenChange={(open) => { if (!open) setImage(null) }}>
-        <ResponsiveDialogContent class="p-5" closeLabel={text("close_preview_1eb05d31")}>
-          <ResponsiveDialogTitle class="sr-only">{text("close_preview_1eb05d31")}</ResponsiveDialogTitle>
-          <img class="mx-auto max-h-[75dvh] object-contain" src={image() ?? undefined} alt="" />
-        </ResponsiveDialogContent>
-      </ResponsiveDialog>
+      <ImagePreviewDialog src={image()} onClose={() => setImage(null)} onRestoreFocus={restoreImageFocus} />
       <Show when={paletteOpen()}>
         <Loading fallback={<Dialog open onOpenChange={(open) => { if (!open) closePalette() }}>
           <DialogContent data-command-palette="" showCloseButton={false}
@@ -1853,7 +1884,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </DialogContent>
         </Dialog>}>
           <CommandPalette chats={chat.chats} onClose={closePalette}
-            onNewChat={newChatFromPalette}
+            onNewChat={() => { setSettingsOpen(false); dismissSidebar(); newGlobalChat() }}
             onSelect={(id) => { setSettingsOpen(false); setSidebarOpen(false); void select(id).catch(openError) }}
             onSettings={openSettings}
             getReturnFocusTarget={() => !settingsOpen() && paletteNavigationVersion === navigationVersion ? paletteReturnFocus() : null} />
