@@ -66,7 +66,7 @@ import { SessionVersionMigrationGate } from "../chat/status/version-migration/Se
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "../settings/SettingsPage"
 import { SettingsFrame } from "./SettingsFrame"
-import { Toasts, type ToastNotice } from "./Toasts"
+import { ToastCard, Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
 import { createSessionDeletion } from "./createSessionDeletion"
 import { createDiscussionUnread } from "./createDiscussionUnread"
@@ -289,12 +289,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let modelFailureScope: ReturnType<typeof sessionView> | null = null
   const currentNotice = () => {
     const value = notice()
-    return value?.scope && value.scope !== sessionView() ? null : value
+    return value?.scope && (value.scope !== sessionView() || value.action && !chatPageVisible()) ? null : value
   }
+  const recoveryNotice = () => {
+    const value = currentNotice()
+    return value?.action ? value : null
+  }
+  const dismissNotice = () => setNotice(null)
+  const restoreNoticeFocus = () => { if (!settingsOpen()) focusComposer() }
   const reportMessageNotice = (value: MessageNotice) => {
     const scope = sessionView()
     if (value.ifVacant && (currentNotice() || modelFailureScope === scope)) return
-    setNotice({ id: ++noticeId, message: value.text, kind: value.error ? "error" : "info", details: value.details, scope })
+    setNotice({ id: ++noticeId, message: value.text, kind: value.error ? "error" : "info", details: value.details, action: value.action, scope })
   }
   const projectDream = createProjectDream(() => {
     const visit = sessionView()
@@ -1693,6 +1699,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
             <p class="chat-column break-all px-2 text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
           }</Show>
+          <Show when={recoveryNotice()} keyed>{(recovery) => (
+            <div class="chat-column flex shrink-0 justify-center">
+              <ToastCard notice={recovery} onDismiss={dismissNotice} onRestoreFocus={restoreNoticeFocus} />
+            </div>
+          )}</Show>
           <ComposerPanel chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
@@ -1848,8 +1859,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             getReturnFocusTarget={() => !settingsOpen() && paletteNavigationVersion === navigationVersion ? paletteReturnFocus() : null} />
         </Loading>
       </Show>
-      <Toasts toast={currentNotice()} forking={forking() === sessionView()} onDismiss={() => setNotice(null)}
-        onRestoreFocus={() => { if (!settingsOpen()) focusComposer() }} />
+      <Toasts toast={recoveryNotice() ? null : currentNotice()} forking={forking() === sessionView()}
+        onDismiss={dismissNotice} onRestoreFocus={restoreNoticeFocus} />
     </div>
   )
 }
