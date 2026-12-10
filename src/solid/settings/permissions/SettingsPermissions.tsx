@@ -1,5 +1,5 @@
-import { For, Show, createSignal, onSettled } from "solid-js"
-import { Plus, Trash2 } from "@lucide/solid"
+import { For, Show, createSignal, createUniqueId, onSettled } from "solid-js"
+import { Check, Plus, Trash2 } from "@lucide/solid"
 import { parseSessionPermissionMode } from "@services/chat/AgentService"
 import { settingsService, type DefaultSessionPermissionMode, type SessionPermissionModeValue } from "@services/config/SettingsService"
 import { isApiError } from "@services/api/errors"
@@ -9,9 +9,9 @@ import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 
 const MODE_OPTIONS = [
-  { value: "default", label: "Default", hint: "ask_before_dangerous_operations_1949266f", danger: false },
-  { value: "bypass", label: "Bypass", hint: "skip_ordinary_approvals_forced_confirmation_rules_still_d1272ac8", danger: true },
-  { value: "auto", label: "Auto", hint: "no_approval_dialogs_hard_deny_policies_still_apply_73c31eb7", danger: true },
+  { value: "default", label: "settings_permission_mode_default", hint: "settings_permission_default_effect", danger: false },
+  { value: "bypass", label: "settings_permission_mode_bypass", hint: "settings_permission_bypass_effect", danger: true },
+  { value: "auto", label: "settings_permission_mode_auto", hint: "settings_permission_auto_effect", danger: true },
 ] as const
 
 type Policy = Pick<DefaultSessionPermissionMode, "mode" | "revision" | "supervisor_approval_handoff_enabled">
@@ -33,6 +33,7 @@ const isAccessDenied = (failure: unknown): boolean =>
 
 function ApprovalDefaults() {
   const text = createUiText()
+  const titleId = createUniqueId()
   const [policy, setPolicy] = createSignal<Policy | null>(null)
   const [loading, setLoading] = createSignal(true)
   const [saving, setSaving] = createSignal(false)
@@ -95,27 +96,37 @@ function ApprovalDefaults() {
     }
   }
 
-  const hint = () => MODE_OPTIONS.find((option) => option.value === policy()?.mode)?.hint
   return (
     <>
-      <section class="space-y-2 rounded-lg border p-3">
-        <div class="text-xs font-medium text-muted-foreground">{text("default_permissions_for_new_sessions_5ac6c44c")}</div>
-        <div class="flex gap-2">
-          <For each={MODE_OPTIONS}>{(option) => (
-            <Button type="button"
-              variant={policy()?.mode === option.value ? "default" : "secondary"}
-              disabled={!policy() || loading() || saving()}
-              onClick={() => void save({ mode: option.value })}
-              class={cn("flex-1", policy()?.mode === option.value && option.danger &&
-                "border-amber-500/60 text-amber-600 dark:text-amber-400")}>
-              {option.label}
-            </Button>
-          )}</For>
+      <section aria-labelledby={titleId} class="space-y-2 rounded-lg border p-3">
+        <div id={titleId} class="text-xs font-medium text-muted-foreground">{text("default_permissions_for_new_sessions_5ac6c44c")}</div>
+        <div class="grid gap-2">
+          <For each={MODE_OPTIONS}>{(option) => {
+            const selected = () => policy()?.mode === option.value
+            const labelId = `${titleId}-${option.value}`
+            const hintId = `${labelId}-effect`
+            return (
+              <Button type="button"
+                variant={selected() ? "secondary" : "outline"}
+                aria-labelledby={labelId}
+                aria-describedby={hintId}
+                aria-pressed={selected() ? "true" : "false"}
+                disabled={!policy() || loading() || saving()}
+                onClick={() => void save({ mode: option.value })}
+                class={cn("h-auto w-full justify-between whitespace-normal border px-3 py-2 text-start",
+                  selected() && (option.danger ? "border-amber-600 dark:border-amber-400" : "border-primary"))}>
+                <span class="min-w-0">
+                  <span id={labelId} class="block">{text(option.label)}</span>
+                  <span id={hintId} class="block text-xs font-normal leading-relaxed text-muted-foreground">{text(option.hint)}</span>
+                </span>
+                <Show when={selected()}><Check aria-hidden="true" /></Show>
+              </Button>
+            )
+          }}</For>
         </div>
-        <p class="text-xs leading-relaxed text-muted-foreground">
-          {loading() ? text("loading_4927a53b") : saving() ? text("saving_ff509c9b") : hint() ? text(hint()!) : null}
-          {text("only_affects_new_sessions_existing_sessions_keep_their__770c0ec9")}
-        </p>
+        <Show when={loading() || saving()}>
+          <p role="status" class="text-xs text-muted-foreground">{text(loading() ? "loading_4927a53b" : "saving_ff509c9b")}</p>
+        </Show>
       </section>
       <Show when={policy()?.supervisor_approval_handoff_enabled !== undefined}>
         <section class="space-y-2 rounded-lg border p-3">
@@ -233,12 +244,12 @@ function ApprovalRules() {
       </section>
       <section class="rounded-lg border p-3">
         <div class="mb-2 text-xs font-medium text-muted-foreground">
-          {text("approval_rules_f747dce1")}{rules()?.length ?? "—"})
+          {text("settings_permission_rule_count", { v0: rules()?.length ?? "—" })}
         </div>
         <Show when={loading()}><p role="status" class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p></Show>
         <Show when={rules()}>{(current) => (
           <Show when={current().length} fallback={
-            <p class="text-xs text-muted-foreground">{text("none_all_tools_execute_directly_6f32e54e")}</p>
+            <p class="text-xs text-muted-foreground">{text("settings_permission_no_additional_rules")}</p>
           }>
             <ul class="space-y-1.5">
               <For each={current()}>{(rule) => (

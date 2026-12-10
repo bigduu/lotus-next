@@ -30,6 +30,7 @@ export interface ProviderFetchResult {
   provider: string;
   models?: ProviderModelDescriptor[];
   error?: string;
+  error_code?: string;
 }
 
 export interface FetchModelsResponse {

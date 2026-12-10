@@ -85,7 +85,7 @@ type Props = {
   onClear: (chat: ChatItem) => void
   onDelete: (chat: ChatItem) => void
   deletion?: SessionDeletion
-  onOpenProjectManager: () => void
+  onOpenProjectManager: (opener: HTMLButtonElement) => void
   onOpenProjectManagerChat: (projectId: string) => Promise<void>
   activeProjectWorkId?: string
   onOpenProjectWork: (projectId: string) => void
@@ -178,6 +178,19 @@ export function Sidebar(props: Props) {
   })
   const priorityPrefix = `${PRIORITY_KEY}.${encodeURIComponent(getBackendStorageScope())}:`
   const [search, setSearch] = createSignal("")
+  let searchInput: HTMLInputElement | undefined
+  let searchComposing = false
+  const clearSearch = () => {
+    setSearch("")
+    searchInput?.focus({ preventScroll: true })
+  }
+  const onSearchKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !search() || props.mobile
+      || props.suspended || searchComposing || isCommandComposing(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    clearSearch()
+  }
   const [grouping, setGrouping] = createSignal(readGrouping())
   const [order, setOrder] = createSignal(sessionOrderSnapshot())
   const [readMarkers, setReadMarkers] = createSignal(sessionReadMarkersSnapshot())
@@ -255,7 +268,10 @@ export function Sidebar(props: Props) {
     }
   })
 
-  const query = createMemo(() => search().trim().toLowerCase())
+  const searchText = createMemo(() => search().trim())
+  const query = createMemo(() => searchText().toLowerCase())
+  const searchActive = () => props.booted && !props.suspended && !selecting()
+    && (props.mobile ? props.open : !props.collapsed) && Boolean(query())
   const matchesQuery = (chat: ChatItem) => {
     const value = query()
     return !value || chat.title.toLowerCase().includes(value) || chat.id.toLowerCase().includes(value)
@@ -415,6 +431,16 @@ export function Sidebar(props: Props) {
     })).filter((group) => group.chats.length > 0 ||
       projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
   })
+  const emptySearch = () => (
+    <Show when={!props.mobile && searchActive() && !shownGroups().length && !priorityChats().length && !shownDiscussions(null).length}>
+      <div class="space-y-2 px-2 py-4">
+        <p role="status" class="break-words text-sm text-muted-foreground">
+          {text("sidebar_search_no_conversations", { query: searchText() })}
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={clearSearch}>{text("clear_search_b6f00afa")}</Button>
+      </div>
+    </Show>
+  )
   const projectKey = (id: string) => `project:${id}`
   const sectionKey = (projectId: string, sectionId: string | null) => `section:${JSON.stringify([projectId, sectionId])}`
 
@@ -896,7 +922,7 @@ export function Sidebar(props: Props) {
           <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => openNew(enclosingProject())}>
             <Plus class="size-4" />{text("new_session_58e21b87")}
           </Button>
-          <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenProjectManager(); props.onClose() }}>
+          <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
             <FolderClosed class="size-4" />{text("manage_projects_302f96cf")}
           </Button>
           <Show when={!projectMode()}>
@@ -918,11 +944,14 @@ export function Sidebar(props: Props) {
         <div class="px-3 pb-2">
           <div class="relative">
             <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input value={search()} onInput={(event) => setSearch(event.currentTarget.value)}
+            <Input ref={(element) => { searchInput = element }} value={search()}
+              onInput={(event) => setSearch(event.currentTarget.value)} onKeyDown={onSearchKeyDown}
+              onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
+              onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
               class="border-transparent bg-transparent py-1.5 pl-8 pr-7 shadow-none" />
             <Show when={search()}>
-              <button type="button" onClick={() => setSearch("")} aria-label={text("clear_bce23772")}
+              <button type="button" onClick={clearSearch} aria-label={text("clear_bce23772")}
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
                 <X class="size-3.5" />
               </button>
@@ -966,9 +995,8 @@ export function Sidebar(props: Props) {
           </div>
         )}</Show>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          <Show when={props.messageSearchEnabled && props.booted && !props.suspended && !selecting()
-            && (props.mobile ? props.open : !props.collapsed) && query()}>
-            <SessionContentSearch query={search().trim()}
+          <Show when={props.messageSearchEnabled && searchActive()} fallback={emptySearch()}>
+            <SessionContentSearch query={searchText()} emptySessions={emptySearch()}
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={priorityChats().length > 0}>
@@ -994,7 +1022,7 @@ export function Sidebar(props: Props) {
               {props.projects[entry()[0]].name} · {text(sectionWriteErrorText[entry()[1]])}
             </p>}
           </For>
-          <Show when={!rootChats().length}>
+          <Show when={!rootChats().length && (props.mobile || !searchActive())}>
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
           <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>

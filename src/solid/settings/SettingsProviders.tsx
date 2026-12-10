@@ -4,11 +4,13 @@ import { serviceFactory } from "@services/common/ServiceFactory"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
 import {
-  providerStore, UnconfirmedProviderCreate, type CreateProviderInstanceResult, type ProviderCreateAttempt,
+  ProviderModelDiscoveryError, providerStore, UnconfirmedProviderCreate,
+  type CreateProviderInstanceResult, type ProviderCreateAttempt,
 } from "@shared/store/appStore/slices/providerState"
 import {
   getRuntimeModelIds, PROVIDER_LABELS, type CreateProviderInstanceRequest, type ProviderInstance,
 } from "@shared/types/providerConfig"
+import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { cn } from "@/lib/utils"
 import { createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
@@ -33,6 +35,13 @@ type ProviderSwitchFeedback = {
 }
 
 const providerName = (instance: ProviderInstance) => instance.label.trim().replace(/\s+/g, " ") || instance.type
+
+const discoveryFailureKeys = {
+  authentication: "provider_discovery_authentication",
+  endpoint: "provider_discovery_endpoint",
+  network: "provider_discovery_network",
+  unknown: "provider_discovery_unknown",
+} as const
 
 export function SettingsProviders(props: { onModelReady?: () => void }) {
   const text = createUiText()
@@ -81,6 +90,9 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     return idsByName
   })
   let requestedCatalog = false
+  let addProviderButton: HTMLButtonElement | undefined
+  let resumeCreateButton: HTMLButtonElement | undefined
+  let providerList: HTMLUListElement | undefined
 
   const loadInstances = () => providerStore.getState().loadProviderInstances()
   const resumeDeferredCreate = () => {
@@ -149,11 +161,12 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
             : "no_models_found_you_can_enter_a_custom_model_id_in_the__f7b4e163"),
         tone: count > 0 ? "success" : "warning",
       })
-    } catch {
+    } catch (failure) {
+      const reason = failure instanceof ProviderModelDiscoveryError ? failure.reason : "unknown"
+      const guidance = text(discoveryFailureKeys[reason])
       setFetchNotice({
         id,
-        text: text(created ? "instance_saved_but_model_discovery_failed_enter_a_custo_e47612cc"
-          : "model_discovery_failed_check_the_instance_settings_and__c3f830b9"),
+        text: created ? text("provider_discovery_instance_saved", { guidance }) : guidance,
         tone: created ? "warning" : "error",
       })
     } finally {
@@ -164,6 +177,15 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const editSavedInstance = (id: string | null) => {
     setEditing(id)
     setSavedDisabledId(null)
+  }
+
+  const restoreEditFocus = (id: string) => {
+    // The provider refresh can remount the list before the editor closes.
+    queueMicrotask(() => {
+      const buttons = providerList?.querySelectorAll<HTMLButtonElement>("button[data-provider-edit]")
+      const target = buttons && [...buttons].find((button) => button.dataset.providerEdit === id)
+      restoreCommandFocus(target ?? null)
+    })
   }
 
   const presentCreatedInstance = async (instance: ProviderInstance) => {
@@ -310,6 +332,13 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     setAdding(true)
   }
 
+  const cancelCreate = () => {
+    const resuming = resumingCreate()
+    setResumingCreate(false)
+    setAdding(false)
+    queueMicrotask(() => restoreCommandFocus((resuming ? resumeCreateButton : addProviderButton) ?? null))
+  }
+
   const canContinueAfterReview = (attempt: ProviderCreateAttempt) =>
     attempt.verification === "list-loaded" && canManage() && (!attempt.operationId || !supportsCreateOperations())
 
@@ -360,7 +389,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       label: value.label, enabled: value.enabled, config: value.config,
     })
     setFetchNotice((notice) => notice?.id === id ? null : notice)
-    setEditing((current) => current === id ? null : current)
+    if (editing() === id) {
+      setEditing(null)
+      restoreEditFocus(id)
+    }
     await providerStore.getState().loadCatalog()
     await appStore.getState().fetchModels()
   }
@@ -411,7 +443,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       <div class="flex items-center justify-between">
         <p class="text-xs text-muted-foreground">{text("configure_llm_providers_api_keys_and_available_models_4caf6573")}</p>
         <Show when={!adding() && showProviderList() && !createNotice() && !pendingCreate()}>
-          <Button size="sm" variant="secondary" disabled={providerActionsLocked()} onClick={() => setAdding(true)}>
+          <Button ref={(element) => { addProviderButton = element }} size="sm" variant="secondary"
+            disabled={providerActionsLocked()} onClick={() => setAdding(true)}>
             <Plus class="size-4" />{text("add_0006d696")}
           </Button>
         </Show>
@@ -458,7 +491,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                 {text(attempt().operationId && !canContinueAfterReview(attempt()) ? "provider_create_check" : "reload_7bdd5ce1")}
               </Button>
               <Show when={attempt().operationId && attempt().verification === "no-receipt" && supportsCreateOperations()}>
-                <Button type="button" size="sm" onClick={() => retryCreate(attempt())}>
+                <Button ref={(element) => { resumeCreateButton = element }} type="button" size="sm"
+                  onClick={() => retryCreate(attempt())}>
                   {text(attempt().hasRequest ? "provider_create_retry_original" : "provider_create_resume")}
                 </Button>
               </Show>
@@ -474,11 +508,11 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       <Show when={adding() && (showProviderList() || !!pendingCreate())}>
         <InstanceEditor instance={null} locked={providerActionsLocked() || (!!pendingCreate() && !resumingCreate())}
           submitLabel={resumingCreate() ? text("provider_create_retry_original") : undefined}
-          onCancel={() => { setResumingCreate(false); setAdding(false) }} onSave={createInstance} />
+          onCancel={cancelCreate} onSave={createInstance} />
       </Show>
 
       <Show when={showProviderList()}>
-        <ul class="space-y-2">
+        <ul ref={(element) => { providerList = element }} class="space-y-2">
           <For each={instances()} keyed={(instance) => instance.id}>{(instance) => {
             const id = () => instance().id
             const name = () => providerName(instance())
@@ -526,7 +560,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                       onClick={() => { editSavedInstance(id()); void discover(instance()) }}>
                       <RefreshCw class={cn("size-3.5", fetchingId() === id() && "animate-spin")} />
                     </button>
-                    <button type="button" aria-label={text("edit_05183656")} disabled={providerActionsLocked()}
+                    <button type="button" data-provider-edit={id()}
+                      aria-label={text("edit_05183656")} disabled={providerActionsLocked()}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
                       onClick={() => {
                         editSavedInstance(id())
@@ -549,7 +584,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                     onFetchModels={() => void discover(instance())}
                     fetchingModels={fetchingId() === id()}
                     fetchModelsNotice={fetchNotice()?.id === id() ? fetchNotice() ?? undefined : undefined}
-                    onCancel={() => editSavedInstance(null)}
+                    onCancel={() => {
+                      editSavedInstance(null)
+                      restoreEditFocus(id())
+                    }}
                     onSave={(value) => updateInstance(id(), value)}
                   />
                 </Show>

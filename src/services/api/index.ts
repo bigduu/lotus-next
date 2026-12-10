@@ -20,6 +20,8 @@ export const apiClient = new ApiClient({
 /** Backend-scoped persistence identity; UI code need not consume runtime endpoints. */
 export const getBackendStorageScope = (): string => apiClient.resolveUrl("").replace(/\/+$/, "");
 
+export const getBackendHost = (): string => new URL(apiClient.resolveUrl("")).host;
+
 export {
   ApiError,
   NetworkRequestError,

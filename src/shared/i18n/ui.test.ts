@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import i18n, { changeLocale, i18nReady } from "./runtime"
-import { APP_LOCALE_STORAGE_KEY, resolveInitialLocale } from "./types"
+import { APP_LOCALE_STORAGE_KEY, resolveInitialLocale, SUPPORTED_APP_LOCALES } from "./types"
 import { uiText, uiList } from "./text"
 import { uiEnUs } from "./resources/ui-en-US"
 import { uiZhCn } from "./resources/ui-zh-CN"
@@ -19,6 +19,41 @@ describe("English UI localization", () => {
     for (const key of Object.keys(uiEnUs) as Array<keyof typeof uiEnUs>) {
       expect(uiEnUs[key].trim(), key).not.toBe("")
       expect(placeholders(uiEnUs[key]), key).toEqual(placeholders(uiZhCn[key]))
+    }
+  })
+
+  it("localizes model discovery guidance in every supported locale", async () => {
+    const keys = [
+      "provider_discovery_authentication",
+      "provider_discovery_endpoint",
+      "provider_discovery_network",
+      "provider_discovery_unknown",
+    ] as const
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      const guidance = keys.map((key) => uiText(key))
+      expect(new Set(guidance).size, locale).toBe(keys.length)
+      const combined = uiText("provider_discovery_instance_saved", { guidance: guidance[0] })
+      expect(combined, locale).toContain(guidance[0])
+      expect(combined, locale).not.toBe(guidance[0])
+      if (locale !== "en-US") {
+        for (const [index, key] of keys.entries()) {
+          expect(guidance[index], locale).not.toBe(uiEnUs[key])
+        }
+        expect(combined, locale).not.toBe(uiEnUs.provider_discovery_instance_saved.replace("{{guidance}}", guidance[0]))
+      }
+    }
+  })
+
+  it("localizes acknowledged fork recovery in every supported locale", async () => {
+    const keys = ["session_fork_created_not_opened", "session_fork_retry_open", "session_fork_opening"] as const
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      for (const key of keys) {
+        const value = i18n.getResource(locale, "translation", `ui.${key}`)
+        expect(value, locale).toEqual(expect.any(String))
+        if (locale !== "en-US") expect(value, locale).not.toBe(uiEnUs[key])
+      }
     }
   })
 
@@ -108,6 +143,49 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Add provider", "Edit “Relay”"],
+    ["zh-CN", "新增提供方", "编辑“Relay”"],
+    ["zh-TW", "新增提供方", "編輯「Relay」"],
+    ["ja-JP", "プロバイダーを追加", "「Relay」を編集"],
+    ["fr-FR", "Ajouter un fournisseur", "Modifier « Relay »"],
+    ["hi-IN", "प्रोवाइडर जोड़ें", "“Relay” में बदलाव करें"],
+  ] as const)("names the inline provider editors in %s", async (locale, add, edit) => {
+    await changeLocale(locale)
+    expect(uiText("provider_editor_add_heading")).toBe(add)
+    expect(uiText("provider_editor_edit_heading", { name: "Relay" })).toBe(edit)
+  })
+
+  it.each([
+    ["en-US", "Default", "Bypass", "Auto"],
+    ["zh-CN", "默认", "跳过审批", "自动"],
+    ["zh-TW", "預設", "略過審批", "自動"],
+    ["ja-JP", "既定", "通常の承認を省略", "自動"],
+    ["fr-FR", "Par défaut", "Ignorer les demandes courantes", "Automatique"],
+    ["hi-IN", "डिफ़ॉल्ट", "सामान्य अनुरोध छोड़ें", "स्वचालित"],
+  ] as const)("localizes Settings permission modes and rules in %s", async (locale, defaultMode, bypass, auto) => {
+    await changeLocale(locale)
+    expect(uiText("settings_permission_mode_default")).toBe(defaultMode)
+    expect(uiText("settings_permission_mode_bypass")).toBe(bypass)
+    expect(uiText("settings_permission_mode_auto")).toBe(auto)
+    for (const key of [
+      "settings_hint_permissions",
+      "default_permissions_for_new_sessions_5ac6c44c",
+      "settings_permission_default_effect",
+      "settings_permission_bypass_effect",
+      "settings_permission_auto_effect",
+      "settings_permission_rule_count",
+      "settings_permission_no_additional_rules",
+      "approval_rule_example",
+    ] as const) {
+      const copy = i18n.getResource(locale, "translation", `ui.${key}`)
+      expect(copy).toEqual(expect.any(String))
+      if (locale !== "en-US") expect(copy).not.toBe(uiEnUs[key])
+      if (locale === "zh-TW") expect(copy).not.toBe(uiZhCn[key])
+      expect(placeholders(copy), key).toEqual(placeholders(uiEnUs[key]))
+    }
+  })
+
+  it.each([
     ["en-US", "Enable debug", "Enabled", "Disabled", "Skill state saved", "Failed to save skill state"],
     ["zh-CN", "启用 debug", "已启用", "已禁用", "技能状态已保存", "保存技能状态失败"],
     ["zh-TW", "啟用 debug", "已啟用", "已停用", "已儲存技能狀態", "無法儲存技能狀態"],
@@ -150,6 +228,20 @@ describe("English UI localization", () => {
     expect(uiText("model_limits_saved_unverified")).toBe(pending)
     expect(uiText("model_limits_current_context", { tokens: "72K" })).toBe(current)
     expect(uiText("safety_margin_40253c60")).toBe(margin)
+  })
+
+  it.each([
+    ["en-US", "Test saved channels", "Save your changes before testing.", "Test requested for ntfy"],
+    ["zh-CN", "测试已保存的渠道", "请先保存更改，再测试。", "已请求测试 ntfy"],
+    ["zh-TW", "測試已儲存的管道", "請先儲存變更，再測試。", "已要求測試 ntfy"],
+    ["ja-JP", "保存済みのチャネルをテスト", "テストする前に変更を保存してください。", "テストを要求しました（ntfy）"],
+    ["fr-FR", "Tester les canaux enregistrés", "Enregistrez vos modifications avant de lancer le test.", "Test demandé pour ntfy"],
+    ["hi-IN", "सहेजे गए चैनलों की जाँच करें", "जाँच करने से पहले अपने बदलाव सहेजें।", "ntfy की जाँच का अनुरोध किया गया"],
+  ] as const)("localizes saved notification tests in %s", async (locale, action, hint, result) => {
+    await changeLocale(locale)
+    expect(uiText("notification_test_saved_channels")).toBe(action)
+    expect(uiText("notification_test_save_first")).toBe(hint)
+    expect(uiText("notification_test_requested", { v0: "ntfy" })).toBe(result)
   })
 
   it.each([

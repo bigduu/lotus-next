@@ -220,7 +220,7 @@ test("a refused write keeps the fields editable and a changed draft starts a new
   const fixture = await installProviderFixture(page, { failure: "rejection" })
   const providers = await openProviders(page)
   await startCreate(providers)
-  await expect(providers.getByRole("alert")).toContainText("Failed to create provider instance")
+  await expect(providers.getByRole("alert")).toContainText("未能保存提供方。请检查设置后重试。")
   await expect(providers.getByRole("alert")).not.toContainText(providerKey)
   const base = providers.getByLabel("Base URL(可选)", { exact: true })
   await expect(base).toHaveValue(providerBase)

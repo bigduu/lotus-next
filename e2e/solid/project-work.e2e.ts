@@ -277,7 +277,9 @@ test("Project scan controls live in System Settings and the board shows scoped a
   const work = { id: "fixture-ready", title: "Check installation notes" }
   const requiredFile = `docs/${"worktree-input-".repeat(12)}.md`
   const modes = { enable: "enabled", pause: "paused", resume: "enabled", disable: "off" } as const
-  const scanStates = new Map([project, other].map(({ id }) => [id, { mode: "off", requests: 0 }]))
+  const scanStates = new Map([project, other].map(({ id }) => [id, {
+    mode: "off", requests: 0, result: "blocked", worker: null as string | null,
+  }]))
   const scanCommands: { projectId: string; action: string }[] = []
   await page.route("**/api/v1/bamboo/config", (route) => route.fulfill({ json: {
     proxy_auth_mode: "auto", features: { ticket_mutation: true, ticket_dispatch: true },
@@ -294,12 +296,14 @@ test("Project scan controls live in System Settings and the board shows scoped a
       if (action === "enable") state.requests++
     }
     return route.fulfill({ json: {
-      project_id: projectId, mode: state.mode, model: "fixture-fast", available: true,
-      in_flight: false, last_result: state.mode === "enabled" ? "waiting" : "idle",
+      project_id: projectId, mode: state.mode, model: null, available: true,
+      ...(projectId === project.id ? { model_required: false } : {}),
+      in_flight: false, last_result: state.mode === "enabled" ? state.result : "idle",
       last_check: state.mode === "enabled" ? {
         work_id: work.id, title: work.title, summary: null,
-        blocker: { kind: "required_file_unavailable", path: requiredFile },
+        blocker: state.result === "blocked" ? { kind: "required_file_unavailable", path: requiredFile } : null,
       } : null,
+      last_dispatch: state.worker ? { work_id: work.id, assignment_id: "fixture-assignment", worker_session_id: state.worker } : null,
       usage: { model_requests: state.requests, unknown_requests: 0,
         tokens: { prompt_tokens: 101 * state.requests, completion_tokens: 23 * state.requests, total_tokens: 124 * state.requests } },
     } })
@@ -351,19 +355,22 @@ test("Project scan controls live in System Settings and the board shows scoped a
 
   await openScanSettings()
   await chooseProject(project.name)
+  await expect(controls.getByText(/选择快速模型/)).toHaveCount(0)
   await controls.getByRole("button", { name: "开启扫描" }).click()
   await expect(controls.getByRole("status")).toHaveText("已开启")
   await controls.getByRole("button", { name: "暂停扫描" }).click()
   await expect(controls.getByRole("status")).toHaveText("已暂停")
   await chooseProject(other.name)
   await expect(controls.getByRole("status")).toHaveText("已关闭")
+  await expect(controls.getByRole("button", { name: "开启扫描" })).toBeDisabled()
+  await expect(controls.getByText(/选择快速模型/)).toBeVisible()
   await chooseProject(project.name)
   await expect(controls.getByRole("status")).toHaveText("已暂停")
   await info.attach("system-project-scan-settings", { body: await page.screenshot(), contentType: "image/png" })
 
   await openBoardFromSettings()
   await expect(scan.getByRole("status")).toHaveText("已暂停")
-  await expect(scan.getByText(/1 次请求 · 输入 101 \/ 输出 23 token/)).toBeVisible()
+  await expect(scan.getByText(/1 次摘要请求 · 输入 101 \/ 输出 23 token/)).toBeVisible()
   await expect(scan.getByRole("button")).toHaveCount(0)
   await board.getByRole("button", { name: isMobile ? "返回聊天" : "关闭看板", exact: true }).click()
   await expect(board).toBeHidden()
@@ -374,15 +381,34 @@ test("Project scan controls live in System Settings and the board shows scoped a
   await expect(controls.getByRole("status")).toHaveText("已开启")
   await openBoardFromSettings()
   await expect(scan.getByRole("status")).toHaveText("已开启")
+  await expect(scan.getByText("派发受阻", { exact: true })).toBeVisible()
   await expect(scan.getByText(`所需文件 ${requiredFile} 不可用`)).toBeVisible()
   await expect(scan.getByTitle(work.id)).toHaveText(work.title)
   await expect(board.getByRole("button", { name: new RegExp(work.title) })).toBeVisible()
   await expect(scan.getByText("等待就绪卡片")).toHaveCount(0)
   scanStates.get(project.id)!.requests = 2
   await board.getByRole("button", { name: "刷新", exact: true }).click()
-  await expect(scan.getByText(/2 次请求 · 输入 202 \/ 输出 46 token/)).toBeVisible()
+  await expect(scan.getByText(/2 次摘要请求 · 输入 202 \/ 输出 46 token/)).toBeVisible()
   expect(await scan.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
   await info.attach("project-board-scan-blocker", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+
+  const live = scanStates.get(project.id)!
+  const refresh = board.getByRole("button", { name: "刷新", exact: true })
+  live.result = "notified"
+  await refresh.click()
+  await expect(scan.getByText("已通知项目经理", { exact: true })).toBeVisible()
+  await expect(scan.getByText(/最近启动的 Worker/)).toHaveCount(0)
+  live.result = "starting"
+  await refresh.click()
+  await expect(scan.getByText("已选中 Work，等待启动", { exact: true })).toBeVisible()
+  await expect(scan.getByText(/最近启动的 Worker/)).toHaveCount(0)
+  live.result = "dispatched"
+  live.worker = "fixture-worker-confirmed"
+  await refresh.click()
+  await expect(scan.getByText("已派发", { exact: true })).toBeVisible()
+  await expect(scan.getByText("最近启动的 Worker · fixture-worker-confirmed", { exact: true })).toBeVisible()
+  await expect(scan.getByText(/2 次摘要请求/)).toBeVisible()
+
   await page.keyboard.press("Escape")
   await expect(board).toBeHidden()
 
