@@ -37,7 +37,7 @@ async function install(page: Page, withDefaults: boolean) {
       workspace_count: 1, created_at: time, updated_at: time,
     }]
   }))
-  const preferences = { default_root: withDefaults ? globalRoot : null,
+  const preferences: {default_root: string | null; project_roots: Record<string,string>} = { default_root: withDefaults ? globalRoot : null,
     project_roots: withDefaults ? { "project-2": projectRoot } : {} }
   const preferenceWrites: unknown[] = []
   const creates: unknown[] = []
@@ -52,7 +52,13 @@ async function install(page: Page, withDefaults: boolean) {
     const method = request.method()
     if (path === "/api/v1/projects") return route.fulfill({ json: { projects: [...projects.values()] } })
     if (path === "/api/v1/worktrees/preferences") {
-      if (method === "PUT") preferenceWrites.push(request.postDataJSON())
+      if (method === "PUT") {
+        const {root, project_id} = request.postDataJSON() as {root: string | null; project_id?: string}
+        preferenceWrites.push({root, ...(project_id ? {project_id} : {})})
+        if (project_id && root) preferences.project_roots[project_id] = root
+        else if (project_id) delete preferences.project_roots[project_id]
+        else preferences.default_root = root
+      }
       return route.fulfill({ json: preferences })
     }
     if (path === "/api/v1/workspace/browse-folder") {
@@ -271,3 +277,40 @@ test("browses a new chat destination without a default and creates only on first
   expect(state.preferenceWrites).toEqual([])
   expect(state.observation.pageErrors).toEqual([])
 })
+
+for (const [scope, reuseDefault] of [
+  ["global", false], ["project", false], ["global", true], ["project", true],
+] as const) {
+  test(`uses the ${reuseDefault ? "restored default" : "one-off checkout destination"} when saving a ${scope} default`, async ({ page }) => {
+    const state = await install(page, true)
+    await openSidebarAction(page, "Worktree 管理")
+    const manager = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+    await manager.getByRole("button", { name: "项目", exact: true }).click()
+    await manager.getByRole("option", { name: /Boreal/ }).click()
+    const checkoutRoot = manager.getByRole("textbox", { name: "本次创建的根目录", exact: true })
+    await expect(checkoutRoot).toHaveValue(projectRoot)
+    await manager.getByRole("textbox", { name: "目录名", exact: true }).fill(checkoutName)
+    await manager.getByRole("textbox", { name: "从当前 HEAD 创建新分支", exact: true }).fill(branchName)
+    await pickCustomFolder(page, "本次创建的根目录")
+    await chooseSource(page, "源仓库")
+    if (reuseDefault) await manager.getByRole("button", { name: "使用默认目录", exact: true }).click()
+    const field = scope === "global" ? "全局 worktree 根目录" : "项目 worktree 根目录"
+    const save = manager.getByRole("button", { name: "保存", exact: true }).nth(scope === "global" ? 0 : 1)
+    const nextRoot = "/data/defaults/new-" + scope
+    await manager.getByRole("textbox", { name: field, exact: true }).fill(nextRoot)
+    await save.click()
+    await expect.poll(() => state.preferenceWrites).toEqual([scope === "global" ? {root: nextRoot} : {root: nextRoot, project_id: "project-2"}])
+    await expect(save).toBeEnabled()
+    const preview = manager.locator("[data-worktree-target]")
+    const observed = { field: await checkoutRoot.inputValue(), preview: await preview.textContent() }
+    await manager.getByRole("button", { name: "创建 worktree", exact: true }).click()
+    await expect.poll(() => state.creates.length).toBe(1)
+    expect(state.observation.pageErrors).toEqual([])
+    const root = reuseDefault ? (scope === "global" ? projectRoot : nextRoot) : customRoot
+    expect({ ...observed, create: state.creates[0] }).toEqual({
+      field: root,
+      preview: root + "/" + checkoutName,
+      create: { ...checkout, root },
+    })
+  })
+}

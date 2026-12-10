@@ -143,13 +143,15 @@ export function WorktreeManager(props: WorktreeManagerProps) {
 
   const saveRoot = (projectScope: boolean) => run(async (id, isCurrent) => {
     if (projectScope && !id) return
+    // A settings save changes the inherited default, not an in-progress checkout override.
+    const followsDefault = root() === (defaultRoot()?.path ?? "")
     const value = projectScope ? projectRoot() : globalRoot()
     const next = await worktreeService.saveRoot(value.trim() ? value : null, projectScope ? id : undefined)
     if (!isCurrent()) return
     setPreferences(next)
     setGlobalRoot(next.default_root ?? "")
     setProjectRoot(next.project_roots?.[id] ?? "")
-    setRoot(next.project_roots?.[id] ?? next.default_root ?? "")
+    if (followsDefault) setRoot(next.project_roots?.[id] ?? next.default_root ?? "")
     await refresh(id, isCurrent)
   })
 
