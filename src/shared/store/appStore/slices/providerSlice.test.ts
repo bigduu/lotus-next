@@ -11,6 +11,7 @@ const service = vi.hoisted(() => ({
 
 vi.mock("@services/config/SettingsService", () => ({ settingsService: service }));
 
+import { ApiError, NetworkRequestError, RequestTimeoutError } from "@services/api/errors";
 import { providerStore } from "./providerState";
 import { resolveNewChatModelRef, type ProviderInstancesConfig } from "@shared/types/providerConfig";
 
@@ -223,6 +224,57 @@ describe("provider instance authority", () => {
     expect(service.getProviderCatalog).not.toHaveBeenCalled();
     expect(providerStore.getState().isCatalogFetching).toBe(false);
     expect(JSON.stringify(providerStore.getState())).not.toContain(canary);
+  });
+
+  it.each([
+    ["model_discovery_authentication", "authentication"],
+    ["model_discovery_endpoint", "endpoint"],
+    ["model_discovery_network", "network"],
+    ["model_discovery_unknown", "unknown"],
+    ["future_code", "unknown"],
+    [undefined, "unknown"],
+  ] as const)("turns model discovery error code %s into safe reason %s", async (code, reason) => {
+    const canary = "HTTP 401 Unauthorized: upstream-secret-canary";
+    const body = JSON.stringify({ error: { type: "api_error", message: canary, code } });
+    service.fetchCatalogModels.mockRejectedValue(new ApiError(canary, 400, "Bad Request", body));
+
+    const failure = await providerStore.getState().fetchCatalogModels("work").catch((error: unknown) => error);
+    expect(failure).toMatchObject({ reason, message: "Provider model discovery failed" });
+    expect(failure).not.toHaveProperty("body");
+    expect(failure).not.toHaveProperty("cause");
+    expect(String(failure)).not.toContain(canary);
+    expect(providerStore.getState().isCatalogFetching).toBe(false);
+  });
+
+  it.each([
+    new NetworkRequestError(),
+    new RequestTimeoutError(),
+  ])("treats a typed %s transport failure as a network discovery error", async (failure) => {
+    service.fetchCatalogModels.mockRejectedValue(failure);
+
+    await expect(providerStore.getState().fetchCatalogModels("work")).rejects.toMatchObject({
+      reason: "network",
+      message: "Provider model discovery failed",
+    });
+  });
+
+  it("keeps bulk discovery suggestions from successful providers", async () => {
+    const model = {
+      reference: { provider: "work", model: "available-model" },
+      display_name: "Available model",
+      provider_display_name: "Work",
+      capabilities: { supports_tools: true, supports_vision: false, supports_reasoning: false },
+    };
+    service.fetchCatalogModels.mockResolvedValue({
+      fetched: [
+        { provider: "broken", error_code: "model_discovery_endpoint" },
+        { provider: "work", models: [model] },
+      ],
+    });
+
+    await providerStore.getState().fetchCatalogModels();
+    expect(providerStore.getState().discoveredModelsByProvider).toEqual({ work: [model] });
+    expect(providerStore.getState().isCatalogFetching).toBe(false);
   });
 
   it("stores targeted discoveries separately without admitting them or refetching providers", async () => {

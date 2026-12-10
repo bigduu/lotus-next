@@ -80,7 +80,11 @@ export function RuntimeModelsEditor(props: RuntimeModelsEditorProps) {
           })}>{notice().text}</p>
       )}</Show>
       <div class="max-h-52 space-y-1 overflow-y-auto">
-        <For each={options()} fallback={<p class="py-1 text-xs text-muted-foreground">{text("runtime_models_empty")}</p>}>
+        <For each={options()} fallback={
+          <Show when={query().trim() || !props.fetchModelsNotice}>
+            <p class="py-1 text-xs text-muted-foreground">{text("runtime_models_empty")}</p>
+          </Show>
+        }>
           {(id) => (
             <div class="flex flex-col items-start justify-between gap-2 rounded px-1 py-1.5 text-xs hover:bg-muted sm:flex-row">
               <label class="flex min-w-0 max-w-full flex-1 cursor-pointer items-start gap-2">

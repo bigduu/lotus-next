@@ -203,7 +203,8 @@ function defaultProps(): Props {
   return {
     open: false, mobile: false, onClose: vi.fn(), onDismiss: vi.fn(), collapsed: false, onToggleCollapse: vi.fn(), width: 288,
     chats: Array.from({ length: 7 }, (_, index) => chat(`day-${index}`, 5 - index)),
-    booted: true, currentSessionId: "day-0", viewingSessionId: "day-0", onNewChat: vi.fn(), onSelect: vi.fn(),
+    booted: true, currentSessionId: "day-0", viewingSessionId: "day-0",
+    onNewChat: vi.fn(), onNewProjectChat: vi.fn(), onSelect: vi.fn(),
     onRename: vi.fn(), onDelete: vi.fn(), onTogglePin: vi.fn(), onCopySessionId: vi.fn(), onOpenSettings: vi.fn(),
     onOpenProjectManager: vi.fn(), onOpenProjectManagerChat: vi.fn(), onOpenProjectWork: vi.fn(), onClear: vi.fn(), onRegenerateTitle: vi.fn(),
     onError: vi.fn(), ownerAccess: true, isRunning: (chat) => chat.isRunning === true,
@@ -542,7 +543,7 @@ describe("Sidebar navigation hierarchy", () => {
     expect(projectAction.compareDocumentPosition(searchInput!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 
     click("新建会话")
-    expect(props.onNewChat).toHaveBeenCalledWith(null, undefined)
+    expect(props.onNewChat).toHaveBeenCalledExactlyOnceWith()
     click("管理项目")
     expect(props.onOpenProjectManager).toHaveBeenCalledOnce()
     click("系统设置")
@@ -601,7 +602,7 @@ describe("Sidebar project grouping", () => {
       p2: project("p2", "Empty project"),
       p3: { ...project("p3", "Manager only"), project_manager_session_id: "cold-manager" },
     })
-    const discussionNavigation: NonNullable<Props["discussions"]> = {
+    const discussionNavigation = {
       bindings: [], selected: null, sending: false, onSelect: vi.fn(), onCreate: vi.fn(),
     }
     render({ chats: [ordinary, manager, pinned, child], discussions: discussionNavigation })
@@ -693,18 +694,16 @@ describe("Sidebar project grouping", () => {
     expect(lotusB.querySelector("button")?.getAttribute("aria-expanded")).toBe("true")
   })
 
-  it("preselects the enclosing project for a new chat in project mode", () => {
+  it("uses the same global New Chat action in both sidebar views", () => {
     render({
       currentSessionId: "solo",
       chats: [chat("solo", 5, { config: { systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null, projectId: "p2" } })],
     })
+    click("新建会话")
     run(() => buttonByLabel("切换为项目视图").click())
-    const newChat = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent?.trim().startsWith("新建"),
-    )
-    expect(newChat).toBeDefined()
-    run(() => newChat!.click())
-    expect(props.onNewChat).toHaveBeenCalledWith("p2", undefined)
+    click("新建会话")
+    expect(props.onNewChat).toHaveBeenCalledTimes(2)
+    expect(props.onNewProjectChat).not.toHaveBeenCalled()
   })
 
   it("remembers an expanded or folded project session preview across remounts", () => {
@@ -780,7 +779,7 @@ describe("Sidebar project grouping", () => {
 
     expect(button("Empty project").textContent).toContain("0")
     run(() => buttonByLabel("在 Empty project 中新建会话").click())
-    expect(props.onNewChat).toHaveBeenCalledWith("empty", undefined)
+    expect(props.onNewProjectChat).toHaveBeenCalledWith("empty", undefined)
     expect(props.onClose).toHaveBeenCalledOnce()
   })
 })
@@ -972,7 +971,7 @@ describe("Sidebar server sections", () => {
     const section = container.querySelector('[data-section-project="p1"][data-project-section="lotus"]')!
     const create = section.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("sidebar_section_new_session", { v0: "lotus" })}"]`)!
     await settle(async () => create.click())
-    expect(props.onNewChat).toHaveBeenCalledExactlyOnceWith("p1", lotusA)
+    expect(props.onNewProjectChat).toHaveBeenCalledExactlyOnceWith("p1", lotusA)
     expect(props.onClose).toHaveBeenCalledOnce()
   })
 

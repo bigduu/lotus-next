@@ -185,9 +185,15 @@ const selectRootSession = async (
   title: string,
 ): Promise<void> => {
   const sidebar = await openSidebar(page, phone);
-  await sidebar.getByPlaceholder("搜索会话").fill(title);
   const session = sidebar.locator("[data-sidebar-session]").getByRole("button", { name: title, exact: true });
+  if (!(await session.isVisible())) {
+    await sidebar.getByPlaceholder("搜索会话").fill(title);
+  }
   await expect(session).toBeVisible();
+  // The title match renders before the separate debounced content lookup.
+  // When filtering was necessary, let that read settle before the phone sidebar closes.
+  const contentMatches = sidebar.getByRole("region", { name: "匹配的消息", exact: true });
+  await expect(contentMatches.getByText("正在搜索消息…", { exact: true })).toHaveCount(0);
   await session.click();
   await expect(
     page.locator("header").getByText(title, { exact: true }),
