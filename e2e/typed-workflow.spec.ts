@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText } from "./support/composer.js"
+import { chooseWorkflow } from "./support/workflowPicker.js"
 
 const sessionId = "all-surface-session"
 const otherSessionId = "workflow-other-session"
@@ -97,12 +98,13 @@ test("chat offers executable Workflow Runs while preserving the user's draft", a
   await command.click()
   const dialog = page.getByRole("dialog", { name: "编排运行" })
   await expect(dialog).toBeVisible()
-  const choices = dialog.getByLabel("选择编排")
-  await expect(choices.locator("option").filter({ hasText: "Inspect files" })).toHaveCount(1)
-  await expect(choices.locator("option").filter({ hasText: "Legacy instructions" })).toHaveCount(0)
+  const choices = dialog.getByRole("button", { name: "选择编排", exact: true })
+  await choices.click()
+  await expect(dialog.getByRole("option", { name: /Inspect files/ })).toHaveCount(1)
+  await expect(dialog.getByRole("option", { name: /Legacy instructions/ })).toHaveCount(0)
   expect(catalogQueries[0]?.get("orchestration_only")).toBe("true")
   expect(catalogQueries[0]?.get("session_id")).toBe(sessionId)
-  await choices.selectOption("user:inspect-files:7")
+  await dialog.getByRole("option", { name: /Inspect files/ }).click()
   await dialog.getByRole("button", { name: "启动运行", exact: true }).click()
   await expect.poll(() => starts).toEqual([{ workflow_id: "inspect-files", revision: 7, args: {} }])
   await expect(dialog.getByText(run.run_id, { exact: true })).toBeVisible()
@@ -123,9 +125,12 @@ test("chat offers executable Workflow Runs while preserving the user's draft", a
     await expectComposerText(composer, "")
     await composer.fill("/workflow")
     await command.click()
+    await choices.click()
     await expect(dialog.getByRole("option", { name: /Inspect other files/ })).toHaveCount(1)
     await expect(dialog.getByRole("option", { name: /Inspect files/ })).toHaveCount(0)
     expect(catalogQueries.at(-1)?.get("session_id")).toBe(otherSessionId)
+    await page.keyboard.press("Escape")
+    await expect(choices).toBeFocused()
     await page.keyboard.press("Escape")
     await expect(dialog).toHaveCount(0)
     await page.getByRole("button", { name: primaryTitle, exact: true }).click()
@@ -134,4 +139,75 @@ test("chat offers executable Workflow Runs while preserving the user's draft", a
   expect(chatWrites).toEqual([])
   expect(legacyRequests).toEqual([])
   expect(observation.pageErrors).toEqual([])
+})
+
+test("keeps unsent Workflow arguments with the selected definition and revision", async ({ page }) => {
+  await page.addInitScript((id) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", id)
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  }, sessionId)
+  await installArtifactRuntime(page, standaloneScenario)
+  const other = { ...definition, id: "summarize-files", name: "Summarize files" }
+  const newer = { ...definition, revision: 8 }
+  let catalog = { revision: 100, entries: [definition, other] }
+  const starts: unknown[] = []
+  const receipt = { ...run, workflow_revision: newer.revision }
+  await page.route("**/api/v1/bamboo/workflow-catalog?*", (route) => route.fulfill({ json: catalog }))
+  await page.route(`**/api/v1/sessions/${sessionId}/workflow-runs`, (route) => {
+    if (route.request().method() === "POST") {
+      starts.push(route.request().postDataJSON())
+      return route.fulfill({ status: 202, json: receipt })
+    }
+    return route.fulfill({ json: starts.length ? [receipt] : [] })
+  })
+  await page.route(`**/api/v1/sessions/${sessionId}/workflow-runs/${receipt.run_id}`, (route) => route.fulfill({ json: receipt }))
+  await page.route(`**/api/v1/sessions/${sessionId}/workflow-runs/${receipt.run_id}/events?*`, (route) => route.fulfill({ json: [] }))
+  await page.goto(standaloneScenario.entryUrl)
+
+  const dialog = page.getByRole("dialog", { name: "编排运行" })
+  const choices = dialog.getByRole("button", { name: "选择编排", exact: true })
+  const choose = (name: string, revision: number) => chooseWorkflow(dialog, name, `用户 · r${revision}`)
+  const args = dialog.locator("textarea")
+  const start = dialog.getByRole("button", { name: "启动运行", exact: true })
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("/workflow")
+  await expectComposerText(composer, "/workflow")
+  await page.getByRole("option", { name: /^\/workflow(?:\s|$)/ }).click()
+  await expect(choices).toBeEnabled()
+  await choose(definition.name, 7)
+  await args.fill('{"path":"first.md"}')
+  await choose(other.name, 7)
+  await expect(args).toHaveValue("{}")
+  await args.fill('{"unfinished":')
+  await expect(start).toBeDisabled()
+  await choose(definition.name, 7)
+  await expect(args).toHaveValue('{"path":"first.md"}')
+  await choose(other.name, 7)
+  await expect(args).toHaveValue('{"unfinished":')
+  await expect(start).toBeDisabled()
+  await choose(definition.name, 7)
+
+  catalog = { revision: 101, entries: [newer, other] }
+  await dialog.getByRole("button", { name: "刷新", exact: true }).click()
+  await expect(choices).toBeEnabled()
+  await expect(choices).toContainText("用户 · r7")
+  await expect(args).toHaveValue('{"path":"first.md"}')
+  await expect(start).toBeDisabled()
+  await choose(definition.name, 8)
+  await expect(args).toHaveValue("{}")
+  await args.fill('{"path":"discard-on-close.md"}')
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(starts).toEqual([])
+
+  await expectComposerText(composer, "/workflow")
+  await page.getByRole("button", { name: "发送消息", exact: true }).click()
+  await expect(choices).toBeEnabled()
+  await choose(definition.name, 8)
+  await expect(args).toHaveValue("{}")
+  await args.fill('{"path":"confirmed.md"}')
+  await start.click()
+  await expect(dialog.getByText(receipt.run_id, { exact: true })).toBeVisible()
+  expect(starts).toEqual([{ workflow_id: "inspect-files", revision: 8, args: { path: "confirmed.md" } }])
 })

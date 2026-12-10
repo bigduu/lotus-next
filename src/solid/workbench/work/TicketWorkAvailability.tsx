@@ -32,7 +32,7 @@ export function TicketWorkAvailability(props: {
   initializationError?: string | null
   onInitialize?: () => void
   onConfigureModel?: () => void
-  onManageProjects?: () => void
+  onManageProjects?: (opener: HTMLButtonElement) => void
 }) {
   const text = createUiText()
   const kind = () => props.availability.kind
@@ -58,7 +58,7 @@ export function TicketWorkAvailability(props: {
     </Show>
     <Show when={kind() === "uninitialized" && props.onManageProjects && !props.onConfigureModel}>
       <p class="text-muted-foreground">{text("work_workspace_setup")}</p>
-      <button type="button" class="rounded-md border px-3 py-1.5" onClick={() => props.onManageProjects?.()}>
+      <button type="button" class="rounded-md border px-3 py-1.5" onClick={(event) => props.onManageProjects?.(event.currentTarget)}>
         {text("manage_projects_302f96cf")}
       </button>
     </Show>

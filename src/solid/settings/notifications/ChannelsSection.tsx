@@ -1,4 +1,4 @@
-import { createSignal, onSettled, Show } from "solid-js"
+import { createMemo, createSignal, createUniqueId, onSettled, Show } from "solid-js"
 import {
   getNotificationChannelsConfig, getSafeNotificationErrorMessage, getNotificationSaveRecovery,
   putNotificationChannelsConfig, testNotificationChannels,
@@ -90,13 +90,36 @@ export function ChannelsSection() {
   const alive = () => !lifetime.signal.aborted
   const working = () => !!busy() || loading()
   const canAct = () => !!config() && !loadError() && !working()
+  const hasUnsavedChanges = createMemo(() => {
+    const authority = config()
+    const value = draft()
+    if (!authority || !value) return false
+    const savedDraft = editFrom(authority)
+    return value.desktopMode !== savedDraft.desktopMode
+      || value.ntfyEnabled !== savedDraft.ntfyEnabled
+      || value.ntfyBaseUrl !== savedDraft.ntfyBaseUrl
+      || value.ntfyTopic !== savedDraft.ntfyTopic
+      || value.ntfyToken.action !== "keep"
+      || value.barkEnabled !== savedDraft.barkEnabled
+      || value.barkBaseUrl !== savedDraft.barkBaseUrl
+      || value.barkDeviceKey.action !== "keep"
+  })
+  const canTest = () => canAct() && !conflicted() && !hasUnsavedChanges()
+  const needsSaveBeforeTest = () => hasUnsavedChanges() && !conflicted()
+  const testSaveHintId = createUniqueId()
   const retryingSave = () => conflicted() && busy() === "save" && !loading()
   let recoveryButton: HTMLButtonElement | undefined
   let focusFrame: number | undefined
 
+  function clearTestResult() {
+    setTestError(null)
+    setAttempted(null)
+  }
+
   function apply(authority: NotificationConfigEnvelope) {
     setConfig(authority)
     setDraft(editFrom(authority))
+    clearTestResult()
   }
 
   async function load() {
@@ -149,6 +172,7 @@ export function ChannelsSection() {
     if (working()) return
     setSaved(false)
     if (!conflicted()) setSaveError(null)
+    clearTestResult()
     setDraft((before) => before ? { ...before, ...values } : null)
   }
 
@@ -190,10 +214,9 @@ export function ChannelsSection() {
   }
 
   async function sendTest() {
-    if (!alive() || !canAct()) return
+    if (!alive() || !canTest()) return
     setBusy("test")
-    setTestError(null)
-    setAttempted(null)
+    clearTestResult()
     try {
       const result = await testNotificationChannels()
       if (alive()) setAttempted(result.attempted)
@@ -244,12 +267,16 @@ export function ChannelsSection() {
       </fieldset>
       <div class="mt-4 flex flex-wrap items-end justify-between gap-2 border-t pt-3">
         <div class="space-y-1">
-          <Button type="button" size="sm" variant="secondary" disabled={!canAct()} onClick={() => void sendTest()}>
-            {text(busy() === "test" ? "sending_364970d8" : "test_notification_channels_109fe0da")}
+          <Button type="button" size="sm" variant="secondary" disabled={!canTest()} onClick={() => void sendTest()}
+            aria-describedby={needsSaveBeforeTest() ? testSaveHintId : undefined}>
+            {text(busy() === "test" ? "sending_364970d8" : "notification_test_saved_channels")}
           </Button>
+          <Show when={needsSaveBeforeTest()}>
+            <p id={testSaveHintId} class="text-xs text-muted-foreground">{text("notification_test_save_first")}</p>
+          </Show>
           <Show when={attempted()}>{(names) =>
             <p role="status" class="text-xs text-muted-foreground">{names().length
-              ? text("attempted_0e32a3d3", { v0: names().join(", ") }) : text("no_channels_enabled_14d78be1")}</p>
+              ? text("notification_test_requested", { v0: names().join(", ") }) : text("no_channels_enabled_14d78be1")}</p>
           }</Show>
           <Show when={testError()}><p role="alert" class="text-xs text-destructive">{testError()}</p></Show>
         </div>

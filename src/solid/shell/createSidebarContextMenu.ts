@@ -21,9 +21,11 @@ export function createSidebarContextMenu(enabled = () => true) {
   const restoreFocus = () => {
     const previous = origin
     origin = undefined
+    // Focus may already have moved to the action button while the menu closes.
+    if (!previous || document.activeElement === trigger) return
     queueMicrotask(() => {
       const active = document.activeElement
-      if (previous?.isConnected && (active === trigger || active === document.body)) {
+      if (previous.isConnected && (active === trigger || active === document.body)) {
         previous.focus({ preventScroll: true })
       }
     })

@@ -1,4 +1,4 @@
-import { createEffect } from "solid-js"
+import { createEffect, createSignal } from "solid-js"
 import type { ScrollToHistoryEntry } from "../../history/VirtualHistory"
 
 import { findHistoryMessageEntry, type MessageHistoryEntry } from "./historyProjection"
@@ -72,6 +72,7 @@ async function alignSource(
 }
 
 export function createHistoryReveal(options: HistoryRevealOptions) {
+  const [locating, setLocating] = createSignal(false)
   let handled: { sessionId: string; token: number } | undefined
   createEffect(() => {
     const request = options.request()
@@ -102,12 +103,16 @@ export function createHistoryReveal(options: HistoryRevealOptions) {
     const finish = (found: boolean) => {
       if (!current()) return
       handled = { sessionId, token }
+      setLocating(false)
       if (!found) options.onMissing()
     }
+    setLocating(true)
     void reveal().then(finish, () => finish(false))
     return () => {
       request.abort()
+      setLocating(false)
       options.onAlign(false)
     }
   })
+  return locating
 }

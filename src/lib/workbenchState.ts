@@ -1,3 +1,4 @@
+import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import type { RightWorkbenchTab, WorkbenchToolTab } from "@/lib/workbenchTabTypes"
 
 export type WorkbenchSubagents = {
@@ -25,10 +26,7 @@ export const emptyWorkbenchState = (): WorkbenchState => ({
 const identifier = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 4096
 
 export function workbenchStorageKey(backend: string, sessionId: string | null): string | null {
-  if (!sessionId) return null
-  // Endpoint identity only: never put credentials, query parameters or fragments in storage.
-  const url = new URL(backend)
-  return `lotus-next.workbench.v1:${encodeURIComponent(url.origin + url.pathname)}:${encodeURIComponent(sessionId)}`
+  return sessionLayoutStorageKey("workbench", backend, sessionId)
 }
 
 export function readWorkbenchState(key: string | null): WorkbenchState {

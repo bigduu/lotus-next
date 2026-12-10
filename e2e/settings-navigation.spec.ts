@@ -448,7 +448,7 @@ test("model limits show effective windows and preserve automatic and fixed outpu
 
   await observedRow.getByRole("button", { name: "自定义", exact: true }).click();
   await expect(observedContext).toHaveValue("475K");
-  await expect(observedRow.getByText("生效窗口 475K（回退值）", { exact: true })).toBeVisible();
+  await expect(observedRow.getByText("当前生效窗口 475K（回退值）", { exact: true })).toBeVisible();
   await observedContext.fill("128K");
   await save.click();
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible();

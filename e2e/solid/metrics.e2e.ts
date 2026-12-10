@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Locator } from "@playwright/test"
 import type {
   ForwardEndpointMetrics,
   ForwardRequestMetrics,
@@ -66,6 +66,30 @@ function responses(range: string) {
     "memory/timeline": [{
       label: date, period_start: date, period_end: date, total_memories: 5, created_memories: 3, updated_memories: 1,
     }] satisfies MemoryTimelinePoint[],
+  }
+}
+
+function emptyResponses() {
+  const zeroTokens = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+  return {
+    "v2/summary": {
+      chat: { total_sessions: 0, total_tokens: zeroTokens, total_tool_calls: 0, active_sessions: 0 },
+      forward: { total_requests: 0, successful_requests: 0, failed_requests: 0, total_tokens: zeroTokens },
+      combined: { total_requests: 0, total_tokens: 0, total_success: 0, total_errors: 0, success_rate: 0 },
+      memory: { total_memories: 0, stale_candidate_count: 0, project_count: 0, by_scope: {}, by_type: {}, by_status: {} },
+    } satisfies UnifiedSummary,
+    "v2/timeline": [],
+    "by-model": [],
+    "usage-breakdown": {
+      total_sessions: 0, total_tool_calls: 0, core_tool_calls: 0, skill_load_calls: 0, mcp_calls: 0,
+      unique_skills: 0, unique_mcp_servers: 0, unique_mcp_tools: 0,
+      sessions_with_skill_loads: 0, sessions_with_mcp_calls: 0,
+      top_core_tools: [], top_skills: [], top_mcp_servers: [], top_mcp_tools: [],
+    } satisfies MetricsUsageBreakdownResponse,
+    sessions: [],
+    "forward/by-endpoint": [],
+    "forward/requests": [],
+    "memory/timeline": [],
   }
 }
 
@@ -158,6 +182,8 @@ test("Solid Metrics uses the selected dates, keeps recent table bounds and ignor
     await expect(metrics.getByText("fixture-month-model-0", { exact: false })).toBeVisible()
     await expect(metrics.getByRole("alert")).toContainText("Synthetic usage forbidden")
     await expect(region("Usage breakdown")).toContainText("fixture-initial-tool")
+    await expect(region("Usage breakdown")).toContainText("Showing previously loaded data")
+    await expect(region("Model distribution (by tokens)")).not.toContainText("Showing previously loaded data")
 
     const late = page.waitForResponse((response) => {
       const request = new URL(response.url())
@@ -173,6 +199,7 @@ test("Solid Metrics uses the selected dates, keeps recent table bounds and ignor
     await button("Retry").click()
     await expect(metrics.getByRole("alert")).toHaveCount(0)
     await expect(region("Usage breakdown")).toContainText("fixture-month-tool")
+    await expect(region("Usage breakdown")).not.toContainText("Showing previously loaded data")
 
     await start.fill(date)
     await expect(metrics.getByText("fixture-custom-model-0", { exact: false })).toBeVisible()
@@ -185,3 +212,121 @@ test("Solid Metrics uses the selected dates, keeps recent table bounds and ignor
     stale.resolve()
   }
 })
+
+const refreshCopy = [
+  {
+    locale: "en-US", menu: "Menu", settings: "System Settings", metrics: "Metrics", refresh: "Refresh",
+    schedule: "Refreshes every 30 seconds while visible", updated: "Last updated",
+    overview: "Overview", usage: "Usage breakdown", models: "Model distribution (by tokens)",
+    unavailable: "Data unavailable", stale: "Showing previously loaded data",
+    noData: "No data yet", noModels: "No model usage in this range", totalRequests: "Total requests",
+  },
+  {
+    locale: "zh-CN", menu: "菜单", settings: "系统设置", metrics: "指标", refresh: "刷新",
+    schedule: "面板可见时每 30 秒自动刷新", updated: "上次更新",
+    overview: "总览", usage: "用量构成", models: "模型分布(按 Tokens)",
+    unavailable: "数据暂不可用", stale: "显示此前加载的数据",
+    noData: "暂无数据", noModels: "此范围内暂无模型用量", totalRequests: "总请求",
+  },
+] as const
+
+for (const copy of refreshCopy) {
+  test(`Solid Metrics distinguishes unavailable, empty and stale data in ${copy.locale}`, async ({ page, baseURL, isMobile }, testInfo) => {
+    const entryUrl = new URL("/", baseURL).href
+    await page.clock.setFixedTime(new Date("2026-11-24T12:00:00Z"))
+    await page.addInitScript((locale) => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", locale)
+    }, copy.locale)
+    const observed = await installArtifactRuntime(page, {
+      ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
+    }, [], { serveStaticFromLocalServer: true })
+
+    type RefreshPhase = "outage" | "partial" | "empty" | "loaded" | "recovered"
+    let phase: RefreshPhase = "outage"
+    const requestedSections = new Set<string>()
+    await page.route("**/api/v1/metrics/**", (route) => {
+      const path = new URL(route.request().url()).pathname.slice("/api/v1/metrics/".length)
+      if (path === "summary") return route.fallback()
+      expect(route.request().method()).toBe("GET")
+      requestedSections.add(path)
+      if (phase === "outage" || (phase === "partial" && path === "usage-breakdown")) {
+        return route.fulfill({ status: 503, json: { message: "Synthetic metrics outage" } })
+      }
+      const data = phase === "empty" ? emptyResponses() : responses(phase)
+      expect(Object.hasOwn(data, path)).toBe(true)
+      return route.fulfill({ json: phase === "partial" && path === "by-model" ? [] : data[path as keyof typeof data] })
+    })
+
+    await page.goto(entryUrl)
+    if (isMobile) await page.getByRole("button", { name: copy.menu, exact: true }).click()
+    await page.getByRole("button", { name: copy.settings, exact: true }).click()
+    const settings = page.locator('[data-slot="settings-page"]')
+    if (isMobile) await settings.getByRole("combobox", { name: copy.settings, exact: true }).selectOption("metrics")
+    else await settings.getByRole("button", { name: copy.metrics, exact: true }).click()
+    const metrics = settings.getByRole("region", { name: copy.metrics, exact: true })
+    const refresh = metrics.getByRole("button", { name: copy.refresh, exact: true })
+    const summary = metrics.getByText(copy.schedule, { exact: false })
+    const overview = metrics.getByRole("region", { name: copy.overview, exact: true })
+    const usage = metrics.getByRole("region", { name: copy.usage, exact: true })
+    const models = metrics.getByRole("region", { name: copy.models, exact: true })
+    const alert = metrics.getByRole("alert")
+
+    const capture = async (name: string, panel: Locator) => {
+      await panel.scrollIntoViewIfNeeded()
+      const path = testInfo.outputPath(`${name}.png`)
+      await page.screenshot({ path, animations: "disabled" })
+      await testInfo.attach(name, { path, contentType: "image/png" })
+    }
+
+    const loadAt = async (next: RefreshPhase, minute: number) => {
+      await page.clock.setFixedTime(new Date(`2026-11-24T12:0${minute}:00Z`))
+      phase = next
+      requestedSections.clear()
+      await refresh.click()
+      await expect.poll(() => requestedSections.size).toBe(8)
+      await expect(refresh).toBeEnabled()
+    }
+
+    await expect(alert).toContainText("Synthetic metrics outage")
+    await expect(refresh).toBeEnabled()
+    expect(requestedSections.size).toBe(8)
+    await expect(summary).not.toContainText(copy.updated)
+    await expect(overview).toContainText(copy.unavailable)
+    await expect(overview).not.toContainText(copy.noData)
+    await capture("metrics-initial-refresh-failure", overview)
+
+    await loadAt("partial", 1)
+    await expect(alert).toContainText(copy.usage)
+    await expect(usage).toContainText(copy.unavailable)
+    await expect(overview).not.toContainText(copy.unavailable)
+    await expect(models).toContainText(copy.noModels)
+    await expect(summary).toContainText(copy.updated)
+
+    await loadAt("empty", 2)
+    await expect(alert).toHaveCount(0)
+    await expect(metrics.getByText(copy.unavailable, { exact: true })).toHaveCount(0)
+    const requestsTile = overview.getByText(copy.totalRequests, { exact: true }).locator("..")
+    await expect(requestsTile.getByText("0", { exact: true })).toBeVisible()
+    await expect(models).toContainText(copy.noModels)
+
+    await loadAt("loaded", 3)
+    await expect(alert).toHaveCount(0)
+    await expect(usage).toContainText("fixture-loaded-tool")
+    const lastSuccess = await summary.innerText()
+
+    await loadAt("outage", 4)
+    await expect(alert).toContainText("Synthetic metrics outage")
+    await expect(usage).toContainText(copy.stale)
+    await expect(usage).toContainText("fixture-loaded-tool")
+    await expect(summary).toHaveText(lastSuccess)
+    await capture("metrics-data-retained-after-refresh-failure", usage)
+
+    await loadAt("recovered", 5)
+    await expect(alert).toHaveCount(0)
+    await expect(usage).toContainText("fixture-recovered-tool")
+    await expect(usage).not.toContainText(copy.stale)
+    await expect(summary).not.toHaveText(lastSuccess)
+    expect(observed.pageErrors).toEqual([])
+  })
+}

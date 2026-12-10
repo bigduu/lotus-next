@@ -1,4 +1,4 @@
-import { createRoot, flush } from "solid-js"
+import { createRoot, createSignal, flush } from "solid-js"
 import { expect, it, vi } from "vitest"
 import { uiText } from "@shared/i18n/text"
 import { appStore } from "@shared/store/appStore/state"
@@ -14,10 +14,10 @@ it("clears fork progress after a callback rejects and retains the failure detail
   const previous = appStore.getState().currentSessionId
   const onNotice = vi.fn()
   const onForking = vi.fn()
-  let reject!: (reason: Error) => void
-  const pending = new Promise<string>((_resolve, fail) => { reject = fail })
-  const fork = vi.fn(() => pending)
   type Chat = ReturnType<typeof createChat>
+  let reject!: (reason: Error) => void
+  const pending = new Promise<Awaited<ReturnType<Chat["fork"]>>>((_resolve, fail) => { reject = fail })
+  const fork = vi.fn(() => pending)
   const ports: Partial<Chat> = {
     currentSessionId: origin, messages: [message], fork,
     executionCompatibility: { blocked: false, observed: true, loading: false, legacy: false, readError: false,
@@ -80,6 +80,60 @@ it("does not fork a projected assistant text row with a different stored message
     expect(controller.allows("fork", target)).toBe(false)
     controller.fork(target)
     expect(fork).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    appStore.setState({ currentSessionId: previous })
+  }
+})
+
+it("requires the same message and session at deletion confirmation", async () => {
+  const origin = "message-delete-origin"
+  const message: UserMessage = { id: "selected-message", role: "user", content: "Original message", createdAt: "2026-11-23T00:00:00Z" }
+  const [messages, setMessages] = createSignal([message])
+  const [session, setSession] = createSignal(origin)
+  const entries = () => buildHistoryEntries(buildRenderItems(messages()))
+  const previous = appStore.getState().currentSessionId
+  const deleteMessage = vi.fn(async () => true)
+  type Chat = ReturnType<typeof createChat>
+  const ports: Partial<Chat> = {
+    get currentSessionId() { return session() },
+    get messages() { return messages() },
+    deleteMessage,
+    executionCompatibility: { blocked: false, observed: true, loading: false, legacy: false, readError: false,
+      report: null, refresh: async () => {} },
+  }
+  appStore.setState({ currentSessionId: origin })
+  const { dispose, controller } = createRoot((cleanup) => ({
+    dispose: cleanup,
+    controller: createMessageActions({
+      chat: ports as Chat, entries, viewport: () => null, rootAuthority: () => undefined,
+      onNotice: () => undefined, onForking: () => undefined,
+    }),
+  }))
+  try {
+    flush()
+    const target = () => controller.target(entries()[0].key)!
+    controller.beginDelete(target())
+    flush()
+    expect(controller.deleteConfirmation?.target.text).toBe("Original message")
+    expect(deleteMessage).not.toHaveBeenCalled()
+    setMessages([{ ...message, content: "Edited message" }])
+    flush()
+    await controller.confirmDelete()
+    expect(deleteMessage).not.toHaveBeenCalled()
+    controller.cancelDelete()
+    flush()
+
+    controller.beginDelete(target())
+    flush()
+    expect(controller.deleteConfirmation?.target.text).toBe("Edited message")
+    const destination = "message-delete-destination"
+    appStore.setState({ currentSessionId: destination })
+    setSession(destination)
+    flush()
+    expect(controller.deleteConfirmation).toBeNull()
+    await controller.confirmDelete()
+    expect(deleteMessage).not.toHaveBeenCalled()
   } finally {
     dispose()
     appStore.setState({ currentSessionId: previous })

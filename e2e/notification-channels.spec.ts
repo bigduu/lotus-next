@@ -6,9 +6,9 @@ import { selectSettingsCategory, settingsSurface } from "./support/settingsNavig
 const sectionPath = "/api/v1/bamboo/config/notifications"
 const sectionUrl = standaloneScenario.origin + sectionPath
 
-function notificationAuthority(revision: number, topic: string, configured: ("ntfy" | "bark")[] = []) {
+function notificationAuthority(revision: number, topic: string, configured: ("ntfy" | "bark")[] = [], ntfyBaseUrl = "https://ntfy.example") {
   const time = "2026-09-04T01:02:03Z"
-  const ntfy = { enabled: true, base_url: "https://ntfy.example", topic }
+  const ntfy = { enabled: true, base_url: ntfyBaseUrl, topic }
   const bark = { enabled: false, base_url: "https://api.day.app" }
   const desktop = { enabled: true }
   const credential = (target: "ntfy" | "bark", name: string) => configured.includes(target)
@@ -224,7 +224,74 @@ test("notification saves accept revision zero and install returned authority bef
   expect(writes).toMatchObject([0, 1].map((expected_revision) => ({ expected_revision, data: {
     ntfy: { credential_change: { action: "keep" } }, bark: { credential_change: { action: "keep" } },
   } })))
-  await channels.getByRole("button", { name: "测试通知渠道" }).click()
-  await expect(channels.getByText("已尝试:ntfy", { exact: true })).toBeVisible()
+  await channels.getByRole("button", { name: "测试已保存的渠道", exact: true }).click()
+  await expect(channels.getByText("已请求测试 ntfy", { exact: true })).toBeVisible()
+  expect(wholeConfigRequests).toEqual([])
+})
+
+test("notification delivery tests use the saved endpoint and topic", async ({ page }, testInfo) => {
+  await installNotificationsRuntime(page)
+  const previousBaseUrl = "https://ntfy.example"
+  const newBaseUrl = "http://127.0.0.1:37071"
+  let authority = notificationAuthority(7, "previous-topic")
+  const writes: unknown[] = []
+  const requests: Array<{ baseUrl: string; topic: string; body: string | null }> = []
+  await page.route(sectionUrl, async (route) => {
+    if (route.request().method() === "PUT") {
+      const request = route.request().postDataJSON()
+      writes.push(request)
+      authority = notificationAuthority(8, request.data.ntfy.topic, [], request.data.ntfy.base_url)
+    } else {
+      expect(route.request().method()).toBe("GET")
+    }
+    await route.fulfill({ json: authority })
+  })
+  await page.route(standaloneScenario.origin + "/api/v1/notifications/test", async (route) => {
+    expect(route.request().method()).toBe("POST")
+    requests.push({ baseUrl: authority.data.ntfy.base_url, topic: authority.data.ntfy.topic, body: route.request().postData() })
+    await route.fulfill({ json: { attempted: ["ntfy"] } })
+  })
+
+  const { channels, wholeConfigRequests } = await openNotificationChannels(page)
+  const baseUrl = channels.getByRole("textbox", { name: "Base URL", exact: true }).first()
+  const topic = channels.getByRole("textbox", { name: "Topic", exact: true })
+  const testButton = channels.getByRole("button", { name: "测试已保存的渠道", exact: true })
+  const saveHint = "请先保存更改，再测试。"
+  await expect(topic).toHaveValue("previous-topic")
+  await expect(testButton).toBeEnabled()
+
+  await topic.fill("new-topic")
+  await expect(testButton).toBeDisabled()
+  await expect(testButton).toHaveAccessibleDescription(saveHint)
+  await baseUrl.fill(newBaseUrl)
+  await topic.fill("previous-topic")
+  await expect(testButton).toBeDisabled()
+  await baseUrl.fill(previousBaseUrl)
+  await expect(testButton).toBeEnabled()
+  await expect(channels.getByText(saveHint, { exact: true })).toHaveCount(0)
+
+  await baseUrl.fill(newBaseUrl)
+  await topic.fill("new-topic")
+  await expect(testButton).toBeDisabled()
+  await expect(channels.getByText(saveHint, { exact: true })).toBeVisible()
+  expect(requests).toEqual([])
+  expect(writes).toEqual([])
+  await testInfo.attach("notification-test-unsaved", { body: await channels.screenshot(), contentType: "image/png" })
+
+  await channels.getByRole("button", { name: "保存渠道设置", exact: true }).click()
+  await expect(channels.getByText("已保存", { exact: true })).toBeVisible()
+  await expect(testButton).toBeEnabled()
+  await expect(channels.getByText(saveHint, { exact: true })).toHaveCount(0)
+  expect(writes).toMatchObject([{ expected_revision: 7, data: { ntfy: { base_url: newBaseUrl, topic: "new-topic" } } }])
+  await testButton.click()
+  const outcome = channels.getByText("已请求测试 ntfy", { exact: true })
+  await expect(outcome).toBeVisible()
+  expect(requests).toEqual([{ baseUrl: newBaseUrl, topic: "new-topic", body: null }])
+  await testInfo.attach("notification-test-saved", { body: await channels.screenshot(), contentType: "image/png" })
+
+  await topic.fill("another-draft")
+  await expect(outcome).toHaveCount(0)
+  await expect(testButton).toBeDisabled()
+  expect(requests).toHaveLength(1)
   expect(wholeConfigRequests).toEqual([])
 })

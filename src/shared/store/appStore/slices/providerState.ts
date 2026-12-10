@@ -1,8 +1,10 @@
 import { createStore } from "zustand/vanilla";
+import { getApiErrorCode, isApiError, isRequestError } from "@services/api/errors";
 import {
   settingsService,
   type FetchModelsResponse,
 } from "@services/config/SettingsService";
+import { providerBaseUrlIssueFromResponse, type ProviderBaseUrlIssue } from "@services/config/providerBaseUrl";
 import {
   parseProviderInstancesConfig,
   parseProviderInstance,
@@ -38,6 +40,24 @@ export interface CreateProviderInstanceResult {
   instanceConfirmed: boolean;
 }
 
+export class UnconfirmedProviderCreate extends Error {
+  constructor() { super("Failed to create provider instance"); }
+}
+
+export class ProviderInstanceMutationError extends Error {
+  constructor(operation: "create" | "update" | "delete", readonly baseUrlIssue?: ProviderBaseUrlIssue) {
+    super(`Failed to ${operation} provider instance`);
+  }
+}
+
+export interface ProviderCreateAttempt {
+  scope: string;
+  operationId: string | null;
+  hasRequest: boolean;
+  phase: "saving" | "checking" | "unconfirmed";
+  verification: "unchecked" | "no-receipt" | "list-loaded";
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -66,7 +86,27 @@ const parseFetchedModels = (value: unknown): ProviderModelDescriptor[] => {
   return value;
 };
 
-const modelDiscoveryFailure = (): Error => new Error("Provider model discovery failed");
+export type ProviderModelDiscoveryReason = "authentication" | "endpoint" | "network" | "unknown";
+
+export class ProviderModelDiscoveryError extends Error {
+  constructor(readonly reason: ProviderModelDiscoveryReason = "unknown") {
+    super("Provider model discovery failed");
+    this.name = "ProviderModelDiscoveryError";
+  }
+}
+
+const discoveryReasonFromCode = (code: unknown): ProviderModelDiscoveryReason => {
+  switch (code) {
+    case "model_discovery_authentication":
+      return "authentication";
+    case "model_discovery_endpoint":
+      return "endpoint";
+    case "model_discovery_network":
+      return "network";
+    default:
+      return "unknown";
+  }
+};
 
 const filterCatalogModelsForInstance = (
   catalog: ProviderCatalog | null,
@@ -84,6 +124,7 @@ export interface ProviderState {
   providerRepairIssues: ProviderSnapshotRelationIssue[];
   providerStatus: ProviderStatus;
   providerError: string | null;
+  pendingProviderCreate: ProviderCreateAttempt | null;
 
   /** Cached provider catalog. It is supplementary server state, not provider authority. */
   catalog: ProviderCatalog | null;
@@ -97,6 +138,7 @@ export interface ProviderState {
   createProviderInstance: (
     request: CreateProviderInstanceRequest,
   ) => Promise<CreateProviderInstanceResult>;
+  getProviderCreateOperation: (operationId: string) => Promise<{ instanceId: string; present: boolean } | null>;
   updateProviderInstance: (
     instanceId: string,
     request: UpdateProviderInstanceRequest,
@@ -121,20 +163,22 @@ let catalogLoadRevision = 0;
 let catalogLoadPromise: Promise<void> | null = null;
 let discoveryGeneration = 0;
 
-const mutationFailure = (operation: string): Error =>
-  new Error(`Failed to ${operation} provider instance`);
+// A refused original request has no create to recover. Transport failures,
+// proxy timeouts, conflicts and server errors can hide a committed write.
+const refusedCreateStatuses = new Set([400, 401, 403, 404, 405, 413, 415, 422, 428, 429]);
 
 export const providerStore = createStore<ProviderState>((set, get) => {
   const mutateAndRefresh = async (
-    operation: string,
+    operation: "update" | "delete",
     mutation: () => Promise<unknown>,
   ): Promise<ProviderInstancesConfig> => {
     try {
       await mutation();
-    } catch {
+    } catch (error) {
       // Mutation requests may contain credentials. Never propagate a backend
       // error that could echo the submitted payload into UI state or logs.
-      throw mutationFailure(operation);
+      const baseUrlIssue = operation === "update" ? providerBaseUrlIssueFromResponse(error) : undefined;
+      throw new ProviderInstanceMutationError(operation, baseUrlIssue);
     }
     return get().loadProviderInstances();
   };
@@ -145,6 +189,7 @@ export const providerStore = createStore<ProviderState>((set, get) => {
     providerRepairIssues: [],
     providerStatus: "idle",
     providerError: null,
+    pendingProviderCreate: null,
     catalog: null,
     isCatalogFetching: false,
     discoveredModelsByProvider: {},
@@ -211,8 +256,11 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       let response: unknown;
       try {
         response = await settingsService.createProviderInstance(request);
-      } catch {
-        throw mutationFailure("create");
+      } catch (error) {
+        if (isApiError(error) && refusedCreateStatuses.has(error.status)) {
+          throw new ProviderInstanceMutationError("create", providerBaseUrlIssueFromResponse(error));
+        }
+        throw new UnconfirmedProviderCreate();
       }
       let created: ProviderInstance | null = null;
       try {
@@ -223,13 +271,12 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       }
       try {
         const refreshed = await get().loadProviderInstances();
-        const instanceConfirmed =
-          created !== null && refreshed.instances.some((instance) => instance.id === created.id);
+        const confirmed = refreshed.instances.find((instance) => instance.id === created?.id);
         return {
-          instance: created,
+          instance: confirmed ?? created,
           responseValid: created !== null,
           authorityRefreshed: true,
-          instanceConfirmed,
+          instanceConfirmed: confirmed !== undefined,
         };
       } catch {
         // The create request has already committed. Preserve that outcome so
@@ -241,6 +288,16 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           instanceConfirmed: false,
         };
       }
+    },
+
+    getProviderCreateOperation: async (operationId) => {
+      const receipt = await settingsService.getProviderCreateOperation(operationId);
+      if (receipt === null) return null;
+      if (!isRecord(receipt) || typeof receipt.instance_id !== "string" || !receipt.instance_id.trim()
+        || typeof receipt.present !== "boolean") {
+        throw new Error("Provider create receipt is invalid");
+      }
+      return { instanceId: receipt.instance_id, present: receipt.present };
     },
 
     updateProviderInstance: (instanceId, request) =>
@@ -286,11 +343,13 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           const result = response.fetched.find(
             (item) => isRecord(item) && item.provider === provider,
           );
-          if (!result) throw modelDiscoveryFailure();
+          if (!result) throw new ProviderModelDiscoveryError();
           if (result.error !== undefined && typeof result.error !== "string") {
-            throw modelDiscoveryFailure();
+            throw new ProviderModelDiscoveryError();
           }
-          if (result.error?.trim()) throw modelDiscoveryFailure();
+          if (result.error_code !== undefined || result.error?.trim()) {
+            throw new ProviderModelDiscoveryError(discoveryReasonFromCode(result.error_code));
+          }
 
           const models = parseFetchedModels(result.models).filter(
             (model) => model.reference.provider === provider,
@@ -308,6 +367,7 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           (result) =>
             isRecord(result) &&
             typeof result.provider === "string" &&
+            result.error_code === undefined &&
             (result.error === undefined || typeof result.error === "string") &&
             !result.error?.trim(),
         );
@@ -324,10 +384,17 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           },
         }));
         return response;
-      } catch {
-        // Upstream/provider errors may contain credentials or echoed request
-        // details. Expose one stable category and retain no private message.
-        throw modelDiscoveryFailure();
+      } catch (failure) {
+        // Older Hosts can include upstream details in their error message.
+        // Use only known codes and typed transport failures.
+        if (failure instanceof ProviderModelDiscoveryError) throw failure;
+        if (isApiError(failure)) {
+          throw new ProviderModelDiscoveryError(discoveryReasonFromCode(getApiErrorCode(failure)));
+        }
+        if (isRequestError(failure) && (failure.kind === "network" || failure.kind === "timeout")) {
+          throw new ProviderModelDiscoveryError("network");
+        }
+        throw new ProviderModelDiscoveryError();
       } finally {
         if (generation === discoveryGeneration) set({ isCatalogFetching: false });
       }

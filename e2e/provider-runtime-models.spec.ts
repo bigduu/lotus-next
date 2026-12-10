@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { settingsSurface } from "./support/settingsNavigation.js"
 
 const openProviders = async (page: Page) => {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
@@ -12,6 +13,160 @@ const openProviders = async (page: Page) => {
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("providers")
   else await page.getByRole("button", { name: "提供方", exact: true }).click()
+}
+
+for (const action of ["add", "edit"] as const) {
+  for (const outcome of ["success", "failure"] as const) {
+    test(`provider save freezes the ${action} draft during a delayed ${outcome}`, async ({ page }) => {
+      await page.addInitScript(() => {
+        localStorage.setItem("bodhi_onboarded_v1", "1")
+        localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+      })
+      const observation = await installArtifactRuntime(page, standaloneScenario)
+      const original = {
+        id: "fixture-provider", type: "openai", label: "Configured provider", enabled: true,
+        config: { model: "fixture-model", api_key: "****...****", runtime_models: ["fixture-model"] },
+        experiments: { litellm_wire_types: false },
+      }
+      const other = { ...original, id: "untouched-provider", label: "Untouched provider", enabled: false }
+      const instances = [original, other]
+      const writes: Array<{ label: string; config: Record<string, unknown> }> = []
+      let releaseSave!: () => void
+      const saveResponse = new Promise<void>((resolve) => { releaseSave = resolve })
+      let refreshingCatalog = false
+      let releaseCatalog!: () => void
+      const catalogResponse = new Promise<void>((resolve) => { releaseCatalog = resolve })
+      const providerEndpoint = "**/api/v1/bamboo/settings/provider-instances"
+      await page.route(providerEndpoint, (route) => route.request().method() === "GET"
+        ? route.fulfill({ json: {
+          default_provider_instance_id: original.id, instances,
+          defaults: { chat: { provider: original.id, model: "fixture-model" } },
+          features: { provider_model_ref: true },
+        } })
+        : route.fallback())
+      await page.route(action === "add" ? providerEndpoint : `${providerEndpoint}/${original.id}`, async (route) => {
+        if (route.request().method() === "GET") return route.fallback()
+        expect(route.request().method()).toBe(action === "add" ? "POST" : "PUT")
+        const request = route.request().postDataJSON()
+        writes.push(request)
+        if (writes.length === 1) {
+          await saveResponse
+          if (outcome === "failure") return route.fulfill({ status: 422, json: { error: "Fixture rejected the save" } })
+        }
+        const saved = {
+          ...original, ...request, id: action === "add" ? "created-provider" : original.id,
+          config: { ...request.config, api_key: "****...****" },
+        }
+        if (action === "add") instances.push(saved)
+        else instances[0] = saved
+        await route.fulfill({ json: saved })
+      })
+      await page.route("**/api/v1/bamboo/provider-catalog/fetch-models", (route) =>
+        route.fulfill({ json: { fetched: [{ provider: "created-provider", models: [] }] } }))
+      if (action === "edit") {
+        await page.route("**/api/v1/bamboo/provider-catalog", async (route) => {
+          if (instances[0].label !== original.label) {
+            refreshingCatalog = true
+            await catalogResponse
+          }
+          return route.fallback()
+        })
+      }
+
+      const editProvider = (label: string) => page.locator("li")
+        .filter({ hasText: label }).getByRole("button", { name: "编辑", exact: true })
+      await page.goto(standaloneScenario.entryUrl)
+      await openProviders(page)
+      const type = page.getByRole("combobox", { name: "提供方类型", exact: true })
+      if (action === "add") {
+        await page.getByRole("button", { name: "新增", exact: true }).click()
+        await type.click()
+        await page.getByRole("option", { name: "OpenAI", exact: true }).click()
+      } else {
+        await editProvider(original.label).click()
+      }
+
+      const name = page.getByRole("textbox", { name: "名称", exact: true })
+      const baseUrl = page.getByRole("textbox", { name: "Base URL(可选)", exact: true })
+      const apiKey = page.getByLabel("API Key", { exact: true })
+      const enabled = page.getByRole("switch", { name: "启用该实例", exact: true })
+      const preset = page.getByRole("button", { name: /^厂商预设 / })
+      const customModel = page.getByRole("textbox", { name: "自定义模型 ID", exact: true })
+      const defaultModel = page.getByRole("combobox", { name: "默认模型(可选)", exact: true })
+      const overrides = page.getByRole("textbox", { name: /^请求覆写/ })
+      const save = settingsSurface(page).getByRole("button", { name: "保存", exact: true })
+      const pending = page.getByRole("button", { name: "保存中…", exact: true })
+      const submittedLabel = "Submitted relay"
+      const submittedBaseUrl = "https://relay.example.test/v1"
+      const submittedKey = "fixture-provider-key"
+      const submittedModel = "local/fixture-model"
+      const submittedOverrides = '{"common":{"headers":{"X-Fixture":"saved"}}}'
+      const otherFields = [baseUrl, apiKey, enabled, preset, customModel, defaultModel, overrides]
+
+      await name.fill(submittedLabel)
+      await baseUrl.fill(submittedBaseUrl)
+      await apiKey.fill(submittedKey)
+      await customModel.fill(submittedModel)
+      await customModel.press("Enter")
+      await defaultModel.fill(submittedModel)
+      await page.getByRole("button", { name: "高级设置", exact: true }).click()
+      await overrides.fill(submittedOverrides)
+      await save.focus()
+      await page.keyboard.press("Enter")
+      try {
+        await expect.poll(() => writes.length).toBe(1)
+        expect(writes[0]).toMatchObject({ label: submittedLabel, config: {
+          base_url: submittedBaseUrl, model: submittedModel, request_overrides: JSON.parse(submittedOverrides),
+        } })
+        await expect(name).toBeDisabled({ timeout: 2_000 })
+        const cancel = page.getByRole("button", { name: "取消", exact: true })
+        await Promise.all([...otherFields, type, pending, cancel].map((control) => expect(control).toBeDisabled()))
+        await expect(page.getByRole("checkbox", { name: submittedModel, exact: true })).toBeDisabled()
+        await expect(page.getByRole("combobox", { name: `${submittedModel} 的 Vision 支持`, exact: true })).toBeDisabled()
+        if (action === "edit") await expect(page.getByRole("switch", { name: "LiteLLM 协议适配", exact: true })).toBeDisabled()
+        await expect(pending).toBeFocused()
+        await page.keyboard.press("Enter")
+        expect(writes).toHaveLength(1)
+      } finally {
+        releaseSave()
+      }
+
+      let savedLabel = submittedLabel
+      if (outcome === "failure") {
+        await expect(page.getByRole("alert").filter({ hasText: "未能保存提供方。请检查设置后重试。" })).toBeVisible()
+        await expect(save).toBeFocused()
+        await Promise.all([name, ...otherFields].map((control) => expect(control).toBeEnabled()))
+        await expect(name).toHaveValue(submittedLabel)
+        await expect(baseUrl).toHaveValue(submittedBaseUrl)
+        await expect(apiKey).toHaveValue(submittedKey)
+        await expect(defaultModel).toHaveValue(submittedModel)
+        await expect(overrides).toHaveValue(submittedOverrides)
+        savedLabel = "Corrected relay"
+        await name.fill(savedLabel)
+        await save.click()
+        await expect.poll(() => writes.length).toBe(2)
+        expect(writes[1]).toMatchObject({ label: savedLabel, config: { base_url: submittedBaseUrl, model: submittedModel } })
+      }
+      if (action === "edit") {
+        try {
+          await expect.poll(() => refreshingCatalog).toBe(true)
+          await expect(editProvider(savedLabel)).toBeVisible({ timeout: 2_000 })
+          await expect(editProvider(savedLabel)).toBeFocused()
+          await expect(editProvider(other.label)).not.toBeFocused()
+        } finally {
+          releaseCatalog()
+        }
+        await editProvider(savedLabel).click()
+      } else {
+        await expect(page.getByRole("heading", { name: `编辑“${savedLabel}”`, exact: true })).toBeFocused()
+      }
+      await expect(name).toHaveValue(savedLabel)
+      await expect(baseUrl).toHaveValue(submittedBaseUrl)
+      await expect(save).toBeEnabled()
+      expect(writes).toHaveLength(outcome === "failure" ? 2 : 1)
+      expect(observation.pageErrors).toEqual([])
+    })
+  }
 }
 
 test("new provider offers only the three general provider types", async ({ page }, testInfo) => {
@@ -30,6 +185,104 @@ test("new provider offers only the three general provider types", async ({ page 
   await testInfo.attach("provider-types", { body: await page.screenshot(), contentType: "image/png" })
   expect(observation.pageErrors).toEqual([])
 })
+
+for (const [condition, code, guidance] of [
+  ["rejected provider credentials", "model_discovery_authentication", "提供方拒绝了身份验证。请检查此实例的 API Key，保存修改后重新获取模型。"],
+  ["a catalog timeout", "model_discovery_network", "模型发现请求连接失败或已超时。请检查网络连接，然后重新获取模型。"],
+  ["an unavailable catalog endpoint", "model_discovery_endpoint", "模型列表端点不可用。请检查 Base URL 后重试。对于需要手动配置的提供方，可在运行时模型中添加自定义模型 ID。"],
+  ["an unclassified failure from an older Host", undefined, "模型发现失败。请检查实例配置后重试。"],
+] as const) {
+  test(`a saved provider gives model discovery guidance after ${condition}`, async ({ page }, testInfo) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const original = {
+      id: "fixture-provider", type: "openai", label: "Configured provider", enabled: true,
+      config: { model: "fixture-model", runtime_models: ["fixture-model"], api_key: "****...****" },
+    }
+    const created = {
+      id: "new-fixture-provider", type: "openai", label: "New relay", enabled: true,
+      config: { runtime_models: [], api_key: "****...****" },
+    }
+    const instances: Array<typeof original | typeof created> = [original]
+    const upstreamCanary = "fixture-upstream-private-detail"
+    let writes = 0
+    let discoveries = 0
+    await page.route("**/api/v1/bamboo/settings/provider-instances", (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: {
+        default_provider_instance_id: original.id, instances,
+        defaults: { chat: { provider: original.id, model: "fixture-model" } },
+        features: { provider_model_ref: true },
+      } })
+      expect(route.request().method()).toBe("POST")
+      expect(route.request().postDataJSON()).toMatchObject({ label: created.label })
+      writes += 1
+      instances.push(created)
+      return route.fulfill({ status: 201, json: created })
+    })
+    const recoveredModel = "relay-recovered-model"
+    await page.route("**/api/v1/bamboo/provider-catalog/fetch-models", (route) => {
+      expect(route.request().postDataJSON()).toEqual({ provider: created.id })
+      discoveries += 1
+      if (discoveries > 1) return route.fulfill({ json: { fetched: [{
+        provider: created.id,
+        models: [{
+          reference: { provider: created.id, model: recoveredModel },
+          display_name: recoveredModel, provider_display_name: created.label,
+          capabilities: { supports_tools: true, supports_vision: false, supports_reasoning: false },
+        }],
+      }] } })
+      return route.fulfill({
+        status: 400,
+        json: { error: {
+          code,
+          type: "api_error",
+          message: `Bad request: API error: OpenAI models API error: HTTP 401 Unauthorized: ${upstreamCanary}`,
+        } },
+      })
+    })
+
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+    await openProviders(page)
+    await page.getByRole("button", { name: "新增", exact: true }).click()
+    await page.getByRole("combobox", { name: "提供方类型", exact: true }).click()
+    await page.getByRole("option", { name: "OpenAI", exact: true }).click()
+    await page.getByRole("textbox", { name: "名称", exact: true }).fill(created.label)
+    await page.getByRole("textbox", { name: "Base URL(可选)", exact: true }).fill("https://relay.example.test/v1")
+    await page.getByLabel("API Key", { exact: true }).fill("fixture-provider-key")
+    await settingsSurface(page).getByRole("button", { name: "保存", exact: true }).click()
+
+    await expect(page.getByRole("heading", { name: `编辑“${created.label}”`, exact: true })).toBeVisible()
+    const editor = page.getByTestId("runtime-models-editor")
+    const notice = editor.getByRole("status").filter({ hasText: guidance })
+    const emptyState = editor.getByText("没有匹配的候选模型。请获取模型或添加自定义模型 ID。", { exact: true })
+    await expect(notice).toHaveText(`实例已保存。${guidance}`)
+    await expect(editor.getByRole("textbox", { name: "自定义模型 ID", exact: true })).toBeVisible()
+    await expect(emptyState).toHaveCount(0)
+    await expect(page.locator("body")).not.toContainText(upstreamCanary)
+    expect([writes, discoveries]).toEqual([1, 1])
+
+    if (code === "model_discovery_authentication" || code === "model_discovery_network") {
+      const screenshot = testInfo.outputPath("provider-discovery-guidance.png")
+      await editor.screenshot({ path: screenshot, animations: "disabled" })
+      await testInfo.attach("provider-discovery-guidance", { path: screenshot, contentType: "image/png" })
+    }
+    if (code === "model_discovery_network") {
+      await editor.getByRole("button", { name: "获取上游模型", exact: true }).click()
+      const suggestion = editor.getByRole("checkbox", { name: recoveredModel, exact: true })
+      await expect(suggestion).toBeVisible()
+      await expect(suggestion).not.toBeChecked()
+      await expect(notice).toHaveCount(0)
+      expect([writes, discoveries]).toEqual([1, 2])
+      await editor.getByRole("searchbox", { name: "搜索候选模型", exact: true }).fill("missing-model")
+      await expect(emptyState).toBeVisible()
+    }
+    expect(observation.pageErrors).toEqual([])
+  })
+}
 
 test("first-run model verification returns to the original draft", async ({ page }, testInfo) => {
   await page.addInitScript(() => {

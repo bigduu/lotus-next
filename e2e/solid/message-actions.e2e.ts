@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
+import { expectComposerText } from "../support/composer.js"
 
 const id = "all-surface-session"
 const other = "another-session"
@@ -309,16 +310,106 @@ test("keeps the earlier attempt unconfirmed when its request settings change", a
   await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
 })
 
-test("deletes exactly the selected message and reloads the resulting history", async ({ page, baseURL }) => {
+const deleteMessageMenuItem = async (page: Page) =>
+  (await openMenu(page, answer)).getByRole("menuitem", { name: "删除", exact: true })
+const messageDeleteDialog = (page: Page) => page.getByRole("dialog", { name: "删除这条消息？" })
+const deletePath = `/api/v1/sessions/${id}/messages/${answer}`
+
+test("cancels message deletion by button, Escape, and repeated activation without a request", async ({ page, baseURL }, testInfo) => {
   const fixture = await prepare(page, baseURL!)
-  await page.route(`**/api/v1/sessions/${id}/messages/${answer}`, (route) => {
+  await page.route(`**/api/v1/sessions/${id}/messages/*`, (route) => {
     fixture.requests.push({ path: route.request().method() })
+    return route.fulfill({ status: 204 })
+  })
+  const trigger = actions(page, answer).getByRole("button", { name: "更多消息操作" })
+  const dialog = messageDeleteDialog(page)
+  const cancel = dialog.getByRole("button", { name: "取消", exact: true })
+  await (await deleteMessageMenuItem(page)).click()
+  await expect(dialog).toContainText("只会永久删除所选的这条消息。")
+  await expect(dialog.getByRole("blockquote")).toContainText("保留 Markdown")
+  await expect(cancel).toBeFocused()
+  expect(fixture.requests).toEqual([])
+  await testInfo.attach("message-deletion-confirmation", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await cancel.click()
+  await expect(trigger).toBeFocused()
+
+  await (await deleteMessageMenuItem(page)).click()
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+
+  const item = await deleteMessageMenuItem(page)
+  await item.press("Enter")
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(dialog).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  expect(fixture.requests).toEqual([])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("confirms one DELETE for the selected message and focuses the surviving transcript", async ({ page, baseURL }) => {
+  const fixture = await prepare(page, baseURL!)
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => { finish = resolve })
+  await page.route(`**/api/v1/sessions/${id}/messages/*`, async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    fixture.requests.push({ path, body: request.method() })
+    await pending
     fixture.messages.splice(1, 1)
     return route.fulfill({ status: 204 })
   })
-  await (await openMenu(page, answer)).getByRole("menuitem", { name: "删除", exact: true }).click()
+  await (await deleteMessageMenuItem(page)).click()
+  const dialog = messageDeleteDialog(page)
+  try {
+    expect(fixture.requests).toEqual([])
+    await dialog.getByRole("button", { name: "删除消息", exact: true }).click()
+    await expect(dialog.getByRole("button", { name: "正在删除…" })).toBeDisabled()
+    await expect(dialog.getByRole("button", { name: "取消", exact: true })).toBeDisabled()
+    await expect.poll(() => fixture.requests).toEqual([{ path: deletePath, body: "DELETE" }])
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeVisible()
+  } finally {
+    finish()
+  }
+  await expect(dialog).toBeHidden()
   await expect(page.locator(`[data-message-row="${answer}"]`)).toHaveCount(0)
+  await expect(actions(page, input).getByRole("button", { name: "更多消息操作" })).toBeFocused()
+  await page.reload()
+  await expect(page.locator(`[data-message-row="${input}"]`)).toContainText("原始问题")
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toHaveCount(0)
+  expect(fixture.requests).toEqual([{ path: deletePath, body: "DELETE" }])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("keeps a refused message and retries only after a new confirmation", async ({ page, baseURL }) => {
+  const fixture = await prepare(page, baseURL!)
+  await page.route(`**${deletePath}`, (route) => {
+    fixture.requests.push({ path: route.request().method() })
+    return route.fulfill({ status: 503, headers: { "Retry-After": "0" },
+      json: { error: { code: "service_unavailable", message: "Refused" } } })
+  })
+  await (await deleteMessageMenuItem(page)).click()
+  const dialog = messageDeleteDialog(page)
+  await dialog.getByRole("button", { name: "删除消息", exact: true }).click()
+  const failure = dialog.getByRole("alert")
+  const cancel = dialog.getByRole("button", { name: "取消", exact: true })
+  await expect(failure).toHaveText("未能删除这条消息。请重试或取消。")
+  await expect(cancel).toBeFocused()
   expect(fixture.requests).toEqual([{ path: "DELETE" }])
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  await dialog.getByRole("button", { name: "重试删除", exact: true }).click()
+  await expect.poll(() => fixture.requests).toHaveLength(2)
+  await expect(failure).toHaveText("未能删除这条消息。请重试或取消。")
+  await expect(cancel).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await expect(actions(page, answer).getByRole("button", { name: "更多消息操作" })).toBeFocused()
+  await expect(page.locator(`[data-message-row="${answer}"]`)).toContainText("保留 Markdown")
+  expect(fixture.requests).toEqual([{ path: "DELETE" }, { path: "DELETE" }])
   expect(fixture.observation.pageErrors).toEqual([])
 })
 
@@ -369,6 +460,7 @@ for (const failure of [
     else await actions(page, answer).getByRole("button", { name: "从这里分叉", exact: true }).click()
     const alert = page.getByRole("alert").filter({ hasText: failure.notice })
     await expect(alert).toBeVisible()
+    await expect(page.getByRole("button", { name: "重试打开", exact: true })).toHaveCount(0)
     if (failure.details) {
       await alert.locator("..").getByText("显示详情", { exact: true }).click()
       await expect(page.getByText(failure.details, { exact: true })).toBeVisible()
@@ -379,33 +471,137 @@ for (const failure of [
 }
 
 for (const restoresDestination of [false, true]) {
-  test(`fork keeps its acknowledgement when the session index fails, destination read succeeds=${restoresDestination}`, async ({ page, baseURL, isMobile }) => {
+  test(`fork keeps its acknowledgement when the session index fails, destination read succeeds=${restoresDestination}`, async ({ page, baseURL, isMobile }, testInfo) => {
     const fixture = await prepare(page, baseURL!)
+    const composer = page.locator("#lotus-message-input")
+    const draft = "Keep this unsent draft"
+    const destinationReads: number[] = []
+    const forkedText = "The recovered fork transcript"
+    let destinationAvailable = restoresDestination
+    await composer.fill(draft)
     await page.route("**/api/v1/sessions?*", (route) => route.fulfill({ status: 503 }))
     await page.route(`**/api/v1/sessions/${id}/fork`, (route) => {
       fixture.requests.push({ path: "fork", body: route.request().postDataJSON() })
       return route.fulfill({ status: 201, json: { session: { id: branched } } })
     })
-    await page.route(`**/api/v1/sessions/${branched}`, (route) => restoresDestination
-      ? route.fulfill({ json: { session: forkSession }, headers: { ETag: '"1"' } })
-      : route.fulfill({ status: 404, json: { message: "Unavailable in this fixture" } }))
+    await page.route(`**/api/v1/sessions/${branched}`, (route) => {
+      const status = destinationAvailable ? 200 : 404
+      destinationReads.push(status)
+      return destinationAvailable
+        ? route.fulfill({ json: { session: forkSession }, headers: { ETag: '"1"' } })
+        : route.fulfill({ status, json: { message: "Unavailable in this fixture" } })
+    })
+    await page.route(`**/api/v1/history/${branched}`, (route) => route.fulfill({ json: {
+      session_id: branched, messages: [{ id: "forked-message", role: "user", content: forkedText, created_at: time }],
+    } }))
 
-    const destinationRead = page.waitForResponse((response) =>
+    const waitForDestination = () => page.waitForResponse((response) =>
       response.request().method() === "GET" && new URL(response.url()).pathname === `/api/v1/sessions/${branched}`,
     )
+    const destinationRead = waitForDestination()
     if (isMobile) await (await openMenu(page, answer)).getByRole("menuitem", { name: "从这里分叉", exact: true }).click()
     else await actions(page, answer).getByRole("button", { name: "从这里分叉", exact: true }).click()
     expect((await destinationRead).status()).toBe(restoresDestination ? 200 : 404)
-    if (restoresDestination) {
-      await expect(page.getByRole("heading", { name: forkSession.title, exact: true })).toBeVisible()
-      await expect(page.getByRole("status").filter({ hasText: "已从这里分叉到新会话" })).toBeVisible()
-    } else {
-      await expect(page.getByRole("alert").filter({ hasText: "新会话已创建。请刷新会话列表后打开它。" })).toBeVisible()
+    if (!restoresDestination) {
+      const unavailable = page.getByRole("status").filter({ hasText: "分叉已创建，暂时无法打开新会话。" })
+      const retry = page.getByRole("button", { name: "重试打开", exact: true })
+      await expect(unavailable).toBeVisible()
+      await expect(retry).toBeVisible()
       await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+      await expectComposerText(composer, draft)
+      await expect.poll(async () => {
+        const [noticeBounds, composerBounds] = await Promise.all([
+          unavailable.locator("xpath=../..").boundingBox(),
+          page.locator("[data-composer-region]").boundingBox(),
+        ])
+        return !!noticeBounds && !!composerBounds && noticeBounds.y + noticeBounds.height <= composerBounds.y
+      }).toBe(true)
+      await testInfo.attach("fork-open-recovery", {
+        body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+      })
+
+      const stillUnavailable = waitForDestination()
+      await retry.click()
+      expect((await stillUnavailable).status()).toBe(404)
+      await expect(retry).toBeEnabled()
+      await expect(unavailable).toBeVisible()
+      await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+      await expectComposerText(composer, draft)
+      expect(destinationReads).toEqual([404, 404])
+
+      destinationAvailable = true
+      const recovered = waitForDestination()
+      await retry.click()
+      expect((await recovered).status()).toBe(200)
+      await expect(retry).toHaveCount(0)
     }
+    await expect(page.getByRole("heading", { name: forkSession.title, exact: true })).toBeVisible()
+    await expect(page.getByText(forkedText, { exact: true })).toBeVisible()
+    await expect(page.getByRole("status").filter({ hasText: "已从这里分叉到新会话" })).toBeVisible()
+    expect(destinationReads.slice(0, restoresDestination ? 1 : 3)).toEqual(restoresDestination ? [200] : [404, 404, 200])
     expect(fixture.requests).toEqual([{ path: "fork", body: { up_to_message_id: answer } }])
+
+    if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+    await page.getByText(original.title, { exact: true }).click()
+    await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+    await expectComposerText(composer, draft)
+    expect(fixture.observation.pageErrors).toEqual([])
   })
 }
+
+test("keeps the new selection when opening an acknowledged fork resolves late", async ({ page, baseURL, isMobile }) => {
+  const fixture = await prepare(page, baseURL!)
+  const composer = page.locator("#lotus-message-input")
+  const sourceDraft = "Unsent source draft"
+  const otherDraft = "Unsent draft in the newer conversation"
+  let releaseDestination!: () => void
+  const pending = new Promise<void>((resolve) => { releaseDestination = resolve })
+  let destinationReads = 0
+  await composer.fill(sourceDraft)
+  await page.route(`**/api/v1/sessions/${id}/fork`, (route) => {
+    fixture.requests.push({ path: "fork", body: route.request().postDataJSON() })
+    return route.fulfill({ status: 201, json: { session: { id: branched } } })
+  })
+  await page.route(`**/api/v1/sessions/${branched}`, async (route) => {
+    destinationReads++
+    if (destinationReads === 1) return route.fulfill({ status: 404, json: { message: "Temporarily unavailable" } })
+    await pending
+    return route.fulfill({ json: { session: forkSession }, headers: { ETag: '"1"' } })
+  })
+  if (isMobile) await (await openMenu(page, answer)).getByRole("menuitem", { name: "从这里分叉", exact: true }).click()
+  else await actions(page, answer).getByRole("button", { name: "从这里分叉", exact: true }).click()
+  const retry = page.getByRole("button", { name: "重试打开", exact: true })
+  const opening = page.getByRole("button", { name: "正在打开新会话…", exact: true })
+  await expect(retry).toBeVisible()
+  const destinationResponse = page.waitForResponse((response) =>
+    response.request().method() === "GET" && new URL(response.url()).pathname === `/api/v1/sessions/${branched}` && response.ok(),
+  )
+  try {
+    await retry.click()
+    await expect(opening).toBeDisabled()
+    await expect.poll(() => destinationReads).toBe(2)
+    await opening.press("Enter")
+    if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+    await page.getByText(nextSession.title, { exact: true }).click()
+    await expect(page.getByRole("heading", { name: nextSession.title, exact: true })).toBeVisible()
+    await composer.fill(otherDraft)
+    await expect(opening).toHaveCount(0)
+  } finally {
+    releaseDestination()
+  }
+  await destinationResponse
+  if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  await expect(page.getByText(forkSession.title, { exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: nextSession.title, exact: true })).toBeVisible()
+  await expectComposerText(composer, otherDraft)
+  await page.getByText(original.title, { exact: true }).click()
+  await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+  await expectComposerText(composer, sourceDraft)
+  await expect(retry).toHaveCount(0)
+  expect(destinationReads).toBe(2)
+  expect(fixture.requests).toEqual([{ path: "fork", body: { up_to_message_id: answer } }])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
 
 for (const destinationError of [false, true]) {
   test(`a successful fork preserves destination notification ownership with a model error=${destinationError}`, async ({ page, baseURL, isMobile }) => {

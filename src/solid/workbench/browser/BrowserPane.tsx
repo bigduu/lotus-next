@@ -6,6 +6,10 @@ import { FileOperationsService } from "@shared/services/FileOperationsService"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { BrowserProfileSelector, createBrowserProfileDraft } from "./BrowserProfileSelector"
+import {
+  discardBrowserAddressDraft, readBrowserAddressDraft, sameBrowserAddressDraftScope, writeBrowserAddressDraft,
+  type BrowserAddressDraftScope, type BrowserAddressDraftSlot,
+} from "./browserAddressDrafts"
 import { createBrowserSession, type BrowserSession } from "./createBrowserSession"
 
 const limitPromptText = (value: string): string => {
@@ -37,6 +41,7 @@ interface BrowserPaneProps {
 export interface BrowserPaneViewProps extends BrowserPaneProps {
   newTabEntry?: boolean
   entryDraft?: string
+  addressDraftScope?: BrowserAddressDraftScope | null
   onEntryDraftChange?: (draft: string) => void
   onNewTabOpened?: () => void
   browser: BrowserSession
@@ -51,7 +56,8 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   const uiText = createUiText()
   const browser = () => props.browser
   const [address, setAddress] = createSignal("")
-  const enteredAddress = () => props.newTabEntry ? props.entryDraft ?? address() : address()
+  const newTabEntry = createMemo(() => props.newTabEntry === true)
+  const enteredAddress = () => newTabEntry() ? props.entryDraft ?? address() : address()
   const profileDraft = createBrowserProfileDraft()
   const [addressError, setAddressError] = createSignal<string | null>(null)
   const [saveError, setSaveError] = createSignal<string | null>(null)
@@ -64,6 +70,23 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   let composing = false
   const currentState = () => browser().state
   const stateUrl = createMemo(() => currentState()?.url)
+  const liveAddressSlot = createMemo((): BrowserAddressDraftSlot | null => {
+    const state = currentState()
+    if (!state) return null
+    if (!state.tabs) return "legacy"
+    if (!state.tabs.length) return "entry"
+    const tabId = state.active_tab_id
+    return tabId && state.tabs.some((tab) => tab.tab_id === tabId) ? `tab:${tabId}` : null
+  })
+  const editAddress = (value: string) => {
+    if (newTabEntry() && props.onEntryDraftChange) props.onEntryDraftChange(value)
+    else {
+      setAddress(value)
+      const slot = liveAddressSlot()
+      if (slot) writeBrowserAddressDraft(props.addressDraftScope ?? null, slot, value)
+    }
+    setAddressError(null)
+  }
   const activeTabId = createMemo(() => currentState()?.active_tab_id)
   const pageEpoch = createMemo(() => currentState()?.page_epoch)
   const tabCount = createMemo(() => currentState()?.tabs?.length)
@@ -81,12 +104,11 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   })
 
   createEffect(
-    () => ({ url: stateUrl(), sessionId: props.sessionId, entry: props.newTabEntry }),
-    ({ url, entry }) => { if (!entry) setAddress(url ?? "") },
-  )
-  createEffect(
-    () => ({ sessionId: props.sessionId, entry: props.newTabEntry }),
-    ({ entry }) => { if (entry) setAddress("") },
+    () => ({ url: stateUrl(), sessionId: props.sessionId, entry: newTabEntry(), slot: liveAddressSlot(), scope: props.addressDraftScope ?? null }),
+    ({ url, entry, slot, scope }) => {
+      const draft = !entry && slot ? readBrowserAddressDraft(scope, slot) : undefined
+      setAddress(entry ? "" : draft ?? url ?? "")
+    },
   )
   createEffect(
     () => ({ sessionId: props.sessionId, dialog: pendingDialog() }),
@@ -179,15 +201,25 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   const navigate = (event: SubmitEvent) => {
     event.preventDefault()
     if (dialogBlocked()) return
-    const url = normalizeBrowserAddress(enteredAddress())
+    const draft = enteredAddress()
+    const url = normalizeBrowserAddress(draft)
     if (!url) { setAddressError(uiText("enter_a_valid_http_or_https_address_65ce84dd")); return }
     setAddressError(null)
-    if (props.newTabEntry || currentState()?.tabs?.length === 0) {
-      const id = props.sessionId
-      void browser().openUrlInNewTab(url).then((opened) => {
-        if (opened && props.sessionId === id) props.onNewTabOpened?.()
-      })
-    } else void browser().navigate(url)
+    const sessionId = props.sessionId
+    const scope = props.addressDraftScope ?? null
+    const entry = newTabEntry()
+    const slot = liveAddressSlot()
+    const opening = entry || slot === "entry"
+    const command = opening ? browser().openUrlInNewTab(url) : browser().navigate(url)
+    void command.then((next) => {
+      if (!next || props.sessionId !== sessionId || !sameBrowserAddressDraftScope(scope, props.addressDraftScope ?? null)) return
+      if (entry) {
+        if (newTabEntry() && enteredAddress() === draft) props.onNewTabOpened?.()
+        return
+      }
+      if (slot) discardBrowserAddressDraft(scope, slot, draft)
+      if (liveAddressSlot() === slot && address() === draft) setAddress(next.url)
+    })
   }
 
   const clickFrame = (event: MouseEvent) => {
@@ -324,11 +356,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
             type="text"
             aria-label={uiText("page_address_eb6f944d")}
             value={enteredAddress()}
-            onInput={(event) => {
-              if (props.newTabEntry && props.onEntryDraftChange) props.onEntryDraftChange(event.currentTarget.value)
-              else setAddress(event.currentTarget.value)
-              setAddressError(null)
-            }}
+            onInput={(event) => editAddress(event.currentTarget.value)}
             placeholder="https://example.com"
             autocomplete="url"
             spellcheck={false}
@@ -367,10 +395,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
             aria-label={uiText("page_address_eb6f944d")}
             value={address()}
             disabled={dialogBlocked()}
-            onInput={(event) => {
-              setAddress(event.currentTarget.value)
-              setAddressError(null)
-            }}
+            onInput={(event) => editAddress(event.currentTarget.value)}
             placeholder={uiText("enter_a_url_abb7b877")}
             autocomplete="url"
             spellcheck={false}

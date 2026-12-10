@@ -133,6 +133,7 @@ export interface ProviderInstance {
  * Request body for creating a new provider instance.
  */
 export interface CreateProviderInstanceRequest {
+  operation_id?: string;
   type: NewProviderKind;
   label?: string;
   enabled?: boolean;
@@ -183,6 +184,7 @@ export interface ProviderInstancesConfig {
   instances: ProviderInstance[];
   /** Former exact instance IDs that must remain unresolved. */
   retired_provider_aliases?: string[];
+  provider_create_operation_v1?: boolean;
   defaults?: DefaultsConfig;
   features?: {
     provider_model_ref?: boolean;
@@ -352,6 +354,9 @@ export const parseProviderInstancesConfig = (value: unknown): ProviderInstancesC
     throw new ProviderSnapshotValidationError("Provider compatibility route id is invalid");
   }
   const defaultId = typeof rawDefault === "string" ? rawDefault : null;
+  if (value.provider_create_operation_v1 !== undefined && typeof value.provider_create_operation_v1 !== "boolean") {
+    throw new ProviderSnapshotValidationError("Provider create operation support is invalid");
+  }
   let features: ProviderInstancesConfig["features"];
   if (value.features !== undefined) {
     if (!isRecord(value.features) ||
@@ -368,6 +373,8 @@ export const parseProviderInstancesConfig = (value: unknown): ProviderInstancesC
     default_provider_instance_id: defaultId,
     instances,
     ...(retiredAliases.size ? { retired_provider_aliases: [...retiredAliases] } : {}),
+    ...(value.provider_create_operation_v1 !== undefined
+      ? { provider_create_operation_v1: value.provider_create_operation_v1 } : {}),
     defaults: assertDefaults(value.defaults),
     features,
   };

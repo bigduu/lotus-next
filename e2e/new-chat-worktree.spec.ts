@@ -139,7 +139,7 @@ async function configure(page: Page) {
   await page.getByLabel("目标根目录", { exact: true }).fill(root)
   await page.getByLabel("文件夹名称", { exact: true }).fill(selection.name)
   await page.getByLabel("新分支", { exact: true }).fill(selection.branch)
-  await expect(page.getByLabel("来源检出目录", { exact: true })).toHaveValue(selection.repository)
+  await expect(page.getByRole("button", { name: "来源检出目录", exact: true })).toHaveAttribute("title", selection.repository)
   await expect(page.locator("[data-worktree-target]")).toHaveText(target)
   const dialog = page.getByRole("dialog", { name: "会话工作区", exact: true })
   const bounds = await dialog.boundingBox()

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from "solid-js"
 import { Check, ChevronDown, CircleHelp, GitCompareArrows, Plus, Workflow } from "@lucide/solid"
+import { cn } from "@/lib/utils"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Textarea } from "../../ui/textarea"
@@ -8,6 +9,7 @@ import {
   workflowProposalError, workflowProposals,
   type PublishedWorkflow, type WorkflowDraftProposal, type WorkflowProposal,
 } from "@services/workflow/workflowProposals"
+import { WorkflowPicker, workflowEntryKey } from "./WorkflowPicker"
 
 const isPending = (run: WorkflowProposal) => run.status === "queued" || run.status === "running"
 const formatJson = (value: unknown) => JSON.stringify(value, null, 2)
@@ -115,13 +117,16 @@ export default function WorkflowAuthoring(props: {
   projectName?: string
   projectId?: string | null
   entries: WorkflowCatalogEntry[]
+  catalogLoading: boolean
+  catalogFailed: boolean
+  refreshCatalog: () => void
   initialRunId?: string
   onUse: (publication: PublishedWorkflow) => void
 }) {
   const text = createUiText()
   const sessionId = props.sessionId
   const [instruction, setInstruction] = createSignal("")
-  const [target, setTarget] = createSignal("")
+  const [target, setTarget] = createSignal<WorkflowCatalogEntry | null>(null)
   const [runId, setRunId] = createSignal(props.initialRunId)
   const [run, setRun] = createSignal<WorkflowProposal | null>(null)
   const [readError, setReadError] = createSignal<string | null>(null)
@@ -152,14 +157,28 @@ export default function WorkflowAuthoring(props: {
     return () => { controller.abort(); window.clearTimeout(timeout) }
   })
 
+  const unavailableTarget = (entry: WorkflowCatalogEntry) => {
+    if (entry.source !== "project") return text("workflow_authoring_project_workflow_only")
+    if (entry.status !== "valid") return text("invalid_definition_d28c9eaf")
+    if (!entry.winner) return text("not_the_active_source_ed72c73c")
+    return null
+  }
+  const currentTarget = createMemo(() => {
+    const selected = target()
+    if (!selected) return
+    const key = workflowEntryKey(selected)
+    return props.entries.find((entry) => workflowEntryKey(entry) === key && unavailableTarget(entry) === null)
+  })
+  const targetMissing = () => target() !== null && !currentTarget()
+
   const generate = async (event: SubmitEvent & { currentTarget: HTMLFormElement }) => {
     event.preventDefault()
-    if (!instruction().trim() || pendingRequest || props.projectId === null) return
+    if (!instruction().trim() || pendingRequest || props.projectId === null || targetMissing()) return
     pendingRequest = true
     setGenerating(true)
     setWriteError(null)
     try {
-      const started = await workflowProposals.start(sessionId, instruction().trim(), target() || undefined)
+      const started = await workflowProposals.start(sessionId, instruction().trim(), currentTarget()?.id)
       if (mounted) { setRun(started); setRunId(started.run_id) }
     } catch (error) {
       if (mounted) setWriteError(workflowProposalError(error, "start"))
@@ -215,22 +234,24 @@ export default function WorkflowAuthoring(props: {
             <Show when={props.projectName}>{(name) => (
               <p class="text-xs text-muted-foreground">{text("workflow_authoring_project", { v0: name() })}</p>
             )}</Show>
-            <label class="block space-y-1.5 text-sm">
-              <span class="font-medium">{text("workflow_authoring_target")}</span>
-              <select class="h-9 w-full rounded-md border bg-background px-2" value={target()} disabled={busy()}
-                onChange={(event) => setTarget(event.currentTarget.value)}>
-                <option value="">{text("workflow_authoring_new")}</option>
-                <For each={props.entries} keyed={(entry) => entry.id}>{(entry) => (
-                  <option value={entry().id} selected={entry().id === target()}>{entry().name} · r{entry().revision}</option>
-                )}</For>
-              </select>
-            </label>
+            <div role="group" aria-label={text("workflow_authoring_target")} class="flex flex-col gap-2 sm:flex-row sm:items-start">
+              <Button type="button" variant="outline" disabled={busy()} aria-pressed={target() === null ? "true" : "false"}
+                class={cn("justify-start", target() === null && "bg-accent")} onClick={() => setTarget(null)}>
+                <Plus aria-hidden="true" />{text("workflow_authoring_new")}
+              </Button>
+              <WorkflowPicker label={text("workflow_authoring_choose_existing")} entries={props.entries}
+                selection={currentTarget() ?? target()} loading={props.catalogLoading} loadFailed={props.catalogFailed}
+                disabled={busy()} unavailableReason={unavailableTarget} onSelect={setTarget} onRefresh={props.refreshCatalog} />
+            </div>
+            <Show when={targetMissing() && !props.catalogLoading && !props.catalogFailed}>
+              <p role="alert" class="text-xs text-destructive">{text("workflow_authoring_target_unavailable")}</p>
+            </Show>
             <label class="block space-y-1.5 text-sm">
               <span class="font-medium">{text("workflow_authoring_instruction")}</span>
               <Textarea value={instruction()} onInput={(event) => setInstruction(event.currentTarget.value)} rows={4}
                 maxlength={2_000} disabled={busy()} placeholder={text("workflow_authoring_example")} />
             </label>
-            <Button type="submit" size="sm" disabled={busy() || !instruction().trim()}>
+            <Button type="submit" size="sm" disabled={busy() || !instruction().trim() || targetMissing()}>
               <Plus aria-hidden="true" class="size-4" />
               {text(generating() ? "workflow_authoring_generating" : "workflow_authoring_generate")}
             </Button>

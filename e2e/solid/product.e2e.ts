@@ -121,6 +121,8 @@ for (const mode of ["idle", "running", "monitoring"] as const) {
   });
 }
 
+type ShellResizeDelivery = { paused: boolean; pending: (() => void) | null };
+
 test("a dense remote header keeps its title and Workbench reachable without scrolling the chat sideways", async ({ page, baseURL }, info) => {
   test.skip(info.project.name !== "desktop-chromium", "Explicit phone and desktop width transition");
   const id = "all-surface-session";
@@ -139,6 +141,41 @@ test("a dense remote header keeps its title and Workbench reachable without scro
     localStorage.setItem("bodhi_onboarded_v1", "1");
     localStorage.setItem("lotus_ui_locale_v1", "en-US");
   }, id);
+  await page.addInitScript(() => {
+    const delivery: ShellResizeDelivery = { paused: false, pending: null };
+    Object.assign(window, { __shellResizeDelivery: delivery });
+    const BrowserResizeObserver = window.ResizeObserver;
+    window.ResizeObserver = class extends BrowserResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          if (delivery.paused && entries.some(({ target }) => target.getAttribute("data-slot") === "chat-shell")) {
+            delivery.pending = () => callback(entries, observer);
+          } else {
+            callback(entries, observer);
+          }
+        });
+      }
+    };
+  });
+  const resizeBeforeDelivery = async (width: number) => {
+    await page.evaluate(() => {
+      const browser = globalThis as typeof globalThis & { __shellResizeDelivery: ShellResizeDelivery };
+      browser.__shellResizeDelivery.paused = true;
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => page.evaluate(() => {
+      const browser = globalThis as typeof globalThis & { __shellResizeDelivery: ShellResizeDelivery };
+      return Boolean(browser.__shellResizeDelivery.pending);
+    })).toBe(true);
+  };
+  const releaseResize = () => page.evaluate(() => {
+    const browser = globalThis as typeof globalThis & { __shellResizeDelivery: ShellResizeDelivery };
+    const delivery = browser.__shellResizeDelivery;
+    delivery.paused = false;
+    const pending = delivery.pending;
+    delivery.pending = null;
+    pending?.();
+  });
   const history = [{ id: "layout-note", role: "assistant", content: "The release checklist is ready for review.", created_at: session.created_at }];
   await installArtifactRuntime(page, { ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl }, history, {
     serveStaticFromLocalServer: true,
@@ -174,18 +211,34 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await expect(page.getByRole("menuitem", { name: "Open subagent tree", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Open session task DAG", exact: true }).click();
   const workbench = page.locator("#right-workbench");
-  await expect(workbench.getByRole("button", { name: /Prepare the workspace/ })).toBeVisible();
+  const task = workbench.getByRole("button", { name: /Prepare the workspace/ });
+  await expect(task).toBeVisible();
+  await expect(workbench).toHaveRole("dialog");
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
   const dag = header.getByRole("button", { name: "Open session task DAG", exact: true });
   await page.setViewportSize({ width: 512, height: 740 });
   await expect(dag).toBeVisible();
   await expect.poll(() => title.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(40);
   await expect(launcher).toBeInViewport({ ratio: 1 });
-  await page.setViewportSize({ width: 1100, height: 900 });
+  await resizeBeforeDelivery(1100);
   await dag.press("Enter");
-  await expect(workbench.getByRole("button", { name: /Prepare the workspace/ })).toBeVisible();
+  await expect(task).toBeVisible();
+  await releaseResize();
+  await expect(workbench).toHaveRole("complementary");
   await expect(dag).toHaveCount(0);
   await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeFocused();
+  const dockedScreenshot = info.outputPath("dense-remote-header-docked-focus.png");
+  await page.screenshot({ path: dockedScreenshot, animations: "disabled" });
+  await info.attach("Focus after docking the Workbench", { path: dockedScreenshot, contentType: "image/png" });
+
+  await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
+  await dag.press("Enter");
+  await expect(workbench).toHaveRole("complementary");
+  await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeFocused();
+  await resizeBeforeDelivery(1120);
+  await task.focus();
+  await releaseResize();
+  await expect(task).toBeFocused();
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
   await page.getByRole("button", { name: "New Session", exact: true }).click();
   await expect(page.getByTestId("home-dashboard")).toBeVisible();

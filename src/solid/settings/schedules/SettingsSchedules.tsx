@@ -2,8 +2,8 @@ import { createSignal, For, onSettled, Show } from "solid-js"
 import { History, Pencil, Play, Plus, Trash2 } from "@lucide/solid"
 import { agentClient, type ScheduleEntry } from "@services/chat/AgentService"
 import {
-  DEFAULT_FORM_VALUES, buildMisfirePolicy, buildRunConfig, buildTriggerFromValues,
-  errorMessage, formatTime, misfireSummary, normalizedString, overlapSummary,
+  DEFAULT_FORM_VALUES, buildMisfirePolicy, buildRunConfig, buildScheduleTiming, buildTriggerFromValues,
+  errorMessage, formatTime, misfireSummary, overlapSummary,
   scheduleToFormValues, triggerSummary, type ScheduleFormValues,
 } from "@/lib/settings/scheduleModel"
 import { cn } from "@/lib/utils"
@@ -91,8 +91,8 @@ export function SettingsSchedules() {
       return
     }
     const patch = {
-      name: values.name.trim(), enabled: values.enabled, trigger: validation.trigger,
-      timezone: normalizedString(values.timezone), start_at: normalizedString(values.start_at), end_at: normalizedString(values.end_at),
+      ...buildScheduleTiming(values, validation.trigger),
+      name: values.name.trim(), enabled: values.enabled,
       misfire_policy: buildMisfirePolicy(values), overlap_policy: values.overlap_policy, run_config: runConfig,
     }
     mutating = true
@@ -131,9 +131,9 @@ export function SettingsSchedules() {
     }
   }
 
-  const editor = (adding: boolean) => <ScheduleForm values={form()} error={formError()} saving={busy()}
+  const editor = (adding: boolean) => <ScheduleForm values={form()} error={formError()} saving={busy()} creating={adding}
     onChange={(patch) => { if (!mutating) setForm((current) => ({ ...current, ...patch })) }}
-    submitLabel={text(adding ? "add_7a8a11ea" : "save_a3030bf8")} onSubmit={() => void save()} onCancel={closeForm} />
+    onSubmit={() => void save()} onCancel={closeForm} />
   const time = (value: string | null | undefined) => { locale(); return formatTime(value) }
   const trigger = (value: ScheduleEntry["trigger"]) => { locale(); return triggerSummary(value) }
   const misfire = (value: ScheduleEntry["misfire_policy"]) => { locale(); return misfireSummary(value) }
@@ -183,8 +183,11 @@ export function SettingsSchedules() {
                   <Show when={item().run_config?.auto_execute}><span>{text("automatic_execution_ad0af2bd")}</span></Show>
                   <Show when={item().run_config?.model}><span>· {item().run_config?.model}</span></Show>
                 </div>
-                <div class="text-xs text-muted-foreground">
-                  {text("next_6f7517d2")} {time(state()?.next_fire_at)} {text("last_a3c43f9e")} {time(state()?.last_success_at ?? state()?.last_finished_at)}
+                <div class="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                  <Show when={item().enabled} fallback={<span>{text("schedule_disabled_trigger_hint")}</span>}>
+                    <span>{text("next_6f7517d2")} {time(state()?.next_fire_at)}</span>
+                  </Show>
+                  <span>{text("last_a3c43f9e")} {time(state()?.last_success_at ?? state()?.last_finished_at)}</span>
                 </div>
                 <div class="text-xs text-muted-foreground">
                   {text("successful_053461ce")} {state()?.total_success_count ?? 0} {text("failed_89661a55")} {state()?.total_failure_count ?? 0} {text("missed_e550d27f")} {state()?.total_missed_count ?? 0} {text("total_c8b28178")} {text("count_runs", { count: state()?.total_run_count ?? 0 })}

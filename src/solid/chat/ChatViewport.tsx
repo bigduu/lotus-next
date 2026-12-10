@@ -11,6 +11,7 @@ import { BrandMark } from "../ui/brand-mark"
 import { Button } from "../ui/button"
 import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
 import { createUiText } from "../shell/uiText"
+import { NoticeActionButton } from "../shell/Toasts"
 import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
@@ -24,6 +25,7 @@ import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
 import { AnswerRetryDialog } from "./message-actions/AnswerRetryDialog"
+import { MessageDeleteDialog } from "./message-actions/MessageDeleteDialog"
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { placeTimelineAttachments, type TimelineAttachment, type TimelineHistoryEntry } from "./interactions/timelineAttachments"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
@@ -213,7 +215,7 @@ export function ChatViewport(props: {
       if (props.chat.currentSessionId === sessionId) setEarlierError(true)
     }
   }
-  createHistoryReveal({
+  const locatingMessage = createHistoryReveal({
     request: () => props.revealMessage,
     sessionId: () => props.chat.currentSessionId,
     entries, before,
@@ -235,6 +237,7 @@ export function ChatViewport(props: {
     <div class="relative flex min-h-0 min-w-0 flex-1">
       <VirtualHistory
         class="w-full"
+        tabIndex={-1}
         entries={timeline().entries}
         estimateSize={(entry) => {
           if ("attachment" in entry) return 132
@@ -356,14 +359,25 @@ export function ChatViewport(props: {
       />
       <InlineActorNotice status={actorStatus} />
       <AnswerRetryDialog controller={messageActions} />
+      <MessageDeleteDialog controller={messageActions} />
       <Show when={selectedCommand()} keyed>{(selection) => (
         <BackgroundCommandDialog reference={selection.reference} onClose={closeCommand} />
       )}</Show>
+      <div role="status" aria-live="polite" aria-atomic="true"
+        class="chat-column pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+        <Show when={locatingMessage()}>
+          <div class="flex items-center gap-2 rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm">
+            <LoaderCircle aria-hidden="true" class="size-3.5 shrink-0 motion-safe:animate-spin" />
+            {text("locating_history_message")}
+          </div>
+        </Show>
+      </div>
       <Show when={messageActions.notice}>
         {(notice) => <div class="chat-column pointer-events-none absolute inset-x-0 bottom-3 z-10">
-          <p role={notice().error ? "alert" : "status"} class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">
-            {notice().text}
-          </p>
+          <div class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">
+            <p role={notice().error ? "alert" : "status"}>{notice().text}</p>
+            <Show when={notice().action}>{(action) => <NoticeActionButton action={action()} />}</Show>
+          </div>
         </div>}
       </Show>
       <Show when={!sticky.following()}>

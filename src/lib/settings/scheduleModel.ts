@@ -4,6 +4,7 @@ import type {
   OverlapPolicy,
   ScheduleEntry,
   ScheduleRunConfig,
+  ScheduleTimingRequest,
   ScheduleTrigger,
 } from "@services/chat/AgentService"
 
@@ -79,7 +80,7 @@ export const DEFAULT_FORM_VALUES: ScheduleFormValues = {
   minute: "0",
   weekly_weekdays: ["mon"],
   monthly_days: "1",
-  cron_expr: "0 9 * * *",
+  cron_expr: "0 0 9 * * *",
   timezone: "",
   start_at: "",
   end_at: "",
@@ -167,6 +168,15 @@ export function buildTriggerFromValues(values: ScheduleFormValues): {
     }
     default:
       return { error: uiText("select_a_trigger_type_7b90f017") }
+  }
+}
+
+export function buildScheduleTiming(values: ScheduleFormValues, trigger: ScheduleTrigger): ScheduleTimingRequest {
+  return {
+    trigger,
+    timezone: normalizedString(values.timezone),
+    start_at: normalizedString(values.start_at),
+    end_at: normalizedString(values.end_at),
   }
 }
 

@@ -30,6 +30,7 @@ export interface ProviderFetchResult {
   provider: string;
   models?: ProviderModelDescriptor[];
   error?: string;
+  error_code?: string;
 }
 
 export interface FetchModelsResponse {
@@ -295,14 +296,21 @@ export class SettingsService {
 
   /** Get the canonical provider instances and model preferences snapshot. */
   async getProviderInstances(): Promise<unknown> {
-    return apiClient.get<unknown>("/bamboo/settings/provider-instances");
+    return apiClient.get<unknown>("/bamboo/settings/provider-instances", { cache: "no-store" });
   }
 
   /**
    * Create a new provider instance.
    */
   async createProviderInstance(request: CreateProviderInstanceRequest): Promise<ProviderInstance> {
-    return apiClient.post<ProviderInstance>("/bamboo/settings/provider-instances", request);
+    return apiClient.postOnce<ProviderInstance>("/bamboo/settings/provider-instances", request);
+  }
+
+  async getProviderCreateOperation(operationId: string): Promise<unknown> {
+    return apiClient.get(
+      `/bamboo/settings/provider-instances/operations/${encodeURIComponent(operationId)}`,
+      { cache: "no-store" },
+    );
   }
 
   /**

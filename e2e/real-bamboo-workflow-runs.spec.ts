@@ -4,6 +4,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from "@pla
 import { expectedRealBambooRevision } from "./support/realBambooRuntime.ts"
 import { inspectRealBambooContainers, restartRealBamboo } from "./support/restartRealBamboo.ts"
 import { observePage } from "./support/pageObservation.ts"
+import { chooseWorkflow } from "./support/workflowPicker.js"
 
 const required = (name: string) => { const value = process.env[name]; assert.ok(value, `Missing ${name}`); return value }
 type Run = { run_id: string; session_id: string; status: string; workflow_id: string; workflow_revision: number; last_sequence: number;
@@ -82,7 +83,7 @@ async function json<T>(base: URL, path: string): Promise<T> {
   expect(response.status).toBe(200); return response.json() as Promise<T>
 }
 async function start(page: Page, dialog: Locator, sessionId: string, workflowId: string, args: object) {
-  await dialog.getByRole("combobox").selectOption(`user:${workflowId}:42`)
+  await chooseWorkflow(dialog, workflowId, "用户 · r42")
   await dialog.getByRole("textbox", { name: "编排参数（JSON）", exact: true }).fill(JSON.stringify(args))
   const response = page.waitForResponse((item) => new URL(item.url()).pathname === `/api/v1/sessions/${sessionId}/workflow-runs` && item.request().method() === "POST")
   await dialog.getByRole("button", { name: "启动运行", exact: true }).click()

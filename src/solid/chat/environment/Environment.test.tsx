@@ -1,6 +1,7 @@
 import { render, type JSX } from "@solidjs/web"
-import { flush } from "solid-js"
-import { afterEach, expect, it, vi } from "vitest"
+import { createSignal, flush, type Accessor } from "solid-js"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import { EnvironmentCard, EnvironmentLauncher } from "./Environment"
 import { createEnvironment, type EnvironmentController } from "./createEnvironment"
 
@@ -8,12 +9,13 @@ vi.mock("@lucide/solid", () => ({ ChevronRight: () => null, File: () => null, Fi
   FolderKanban: () => null, Image: () => null, ListFilter: () => null, Monitor: () => null }))
 
 const cleanups: Array<() => void> = []
+beforeEach(() => localStorage.clear())
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
-function mount(content: (environment: EnvironmentController) => JSX.Element) {
+function mount(content: (environment: EnvironmentController) => JSX.Element, backend?: Accessor<string>) {
   const host = document.body.appendChild(document.createElement("div"))
   let environment!: EnvironmentController
   const dispose = render(() => {
-    environment = createEnvironment({ sessionId: () => "session", pageVisible: () => true, sidePaneOpen: () => false })
+    environment = createEnvironment({ sessionId: () => "session", pageVisible: () => true, sidePaneOpen: () => false }, backend)
     return content(environment)
   }, host)
   environment.toggle()
@@ -96,4 +98,76 @@ it("keeps workspace paths separate from an unreported execution location", () =>
   expect(host.textContent).toContain("/Users/example/project")
   expect(host.textContent).toContain("运行位置未确认")
   expect(host.textContent).not.toContain("Local")
+})
+
+it("restores the same session's manual layout only on the matching Host", () => {
+  const firstHost = "https://first.example/api/v1"
+  const [backend, setBackend] = createSignal(firstHost)
+  let environment!: EnvironmentController
+  const host = mount((controller) => {
+    environment = controller
+    return <EnvironmentLauncher environment={environment} />
+  }, backend)
+  const launcher = host.querySelector<HTMLButtonElement>("button")!
+
+  expect(launcher.getAttribute("aria-expanded")).toBe("true")
+  expect(environment.requestsHistory()).toBe(true)
+
+  setBackend("https://second.example/api/v1")
+  flush()
+  expect(launcher.getAttribute("aria-expanded")).toBe("false")
+  expect(environment.preference()).toBe("auto")
+  expect(environment.requestsHistory()).toBe(false)
+
+  setBackend(firstHost)
+  flush()
+  expect(launcher.getAttribute("aria-expanded")).toBe("true")
+  expect(environment.preference()).toBe("open")
+  expect(environment.requestsHistory()).toBe(false)
+})
+
+it("returns a manually open panel to auto without continuing its earlier-history request", () => {
+  const firstHost = "https://first.example/api/v1"
+  const [backend, setBackend] = createSignal(firstHost)
+  const current = sessionLayoutStorageKey("environment", firstHost, "session")!
+  const other = sessionLayoutStorageKey("environment", firstHost, "other")!
+  const workbench = sessionLayoutStorageKey("workbench", firstHost, "session")!
+  const secondHost = "https://second.example/api/v1"
+  const foreign = sessionLayoutStorageKey("environment", secondHost, "session")!
+  localStorage.setItem(other, "closed")
+  localStorage.setItem(workbench, '{"version":2,"state":{"dockWidth":400}}')
+  localStorage.setItem(foreign, "open")
+  let environment!: EnvironmentController
+  mount((controller) => {
+    environment = controller
+    return <EnvironmentLauncher environment={environment} />
+  }, backend)
+  expect(localStorage.getItem(current)).toBe("open")
+  expect(environment.visible()).toBe(true)
+  expect(environment.requestsHistory()).toBe(true)
+
+  environment.dismiss()
+  flush()
+  expect(environment.visible()).toBe(false)
+  expect(localStorage.getItem(current)).toBe("open")
+  environment.toggle()
+  flush()
+  expect(environment.visible()).toBe(true)
+
+  environment.restoreAutomaticLayout()
+  flush()
+  expect(environment.preference()).toBe("auto")
+  expect(environment.visible()).toBe(false)
+  expect(environment.requestsHistory()).toBe(false)
+  expect(localStorage.getItem(current)).toBeNull()
+  expect(localStorage.getItem(other)).toBe("closed")
+  expect(localStorage.getItem(workbench)).toBe('{"version":2,"state":{"dockWidth":400}}')
+  setBackend(secondHost)
+  flush()
+  expect(environment.preference()).toBe("open")
+  expect(localStorage.getItem(foreign)).toBe("open")
+  setBackend(firstHost)
+  flush()
+  expect(environment.preference()).toBe("auto")
+  expect(environment.requestsHistory()).toBe(false)
 })

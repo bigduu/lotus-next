@@ -1,9 +1,9 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const incarnation = "11111111-1111-4111-8111-111111111111"
-async function fixture(page: Page, unconfirmed = false, managedTarget = false) {
+async function fixture(page: Page, unconfirmed = false, managedTarget = false, supervisorRunning = false) {
   await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
   const runtime = await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
   const supervisor = { session_id: "bamboo-default-supervisor", incarnation_id: incarnation }
@@ -18,7 +18,8 @@ async function fixture(page: Page, unconfirmed = false, managedTarget = false) {
   const sessions = [supervisor.session_id, "root-a", "root-b"].map((id) => ({ id, title: id === supervisor.session_id ? "Supervisor" : `Target ${id}`,
     title_version: 1, kind: "root", root_session_id: id, parent_session_id: null, spawn_depth: 0, project_id: "p1", pinned: false,
     model: "target-owned-model", created_at: "2026-10-25T00:00:00Z", updated_at: "2026-10-25T00:00:00Z", last_activity_at: "2026-10-25T00:00:00Z",
-    message_count: histories.get(id)?.length ?? 0, is_running: false, has_pending_question: false, has_attachments: false, subagent_count: 0,
+    message_count: histories.get(id)?.length ?? 0, is_running: id === supervisor.session_id && supervisorRunning,
+    has_pending_question: false, has_attachments: false, subagent_count: 0,
     root_orchestration_only: false, thinking_mode: "standard", root_mode_transition_epoch: 0,
     root_mode_birth_token: "a".repeat(64), permission_mode: "default", bypass_permissions: false }))
   let revision = 4
@@ -193,4 +194,124 @@ test("opening a cached Work session shows the reasoning effort from its detail",
   expect(sessionMutations).toEqual([])
   expect(runtime.pageErrors).toEqual([])
   await page.screenshot({ path: info.outputPath("cached-work-saved-max.png"), animations: "disabled" })
+})
+
+test("Inspector keeps its loaded rows, focus and geometry through refresh and reconnect", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop Inspector geometry")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const supervisor = { session_id: "bamboo-default-supervisor", incarnation_id: incarnation }
+  await page.addInitScript((id) => localStorage.setItem("lotus_next_last_session", id), supervisor.session_id)
+  const { runtime, sessionMutations } = await fixture(page, false, true, true)
+  const at = "2026-10-25T00:00:00Z"
+  const rows = Array.from({ length: 25 }, (_, index) => {
+    const id = `directory-root-${String(index + 1).padStart(2, "0")}`
+    return { session_id: id, kind: "root" as const, root_session_id: id, parent_session_id: null, link_revision: 0,
+      enabled: true, authorized: true, authorization_error: null, target_created_at: at, target_project_id: "p1", target_metadata_version: 0,
+      current_user_target: { session_id: id, kind: "root", root_session_id: id, parent_session_id: null,
+        created_at: at, project_id: "p1", metadata_version: 0, authority_sha256: "a".repeat(64), ancestry_sha256: "b".repeat(64) } }
+  })
+  const directory = {
+    capabilities: { managed_sessions_http_v1: true, supervisor_current_user_scope_v1: true, current_user_bound_history_v1: true },
+    scope: { supervisor, state_revision: 4, allowed_projects: [] },
+    owner_authorization: { available: true, required: true, kind: "existing_access", http_registration: false, code: null },
+    management_access: { kind: "current_user", requires_session_attachment: false }, legacy_links: {},
+  }
+  let mode: "ready" | "held" | "unavailable" | "removed" = "ready"
+  const reads: (string | null)[] = []
+  let releasePage!: () => void
+  const heldPage = new Promise<void>((resolve) => { releasePage = resolve })
+  await page.route(/\/api\/v1\/supervisor\/default\/sessions(?:\?|$)/, async (route) => {
+    const after = new URL(route.request().url()).searchParams.get("after")
+    reads.push(after)
+    if (mode === "unavailable") return route.fulfill({ status: 503, json: { code: "unavailable" } })
+    if (mode === "held" && after) await heldPage
+    const available = mode === "removed" ? rows.filter((row) => row !== rows[22]) : rows
+    const remaining = available.filter((row) => !after || row.session_id > after)
+    const sessions = remaining.slice(0, 20)
+    return route.fulfill({ json: { ...directory, sessions, next_after: remaining.length > 20 ? sessions.at(-1)!.session_id : null } })
+  })
+  await page.route(/\/api\/v1\/sessions\/directory-root-\d+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-1)!
+    return route.fulfill({ json: { session: { id, title: `Directory session ${id.slice(-2)}`, kind: "root",
+      root_session_id: id, parent_session_id: null, project_id: "p1", created_at: at, model: "fixture-model", is_running: false } } })
+  })
+
+  let socket: WebSocketRoute | undefined, welcomes = 0
+  await page.routeWebSocket(/.*/, (routed) => {
+    socket = routed
+    routed.onMessage((message) => {
+      const frame = JSON.parse(typeof message === "string" ? message : message.toString())
+      if (frame.type === "hello") {
+        welcomes += 1
+        routed.send(JSON.stringify({ type: "welcome" }))
+      } else if (frame.type === "ping") {
+        routed.send(JSON.stringify({ type: "pong" }))
+      }
+    })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect.poll(() => welcomes).toBe(1)
+  await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
+  const workbench = page.locator("#right-workbench")
+  await workbench.getByRole("button", { name: /检查器.*查看当前会话/ }).click()
+  const panel = workbench.getByTestId("supervisor-managed-panel")
+  const list = panel.locator("ul")
+  const entries = list.locator("[data-managed-session]")
+  await expect(entries).toHaveCount(20)
+  await panel.getByRole("button", { name: "加载更多会话", exact: true }).click()
+  await expect(entries).toHaveCount(25)
+  const row = entries.filter({ hasText: "Directory session 23" })
+  const target = row.getByRole("button", { name: "打开", exact: true })
+  const refresh = panel.getByRole("button", { name: "刷新受管会话", exact: true })
+  await target.focus()
+  const geometry = () => panel.evaluate((element) => ({
+    height: element.getBoundingClientRect().height,
+    nextOffset: element.parentElement!.querySelector('[data-testid="supervisor-auxiliary-agents"]')!.getBoundingClientRect().top
+      - element.getBoundingClientRect().top,
+    scroll: element.querySelector("ul")!.scrollTop,
+  }))
+  await expect.poll(async () => (await geometry()).scroll).toBeGreaterThan(0)
+  const before = await geometry()
+  const readCount = reads.length
+  mode = "held"
+  await refresh.evaluate((element: HTMLButtonElement) => element.click())
+  await expect.poll(() => reads.length).toBeGreaterThan(readCount)
+  await expect(panel).toHaveAttribute("aria-busy", "true")
+  await expect(entries).toHaveCount(25)
+  await expect(target).toBeFocused()
+  expect(await geometry()).toEqual(before)
+  await expect.poll(() => reads.at(-1)).toBe(rows[19]!.session_id)
+  releasePage()
+  await expect(panel).toHaveAttribute("aria-busy", "false")
+  await expect(entries).toHaveCount(25)
+  await expect(target).toBeFocused()
+  expect(await geometry()).toEqual(before)
+
+  mode = "unavailable"
+  await refresh.evaluate((element: HTMLButtonElement) => element.click())
+  await expect(panel.getByRole("status").filter({ hasText: "上次确认" })).toBeVisible()
+  await expect(entries).toHaveCount(25)
+  await expect(target).toBeDisabled()
+  await target.evaluate((element: HTMLButtonElement) => element.click())
+  await expect(page.getByRole("banner")).toContainText("Supervisor")
+  await expect(target).toBeFocused()
+  expect(await geometry()).toEqual(before)
+
+  mode = "ready"
+  const beforeReconnect = reads.length
+  await socket!.close({ code: 1012, reason: "fixture reconnect" })
+  await expect.poll(() => welcomes).toBe(2)
+  await expect.poll(() => reads.slice(beforeReconnect)).toEqual([null, rows[19]!.session_id])
+  await expect(panel).toHaveAttribute("aria-busy", "false")
+  await expect(entries).toHaveCount(25)
+  await expect(target).toBeFocused()
+  expect(await geometry()).toEqual(before)
+
+  mode = "removed"
+  await refresh.evaluate((element: HTMLButtonElement) => element.click())
+  await expect(entries).toHaveCount(24)
+  await expect(row).toHaveCount(0)
+  expect(sessionMutations).toEqual([])
+  expect(runtime.pageErrors).toEqual([])
 })
