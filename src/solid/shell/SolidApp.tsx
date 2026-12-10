@@ -16,7 +16,7 @@ import {
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
-import { appStore } from "@shared/store/appStore/state"
+import { appStore, selectCurrentChat, selectSessionById } from "@shared/store/appStore/state"
 import { themeStore } from "@shared/store/themeState"
 import { uiLayoutStore } from "@shared/store/uiLayoutState"
 import { copyText } from "@shared/utils/clipboard"
@@ -78,6 +78,7 @@ import { createSessionTitleMotion } from "./createSessionTitleMotion"
 import { createUiText } from "./uiText"
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isCommandComposing } from "@/lib/commandComposition"
+import { discussionProjectId } from "@/lib/discussionProject"
 import { captureWorkbenchFocusReturn } from "@/lib/workbenchFocusReturn"
 import { ResizableLayout } from "../ui/resizable-layout"
 import { createStoredPanelWidth } from "../ui/createPanelWidth"
@@ -1207,23 +1208,39 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setNewSession(projectId ? { projectId, sectionId } : null)
     chat.newChat()
   }
+  const selectableDraftProject = (projectId?: string | null) => {
+    const state = appStore.getState()
+    const project = projectId ? state.projects[projectId] : undefined
+    return state.projectsAvailable !== false && project?.status === "active" && project.project_path_status === "configured"
+      ? project : undefined
+  }
   const selectDraftProject = (projectId: string | null) => {
     const state = appStore.getState()
     if (state.currentSessionId || projectId === (newSession()?.projectId ?? null)) return
-    if (projectId) {
-      const project = state.projects[projectId]
-      if (project?.status !== "active" || project.project_path_status !== "configured") return
-    }
+    if (projectId && !selectableDraftProject(projectId)) return
     beginNewDraft()
     setPickedWorktree(null)
     setPickedWorkspace(null)
     setNewSession(projectId ? { projectId } : null)
   }
-  const newChatFromPalette = () => {
-    setSettingsOpen(false)
+  const newGlobalChat = () => {
+    if (discussionSending()) return
+    const state = appStore.getState()
+    const discussion = activeDiscussion()
+    if (discussion || state.currentSessionId) {
+      const projectId = discussion
+        ? discussionProjectId(discussion, (id) => selectSessionById(id)(state))
+        : selectCurrentChat(state)?.config.projectId
+      newChat(selectableDraftProject(projectId)?.id)
+      return
+    }
+
+    const intent = newSession()
+    const project = selectableDraftProject(intent?.projectId)
     beginNewDraft()
-    const projectId = newSession()?.projectId
-    if (projectId && pickedWorktree()?.projectId === projectId && appStore.getState().projects[projectId]?.new_chat_worktree === true) {
+    // An existing draft can already have an explicit Project, Section, or checkout.
+    if (!project) setNewSession(null)
+    if ((intent && !project) || (project?.new_chat_worktree === true && pickedWorktree()?.projectId === project.id)) {
       setPickedWorkspace(null)
       setPickedWorktree(null)
     }
@@ -1272,7 +1289,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
           onClose={() => setSidebarOpen(false)} onDismiss={dismissSidebar}
           onToggleCollapse={() => uiLayoutStore.getState().setSidebarCollapsed(!sidebarCollapsed())}
-          onSelect={select} onNewChat={newChat}
+          onSelect={select} onNewChat={newGlobalChat} onNewProjectChat={newChat}
           onOpenProjectManager={openProjects} onOpenProjectManagerChat={openProjectManagerChat}
           activeProjectWorkId={projectWork()?.id} onOpenProjectWork={openProjectWork}
           onEditProject={setProjectToEdit}
@@ -1853,7 +1870,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </DialogContent>
         </Dialog>}>
           <CommandPalette chats={chat.chats} onClose={closePalette}
-            onNewChat={newChatFromPalette}
+            onNewChat={() => { setSettingsOpen(false); dismissSidebar(); newGlobalChat() }}
             onSelect={(id) => { setSettingsOpen(false); setSidebarOpen(false); void select(id).catch(openError) }}
             onSettings={openSettings}
             getReturnFocusTarget={() => !settingsOpen() && paletteNavigationVersion === navigationVersion ? paletteReturnFocus() : null} />

@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import { NO_PROJECT_GROUP_KEY, type ProjectManifest } from "@services/project"
+import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import type { DiscussionBinding } from "@services/discussions"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -9,6 +9,7 @@ import { appStore } from "@shared/store/appStore/state"
 import { confirmedProjectRevision } from "@shared/store/appStore/slices/projectSlice"
 import { openLocalFolder } from "@shared/utils/openExternalLink"
 import { isCommandComposing } from "@/lib/commandComposition"
+import { discussionProjectId } from "@/lib/discussionProject"
 import { groupChats, groupChatsByProject, type ChatGroup } from "@/lib/groupChats"
 import {
   createProjectSection, getProjectSections, getSessionSection, LEGACY_PROJECT_SECTION_ID, readPinnedProjectIds, readProjectDisclosures,
@@ -75,7 +76,8 @@ type Props = {
     onSelect: (binding: DiscussionBinding) => void
     onCreate: () => void
   }
-  onNewChat: (projectId?: string | null, sectionId?: string | null) => void
+  onNewChat: () => void
+  onNewProjectChat: (projectId: string, sectionId?: string | null) => void
   onMoveToSection: (projectId: string, sessionId: string, sectionId: string | null) => void
   onTogglePin: (chat: ChatItem) => void
   onRename: (id: string, title: string) => void | Promise<void>
@@ -297,9 +299,7 @@ export function Sidebar(props: Props) {
     const sessions = new Map(rootChats().map((chat) => [chat.id, chat]))
     const groups = new Map<string | null, DiscussionBinding[]>()
     for (const binding of bindings) {
-      const origin = binding.local_members.find((link) => link.member_id === binding.member.id)
-      const session = origin && sessions.get(origin.session_id)
-      const projectId = session && session.createdAtExact === origin?.session_birth ? session.config?.projectId?.trim() : undefined
+      const projectId = discussionProjectId(binding, (id) => sessions.get(id))
       const key = projectId && props.projects[projectId] ? projectId : null
       const group = groups.get(key)
       if (group) group.push(binding)
@@ -525,13 +525,8 @@ export function Sidebar(props: Props) {
       setSupervisorOpening(false)
     }
   }
-  const enclosingProject = () => {
-    if (!projectMode()) return null
-    const key = activeGroup()?.key
-    return key && key !== "__pinned" && key !== NO_PROJECT_GROUP_KEY ? key : null
-  }
-  const openNew = (projectId?: string | null, sectionId?: string | null) => {
-    props.onNewChat(projectId, sectionId)
+  const openNewProjectChat = (projectId: string, sectionId?: string | null) => {
+    props.onNewProjectChat(projectId, sectionId)
     props.onClose()
   }
   const sectionUnavailable = (id: string) => props.projects[id]?.status !== "active"
@@ -732,7 +727,7 @@ export function Sidebar(props: Props) {
             {text("project_work_board")}
           </button>
           <button type="button" aria-label={text("new_session_in_1e893198", { v0: current().name })}
-            disabled={current().status !== "active"} onClick={() => openNew(current().id)}
+            disabled={current().status !== "active"} onClick={() => openNewProjectChat(current().id)}
             class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default">
             <SquarePen class="size-3.5" />
           </button>
@@ -743,7 +738,7 @@ export function Sidebar(props: Props) {
               <MoreHorizontal class="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent class="min-w-40 rounded-xl" onCloseAutoFocus={onProjectMenuClosed}>
-              <DropdownMenuItem disabled={current().status === "archived"} onSelect={() => openNew(current().id)}>
+              <DropdownMenuItem disabled={current().status === "archived"} onSelect={() => openNewProjectChat(current().id)}>
                 <Plus />{text("new_session_58e21b87")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { openWorkAfterMenu = current().id }}>
@@ -834,7 +829,7 @@ export function Sidebar(props: Props) {
                             <Show when={!dragDisabled(current().id)}>
                               <button type="button" aria-label={text("sidebar_section_new_session", { v0: section().name })}
                                 class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                                onClick={() => openNew(current().id, section().id)}>
+                                onClick={() => openNewProjectChat(current().id, section().id)}>
                                 <SquarePen class="size-3.5" />
                               </button>
                             </Show>
@@ -846,7 +841,7 @@ export function Sidebar(props: Props) {
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent onCloseAutoFocus={context.restoreFocus}>
                                   <Show when={!dragDisabled(current().id)}>
-                                    <DropdownMenuItem onSelect={() => openNew(current().id, section().id)}>
+                                    <DropdownMenuItem onSelect={() => openNewProjectChat(current().id, section().id)}>
                                       <Plus />{text("sidebar_section_new_session", { v0: section().name })}
                                     </DropdownMenuItem>
                                   </Show>
@@ -919,7 +914,10 @@ export function Sidebar(props: Props) {
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => openNew(enclosingProject())}>
+          <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => {
+            props.onNewChat()
+            props.onClose()
+          }}>
             <Plus class="size-4" />{text("new_session_58e21b87")}
           </Button>
           <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
