@@ -67,6 +67,26 @@ describe("notification lifecycle", () => {
     dispatch(() => host.querySelector('button')!.click())
     expect(dismiss).toHaveBeenCalledOnce()
   })
+  it("keeps recovery available without hover and preserves focus while the action is pending", () => {
+    const start = vi.fn()
+    const [pending, setPending] = createSignal(false)
+    render({ ...info, action: {
+      label: () => pending() ? "Opening" : "Retry opening",
+      disabled: pending,
+      onClick: () => { start(); setPending(true) },
+    } })
+    tick(30_000)
+    expect(dismiss).not.toHaveBeenCalled()
+    const retry = [...host.querySelectorAll('button')].find((button) => button.textContent === "Retry opening")!
+    dispatch(() => retry.focus())
+    dispatch(() => retry.click())
+    expect(retry.getAttribute("aria-disabled")).toBe("true")
+    expect(document.activeElement).toBe(retry)
+    dispatch(() => retry.click())
+    expect(start).toHaveBeenCalledOnce()
+    dispatch(() => setPending(false))
+    expect(retry.textContent).toBe("Retry opening")
+  })
   it("uses explicit error type instead of guessing from words, and cancels replaced timers", () => {
     render({ ...info, message: 'Error details copied' })
     expect(host.querySelector('[role="alert"]')).toBeNull()

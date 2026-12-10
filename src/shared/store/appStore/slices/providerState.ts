@@ -1,5 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import { isApiError } from "@services/api";
+import { getApiErrorCode, isApiError, isRequestError } from "@services/api/errors";
 import {
   settingsService,
   type FetchModelsResponse,
@@ -86,7 +86,27 @@ const parseFetchedModels = (value: unknown): ProviderModelDescriptor[] => {
   return value;
 };
 
-const modelDiscoveryFailure = (): Error => new Error("Provider model discovery failed");
+export type ProviderModelDiscoveryReason = "authentication" | "endpoint" | "network" | "unknown";
+
+export class ProviderModelDiscoveryError extends Error {
+  constructor(readonly reason: ProviderModelDiscoveryReason = "unknown") {
+    super("Provider model discovery failed");
+    this.name = "ProviderModelDiscoveryError";
+  }
+}
+
+const discoveryReasonFromCode = (code: unknown): ProviderModelDiscoveryReason => {
+  switch (code) {
+    case "model_discovery_authentication":
+      return "authentication";
+    case "model_discovery_endpoint":
+      return "endpoint";
+    case "model_discovery_network":
+      return "network";
+    default:
+      return "unknown";
+  }
+};
 
 const filterCatalogModelsForInstance = (
   catalog: ProviderCatalog | null,
@@ -323,11 +343,13 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           const result = response.fetched.find(
             (item) => isRecord(item) && item.provider === provider,
           );
-          if (!result) throw modelDiscoveryFailure();
+          if (!result) throw new ProviderModelDiscoveryError();
           if (result.error !== undefined && typeof result.error !== "string") {
-            throw modelDiscoveryFailure();
+            throw new ProviderModelDiscoveryError();
           }
-          if (result.error?.trim()) throw modelDiscoveryFailure();
+          if (result.error_code !== undefined || result.error?.trim()) {
+            throw new ProviderModelDiscoveryError(discoveryReasonFromCode(result.error_code));
+          }
 
           const models = parseFetchedModels(result.models).filter(
             (model) => model.reference.provider === provider,
@@ -345,6 +367,7 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           (result) =>
             isRecord(result) &&
             typeof result.provider === "string" &&
+            result.error_code === undefined &&
             (result.error === undefined || typeof result.error === "string") &&
             !result.error?.trim(),
         );
@@ -361,10 +384,17 @@ export const providerStore = createStore<ProviderState>((set, get) => {
           },
         }));
         return response;
-      } catch {
-        // Upstream/provider errors may contain credentials or echoed request
-        // details. Expose one stable category and retain no private message.
-        throw modelDiscoveryFailure();
+      } catch (failure) {
+        // Older Hosts can include upstream details in their error message.
+        // Use only known codes and typed transport failures.
+        if (failure instanceof ProviderModelDiscoveryError) throw failure;
+        if (isApiError(failure)) {
+          throw new ProviderModelDiscoveryError(discoveryReasonFromCode(getApiErrorCode(failure)));
+        }
+        if (isRequestError(failure) && (failure.kind === "network" || failure.kind === "timeout")) {
+          throw new ProviderModelDiscoveryError("network");
+        }
+        throw new ProviderModelDiscoveryError();
       } finally {
         if (generation === discoveryGeneration) set({ isCatalogFetching: false });
       }

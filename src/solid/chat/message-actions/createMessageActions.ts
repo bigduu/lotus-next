@@ -5,6 +5,7 @@ import { getApiErrorCode, getErrorMessage, isApiError, isRequestError } from "@s
 import { isSessionExecutionBlocked } from "@services/chat/sessionExecutionCompatibility"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
 import { createUiText } from "../../shell/uiText"
+import type { NoticeAction } from "../../shell/Toasts"
 import { createStoreSelector } from "../../state/createStoreSelector"
 import type { createChat } from "../createChat"
 import { collectMessageActions, findRegenerationKey, messageText, type MessageHistoryEntry } from "../history/historyProjection"
@@ -13,6 +14,7 @@ import type { createRootModeAuthority } from "../model/createRootModeAuthority"
 export type MessageTarget = { key: string; message: Message; text: string }
 type EditDraft = { target: MessageTarget; text: string }
 type Action = "edit" | "fork" | "delete" | "regenerate" | "retryAnswer"
+type Activity = Action | "openFork"
 export type AnswerRating = "helpful" | "needsImprovement"
 type AnswerRetryDraft = {
   target: MessageTarget
@@ -24,7 +26,7 @@ type AnswerRetryDraft = {
   submittedPrompt?: string
   unconfirmedOperationId?: number
 }
-export type MessageNotice = { text: string; error: boolean; details?: string; ifVacant?: true }
+export type MessageNotice = { text: string; error: boolean; details?: string; ifVacant?: true; action?: NoticeAction }
 
 function sameTarget(current: MessageTarget | undefined, expected: MessageTarget): boolean {
   return Boolean(current && current.key === expected.key && current.message.id === expected.message.id
@@ -45,9 +47,9 @@ export function createMessageActions(options: {
   const text = createUiText()
   const { chat } = options
   const [editing, setEditing] = createSignal<EditDraft | null>(null)
-  const [activity, setActivity] = createSignal<Action | null>(null)
+  const [activity, setActivity] = createSignal<Activity | null>(null)
   const [notice, setNotice] = createSignal<MessageNotice | null>(null)
-  let active: Action | null = null
+  let active: Activity | null = null
   let mounted = true
   let focusFrame: number | undefined
   onSettled(() => () => {
@@ -119,6 +121,33 @@ export function createMessageActions(options: {
     const external = options.onNotice()
     if (external) external(value)
     else if (mounted) setNotice((previous) => value.ifVacant ? previous ?? value : value)
+  }
+  const reportOpenedFork = (id: string) => {
+    if (appStore.getState().currentSessionId === id) {
+      publish({ text: text("forked_into_a_new_session_from_here_b0abc6b8"), error: false, ifVacant: true })
+    }
+  }
+  const offerForkRetry = (id: string, open: () => Promise<boolean>, origin: ReturnType<typeof session>) => {
+    const retry = async () => {
+      if (active !== null || !owns(origin)) return
+      active = "openFork"
+      setActivity("openFork")
+      try {
+        if (await open().catch(() => false)) reportOpenedFork(id)
+      } finally {
+        active = null
+        if (mounted) setActivity(null)
+      }
+    }
+    publish({
+      text: text("session_fork_created_not_opened"),
+      error: false,
+      action: {
+        label: () => text(activity() === "openFork" ? "session_fork_opening" : "session_fork_retry_open"),
+        disabled: () => activity() !== null,
+        onClick: () => { void retry() },
+      },
+    })
   }
   const focusAfterRender = (focus: () => void) => {
     if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
@@ -206,11 +235,11 @@ export function createMessageActions(options: {
       }
       if (action === "fork") {
         options.onForking()?.(true)
-        const id = await chat.fork(target.message.id, { isOriginCurrent: () => owns(origin) })
-        if (id && appStore.getState().currentSessionId === id) {
-          publish({ text: text("forked_into_a_new_session_from_here_b0abc6b8"), error: false, ifVacant: true })
-        } else if (id && owns(origin)) {
-          publish({ text: text("session_fork_created_not_opened"), error: true })
+        const receipt = await chat.fork(target.message.id, { isOriginCurrent: () => owns(origin) })
+        if (receipt?.retryOpen) {
+          if (owns(origin)) offerForkRetry(receipt.id, receipt.retryOpen, origin)
+        } else if (receipt) {
+          reportOpenedFork(receipt.id)
         }
         return
       }
