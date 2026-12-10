@@ -89,7 +89,7 @@ export function MagpieHandoffNotice(props: { visible: boolean }) {
       </div>}
     </Show>
     <ResponsiveDialog open={!!opened()} onOpenChange={(open) => { if (!open) setOpened(undefined) }}>
-      <ResponsiveDialogContent class="max-h-[85dvh] overflow-y-auto p-4" closeLabel={text("cancel_2cd0f3be")}
+      <ResponsiveDialogContent class="overflow-y-auto p-4" closeLabel={text("cancel_2cd0f3be")}
         onCloseAutoFocus={(event: Event) => {
           if (reviewButton?.isConnected) {
             event.preventDefault()

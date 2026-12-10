@@ -125,6 +125,12 @@ test("home announces model selection and invalidates the review when Magpie chan
   await entry.click()
   const dialog = page.getByRole("dialog", { name: "Review Magpie selection" })
   await expect(dialog.getByText("Model: fixture/first")).toBeVisible()
+  await expect(dialog).toHaveCSS("overflow-y", "auto")
+  expect(await dialog.evaluate((element) => {
+    const style = getComputedStyle(element)
+    const maxHeightRatio = Number.parseFloat(style.maxHeight) / window.innerHeight
+    return Math.round(maxHeightRatio * 100)
+  })).toBe(page.viewportSize()!.width < 640 ? 90 : 85)
   const apply = dialog.getByRole("button", { name: "Apply Magpie setup" })
   await expect(apply).toBeEnabled()
   picked = b
