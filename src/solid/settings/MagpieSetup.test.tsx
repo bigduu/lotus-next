@@ -41,7 +41,7 @@ async function mount(selection: unknown = fixture) {
     select.dispatchEvent(new Event("change", { bubbles: true }))
     await settle()
   }
-  return { div, read, write, changed, click, choose, button }
+  return { div, read, write, changed, click, choose, button, unmount: cleanup }
 }
 afterEach(() => { cleanup?.(); cleanup = undefined; vi.restoreAllMocks() })
 
@@ -124,4 +124,40 @@ it("only removes the reviewed managed chat binding after confirmation even when 
     host_incarnation: witness.host_incarnation, expected_revision: 7, provider_instance_id: "magpie-managed",
   }]])
   expect(ui.div.textContent).toContain("Your newer chat default was kept")
+})
+
+it.each([false, true])("refreshes after dismissal on the same backend (removing=%s)", async (removing) => {
+  const ui = await mount(removing
+    ? { ...witness, available: false, active_provider_instance_id: "magpie-managed" }
+    : fixture)
+  let complete!: (value: unknown) => void
+  ui.write.mockReturnValueOnce(new Promise((resolve) => { complete = resolve }))
+  await ui.click("Review Magpie selection")
+  if (removing) {
+    await ui.click("Remove Magpie’s default chat binding")
+    await ui.click("Confirm removal")
+  } else {
+    await ui.choose("responses")
+    await ui.click("Apply Magpie setup")
+  }
+  expect(ui.changed).not.toHaveBeenCalled()
+  ui.unmount()
+  complete({ revision: 8, provider_instance_id: "magpie-managed", chat_binding: removing ? "restored" : "bound" })
+  await settle()
+  expect(ui.changed).toHaveBeenCalledExactlyOnceWith()
+})
+
+it("does not refresh a different backend after a dismissed mutation", async () => {
+  const resolveUrl = vi.spyOn(apiClient, "resolveUrl").mockReturnValue("http://127.0.0.1:7001/api/v1/")
+  const ui = await mount()
+  let complete!: (value: unknown) => void
+  ui.write.mockReturnValueOnce(new Promise((resolve) => { complete = resolve }))
+  await ui.click("Review Magpie selection")
+  await ui.choose("responses")
+  await ui.click("Apply Magpie setup")
+  ui.unmount()
+  resolveUrl.mockReturnValue("http://127.0.0.1:7002/api/v1/")
+  complete({ revision: 8, provider_instance_id: "magpie-managed", chat_binding: "bound" })
+  await settle()
+  expect(ui.changed).not.toHaveBeenCalled()
 })

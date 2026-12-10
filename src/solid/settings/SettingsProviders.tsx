@@ -447,7 +447,9 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
       <Show when={capabilities.includes("magpie.handoff.v1")}>
         <MagpieSetup disabled={providerActionsLocked() || editing() !== null || adding()} onChanged={async () => {
           await loadInstances()
+          if (getBackendStorageScope() !== scope) return
           await providerStore.getState().loadCatalog()
+          if (getBackendStorageScope() !== scope) return
           await appStore.getState().fetchModels()
         }} />
       </Show>

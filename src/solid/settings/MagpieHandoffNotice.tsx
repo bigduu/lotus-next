@@ -66,12 +66,13 @@ export function MagpieHandoffNotice(props: { visible: boolean }) {
       controller?.abort()
     }
   })
-  const refreshProviders = async () => {
-    const value = opened()
-    if (value) setDismissed(noticeKey(value))
+  const refreshProviders = async (value: MagpieHandoff) => {
+    if (opened() === value) setDismissed(noticeKey(value))
     void poll()
     await providerStore.getState().loadProviderInstances()
+    if (getBackendStorageScope() !== scope) return
     await providerStore.getState().loadCatalog()
+    if (getBackendStorageScope() !== scope) return
     await appStore.getState().fetchModels()
   }
 
@@ -97,7 +98,7 @@ export function MagpieHandoffNotice(props: { visible: boolean }) {
         }}>
         <ResponsiveDialogTitle class="sr-only">{text(opened()?.available === false ? "magpie_review_removal" : "magpie_review")}</ResponsiveDialogTitle>
         <Show when={opened()} keyed>
-          {(value) => <MagpieSetup initialReview={value} currentDigest={digest()} onChanged={refreshProviders} />}
+          {(value) => <MagpieSetup initialReview={value} currentDigest={digest()} onChanged={() => refreshProviders(value)} />}
         </Show>
       </ResponsiveDialogContent>
     </ResponsiveDialog>

@@ -150,3 +150,50 @@ test("home announces model selection and invalidates the review when Magpie chan
   await expect(removal.getByText("Magpie is no longer the default for new chats.")).toBeVisible()
   expect(removals).toBe(1)
 })
+
+test("a committed home review refreshes the provider store after the dialog closes", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+  })
+  const empty = { default_provider_instance_id: null, instances: [], defaults: null, features: {} }
+  await installArtifactRuntime(page, standaloneScenario, [], {
+    bootstrapCapabilities: ["magpie.handoff.v1"], providerInstancesResponse: empty,
+  })
+  await page.route("**/api/v1/bamboo/setup/status", (route) =>
+    route.fulfill({ json: { is_complete: false, model_setup_in_app: true, message: "" } }))
+  let committed = false
+  let refreshed = 0
+  let started = false
+  let finish!: () => void
+  const release = new Promise<void>((resolve) => { finish = resolve })
+  await page.route("**/api/v1/bamboo/settings/provider-instances", (route) => {
+    if (committed) refreshed += 1
+    return route.fulfill({ json: empty })
+  })
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff", (route) => route.fulfill({
+    json: {
+      available: true, model: "fixture/review", gateway: "http://127.0.0.1:3425",
+      handoff_digest: "f".repeat(64), host_incarnation: "fixture-generation",
+      provider_revision: 6, native_protocols: ["chat"], reviewed: committed,
+    },
+  }))
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff/apply", async (route) => {
+    started = true
+    await release
+    committed = true
+    await route.fulfill({ json: { revision: 7, provider_instance_id: "magpie-fixture", chat_binding: "bound" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "Review Magpie selection" }).click()
+  const dialog = page.getByRole("dialog", { name: "Review Magpie selection" })
+  try {
+    await dialog.getByRole("button", { name: "Apply Magpie setup" }).click()
+    await expect.poll(() => started).toBe(true)
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  } finally {
+    finish()
+  }
+  await expect.poll(() => refreshed).toBeGreaterThan(0)
+})

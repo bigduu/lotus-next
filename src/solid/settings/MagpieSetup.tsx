@@ -38,7 +38,8 @@ export function MagpieSetup(props: {
   const [confirmDisconnect, setConfirmDisconnect] = createSignal(false)
   let reading: AbortController | undefined
   let mounted = true
-  const sameScope = () => mounted && getBackendStorageScope() === scope
+  const sameBackend = () => getBackendStorageScope() === scope
+  const sameScope = () => mounted && sameBackend()
   onSettled(() => () => { mounted = false; reading?.abort() })
 
   const selection = () => {
@@ -100,6 +101,7 @@ export function MagpieSetup(props: {
   }
 
   const finish = async (effect: () => Promise<MagpieReceipt>, removing = false) => {
+    const onChanged = props.onChanged
     setSaving(true)
     setError(undefined)
     setConfirmed(undefined)
@@ -110,9 +112,11 @@ export function MagpieSetup(props: {
     setConfirmDisconnect(false)
     try {
       const result = await effect()
-      if (!sameScope()) return
-      setConfirmed(result)
-      try { await props.onChanged() } catch { if (sameScope()) setProviderRefreshFailed(true) }
+      // The Host may commit after the review UI is dismissed. Reconcile the
+      // originating backend even if there is no component left to update.
+      if (!sameBackend()) return
+      if (mounted) setConfirmed(result)
+      try { await onChanged() } catch { if (sameScope()) setProviderRefreshFailed(true) }
     } catch (failure) {
       if (sameScope()) setError(errorKey(failure, removing))
     } finally {
