@@ -1537,7 +1537,6 @@ export const uiZhCn = {
   "search_templates_28062b4d": "搜索模板…",
   "no_matching_templates_0f5e1c5f": "没有匹配的模板",
   "close_preview_1eb05d31": "关闭预览",
-  "image_preview_title": "图片预览",
   "image_preview_viewport": "图片查看区",
   "image_preview_zoom_in": "放大",
   "image_preview_zoom_out": "缩小",

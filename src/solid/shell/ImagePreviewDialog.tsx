@@ -145,7 +145,7 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
           }
         }}
         onCloseAutoFocus={(event: Event) => { event.preventDefault(); props.onRestoreFocus() }}>
-        <ResponsiveDialogTitle class="sr-only">{text("image_preview_title")}</ResponsiveDialogTitle>
+        <ResponsiveDialogTitle class="sr-only">{text("close_preview_1eb05d31")}</ResponsiveDialogTitle>
         <div class="flex shrink-0 items-center gap-1 border-b px-3 py-2 pr-12">
           <Button type="button" size="icon" variant="ghost" aria-label={text("image_preview_zoom_out")}
             title={text("image_preview_zoom_out")} disabled={!fit() || current().zoom <= 1}

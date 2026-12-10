@@ -1539,7 +1539,6 @@ export const uiEnUs = {
   "search_templates_28062b4d": "Search templates…",
   "no_matching_templates_0f5e1c5f": "No matching templates",
   "close_preview_1eb05d31": "Close preview",
-  "image_preview_title": "Image preview",
   "image_preview_viewport": "Image viewing area",
   "image_preview_zoom_in": "Zoom in",
   "image_preview_zoom_out": "Zoom out",
