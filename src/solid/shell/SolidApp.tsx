@@ -110,6 +110,7 @@ import type { DiscussionDrafts } from "./discussionDraft"
 
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
+const MagpieHandoffNotice = lazy(() => import("../settings/MagpieHandoffNotice"), { export: "MagpieHandoffNotice" })
 const SettingsPage = lazy(() => import("../settings/SettingsPage"), { export: "SettingsPage" })
 const SubagentsPane = lazy(() => import("../workbench/subagents/SubagentsPane"), { export: "SubagentsPane" })
 const SessionTaskDag = lazy(() => import("../workbench/tasks/SessionTaskDag"), { export: "SessionTaskDag" })
@@ -134,7 +135,8 @@ function isBoundProjectManager(session: ChatItem | undefined, project: ProjectMa
 
 export function SolidApp(props: { ownerAccess: boolean }) {
   const text = createUiText()
-  const messageSearchEnabled = useBambooCapabilities().includes(SESSION_CONTENT_SEARCH_FEATURE)
+  const capabilities = useBambooCapabilities()
+  const messageSearchEnabled = capabilities.includes(SESSION_CONTENT_SEARCH_FEATURE)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>("general")
   const [projectManager, setProjectManager] = createSignal<"unopened" | "open" | "closed">("unopened")
@@ -1244,6 +1246,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </div>
         </Show>
       </div>
+      <Show when={props.ownerAccess && capabilities.includes("magpie.handoff.v1")}>
+        <Loading fallback={null}><MagpieHandoffNotice visible={!settingsOpen() && !paletteOpen()} /></Loading>
+      </Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell" inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
         <ResizableLayout desktopSidebar={desktopSidebar()} workbenchDocked={docked()}

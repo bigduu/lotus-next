@@ -17,6 +17,8 @@ import { Badge } from "../ui/badge"
 import { Button } from "../ui/button"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { Switch } from "../ui/switch"
+import { useBambooCapabilities } from "../bootstrap/Root"
+import { MagpieSetup } from "./MagpieSetup"
 import { DefaultsEditor } from "./DefaultsEditor"
 import { InstanceEditor } from "./InstanceEditor"
 import type { InstanceSavePayload } from "./instanceDraft"
@@ -37,6 +39,7 @@ const providerName = (instance: ProviderInstance) => instance.label.trim().repla
 
 export function SettingsProviders(props: { onModelReady?: () => void }) {
   const text = createUiText()
+  const capabilities = useBambooCapabilities()
   const state = createStoreSelector(providerStore, (value) => value)
   const snapshot = createMemo(() => state().providerSnapshot ?? state().providerRepairSnapshot)
   const canManage = () => state().providerStatus === "ready" || state().providerStatus === "degraded"
@@ -440,6 +443,14 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
           </Button>
         </Show>
       </div>
+
+      <Show when={capabilities.includes("magpie.handoff.v1")}>
+        <MagpieSetup disabled={providerActionsLocked() || editing() !== null || adding()} onChanged={async () => {
+          await loadInstances()
+          await providerStore.getState().loadCatalog()
+          await appStore.getState().fetchModels()
+        }} />
+      </Show>
 
       <Show when={!switchSaving() && (state().providerStatus === "idle" || state().providerStatus === "loading")}>
         <p role="status" class="text-xs text-muted-foreground">{text("loading_provider_settings_46da40c3")}</p>
