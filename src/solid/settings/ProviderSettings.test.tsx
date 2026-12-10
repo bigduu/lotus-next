@@ -541,7 +541,7 @@ describe("Provider add and model discovery", () => {
 
     await submitNewProvider(container)
 
-    expect(container.textContent).toContain("实例已保存，但模型发现失败")
+    expect(container.textContent).toContain("实例已保存。模型发现失败")
     expect(document.body.textContent).not.toContain(canary)
     const modelInput = roleByName("combobox", "默认模型(可选)", container) as HTMLInputElement
     await changeInput(modelInput, "vendor/custom-model")

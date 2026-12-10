@@ -11,6 +11,7 @@ import { BrandMark } from "../ui/brand-mark"
 import { Button } from "../ui/button"
 import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
 import { createUiText } from "../shell/uiText"
+import { NoticeActionButton } from "../shell/Toasts"
 import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
@@ -373,9 +374,10 @@ export function ChatViewport(props: {
       </div>
       <Show when={messageActions.notice}>
         {(notice) => <div class="chat-column pointer-events-none absolute inset-x-0 bottom-3 z-10">
-          <p role={notice().error ? "alert" : "status"} class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">
-            {notice().text}
-          </p>
+          <div class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">
+            <p role={notice().error ? "alert" : "status"}>{notice().text}</p>
+            <Show when={notice().action}>{(action) => <NoticeActionButton action={action()} />}</Show>
+          </div>
         </div>}
       </Show>
       <Show when={!sticky.following()}>
