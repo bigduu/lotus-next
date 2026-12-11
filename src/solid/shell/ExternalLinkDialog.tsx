@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js"
+import { createSignal, onCleanup, Show } from "solid-js"
 import { ChevronDown, Copy, ExternalLink, Globe2 } from "@lucide/solid"
 import { copyText } from "@shared/utils/clipboard"
 import { openExternalLink } from "@shared/utils/openExternalLink"
@@ -18,7 +18,25 @@ export function ExternalLinkDialog(props: {
   const text = createUiText()
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
+  const opener = document.activeElement
   let panel: HTMLDivElement | undefined
+  const focusDialog = () => {
+    if (!panel?.isConnected) return
+    const doc = panel.ownerDocument
+    if (panel.contains(doc.activeElement)) return
+    panel.querySelector<HTMLElement>('[data-slot="responsive-dialog-close"]')?.focus({ preventScroll: true })
+    if (!panel.contains(doc.activeElement)) panel.focus({ preventScroll: true })
+  }
+  onCleanup(() => {
+    if (!(opener instanceof HTMLElement) || opener === document.body) return
+    requestAnimationFrame(() => {
+      const doc = opener.ownerDocument
+      const active = doc.activeElement
+      if (opener.isConnected && (active === doc.body || !active || panel?.contains(active))) {
+        opener.focus({ preventScroll: true })
+      }
+    })
+  })
   const canOpenInApp = () => {
     if (!props.onOpenInApp) return false
     try {
@@ -43,10 +61,8 @@ export function ExternalLinkDialog(props: {
   }
   return <ResponsiveDialog open onOpenChange={(open) => { if (!open && !busy()) props.onClose() }}>
     <ResponsiveDialogContent data-streamdown="link-safety-modal" class="p-5" dismissable={!busy()}
-      ref={(node: HTMLDivElement) => { panel = node }} onOpenAutoFocus={(event: Event) => {
-        const active = document.activeElement
-        if (panel?.contains(active) && active !== panel) event.preventDefault()
-      }}>
+      ref={(node: HTMLDivElement) => { panel = node; queueMicrotask(focusDialog) }} tabIndex={-1}
+      onOpenAutoFocus={(event: Event) => { event.preventDefault(); focusDialog() }}>
       <ResponsiveDialogTitle class="flex items-center gap-2"><ExternalLink class="size-4" />{text("open_external_link_fd407c70")}</ResponsiveDialogTitle>
       <ResponsiveDialogDescription class="mt-2">{text("you_are_about_to_visit_an_external_website_d5fdb530")}</ResponsiveDialogDescription>
       <p class="my-3 max-h-32 overflow-y-auto break-all rounded-md bg-muted p-3 font-mono text-sm">{props.url}</p>

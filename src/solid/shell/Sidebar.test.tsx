@@ -30,7 +30,7 @@ vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
     "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronRight", "Circle", "CircleDot", "Cog",
-    "FolderClosed", "FolderOpen", "GitBranch", "Kanban", "List", "LoaderCircle", "MessageSquare", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
+    "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
   return Object.fromEntries(glyphs.map((name) => [name, Icon]))
@@ -587,6 +587,43 @@ describe("Sidebar project grouping", () => {
     search(manager.id)
     expect(container.querySelector('[data-sidebar-project-manager="p1"]')).not.toBeNull()
     expect(row(ordinary.id)).toBeNull()
+  })
+
+  it("counts Project sessions independently of discussions, filters and rendered shortcuts", () => {
+    const birth = "2026-11-07T00:00:00Z"
+    const ordinary = projectChat("ordinary", "p1", { createdAtExact: birth, isRunning: true })
+    const manager = projectChat("manager", "p1", { pinned: true })
+    const pinned = projectChat("pinned", "p1", { pinned: true })
+    const child = projectChat("child", "p1", { parentSessionId: ordinary.id })
+    const room = { group_id: "room", title: "Documentation sync", member: { id: "member", name: "Owner", role: "Lead" },
+      local_members: [{ member_id: "member", session_id: ordinary.id, session_birth: birth }], can_add_members: false }
+    installProjectBackend({
+      p1: { ...project("p1", "Zenith"), project_manager_session_id: manager.id },
+      p2: project("p2", "Empty project"),
+      p3: { ...project("p3", "Manager only"), project_manager_session_id: "cold-manager" },
+    })
+    const discussionNavigation = {
+      bindings: [], selected: null, sending: false, onSelect: vi.fn(), onCreate: vi.fn(),
+    }
+    render({ chats: [ordinary, manager, pinned, child], discussions: discussionNavigation })
+    run(() => buttonByLabel("切换为项目视图").click())
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话")
+    expect(button("Empty project").textContent).toBe("Empty project0 个会话")
+    expect(button("Manager only").textContent).toBe("Manager only1 个会话")
+
+    render({ discussions: { ...discussionNavigation, bindings: [room] } })
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话，1 个讨论组")
+    expect(button("Documentation sync")).toBeDefined()
+    click("Zenith")
+    expect(button("Zenith").getAttribute("aria-expanded")).toBe("false")
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话，1 个讨论组")
+    expect(container.querySelector('[data-discussion-row="room"]')).toBeNull()
+    search("Documentation sync")
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话，1 个讨论组")
+    expect(button("Documentation sync")).toBeDefined()
+    search("")
+    render({ discussions: discussionNavigation })
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话")
   })
 
   it("preserves the group order of a Project whose only conversation is its manager", () => {
