@@ -10,7 +10,7 @@ interface Options {
   state: () => SidebarDragState
   bucketSessionIds: (projectId: string, sectionId: string | null) => string[]
   update: (projectId: string, transform: SectionUpdate) => Promise<boolean>
-  onMovedSection?: (projectId: string, sectionId: string | null) => void
+  onMovedSection?: (projectId: string, sectionId: string | null, sessionId: string) => void
 }
 
 const NO_BUSY: ReadonlySet<string> = new Set()
@@ -40,7 +40,7 @@ export function createSidebarProjectDragMoves(options: Options) {
         return next
       })
       if (!saved || !applied) return false
-      options.onMovedSection?.(projectId, sectionId)
+      options.onMovedSection?.(projectId, sectionId, source.id)
     }
 
     if (targetId) {

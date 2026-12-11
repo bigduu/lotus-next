@@ -359,6 +359,22 @@ describe("Sidebar date disclosures", () => {
     expect(props.onDelete).not.toHaveBeenCalled()
   })
 
+  it("opens older dates one bounded step at a time", () => {
+    render({ chats: Array.from({ length: 25 }, (_, index) => chat(`d-${index}`, 5 - index)), currentSessionId: null })
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(5)
+    click("更早")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(10)
+    expect(container.textContent).toContain("展开 5 天 · 还剩 15 天")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(15)
+    expect(container.textContent).toContain("展开 5 天 · 还剩 10 天")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(20)
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(25)
+    expect(container.textContent).not.toContain("还剩")
+  })
+
   it("omits the older disclosure for exactly five populated dates with gaps", () => {
     render({ chats: [chat("a", 5), chat("b", 2), chat("c", -10), chat("d", -30), chat("e", -60)] })
     expect(container.textContent).not.toContain("更早")
@@ -729,6 +745,52 @@ describe("Sidebar project grouping", () => {
     render()
     expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
     expect(button("展开 3 个")).toBeDefined()
+  })
+
+  it("reveals a large Project bucket one bounded step at a time", () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-0" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    // The fold still opens at seven rows; the rest waits behind one fixed step.
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
+    expect(container.textContent).toContain("展开 50 个 · 还剩 113 个")
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    expect(container.textContent).toContain("展开 50 个 · 还剩 63 个")
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(107)
+    // The last step never exceeds what is left.
+    expect(container.textContent).toContain("展开 13 个")
+    run(() => button("展开 13 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(120)
+    expect(container.textContent).not.toContain("展开")
+    run(() => button("收起").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
+  })
+
+  it("restores an expanded preview as one bounded step instead of the whole bucket", () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-0" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    unmount()
+    render()
+    // The fold is remembered; how much it had revealed is not.
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    expect(container.textContent).toContain("还剩 63 个")
+  })
+
+  it("reveals a selected session beyond one step without opening the rest", () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-80" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    expect(row("p-session-80")?.getAttribute("data-active")).toBe("true")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(81)
+    expect(container.textContent).toContain("展开 39 个")
   })
 
   it("reveals all matching sessions during search in project mode", () => {
