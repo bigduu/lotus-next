@@ -144,8 +144,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [discussionBindings, setDiscussionBindings] = createSignal<DiscussionBinding[]>([])
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
   const [discussionSetup, setDiscussionSetup] = createSignal<{ binding?: DiscussionBinding; member?: DiscussionMember } | null>(null)
-  const [discussionSending, setDiscussionSending] = createSignal(false)
   const discussionDrafts: DiscussionDrafts = new Map()
+  // POSTs survive room navigation but are cancelled if the entire owner shell is torn down.
+  const discussionSendController = new AbortController()
+  onSettled(() => () => discussionSendController.abort())
   const activeDiscussion = createMemo(() => discussionBindings().find(binding => binding.group_id === discussionId()))
   const [projectWork, setProjectWork] = createSignal<{
     id: string; opener: HTMLElement | null; executionSession?: WorkExecutionSession; managerSessionId?: string
@@ -1027,7 +1029,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
 
   const select = async (id: string, messageId?: string) => {
-    if (discussionSending()) return
     const version = ++navigationVersion
     const revealToken = ++historyRevealToken
     setHistoryReveal(undefined)
@@ -1059,7 +1060,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setHistoryReveal({ source: "search", visit, id: messageId, token: revealToken })
   }
   const openDiscussion = (binding: DiscussionBinding) => {
-    if (!supportsDiscussions() || discussionSending()) return
+    if (!supportsDiscussions()) return
     navigationVersion += 1
     dismissSidebar()
     setProjectWork(null)
@@ -1120,7 +1121,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const openProjectWork = (id: string, options: {
     executionSession?: WorkExecutionSession; managerSessionId?: string; opener?: HTMLElement
   } = {}) => {
-    if (discussionSending()) return
     const { executionSession, managerSessionId, opener = document.activeElement } = options
     setDiscussionId(null)
     const current = projectWork()
@@ -1220,7 +1220,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setDraftEpoch((epoch) => epoch + 1)
   }
   const newChat = (projectId?: string | null, sectionId?: string | null) => {
-    if (discussionSending()) return
     beginNewDraft()
     setPickedWorktree(null)
     if (projectId) setPickedWorkspace(null)
@@ -1243,7 +1242,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setNewSession(projectId ? { projectId } : null)
   }
   const newGlobalChat = () => {
-    if (discussionSending()) return
     const state = appStore.getState()
     const discussion = activeDiscussion()
     if (discussion || state.currentSessionId) {
@@ -1299,7 +1297,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
-            bindings: discussionBindings(), selected: discussionId(), sending: discussionSending(), onSelect: openDiscussion,
+            bindings: discussionBindings(), selected: discussionId(), onSelect: openDiscussion,
             isUnread: binding => discussionUnread.status(binding)?.unread ?? false,
             onCreate: () => { dismissSidebar(); setDiscussionSetup({}) },
           } : undefined}
@@ -1453,7 +1451,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     onMarkRead: () => discussionUnread.markRead(binding()),
                   } : undefined}
                   onOpenSidebar={openSidebar}
-                  onSending={setDiscussionSending}
+                  sendSignal={discussionSendController.signal}
+                  ownsSendScope={() => discussionBindings().find(entry => entry.group_id === groupId)?.member.id === readerId}
                   onAddMember={() => setDiscussionSetup({ binding: binding() })}
                   onEditMember={member => setDiscussionSetup({ binding: binding(), member })}
                   onBindingChange={saveDiscussionBinding}
@@ -1831,7 +1830,6 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={projectManager() !== "unopened"}>
         <ProjectManagerModal open={projectsOpen()} hasNewChatDraft={hasNewChatText() || draftAttachments().length > 0}
           onClose={() => setProjectManager("closed")} onStartChat={(id) => {
-            if (discussionSending()) return false
             newChat(id)
             return true
           }} onRestoreFocus={(startedChat) => {

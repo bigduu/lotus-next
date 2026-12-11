@@ -71,7 +71,6 @@ type Props = {
   discussions?: {
     bindings: readonly DiscussionBinding[]
     selected: string | null
-    sending: boolean
     isUnread?: (binding: DiscussionBinding) => boolean
     onSelect: (binding: DiscussionBinding) => void
     onCreate: () => void
@@ -683,7 +682,7 @@ export function Sidebar(props: Props) {
           return <button type="button" data-discussion-row={binding().group_id}
             aria-current={navigation().selected === binding().group_id ? "page" : undefined}
             aria-describedby={unread() ? unreadId : undefined}
-            disabled={navigation().sending} onClick={() => navigation().onSelect(binding())}
+            onClick={() => navigation().onSelect(binding())}
             class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
@@ -1000,7 +999,7 @@ export function Sidebar(props: Props) {
           </span>
           <Show when={props.discussions}>{(navigation) => (
             <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
-              aria-label={text("discussion_create")} title={text("discussion_create")} disabled={navigation().sending}
+              aria-label={text("discussion_create")} title={text("discussion_create")}
               onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
           )}</Show>
           <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (

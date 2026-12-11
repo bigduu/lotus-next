@@ -53,3 +53,86 @@ it("acknowledges an older operation without dropping a new draft with the same t
   expect(current.draft().text).toBe("")
   expect(current.draft().pending).toEqual([])
 })
+
+it.each(["confirmed", "rejected", "unconfirmed"] as const)(
+  "settles a %s send against the current draft after leaving and returning",
+  (status) => {
+    const rooms: DiscussionDrafts = new Map()
+    const outgoing = open(rooms, scope, true)
+    outgoing.edit("Original message")
+    outgoing.addRecipient(recipient)
+    const { post } = outgoing.prepare()!
+    expect(outgoing.startSend(post.operation_id)).toBe(true)
+
+    const other = open(rooms, { ...scope, group: "room-b" }, true)
+    other.edit("Unrelated draft")
+    const reopened = open(rooms, scope, true)
+    expect(reopened.isSending()).toBe(true)
+    expect(reopened.startSend(post.operation_id)).toBe(false)
+    reopened.edit("New message")
+    reopened.removeRecipient(recipient.id)
+    const newestRecipient = { id: "peer-2", name: "Bea", role: "Implementer" }
+    reopened.addRecipient(newestRecipient)
+
+    outgoing.finishSend({ status, operationId: post.operation_id })
+    flush()
+    expect(reopened.sendState()?.status).toBe(status)
+    expect(reopened.isSending()).toBe(false)
+    expect(reopened.draft().text).toBe("New message")
+    expect(reopened.selected()).toEqual([newestRecipient])
+    expect(other.draft().text).toBe("Unrelated draft")
+    expect(reopened.draft().pending.map(entry => entry.post)).toEqual(status === "unconfirmed" ? [post] : [])
+    expect(open(new Map(), scope, true).draft()).toEqual(reopened.draft())
+
+    if (status === "unconfirmed") {
+      expect(reopened.startSend(post.operation_id)).toBe(true)
+      reopened.finishSend({ status: "confirmed", operationId: post.operation_id })
+      flush()
+      expect(reopened.draft().pending).toEqual([])
+      expect(reopened.draft().text).toBe("New message")
+    }
+  },
+)
+
+it("does not apply a late result after the room's send authority was discarded", () => {
+  const rooms: DiscussionDrafts = new Map()
+  const old = open(rooms, scope, true)
+  old.edit("Old")
+  const { post } = old.prepare()!
+  old.startSend(post.operation_id)
+  old.discard()
+
+  const current = open(rooms, scope, true)
+  current.edit("New")
+  const other = open(rooms, { ...scope, reader: "different-reader" }, true)
+  other.edit("New reader draft")
+  old.finishSend({ status: "rejected", operationId: post.operation_id }, "host")
+  flush()
+  expect(current.draft().text).toBe("New")
+  expect(other.draft().text).toBe("New reader draft")
+})
+
+it("retains the room-only versus owner-auth draft revocation boundaries", () => {
+  const rooms: DiscussionDrafts = new Map()
+  const current = open(rooms, scope, true)
+  const other = open(rooms, { ...scope, group: "room-b" }, true)
+  other.edit("Other room")
+  current.edit("First")
+  const first = current.prepare()!.post
+  current.startSend(first.operation_id)
+  current.finishSend({ status: "rejected", operationId: first.operation_id }, "room")
+  flush()
+  expect(current.draft().text).toBe("")
+  expect(current.sendState()?.status).toBe("rejected")
+  expect(other.draft().text).toBe("Other room")
+
+  current.edit("Second")
+  const second = current.prepare()!.post
+  current.startSend(second.operation_id)
+  current.finishSend({ status: "rejected", operationId: second.operation_id }, "host")
+  flush()
+  expect(current.draft().text).toBe("")
+  expect(current.sendState()?.status).toBe("rejected")
+  expect(other.draft().text).toBe("")
+  expect(open(new Map(), { ...scope, group: "room-b" }, true).draft().text).toBe("")
+})
