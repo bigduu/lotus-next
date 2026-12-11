@@ -604,8 +604,12 @@ export function Sidebar(props: Props) {
       const destination = groups().find((candidate) => candidate.key === id)?.chats
         .filter((entry) => getSessionSection(preferences, id, entry.id, props.projects[id]?.section) === section)
       const index = destination?.findIndex((entry) => entry.id === sessionId) ?? -1
-      if (index >= PROJECT_PREVIEW_COUNT) {
-        const needed = Math.max(index + 1 - PROJECT_PREVIEW_COUNT, PROJECT_PREVIEW_STEP)
+      // A refresh that has not applied the move yet cannot be located; reveal one
+      // step so the destination still opens instead of staying at the preview.
+      const needed = index >= PROJECT_PREVIEW_COUNT
+        ? Math.max(index + 1 - PROJECT_PREVIEW_COUNT, PROJECT_PREVIEW_STEP)
+        : index === -1 ? PROJECT_PREVIEW_STEP : 0
+      if (needed) {
         setPreviewReveal((current) => {
           const key = `preview:${group}`
           if ((current.get(key) ?? 0) >= needed) return current
@@ -635,14 +639,18 @@ export function Sidebar(props: Props) {
     const windowCount = () => Math.min(bucket.chats.length, PROJECT_PREVIEW_COUNT + revealed())
     const visible = () => hasPreview() ? bucket.chats.slice(0, windowCount()) : bucket.chats
     const hiddenCount = () => hasPreview() ? bucket.chats.length - windowCount() : 0
+    let collapseControl: HTMLButtonElement | undefined
     const revealMore = () => {
       if (!expanded()) {
         setDisclosure(previewKey(), true)
         setPreviewReveal((current) => new Map(current).set(previewKey(), PROJECT_PREVIEW_STEP))
-        return
+      } else {
+        setPreviewReveal((current) => new Map(current)
+          .set(previewKey(), (current.get(previewKey()) ?? PROJECT_PREVIEW_STEP) + PROJECT_PREVIEW_STEP))
       }
-      setPreviewReveal((current) => new Map(current)
-        .set(previewKey(), (current.get(previewKey()) ?? PROJECT_PREVIEW_STEP) + PROJECT_PREVIEW_STEP))
+      // The reveal control unmounts once the bucket is fully shown; keep a
+      // keyboard user inside the bucket instead of dropping focus to the page.
+      queueMicrotask(() => { if (hiddenCount() === 0) collapseControl?.focus() })
     }
     const foldPreview = () => {
       const key = previewKey()
@@ -738,7 +746,8 @@ export function Sidebar(props: Props) {
           </button>
         </Show>
         <Show when={hasPreview() && expanded()}>
-          <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+          <button type="button" ref={(element) => { collapseControl = element }}
+            class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
             onClick={foldPreview}>
             <ChevronRight class="size-3 shrink-0 rotate-90" aria-hidden="true" />
             {text("collapse_afd4b783")}
@@ -1151,7 +1160,9 @@ export function Sidebar(props: Props) {
                 <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
                   onClick={() => setOlderReveal((current) => current + OLDER_DAY_STEP)}>
                   <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
-                  {text("sidebar_reveal_days", { step: Math.min(OLDER_DAY_STEP, olderHidden()), remaining: olderHidden() })}
+                  {olderHidden() > OLDER_DAY_STEP
+                    ? `${text("sidebar_reveal_days", { count: OLDER_DAY_STEP })} · ${text("sidebar_remaining_days", { count: olderHidden() })}`
+                    : text("sidebar_reveal_days", { count: olderHidden() })}
                 </button>
               </Show>
             </Disclosure>

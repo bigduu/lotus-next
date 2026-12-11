@@ -370,6 +370,9 @@ describe("Sidebar date disclosures", () => {
     expect(container.textContent).toContain("展开 5 天 · 还剩 10 天")
     click("展开 5 天")
     expect(container.querySelectorAll("[data-session]")).toHaveLength(20)
+    // The last page states only its own size instead of repeating the remainder.
+    expect(container.textContent).toContain("展开 5 天")
+    expect(container.textContent).not.toContain("还剩")
     click("展开 5 天")
     expect(container.querySelectorAll("[data-session]")).toHaveLength(25)
     expect(container.textContent).not.toContain("还剩")
@@ -747,7 +750,7 @@ describe("Sidebar project grouping", () => {
     expect(button("展开 3 个")).toBeDefined()
   })
 
-  it("reveals a large Project bucket one bounded step at a time", () => {
+  it("reveals a large Project bucket one bounded step at a time", async () => {
     const dense = Array.from({ length: 120 }, (_, index) =>
       projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
     render({ chats: dense, currentSessionId: "p-session-0" })
@@ -762,9 +765,11 @@ describe("Sidebar project grouping", () => {
     expect(container.querySelectorAll("[data-session]")).toHaveLength(107)
     // The last step never exceeds what is left.
     expect(container.textContent).toContain("展开 13 个")
-    run(() => button("展开 13 个").click())
+    await settle(async () => button("展开 13 个").click())
     expect(container.querySelectorAll("[data-session]")).toHaveLength(120)
     expect(container.textContent).not.toContain("展开")
+    // The reveal control is gone, so focus moves to the remaining control.
+    expect(document.activeElement).toBe(button("收起"))
     run(() => button("收起").click())
     expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
   })
