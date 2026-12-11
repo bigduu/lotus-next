@@ -232,6 +232,12 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await info.attach("Focus after docking the Workbench", { path: dockedScreenshot, contentType: "image/png" });
 
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
+  // A docked collapse must hand keyboard focus back to the Workbench toggle
+  // instead of leaving it on the now-hidden panel or dropping it to the body.
+  await expect(launcher).toBeFocused();
+  const dockedCollapseScreenshot = info.outputPath("dense-remote-header-docked-collapse-focus.png");
+  await page.screenshot({ path: dockedCollapseScreenshot, animations: "disabled" });
+  await info.attach("Focus after collapsing the docked Workbench", { path: dockedCollapseScreenshot, contentType: "image/png" });
   await dag.press("Enter");
   await expect(workbench).toHaveRole("complementary");
   await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeFocused();
