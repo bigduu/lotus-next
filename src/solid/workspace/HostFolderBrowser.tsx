@@ -1,4 +1,4 @@
-import { createSignal, For, onSettled, Show } from "solid-js"
+import { createSignal, For, onSettled, Show, untrack } from "solid-js"
 import { Folder } from "@lucide/solid"
 
 import { getBackendHost, isApiError } from "@services/api"
@@ -86,8 +86,11 @@ function HostFolderBrowser(props: HostFolderBrowserProps) {
     })
   }
 
+  // Snapshot each opening during setup. Reading a compiled JSX getter for the
+  // first time in onSettled can create a memo after the owner is settled.
+  const initialPath = untrack(() => props.initialPath)
   onSettled(() => {
-    open({ path: props.initialPath?.trim() ? props.initialPath : undefined, trail: [] })
+    open({ path: initialPath?.trim() ? initialPath : undefined, trail: [] })
     return () => request?.abort()
   })
 
