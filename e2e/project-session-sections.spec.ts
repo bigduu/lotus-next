@@ -1643,6 +1643,8 @@ test("Category drag leaves a narrow sidebar swipe available for normal scrolling
   const alpha = project(page, alphaId)
   const source = row(alpha, "all-surface-session")
   await expect(handle(alpha, "session", "all-surface-session")).toBeEnabled()
+  // The handle can be enabled while the drawer is still sliding in. CDP uses viewport coordinates.
+  await expect(source).toBeInViewport({ ratio: 0.99 })
   const scroll = () => source.evaluate((node) => node.closest(".overflow-y-auto")!.scrollTop)
   const top = await scroll()
   const rect = (await source.boundingBox())!
