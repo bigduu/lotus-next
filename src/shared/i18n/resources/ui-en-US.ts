@@ -1119,7 +1119,7 @@ export const uiEnUs = {
   "sidebar_section_duplicate": "A section with this name already exists in this project.",
   "sidebar_section_invalid_name": "Enter a section name of 1–80 characters.",
   "sidebar_section_select_target": "Choose a section",
-  "sidebar_reveal_more": "Show {{step}} more · {{remaining}} left",
+  "sidebar_reveal_more": "Expand {{step}} items · {{remaining}} left",
   "sidebar_reveal_days": "Show {{count}} days",
   "sidebar_reveal_days_one": "Show {{count}} day",
   "sidebar_reveal_days_other": "Show {{count}} days",

@@ -84,6 +84,7 @@ test("a dense Project bucket reveals one bounded step at a time", async ({ page 
   await expect(sidebar.getByRole("button", { name: "展开 13 个", exact: true })).toBeVisible()
   await sidebar.getByRole("button", { name: "展开 13 个", exact: true }).click()
   await expect(bucketRows).toHaveCount(120)
+  await expect(sidebar.getByRole("button", { name: "收起", exact: true })).toBeFocused()
   await expect(sidebar.getByRole("button", { name: "展开 50 个 · 还剩 63 个", exact: true })).toHaveCount(0)
 
   // Collapsing forgets the revealed window instead of restoring 120 rows.

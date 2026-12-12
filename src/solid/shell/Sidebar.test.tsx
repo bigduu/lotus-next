@@ -944,6 +944,31 @@ describe("Sidebar server sections", () => {
     expect(section.contains(row("second"))).toBe(true)
   })
 
+  it.each([
+    { age: "newer", offset: 1, target: 56, count: 58 },
+    { age: "older", offset: -150, target: 0, count: 57 },
+    { age: "active older", offset: -150, target: 0, count: 57, active: true },
+  ])("reveals the $age cross-section drop at its final position", async ({ offset, target, count, active }) => {
+    const p1 = project("p1", "Zenith")
+    p1.sidebar!.sections.push({ id: lotusA, name: "lotus" })
+    const at = new Date(2026, 8, 5, 12).getTime()
+    const chats = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`dest-${index}`, "p1", { createdAt: at - index * 1000 }))
+    for (const entry of chats) p1.sidebar!.session_sections[entry.id] = lotusA
+    installProjectBackend({ p1 })
+    render({ chats: [...chats, projectChat("moving", "p1", { createdAt: at + offset * 1000 })], currentSessionId: active ? "moving" : null })
+    run(() => buttonByLabel("切换为项目视图").click())
+    const destination = () => container.querySelector(`[data-section-id="${lotusA}"]`)!
+    await settle(() => click("展开 50 个"))
+    expect(renderedSessions(destination())).toHaveLength(57)
+
+    await dropOnRow("moving", `dest-${target}`, true, lotusA)
+    const visible = renderedSessions(destination())
+    expect(visible).toHaveLength(count)
+    expect(visible.slice(target, target + 2)).toEqual([`dest-${target}`, "moving"])
+    expect(props.onSelect).not.toHaveBeenCalled()
+  })
+
   it("rejects project-header drops for archived projects", async () => {
     const { snapshots, updateProject } = setup()
     snapshots.p1.status = "archived"

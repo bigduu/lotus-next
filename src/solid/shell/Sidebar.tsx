@@ -217,6 +217,7 @@ export function Sidebar(props: Props) {
   // Rows a Project preview has revealed beyond PROJECT_PREVIEW_COUNT. Kept in
   // memory on purpose: a reload restores the fold, not a whole mounted bucket.
   const [previewReveal, setPreviewReveal] = createSignal(new Map<string, number>())
+  const [pendingRowDrops, setPendingRowDrops] = createSignal<string[]>([])
   const [supervisorOpening, setSupervisorOpening] = createSignal(false)
   const [supervisorError, setSupervisorError] = createSignal<string | null>(null)
   let supervisorInFlight = false
@@ -491,8 +492,10 @@ export function Sidebar(props: Props) {
       getSessionSection(preferences, project.id, chat.id, project.section) === section) : group?.chats
     const bucketKey = project ? (hasSections ? sectionKey(project.id, section) : projectKey(project.id)) : group?.key
     const bucketIndex = bucket && id ? bucket.findIndex((chat) => chat.id === id) : -1
+    // A section write can publish the active row at its old recency rank before
+    // the placement is committed. Only reveal the final position.
     const preview = inProject && group?.key !== "__pinned" && bucketKey
-        && bucketIndex >= PROJECT_PREVIEW_COUNT
+        && bucketIndex >= PROJECT_PREVIEW_COUNT && id && !pendingRowDrops().includes(id)
       ? `preview:${bucketKey}` : null
     // Rows the preview must reveal so the selected session stays mounted.
     const previewRows = preview ? bucketIndex + 1 - PROJECT_PREVIEW_COUNT : 0
@@ -587,23 +590,21 @@ export function Sidebar(props: Props) {
     && props.projects[id]?.sidebar !== undefined
   const moves = createSidebarProjectDragMoves({
     state: () => ({ projects: props.projects, chats: rootChats(), preferences: props.sections.preferences(), busy: props.sections.busy() }),
-    bucketSessionIds: (id, section) => {
+    bucketSessionIds: (id, section, movedId) => {
       const group = groups().find((candidate) => candidate.key === id)
-      return group?.chats.filter((entry) => getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
+      // Include an acknowledged move even if the section refresh has not rendered yet.
+      return group?.chats.filter((entry) => entry.id === movedId
+        || getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
         .map((entry) => entry.id) ?? []
     },
     update: props.sections.update,
-    onMovedSection: (id, section, sessionId) => {
+    onMovedSection: (id, section, index) => {
       const group = section === null && !getProjectSections(props.sections.preferences(), id, props.projects[id]?.section).length
         ? projectKey(id) : sectionKey(id, section)
       setDisclosure(projectKey(id), true)
       setDisclosure(group, true)
       setDisclosure(`preview:${group}`, true)
       // Show the row that just landed, without opening the whole destination.
-      const preferences = props.sections.preferences()
-      const destination = groups().find((candidate) => candidate.key === id)?.chats
-        .filter((entry) => getSessionSection(preferences, id, entry.id, props.projects[id]?.section) === section)
-      const index = destination?.findIndex((entry) => entry.id === sessionId) ?? -1
       // A refresh that has not applied the move yet cannot be located; reveal one
       // step so the destination still opens instead of staying at the preview.
       const needed = index >= PROJECT_PREVIEW_COUNT
@@ -618,6 +619,16 @@ export function Sidebar(props: Props) {
       }
     },
   })
+
+  const moveSession: typeof moves.moveSession = async (source, target, after) => {
+    if (!target.sessionId) return moves.moveSession(source, target, after)
+    setPendingRowDrops((ids) => [...ids, source.id])
+    try {
+      return await moves.moveSession(source, target, after)
+    } finally {
+      setPendingRowDrops((ids) => ids.filter((id) => id !== source.id))
+    }
+  }
 
   const SessionBucket = (bucket: {
     chats: ChatItem[]
@@ -1152,7 +1163,7 @@ export function Sidebar(props: Props) {
             </div>}>
               <SidebarProjectDrag projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
                 scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, sectionDialog(), pendingArchive()])}
-                onMoveSession={moves.moveSession} onMoveSection={moves.moveSection}>
+                onMoveSession={moveSession} onMoveSection={moves.moveSection}>
                 {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
               </SidebarProjectDrag>
             </Loading>

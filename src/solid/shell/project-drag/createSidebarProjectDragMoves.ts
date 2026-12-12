@@ -8,9 +8,9 @@ import {
 
 interface Options {
   state: () => SidebarDragState
-  bucketSessionIds: (projectId: string, sectionId: string | null) => string[]
+  bucketSessionIds: (projectId: string, sectionId: string | null, movedId?: string) => string[]
   update: (projectId: string, transform: SectionUpdate) => Promise<boolean>
-  onMovedSection?: (projectId: string, sectionId: string | null, sessionId: string) => void
+  onMovedSection?: (projectId: string, sectionId: string | null, index: number) => void
 }
 
 const NO_BUSY: ReadonlySet<string> = new Set()
@@ -40,14 +40,18 @@ export function createSidebarProjectDragMoves(options: Options) {
         return next
       })
       if (!saved || !applied) return false
-      options.onMovedSection?.(projectId, sectionId, source.id)
     }
 
+    const destination = options.bucketSessionIds(projectId, sectionId, source.id)
+    let ordered = destination
     if (targetId) {
       const latest = sessionOrderSnapshot()
-      const sorted = sortSessionIds(latest, options.bucketSessionIds(projectId, sectionId))
-      commitSessionOrder(rankSessionAt(latest, sorted, source.id, targetId, after))
+      const sorted = sortSessionIds(latest, destination)
+      const committed = commitSessionOrder(rankSessionAt(latest, sorted, source.id, targetId, after))
+      // The rendered group can still be in recency order until Solid flushes.
+      if (differentSection) ordered = sortSessionIds(committed, destination)
     }
+    if (differentSection) options.onMovedSection?.(projectId, sectionId, ordered.indexOf(source.id))
     return true
   }
 
