@@ -6,6 +6,9 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    project_bound_folders: "関連付けた作業ディレクトリ（{{count}}）",
+    project_work_empty_hint: "プロジェクトのチャットで最初のタスクを説明し、ボードへの追加を依頼してください。",
+    project_work_deadline_as_of: "スナップショットの時刻",
     development_9ec42862: "開発",
     troubleshooting_0793d14f: "トラブルシューティング",
     analysis_2af437d3: "分析",

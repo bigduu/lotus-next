@@ -118,7 +118,7 @@ test("Command palette keeps IME candidates local, switches the current root and 
   const search = page.getByPlaceholder("搜索会话或操作…")
   const dialog = page.getByRole("dialog", { name: "搜索会话或操作…", exact: true })
   await expect(search).toBeFocused()
-  const optionTitles = ["新建对话", "系统设置", "Command main", "中文会话一", "中文会话二"]
+  const optionTitles = ["新建对话", "系统设置", "定位输入框", "Command main", "中文会话一", "中文会话二"]
   await expect(dialog.getByRole("option")).toHaveText(optionTitles)
   const selected = dialog.locator('[role="option"][aria-selected="true"]')
   await expect(search).toHaveAttribute("aria-activedescendant", await selected.getAttribute("id") ?? "")

@@ -682,6 +682,18 @@ test("user-to-final duration and tokens stay with the completed turn after reloa
   const expectStats = async () => {
     await expect(divider).toHaveAccessibleName("处理了 26秒 · 1 次工具调用 · 1,234 个 token")
     await expect(stats("direct-reply")).toHaveText("320 个 token")
+    const row = transcript.locator('[data-message-row="direct-reply"]')
+    const answer = (await row.locator('[data-message-role="assistant"]').boundingBox())!
+    const usage = (await stats("direct-reply").boundingBox())!
+    const actions = (await row.locator("[data-message-actions]").boundingBox())!
+    expect(usage.y).toBeGreaterThanOrEqual(answer.y + answer.height)
+    expect(usage.x).toBeCloseTo(answer.x, 0)
+    if (testInfo.project.name === "desktop-chromium") {
+      expect(actions.x).toBeGreaterThanOrEqual(answer.x + answer.width)
+      expect(actions.y + actions.height).toBeLessThanOrEqual(usage.y)
+    } else {
+      expect(actions.y).toBeGreaterThanOrEqual(usage.y + usage.height)
+    }
     await expect(stats("old-reply")).toHaveCount(0)
     await expect(stats("tool-reply")).toHaveCount(0)
   }

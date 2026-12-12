@@ -109,7 +109,8 @@ type Props = {
   onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
   onOpenOnboarding?: () => void
-  onOpenSettings: () => void
+  onOpenSettings: (opener: HTMLButtonElement) => void
+  onOpenPalette?: (opener: HTMLElement) => void
   onOpenWorktrees?: () => void
   onError: (error: unknown) => void
 }
@@ -1124,7 +1125,7 @@ export function Sidebar(props: Props) {
           color: "var(--sidebar-foreground)",
         }}
         class={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-[84%] max-w-xs flex-col bg-sidebar transition-transform md:static md:w-[var(--sidebar-w)] md:max-w-none md:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 flex w-[84%] max-w-xs flex-col bg-sidebar sidebar-drawer md:static md:w-[var(--sidebar-w)] md:max-w-none md:translate-x-0",
           props.open ? "translate-x-0" : "-translate-x-full",
           props.activeProjectWorkId && !props.open && "max-md:invisible",
           props.collapsed && "md:hidden",
@@ -1134,7 +1135,7 @@ export function Sidebar(props: Props) {
           <BrandMark class="size-7" />
           <span data-slot="sidebar-title" class="flex-1 text-base font-semibold tracking-tight">Bodhi</span>
           <Button size="icon" variant="ghost" class="size-8 text-muted-foreground"
-            aria-label={text("collapse_sidebar_bb0b6e36")} onClick={() => props.mobile ? props.onDismiss() : props.onToggleCollapse()}>
+            aria-label={text("collapse_sidebar_bb0b6e36")} title={text("collapse_sidebar_bb0b6e36")} onClick={() => props.mobile ? props.onDismiss() : props.onToggleCollapse()}>
             <Show when={props.mobile} fallback={<PanelLeftClose class="size-4" />}><X class="size-4" /></Show>
           </Button>
         </div>
@@ -1191,10 +1192,10 @@ export function Sidebar(props: Props) {
           <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
             <FolderClosed class="size-4" />{text("manage_projects_302f96cf")}
           </Button>
-          <Show when={!projectMode()}>
+          <Show when={boardProjects().length > 0}>
             <DropdownMenu>
               <DropdownMenuTrigger as={Button} ref={(element: HTMLButtonElement) => { boardMenuTrigger = element }}
-                variant="ghost" class="w-full justify-start gap-2" disabled={boardProjects().length === 0}>
+                variant="ghost" class="w-full justify-start gap-2">
                 <Kanban class="size-4" aria-hidden="true" />{text("project_work_choose_board")}
               </DropdownMenuTrigger>
               <DropdownMenuContent class="min-w-40" onCloseAutoFocus={openBoardAfterProjectChoice}>
@@ -1218,7 +1219,15 @@ export function Sidebar(props: Props) {
               onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
               onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
-              class="border-border bg-background py-1.5 pl-8 pr-8 shadow-none" />
+              class={cn("border-border bg-background py-1.5 pl-8 shadow-none", !props.mobile && props.onOpenPalette && !search() ? "pr-16" : "pr-8")} />
+            <Show when={!props.mobile && props.onOpenPalette && !search()}>
+              <button type="button" title={text("search_sessions_or_actions_b2a0f9e8")}
+                aria-label={text("search_sessions_or_actions_b2a0f9e8")} aria-keyshortcuts="Meta+k Control+k"
+                onClick={(event) => props.onOpenPalette?.(event.currentTarget)}
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent">
+                <kbd class="font-sans">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+              </button>
+            </Show>
             <Show when={search()}>
               <button type="button" onClick={clearSearch} aria-label={text("clear_bce23772")}
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
@@ -1227,25 +1236,26 @@ export function Sidebar(props: Props) {
             </Show>
           </div>
         </div>
-        <div class="flex items-center gap-1 px-4">
-          <span class="relative min-w-0 flex-1 text-xs font-medium text-muted-foreground">
-            <span class={props.sections.busy().size ? "invisible" : undefined}>
-              {projectMode() ? text("project_79f326be") : text("recent_997a5e6e")}
-            </span>
-            <Show when={props.sections.busy().size > 0}>
-              <span role="status" class="absolute inset-x-0 top-0 truncate">{text("sidebar_sections_saving")}</span>
-            </Show>
-          </span>
+        <div class="flex items-center gap-1 px-3 pb-1">
+          <div class="sidebar-view" data-project={projectMode() ? "" : undefined}>
+            <button type="button" aria-pressed={projectMode() ? "false" : "true"} onClick={() => { if (projectMode()) changeGrouping() }}
+              aria-label={projectMode() ? text("switch_to_recent_view_fce00dbe") : text("recent_997a5e6e")}>
+              <CalendarDays class="size-3.5 shrink-0" aria-hidden="true" />
+              <span class="truncate">{text("recent_997a5e6e")}</span>
+            </button>
+            <button type="button" aria-pressed={projectMode() ? "true" : "false"} onClick={() => { if (!projectMode()) changeGrouping() }}
+              aria-label={projectMode() ? text("project_79f326be") : text("switch_to_project_view_43561b9a")}>
+              <FolderClosed class="size-3.5 shrink-0" aria-hidden="true" />
+              <Show when={props.sections.busy().size > 0} fallback={<span class="truncate">{text("project_79f326be")}</span>}>
+                <span role="status" class="truncate">{text("sidebar_sections_saving")}</span>
+              </Show>
+            </button>
+          </div>
           <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (
             <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
               aria-label={text("session_delete_start_selection")} title={text("session_delete_start_selection")}
               onClick={deletion().startSelection}><ListChecks class="size-4" aria-hidden="true" /></Button>
           )}</Show>
-          <Button size="sm" variant="ghost" class="text-muted-foreground" onClick={changeGrouping}
-            aria-label={projectMode() ? text("switch_to_recent_view_fce00dbe") : text("switch_to_project_view_43561b9a")}>
-            {projectMode() ? <CalendarDays class="size-4" /> : <FolderClosed class="size-4" />}
-            {projectMode() ? text("recent_997a5e6e") : text("project_79f326be")}
-          </Button>
         </div>
         <Show when={props.deletion?.selection()}>{(selection) => (
           <div class="flex flex-wrap items-center gap-1 px-3">
@@ -1258,7 +1268,7 @@ export function Sidebar(props: Props) {
             </Button>
           </div>
         )}</Show>
-        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <div class="min-h-28 flex-1 overflow-y-auto px-2 pb-3">
           <Show when={props.messageSearchEnabled && searchActive()} fallback={emptySearch()}>
             <SessionContentSearch query={searchText()} emptySessions={emptySearch()}
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
@@ -1326,14 +1336,15 @@ export function Sidebar(props: Props) {
               <GitBranch class="size-4" />{text("worktrees_title")}
             </Button>
           </Show>
-          <Show when={props.onOpenOnboarding}>
-            <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => props.onOpenOnboarding?.()}>
-              <CircleHelp aria-hidden="true" class="size-4" />{text("first_conversation_guide")}
+          <div class="flex items-center gap-1">
+            <Button variant="ghost" class="min-w-0 flex-1 justify-start gap-2" onClick={(event) => { props.onOpenSettings(event.currentTarget); props.onClose() }}>
+              <Cog class="size-4" /><span class="truncate">{text("system_settings_68ea5dd4")}</span>
             </Button>
-          </Show>
-          <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenSettings(); props.onClose() }}>
-            <Cog class="size-4" />{text("system_settings_68ea5dd4")}
-          </Button>
+            <Show when={props.onOpenOnboarding}>
+              <Button variant="ghost" size="icon" aria-label={text("first_conversation_guide")} title={text("first_conversation_guide")}
+                onClick={() => props.onOpenOnboarding?.()}><CircleHelp aria-hidden="true" class="size-4" /></Button>
+            </Show>
+          </div>
         </div>
       </aside>
       <Show when={props.categoryBrowsing && categoryTarget()} keyed>{(target) => (

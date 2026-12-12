@@ -75,3 +75,38 @@ for (const theme of ["light", "dark"] as const) {
     expect(observation.consoleErrors).toEqual([])
   })
 }
+
+test("repeated wide tables and long code share a single frame with local overflow", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "paired viewport and theme matrix")
+  const code = "check --input " + "a".repeat(300)
+  const table = "| A | B | C | D | E | F | G | H |\n|---|---|---|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |"
+  const block = table + "\n\n~~~sh\n" + code + "\n~~~\n\n"
+  const observation = await installArtifactRuntime(page, standaloneScenario, [
+    { id: "wide", role: "assistant", content: block + block + "~~~sh\n" + code, created_at: "2026-09-03T00:00:00Z" },
+  ])
+  await page.goto(standaloneScenario.entryUrl)
+  const markdown = page.locator('[data-message-row="wide"] .assistant-streamdown')
+  await expect(markdown.getByRole("table")).toHaveCount(2)
+  await expect(markdown.locator("pre")).toHaveCount(3)
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme })
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 980 })
+      const result = await markdown.evaluate((root) => {
+        const table = root.querySelector('[data-streamdown="table-wrapper"]')!
+        return {
+          scroll: table.scrollWidth - table.clientWidth,
+          overflow: root.scrollWidth - root.clientWidth,
+          code: Array.from(root.querySelectorAll("pre"), (pre) => pre.textContent),
+          borders: Array.from(root.querySelectorAll('[data-streamdown="code-block-body"], table'), (el) =>
+            getComputedStyle(el).borderTopWidth),
+        }
+      })
+      expect(result.overflow).toBeLessThanOrEqual(1)
+      expect(result.borders).toEqual(Array(5).fill("0px"))
+      expect(result.code).toEqual([code, code, code])
+      if (width === 390) expect(result.scroll).toBeGreaterThan(0)
+    }
+  }
+  expect(observation.pageErrors).toEqual([])
+})

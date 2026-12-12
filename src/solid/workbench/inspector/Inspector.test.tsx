@@ -5,7 +5,7 @@ import type { TokenUsage } from "@shared/types/tokenBudget"
 import { Inspector } from "./Inspector"
 import { ContextUsageDetails, PrefixCacheDetails } from "./UsageDetails"
 
-vi.mock("@lucide/solid", () => ({ ArrowRight: () => null, Copy: () => null, FileDiff: () => null, FolderGit2: () => null, X: () => null }))
+vi.mock("@lucide/solid", () => ({ ArrowRight: () => null, Copy: () => null, FileDiff: () => null, FolderGit2: () => null, ListChecks: () => null, X: () => null }))
 vi.mock("./ActorSnapshotPanel", () => ({ ActorSnapshotPanel: () => null }))
 vi.mock("./GoalSection", () => ({ GoalSection: () => null }))
 

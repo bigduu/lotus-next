@@ -221,6 +221,23 @@ it("allows draft review when the same owner scope certifies a replay revision co
   expect(projectBoardClient.setPlanningMetadata).toHaveBeenCalledTimes(3)
 })
 
+it("preserves the snapshot instant and counts without repeating an empty state in each column", async () => {
+  const empty = { ...page(), project_board_planning_v1: true }
+  empty.data.rows = []
+  empty.data.counts = { todo: 0, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total: 0 }
+  vi.mocked(projectBoardClient.page).mockResolvedValue(empty)
+  await render()
+  expect(document.querySelectorAll("[data-stage]")).toHaveLength(4)
+  expect(document.querySelectorAll("[data-stage] p")).toHaveLength(0)
+  expect(document.body.textContent).toContain("No explicitly linked Work")
+  expect(document.body.textContent).toContain("Describe your first task")
+  const instant = document.querySelector<HTMLTimeElement>("time[title]")!
+  expect(instant.title).toBe(instant.dateTime)
+  expect(instant.textContent).toBe(new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium", timeStyle: "short",
+  }).format(new Date(instant.dateTime)))
+})
+
 it("renders server stages, blocked overlay, cancelled separately, without mutable or draggable status controls", async () => {
   await render(); await click("Board")
   expect(document.querySelector('section[aria-label="Doing"]')?.textContent).toContain("Work 1")

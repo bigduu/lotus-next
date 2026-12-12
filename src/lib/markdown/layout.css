@@ -22,9 +22,10 @@
     max-width: 100%;
   }
 
-  .assistant-streamdown [data-streamdown="table-wrapper"] > div:last-child {
-    max-width: 100%;
+  .assistant-streamdown [data-streamdown="table-wrapper"] {
     overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-inline: contain;
   }
 
   .assistant-streamdown [data-streamdown="table"] {

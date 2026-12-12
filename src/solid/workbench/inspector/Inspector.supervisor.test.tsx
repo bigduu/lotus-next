@@ -14,7 +14,7 @@ vi.mock("./SupervisorManagedSessions", () => ({ SupervisorManagedSessionsPanel: 
   managed.select = untrack(() => onSelectSession)
   return <div data-testid="managed-view" />
 } }))
-vi.mock("@lucide/solid", () => ({ ArrowRight: () => null, Copy: () => null, FileDiff: () => null, FolderGit2: () => null, X: () => null }))
+vi.mock("@lucide/solid", () => ({ ArrowRight: () => null, Copy: () => null, FileDiff: () => null, FolderGit2: () => null, ListChecks: () => null, X: () => null }))
 vi.mock("./GoalSection", () => ({ GoalSection: () => null }))
 
 function dispatch(action: () => void) {

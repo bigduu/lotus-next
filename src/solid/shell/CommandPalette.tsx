@@ -1,4 +1,4 @@
-import { MessageSquare, Plus, Search, Settings } from "@lucide/solid"
+import { MessageSquare, Plus, Search, Settings, SquarePen } from "@lucide/solid"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -16,6 +16,7 @@ export function CommandPalette(props: {
   onSelect: (id: string) => void
   onNewChat: () => void
   onSettings: () => void
+  onFocusComposer?: () => void
   getReturnFocusTarget: () => HTMLElement | null
 }) {
   const text = createUiText()
@@ -26,6 +27,9 @@ export function CommandPalette(props: {
       { key: "new", label: text("new_conversation_6897a8ef"), icon: Plus, run: props.onNewChat },
       { key: "settings", label: text("system_settings_68ea5dd4"), icon: Settings, run: props.onSettings },
     ]
+    if (props.onFocusComposer) {
+      actions.push({ key: "composer", label: text("first_conversation_show_composer"), icon: SquarePen, run: props.onFocusComposer })
+    }
     const sessions: Item[] = []
     for (const chat of props.chats) {
       if (chat.kind === "child" || chat.parentSessionId) continue

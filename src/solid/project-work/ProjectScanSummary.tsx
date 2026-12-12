@@ -32,11 +32,13 @@ export function ProjectScanSummary({ scan }: { scan: ReturnType<typeof createPro
                   <Show when={value().model}>{(model) => (
                     <span class="min-w-0 wrap-anywhere">{text("project_scan_model", { model: model() })}</span>
                   )}</Show>
-                  <span class="tabular-nums">{text("project_scan_usage", {
-                    requests: value().usage.model_requests,
-                    input: value().usage.tokens.prompt_tokens,
-                    output: value().usage.tokens.completion_tokens,
-                  })}</span>
+                  <Show when={value().usage.model_requests || value().usage.tokens.prompt_tokens || value().usage.tokens.completion_tokens}>
+                    <span class="tabular-nums">{text("project_scan_usage", {
+                      requests: value().usage.model_requests,
+                      input: value().usage.tokens.prompt_tokens,
+                      output: value().usage.tokens.completion_tokens,
+                    })}</span>
+                  </Show>
                   <Show when={value().usage.unknown_requests > 0}>
                     <span>{text("project_scan_unknown_usage", { count: value().usage.unknown_requests })}</span>
                   </Show>

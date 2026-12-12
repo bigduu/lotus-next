@@ -1,6 +1,6 @@
 import { Errored } from "solid-js"
 import { render } from "@solidjs/web"
-import { installAssetRecovery, renderBootstrapFailure } from "../runtime/browserEntrySupport"
+import { installAssetRecovery, prepareBootstrapHint, renderBootstrapFailure } from "../runtime/browserEntrySupport"
 import { resolveDefaultBrowserRuntimeConfig } from "../runtime/browserRuntime.ts"
 import { installRuntimeConfig } from "../runtime/runtimeConfig.ts"
 import "./styles.css"
@@ -10,6 +10,7 @@ if (!rootElement) throw new Error("Lotus Next root element is missing.")
 const root = rootElement
 
 installAssetRecovery()
+prepareBootstrapHint()
 
 async function start() {
   // Services read this immutable contract on import.
@@ -29,4 +30,6 @@ async function start() {
   ), root)
 }
 
-void start().catch((error) => renderBootstrapFailure(root, error))
+void start().catch((error) => renderBootstrapFailure(root, error)).finally(() => {
+  document.getElementById("boot")?.remove()
+})
