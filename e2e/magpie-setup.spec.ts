@@ -1,0 +1,205 @@
+import { expect, test, type Page } from "@playwright/test"
+import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { selectSettingsCategory } from "./support/settingsNavigation.js"
+
+async function openProviderSettings(page: Page) {
+  await page.goto(standaloneScenario.entryUrl)
+  const open = page.getByRole("button", { name: "System Settings", exact: true })
+  await open.waitFor({ state: "attached" })
+  const bounds = await open.boundingBox()
+  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
+    await page.getByRole("button", { name: "Menu", exact: true }).click()
+  }
+  await open.click()
+  const settings = page.getByRole("main", { name: "System Settings", exact: true })
+  await selectSettingsCategory(settings, "providers", "Provider")
+  return settings
+}
+
+for (const supported of [true, false]) {
+  test(`Magpie review is explicit and compatible with ${supported ? "new" : "legacy"} Bamboo Hosts`, async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    })
+    await installArtifactRuntime(page, standaloneScenario, [], {
+      bootstrapCapabilities: supported ? ["magpie.handoff.v1"] : [],
+      providerInstancesResponse: supported ? {
+        default_provider_instance_id: null, instances: [], defaults: null, features: { provider_model_ref: true },
+      } : undefined,
+    })
+    const read: string[] = []
+    const writes: unknown[] = []
+    const model = "fixture/model"
+    const digest = "c".repeat(64)
+    if (supported) {
+      // First-run Host allowing model setup in app, exactly as current Bamboo.
+      await page.route("**/api/v1/bamboo/setup/status", (route) =>
+        route.fulfill({ json: { is_complete: false, model_setup_in_app: true, message: "" } }))
+    }
+    await page.route("**/api/v1/bamboo/settings/magpie/handoff", (route) => {
+      read.push(route.request().method())
+      return route.fulfill({ json: {
+        available: true, model, gateway: "http://127.0.0.1:3425", handoff_digest: digest,
+        host_incarnation: "fixture-generation", provider_revision: 6, native_protocols: ["chat", "responses"],
+      } })
+    })
+    await page.route("**/api/v1/bamboo/settings/magpie/handoff/apply", (route) => {
+      writes.push(route.request().postDataJSON())
+      return route.fulfill({ json: { revision: 7, provider_instance_id: "magpie-fixture", chat_binding: "not_requested" } })
+    })
+    const settings = await openProviderSettings(page)
+    const review = settings.getByRole("button", { name: "Review Magpie selection" })
+    if (!supported) {
+      await expect(review).toHaveCount(0)
+      expect(read).toEqual([])
+      expect(writes).toEqual([])
+      return
+    }
+    expect(writes).toEqual([])
+    await review.click()
+    await expect(settings.getByText(`Model: ${model}`)).toBeVisible()
+    const apply = settings.getByRole("button", { name: "Apply Magpie setup" })
+    await expect(apply).toBeDisabled()
+    const protocol = settings.getByLabel("Request protocol")
+    await protocol.selectOption("gemini")
+    const consent = settings.getByLabel("Allow Magpie to translate requests for this protocol")
+    await expect(consent).not.toBeChecked()
+    await expect(apply).toBeDisabled()
+    await consent.check()
+    await expect(settings.getByLabel("Use this provider as the default for chat")).not.toBeChecked()
+    expect(writes).toEqual([])
+    await apply.click()
+    await expect(settings.getByText("Magpie provider saved. The chat default did not change.")).toBeVisible()
+    expect(read.every(method => method === "GET")).toBe(true)
+    expect(read.length).toBeGreaterThan(0)
+    expect(writes).toEqual([{
+      host_incarnation: "fixture-generation", expected_revision: 6, handoff_digest: digest,
+      protocol: "gemini", use_for_chat: false, allow_translation: true,
+    }])
+  })
+}
+
+test("home announces model selection and invalidates the review when Magpie changes or turns off", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], {
+    bootstrapCapabilities: ["magpie.handoff.v1"],
+    providerInstancesResponse: { default_provider_instance_id: null, instances: [], defaults: null, features: {} },
+  })
+  await page.route("**/api/v1/bamboo/setup/status", (route) =>
+    route.fulfill({ json: { is_complete: false, model_setup_in_app: true, message: "" } }))
+  const writes: unknown[] = []
+  const a = { model: "fixture/first", handoff_digest: "a".repeat(64) }
+  const b = { model: "fixture/next", handoff_digest: "b".repeat(64) }
+  let picked: typeof a | undefined
+  let active = false
+  let removals = 0
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff", (route) => route.fulfill({
+    json: {
+      available: !!picked, gateway: "http://127.0.0.1:3425",
+      host_incarnation: "fixture-generation", provider_revision: 6,
+      native_protocols: ["responses"], ...picked,
+      ...(active ? { active_provider_instance_id: "magpie-existing" } : {}),
+    },
+  }))
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff/apply", (route) => {
+    writes.push(route.request().postDataJSON())
+    return route.fulfill({ json: { revision: 7, provider_instance_id: "magpie-fixture", chat_binding: "bound" } })
+  })
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff/disconnect", (route) => {
+    removals += 1
+    active = false
+    return route.fulfill({ json: { revision: 7, provider_instance_id: "magpie-existing", chat_binding: "restored", may_still_route: true } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const entry = page.getByRole("button", { name: "Review Magpie selection" })
+  const shell = page.locator('[data-slot="chat-shell"]')
+  await expect(shell).toBeVisible()
+  const beforeNotice = await shell.boundingBox()
+  picked = a
+  await expect(page.getByText(/Magpie selected fixture\/first/)).toBeVisible()
+  expect(await shell.boundingBox()).toEqual(beforeNotice)
+  await entry.click()
+  const dialog = page.getByRole("dialog", { name: "Review Magpie selection" })
+  await expect(dialog.getByText("Model: fixture/first")).toBeVisible()
+  await expect(dialog).toHaveCSS("overflow-y", "auto")
+  expect(await dialog.evaluate((element) => {
+    const style = getComputedStyle(element)
+    const maxHeightRatio = Number.parseFloat(style.maxHeight) / window.innerHeight
+    return Math.round(maxHeightRatio * 100)
+  })).toBe(page.viewportSize()!.width < 640 ? 90 : 85)
+  const apply = dialog.getByRole("button", { name: "Apply Magpie setup" })
+  await expect(apply).toBeEnabled()
+  picked = b
+  await expect(dialog.getByRole("alert")).toHaveText("The host or selection changed. Review again before applying.")
+  await expect(apply).toHaveCount(0)
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText(/Magpie selected fixture\/next/)).toBeVisible()
+  expect(writes).toEqual([])
+  await entry.click()
+  await expect(dialog.getByText("Model: fixture/next")).toBeVisible()
+  picked = undefined
+  await expect(apply).toHaveCount(0)
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(entry).toHaveCount(0)
+  expect(writes).toEqual([])
+  active = true
+  await page.getByRole("button", { name: "Review Magpie removal" }).click()
+  const removal = page.getByRole("dialog", { name: "Review Magpie removal" })
+  await removal.getByRole("button", { name: "Remove Magpie’s default chat binding" }).click()
+  expect(removals).toBe(0)
+  await removal.getByRole("button", { name: "Confirm removal" }).click()
+  await expect(removal.getByText("Magpie is no longer the default for new chats.")).toBeVisible()
+  expect(removals).toBe(1)
+})
+
+test("a committed home review refreshes the provider store after the dialog closes", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+  })
+  const empty = { default_provider_instance_id: null, instances: [], defaults: null, features: {} }
+  await installArtifactRuntime(page, standaloneScenario, [], {
+    bootstrapCapabilities: ["magpie.handoff.v1"], providerInstancesResponse: empty,
+  })
+  await page.route("**/api/v1/bamboo/setup/status", (route) =>
+    route.fulfill({ json: { is_complete: false, model_setup_in_app: true, message: "" } }))
+  let committed = false
+  let refreshed = 0
+  let started = false
+  let finish!: () => void
+  const release = new Promise<void>((resolve) => { finish = resolve })
+  await page.route("**/api/v1/bamboo/settings/provider-instances", (route) => {
+    if (committed) refreshed += 1
+    return route.fulfill({ json: empty })
+  })
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff", (route) => route.fulfill({
+    json: {
+      available: true, model: "fixture/review", gateway: "http://127.0.0.1:3425",
+      handoff_digest: "f".repeat(64), host_incarnation: "fixture-generation",
+      provider_revision: 6, native_protocols: ["chat"], reviewed: committed,
+    },
+  }))
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff/apply", async (route) => {
+    started = true
+    await release
+    committed = true
+    await route.fulfill({ json: { revision: 7, provider_instance_id: "magpie-fixture", chat_binding: "bound" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "Review Magpie selection" }).click()
+  const dialog = page.getByRole("dialog", { name: "Review Magpie selection" })
+  try {
+    await dialog.getByRole("button", { name: "Apply Magpie setup" }).click()
+    await expect.poll(() => started).toBe(true)
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  } finally {
+    finish()
+  }
+  await expect.poll(() => refreshed).toBeGreaterThan(0)
+})
