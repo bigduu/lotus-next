@@ -18,7 +18,7 @@ import { createSidebarContextMenu } from "./createSidebarContextMenu"
 import { createSessionTitleMotion } from "./createSessionTitleMotion"
 import { SessionRunningIndicator } from "./SessionRunningIndicator"
 import { createUiText } from "./uiText"
-import { WorktreeStateBadge } from "./WorktreeStateBadge"
+import { WorktreeStateBadge, worktreeStateLabel } from "./WorktreeStateBadge"
 
 const actionsButtonClass = [
   "mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
@@ -61,6 +61,7 @@ export function SessionRow(props: {
   const unreadId = createUniqueId()
   const runningId = createUniqueId()
   const failureId = createUniqueId()
+  const checkoutId = createUniqueId()
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
   const context = createSidebarContextMenu(() => !props.selection)
@@ -93,7 +94,7 @@ export function SessionRow(props: {
     ? props.chat.lastRunError?.trim() || text("session_last_run_failed_hint")
     : undefined
   const description = createMemo(() =>
-    [props.unread ? unreadId : null, running() ? runningId : null, runFailed() ? failureId : null]
+    [props.unread ? unreadId : null, running() ? runningId : null, runFailed() ? failureId : null, props.mergeState ? checkoutId : null]
       .filter(Boolean).join(" ") || undefined,
   )
 
@@ -214,7 +215,12 @@ export function SessionRow(props: {
               <SidebarUnreadDot besideIcon={running() || props.chat.pinned} />
             </Show>
           </span>
-          <span ref={animateTitle} data-session-title="" class="min-w-0 flex-1 truncate">{props.chat.title || text("new_session_c57c30bc")}</span>
+          <span class="min-w-0 flex-1">
+            <span ref={animateTitle} data-session-title="" class="block truncate">{props.chat.title || text("new_session_c57c30bc")}</span>
+            <Show when={props.active && props.mergeState}>{(merge) => (
+              <span aria-hidden="true" class="line-clamp-2 wrap-anywhere text-xs font-normal text-muted-foreground">{worktreeStateLabel(merge(), text)}</span>
+            )}</Show>
+          </span>
         </button>
         <Show when={props.unread}>
           <span id={unreadId} class="sr-only">{text("unread_messages_519491f4")}</span>
@@ -226,10 +232,7 @@ export function SessionRow(props: {
           <span id={failureId} class="sr-only">{text("session_last_run_failed_hint")}</span>
         </Show>
         <Show when={props.mergeState}>{(merge) => (
-          <span class={merge().state === "merged" || merge().state === "in_progress"
-            ? undefined : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 transition-opacity"}>
-            <WorktreeStateBadge merge={merge()} running={running() && !props.activityUnconfirmed} />
-          </span>
+          <WorktreeStateBadge id={checkoutId} merge={merge()} running={running() && !props.activityUnconfirmed} />
         )}</Show>
         <Show when={!props.selection}>{props.dragHandle}</Show>
         <Show when={mountActions()} fallback={

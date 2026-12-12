@@ -773,7 +773,7 @@ export function Sidebar(props: Props) {
             <SessionRow
               chat={entry()}
               priority={bucket.priority}
-              mergeState={mergeStateFor(mergeStates(), entry().config?.workspacePath)}
+              mergeState={mergeStateFor(mergeStates(), sessionProjectId(), entry().config?.workspacePath)}
               active={props.currentSessionId === entry().id}
               unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
               running={running()}

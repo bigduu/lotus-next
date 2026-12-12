@@ -77,7 +77,7 @@ function sectionBackend(initialSidebar: "saved" | "empty" | "uninitialized" = "s
 type SectionBackend = ReturnType<typeof sectionBackend>
 
 async function installSectionFixture(page: Page, options: {
-  bootstrapCapabilities?: string[]
+  bootstrapCapabilities?: string[]; sessionFeatures?: string[]
   backend?: SectionBackend; initialSidebar?: "saved" | "empty" | "uninitialized"; legacyPreferences?: Preferences
 } = {}) {
   const backend = options.backend ?? sectionBackend(options.initialSidebar)
@@ -153,7 +153,7 @@ async function installSectionFixture(page: Page, options: {
       const kind = url.searchParams.get("kind")
       const root = url.searchParams.get("root_session_id")
       const selected = fixtureSessions.filter((item) => (!kind || item.kind === kind) && (!root || item.root_session_id === root))
-      return route.fulfill({ json: { sessions: selected, total: selected.length, limit: 200, offset: 0 } })
+      return route.fulfill({ json: { sessions: selected, total: selected.length, limit: 200, offset: 0, features: options.sessionFeatures } })
     }
     const session = fixtureSessions.find((item) => path === `/api/v1/sessions/${item.id}`)
     if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
@@ -1920,4 +1920,34 @@ test("Quick task takes the foreground Project when the previous chat is hidden",
   await page.getByRole("button", { name: "Project Beta 看板", exact: true }).click()
   await expect(page.locator("header h1")).toContainText("Alpha current")
   await expect(entry).toContainText("Project Beta")
+})
+
+test("checkout badges distinguish main and base tip without hover or focus", async ({ page }, info) => {
+  const { fixtureSessions } = await installSectionFixture(page, { sessionFeatures: ["worktree_merge_state"] })
+  const worktrees = [
+    { path: "/tree", state: "primary", reason: "base_tip" },
+    { path: "/repo", state: "primary", reason: "main_checkout" },
+    { path: "/other", state: "unknown", reason: "base_unreadable" },
+  ]
+  worktrees.forEach(({ path }, index) => Object.assign(fixtureSessions[index]!, { workspace_path: path }))
+  const reads: string[] = []
+  await page.route("**/api/v1/projects/*/worktrees/merge-state", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/")[4]!
+    reads.push(id)
+    return route.fulfill({ json: { repositories: id === alphaId ? [{ base_ref: "origin/dev", worktrees }] : [] } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("banner").getByRole("heading", { name: "Alpha current" })).toBeVisible()
+  await openSidebar(page, info.project.name === "phone-chromium")
+  const alpha = project(page, alphaId)
+  const badges = alpha.locator("[data-worktree-state]")
+  await expect(badges).toHaveCount(3)
+  await expect.poll(() => badges.evaluateAll((nodes) =>
+    nodes.filter((node) => node.checkVisibility({ checkOpacity: true })).length)).toBe(3)
+  const active = row(alpha, "all-surface-session")
+  await expect(active.getByText("工作树提交与 origin/dev 相同", { exact: true })).toBeVisible()
+  await expect(active.getByRole("button", { name: "Alpha current", exact: true })).toHaveAccessibleDescription(/工作树提交与 origin\/dev 相同/)
+  await expect(row(alpha, "alpha-unsectioned").getByRole("img", { name: "主检出目录" })).toBeVisible()
+  await expect(row(alpha, "alpha-search").getByRole("img", { name: "无法判断合并状态" })).toBeVisible()
+  expect(reads.filter((id) => id === alphaId)).toHaveLength(1)
 })
