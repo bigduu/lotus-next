@@ -22,6 +22,17 @@ describe("English UI localization", () => {
     }
   })
 
+  it("localizes startup recovery in every supported language", async () => {
+    const keys = ["startup_failed", "startup_recovery_hint", "startup_reload", "startup_reset_layout", "startup_reset_failed"] as const
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      for (const key of keys) {
+        expect(uiText(key), locale).toBeTruthy()
+        if (locale !== "en-US") expect(uiText(key), locale).not.toBe(uiEnUs[key])
+      }
+    }
+  })
+
   it("localizes model discovery guidance in every supported locale", async () => {
     const keys = [
       "provider_discovery_authentication",

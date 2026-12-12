@@ -1,5 +1,10 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "startup_failed": "Lotus Next could not start",
+  "startup_recovery_hint": "Try reloading first. Reset layout restores the default workbench and environment panels for all conversations on this server. Your messages and drafts stay intact.",
+  "startup_reload": "Reload",
+  "startup_reset_layout": "Reset layout",
+  "startup_reset_failed": "Could not reset the layout. Check browser storage and try again.",
   "workbench_closed_after_error": "The workbench closed because it couldn’t load. You can reopen it from the chat header.",
   "magpie_pending_notice": "Magpie selected {{v0}}. Review it before Bamboo uses it.",
   "magpie_pending_dismiss": "Later",
