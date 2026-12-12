@@ -39,13 +39,7 @@
 .assistant-streamdown [data-streamdown="code-block"] {
   border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
   border-radius: var(--radius);
-  overflow: hidden;
   margin-block: .75rem;
-}
-
-.assistant-streamdown [data-streamdown="table-wrapper"] {
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
 }
 
 .assistant-streamdown [data-streamdown="table"] {
@@ -66,7 +60,10 @@
   font-weight: 600;
   background: var(--sidebar);
 }
-.assistant-streamdown [data-streamdown="code-block"] { background: var(--background); }
+.assistant-streamdown [data-streamdown="code-block"] {
+  overflow: hidden;
+  background: var(--background);
+}
 .assistant-streamdown [data-streamdown="code-block-header"] {
   color: var(--muted-foreground);
   background: var(--sidebar);
