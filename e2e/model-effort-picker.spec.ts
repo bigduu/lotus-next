@@ -228,7 +228,7 @@ test("saved-session restoration completes before the picker test edits its draft
   let restorationChecks = 0
   const { observation, patches } = await setup(page, async () => {
     restorationChecks += 1
-    await expect(toolbar.getByRole("combobox", { name: "权限模式", exact: true })).toBeVisible()
+    await expect(toolbar.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeVisible()
     await expect(savedPermission).toHaveCount(0)
     await expect(toolbar.getByTestId("model-effort-picker")).toBeVisible()
     await expect(page.getByRole("banner")).not.toContainText(mainTitle)
@@ -236,9 +236,9 @@ test("saved-session restoration completes before the picker test edits its draft
     await expectComposerText(input, "")
   })
   expect(restorationChecks).toBe(1)
-  await expect(savedPermission.getByRole("combobox", { name: "权限模式", exact: true })).toBeVisible()
+  await expect(savedPermission.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeVisible()
   await expect(toolbar.getByTestId("model-effort-picker")).toBeVisible()
-  await expect(page.getByRole("banner").getByRole("combobox", { name: "权限模式", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("banner").getByRole("combobox", { name: /^权限模式(?: · .+)?$/ })).toHaveCount(0)
   await expect(page.getByRole("banner").getByTestId("model-effort-picker")).toHaveCount(0)
   await input.fill(draft)
   await expectComposerText(input, draft)
@@ -298,7 +298,7 @@ test("the toolbar keeps the model name readable when the provider prefix cannot 
     await page.evaluate(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
     await page.reload()
     const picker = modelEffortPicker(page)
-    await expect(picker).toHaveAccessibleDescription(/auto\/deepseek-flash/)
+    await expect(picker).toHaveAccessibleName(/auto\/deepseek-flash/)
     for (const [width, wideFont] of [[1000, false], [390, false], [390, true]] as const) {
       await page.setViewportSize({ width, height: 720 })
       // Exercise wider glyphs even on hosts where the default system font fits.
@@ -351,7 +351,8 @@ for (const width of [390, 820, 1440]) {
     const max = english ? "Max" : "最大"
     const ultra = "Ultra"
     await expect(picker).toHaveAttribute("title", `${alternateModel} · ${max}`)
-    await expect(picker).toHaveAccessibleDescription(`${alternateModel} · Fixture provider ${max}`)
+    await expect(picker).toHaveAccessibleName(`${english ? "Model and reasoning effort" : "模型与推理强度"} · ${alternateModel} · ${max}`)
+    await expect(picker).toHaveAccessibleDescription("Fixture provider")
     await expect(usage).toHaveAttribute("title", /62%/)
     await expect(usage).toHaveAttribute("title", /100%/)
     if (width === 1440) {
@@ -418,7 +419,8 @@ for (const width of [390, 820, 1440]) {
     const operationsBeforeUltra = operations.length
     await slider.press("End")
     await expect(picker).toHaveAttribute("title", `${alternateModel} · ${ultra}`)
-    await expect(picker).toHaveAccessibleDescription(`${alternateModel} · Fixture provider ${ultra}`)
+    await expect(picker).toHaveAccessibleName(`${english ? "Model and reasoning effort" : "模型与推理强度"} · ${alternateModel} · ${ultra}`)
+    await expect(picker).toHaveAccessibleDescription("Fixture provider")
     await expect(slider).toHaveAttribute("aria-valuetext", ultra)
     expect(main.reasoning_effort).toBe("max")
     expect(operations).toHaveLength(operationsBeforeUltra + 1)

@@ -233,7 +233,7 @@ for (const grouping of ["Project", "Recent"]) {
       }
       await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
       await revealComposerSettings(page)
-      await expect(page.getByRole("button", { name: "选择项目", exact: true })).toHaveText("Project Alpha")
+      await expect(page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })).toHaveText("Project Alpha")
       await expect(page.getByText("项目目录 · /workspace/project-alpha", { exact: true })).toBeVisible()
       if (info.project.name !== "tablet-chromium") {
         await info.attach("New Chat destination", {
@@ -247,7 +247,7 @@ for (const grouping of ["Project", "Recent"]) {
         await page.getByRole("button", { name: "切换为最近视图", exact: true }).click()
         if (phone) await page.keyboard.press("Escape")
         await revealComposerSettings(page)
-        await expect(page.getByRole("button", { name: "选择项目", exact: true })).toHaveText("Project Alpha")
+        await expect(page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })).toHaveText("Project Alpha")
         if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
       }
       expect(requests).toEqual([])
@@ -284,7 +284,7 @@ for (const destination of ["archived", "missing", "unconfigured", "explicitly un
     await page.getByRole("button", { name: "新建会话", exact: true }).click()
     await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
     await revealComposerSettings(page)
-    const picker = page.getByRole("button", { name: "选择项目", exact: true })
+    const picker = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
     if (destination === "explicitly unassigned") {
       await expect(picker).toHaveText("Project Alpha")
       await picker.click()

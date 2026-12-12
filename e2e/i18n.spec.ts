@@ -31,7 +31,7 @@ for (const initial of ["zh-CN", "en-US"]) {
     const english = initial === "en-US"
     const input = page.getByRole("textbox", { name: english ? "Messages" : "消息", exact: true })
     await expect(input).toBeVisible()
-    const modelPicker = page.getByRole("button", { name: english ? "Model and reasoning effort" : "模型与推理强度", exact: true })
+    const modelPicker = page.getByRole("button", { name: english ? /^Model and reasoning effort · .+$/ : /^模型与推理强度 · .+$/ })
     await expect(modelPicker).toBeVisible()
     await expect(modelPicker).toContainText("fixture-model")
     await input.fill("中文 IME draft <code>const x = 1</code>")

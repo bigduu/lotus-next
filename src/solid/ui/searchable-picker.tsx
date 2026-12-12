@@ -25,6 +25,7 @@ export function SearchablePicker(props: {
   onSelect: (value: string) => void
   disabled?: boolean
   selectedLabel?: string
+  includeValueInLabel?: boolean
   title?: string
   leadingIcon?: JSX.Element
   triggerClass?: string
@@ -84,8 +85,9 @@ export function SearchablePicker(props: {
 
   return (
     <Popover open={open()} onOpenChange={setOpen} placement={props.placement ?? "bottom-start"} fitViewport>
-      <PopoverTrigger id={props.id} type="button" aria-label={props.label} title={props.title ?? selected()?.detail}
-        aria-describedby={props.value ? selectionId : undefined} disabled={props.disabled || !props.options.length}
+      <PopoverTrigger id={props.id} type="button" title={props.title ?? selected()?.detail}
+        aria-label={props.includeValueInLabel && choiceLabel() !== props.label ? `${props.label} · ${choiceLabel()}` : props.label}
+        aria-describedby={props.value && !props.includeValueInLabel ? selectionId : undefined} disabled={props.disabled || !props.options.length}
         class={props.triggerClass ?? "button-interaction flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md border bg-background px-3 py-1 text-start text-sm outline-none hover:bg-accent disabled:opacity-50"}>
         {props.leadingIcon}
         <span id={selectionId} class="min-w-0 flex-1 truncate">{choiceLabel()}</span>

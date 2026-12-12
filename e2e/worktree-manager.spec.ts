@@ -128,13 +128,13 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
   expect(bindings).toEqual([{ path: target }])
   await revealComposerSettings(page)
   await expect(page.getByRole("button", { name: "task", exact: true }).and(page.getByTitle(target, { exact: true }))).toBeVisible()
-  await expect(page.getByRole("button", { name: "会话工作区", exact: true })).toContainText("当前工作区")
+  await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toContainText("当前工作区")
 
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
   await page.keyboard.press("Control+k")
   await page.getByRole("option", { name: "新建对话", exact: true }).click()
   await revealComposerSettings(page)
-  await expect(page.getByRole("button", { name: "会话工作区", exact: true })).toContainText("新建 worktree")
+  await expect(page.getByRole("button", { name: "会话工作区 · 新建 worktree", exact: true })).toContainText("新建 worktree")
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
 
   await openManager()

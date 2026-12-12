@@ -134,7 +134,7 @@ async function retained(page: Page) {
   await expect(page.getByText("Keep the original workspace and project context", { exact: true })).toBeVisible()
   await expect(page.getByText("Retained result: use the existing configuration", { exact: true })).toBeVisible()
   await expect(page.getByTestId("model-effort-picker")).toContainText(/fixture.model/i)
-  await expect(page.getByRole("combobox", { name: "Permission mode", exact: true })).toHaveText("Default")
+  await expect(page.getByRole("combobox", { name: /^Permission mode · .+$/ })).toHaveText("Default")
 }
 async function screenshot(page: Page, info: TestInfo, name: string) {
   await expect(page.locator("html")).toHaveJSProperty("scrollWidth", page.viewportSize()!.width)
@@ -235,7 +235,7 @@ test("current Sessions change permission modes without automatically probing mig
   await retained(page)
   await expect(page.locator("[data-session-execution-blocked]")).toHaveCount(0)
   expect(f.assessReads).toBe(0)
-  const permission = page.getByRole("combobox", { name: "Permission mode", exact: true })
+  const permission = page.getByRole("combobox", { name: /^Permission mode · .+$/ })
   await expect(permission).toHaveText("Default")
   await permission.click()
   await page.getByRole("option", { name: "Auto", exact: true }).click()

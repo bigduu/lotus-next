@@ -124,6 +124,7 @@ describe("Solid PermissionModeControl", () => {
     await click("Enable Auto")
     await settleChat()
     expect(patch).toHaveBeenCalledExactlyOnceWith("a", "auto", '"7"', true)
+    expect(selector().getAttribute("aria-label")).toBe("Permission mode · Auto")
     expect(selectedMode()).toBe("auto")
   })
 
@@ -264,7 +265,7 @@ describe("Solid PermissionModeControl", () => {
   it("starts unavailable until a detail GET confirms support, mode and ETag", async () => {
     const pending = deferred<SessionPermissionSnapshot>(); read.mockReturnValueOnce(pending.promise)
     await mount()
-    expect(selector().getAttribute("aria-label")).toBe("Permission mode")
+    expect(selector().getAttribute("aria-label")).toBe(`Permission mode · ${selector().textContent?.trim()}`)
     expect(selector().disabled).toBe(true); expect(selectedMode()).toBe("")
     expect(patch).not.toHaveBeenCalled()
     await settleChat(async () => { pending.resolve(snapshot()); await pending.promise })
@@ -425,7 +426,7 @@ describe("Solid PermissionModeControl", () => {
   it("localizes risk and error text while keeping all three explicit mode names", async () => {
     await changeLocale("zh-CN")
     await mount(); await choose("auto")
-    expect(selector().getAttribute("aria-label")).toBe("权限模式")
+    expect(selector().getAttribute("aria-label")).toBe("权限模式 · Default")
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("为当前会话启用 Auto？")
     expect(button("启用 Auto")).toBeTruthy(); expect(button("取消")).toBeTruthy()
   })

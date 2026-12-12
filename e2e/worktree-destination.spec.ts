@@ -198,10 +198,10 @@ test("uses saved destination scopes and a browsed one-off root in Worktree Manag
 
 async function openChatWorktree(page: Page, project: RegExp) {
   await revealComposerSettings(page)
-  await page.getByRole("button", { name: "选择项目", exact: true }).click()
+  await page.getByRole("button", { name: /^选择项目(?: · .+)?$/ }).click()
   await page.getByRole("option", { name: project }).click()
   await revealComposerSettings(page)
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   const workspace = page.getByRole("dialog", { name: "会话工作区", exact: true })
   await workspace.getByRole("button", { name: "新建 worktree", exact: true }).click()
   return workspace

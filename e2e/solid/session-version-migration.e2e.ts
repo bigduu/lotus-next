@@ -267,7 +267,7 @@ for (const mode of ["current", "busy", "unsupported"] as const) {
     const f = await fixture(page, baseURL, mode)
     if (mode === "current") {
       expect(f.reads).toBe(0)
-      const permission = page.locator('[data-slot="select-trigger"][aria-label="Permission mode"]')
+      const permission = page.getByRole("combobox", { name: /^Permission mode · .+$/ })
       await expect(permission).toHaveText("Default")
       await permission.click()
       await page.getByRole("option", { name: "Auto", exact: true }).click()

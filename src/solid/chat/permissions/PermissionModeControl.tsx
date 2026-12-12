@@ -30,7 +30,7 @@ export function NewSessionPermissionControl() {
   onSettled(() => { void newSessionPermissionStore.getState().refresh() })
   return (
     <div class="flex min-w-0 items-center" data-permission-scope="new-session" title={text(`help.${mode()}`)}>
-      <Select selectOnly options={options} label={text("label")} value={mode()} size="sm" placement="top-start"
+      <Select selectOnly includeValueInLabel options={options} label={text("label")} value={mode()} size="sm" placement="top-start"
         leadingIcon={<ShieldAlert aria-hidden="true" class={cn("size-4 shrink-0", mode() === "auto" ? "text-amber-500" : "text-muted-foreground")} />}
         class={cn(controlClass, mode() === "auto" && "text-amber-700 dark:text-amber-400")}
         onValueChange={(value) => {
@@ -71,7 +71,7 @@ export function PermissionModeControl(props: { sessionId: string; title: string 
   return (
     <section ref={(element) => { control = element }} data-variant="composer" aria-label={text("section")}
       title={[help(), error()].filter(Boolean).join(" ")} class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-      <Select selectOnly options={options} label={text("label")} value={confirmed() ? mode() ?? "" : ""} size="sm" placement="top-start"
+      <Select selectOnly includeValueInLabel options={options} label={text("label")} value={confirmed() ? mode() ?? "" : ""} size="sm" placement="top-start"
         leadingIcon={<ShieldAlert aria-hidden="true" class={cn("size-4 shrink-0", confirmed() && mode() === "auto" ? "text-amber-500" : "text-muted-foreground")} />}
         placeholder={text(request()?.status === "unsupported" ? "unavailable" : busy() ? "loading" : "unconfirmed")}
         class={cn(controlClass, "disabled:opacity-70", confirmed() && mode() === "auto" && "text-amber-700 dark:text-amber-400")}

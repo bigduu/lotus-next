@@ -112,38 +112,35 @@ async function openModels() {
 describe("ModelEffortPicker effort", () => {
   it("describes the authoritative model, provider, and effort", () => {
     const picker = renderPicker()
-    const descriptionIds = picker.trigger().getAttribute("aria-describedby")?.split(/\s+/) ?? []
-    expect(descriptionIds).toHaveLength(3)
-    const descriptions = descriptionIds.map((id) => document.getElementById(id))
-    expect(descriptions.every((element) => element?.tagName === "SPAN")).toBe(true)
-    expect(descriptions.map((element) => element?.textContent)).toEqual(["gpt-6-sol", " · Fixture", "高"])
-
+    const provider = () => document.getElementById(picker.trigger().getAttribute("aria-describedby")!)?.textContent
+    expect(provider()).toBe("Fixture")
+    expect(picker.trigger().getAttribute("aria-label")).toBe("模型与推理强度 · gpt-6-sol · 高")
     picker.rerender({ model: "gpt-5.6-sol", value: "max" })
-    expect(descriptions.map((element) => element?.textContent)).toEqual(["gpt-5.6-sol", " · Fixture", "最大"])
+    expect(provider()).toBe("Fixture")
+    expect(picker.trigger().getAttribute("aria-label")).toBe("模型与推理强度 · gpt-5.6-sol · 最大")
   })
 
-  it("keeps complete long model and mode names in the trigger description and tooltip", () => {
+  it("keeps complete long model and mode names in the trigger name and tooltip", () => {
     const model = "synthetic-provider.analysis-model-with-a-long-responsive-name"
     const picker = renderPicker({
       model, modelGroups: [{ provider: "fixture", label: "Fixture", models: [model] }],
       value: "max", allowUltra: true, thinkingMode: "standard",
     })
-    const descriptions = () => picker.trigger().getAttribute("aria-describedby")!.split(/\s+/)
-      .map((id) => document.getElementById(id)!.textContent)
-    expect(descriptions()).toEqual([model, " · Fixture", "最大"])
-    expect(picker.trigger().title).toBe(`${model} · 最大`)
+    const checkSelection = (effort: string) => {
+      expect(picker.trigger().getAttribute("aria-label")).toBe(`模型与推理强度 · ${model} · ${effort}`)
+      expect(picker.trigger().title).toBe(`${model} · ${effort}`)
+    }
+    checkSelection("最大")
     picker.rerender({ thinkingMode: "ultra" })
-    expect(descriptions()).toEqual([model, " · Fixture", "Ultra"])
-    expect(picker.trigger().title).toBe(`${model} · Ultra`)
+    checkSelection("Ultra")
     picker.rerender({ thinkingMode: null })
-    expect(descriptions()).toEqual([model, " · Fixture", "未确认"])
-    expect(picker.trigger().title).toBe(`${model} · 未确认`)
+    checkSelection("未确认")
   })
 
   it("previews a drag and commits once on release while the trigger waits for authoritative props", () => {
     const picker = renderPicker()
     const trigger = picker.trigger()
-    expect(trigger.getAttribute("aria-label")).toBe("模型与推理强度")
+    expect(trigger.getAttribute("aria-label")).toBe("模型与推理强度 · gpt-6-sol · 高")
     expect(trigger.textContent).toContain("gpt-6-sol")
     expect(trigger.textContent).toContain("高")
     open(trigger)

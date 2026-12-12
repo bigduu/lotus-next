@@ -1071,7 +1071,7 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
     assertRealProviderSnapshot(first);
 
     await expect(
-      page.getByRole("button", { name: "模型与推理强度", exact: true })
+      page.getByRole("button", { name: /^模型与推理强度 · .+$/ })
         .getByText("gpt-4o-mini", { exact: true }),
     ).toBeVisible();
 
@@ -2208,7 +2208,7 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
           await context.close();
         }
       };
-      const modeControl = page.getByRole("combobox", { name: "权限模式", exact: true });
+      const modeControl = page.getByRole("combobox", { name: /^权限模式 · .+$/ });
       const reloadPermissionPage = async (label: string): Promise<void> => {
         await page.waitForLoadState("networkidle");
         // The existing transport gate requires one socket per document, not

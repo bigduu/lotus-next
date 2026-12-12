@@ -67,7 +67,7 @@ test("searches next-chat Projects and source checkouts without changing the draf
   await editor(page).fill("Keep this project and checkout draft")
   await revealComposerSettings(page)
 
-  const project = page.getByRole("button", { name: "选择项目", exact: true })
+  const project = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
   const projectList = page.getByRole("listbox", { name: "选择项目", exact: true })
   const projectSearch = page.getByRole("combobox", { name: "搜索项目", exact: true })
   await project.press("Enter")
@@ -102,7 +102,7 @@ test("searches next-chat Projects and source checkouts without changing the draf
   await expect(project).toHaveAttribute("title", europeProject)
 
   await revealComposerSettings(page)
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   const workspace = page.getByRole("dialog", { name: "会话工作区", exact: true })
   await workspace.getByRole("button", { name: "新建 worktree", exact: true }).click()
   const source = workspace.getByRole("button", { name: "来源检出目录", exact: true })
