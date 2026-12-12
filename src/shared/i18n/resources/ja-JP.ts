@@ -6,6 +6,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    workbench_closed_after_error: "ワークベンチを読み込めなかったため閉じました。チャット上部から開き直せます。",
     search_sessions_feb95554: "会話を検索",
     clear_search_b6f00afa: "検索をクリア",
     sidebar_search_no_conversations: "「{{query}}」に一致する会話が見つかりません。",

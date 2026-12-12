@@ -6,6 +6,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    workbench_closed_after_error: "Le panneau de travail n’a pas pu se charger et s’est fermé. Vous pouvez le rouvrir en haut de la conversation.",
     search_sessions_feb95554: "Rechercher des conversations",
     clear_search_b6f00afa: "Effacer la recherche",
     sidebar_search_no_conversations: "Aucune conversation ne correspond à « {{query}} ».",

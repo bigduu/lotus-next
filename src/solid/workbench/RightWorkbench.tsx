@@ -363,6 +363,9 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   const selectedValue = () => props.activeTab === "browser" ? browserValue() : props.activeTab ?? "launcher"
   const virtualTabSelected = () => selectedValue() === "launcher" || selectedValue() === "browser-entry"
   const visibleTabIds = createMemo(() => visibleWorkbenchTabIds(props.openToolTabs, browserTabs(), props.tabOrder))
+  // Sortable reads its initial disabled state inside an effect callback. Resolve
+  // reactive JSX getters here, while Solid can own their computations.
+  const tabsDisabled = createMemo(() => props.interactionSuspended || !visible() || props.pageVisible === false)
   const hasTabs = () => visibleTabIds().length > 0
   const enabledEntries = createMemo(() => toolEntries.filter((entry) =>
     (browserEnabled() || entry.id !== "browser") &&
@@ -526,7 +529,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
               return (
                 <SortableWorkbenchTab
                   id={key} index={index()} title={tab().title} selected={active()} manager={manager()}
-                  dragging={draggingId() === key} disabled={props.interactionSuspended || !visible() || props.pageVisible === false}
+                  dragging={draggingId() === key} disabled={tabsDisabled()}
                   onMove={moveTab} text={text}
                 >
                   <Tooltip placement="bottom">

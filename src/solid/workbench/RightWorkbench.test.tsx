@@ -859,3 +859,17 @@ it.each(["initializing", "dragging", "move-key"])("cancels the drag sensor when 
   expect(close).not.toHaveBeenCalled()
   expect(reorder).not.toHaveBeenCalled()
 })
+
+it("mounts a sortable tool tab with the shell's reactive page visibility", () => {
+  const [settingsOpen, setSettingsOpen] = createSignal(false)
+  const [projectWork] = createSignal(false)
+  const { host } = mount({}, () => <RightWorkbench docked visible activeTab="subagents" openToolTabs={["subagents"]}
+    pageVisible={!settingsOpen() && !projectWork()} onTabChange={vi.fn()} onToolClose={vi.fn()} onClose={vi.fn()}
+    inspector={null} review={null} browser={null} subagents={<div>Session tree</div>} />)
+  const tab = exposedTabs(host)[0]!
+  expect(tab.getAttribute("aria-selected")).toBe("true")
+  expect(host.textContent).toContain("Session tree")
+  dispatch(() => setSettingsOpen(true))
+  dispatch(() => setSettingsOpen(false))
+  expect(exposedTabs(host)[0]).toBe(tab)
+})
