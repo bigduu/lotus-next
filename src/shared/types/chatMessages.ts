@@ -296,6 +296,9 @@ export interface ChatItem {
    * the title state machine (callers of `addChat` need not set this).
    */
   titleVersion?: number;
+  category?: string | null;
+  categoryRevision?: number;
+  categoryUpdatedAt?: string;
   /** Transient visual feedback for a confirmed live title change. */
   titleMotionVersion?: number;
   createdAt: number;

@@ -14,11 +14,13 @@ type Inventory = Awaited<ReturnType<typeof projectService.sessionCategories>>
 export function ProjectCategoryBrowser(props: {
   project: ProjectManifest
   supported: boolean
+  initialCategory?: string | null
+  membership: string
   onSelect: (id: string) => void
   onClose: () => void
 }) {
   const text = createUiText()
-  const [filter, setFilter] = createSignal("all")
+  const [filter, setFilter] = createSignal(props.initialCategory === undefined ? "all" : props.initialCategory === null ? "none" : categoryPrefix + props.initialCategory)
   const [revision, setRevision] = createSignal(0)
   const [inventory, setInventory] = createSignal<Inventory | "failed">()
   const [results, setResults] = createSignal<SessionSummary[] | "failed">()
@@ -35,7 +37,7 @@ export function ProjectCategoryBrowser(props: {
     ]
   })
 
-  createEffect(() => [projectId(), revision()] as const, ([id]) => {
+  createEffect(() => [projectId(), revision(), props.membership] as const, ([id]) => {
     if (!id) return
     const controller = new AbortController()
     setInventory(undefined)
@@ -46,7 +48,7 @@ export function ProjectCategoryBrowser(props: {
     return () => controller.abort()
   })
 
-  createEffect(() => [projectId(), filter(), revision()] as const, ([id, key]) => {
+  createEffect(() => [projectId(), filter(), revision(), props.membership] as const, ([id, key]) => {
     if (!id) return
     const controller = new AbortController()
     const { signal } = controller

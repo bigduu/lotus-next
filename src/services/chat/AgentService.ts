@@ -48,6 +48,7 @@ export type AgentEventType =
   | "sub_agent_completed"
   | "child_approval_requested"
   | "session_title_updated"
+  | "session_category_updated"
   | "session_pinned_updated"
   | "session_created"
   | "session_deleted"
@@ -455,7 +456,8 @@ export interface AgentEvent {
   plan_file_path?: string | null;
   // Notification event (backend-classified, preference-gated, deduped server-side)
   id?: string;
-  category?: string;
+  category?: string | null;
+  metadata_version?: number;
   priority?: string;
   body?: string;
   dedup_key?: string;

@@ -135,6 +135,8 @@ export const sessionSummaryToChatItem = (s: SessionSummary): ChatItem => {
     placement: s.placement ?? null,
     title: s.title || i18n.t("chat.session.defaultTitle"),
     titleVersion: s.title_version ?? 0,
+    category: s.category,
+    categoryUpdatedAt: s.category !== undefined ? s.updated_at : undefined,
     createdAt: createdAtMs,
     createdAtExact: s.created_at,
     pinned: s.pinned,

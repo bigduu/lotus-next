@@ -513,6 +513,13 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     }
   },
 
+  applyServerCategory: (event) => set((state) => {
+    if (event.type !== "session_category_updated") return state;
+    const chats = state.chats.slice();
+    applyReplayableSessionEventToList({ ...event, type: "session_category_updated" }, chats);
+    return chats.some((chat, index) => chat !== state.chats[index]) ? { chats } : state;
+  }),
+
   applyServerTitle: (sessionId, title, titleVersion, animate) =>
     set((state) => {
       const existing = state.chats.find((c) => c.id === sessionId);

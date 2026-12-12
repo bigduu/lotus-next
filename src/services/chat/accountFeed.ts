@@ -209,6 +209,12 @@ const applyChange = (change: ChangeEvent, delivery?: "live"): void => {
   }
 
   switch (event.type) {
+    case "session_category_updated":
+      if (sessionId && (!event.session_id || event.session_id === sessionId)) {
+        store.applyServerCategory({ ...event, session_id: sessionId });
+      }
+      scheduleRefresh();
+      break;
     case "session_title_updated":
       if (sessionId && typeof event.title === "string") {
         store.applyServerTitle(sessionId, event.title, event.title_version ?? 0,

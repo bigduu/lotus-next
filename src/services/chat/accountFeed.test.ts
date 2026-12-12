@@ -57,6 +57,7 @@ const createStore = () => ({
   reconcileOpenSession: vi.fn(),
   reconcileClearedConversation: vi.fn(),
   invalidateSessionNavigation: vi.fn(),
+  applyServerCategory: vi.fn(),
   applyServerTitle: vi.fn(),
   applyServerPinned: vi.fn(),
   applyProjectEvent: vi.fn(),
@@ -82,6 +83,14 @@ const capturedHandlers = (): AccountStreamHandlers =>
 
 describe("accountFeed cursor and reset lifecycle", () => {
   let store: TestStore;
+
+  it("routes explicit category clears only to the identified session", () => {
+    startAccountFeed();
+    const event = { type: "session_category_updated" as const, project_id: "p", category: null, metadata_version: 2 };
+    capturedHandlers().onChange(change(8, event));
+    capturedHandlers().onChange(change(9, { ...event, session_id: "another" }));
+    expect(store.applyServerCategory).toHaveBeenCalledExactlyOnceWith({ ...event, session_id: "session-1" });
+  });
 
   it("forwards only well-formed Project events to the Project store", () => {
     startAccountFeed();

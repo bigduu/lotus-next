@@ -1286,6 +1286,10 @@ test("Project category browsing requires both Host capabilities before any scope
   const dialog = await openCategories(page, info.project.name === "phone-chromium")
   await expect(dialog.getByRole("status")).toHaveText("当前 Bamboo 版本不支持按分类浏览会话。")
   expect(reads).toEqual([])
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await row(project(page, alphaId), "all-surface-session").getByRole("button", { name: "会话操作", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: "移动到分区…" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "移动到分类…" })).toHaveCount(0)
 })
 
 test("Project category browsing keeps exact names and older roots across Host pages", async ({ page }, info) => {
@@ -1372,4 +1376,101 @@ test("Project category browsing preserves the current chat if a new result vanis
   await expect(page.getByText("此项目中已无法访问该会话。请重新打开分类列表以刷新。")).toBeVisible()
   await expect(page.locator("header").getByText("Alpha current", { exact: true })).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem("lotus_next_last_session"))).toBe("all-surface-session")
+})
+
+test("Root category editing keeps the draft and uses the exact receipt for Undo", async ({ page }, info) => {
+  const { fixtureSessions, projectWrites, observation } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  const root = Object.assign(fixtureSessions[0]!, { category: null as string | null, subagent_count: 1 })
+  fixtureSessions.push({ ...root, id: "child", title: "Child", kind: "child", parent_session_id: root.id, spawn_depth: 1 })
+  const writes: unknown[] = []
+  let revision = 1
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  let inventoryReads = 0
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => {
+    inventoryReads++
+    return route.fulfill({ json: { categories: ["*", "__new__"].map((name) => ({ name, session_count: 1 })) } })
+  })
+  await page.route("**/api/v1/sessions/all-surface-session", async (route) => {
+    const request = route.request()
+    if (request.method() === "PATCH") {
+      const tag = request.headers()["if-match"]
+      const body = request.postDataJSON()
+      writes.push([tag, body])
+      if (writes.length === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } })
+      if (tag !== `"${revision}"`) return route.fulfill({ status: 412, json: { error: "stale" } })
+      await pending
+      revision++
+      root.category = body.category
+    }
+    return route.fulfill({ json: { session: root }, headers: { ETag: `"${revision}"` } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("Keep this draft")
+  const phone = info.project.name === "phone-chromium"
+  await openSidebar(page, phone)
+  const trigger = row(project(page, alphaId), root.id).getByRole("button", { name: "会话操作", exact: true })
+  const dialog = page.getByRole("dialog", { name: "移动到分类…" })
+  const save = dialog.getByRole("button", { name: "保存", exact: true })
+  const open = async () => {
+    await trigger.click()
+    await page.getByRole("menuitem", { name: "移动到分类…", exact: true }).press("Enter")
+    await expect(dialog.getByText("Project Alpha / 未分类")).toBeVisible()
+    await expect(save).toBeDisabled()
+  }
+  const pick = async (name: string) => {
+    await dialog.getByRole("button", { name: "会话分类", exact: true }).click()
+    await page.getByRole("listbox", { name: "会话分类" }).getByText(name, { exact: true }).click()
+  }
+  const input = dialog.getByLabel("分类名称")
+  await open()
+  await pick("新建分类…")
+  await input.fill("x".repeat(81))
+  await expect(save).toBeDisabled()
+  await input.press("Escape")
+  await expect(trigger).toBeFocused()
+  await open()
+  await pick("新建分类…")
+  await input.fill("  __new__  ")
+  await page.screenshot({ path: info.outputPath("category-editor.png"), animations: "disabled" })
+  await input.press("Enter")
+  await expect(dialog.getByText(/无法确认本次更改/)).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "撤销" })).toHaveCount(0)
+  await pick("新建分类…")
+  await input.fill("  ")
+  await expect(save).toBeDisabled()
+  await pick("*")
+  const previousReads = inventoryReads
+  await save.click()
+  await expect(save).toBeDisabled()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => writes.length).toBe(2)
+  release()
+  await expect(dialog.getByText("已移至*")).toBeVisible()
+  await expect.poll(() => inventoryReads).toBeGreaterThan(previousReads)
+  root.category = "__new__"
+  revision++
+  await dialog.getByRole("button", { name: "撤销" }).click()
+  await expect(dialog.getByText(/会话已更改/)).toBeVisible()
+  await expect(dialog.getByText("Project Alpha / __new__")).toBeVisible()
+  await pick("未分类")
+  await save.click()
+  await expect(dialog.getByText("已移至未分类")).toBeVisible()
+  await dialog.getByRole("button", { name: "撤销" }).click()
+  await expect(dialog.getByText("已撤销移动。")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(trigger).toBeFocused()
+  await expect(row(project(page, alphaId), root.id).locator('[aria-current="page"]')).toBeVisible()
+  if (phone) await page.keyboard.press("Escape")
+  await expect(composer).toHaveText("Keep this draft")
+  await expect(page.locator("header")).toContainText("Project Alpha / __new__")
+  expect(writes).toEqual([
+    ['"1"', { category: "__new__" }], ['"1"', { category: "*" }], ['"2"', { category: null }],
+    ['"3"', { category: null }], ['"4"', { category: "__new__" }],
+  ])
+  expect(projectWrites).toEqual([])
+  expect(observation.pageErrors).toEqual([])
 })

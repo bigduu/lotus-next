@@ -1,6 +1,6 @@
 import { ChatItem, Message } from "@shared/types/chat";
 import type { ChatHistoryWindow } from "@shared/types/chatMessages";
-import type { HistoryResponse, ReasoningEffort, SessionSummary } from "@services/chat/AgentService";
+import type { AgentEvent, HistoryResponse, ReasoningEffort, SessionSummary } from "@services/chat/AgentService";
 import type { ConversationClearFailure } from "@services/chat/conversationClear";
 import type { ManagedSessionSelection } from "@services/supervisorScope/managedSessions";
 import type { ProviderModelRef } from "@shared/types/providerModelRef";
@@ -71,6 +71,7 @@ export interface ChatSlice {
     sessionId: string,
     reasoningEffort: ReasoningEffort | null,
   ) => Promise<void>;
+  applyServerCategory: (event: AgentEvent) => void;
   persistSessionTitle: (sessionId: string, title: string) => Promise<void>;
   /**
    * Apply an authoritative server title (from a `session_title_updated` SSE event).
