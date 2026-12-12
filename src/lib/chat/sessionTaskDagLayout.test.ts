@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { TaskItem } from "@services/chat/AgentService"
-import { layoutSessionTaskDag } from "./sessionTaskDagLayout"
+import { layoutSessionTaskDag, taskNodeWidth } from "./sessionTaskDagLayout"
 
 function task(id: string, depends_on: string[] = []): TaskItem {
   return { id, description: id, status: "pending", depends_on, notes: "" }
@@ -20,6 +20,40 @@ describe("session task DAG layout", () => {
     expect(bamboo.x).not.toBe(lotus.x)
     expect(lotus.y).toBeLessThan(report.y)
     expect(layout.edges).toHaveLength(4)
+  })
+
+  it("separates ordered fork and join ports even when dependencies arrive out of order", () => {
+    const layout = layoutSessionTaskDag([
+      task("root"), task("left", ["root"]), task("middle", ["root"]), task("right", ["root"]),
+      task("join", ["right", "middle", "left"]),
+    ])!
+    const branches = ["left", "middle", "right"]
+    const ports = (id: "root" | "join") => branches.map((branch) => {
+      const edge = layout.edges.find(({ from, to }) => id === "root" ? to === branch : from === branch)!
+      const coordinates = edge.path.match(/[\d.]+/g)!.map(Number)
+      return id === "root" ? coordinates[0]! : coordinates.at(-2)!
+    })
+    for (const id of ["root", "join"] as const) {
+      const xs = ports(id)
+      const left = layout.positions.get(id)!.x
+      expect(xs[0]).toBeGreaterThan(left)
+      expect(xs[0]).toBeLessThan(xs[1]!)
+      expect(xs[1]).toBeLessThan(xs[2]!)
+      expect(xs[2]).toBeLessThan(left + taskNodeWidth)
+    }
+  })
+
+  it("keeps long routes in separate lanes and separate channels between rows", () => {
+    const layout = layoutSessionTaskDag([
+      task("start"), task("middle", ["start"]), task("a", ["start", "middle"]), task("b", ["middle", "start"]),
+    ])!
+    const routes = layout.edges.filter(edge => edge.from === "start" && edge.to !== "middle")
+      .map(edge => edge.path.match(/[\d.]+/g)!.map(Number))
+    expect(routes).toHaveLength(2)
+    const [a, b] = routes
+    for (const index of [0, 2, 3]) expect(a![index]).toBeLessThan(b![index]!)
+    expect(a![4]).toBeGreaterThan(b![4]!)
+    expect(b![3]).toBeLessThan(layout.positions.get("middle")!.x)
   })
 
   it("draws one edge per known dependency and keeps a step with a missing predecessor", () => {

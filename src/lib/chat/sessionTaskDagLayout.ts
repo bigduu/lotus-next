@@ -63,7 +63,7 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
   const lastRank = ({ from, to }: TaskEdge) => Math.max(rankOf(from), rankOf(to))
   // Route lines that skip rows down the left side of the node boxes.
   const longEdges = edges.filter((edge) => lastRank(edge) > firstRank(edge) + 1)
-  longEdges.sort((left, right) => firstRank(left) - firstRank(right))
+  longEdges.sort((left, right) => firstRank(left) - firstRank(right) || lastRank(right) - lastRank(left))
   const laneEnds: number[] = []
   const edgeLanes = new Map<(typeof edges)[number], number>()
   for (const edge of longEdges) {
@@ -88,31 +88,56 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
     }))
   })
 
+  // Attach lines in visual order. A long route approaches both cards from
+  // its left lane, even when the destination card is far to the right.
+  type Line = { edge: TaskEdge; start: string; end: string; x1: number; x2: number; laneX?: number }
+  const lines: Line[] = edges.map((edge) => {
+    const forward = rankOf(edge.from) <= rankOf(edge.to)
+    const lane = edgeLanes.get(edge)
+    return { edge, x1: 0, x2: 0, start: forward ? edge.from : edge.to, end: forward ? edge.to : edge.from,
+      laneX: lane === undefined ? undefined : padding + lane * laneSpacing }
+  })
+  const ports = new Map<string, { target: number; line: Line; start: boolean }[]>()
+  const attach = (line: Line, start: boolean) => {
+    const id = start ? line.start : line.end
+    const other = start ? line.end : line.start
+    const top = !start || rankOf(id) === rankOf(other)
+    const key = (top ? "in:" : "out:") + id
+    const entries = ports.get(key) ?? []
+    entries.push({ line, start, target: line.laneX ?? positions.get(other)!.x })
+    ports.set(key, entries)
+  }
+  for (const line of lines) {
+    attach(line, true)
+    attach(line, false)
+  }
+  for (const entries of ports.values()) {
+    entries.sort((a, b) => a.target - b.target)
+    entries.forEach(({ line, start }, index) => {
+      const node = positions.get(start ? line.start : line.end)!
+      const x = node.x + 8 + (taskNodeWidth - 16) * (index + 1) / (entries.length + 1)
+      if (start) line.x1 = x
+      else line.x2 = x
+    })
+  }
+
   return {
     positions,
-    edges: edges.map((edge) => {
-      // A step line has no arrow. Orient its path downward even when
-      // prerequisites place the parent on a later row.
-      const downward = rankOf(edge.from) <= rankOf(edge.to)
-      const start = positions.get(downward ? edge.from : edge.to)!
-      const end = positions.get(downward ? edge.to : edge.from)!
+    edges: lines.map((line) => {
+      const { edge, laneX, x1, x2 } = line
+      const start = positions.get(line.start)!
+      const end = positions.get(line.end)!
       if (start.y === end.y) {
         const gutter = start.y - padding / 2
-        const x1 = start.x + taskNodeWidth * 0.75
-        const x2 = end.x + taskNodeWidth * 0.75
         return { ...edge, path: `M ${x1} ${start.y} V ${gutter} H ${x2} V ${end.y}` }
       }
       const y1 = start.y + taskNodeHeight
-      const y2 = end.y - (edge.kind === "dependency" ? 3 : 0)
-      const lane = edgeLanes.get(edge)
-      const port = taskNodeWidth * (edge.kind === "step" ? 0.75 : lane === undefined ? 0.5 : 0.25)
-      const x1 = start.x + port
-      const x2 = end.x + port
-      if (lane !== undefined) {
-        const laneX = padding + lane * laneSpacing
-        const startGutter = y1 + rowGap / 2
-        const endGutter = end.y - rowGap / 2
-        return { ...edge, path: `M ${x1} ${y1} V ${startGutter} H ${laneX} V ${endGutter} H ${x2} V ${y2}` }
+      const y2 = end.y - (edge.kind === "dependency" ? 2 : 0)
+      if (laneX !== undefined) {
+        // Keep departure and arrival segments in opposite halves of the gap.
+        // A lane is never shared by two lines touching the same rank.
+        const offset = 10 + (rowGap / 2 - 10) * edgeLanes.get(edge)! / laneEnds.length
+        return { ...edge, path: `M ${x1} ${y1} V ${y1 + offset} H ${laneX} V ${end.y - offset} H ${x2} V ${y2}` }
       }
       const bend = (y1 + y2) / 2
       return { ...edge, path: `M ${x1} ${y1} C ${x1} ${bend}, ${x2} ${bend}, ${x2} ${y2}` }
