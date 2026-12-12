@@ -1450,8 +1450,8 @@ describe("architecture boundary fixtures", () => {
 
   const bootstrapEntry = "src/solid/entry.tsx";
   const install = "installRuntimeConfig(resolveDefaultBrowserRuntimeConfig());";
-  const imports = `const [{ SolidRoot }, { SolidApp }] = await Promise.all([import("./bootstrap/Root"), import("./shell/SolidApp")]);`;
-  const mount = `render(() => <Errored><SolidRoot renderApp={(access) => <SolidApp ownerAccess={access} />} /></Errored>, root);`;
+  const imports = `const [{ SolidRoot, StartupFailure }, { SolidApp }] = await Promise.all([import("./bootstrap/Root"), import("./shell/SolidApp")]);`;
+  const mount = `render(() => <Errored fallback={() => <StartupFailure />}><SolidRoot renderApp={(access) => <SolidApp ownerAccess={access} />} /></Errored>, root);`;
   const invoke = "void bootstrap();";
   const canonicalBootstrap = `
     import { Errored } from "solid-js";
@@ -1490,7 +1490,10 @@ describe("architecture boundary fixtures", () => {
     [imports, 'if (false) await import("./bootstrap/Root");', /precedes runtime installation/],
     [imports, `await import(path); ${imports}`, /static module name/],
     [install, `return; ${install}`, /three reachable statements/],
-    [imports, imports.replace("const [{ SolidRoot }, { SolidApp }]", "const modules").replace("await ", ""), /three reachable statements/],
+    [imports, imports.replace("const [{ SolidRoot, StartupFailure }, { SolidApp }]", "const modules").replace("await ", ""), /three reachable statements/],
+    [imports, imports.replace("SolidRoot, StartupFailure", "SolidRoot"), /three reachable statements/],
+    [imports, imports.replace("StartupFailure", "Other: StartupFailure"), /three reachable statements/],
+    [imports, imports.replace("StartupFailure", "StartupFailure, Extra"), /three reachable statements/],
     [mount, `false && ${mount}`, /three reachable statements/],
     [mount, 'render(() => null, root);', /three reachable statements/],
     ["async () =>", "async (render) =>", /three reachable statements/],
