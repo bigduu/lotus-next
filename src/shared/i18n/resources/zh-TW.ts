@@ -6,6 +6,9 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    project_bound_folders: "已綁定的工作目錄（{{count}}）",
+    project_work_empty_hint: "在專案對話中描述第一項任務，請助理將它加入專案看板。",
+    project_work_deadline_as_of: "快照時間",
     startup_failed: "Lotus Next 無法啟動",
     startup_recovery_hint: "請先嘗試重新載入。重設版面配置會將目前伺服器上所有對話的工作面板和環境面板還原為預設狀態，並保留訊息和草稿。",
     startup_reload: "重新載入",

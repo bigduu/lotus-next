@@ -69,6 +69,7 @@ function commandAtSnapshot(command: WorkCommandContext | null | undefined, row: 
 export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const text = createUiText()
   const locale = createUiLocale()
+  const localTime = createMemo(() => new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }))
   const [mode, setMode] = createSignal<"list" | "board">("board")
   const [cancelled, setCancelled] = createSignal(false)
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
@@ -395,7 +396,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           <ProjectWorkQueryFields query={planningQuery()} copy={controlsCopy()}
             defaultOrderLabel={text("project_work_order_default")} onChange={changePlanningQuery} />
           <Show when={planningQuery().asOf}>{(instant) => (
-            <p class="text-xs text-muted-foreground">{text("project_work_deadline_as_of")}: <time datetime={instant()}>{instant()}</time></p>
+            <p class="text-xs text-muted-foreground">{text("project_work_deadline_as_of")} · <time datetime={instant()} title={instant()}>{localTime().format(new Date(instant()))}</time></p>
           )}</Show>
         </div>
       </Show>
@@ -432,7 +433,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
                       <span class="shrink-0 font-normal text-muted-foreground tabular-nums">{count(stage)}</span>
                     </h3>
                     <Show when={items().length > 0} fallback={
-                      <Show when={count(stage) === 0}>
+                      <Show when={rows().length > 0 && count(stage) === 0}>
                         <p class="px-1.5 py-4 text-center text-xs text-muted-foreground">{text("project_work_empty_stage")}</p>
                       </Show>
                     }>{cards(items)}</Show>
@@ -447,7 +448,15 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               </section>
             </Show>
           </Show>
-          <Show when={!rows().length}><p class="py-4 text-sm text-muted-foreground">{text("project_work_empty")}</p></Show>
+          <Show when={!rows().length && !board.busy() && !page()?.next_cursor}>
+            <div class="mx-auto max-w-sm px-2 py-6 text-center text-sm text-muted-foreground">
+              <Kanban class="mx-auto mb-2 size-6" aria-hidden="true" />
+              <p class="font-medium text-foreground">{text("project_work_empty")}</p>
+              <Show when={count("total") === 0 && !filter() && !planningQuery().priority && planningQuery().deadline === "any"}>
+                <p class="mt-1 leading-relaxed">{text("project_work_empty_hint")}</p>
+              </Show>
+            </div>
+          </Show>
           <Show when={page()?.next_cursor}>
             <Button class="mt-3" variant="outline" disabled={board.busy()} onClick={() => void board.loadMore()}>{text("project_work_more")}</Button>
           </Show>

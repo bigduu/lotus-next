@@ -6,6 +6,9 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    project_bound_folders: "जोड़े गए कार्य फ़ोल्डर ({{count}})",
+    project_work_empty_hint: "प्रोजेक्ट की चैट में अपना पहला काम बताएँ और सहायक से उसे इस बोर्ड पर जोड़ने के लिए कहें।",
+    project_work_deadline_as_of: "स्नैपशॉट का समय",
     startup_failed: "Lotus Next शुरू नहीं हो सका",
     startup_recovery_hint: "पहले पेज फिर से लोड करें। लेआउट रीसेट करने से इस सर्वर की सभी बातचीत के वर्कबेंच और एनवायरमेंट पैनल अपनी डिफ़ॉल्ट स्थिति में लौट आएँगे। आपके संदेश और ड्राफ़्ट सुरक्षित रहेंगे।",
     startup_reload: "फिर से लोड करें",

@@ -6,6 +6,9 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    project_bound_folders: "関連付けた作業ディレクトリ（{{count}}）",
+    project_work_empty_hint: "プロジェクトのチャットで最初のタスクを説明し、ボードへの追加を依頼してください。",
+    project_work_deadline_as_of: "スナップショットの時刻",
     startup_failed: "Lotus Next を起動できませんでした",
     startup_recovery_hint: "まず再読み込みをお試しください。レイアウトをリセットすると、このサーバー上のすべての会話でワークベンチと環境パネルが初期状態に戻ります。メッセージと下書きは保持されます。",
     startup_reload: "再読み込み",

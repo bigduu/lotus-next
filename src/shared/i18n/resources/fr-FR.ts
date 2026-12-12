@@ -6,6 +6,9 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    project_bound_folders: "Dossiers associés ({{count}})",
+    project_work_empty_hint: "Décrivez une première tâche dans une discussion du projet et demandez à l’assistant de l’ajouter au tableau.",
+    project_work_deadline_as_of: "Heure de l’instantané",
     startup_failed: "Lotus Next n’a pas pu démarrer",
     startup_recovery_hint: "Essayez de recharger la page. La réinitialisation rétablit les panneaux de travail et d’environnement par défaut pour toutes les conversations de ce serveur. Vos messages et brouillons sont conservés.",
     startup_reload: "Recharger",
