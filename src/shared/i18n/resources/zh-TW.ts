@@ -6,6 +6,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    workbench_closed_after_error: "工作面板無法顯示，已關閉。可從對話頂端重新開啟。",
     search_sessions_feb95554: "搜尋會話",
     clear_search_b6f00afa: "清除搜尋",
     sidebar_search_no_conversations: "找不到符合「{{query}}」的會話。",

@@ -1,5 +1,6 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "workbench_closed_after_error": "The workbench closed because it couldn’t load. You can reopen it from the chat header.",
   "magpie_pending_notice": "Magpie selected {{v0}}. Review it before Bamboo uses it.",
   "magpie_pending_dismiss": "Later",
   "magpie_pending_disconnect_notice": "The Magpie selection is no longer available. Review the Bamboo chat binding.",

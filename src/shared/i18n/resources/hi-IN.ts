@@ -6,6 +6,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    workbench_closed_after_error: "वर्कबेंच लोड नहीं हो सका, इसलिए इसे बंद कर दिया गया। आप इसे चैट के शीर्ष से फिर खोल सकते हैं।",
     search_sessions_feb95554: "बातचीत खोजें",
     clear_search_b6f00afa: "खोज मिटाएँ",
     sidebar_search_no_conversations: "“{{query}}” से मेल खाने वाली कोई बातचीत नहीं मिली।",

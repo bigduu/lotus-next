@@ -1,5 +1,6 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "workbench_closed_after_error": "工作面板无法显示，已关闭。可从会话顶部重新打开。",
   "magpie_pending_notice": "Magpie 已选择 {{v0}}。在 Bamboo 中确认后才会生效。",
   "magpie_pending_dismiss": "稍后",
   "magpie_pending_disconnect_notice": "Magpie 的选择已不可用。可以在这里检查 Bamboo 的聊天绑定。",

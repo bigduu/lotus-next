@@ -24,7 +24,8 @@ async function installSessions(page: Page, includeSupervisor = false) {
     id, title, kind: "root", root_session_id: id, parent_session_id: null,
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     created_at: "2026-10-17T00:00:00Z", updated_at: "2026-10-17T00:00:00Z",
-    permission_mode: "default", is_running: false,
+    permission_mode: "default", thinking_mode: "standard", is_running: false,
+    root_orchestration_only: false, root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
   }))
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
@@ -327,4 +328,55 @@ test("sidebar drag opens sessions in the main chat while the workbench stays sco
   await expect(panel.getByText("当前会话暂无子代理")).toBeVisible()
   await expect(rowB.getByRole("button", { name: "Session B", exact: true })).toHaveAttribute("aria-current", "page")
   await testInfo.attach("session-drop-main-workbench-scoped", { body: await page.screenshot(), contentType: "image/png" })
+})
+
+test("a header tool opens and restores its selected tab without replacing the session", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop header")
+  const errors: Error[] = []
+  page.on("pageerror", error => errors.push(error))
+  await installSessions(page)
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "查看子代理树" }).click()
+  const panel = page.locator("#right-workbench")
+  for (const restore of [false, true]) {
+    if (restore) await page.reload()
+    await expect(page.getByRole("heading", { name: "Session A" })).toBeVisible()
+    await expect(panel.getByRole("tab", { name: "子代理", exact: true })).toHaveAttribute("aria-selected", "true")
+    await expect(panel.getByText("当前会话暂无子代理")).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
+
+test("a throwing restored workbench closes only for the affected session", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop persistence acceptance")
+  await installSessions(page)
+  await page.addInitScript(([first, second]) => {
+    if (localStorage.getItem(first)) return
+    const saved = JSON.stringify({ version: 2, state: { open: true, tab: "subagents", tools: ["subagents"] } })
+    localStorage.setItem(first, saved)
+    localStorage.setItem(second, saved)
+    sessionStorage.setItem(first + ":side-chat-draft", "keep this draft")
+  }, [storageKey(sessionA), storageKey(sessionB)] as const)
+  await page.route("**/RightWorkbench-*.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: 'export function RightWorkbench() { throw new Error("restored tab failed") }',
+  }), { times: 1 })
+  await page.goto(standaloneScenario.entryUrl)
+  const notice = page.getByRole("alert").filter({ hasText: "工作面板无法显示，已关闭。可从会话顶部重新打开。" })
+  await expect(notice).toBeVisible()
+  await info.attach("Workbench recovery", { body: await page.screenshot(), contentType: "image/png" })
+  await expectCollapsedWorkbench(page.locator("#right-workbench"))
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("still usable")
+  await expect(composer).toContainText("still usable")
+  expect(await page.evaluate(([first, second]) => [
+    JSON.parse(localStorage.getItem(first)!).state.open,
+    JSON.parse(localStorage.getItem(second)!).state.open,
+    sessionStorage.getItem(first + ":side-chat-draft"),
+  ], [storageKey(sessionA), storageKey(sessionB)] as const)).toEqual([false, true, "keep this draft"])
+  await page.reload()
+  await expect(composer).toBeVisible()
+  await expectCollapsedWorkbench(page.locator("#right-workbench"))
+  await page.getByRole("button", { name: "查看子代理树" }).click()
+  await expect(page.getByText("当前会话暂无子代理")).toBeVisible()
 })
