@@ -1127,13 +1127,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       restoreCommandFocus(target)
     })
   }
+  const dismissProjectWork = () => {
+    navigationVersion += 1
+    closeProjectWork()
+  }
   const openProjectWork = (id: string, options: {
     executionSession?: WorkExecutionSession; managerSessionId?: string; opener?: HTMLElement
   } = {}) => {
     const { executionSession, managerSessionId, opener = document.activeElement } = options
     setDiscussionId(null)
     const current = projectWork()
-    if (current?.id === id && !current.executionSession && !executionSession) { closeProjectWork(); return }
+    // Either explicit choice supersedes a pending Manager open.
+    if (current?.id === id && !current.executionSession && !executionSession) { dismissProjectWork(); return }
+    navigationVersion += 1
     const scope = { id, opener: opener instanceof HTMLElement ? opener : null, executionSession, managerSessionId }
     setProjectWorkError(null)
     setProjectWork(scope)
@@ -1786,7 +1792,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </main>
         <Show when={projectWork()} keyed>{(scope) => (
           <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
-            ownerAccess={props.ownerAccess} onClose={closeProjectWork} onOpenSession={openProjectWorkSession}
+            ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
             executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
         )}</Show>
         </ResizableLayout>
