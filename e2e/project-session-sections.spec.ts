@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test"
 import { closeSettings, selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.ts"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
+import type { ChatRequest } from "../src/services/chat/AgentService.js"
 import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { revealComposerSettings } from "./support/composer.js"
 
 const preferenceKey = "lotus.sidebar.project-sections.v1"
 const alphaId = "project-alpha"
@@ -45,7 +47,7 @@ const sessions = [
   ["alpha-search", "Alpha searchable investigation", alphaId],
   ["beta-session", "Beta independent", betaId],
 ].map(([id, title, projectId]) => ({
-  id, title, project_id: projectId, title_version: 1, kind: "root", pinned: false,
+  id, title, project_id: projectId || undefined, title_version: 1, kind: "root", pinned: false,
   root_session_id: id, parent_session_id: null, spawn_depth: 0,
   model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
   created_at: at, updated_at: at, last_activity_at: at, message_count: 0,
@@ -183,6 +185,125 @@ async function moveByMenu(page: Page, sessionRow: Locator, target: string) {
   const destinations = page.getByRole("menu", { name: "移动到分区…", exact: true })
   await expect(destinations).toBeVisible()
   await destinations.getByRole("menuitem", { name: target, exact: true }).click()
+}
+
+const createdChatTitle = "Created destination chat"
+
+async function recordNewChatRequests(page: Page, fixtureSessions: SectionBackend["sessions"]) {
+  const requests: ChatRequest[] = []
+  await page.route("**/api/v1/chat", (route) => {
+    const request = route.request().postDataJSON() as ChatRequest
+    requests.push(request)
+    const id = "created-destination-chat"
+    const created = {
+      ...fixtureSessions[0]!, id, root_session_id: id, title: createdChatTitle, title_version: 2,
+      project_id: request.project_id, workspace_path: request.workspace_path,
+    }
+    fixtureSessions.push(created)
+    return route.fulfill({ json: { session_id: id, status: "started" } })
+  })
+  return requests
+}
+
+for (const grouping of ["Project", "Recent"]) {
+  for (const entry of ["sidebar", "command palette"]) {
+    test(`global New Chat from the ${entry} uses the open Project in ${grouping}`, async ({ page }, info) => {
+      const { backend, fixtureSessions, projectWrites, observation } = await installSectionFixture(page)
+      Object.assign(fixtureSessions[0]!, { workspace_path: "/worktrees/alpha-source" })
+      const requests = await recordNewChatRequests(page, fixtureSessions)
+      await page.goto(standaloneScenario.entryUrl)
+      const title = page.getByRole("banner").getByRole("heading", { name: "Alpha current", exact: true })
+      await expect(title).toBeVisible()
+      const phone = info.project.name === "phone-chromium"
+      if (phone && (entry === "sidebar" || grouping === "Recent")) {
+        await page.getByRole("button", { name: "菜单", exact: true }).click()
+      }
+      if (grouping === "Recent") {
+        await page.getByRole("button", { name: "切换为最近视图", exact: true }).click()
+        await expect(page.getByRole("button", { name: "切换为项目视图", exact: true })).toBeVisible()
+        if (phone && entry === "command palette") await page.keyboard.press("Escape")
+      }
+      await expect(title).toBeVisible()
+      if (entry === "sidebar") {
+        await page.getByRole("button", { name: "新建会话", exact: true }).click()
+      } else {
+        await page.keyboard.press("Control+k")
+        await page.getByRole("option", { name: "新建对话", exact: true }).click()
+      }
+      await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+      await revealComposerSettings(page)
+      await expect(page.getByRole("button", { name: "选择项目", exact: true })).toHaveText("Project Alpha")
+      await expect(page.getByText("项目目录 · /workspace/project-alpha", { exact: true })).toBeVisible()
+      if (info.project.name !== "tablet-chromium") {
+        await info.attach("New Chat destination", {
+          body: await page.screenshot({ animations: "disabled" }),
+          contentType: "image/png",
+        })
+      }
+      if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+      if (grouping === "Project" && entry === "sidebar") {
+        if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
+        await page.getByRole("button", { name: "切换为最近视图", exact: true }).click()
+        if (phone) await page.keyboard.press("Escape")
+        await revealComposerSettings(page)
+        await expect(page.getByRole("button", { name: "选择项目", exact: true })).toHaveText("Project Alpha")
+        if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+      }
+      expect(requests).toEqual([])
+      const message = "Start a fresh Project task"
+      await page.getByRole("textbox", { name: "消息", exact: true }).fill(message)
+      await page.getByRole("button", { name: "发送消息", exact: true }).click()
+      await expect.poll(() => requests).toEqual([expect.objectContaining({
+        message, project_id: alphaId, workspace_path: backend.projects[alphaId].project_path,
+      })])
+      await expect(page.getByRole("banner")).toContainText(createdChatTitle)
+      expect(requests[0]).not.toHaveProperty("session_id")
+      expect(projectWrites).toEqual([])
+      expect(observation.pageErrors).toEqual([])
+    })
+  }
+}
+
+for (const destination of ["archived", "missing", "unconfigured", "explicitly unassigned"] as const) {
+  test(`global New Chat sends without a Project when the destination is ${destination}`, async ({ page }, info) => {
+    const { backend, fixtureSessions, projectWrites, observation } = await installSectionFixture(page)
+    Object.assign(fixtureSessions[0]!, { workspace_path: "/worktrees/alpha-source" })
+    if (destination === "archived") backend.projects[alphaId].status = "archived"
+    if (destination === "missing") delete backend.projects[alphaId]
+    if (destination === "unconfigured") {
+      backend.projects[alphaId].project_path = null
+      backend.projects[alphaId].project_path_status = "needs_configuration"
+    }
+    const requests = await recordNewChatRequests(page, fixtureSessions)
+    const projectsLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/projects")
+    await page.goto(standaloneScenario.entryUrl)
+    await projectsLoaded
+    await expect(page.getByRole("banner").getByRole("heading", { name: "Alpha current", exact: true })).toBeVisible()
+    if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
+    await page.getByRole("button", { name: "新建会话", exact: true }).click()
+    await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+    await revealComposerSettings(page)
+    const picker = page.getByRole("button", { name: "选择项目", exact: true })
+    if (destination === "explicitly unassigned") {
+      await expect(picker).toHaveText("Project Alpha")
+      await picker.click()
+      await page.getByRole("option", { name: "不指定项目", exact: true }).click()
+    }
+    await expect(picker).toHaveText("选择项目")
+    await expect(page.getByText(/^项目目录 · /)).toHaveCount(0)
+    if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+    expect(requests).toEqual([])
+    const message = "Start an unassigned task"
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill(message)
+    await page.getByRole("button", { name: "发送消息", exact: true }).click()
+    await expect.poll(() => requests).toEqual([expect.objectContaining({ message })])
+    await expect(page.getByRole("banner")).toContainText(createdChatTitle)
+    expect(requests[0]).not.toHaveProperty("project_id")
+    expect(requests[0]).not.toHaveProperty("workspace_path")
+    expect(requests[0]).not.toHaveProperty("session_id")
+    expect(projectWrites).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
 }
 
 test("creating a section leaves existing and newly arrived sessions unsectioned until explicitly moved", async ({ page }, testInfo) => {

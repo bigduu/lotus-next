@@ -14,10 +14,10 @@ it("clears fork progress after a callback rejects and retains the failure detail
   const previous = appStore.getState().currentSessionId
   const onNotice = vi.fn()
   const onForking = vi.fn()
-  let reject!: (reason: Error) => void
-  const pending = new Promise<string>((_resolve, fail) => { reject = fail })
-  const fork = vi.fn(() => pending)
   type Chat = ReturnType<typeof createChat>
+  let reject!: (reason: Error) => void
+  const pending = new Promise<Awaited<ReturnType<Chat["fork"]>>>((_resolve, fail) => { reject = fail })
+  const fork = vi.fn(() => pending)
   const ports: Partial<Chat> = {
     currentSessionId: origin, messages: [message], fork,
     executionCompatibility: { blocked: false, observed: true, loading: false, legacy: false, readError: false,

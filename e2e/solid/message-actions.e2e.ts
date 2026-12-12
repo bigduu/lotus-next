@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
+import { expectComposerText } from "../support/composer.js"
 
 const id = "all-surface-session"
 const other = "another-session"
@@ -459,6 +460,7 @@ for (const failure of [
     else await actions(page, answer).getByRole("button", { name: "从这里分叉", exact: true }).click()
     const alert = page.getByRole("alert").filter({ hasText: failure.notice })
     await expect(alert).toBeVisible()
+    await expect(page.getByRole("button", { name: "重试打开", exact: true })).toHaveCount(0)
     if (failure.details) {
       await alert.locator("..").getByText("显示详情", { exact: true }).click()
       await expect(page.getByText(failure.details, { exact: true })).toBeVisible()
@@ -469,33 +471,137 @@ for (const failure of [
 }
 
 for (const restoresDestination of [false, true]) {
-  test(`fork keeps its acknowledgement when the session index fails, destination read succeeds=${restoresDestination}`, async ({ page, baseURL, isMobile }) => {
+  test(`fork keeps its acknowledgement when the session index fails, destination read succeeds=${restoresDestination}`, async ({ page, baseURL, isMobile }, testInfo) => {
     const fixture = await prepare(page, baseURL!)
+    const composer = page.locator("#lotus-message-input")
+    const draft = "Keep this unsent draft"
+    const destinationReads: number[] = []
+    const forkedText = "The recovered fork transcript"
+    let destinationAvailable = restoresDestination
+    await composer.fill(draft)
     await page.route("**/api/v1/sessions?*", (route) => route.fulfill({ status: 503 }))
     await page.route(`**/api/v1/sessions/${id}/fork`, (route) => {
       fixture.requests.push({ path: "fork", body: route.request().postDataJSON() })
       return route.fulfill({ status: 201, json: { session: { id: branched } } })
     })
-    await page.route(`**/api/v1/sessions/${branched}`, (route) => restoresDestination
-      ? route.fulfill({ json: { session: forkSession }, headers: { ETag: '"1"' } })
-      : route.fulfill({ status: 404, json: { message: "Unavailable in this fixture" } }))
+    await page.route(`**/api/v1/sessions/${branched}`, (route) => {
+      const status = destinationAvailable ? 200 : 404
+      destinationReads.push(status)
+      return destinationAvailable
+        ? route.fulfill({ json: { session: forkSession }, headers: { ETag: '"1"' } })
+        : route.fulfill({ status, json: { message: "Unavailable in this fixture" } })
+    })
+    await page.route(`**/api/v1/history/${branched}`, (route) => route.fulfill({ json: {
+      session_id: branched, messages: [{ id: "forked-message", role: "user", content: forkedText, created_at: time }],
+    } }))
 
-    const destinationRead = page.waitForResponse((response) =>
+    const waitForDestination = () => page.waitForResponse((response) =>
       response.request().method() === "GET" && new URL(response.url()).pathname === `/api/v1/sessions/${branched}`,
     )
+    const destinationRead = waitForDestination()
     if (isMobile) await (await openMenu(page, answer)).getByRole("menuitem", { name: "从这里分叉", exact: true }).click()
     else await actions(page, answer).getByRole("button", { name: "从这里分叉", exact: true }).click()
     expect((await destinationRead).status()).toBe(restoresDestination ? 200 : 404)
-    if (restoresDestination) {
-      await expect(page.getByRole("heading", { name: forkSession.title, exact: true })).toBeVisible()
-      await expect(page.getByRole("status").filter({ hasText: "已从这里分叉到新会话" })).toBeVisible()
-    } else {
-      await expect(page.getByRole("alert").filter({ hasText: "新会话已创建。请刷新会话列表后打开它。" })).toBeVisible()
+    if (!restoresDestination) {
+      const unavailable = page.getByRole("status").filter({ hasText: "分叉已创建，暂时无法打开新会话。" })
+      const retry = page.getByRole("button", { name: "重试打开", exact: true })
+      await expect(unavailable).toBeVisible()
+      await expect(retry).toBeVisible()
       await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+      await expectComposerText(composer, draft)
+      await expect.poll(async () => {
+        const [noticeBounds, composerBounds] = await Promise.all([
+          unavailable.locator("xpath=../..").boundingBox(),
+          page.locator("[data-composer-region]").boundingBox(),
+        ])
+        return !!noticeBounds && !!composerBounds && noticeBounds.y + noticeBounds.height <= composerBounds.y
+      }).toBe(true)
+      await testInfo.attach("fork-open-recovery", {
+        body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+      })
+
+      const stillUnavailable = waitForDestination()
+      await retry.click()
+      expect((await stillUnavailable).status()).toBe(404)
+      await expect(retry).toBeEnabled()
+      await expect(unavailable).toBeVisible()
+      await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+      await expectComposerText(composer, draft)
+      expect(destinationReads).toEqual([404, 404])
+
+      destinationAvailable = true
+      const recovered = waitForDestination()
+      await retry.click()
+      expect((await recovered).status()).toBe(200)
+      await expect(retry).toHaveCount(0)
     }
+    await expect(page.getByRole("heading", { name: forkSession.title, exact: true })).toBeVisible()
+    await expect(page.getByText(forkedText, { exact: true })).toBeVisible()
+    await expect(page.getByRole("status").filter({ hasText: "已从这里分叉到新会话" })).toBeVisible()
+    expect(destinationReads.slice(0, restoresDestination ? 1 : 3)).toEqual(restoresDestination ? [200] : [404, 404, 200])
     expect(fixture.requests).toEqual([{ path: "fork", body: { up_to_message_id: answer } }])
+
+    if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+    await page.getByText(original.title, { exact: true }).click()
+    await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+    await expectComposerText(composer, draft)
+    expect(fixture.observation.pageErrors).toEqual([])
   })
 }
+
+test("keeps the new selection when opening an acknowledged fork resolves late", async ({ page, baseURL, isMobile }) => {
+  const fixture = await prepare(page, baseURL!)
+  const composer = page.locator("#lotus-message-input")
+  const sourceDraft = "Unsent source draft"
+  const otherDraft = "Unsent draft in the newer conversation"
+  let releaseDestination!: () => void
+  const pending = new Promise<void>((resolve) => { releaseDestination = resolve })
+  let destinationReads = 0
+  await composer.fill(sourceDraft)
+  await page.route(`**/api/v1/sessions/${id}/fork`, (route) => {
+    fixture.requests.push({ path: "fork", body: route.request().postDataJSON() })
+    return route.fulfill({ status: 201, json: { session: { id: branched } } })
+  })
+  await page.route(`**/api/v1/sessions/${branched}`, async (route) => {
+    destinationReads++
+    if (destinationReads === 1) return route.fulfill({ status: 404, json: { message: "Temporarily unavailable" } })
+    await pending
+    return route.fulfill({ json: { session: forkSession }, headers: { ETag: '"1"' } })
+  })
+  if (isMobile) await (await openMenu(page, answer)).getByRole("menuitem", { name: "从这里分叉", exact: true }).click()
+  else await actions(page, answer).getByRole("button", { name: "从这里分叉", exact: true }).click()
+  const retry = page.getByRole("button", { name: "重试打开", exact: true })
+  const opening = page.getByRole("button", { name: "正在打开新会话…", exact: true })
+  await expect(retry).toBeVisible()
+  const destinationResponse = page.waitForResponse((response) =>
+    response.request().method() === "GET" && new URL(response.url()).pathname === `/api/v1/sessions/${branched}` && response.ok(),
+  )
+  try {
+    await retry.click()
+    await expect(opening).toBeDisabled()
+    await expect.poll(() => destinationReads).toBe(2)
+    await opening.press("Enter")
+    if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+    await page.getByText(nextSession.title, { exact: true }).click()
+    await expect(page.getByRole("heading", { name: nextSession.title, exact: true })).toBeVisible()
+    await composer.fill(otherDraft)
+    await expect(opening).toHaveCount(0)
+  } finally {
+    releaseDestination()
+  }
+  await destinationResponse
+  if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  await expect(page.getByText(forkSession.title, { exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: nextSession.title, exact: true })).toBeVisible()
+  await expectComposerText(composer, otherDraft)
+  await page.getByText(original.title, { exact: true }).click()
+  await expect(page.getByRole("heading", { name: original.title, exact: true })).toBeVisible()
+  await expectComposerText(composer, sourceDraft)
+  await expect(retry).toHaveCount(0)
+  expect(destinationReads).toBe(2)
+  expect(fixture.requests).toEqual([{ path: "fork", body: { up_to_message_id: answer } }])
+  expect(fixture.observation.pageErrors).toEqual([])
+})
 
 for (const destinationError of [false, true]) {
   test(`a successful fork preserves destination notification ownership with a model error=${destinationError}`, async ({ page, baseURL, isMobile }) => {

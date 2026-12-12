@@ -3124,7 +3124,10 @@ export function createChat(
   }
 
   // Clone the exact source history. A late ACK owns the new session but no longer owns a moved pane.
-  const fork = async (messageId: string, options?: { isOriginCurrent?: () => boolean }): Promise<string | undefined> => {
+  const fork = async (messageId: string, options?: { isOriginCurrent?: () => boolean }): Promise<{
+    id: string
+    retryOpen?: () => Promise<boolean>
+  } | undefined> => {
     const sessionId = readSessionId()
     if (!sessionId || options?.isOriginCurrent?.() === false || isSessionExecutionBlocked(sessionId)
       || getRootModeFenceState(sessionId) !== "clear") return undefined
@@ -3145,16 +3148,22 @@ export function createChat(
       throw new Error(uiText("session_fork_response_missing_destination"))
     }
 
-    await appStore.getState().refreshChatsNow().catch(() => {})
-    if (!ownsOrigin()) return newId
-    if (!appStore.getState().chats.some((chat) => chat.id === newId)) {
-      const restored = await appStore.getState().restoreSession(newId).catch(() => false)
-      if (!ownsOrigin() || !restored) return newId
+    const canOpen = () => ownsOrigin() && pageVisible()
+    const openDestination = async () => {
+      if (!canOpen()) return false
+      const store = appStore.getState()
+      if (!store.chats.some((chat) => chat.id === newId)) {
+        const restored = await store.restoreSession(newId).catch(() => false)
+        if (!restored || !canOpen() || !appStore.getState().chats.some((chat) => chat.id === newId)) return false
+      }
+      if (isBound) onSessionCreated?.(newId)
+      else store.selectSession(newId)
+      await store.loadChatHistory(newId)
+      return true
     }
-    if (isBound) onSessionCreated?.(newId)
-    else appStore.getState().selectSession(newId)
-    await appStore.getState().loadChatHistory(newId)
-    return newId
+
+    await appStore.getState().refreshChatsNow().catch(() => {})
+    return await openDestination() ? { id: newId } : { id: newId, retryOpen: openDestination }
   }
 
   const submitQuestion = async (

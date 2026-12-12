@@ -4,7 +4,8 @@ import { serviceFactory } from "@services/common/ServiceFactory"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
 import {
-  providerStore, UnconfirmedProviderCreate, type CreateProviderInstanceResult, type ProviderCreateAttempt,
+  ProviderModelDiscoveryError, providerStore, UnconfirmedProviderCreate,
+  type CreateProviderInstanceResult, type ProviderCreateAttempt,
 } from "@shared/store/appStore/slices/providerState"
 import {
   getRuntimeModelIds, PROVIDER_LABELS, type CreateProviderInstanceRequest, type ProviderInstance,
@@ -34,6 +35,13 @@ type ProviderSwitchFeedback = {
 }
 
 const providerName = (instance: ProviderInstance) => instance.label.trim().replace(/\s+/g, " ") || instance.type
+
+const discoveryFailureKeys = {
+  authentication: "provider_discovery_authentication",
+  endpoint: "provider_discovery_endpoint",
+  network: "provider_discovery_network",
+  unknown: "provider_discovery_unknown",
+} as const
 
 export function SettingsProviders(props: { onModelReady?: () => void }) {
   const text = createUiText()
@@ -153,11 +161,12 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
             : "no_models_found_you_can_enter_a_custom_model_id_in_the__f7b4e163"),
         tone: count > 0 ? "success" : "warning",
       })
-    } catch {
+    } catch (failure) {
+      const reason = failure instanceof ProviderModelDiscoveryError ? failure.reason : "unknown"
+      const guidance = text(discoveryFailureKeys[reason])
       setFetchNotice({
         id,
-        text: text(created ? "instance_saved_but_model_discovery_failed_enter_a_custo_e47612cc"
-          : "model_discovery_failed_check_the_instance_settings_and__c3f830b9"),
+        text: created ? text("provider_discovery_instance_saved", { guidance }) : guidance,
         tone: created ? "warning" : "error",
       })
     } finally {
