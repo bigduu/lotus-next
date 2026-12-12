@@ -112,13 +112,15 @@ async function renderDiagram(diagram: Diagram, signal: AbortSignal) {
   }
 }
 
-export async function renderPdfMarkdown(host: HTMLElement, markdown: string): Promise<void> {
+export async function renderPdfMarkdown(host: HTMLElement, markdown: string, signal?: AbortSignal): Promise<void> {
   const tree = parser.runSync(parser.parse(markdown))
   const diagrams: Diagram[] = []
   appendNodes(host, tree.children, diagrams)
   if (!diagrams.length) return
 
   const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal?.addEventListener("abort", abort, { once: true })
   let timer: number | undefined
   try {
     const deadline = new Promise<void>((resolve) => {
@@ -134,6 +136,7 @@ export async function renderPdfMarkdown(host: HTMLElement, markdown: string): Pr
     })
     await Promise.race([Promise.all(diagrams.map((diagram) => renderDiagram(diagram, controller.signal))), deadline])
   } finally {
+    signal?.removeEventListener("abort", abort)
     window.clearTimeout(timer)
   }
 }

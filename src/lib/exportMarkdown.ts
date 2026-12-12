@@ -32,6 +32,10 @@ export function downloadMarkdown(messages: readonly Message[], title: string) {
   const a = document.createElement("a")
   a.href = url
   a.download = `${title || "chat"}.md`
-  a.click()
-  URL.revokeObjectURL(url)
+  try {
+    a.click()
+    return a.download
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }

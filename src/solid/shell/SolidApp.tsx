@@ -1,4 +1,4 @@
-import { BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
+import { BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, Loader2, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { agentClient } from "@services/chat/AgentService"
@@ -68,6 +68,7 @@ import { SessionVersionMigrationGate } from "../chat/status/version-migration/Se
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "../settings/SettingsPage"
 import { SettingsFrame } from "./SettingsFrame"
+import { createConversationExport } from "./createConversationExport"
 import { ToastCard, Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
 import { createSessionDeletion } from "./createSessionDeletion"
@@ -1301,28 +1302,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       notFound: () => new Error(text(unavailable)),
     })
   }
-  const exportConversation = async (format: "markdown" | "pdf") => {
+  const conversationExport = createConversationExport()
+  const exportConversation = (format: "markdown" | "pdf") => {
     const session = chat.currentChat
-    const displayed = chat.messages
-    if (!session || !displayed.length) return
+    if (!session) return
     const version = navigationVersion
     const scope = workbench.key()
+    const visit = sessionView()
     const revision = appStore.getState().getSessionNavigationRevision([session.id])
-    const window = session.historyWindow
-    const current = () => navigationVersion === version && scope === workbench.key() && !settingsOpen()
+    void conversationExport.start(format, session, chat.messages, () =>
+      navigationVersion === version && scope === workbench.key() && chatPageVisible() && visit === sessionView()
       && chat.currentChat?.id === session.id && chat.currentChat?.createdAtExact === session.createdAtExact
-      && appStore.getState().getSessionNavigationRevision([session.id]) === revision
-    try {
-      if (window?.invalidated) throw new Error(text("conversation_export_failed"))
-      const earlier = window?.beforeMessageId ? await appStore.getState().readHistoryPrefix(session.id, window, current) : []
-      if (!current()) return
-      const { downloadMarkdown, downloadPdf } = await import("../chat/export/index")
-      if (!current()) return
-      const download = format === "pdf" ? downloadPdf : downloadMarkdown
-      await download([...earlier, ...displayed], session.title || "chat")
-    } catch {
-      if (current()) reportNotice({ text: text("conversation_export_failed"), error: true })
-    }
+      && appStore.getState().getSessionNavigationRevision([session.id]) === revision)
   }
   const retainDraft = () => quickSupported && (hasNewChatText() || hasDraftImages() || Boolean(newSession()?.quick))
   const beginNewDraft = () => {
@@ -1819,10 +1810,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     </DropdownMenuItem>
                   </Show>
                   <Show when={chat.messages.length !== 0}>
-                    <DropdownMenuItem onSelect={() => { void exportConversation("markdown") }}>
+                    <DropdownMenuItem disabled={conversationExport.busy()} onSelect={() => exportConversation("markdown")}>
                       <Download />{text("export_as_markdown_ac8b027c")}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => { void exportConversation("pdf") }}>
+                    <DropdownMenuItem disabled={conversationExport.busy()} onSelect={() => exportConversation("pdf")}>
                       <FileDown />{text("export_as_pdf_e42c8735")}
                     </DropdownMenuItem>
                   </Show>
@@ -1945,6 +1936,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
             <p class="chat-column break-all px-2 text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
           }</Show>
+          <Show when={conversationExport.state()} keyed>{(job) => (
+            <div class="chat-column flex shrink-0 justify-center" data-conversation-export="">
+              <Show when={job.notice} fallback={
+                <div class="flex items-center gap-2 rounded-2xl border bg-card px-3 py-2 text-sm shadow-sm">
+                  <Loader2 aria-hidden="true" class="size-4 shrink-0 animate-spin text-primary" />
+                  <span role="status" aria-atomic="true">{text("conversation_export_busy", { format: job.format })}</span>
+                  <Button size="sm" variant="ghost" onClick={() => { conversationExport.dismiss(); restoreNoticeFocus() }}>
+                    {text("conversation_export_cancel")}
+                  </Button>
+                </div>
+              }>{(notice) => <ToastCard notice={notice()} onDismiss={conversationExport.dismiss} onRestoreFocus={restoreNoticeFocus} />}</Show>
+            </div>
+          )}</Show>
           <Show when={recoveryNotice()} keyed>{(recovery) => (
             <div class="chat-column flex shrink-0 justify-center">
               <ToastCard notice={recovery} onDismiss={dismissNotice} onRestoreFocus={restoreNoticeFocus} />

@@ -46,13 +46,14 @@ function nextFrame() {
   return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 }
 
-async function capture(container: HTMLElement) {
+async function capture(container: HTMLElement, signal: AbortSignal) {
   const options = { backgroundColor: "#fff", scale: 2, useCORS: true, allowTaint: false, logging: false }
   try {
     const canvas = await html2canvas(container, { ...options, foreignObjectRendering: true })
     if (canvas.width && canvas.height) return canvas
   } catch { /* Foreign-object capture is not available on every browser. */ }
 
+  signal.throwIfAborted()
   const canvas = await html2canvas(container, { ...options, foreignObjectRendering: false })
   if (!canvas.width || !canvas.height) throw new Error(uiText("could_not_render_pdf_empty_canvas_bf3b7e39"))
   return canvas
@@ -78,20 +79,25 @@ function savePdf(container: HTMLElement, canvas: HTMLCanvasElement, title: strin
   }
   addPortraitRange(pdf, canvas, cursor, canvas.height, portraitPage, geometry)
   if (pdf.getNumberOfPages() > 1) pdf.deletePage(1)
-  pdf.save(`${title}.pdf`)
+  const file = `${title}.pdf`
+  pdf.save(file)
+  return file
 }
 
 /** Render HTML to pixels before PDF pagination so browser CJK fallback fonts are preserved. */
-export async function renderConversationPdf(markdown: string, title: string): Promise<void> {
+export async function renderConversationPdf(markdown: string, title: string, current: () => boolean, signal: AbortSignal) {
   if (typeof document === "undefined") throw new Error(uiText("pdf_export_is_only_available_in_a_browser_2c47a3d5"))
   const container = document.createElement("div")
   container.dataset.pdfExportDocument = ""
   container.setAttribute("aria-hidden", "true")
   container.inert = true
-  // Capture at viewport origin, behind the progress overlay. html2canvas can
-  // produce empty output if the element is moved far offscreen.
+  // Keep the capture target at the viewport origin. Hide its parent so the
+  // original transcript stays visible without applying opacity to the capture.
+  const staging = document.createElement("div")
+  Object.assign(staging.style, { position: "fixed", inset: "0", pointerEvents: "none", opacity: "0" })
+  const remove = () => staging.remove()
   Object.assign(container.style, {
-    position: "fixed", left: "0", top: "0", zIndex: "2147483646", pointerEvents: "none",
+    position: "fixed", left: "0", top: "0", pointerEvents: "none",
     width: "794px", background: "#fff", color: "#111", padding: "24px", boxSizing: "border-box",
     fontFamily: EXPORT_FONT_FAMILY, fontSize: "14px", lineHeight: "1.5",
   })
@@ -100,17 +106,23 @@ export async function renderConversationPdf(markdown: string, title: string): Pr
   const host = document.createElement("div")
   host.className = "pdf-export"
   container.append(style, host)
-  document.body.append(container)
+  staging.append(container)
+  document.body.append(staging)
+  signal.addEventListener("abort", remove, { once: true })
 
   try {
-    await renderPdfMarkdown(host, markdown)
+    await renderPdfMarkdown(host, markdown, signal)
+    if (!current()) return
     await nextFrame()
     await document.fonts.ready.catch(() => undefined)
     const diagrams = container.querySelectorAll<HTMLImageElement>("[data-mermaid-loading] img")
     await Promise.all([...diagrams].map((image) => image.decode().catch(() => undefined)))
     await nextFrame()
-    savePdf(container, await capture(container), title)
+    if (!current()) return
+    const canvas = await capture(container, signal)
+    if (current()) return savePdf(container, canvas, title)
   } finally {
-    container.remove()
+    signal.removeEventListener("abort", remove)
+    remove()
   }
 }
