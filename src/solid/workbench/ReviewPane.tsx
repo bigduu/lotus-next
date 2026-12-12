@@ -64,7 +64,7 @@ export function DiffBody(props: { value: string; path: string; wrap: boolean; sp
   )
 }
 
-function FileChanges(props: { group: SessionFileChangeGroup; workspace?: string; initialOpen: boolean; selected: boolean }) {
+function FileChanges(props: { group: SessionFileChangeGroup; workspace?: string; initialOpen: boolean; selected: boolean; request?: number }) {
   const text = createUiText()
   const [open, setOpen] = createSignal(untrack(() => props.initialOpen))
   const [wide, setWide] = createSignal(false)
@@ -81,8 +81,8 @@ function FileChanges(props: { group: SessionFileChangeGroup; workspace?: string;
     return () => resize.disconnect()
   })
   createEffect(wide, (value) => { if (!value) setCompare(false) })
-  createEffect(() => props.selected, (value) => {
-    if (!value) return
+  createEffect(() => props.selected ? props.request ?? 0 : null, (request) => {
+    if (request === null) return
     setOpen(true)
     const frame = requestAnimationFrame(() => details.scrollIntoView({ block: "start" }))
     return () => cancelAnimationFrame(frame)
@@ -109,7 +109,7 @@ function FileChanges(props: { group: SessionFileChangeGroup; workspace?: string;
       </summary>
       <Show when={open()}>
         <div class="border-t">
-          <div class="sticky top-[41px] z-10 flex items-center gap-1 border-b bg-card px-2 py-1.5">
+          <div class="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5">
             <Button size="sm" variant={compare() ? "ghost" : "secondary"} class="h-7 px-2 text-xs"
               aria-pressed={compare() ? "false" : "true"} onClick={() => setCompare(false)}>
               <Rows3 class="size-3.5" />{text("unified_a1108b48")}
@@ -125,7 +125,8 @@ function FileChanges(props: { group: SessionFileChangeGroup; workspace?: string;
               <WrapText class="size-3.5" />{text("wrap_bd609a8e")}
             </Button>
           </div>
-          <div class="divide-y">
+          <div style={{ "max-height": "min(50dvh, 32rem)" }} class="divide-y overflow-y-auto focus-visible:ring-2 focus-visible:ring-ring"
+            data-review-scroll tabindex={0} role="group" aria-label={path()}>
             <For each={props.group.changes} keyed={(change) => change.id}>{(change, index) => (
               <section aria-label={text("change_1d9f6496", { v0: path(), v1: index() + 1 })}>
                 <Show when={props.group.changes.length > 1 || change().source}>
@@ -153,6 +154,8 @@ export function ReviewPane(props: {
   sessionId: string | null
   groups: readonly SessionFileChangeGroup[]
   targetFile?: string | null
+  request?: number
+  incomplete?: boolean
   workspace?: string | null
   historyStatus?: string
   status?: JSX.Element
@@ -170,11 +173,11 @@ export function ReviewPane(props: {
         <div class="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-sm text-muted-foreground">
           <FileDiff class="size-6 opacity-60" />
           {props.status}
-          {props.historyStatus || text("this_session_has_no_file_changes_to_review_yet_062e5342")}
+          {props.historyStatus || (!props.incomplete && text("this_session_has_no_file_changes_to_review_yet_062e5342"))}
         </div>
       }>
-        <div class="min-h-0 flex-1 overflow-y-auto p-4">
-          <div class="mb-3 flex items-center gap-2 text-sm font-medium">
+        <div class="min-h-0 min-w-0 flex-1 overflow-y-auto p-3">
+          <div class="mb-3 flex flex-wrap items-center gap-2 text-sm font-medium">
             <FileDiff class="size-4 text-muted-foreground" />
             <span>{text("file_changes_4d016b2f")}</span>
             <span class="text-xs font-normal text-muted-foreground">
@@ -190,10 +193,10 @@ export function ReviewPane(props: {
           </Show>
           {props.status}
           <div class="space-y-3">
-            <For each={props.groups} keyed={(group) => group.id}>{(group, index) => (
+            <For each={props.groups} keyed={(group) => JSON.stringify([props.sessionId, group.id])}>{(group, index) => (
               <FileChanges group={group()} workspace={props.workspace ?? undefined}
                 initialOpen={selectedId() ? selectedId() === group().id : index() === props.groups.length - 1}
-                selected={selectedId() === group().id} />
+                selected={selectedId() === group().id} request={props.request} />
             )}</For>
           </div>
         </div>

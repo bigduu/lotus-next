@@ -1,4 +1,4 @@
-import { BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
+import { BookText, Bot, ChevronLeft, Container, Download, FileDown, FolderClosed, ListChecks, MessageSquarePlus, Monitor, MoreHorizontal, PanelLeftOpen, PanelRightClose, PanelRightOpen, RotateCcw, Server, Sparkles, WifiOff, Workflow } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, Errored, lazy, Loading, onSettled, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { agentClient } from "@services/chat/AgentService"
@@ -41,6 +41,7 @@ import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
 import { useBambooCapabilities } from "../bootstrap/Root"
 import type { PendingSideChatIntent, SideChatIntent } from "@/lib/sideChatIntent"
+import { FileReviewContext } from "../chat/history/fileReviewContext"
 import { ChatViewport } from "../chat/ChatViewport"
 import type { HistoryRevealRequest } from "../chat/history/createHistoryReveal"
 import type { MessageNotice } from "../chat/message-actions/createMessageActions"
@@ -87,7 +88,7 @@ import { activateWorkbenchTab } from "@/lib/workbenchState"
 import type { RightWorkbenchTab, WorkbenchToolTab } from "@/lib/workbenchTabTypes"
 import type { WorkbenchTabDrag } from "../workbench/RightWorkbench"
 import { reorderVisibleWorkbenchTabIds, visibleWorkbenchTabIds } from "@/lib/workbenchTabs"
-import { collectLiveSessionFileChanges, collectSessionFileChanges, groupSessionFileChanges, mergeSessionFileChanges, orderPersistedFileChanges, summarizeSessionFileChangeGroups } from "@/lib/sessionFileChanges"
+import { collectLiveSessionFileChanges, collectSessionFileChanges, groupSessionFileChanges, sessionFileLocation, mergeSessionFileChanges, orderPersistedFileChanges, summarizeSessionFileChangeGroups } from "@/lib/sessionFileChanges"
 import { isPhoneDevice } from "@/lib/browserAvailability"
 import { getRuntimeConfig } from "@/runtime/runtimeConfig"
 import { createBrowserSession } from "../workbench/browser/createBrowserSession"
@@ -497,6 +498,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const workbenchAvailable = () => !activeDiscussion() && !projectWork() && !environmentFromWorkbench()
   const workbenchVisible = () => workbenchAvailable() && workbenchState().open
   let sidebarLauncher: HTMLButtonElement | undefined
+  let discussionLauncher: HTMLButtonElement | undefined
   let projectManagerLauncher: HTMLButtonElement | undefined
   const openProjects = (opener: HTMLButtonElement) => {
     projectManagerLauncher = opener
@@ -507,7 +509,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     else uiLayoutStore.getState().setSidebarCollapsed(false)
   }
   const dismissSidebar = () => {
-    if (mobileSidebar() && sidebarOpen()) sidebarLauncher?.focus({ preventScroll: true })
+    if (mobileSidebar() && sidebarOpen()) {
+      const launcher = activeDiscussion() ? discussionLauncher : sidebarLauncher
+      launcher?.focus({ preventScroll: true })
+    }
     setSidebarOpen(false)
   }
   const showOnboardingStep = (step: OnboardingStep) => {
@@ -555,13 +560,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ? session.id : null
   }
   const taskList = createSessionTaskDag(dagSession, () => chat.currentChat?.isRunning === true || (chat.sending && chat.streaming !== null))
-  const activeDagScope = () => dagSession() && workbenchState().open && workbenchState().tab === "task-dag" ? workbench.key() : null
-  const [expandedDagScope, setExpandedDagScope] = createSignal<string | null>(null)
-  const taskExpanded = () => activeDagScope() !== null && activeDagScope() === expandedDagScope()
-  createEffect(activeDagScope, (scope) => {
-    if (scope !== expandedDagScope()) setExpandedDagScope(null)
+  // Only persist the docked layout. Maximize belongs to this visit and tool.
+  const expansionScope = () => {
+    if (!workbenchVisible() || settingsOpen() || containerWidth() < 768) return null
+    const tab = visibleWorkbenchTab()
+    if (!tab || (tab === "task-dag" && !dagSession())) return null
+    return JSON.stringify([workbench.key(), tab])
+  }
+  const [expandedScope, setExpandedScope] = createSignal<string | null>(null)
+  const expanded = () => expandedScope() !== null && expandedScope() === expansionScope()
+  const toggleExpanded = () => setExpandedScope(expanded() ? null : expansionScope())
+  createEffect(expansionScope, (scope) => {
+    if (scope !== expandedScope()) setExpandedScope(null)
   })
-  const docked = () => workbenchVisible() && !taskExpanded() && workbenchWidth.canDock()
+  const docked = () => workbenchVisible() && !expanded() && workbenchWidth.canDock()
   if (getRuntimeConfig().host.kind !== "bodhi-desktop") {
     createWorkbenchHistory(
       () => ({
@@ -582,10 +594,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [browserStarted, setBrowserStarted] = createSignal<string | null>(null)
   let linkAttempt: BrowserLink | null = null
   const localBrowserEntryOpen = () => browserEntry().scope === workbench.key() && browserEntry().open
-  const browser = createBrowserSession(currentSession, () => browserEnabled() && workbenchState().open &&
+  const browser = createBrowserSession(currentSession, () => browserEnabled() && workbenchVisible() && !settingsOpen() &&
     (workbenchState().tab === "browser" || workbenchState().browserPresent || localBrowserEntryOpen() ||
       Boolean(currentSession() && browserStarted() === workbench.key())))
-  createEffect(() => browserEnabled() && workbenchState().open && workbenchState().tab === "browser" ? workbench.key() : null,
+  createEffect(() => browserEnabled() && workbenchVisible() && !settingsOpen() && workbenchState().tab === "browser" ? workbench.key() : null,
     (scope) => { if (scope) setBrowserStarted(scope) })
   const browserState = () => browser.readySessionId === currentSession() ? browser.state : null
   const addressScope = createMemo(() => browserAddressDraftScope(workbench.key(), browserState()), {
@@ -716,7 +728,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const status = prefix().status
     return status ? text(status === "loading" ? "history_prefix_loading" : "history_prefix_unavailable") : undefined
   }
-  const subagentChanges = createSubagentFileChanges(() => chat.currentChat, workbench.key, () => !settingsOpen() && (reviewing() || environment.visible()))
+  // Browsing the actor tree must not fetch every child's transcript.
+  const [inspectorHistory, setInspectorHistory] = createSignal<ReturnType<typeof sessionView>>()
+  createEffect(() => inspecting() && !settingsOpen() ? sessionView() : undefined, () => setInspectorHistory(undefined))
+  const subagentChanges = createSubagentFileChanges(() => chat.currentChat, workbench.key,
+    () => !settingsOpen() && (reviewing() || environment.visible() || (inspecting() && inspectorHistory() === sessionView())))
   const persistedFileChanges = createMemo(() => {
     const earlier = prefix().messages
     const own = collectSessionFileChanges(earlier.length ? [...earlier, ...chat.messages] : chat.messages)
@@ -736,7 +752,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={subagentChanges().unavailable}>
         <div class="flex items-center gap-2">
           <p role="status" class="text-xs text-muted-foreground">{text("review_subagent_changes_unavailable")}</p>
-          <Button size="sm" variant="ghost" onClick={() => subagentChanges().retry()}>{text("retry_b8784c8d")}</Button>
+          <Button size="sm" variant="ghost" onClick={() => {
+            if (inspecting()) setInspectorHistory(sessionView())
+            subagentChanges().retry()
+          }}>{text("retry_b8784c8d")}</Button>
         </div>
       </Show>
       <Show when={subagentChanges().truncated}>
@@ -914,7 +933,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setSideChatIntent({ ...intent, token: ++sideChatToken, scope })
     openWorkbenchTab("side-chat")
   }
+  const [reviewRequest, setReviewRequest] = createSignal(0)
   const openReview = (fileId?: string) => {
+    setReviewRequest((value) => value + 1)
     setEnvironmentHandoff(undefined)
     setProjectWork(null)
     browserSelectionVersion += 1
@@ -1407,7 +1428,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
         <ResizableLayout desktopSidebar={desktopSidebar()} workbenchDocked={docked()}
           sidebarWidth={{ width: sidebarWidth.width(), setWidth: sidebarWidth.setWidth }}
-          workbenchWidth={{ width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth }}
+          workbenchWidth={{ width: workbenchWidth.width(), setWidth: workbenchWidth.setWidth,
+            reset: () => workbench.capture().setField("dockWidth", "auto") }}
           workbenchMaxWidth={workbenchWidth.maxWidth()} containerWidth={containerWidth()}
           suspended={settingsOpen() || paletteOpen()} scopeKey={workbench.key()}
           sidebar={<Sidebar
@@ -1469,7 +1491,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         />}
         workbench={<Show when={!activeDiscussion() && (workbenchState().open || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
           <Errored fallback={failedWorkbench}><Loading fallback={<aside id="right-workbench" hidden />}>
-            <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={taskExpanded()} pageVisible={!settingsOpen() && !projectWork()} width="100%"
+            <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={expanded()}
+              onToggleExpanded={expansionScope() && visibleWorkbenchTab() !== "task-dag" ? toggleExpanded : undefined}
+              pageVisible={!settingsOpen() && !projectWork()} width="100%"
               environmentAction={<Show when={canSwitchToEnvironment() && !docked()}>
                 <EnvironmentLauncher environment={environment} onSwitch={switchToEnvironment}
                   labeled={visibleTabOrder().length === 0} />
@@ -1515,10 +1539,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               onTabReorder={(order) => workbench.capture().update((state) => ({
                 ...state, order: reorderVisibleWorkbenchTabIds(state.order, order),
               }))}
-              onClose={() => {
-                if (taskExpanded()) setExpandedDagScope(null)
-                else workbench.capture().setField("open", false)
-              }}
+              onRestore={expanded() ? () => setExpandedScope(null) : undefined}
+              onClose={() => workbench.capture().setField("open", false)}
               focusScopeKey={workbench.key()} getCurrentFocusScope={workbench.key}
               tabDragRef={tabDrag}
               interactionSuspended={settingsOpen() || paletteOpen()}
@@ -1540,11 +1562,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onNewTabOpened={() => resetBrowserEntry(false)} />
               </Show>}
               inspector={<Inspector open={!settingsOpen() && inspecting()} sessionId={currentSession()}
-                workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()}
+                workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
+                onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
                 onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}
                 onSelectActor={selectWorkbenchActor} selectedActorId={workbenchState().subagents.childId} />}
               review={<ReviewPane sessionId={currentSession()} groups={fileChanges()}
-                workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget}
+                workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget} request={reviewRequest()}
+                incomplete={subagentChanges().loading || subagentChanges().unavailable || subagentChanges().truncated}
                 historyStatus={historyStatus()} status={subagentFileStatus()} />}
               subagents={<SubagentsPane rootId={rootId()} descendantCount={descendants()}
                 active={subagentsActive()}
@@ -1563,9 +1587,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   const after = update(before)
                   return before === after ? state : { ...state, subagents: { ...state.subagents, expandedActorIds: [...after] } }
                 })} />}
-              taskDag={dagSession() ? <SessionTaskDag sessionId={dagSession()!} expanded={taskExpanded()}
-                onToggleExpanded={taskExpanded() || containerWidth() >= 768
-                  ? () => setExpandedDagScope(taskExpanded() ? null : activeDagScope()) : undefined} /> : undefined} />
+              taskDag={dagSession() ? <SessionTaskDag sessionId={dagSession()!} expanded={expanded()}
+                onToggleExpanded={expansionScope() ? toggleExpanded : undefined} /> : undefined} />
           </Loading></Errored>
         </Show>}>
         <Show when={discussionId()} keyed>
@@ -1582,7 +1605,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     onDisplayed: (visible, own) => discussionUnread.recordDisplayed(binding(), visible, own),
                     onMarkRead: (fetchedTail) => discussionUnread.markRead(binding(), fetchedTail),
                   } : undefined}
-                  onOpenSidebar={openSidebar}
+                  onOpenSidebar={(button) => { discussionLauncher = button; openSidebar() }}
                   sendSignal={discussionSendController.signal}
                   ownsSendScope={() => discussionBindings().find(entry => entry.group_id === groupId)?.member.id === readerId}
                   onAddMember={() => setDiscussionSetup({ binding: binding() })}
@@ -1774,7 +1797,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   setProjectWork(null)
                   workbench.capture().setField("open", open)
                 }}>
-                <PanelRightOpen />
+                <Show when={workbenchVisible()} fallback={<PanelRightOpen />}><PanelRightClose /></Show>
               </Button>
             </Show>
           </header>
@@ -1812,6 +1835,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </Show>
           }>
           <Show when={sessionView()} keyed>{(session) => (
+            <FileReviewContext value={(payload) => {
+              if (session.id && sessionView() === session) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
+            }}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue}
               activityUnconfirmed={activityUnconfirmed()}
               canWithdrawGuidance={!composerUsesSemanticIngress()} theme={theme().themeMode}
@@ -1843,6 +1869,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 if (anchor) readingAnchors.set(session.id, anchor)
                 else readingAnchors.delete(session.id)
               }} />
+            </FileReviewContext>
           )}</Show>
           </Show>
           <Show when={currentSession()} keyed>

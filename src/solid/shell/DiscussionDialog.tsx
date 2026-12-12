@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId } from "solid-js"
 import { getApiErrorCode, isApiError } from "@services/api/errors"
 import { agentClient, type CreateSessionRequest } from "@services/chat/AgentService"
 import { discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionSettings } from "@services/discussions"
@@ -88,7 +88,15 @@ export function DiscussionDialog(props: {
     return session() ? sessions().some(entry => entry.id === session())
       : (creation() || !projectId() || projects().some(project => project.id === projectId())) && sectionAvailable()
   }
-  const ready = () => Boolean(role().trim() && (props.member || (name().trim() && validSession())))
+  const reasonId = createUniqueId()
+  const missing = () => {
+    if (!props.binding && !title().trim()) return text("discussion_name")
+    if (!props.member && !validSession()) return text("discussion_session")
+    if (!props.member && !name().trim()) return text("discussion_display_name")
+    if (!role().trim()) return text("discussion_role")
+    return null
+  }
+  const requiredLabel = (name: string) => <span>{name}<span class="ml-1 text-destructive" aria-hidden="true">*</span></span>
 
   const createSession = async (name: string) => {
     setSelected("")
@@ -131,7 +139,7 @@ export function DiscussionDialog(props: {
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault()
-    if (busy() || !ready()) return
+    if (busy() || missing()) return
     const displayName = name().trim()
     const responsibility = role().trim()
     const discussionTitle = title().trim()
@@ -188,7 +196,7 @@ export function DiscussionDialog(props: {
       <form onSubmit={submit}>
         <fieldset class="grid min-w-0 gap-3.5" disabled={busy()}>
           <Show when={!props.binding}>
-            <label class={label}>{text("discussion_name")}
+            <label class={label}>{requiredLabel(text("discussion_name"))}
               <Input required maxlength={160} disabled={bindingAttempted()} value={title()} onInput={event => setTitle(event.currentTarget.value)} />
             </label>
           </Show>
@@ -269,12 +277,12 @@ export function DiscussionDialog(props: {
                 </p>
               </Show>
             </Show>
-            <label class={label}>{text("discussion_display_name")}
-              <Input required maxlength={96} disabled={!!creation()} value={name()} onInput={event => setName(event.currentTarget.value)} />
+            <label class={label}>{requiredLabel(text("discussion_display_name"))}
+              <Input required placeholder={text("discussion_display_name_example")} maxlength={96} disabled={!!creation()} value={name()} onInput={event => setName(event.currentTarget.value)} />
             </label>
           </Show>
-          <label class={label}>{text("discussion_role")}
-            <textarea class={field} required rows={2} maxlength={512} disabled={bindingAttempted()} value={role()} onInput={event => setRole(event.currentTarget.value)} />
+          <label class={label}>{requiredLabel(text("discussion_role"))}
+            <textarea class={field} required placeholder={text("discussion_role_example")} rows={2} maxlength={512} disabled={bindingAttempted()} value={role()} onInput={event => setRole(event.currentTarget.value)} />
           </label>
           <Show when={props.autoParticipation}>
             <label class="flex items-start gap-2 text-sm">
@@ -289,9 +297,16 @@ export function DiscussionDialog(props: {
               <input class="mt-0.5" type="checkbox" disabled={bindingAttempted()} checked={wake()} onChange={event => setWake(event.currentTarget.checked)} />{text("discussion_wake")}
             </label>
           </Show>
+          <Show when={!props.member}>
+            <p class="text-xs leading-relaxed text-muted-foreground">{text(props.autoParticipation
+              ? "discussion_participation_hint" : "discussion_wake_hint")}</p>
+          </Show>
+          <Show when={missing()}>{(field) => (
+            <p id={reasonId} role="status" class="text-xs text-muted-foreground">{text("discussion_complete_field", { v0: field() })}</p>
+          )}</Show>
           <div class="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="ghost" disabled={busy()} onClick={props.onClose}>{text("cancel_2cd0f3be")}</Button>
-            <Button type="submit" disabled={busy() || !ready()}>{props.member ? text("save_a3030bf8") : action()}</Button>
+            <Button type="submit" disabled={busy() || !!missing()} aria-describedby={missing() ? reasonId : undefined}>{props.member ? text("save_a3030bf8") : action()}</Button>
           </div>
         </fieldset>
       </form>
