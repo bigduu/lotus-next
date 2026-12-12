@@ -857,7 +857,10 @@ test("internal moves keep failures and revision conflicts uncommitted until expl
 
 test("touch internal handles move a session without selecting it or changing its Project", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "desktop-chromium", "touch-enabled tablet and phone fixture")
-  const { observation, backend, projectWrites } = await installSectionFixture(page)
+  const { observation, backend, projectWrites } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  Object.assign(backend.sessions[1]!, { category: null })
   await page.goto(standaloneScenario.entryUrl)
   await openSidebar(page, testInfo.project.name === "phone-chromium")
   const alpha = project(page, alphaId)
@@ -870,6 +873,7 @@ test("touch internal handles move a session without selecting it or changing its
   await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(start.x + start.width / 2, start.y + start.height / 2) })
   // dnd-kit 0.5 uses a 250ms stationary hold before activating touch drags.
   await expect(source).toHaveAttribute("data-sidebar-dragging", "true")
+  await expect(page.locator("[data-category-destinations]")).toHaveCount(0)
   for (let step = 1; step <= 10; step += 1) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(start.x + start.width / 2 + (end.x + end.width / 2 - start.x - start.width / 2) * step / 10, start.y + start.height / 2 + (end.y + end.height / 2 - start.y - start.height / 2) * step / 10) })
   await expect(section(alpha, alphaEmpty)).toHaveAttribute("data-drop-active", "true")
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
@@ -1492,4 +1496,164 @@ test("Root category editing keeps the draft and uses the exact receipt for Undo"
   ])
   expect(projectWrites).toEqual([])
   expect(observation.pageErrors).toEqual([])
+})
+
+test("Category drag uses the picked root and conditional menu Undo without a section or file drop", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "touch uses the category menu")
+  const { fixtureSessions, projectWrites, observation } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  const root = Object.assign(fixtureSessions[0]!, { category: null as string | null, subagent_count: 1, is_running: true })
+  const other = Object.assign(fixtureSessions[1]!, { category: "Support" as string | null })
+  const otherWrites: unknown[] = []
+  await page.route("**/api/v1/sessions/alpha-unsectioned", (route) => {
+    const request = route.request()
+    if (request.method() === "PATCH") {
+      otherWrites.push([request.headers()["if-match"], request.postDataJSON()])
+      other.category = request.postDataJSON().category
+    }
+    return route.fulfill({ json: { session: other }, headers: { ETag: `"${otherWrites.length + 1}"` } })
+  })
+  const writes: unknown[] = []
+  let version = 1
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const longNames = ["A", "B"].map((suffix) => "Support".repeat(11) + suffix)
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({
+    json: { categories: [{ name: "Support", session_count: 205 }, { name: "__new__", session_count: 2 },
+      ...longNames.map((name) => ({ name, session_count: 1 }))] },
+  }))
+  await page.route("**/api/v1/sessions/all-surface-session", async (route) => {
+    const request = route.request()
+    if (request.method() === "PATCH") {
+      const tag = request.headers()["if-match"]
+      const body = request.postDataJSON()
+      writes.push([tag, body])
+      if (tag !== `"${version}"`) return route.fulfill({ status: 412, json: { error: "stale" } })
+      await pending
+      version++
+      root.category = body.category
+    }
+    return route.fulfill({ json: { session: root }, headers: { ETag: `"${version}"` } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("A retained draft")
+  await composer.evaluate((editor) => {
+    const text = editor.querySelector("p")!.firstChild!
+    editor.ownerDocument.getSelection()!.setBaseAndExtent(text, 4, text, 4)
+    editor.ownerDocument.dispatchEvent(new Event("selectionchange"))
+  })
+  await openSidebar(page, false)
+  const alpha = project(page, alphaId)
+  const panel = page.locator("[data-category-destinations]")
+  const target = panel.getByText("Support", { exact: true })
+  const start = async (id = root.id) => {
+    const source = handle(alpha, "session", id)
+    await source.scrollIntoViewIfNeeded()
+    const rect = (await source.boundingBox())!
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width + 12, rect.y + rect.height / 2)
+    await expect(source).toHaveAttribute("data-sidebar-dragging", "true")
+    await expect(target).toBeVisible()
+    await expect(panel).toContainText("该分类共 205 个会话")
+  }
+  const hover = async (element: Locator) => {
+    const rect = (await element.boundingBox())!
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2, { steps: 8 })
+  }
+  await page.screenshot({ path: info.outputPath("category-before.png"), animations: "disabled" })
+  await start()
+  for (const name of longNames) {
+    const label = panel.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await hover(target)
+  await expect(panel.getByRole("status")).toContainText("Project Alpha / Support")
+  await page.keyboard.press("Escape")
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  await start()
+  await hover(panel.getByText("未分类", { exact: true }))
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  await start()
+  await hover(panel.getByRole("status"))
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  await start()
+  await hover(targetHeader(section(project(page, betaId), betaEmpty)))
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  expect(writes).toEqual([])
+  await start()
+  await hover(target)
+  await expect(panel.locator('[data-drop-active="true"]')).toContainText("Support")
+  await expect(page.getByText(/松开以添加图片|松开以在此处打开会话/)).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("category-drop.png"), animations: "disabled" })
+  await page.mouse.up()
+  const dialog = page.getByRole("dialog", { name: "移动到分类…" })
+  await expect(dialog.getByText("保存中…")).toBeVisible()
+  await expect(dialog.getByText("已移至Support")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  await expect.poll(() => writes).toEqual([['"1"', { category: "Support" }]])
+  release()
+  await expect(dialog.getByText("已移至Support")).toBeVisible()
+  await page.screenshot({ path: info.outputPath("category-success.png"), animations: "disabled" })
+  await dialog.getByRole("button", { name: "撤销" }).click()
+  await expect(dialog.getByText("已撤销移动。")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(row(alpha, root.id).locator('[aria-current="page"]')).toBeVisible()
+  await expect(composer).toHaveText("A retained draft")
+  await composer.focus()
+  await expect.poll(() => composer.evaluate((editor) => editor.ownerDocument.getSelection()?.anchorOffset)).toBe(4)
+  await start()
+  await hover(target)
+  version++
+  root.category = "__new__"
+  await page.mouse.up()
+  await expect(dialog.getByText(/会话已更改/)).toBeVisible()
+  await expect(dialog.getByText("Project Alpha / __new__")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await start(other.id)
+  await hover(panel.getByText("未分类", { exact: true }))
+  await page.mouse.up()
+  await expect(dialog.getByText("已移至未分类")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(row(alpha, root.id).locator('[aria-current="page"]')).toBeVisible()
+  expect(otherWrites).toEqual([['"1"', { category: null }]])
+  expect(writes).toEqual([['"1"', { category: "Support" }], ['"2"', { category: null }], ['"3"', { category: "Support" }]])
+  expect(projectWrites).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Category drag leaves a narrow sidebar swipe available for normal scrolling", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone-chromium", "phone scroll")
+  const { fixtureSessions, projectWrites } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  for (let index = 0; index < 35; index++) {
+    const id = "scroll-" + index
+    fixtureSessions.push({ ...fixtureSessions[1]!, id, title: id, root_session_id: id })
+  }
+  await page.goto(standaloneScenario.entryUrl)
+  await openSidebar(page, true)
+  const alpha = project(page, alphaId)
+  const source = row(alpha, "all-surface-session")
+  await expect(handle(alpha, "session", "all-surface-session")).toBeEnabled()
+  const scroll = () => source.evaluate((node) => node.closest(".overflow-y-auto")!.scrollTop)
+  const top = await scroll()
+  const rect = (await source.boundingBox())!
+  const session = await page.context().newCDPSession(page)
+  const touch = (offset: number) => [{ x: rect.x + 65, y: rect.y + rect.height / 2 - offset }]
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: touch(0) })
+  for (const offset of [20, 45, 65, 95]) {
+    await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: touch(offset) })
+  }
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  await expect.poll(scroll).toBeGreaterThan(top)
+  await expect(page.locator("[data-category-destinations]")).toHaveCount(0)
+  expect(projectWrites).toEqual([])
 })

@@ -6,10 +6,12 @@ import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle, ResponsiveDialogDescription } from "../ui/responsive-dialog"
 import { SearchablePicker } from "../ui/searchable-picker"
+import type { CategoryDrop } from "./project-drag/categoryDrag"
 import { createUiText } from "./uiText"
 
 export function SessionCategoryDialog(props: {
   target: CategoryTarget
+  drop?: CategoryDrop
   projectName: string
   sessionTitle: string
   onClose: () => void
@@ -20,9 +22,12 @@ export function SessionCategoryDialog(props: {
   let panel: HTMLDivElement | undefined
   const controller = new AbortController()
   const { signal } = controller
-  const [current, setCurrent] = createSignal<CategorySnapshot>()
+  // Each editor is keyed to a single menu invocation or drag receipt.
+  const drop = props.drop
+  const key = (value: string | null) => value === null ? "none" : "name:" + value
+  const [current, setCurrent] = createSignal<CategorySnapshot | undefined>(drop?.before)
   const [names, setNames] = createSignal<string[]>([])
-  const [choice, setChoice] = createSignal("none")
+  const [choice, setChoice] = createSignal(key(drop?.category ?? null))
   const [draft, setDraft] = createSignal("")
   const [loading, setLoading] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
@@ -30,7 +35,6 @@ export function SessionCategoryDialog(props: {
   const [notice, setNotice] = createSignal<"conflict" | "save" | "undone">()
   const [undo, setUndo] = createSignal<{ previous: string | null; saved: CategorySnapshot }>()
   const label = (value: string | null) => value ?? text("project_category_none")
-  const key = (value: string | null) => value === null ? "none" : "name:" + value
   const options = createMemo(() => [
     { value: "none", label: text("project_category_none") },
     { value: "new", label: text("category_new") },
@@ -106,7 +110,8 @@ export function SessionCategoryDialog(props: {
     }
   }
   onSettled(() => {
-    void load()
+    if (drop) void save(false)
+    else void load()
     return () => controller.abort()
   })
 
