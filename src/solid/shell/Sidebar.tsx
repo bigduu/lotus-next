@@ -48,6 +48,7 @@ const PROJECT_PREVIEW_STEP = 50
 const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
 const DATE_GROUP_ROWS_PER_FRAME = 64
+const SessionCategoryDialog = lazy(() => import("./SessionCategoryDialog"), { export: "SessionCategoryDialog" })
 const ProjectCategoryBrowser = lazy(() => import("./ProjectCategoryBrowser"), { export: "ProjectCategoryBrowser" })
 const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
 type Grouping = "date" | "project"
@@ -224,7 +225,14 @@ export function Sidebar(props: Props) {
   const [supervisorError, setSupervisorError] = createSignal<string | null>(null)
   let supervisorInFlight = false
   const [pinnedProjects, setPinnedProjects] = createSignal(readPinnedProjectIds())
-  const [categoryProject, setCategoryProject] = createSignal<string | null>(null)
+  const [categoryProject, setCategoryProject] = createSignal<{ id: string; category?: string | null } | null>(null)
+  const [categoryTarget, setCategoryTarget] = createSignal<{ id: string; projectId: string | null; createdAt: string; title: string } | null>(null)
+  const categoryMembership = createMemo(() => {
+    const id = categoryProject()?.id
+    if (!id) return ""
+    return JSON.stringify(rootChats().filter((chat) => chat.config.projectId === id)
+      .map((chat) => [chat.id, chat.category]).sort(([a], [b]) => (a ?? "").localeCompare(b ?? "")))
+  })
   const [sectionDialog, setSectionDialog] = createSignal<{ id: string; mode: "create" | "manage" } | null>(null)
   const [pendingArchive, setPendingArchive] = createSignal<string | null>(null)
   const [archiveBusy, setArchiveBusy] = createSignal(false)
@@ -731,6 +739,9 @@ export function Sidebar(props: Props) {
               sections={sessionSections()}
               dragHandle={drag && bucket.projectId && showDragHandle(bucket.projectId) ? <drag.Handle source={{ kind: "session", projectId: bucket.projectId, id: entry().id }} disabled={dragDisabled(bucket.projectId)}
                 label={`${text("sidebar_session_drag_hint")} · ${entry().title || text("new_session_c57c30bc")}`} /> : undefined}
+              onMoveToCategory={props.categoryBrowsing && entry().kind === "root" && !entry().localTextChat && entry().createdAtExact
+                ? () => setCategoryTarget({ id: entry().id, projectId: entry().config.projectId ?? null,
+                  createdAt: entry().createdAtExact!, title: entry().title }) : undefined}
               onMoveToSection={movableProjectId() ? (id) => {
                 const projectId = movableProjectId()
                 if (projectId) props.onMoveToSection(projectId, entry().id, id)
@@ -881,7 +892,7 @@ export function Sidebar(props: Props) {
               <DropdownMenuItem onSelect={() => { openWorkAfterMenu = current().id }}>
                 <List />{text("project_work_title")}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setCategoryProject(current().id)}>
+              <DropdownMenuItem onSelect={() => setCategoryProject({ id: current().id })}>
                 <List />{text("project_browse_categories")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => toggleProjectPin(current().id)}>
@@ -1170,7 +1181,7 @@ export function Sidebar(props: Props) {
               <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
             </div>}>
               <SidebarProjectDrag projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
-                scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), sectionDialog(), pendingArchive()])}
+                scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), categoryTarget()?.id, sectionDialog(), pendingArchive()])}
                 onMoveSession={moveSession} onMoveSection={moves.moveSection}>
                 {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
               </SidebarProjectDrag>
@@ -1208,12 +1219,31 @@ export function Sidebar(props: Props) {
           </Button>
         </div>
       </aside>
-      <Show when={categoryProject()} keyed>{(id) => (
-        <Show when={props.projects[id]}>{(project) => (
+      <Show when={props.categoryBrowsing && categoryTarget()} keyed>{(target) => (
+        <Loading>
+          <SessionCategoryDialog target={target} sessionTitle={target.title}
+            projectName={target.projectId ? props.projects[target.projectId]?.name ?? text("unknown_project_9714067d") : text("unassigned_52496e5a")}
+            onClose={() => {
+              setCategoryTarget(null)
+              requestAnimationFrame(() => {
+                if (document.activeElement !== document.body || drawerClosed()) return
+                const trigger = drawer?.querySelector<HTMLButtonElement>(`[data-sidebar-session="${CSS.escape(target.id)}"] [data-slot="dropdown-menu-trigger"]`)
+                ;(trigger ?? searchInput)?.focus({ preventScroll: true })
+              })
+            }}
+            onView={(category) => {
+              setCategoryTarget(null)
+              if (target.projectId) setCategoryProject({ id: target.projectId, category })
+            }} />
+        </Loading>
+      )}</Show>
+      <Show when={categoryProject()} keyed>{(scope) => (
+        <Show when={props.projects[scope.id]}>{(project) => (
           <Loading>
             <ProjectCategoryBrowser project={project()} supported={!!props.categoryBrowsing}
+              initialCategory={scope.category} membership={categoryMembership()}
               onClose={() => setCategoryProject(null)}
-              onSelect={(sessionId) => { setCategoryProject(null); void select(sessionId, undefined, id) }} />
+              onSelect={(sessionId) => { setCategoryProject(null); void select(sessionId, undefined, scope.id) }} />
           </Loading>
         )}</Show>
       )}</Show>

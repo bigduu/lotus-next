@@ -6,7 +6,7 @@
  * `applyReplayableSessionEvent` so that:
  *
  * 1. The same precedence rules apply in both paths (titleVersion-based for
- *    `session_title_updated`, updatedAt-based for `session_pinned_updated`).
+ *    `session_title_updated`, updatedAt-based for pins, metadata_version for categories).
  * 2. The reducer set stays narrow — `applyAgentEventInner` in
  *    `executionStateSlice` should never see a metadata event.
  *
@@ -14,7 +14,7 @@
  * has `title`, `titleVersion`, `pinned`, `updatedAt`). This module is just the
  * dispatch surface; it does not own state.
  *
- * Implementation note: the dispatcher takes a `target` (the two `applyServer*`
+ * Implementation note: the dispatcher takes a `target` (the `applyServer*`
  * actions) rather than reaching into `useAppStore` directly. That keeps this
  * module decoupled from the store singleton, which both prevents an import
  * cycle (this module is consumed by `chatSessionSlice`, which the singleton
@@ -23,6 +23,7 @@
  */
 
 import type { AgentEvent } from "@services/chat/AgentService";
+import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants";
 import type { ChatItem } from "@shared/types/chat";
 
 /**
@@ -32,6 +33,7 @@ import type { ChatItem } from "@shared/types/chat";
  * `applyServer*` action on `chatSessionSlice`.
  */
 export type ReplayableSessionMetadataEvent =
+  | (AgentEvent & { type: "session_category_updated" })
   | (AgentEvent & { type: "session_title_updated" })
   | (AgentEvent & { type: "session_pinned_updated" });
 
@@ -41,7 +43,7 @@ export type ReplayableSessionMetadataEvent =
  * events (running/tools/children/clarification).
  */
 export function isSessionMetadataEvent(event: AgentEvent): event is ReplayableSessionMetadataEvent {
-  return event.type === "session_title_updated" || event.type === "session_pinned_updated";
+  return event.type === "session_category_updated" || event.type === "session_title_updated" || event.type === "session_pinned_updated";
 }
 
 /**
@@ -50,6 +52,7 @@ export function isSessionMetadataEvent(event: AgentEvent): event is ReplayableSe
  * isolated test store's state from unit tests.
  */
 export interface ReplayableSessionEventTarget {
+  applyServerCategory: (event: AgentEvent) => void;
   applyServerTitle: (sessionId: string, title: string, titleVersion: number) => void;
   applyServerPinned: (sessionId: string, pinned: boolean, updatedAt: string) => void;
 }
@@ -63,6 +66,9 @@ export function applyReplayableSessionEvent(
   target: ReplayableSessionEventTarget,
 ): void {
   switch (event.type) {
+    case "session_category_updated":
+      target.applyServerCategory(event);
+      break;
     case "session_title_updated": {
       if (
         typeof event.session_id === "string" &&
@@ -101,6 +107,17 @@ export function applyReplayableSessionEventToList(
   const idx = chats.findIndex((c) => c.id === event.session_id);
   if (idx < 0) return;
   switch (event.type) {
+    case "session_category_updated": {
+      const chat = chats[idx];
+      const { category, metadata_version: revision, updated_at: timestamp } = event;
+      if (chat.kind !== "root" || (chat.config.projectId ?? null) !== (event.project_id ?? null) ||
+        (category !== null && typeof category !== "string") ||
+        typeof revision !== "number" || !Number.isSafeInteger(revision) || revision <= (chat.categoryRevision ?? -1) ||
+        !timestamp || !Number.isFinite(Date.parse(timestamp)) ||
+        (chat.categoryUpdatedAt && compareRfc3339Instants(timestamp, chat.categoryUpdatedAt) < 0)) return;
+      chats[idx] = { ...chat, category, categoryRevision: revision, categoryUpdatedAt: timestamp };
+      return;
+    }
     case "session_title_updated": {
       if (typeof event.title !== "string" || typeof event.title_version !== "number") {
         return;

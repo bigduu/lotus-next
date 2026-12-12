@@ -185,6 +185,37 @@ describe("session activity after reconnect", () => {
   });
 });
 
+it("applies a category only to the active root, retaining its child tree, pin and messages", () => {
+  const store = chatStore();
+  const root = sessionSummaryToChatItem({ ...summary("root", { subagentCount: 1 }), category: null, pinned: true });
+  const child = sessionSummaryToChatItem(summary("child", { kind: "child", rootSessionId: "root" }));
+  store.setState({ chats: [root, child], currentSessionId: root.id });
+  for (const chat of [root, child]) {
+    store.getState().applyServerCategory({ type: "session_category_updated", session_id: chat.id,
+      updated_at: "2026-09-16T00:00:00Z", metadata_version: 4, category: "*" });
+  }
+  const state = store.getState();
+  expect(state.currentSessionId).toBe(root.id);
+  expect(state.chats[0]).toMatchObject({ category: "*", pinned: true });
+  expect(state.chats[0].messages).toBe(root.messages);
+  expect(state.chats[1]).toBe(child);
+});
+
+it("keeps an explicit category clear through stale event replay and an older index page", () => {
+  const store = chatStore();
+  const row = { ...summary("current"), project_id: "p", category: "Support" };
+  applySessionsList([row], store.setState, { kind: "roots" });
+  const clear = { type: "session_category_updated" as const, session_id: row.id, project_id: "p",
+    updated_at: "2026-09-16T00:00:00.000123Z", metadata_version: 4, category: null };
+  store.getState().applyServerCategory(clear);
+  store.getState().applyServerCategory({ ...clear, metadata_version: 3, category: "Old" });
+  store.getState().applyServerCategory({ ...clear, metadata_version: 5, project_id: "other", category: "Wrong" });
+  applySessionsList([row], store.setState, { kind: "roots" });
+  expect(store.getState().chats[0]).toMatchObject({ category: null, categoryRevision: 4 });
+  applySessionsList([{ ...row, updated_at: "2026-09-16T00:00:00.000125Z", category: "*" }], store.setState, { kind: "roots" });
+  expect(store.getState().chats[0].category).toBe("*");
+});
+
 describe("session title authority", () => {
   it("keeps a committed title when an older optimistic rename fails", async () => {
     const store = chatStore();

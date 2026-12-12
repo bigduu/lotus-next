@@ -137,6 +137,7 @@ function isBoundProjectManager(session: ChatItem | undefined, project: ProjectMa
 export function SolidApp(props: { ownerAccess: boolean }) {
   const text = createUiText()
   const capabilities = useBambooCapabilities()
+  const categoryBrowsing = capabilities.includes("sessions.manual_categories.v1") && capabilities.includes("sessions.project_category_list.v1")
   const messageSearchEnabled = capabilities.includes(SESSION_CONTENT_SEARCH_FEATURE)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>("general")
@@ -1321,7 +1322,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           sidebar={<Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarCollapsed()} width="100%"
           booted={chat.booted} messageSearchEnabled={messageSearchEnabled}
-          categoryBrowsing={capabilities.includes("sessions.manual_categories.v1") && capabilities.includes("sessions.project_category_list.v1")}
+          categoryBrowsing={categoryBrowsing}
           chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
@@ -1533,6 +1534,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <h1 ref={animateTitle} data-session-title="" tabindex={-1} class="min-w-0 flex-1 truncate text-sm font-medium">
                 {chat.currentChat?.title || text("new_session_c57c30bc")}
               </h1>
+              <Show when={categoryBrowsing && chat.currentChat?.kind === "root" && chat.currentChat.category !== undefined && chat.currentChat}>{(root) => {
+                const path = () => {
+                  const id = root().config.projectId
+                  const project = id ? projects()[id]?.name ?? text("unknown_project_9714067d") : text("unassigned_52496e5a")
+                  return project + " / " + (root().category ?? text("project_category_none"))
+                }
+                return <span class="min-w-0 truncate text-xs text-muted-foreground" style={{ "max-width": compactHeader() ? "100%" : "50%" }} title={path()}>{path()}</span>
+              }}</Show>
               <Show when={projectDream.running}>
                 <span role="status" class="min-w-0 truncate text-xs text-muted-foreground" title={text("project_dream_running")}>
                   {text("project_dream_running")}
