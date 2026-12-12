@@ -75,7 +75,7 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   const composer = page.getByRole("textbox", { name: "消息", exact: true });
   await expect(composer).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "模型与推理强度", exact: true })
+    page.getByRole("button", { name: /^模型与推理强度 · .+$/ })
       .getByText("fixture-model", { exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) < 768) {

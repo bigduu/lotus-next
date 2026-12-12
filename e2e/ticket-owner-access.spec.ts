@@ -202,7 +202,7 @@ test("Enter saves semantic ingress during an existing run without opening the le
   await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeEnabled()
   await editor.fill("A second ticket instruction during generation")
   await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeEnabled()
-  await expect(page.getByRole("combobox", { name: "发送时机", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("combobox", { name: /^发送时机(?: · .+)?$/ })).toHaveCount(0)
   await expect(page.getByRole("button", { name: /^(插话|加入队列)$/ })).toHaveCount(0)
   await editor.press("Enter")
   await expect.poll(() => posts).toEqual([expect.objectContaining({

@@ -55,7 +55,7 @@ test("Solid Lotus prepares a project worktree before sending the first message",
   await page.goto(entryUrl)
   if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
   await page.getByRole("button", { name: `在 ${project.name} 中新建会话`, exact: true }).click()
-  const workspace = page.getByRole("button", { name: "会话工作区", exact: true })
+  const workspace = page.getByRole("button", { name: /^会话工作区 · .+$/ })
   const more = page.locator("[data-composer-surface]").getByRole("button", { name: "更多", exact: true })
   const openedMore = !await workspace.isVisible()
   if (openedMore) await more.click()
