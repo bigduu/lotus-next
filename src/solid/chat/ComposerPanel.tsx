@@ -630,6 +630,7 @@ export function ComposerPanel(props: {
             event.currentTarget.value = ""
           }} />
           <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1"
+            data-composer-new-actions={!draftKey() && !compactToolbar() ? "" : undefined}
             style={{ flex: compactToolbar() ? "1 0 auto" : "1 1 auto" }}>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
               {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}

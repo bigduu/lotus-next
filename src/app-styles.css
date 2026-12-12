@@ -64,6 +64,17 @@
   box-shadow: var(--focus-shadow);
 }
 
+/* Let each draft control share the toolbar's line breaks. Independent flex
+   rows here otherwise strand the picker and Send below partly empty lines. */
+[data-composer-new-actions],
+[data-composer-new-actions] > [data-composer-secondary-controls] {
+  display: contents;
+}
+
+[data-composer-new-actions] > [data-composer-secondary-controls] > button {
+  padding-inline: .25rem;
+}
+
 [data-composer-surface] {
   transition: background-color var(--motion-fast) var(--motion-ease),
     box-shadow var(--motion-fast) var(--motion-ease);
