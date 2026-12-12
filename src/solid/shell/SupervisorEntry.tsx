@@ -117,8 +117,9 @@ export function SupervisorEntry(props: Props) {
     </Dialog>
 
   return <>
-    <div class="mb-2">
+    <div class="mb-1">
       <div class={cn("flex select-none items-center rounded-md", props.active && "bg-sidebar-accent")}
+        style={props.active ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
         onContextMenu={openContext} onKeyDown={(event) => {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openContext(event)
         }}>
@@ -175,7 +176,7 @@ export function SupervisorEntry(props: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p id={descriptionId} class="px-3 pb-1 text-xs leading-relaxed text-muted-foreground">{text("supervisor_entry_description")}</p>
+      <p id={descriptionId} class="px-3 pb-1 text-xs leading-5 text-muted-foreground">{text("supervisor_entry_description")}</p>
     </div>
     <Dialog open={surface() === "rename"} onOpenChange={(open) => { if (!open && !saving()) setSurface(null) }}>
       <DialogContent dismissable={!saving()} class="pointer-events-auto! z-[60]"
