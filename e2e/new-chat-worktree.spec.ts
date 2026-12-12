@@ -284,6 +284,7 @@ test("even HTTP 400 after create locks the intent and never replays or falls bac
   await dismissErrorNotice(page)
   await revealComposerSettings(page)
   await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("Worktree 创建可能已部分完成")
+  await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("checkout failed after branch registration")
   await page.getByRole("button", { name: "会话工作区", exact: true }).click()
   await expect(page.getByLabel("文件夹名称", { exact: true })).toBeDisabled()
   await expect(page.getByRole("button", { name: "当前工作区", exact: true })).toBeDisabled()
