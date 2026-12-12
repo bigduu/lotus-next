@@ -39,7 +39,7 @@ export function createThresholdSweep() {
     } catch (error) {
       if (controller.signal.aborted) return
       const unsupported = isRequestError(error) && (error.kind === "network" || error.kind === "timeout"
-        || (error.kind === "http" && (error.status === 404 || error.status === 405)))
+        || (error.kind === "http" && [404, 405, 501].includes(error.status)))
       setState({ status: unsupported ? "unsupported" : "failed" })
     } finally {
       if (request === controller) request = undefined

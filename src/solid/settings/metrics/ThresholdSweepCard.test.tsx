@@ -96,7 +96,12 @@ it("identifies stale empty scans and disabled logging", () => {
   expect(host.querySelector("time")?.dateTime).toBe(report.scannedAt)
 })
 
-it.each([new ApiError("missing", 404, ""), new ApiError("method", 405, ""), new NetworkRequestError()])(
+it.each([
+  new ApiError("missing", 404, ""),
+  new ApiError("method", 405, ""),
+  new ApiError("not implemented", 501, ""),
+  new NetworkRequestError(),
+])(
   "handles unavailable sources once without poll retries or an error banner (%s)", async (error) => {
     const read = vi.spyOn(apiClient, "getOnce").mockRejectedValue(error)
     const sweep = createThresholdSweep()
@@ -161,4 +166,19 @@ it("preserves a selected group across a refresh and never promises a saving when
   expect(host.querySelector("tbody")?.textContent).toContain("Current")
   expect(host.querySelector("tbody")?.textContent).toContain("Lowest cost")
   expect(host.textContent).not.toContain("estimated savings")
+})
+
+it("keeps a service outage distinct from an unsupported endpoint and polls for recovery", async () => {
+  const read = vi.spyOn(apiClient, "getOnce")
+    .mockRejectedValueOnce(new ApiError("outage", 503, ""))
+    .mockResolvedValueOnce(report)
+  const sweep = createThresholdSweep()
+  show(sweep.state)
+  await sweep.load(report.range)
+  flush()
+  expect(host.textContent).toContain("Data unavailable")
+  await sweep.load(report.range, true)
+  flush()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(host.querySelector("table")).not.toBeNull()
 })
