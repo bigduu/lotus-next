@@ -140,7 +140,7 @@ test.describe("output rate locale", () => {
       await page.goto(standaloneScenario.entryUrl)
       await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
       expect(await page.evaluate(() => navigator.language)).toBe("fr-FR")
-      const editor = page.locator("[data-composer-editor]")
+      const editor = page.locator("[data-composer-editor][contenteditable=true]")
       await editor.fill("Stream through the real output-rate tracker")
       await editor.press("Enter")
       await stream.waitForSubscription()
@@ -149,7 +149,9 @@ test.describe("output rate locale", () => {
       await page.waitForTimeout(700)
       stream.emit("A".repeat(7_000))
       const format = locale === "en-US" ? /[0-9],[0-9]{3}\.[0-9]/ : /[0-9]\u202f[0-9]{3},[0-9]/
-      await expect(page.locator("[data-output-rate]")).toHaveText(format)
+      const rate = page.locator("[data-output-rate]")
+      await expect(rate).toHaveText(format)
+      expect(await rate.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
     })
   }
 })

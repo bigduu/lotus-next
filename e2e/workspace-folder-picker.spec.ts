@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { ProjectManifest } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { revealComposerSettings } from "./support/composer.js"
+import { expectComposerText, revealComposerSettings } from "./support/composer.js"
 
 type FolderRequest = { path?: string; scope?: string }
 type FolderFixture = { root: string; separator: string }
@@ -224,6 +224,8 @@ test("keeps a locked session directory when selecting from the session header", 
   const state = await install(page, mac, { sessionWorkspacePath: locked })
   await openSidebarAction(page, "新建会话")
   await openSidebarAction(page, "All-surface acceptance")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await editor.fill("Draft before browsing")
   const header = page.getByRole("banner")
   const open = header.getByRole("button", { name: "选择工作目录", exact: true })
   if (page.viewportSize()!.width < 512) {
@@ -238,6 +240,8 @@ test("keeps a locked session directory when selecting from the session header", 
   await dialog.getByRole("button", { name: "alpha", exact: true }).click()
   await dialog.getByRole("button", { name: "用于新会话", exact: true }).click()
   await expect.poll(() => state.recents).toEqual([{ path: child(mac, "alpha") }])
+  await expect(editor).toBeVisible()
+  await expectComposerText(editor, "Draft before browsing")
   if (page.viewportSize()!.width >= 512) await expect(open).toHaveAttribute("title", locked)
   expect(state.sends).toEqual([])
   expect(state.observation.httpRequests.filter(({ method, url }) =>

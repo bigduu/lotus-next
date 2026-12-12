@@ -216,3 +216,39 @@ test("keeps a delayed earlier response in its original discussion when the reade
     .map(r => r.after)).toEqual([null])
   expect(fixture.observation.pageErrors).toEqual([])
 })
+
+test("discussion navigation leaves chat tools and dock width with their original session", async ({ page }, info) => {
+  const { observation } = await historyFixture(page)
+  const panel = page.locator("#right-workbench")
+  const desktop = info.project.name === "desktop-chromium"
+  let width = 0
+  if (desktop) {
+    await page.getByRole("button", { name: "打开侧边面板" }).click()
+    await panel.getByRole("button", { name: "打开工作面板标签页" }).click()
+    await page.getByRole("menuitem", { name: "检查器", exact: true }).click()
+    await page.getByRole("separator", { name: "调整工作面板宽度" }).press("ArrowLeft")
+    width = (await panel.boundingBox())!.width
+    await panel.getByRole("button", { name: "最大化工作面板" }).click()
+    await expect(panel).toHaveAttribute("aria-modal", "true")
+    await page.keyboard.press("Escape")
+    await expect(panel).not.toHaveAttribute("aria-modal", "true")
+  }
+  await openDiscussion(page, roomA)
+  await openDiscussion(page, roomB)
+  await expect(panel).toBeHidden()
+  await expect.poll(() => page.locator("#workbench-panel").evaluate(element => element.clientWidth)).toBe(0)
+  const menu = channel(page).getByRole("button", { name: "菜单", exact: true })
+  if (await menu.isVisible()) {
+    await menu.click()
+    await page.getByRole("button", { name: roomA.title, exact: true }).press("Escape")
+    await expect(menu).toBeFocused()
+    await menu.click()
+  }
+  await page.getByRole("button", { name: "All-surface acceptance", exact: true }).click()
+  await expect(channel(page)).toHaveCount(0)
+  if (desktop) {
+    await expect(panel.getByRole("tab", { name: "检查器" })).toHaveAttribute("aria-selected", "true")
+    await expect.poll(async () => (await panel.boundingBox())!.width).toBeCloseTo(width, 0)
+  } else await expect(panel).toBeHidden()
+  expect(observation.pageErrors).toEqual([])
+})

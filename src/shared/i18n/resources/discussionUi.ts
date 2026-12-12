@@ -3,6 +3,10 @@ import type { uiEnUs } from "./ui-en-US"
 
 type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
   | "discussion_clear_mention"
+  | "discussion_complete_field"
+  | "discussion_display_name_example"
+  | "discussion_role_example"
+  | "discussion_wake_hint"
   | `discussion_participation_${string}`
   | "discussion_new_session"
   | "discussion_mark_read"
@@ -10,6 +14,11 @@ type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
 
 export const discussionUi = {
   "zh-TW": {
+    "discussion_complete_field": "請先填寫或選擇「{{v0}}」。",
+    "discussion_display_name_example": "例如，程式碼審查員",
+    "discussion_role_example": "例如，檢查邊界條件並回報迴歸風險。",
+    "discussion_participation_hint": "若只希望 Agent 在被點名時參與，請關閉主動參與並保留被 @ 時喚醒。",
+    "discussion_wake_hint": "關閉後，@ 這個 Agent 不會自動喚醒它。",
     "discussion_clear_mention": "移除對 {{v0}} 的點名",
     "discussion_participation_control": "主動參與討論並回報進度",
     "discussion_participation_delivery": "討論組協作",
@@ -72,6 +81,11 @@ export const discussionUi = {
     "discussion_guest_loading": "正在載入討論…"
   },
   "fr-FR": {
+    "discussion_complete_field": "Renseignez « {{v0}} » pour continuer.",
+    "discussion_display_name_example": "Par exemple, Responsable de la revue",
+    "discussion_role_example": "Vérifier les cas limites et signaler les risques de régression.",
+    "discussion_participation_hint": "Pour répondre uniquement aux mentions, désactivez la participation proactive et gardez le réveil sur mention.",
+    "discussion_wake_hint": "Désactivez cette option pour que les mentions ne réveillent pas cet agent.",
     "discussion_clear_mention": "Retirer la mention de {{v0}}",
     "discussion_participation_control": "Participer à la discussion et partager l’avancement",
     "discussion_participation_delivery": "Mise à jour de la discussion",
@@ -134,6 +148,11 @@ export const discussionUi = {
     "discussion_guest_loading": "Chargement de la discussion…"
   },
   "ja-JP": {
+    "discussion_complete_field": "「{{v0}}」を入力または選択してください。",
+    "discussion_display_name_example": "例　コードレビュアー",
+    "discussion_role_example": "境界条件を確認し、回帰リスクを報告する。",
+    "discussion_participation_hint": "メンションされた時だけ参加させるには、自発的な参加をオフにし、メンションによる起動をオンにしてください。",
+    "discussion_wake_hint": "オフにすると、メンションしてもこのエージェントは起動しません。",
     "discussion_clear_mention": "{{v0}} へのメンションを削除",
     "discussion_participation_control": "自発的に参加して進捗を共有する",
     "discussion_participation_delivery": "ディスカッションの更新",
@@ -196,6 +215,11 @@ export const discussionUi = {
     "discussion_guest_loading": "ディスカッションを読み込み中…"
   },
   "hi-IN": {
+    "discussion_complete_field": "आगे बढ़ने के लिए “{{v0}}” भरें या चुनें।",
+    "discussion_display_name_example": "उदाहरण के लिए, कोड समीक्षक",
+    "discussion_role_example": "सीमांत स्थितियों की जाँच करें और रिग्रेशन के जोखिम बताएँ।",
+    "discussion_participation_hint": "सिर्फ़ मेंशन पर जवाब पाने के लिए सक्रिय भागीदारी बंद करें और मेंशन पर जगाना चालू रखें।",
+    "discussion_wake_hint": "इसे बंद करने पर मेंशन करने से यह एजेंट नहीं जागेगा।",
     "discussion_clear_mention": "{{v0}} का उल्लेख हटाएँ",
     "discussion_participation_control": "चर्चा में सक्रिय रूप से भाग लें और प्रगति साझा करें",
     "discussion_participation_delivery": "चर्चा का अपडेट",
