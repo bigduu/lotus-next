@@ -154,6 +154,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     message_delete_failed: "यह संदेश नहीं हटाया जा सका। फिर कोशिश करें या रद्द करें।",
     message_delete_unavailable: "यह संदेश अब हटाया नहीं जा सकता।",
     enable_57077dfa: "{{v0}} को सक्षम करें",
+    share_provider_id: "प्रदाता आईडी: {{id}}",
     provider_switch_duplicate_context: "{{providerType}}, {{count}} में से {{index}}",
     provider_switch_saved: "प्रदाता की स्थिति सहेज दी गई।",
     provider_switch_failed: "प्रदाता की स्थिति की पुष्टि नहीं हो सकी। सूची फिर से लोड करें या दोबारा कोशिश करें।",

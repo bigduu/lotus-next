@@ -77,7 +77,7 @@ async function openConfigurationShare(page: Page, entryUrl: string, mobile: bool
   const settings = page.locator('[data-slot="settings-page"]')
   await selectTab(settings, mobile, "config-share")
   const configShare = settings.getByRole("region", { name: "Configuration sharing", exact: true })
-  await expect(configShare.getByLabel("Fixture provider (fixture-provider)", { exact: true })).toBeVisible()
+  await expect(configShare.getByLabel("Fixture provider", { exact: true })).toBeVisible()
   return { settings, configShare }
 }
 
@@ -100,9 +100,11 @@ test("uses opt-in exports and preserves redacted origin warnings and conflict re
   })
   await page.route("**/api/v1/bamboo/config/share/preview", (route) => route.fulfill({ json: previewResponse(mismatch) }))
   const { configShare } = await openConfigurationShare(page, entryUrl, isMobile)
-  const providerCheck = configShare.getByLabel("Fixture provider (fixture-provider)", { exact: true })
-  const scenario = configShare.getByLabel("chat: fixture-provider / fixture-model", { exact: true })
+  const providerCheck = configShare.getByLabel("Fixture provider", { exact: true })
+  const scenario = configShare.getByLabel("chat: Fixture provider · fixture-model", { exact: true })
   const key = configShare.getByLabel("Include API key", { exact: true })
+  await expect(configShare).not.toContainText(provider)
+  await expect(configShare.getByTitle(`Provider ID: ${provider}`, { exact: true })).toHaveCount(2)
   await scenario.check()
   await expect(providerCheck).toBeChecked()
   await expect(key).toBeDisabled()

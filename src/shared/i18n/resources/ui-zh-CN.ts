@@ -2652,6 +2652,7 @@ export const uiZhCn = {
   "the_instance_list_could_not_be_reloaded_reload_before_c_b8ee7a2a": "{{v0}} 实例列表重新加载失败，请重新加载后继续，勿重复创建。",
   "switch_the_chat_model_preference_to_another_enabled_pro_9448959e": "请先将「对话」模型偏好切换到其他已启用提供方并保存，再停用此实例。",
   "confirm_and_save_the_chat_provider_in_default_model_pre_0f535ee4": "请先在「默认模型偏好」中确认并保存「对话」提供方，再停用此实例。",
+  "share_provider_id": "提供商 ID：{{id}}",
   "provider_switch_duplicate_context": "{{providerType}}，第 {{index}} 个，共 {{count}} 个",
   "provider_switch_saved": "提供方状态已保存。",
   "provider_switch_failed": "无法确认提供方状态。请重新加载列表或重试。",
