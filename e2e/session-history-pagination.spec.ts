@@ -17,6 +17,7 @@ const session = {
 async function prepareHistory(page: Page, paginated: boolean, options: {
   phone?: boolean
   olderResources?: Promise<void>
+  exportGate?: Promise<void>
   toolPageBoundaries?: boolean
   sparseSentText?: boolean
 } = {}) {
@@ -69,6 +70,7 @@ async function prepareHistory(page: Page, paginated: boolean, options: {
     const before = params.get("before_message_id")
     calls.push({ accept: route.request().headers().accept, before, limit: params.get("limit") })
     if (!paginated) return route.fulfill({ json: { session_id: id, messages } })
+    if (before && options.exportGate) await options.exportGate
     if (before && olderResources) await olderResources
     const end = before ? Number(before.split("/")[1]) : messages.length
     const start = Math.max(0, end - 100)
@@ -190,15 +192,27 @@ test("recalls recent sent text from older pages without expanding the open trans
 
 test("exports unopened compressed history without expanding the displayed transcript", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "desktop download menu")
-  const { calls } = await prepareHistory(page, true)
+  let release!: () => void
+  const exportGate = new Promise<void>((resolve) => { release = resolve })
+  const { calls } = await prepareHistory(page, true, { exportGate })
   await expect(page.getByText("Transcript message 2004", { exact: true })).toBeVisible()
   expect(calls.every((call) => call.before === null)).toBe(true)
   const scroller = page.locator("[data-message-list-content]").locator("..")
   const before = await scroller.evaluate((element) => element.scrollTop)
   await page.getByRole("button", { name: "更多", exact: true }).click()
-  const download = page.waitForEvent("download")
   await page.getByRole("menuitem", { name: "导出 Markdown", exact: true }).click()
+  const feedback = page.locator("[data-conversation-export]").getByRole("status")
+  try {
+    await expect(feedback).toHaveText("正在导出 Markdown…")
+    expect(await scroller.evaluate((element) => element.scrollTop)).toBe(before)
+  } catch (error) {
+    release()
+    throw error
+  }
+  const download = page.waitForEvent("download")
+  release()
   const text = await readFile(await (await download).path(), "utf8")
+  await expect(feedback).toContainText("Conversation history.md")
   expect(text).toContain("Transcript message 0\n")
   expect(text).toContain(archivedContent)
   expect(text).toContain("Transcript message 2004\n")

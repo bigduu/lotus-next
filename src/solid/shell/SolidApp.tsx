@@ -1950,9 +1950,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <p class="chat-column break-all px-2 text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
           }</Show>
           <Show when={conversationExport.state()} keyed>{(job) => (
-            <div class="chat-column flex shrink-0 justify-center" data-conversation-export="">
+            <div data-conversation-export="" class="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3"
+              style={{ "inset-inline-end": "var(--chat-environment-inset)" }}>
               <Show when={job.notice} fallback={
-                <div class="flex items-center gap-2 rounded-2xl border bg-card px-3 py-2 text-sm shadow-sm">
+                <div class="pointer-events-auto flex items-center gap-2 rounded-2xl border bg-card px-3 py-2 text-sm shadow-sm">
                   <Loader2 aria-hidden="true" class="size-4 shrink-0 animate-spin text-primary" />
                   <span role="status" aria-atomic="true">{text("conversation_export_busy", { format: job.format })}</span>
                   <Button size="sm" variant="ghost" onClick={() => { conversationExport.dismiss(); restoreNoticeFocus() }}>
