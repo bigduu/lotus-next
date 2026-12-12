@@ -14,7 +14,7 @@ installAssetRecovery()
 async function start() {
   // Services read this immutable contract on import.
   installRuntimeConfig(resolveDefaultBrowserRuntimeConfig())
-  const [{ SolidRoot }, { SolidApp }] = await Promise.all([
+  const [{ SolidRoot, StartupFailure }, { SolidApp }] = await Promise.all([
     import("./bootstrap/Root"),
     import("./shell/SolidApp"),
   ])
@@ -22,7 +22,7 @@ async function start() {
   render(() => (
     <Errored fallback={(error) => {
       console.error("[runtime] Lotus Next Solid UI failed:", error())
-      return <p role="alert">Lotus Next could not start.</p>
+      return <StartupFailure />
     }}>
       <SolidRoot renderApp={(ownerAccess) => <SolidApp ownerAccess={ownerAccess} />} />
     </Errored>

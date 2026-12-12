@@ -1,6 +1,9 @@
 # Lotus Next verification
 
-Run the local static, Unit and built-browser checks from the repository root.
+Start in the root of a clean Lotus Next checkout with Node 24. Keep the
+checkout and the `dist` produced by `npm run verify` unchanged through
+`test:e2e:built` and the [real Bamboo checks](#real-bamboo). Both reuse that
+build. For a standalone browser run that builds first, use `npm run test:e2e`.
 
 ```sh
 npm ci
@@ -14,7 +17,7 @@ results. [Artifact manifest](../scripts/artifact-manifest.mjs) · [Bundle budget
 
 ## Code renderer payload
 
-Measure the production build with the isolated session fixture on desktop and
+For a separate measurement, run the isolated session fixture on desktop and
 phone Chromium. Each case begins in a separate browser context and uses the
 built HTTP server for static files. The report includes asset filenames,
 response sizes, and the time from navigation to observed renderer readiness.
@@ -66,32 +69,55 @@ respective content becomes visible.
 
 ## Real Bamboo
 
-Use Docker and the clean Bamboo source required by the [runtime harness](../e2e/support/realBambooRuntime.ts).
-The package diagnostic also needs openssl.
+Continue in the same shell after the checks at the top of this page. Use
+Docker, OpenSSL and a clean Bamboo checkout at `REAL_BAMBOO_REVISION` in the
+[runtime harness](../e2e/support/realBambooRuntime.ts). Set the path below to
+that checkout. Prepare the [pinned browser](../scripts/verification-browser.mjs)
+in a fresh directory outside both repositories. On Linux x64, first run
+`npx playwright install-deps chromium`. macOS arm64 needs no such step.
 
 ```sh
-BAMBOO_E2E_SOURCE_DIR=/absolute/path/to/bamboo npm run test:e2e:real-bamboo
-BAMBOO_E2E_SOURCE_DIR=/absolute/path/to/bamboo npm run test:e2e:published-bamboo
+export BAMBOO_E2E_SOURCE_DIR=/absolute/path/to/bamboo
+npx playwright install ffmpeg
+browser_parent="$(mktemp -d)"
+browser_root="$(cd "$browser_parent" && pwd -P)/verification-browser"
+node scripts/verification-browser.mjs prepare "$(pwd -P)" "$browser_root"
+node node_modules/@playwright/test/cli.js test \
+  --config="$browser_root/real-bamboo.config.mjs"
+node scripts/published-real-bamboo-acceptance.mjs --current-source \
+  --verification-browser "$browser_root"
 ```
 
-For a development binary and an isolated provider, use the paired chat lane.
+Playwright runs the real Bamboo suite against the verified `dist`. Then
+`--current-source` packs it with `npm pack --ignore-scripts`, checks the
+extracted files against the build, and tests the package over local HTTP
+and remote HTTPS/WSS. Both commands use the same pinned browser. Feature CI
+uses its own Bamboo candidate and runs the two package checks as separate
+jobs against [one shared package](../scripts/feature-bamboo-package.mjs).
+
+### Standalone and historical commands
+
+- `npm run test:e2e:real-bamboo:built` reuses `dist` with the default
+  [Playwright config](../playwright.real-bamboo.config.ts).
+  `npm run test:e2e:real-bamboo` runs `npm run build` first. Both require
+  `BAMBOO_E2E_SOURCE_DIR`.
+- With no arguments, `npm run test:e2e:published-bamboo` downloads the fixed
+  public package `@bigduu/lotus-next@2026.9.14` for historical diagnosis.
+  It does not exercise the current checkout's `dist`.
+
+### Paired chat
+
+The standalone paired chat command builds first and uses a development
+binary with an isolated provider. To use the pinned browser, set
+`LOTUS_REAL_CHAT_BROWSER_EXECUTABLE` to the `executablePath` recorded in
+`$browser_root/browser-identity.json` by the preparation step above.
+Chromium 157 fixes incorrect abort reports for completed `no-store` response
+streams. [Upstream report](https://github.com/microsoft/playwright/issues/42742)
 
 ```sh
 LOTUS_REAL_CHAT_BINARY=/absolute/path/to/bamboo \
   LOTUS_REAL_BAMBOO_REVISION="$(git -C /path/to/bamboo rev-parse HEAD)" \
   npm run test:e2e:chat-pair
-```
-
-Set `LOTUS_REAL_CHAT_BROWSER_EXECUTABLE` to the executable used for the paired
-chat check. To match Feature CI, prepare its pinned browser from a clean
-checkout and use the `executablePath` in the resulting `browser-identity.json`.
-Chromium 157 fixes incorrect abort reports for completed `no-store` response
-streams. [Upstream report](https://github.com/microsoft/playwright/issues/42742)
-
-```sh
-browser_parent="$(mktemp -d)"
-browser_parent="$(cd "$browser_parent" && pwd -P)"
-node scripts/verification-browser.mjs prepare "$PWD" "$browser_parent/verification-browser"
 ```
 
 [Published artifact configuration](../scripts/published-real-bamboo-acceptance.mjs) · [Delivery](delivery.md)
