@@ -6,6 +6,11 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    startup_failed: "Lotus Next शुरू नहीं हो सका",
+    startup_recovery_hint: "पहले पेज फिर से लोड करें। लेआउट रीसेट करने से इस सर्वर की सभी बातचीत के वर्कबेंच और एनवायरमेंट पैनल अपनी डिफ़ॉल्ट स्थिति में लौट आएँगे। आपके संदेश और ड्राफ़्ट सुरक्षित रहेंगे।",
+    startup_reload: "फिर से लोड करें",
+    startup_reset_layout: "लेआउट रीसेट करें",
+    startup_reset_failed: "लेआउट रीसेट नहीं हो सका। ब्राउज़र की स्टोरेज सेटिंग जाँचें और फिर कोशिश करें।",
     workbench_closed_after_error: "वर्कबेंच लोड नहीं हो सका, इसलिए इसे बंद कर दिया गया। आप इसे चैट के शीर्ष से फिर खोल सकते हैं।",
     close_3fd47edc: "बंद करें",
     sidebar_session_drag_hint: "बातचीत का क्रम बदलने या इसे दूसरे सेक्शन में ले जाने के लिए खींचें",

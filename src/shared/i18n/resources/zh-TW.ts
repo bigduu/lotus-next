@@ -6,6 +6,11 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    startup_failed: "Lotus Next 無法啟動",
+    startup_recovery_hint: "請先嘗試重新載入。重設版面配置會將目前伺服器上所有對話的工作面板和環境面板還原為預設狀態，並保留訊息和草稿。",
+    startup_reload: "重新載入",
+    startup_reset_layout: "重設版面配置",
+    startup_reset_failed: "無法重設版面配置，請檢查瀏覽器儲存空間設定後再試一次。",
     workbench_closed_after_error: "工作面板無法顯示，已關閉。可從對話頂端重新開啟。",
     close_3fd47edc: "關閉",
     sidebar_session_drag_hint: "拖曳以調整會話順序，或移至其他區段",

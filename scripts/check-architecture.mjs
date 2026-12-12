@@ -2220,7 +2220,7 @@ export const verifyBootstrapOrder = (mainSource, file = compositionRoot) => {
     return current === statement;
   };
 
-  const resolveBindingName = (element, expected) => {
+  const hasExactBindings = (element, expected) => {
     if (
       !element ||
       !ts.isBindingElement(element) ||
@@ -2228,16 +2228,15 @@ export const verifyBootstrapOrder = (mainSource, file = compositionRoot) => {
       element.initializer ||
       !ts.isObjectBindingPattern(element.name)
     ) {
-      return null;
+      return false;
     }
-    const [binding] = element.name.elements;
-    return element.name.elements.length === 1 &&
+    return element.name.elements.length === expected.length && element.name.elements.every((binding, index) =>
       !binding.dotDotDotToken &&
       !binding.initializer &&
       ts.isIdentifier(binding.name) &&
-      (binding.propertyName ? ts.isIdentifier(binding.propertyName) && binding.propertyName.text === expected : binding.name.text === expected)
-      ? binding.name.text
-      : null;
+      binding.name.text === expected[index] &&
+      (!binding.propertyName || (ts.isIdentifier(binding.propertyName) && binding.propertyName.text === expected[index]))
+    );
   };
 
   const isCanonicalApplicationImportStatement = (statement) => {
@@ -2248,8 +2247,8 @@ export const verifyBootstrapOrder = (mainSource, file = compositionRoot) => {
     if (
       !ts.isArrayBindingPattern(declaration.name) ||
       declaration.name.elements.length !== 2 ||
-      resolveBindingName(declaration.name.elements[0], "SolidRoot") !== "SolidRoot" ||
-      resolveBindingName(declaration.name.elements[1], "SolidApp") !== "SolidApp"
+      !hasExactBindings(declaration.name.elements[0], ["SolidRoot", "StartupFailure"]) ||
+      !hasExactBindings(declaration.name.elements[1], ["SolidApp"])
     ) {
       return false;
     }
@@ -2490,6 +2489,7 @@ export const verifyBootstrapOrder = (mainSource, file = compositionRoot) => {
         render: 2,
         Errored: 3,
         SolidRoot: 2,
+        StartupFailure: 2,
         SolidApp: 2,
         installRuntimeConfig: 2,
         resolveDefaultBrowserRuntimeConfig: 2,
