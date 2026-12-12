@@ -667,7 +667,7 @@ export function ComposerPanel(props: {
               </span>
             </Show>
           </div>
-          <div class="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
+          <div class="composer-delivery ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
             <ContextUsageRing compact={columnWidth() < (queuedSend() ? 540 : 460)} usage={usage()} onClick={() => {
               const id = props.chat.currentSessionId
               if (id) props.onOpenGoal(id)

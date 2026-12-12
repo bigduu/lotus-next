@@ -422,7 +422,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       <div hidden={Boolean(detailKey())}>
         <Show when={page()}>
           <Show when={mode() === "board"} fallback={cards(rows)}>
-            <div class="project-work-stages grid gap-2" role="group" aria-label={text("project_work_board")} tabindex={0}>
+            <div class="project-work-stages grid gap-2" data-empty={!rows().length ? "" : undefined} role="group" aria-label={text("project_work_board")} tabindex={0}>
               <For each={stageNames}>{(stage) => {
                 const items = createMemo(() => rows().filter((row) => row.stage === stage))
                 return (

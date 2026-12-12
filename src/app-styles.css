@@ -354,7 +354,9 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
     grid-template-columns: minmax(0, 1fr) var(--reply-actions, 5.5rem);
     align-items: start;
   }
-  .reply-row > [data-message-actions] { margin: .5rem 0 0 auto; }
+  /* Usage is a separate sibling so selections for side chat exclude the totals. */
+  .reply-row > [data-turn-stats] { grid-column: 1 / -1; grid-row: 2; }
+  .reply-row > [data-message-actions] { grid-area: 1 / 2; margin: .5rem 0 0 auto; }
   @container chat (width < 35rem) {
     .reply-row { --reply-actions: 3.625rem; }
     .reply-row > [data-message-actions] {
@@ -368,12 +370,18 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
 @media (pointer: coarse) {
   /* A square hit area also covers the visually rounded corners. */
   header[role="banner"] > button:first-child,
+  .composer-touch,
   [data-message-actions] button { position: relative; min-width: 44px; min-height: 44px; }
   header[role="banner"] > button:first-child::before,
+  .composer-touch::before,
   [data-message-actions] button::before { content: ""; position: absolute; inset: 0; }
   .discussion-column form button { min-width: 44px; min-height: 44px; }
-  .composer-touch { position: relative; margin: 6px; }
-  .composer-touch::before { content: ""; position: absolute; inset: -6px; }
+  /* Separate editing and sending so touch adjustment cannot retarget an edge tap. */
+  [data-composer-toolbar] { margin-top: 8px; }
+  /* Reserve the picker limit, gap and send target so effort changes cannot reflow the row. */
+  [data-composer-compact="true"] .composer-delivery {
+    min-width: min(100%, calc(var(--model-effort-limit) + 48px));
+  }
   .user-row { grid-template-columns: 44px minmax(0, 1fr); }
   .user-can-quote { grid-template-columns: 90px minmax(0, 1fr); }
   @media (min-width: 48rem) {
