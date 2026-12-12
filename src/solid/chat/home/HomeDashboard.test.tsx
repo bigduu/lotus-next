@@ -106,6 +106,26 @@ it("localizes accessible search and recovery actions in English", async () => {
   expect(button("Describe your task")).toBeDefined()
 })
 
+it("uses the current language for each pick without replacing a previous draft on a locale change", async () => {
+  await changeLocale("en-US", { persist: false })
+  render()
+  const selectReview = (title: string) => {
+    const card = [...host.querySelectorAll("button")].find((node) => node.textContent?.startsWith(title))
+    expect(card).toBeDefined()
+    dispatch(() => card!.click())
+  }
+  selectReview("Code Review")
+  expect(pick).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Review the relevant code changes/))
+  const first = peekPendingTemplatePrompt()
+  await changeLocale("ja-JP", { persist: false })
+  flush()
+  expect(pick).toHaveBeenCalledTimes(1)
+  expect(peekPendingTemplatePrompt()).toBe(first)
+  selectReview("コードレビュー")
+  expect(pick).toHaveBeenLastCalledWith(expect.stringMatching(/^このワークスペース/))
+  expect(peekPendingTemplatePrompt()?.prompt).toBe(first?.prompt)
+})
+
 it("uses the shared press and keyboard-focus feedback without changing template selection", () => {
   render()
   const card = host.querySelector("button")!

@@ -7,8 +7,8 @@ import { uiText } from "@shared/i18n/text"
  * created implicitly on send in lotus-next, unlike lotus's client-side
  * addChat).
  *
- * System prompts stay English (they address the model); UI labels follow the
- * app's hardcoded-Chinese convention.
+ * Resolve editable drafts in the UI language at selection time. Model-only
+ * instructions stay in English and are handed off separately from the draft.
  */
 
 export type TemplateCategory = "development" | "debugging" | "analysis" | "documentation" | "operations"
@@ -143,8 +143,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "code",
     get title() { return uiText("code_review_fd5dc005") },
     get description() { return uiText("start_a_review_session_with_editable_review_instruction_88b1cc9f") },
-    prefill:
-      "Review the relevant code changes in this workspace or repository. Start with the overall scope, then list risks, notable diffs, and the most important fixes.",
+    get prefill() { return uiText("template_code_review_prefill") },
     taskPrompt: CODE_REVIEW,
     category: "development",
   },
@@ -153,8 +152,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "wrench",
     get title() { return uiText("implement_a_feature_1ddbacbb") },
     get description() { return uiText("plan_and_implement_a_feature_step_by_step_following_exi_13d8115d") },
-    prefill:
-      "Help me implement a new feature in this workspace. Start by understanding the codebase structure, then propose an implementation plan before writing code.",
+    get prefill() { return uiText("template_implement_feature_prefill") },
     taskPrompt: IMPLEMENT_FEATURE,
     category: "development",
   },
@@ -163,8 +161,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "gitCompare",
     get title() { return uiText("refactoring_advice_2b476822") },
     get description() { return uiText("get_focused_advice_on_code_quality_and_maintainability_651b3684") },
-    prefill:
-      "Suggest refactoring improvements for the code in this workspace. Focus on readability, maintainability, and performance. Propose incremental changes with clear rationale.",
+    get prefill() { return uiText("template_refactor_prefill") },
     taskPrompt: REFACTOR,
     category: "development",
   },
@@ -173,8 +170,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "bug",
     get title() { return uiText("investigate_a_bug_af57765b") },
     get description() { return uiText("find_the_root_cause_using_code_logs_and_runtime_behavio_7ce9e8b4") },
-    prefill:
-      "Help me investigate a bug. I'll describe the symptoms and share relevant code or logs. Trace the root cause and suggest targeted fixes.",
+    get prefill() { return uiText("template_bug_investigation_prefill") },
     taskPrompt: BUG_INVESTIGATION,
     category: "debugging",
   },
@@ -183,8 +179,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "helpCircle",
     get title() { return uiText("explain_an_error_28d73930") },
     get description() { return uiText("understand_an_error_message_or_stack_trace_dcea6ce4") },
-    prefill:
-      "Help me understand the following error. Explain the root cause, suggest fixes, and share prevention tips.",
+    get prefill() { return uiText("template_explain_error_prefill") },
     taskPrompt: EXPLAIN_ERROR,
     category: "debugging",
   },
@@ -193,8 +188,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "barChart",
     get title() { return uiText("token_usage_diagnostics_2c9aeec8") },
     get description() { return uiText("diagnose_context_growth_truncation_risks_and_token_budg_fb7d69ae") },
-    prefill:
-      "Help me investigate token usage, context growth, and truncation risk for this session or workflow. Summarize the likely drivers and recommend concrete next fixes.",
+    get prefill() { return uiText("template_token_usage_prefill") },
     taskPrompt: TOKEN_USAGE,
     category: "debugging",
   },
@@ -203,8 +197,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "network",
     get title() { return uiText("explore_repository_architecture_362772ad") },
     get description() { return uiText("analyze_repository_structure_modules_and_architecture_p_c4144c28") },
-    prefill:
-      "Analyze the architecture of this repository. Map the key modules, data flow, abstractions, and dependency patterns. Identify strengths and potential improvements.",
+    get prefill() { return uiText("template_architecture_review_prefill") },
     taskPrompt: ARCHITECTURE_REVIEW,
     category: "analysis",
   },
@@ -213,8 +206,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "fileSearch",
     get title() { return uiText("compare_files_ab62da9c") },
     get description() { return uiText("compare_files_or_code_snippets_to_understand_difference_4f4b61db") },
-    prefill:
-      "Compare the following files or code sections. Highlight key differences, their implications, and any potential risks.",
+    get prefill() { return uiText("template_compare_files_prefill") },
     taskPrompt: COMPARE_FILES,
     category: "analysis",
   },
@@ -223,8 +215,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "fileText",
     get title() { return uiText("generate_release_notes_3f4a4bc9") },
     get description() { return uiText("create_structured_release_notes_from_git_history_and_co_4ce6bd0b") },
-    prefill:
-      "Generate release notes for the latest changes in this workspace. Categorize into features, fixes, improvements, and breaking changes.",
+    get prefill() { return uiText("template_release_notes_prefill") },
     taskPrompt: RELEASE_NOTES,
     category: "documentation",
   },
@@ -233,8 +224,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "bookOpen",
     get title() { return uiText("summarize_work_0aefa71c") },
     get description() { return uiText("prepare_a_work_summary_for_a_stand_up_or_weekly_update_139cd09f") },
-    prefill:
-      "Help me summarize my recent work for a status update. Pull key accomplishments, blockers, and next steps.",
+    get prefill() { return uiText("template_summarize_work_prefill") },
     taskPrompt: SUMMARIZE_WORK,
     category: "documentation",
   },
@@ -243,8 +233,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "fileText",
     get title() { return uiText("write_documentation_af1b8189") },
     get description() { return uiText("create_or_improve_technical_documentation_using_project_9f5371fb") },
-    prefill:
-      "Help me write technical documentation for this project. Analyze the code and produce clear, well-structured Markdown documentation.",
+    get prefill() { return uiText("template_write_docs_prefill") },
     taskPrompt: WRITE_DOCS,
     category: "documentation",
   },
@@ -253,8 +242,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "clock",
     get title() { return uiText("create_a_scheduled_task_edd706c3") },
     get description() { return uiText("set_up_a_recurring_task_to_run_automatically_on_a_sched_9ec9d769") },
-    prefill:
-      "Help me set up a recurring scheduled task. I'll describe what I want it to do, and you guide me through the configuration.",
+    get prefill() { return uiText("template_create_schedule_prefill") },
     taskPrompt: SCHEDULED_TASK,
     category: "operations",
   },
@@ -263,8 +251,7 @@ export const TASK_TEMPLATES: TaskTemplate[] = [
     icon: "search",
     get title() { return uiText("review_session_history_e0929a0e") },
     get description() { return uiText("inspect_past_sessions_for_patterns_and_follow_up_items_ea45ad91") },
-    prefill:
-      "Help me review my recent session history. Summarize key decisions, outcomes, and areas that need follow-up.",
+    get prefill() { return uiText("template_session_review_prefill") },
     taskPrompt: SESSION_REVIEW,
     category: "operations",
   },
