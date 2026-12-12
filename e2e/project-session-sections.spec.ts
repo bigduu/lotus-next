@@ -77,6 +77,7 @@ function sectionBackend(initialSidebar: "saved" | "empty" | "uninitialized" = "s
 type SectionBackend = ReturnType<typeof sectionBackend>
 
 async function installSectionFixture(page: Page, options: {
+  bootstrapCapabilities?: string[]
   backend?: SectionBackend; initialSidebar?: "saved" | "empty" | "uninitialized"; legacyPreferences?: Preferences
 } = {}) {
   const backend = options.backend ?? sectionBackend(options.initialSidebar)
@@ -90,7 +91,7 @@ async function installSectionFixture(page: Page, options: {
       localStorage.setItem("section-fixture-legacy-seeded", "1")
     }
   }, { key: preferenceKey, preferences: options.legacyPreferences ?? null })
-  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], { bootstrapCapabilities: options.bootstrapCapabilities })
   const projectWrites = backend.writes
   const fixtureSessions = backend.sessions
   await page.route("**/api/v1/**", async (route) => {
@@ -1264,4 +1265,111 @@ test("running and unread completion shortcuts keep their original section rows",
   expect(projectWrites).toEqual([])
   expect(observation.pageErrors).toEqual([])
   expect(observation.consoleErrors).toEqual([])
+})
+
+async function openCategories(page: Page, phone: boolean) {
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  await openSidebar(page, phone)
+  await project(page, alphaId).getByRole("button", { name: "Project Alpha 项目操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "按分类浏览会话", exact: true }).click()
+  return page.getByRole("dialog", { name: "按分类浏览会话 · Project Alpha", exact: true })
+}
+
+test("Project category browsing requires both Host capabilities before any scoped request", async ({ page }, info) => {
+  await installSectionFixture(page, { bootstrapCapabilities: ["sessions.manual_categories.v1"] })
+  const reads: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith("/session-categories") || (url.pathname.endsWith("/sessions") && url.searchParams.has("project_id"))) reads.push(url.pathname)
+  })
+  const dialog = await openCategories(page, info.project.name === "phone-chromium")
+  await expect(dialog.getByRole("status")).toHaveText("当前 Bamboo 版本不支持按分类浏览会话。")
+  expect(reads).toEqual([])
+})
+
+test("Project category browsing keeps exact names and older roots across Host pages", async ({ page }, info) => {
+  const { observation, fixtureSessions, projectWrites } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  const roots = fixtureSessions.filter((row) => row.project_id === alphaId)
+    .map((row) => ({ ...row, category: row.id === "alpha-unsectioned" ? null : "*" }))
+  const reads: string[] = []
+  let releaseSlow!: () => void
+  const slow = new Promise<void>((resolve) => { releaseSlow = resolve })
+  let fail = true
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({
+    json: { categories: [{ name: "*", session_count: 2 }, { name: "__new__", session_count: 1 }, { name: "Slow", session_count: 1 }] },
+  }))
+  await page.route("**/api/v1/sessions?*", async (route) => {
+    const params = new URL(route.request().url()).searchParams
+    if (!params.has("project_id")) {
+      if (params.get("kind") !== "root") return route.fallback()
+      // A second client created this root after the global index was loaded.
+      const initial = fixtureSessions.filter((row) => row.id !== "alpha-search")
+      return route.fulfill({ json: { sessions: initial, total: initial.length, offset: 0, limit: 200 } })
+    }
+    reads.push(params.toString())
+    if (params.get("category") === "Slow") await slow
+    if (fail) {
+      fail = false
+      return route.fulfill({ status: 400, json: { error: "unavailable" } })
+    }
+    const offset = Number(params.get("offset"))
+    const selected = roots.filter((row) => params.get("uncategorized") === "true" ? row.category === null
+      : !params.has("category") || row.category === params.get("category"))
+    return route.fulfill({ json: {
+      sessions: selected.slice(offset, offset + 1), total: selected.length, limit: 1, offset,
+      next_offset: offset + 1 < selected.length ? offset + 1 : undefined,
+    } })
+  })
+  const dialog = await openCategories(page, info.project.name === "phone-chromium")
+  await expect(dialog.getByRole("alert")).toBeVisible()
+  await dialog.getByRole("button", { name: "重试" }).click()
+  await expect(dialog.getByRole("status")).toHaveText("匹配 3 个会话")
+  await expect(dialog.getByText("Beta independent")).toHaveCount(0)
+  const filter = async (label: string) => {
+    await dialog.getByRole("button", { name: "会话分类", exact: true }).click()
+    const list = page.getByRole("listbox", { name: "会话分类" })
+    await expect(list.getByText("该分类共 2 个会话")).toBeVisible()
+    await list.getByText(label, { exact: true }).click()
+  }
+  await filter("__new__")
+  await expect(dialog.getByRole("status")).toHaveText("当前分类下没有会话。")
+  await filter("Slow")
+  await expect.poll(() => reads.at(-1)).toContain("category=Slow")
+  await expect(dialog.getByRole("status")).toHaveText("正在加载会话…")
+  await filter("未分类")
+  await expect(dialog.getByRole("status")).toHaveText("匹配 1 个会话")
+  releaseSlow()
+  await expect(dialog.getByText("Alpha movable")).toBeVisible()
+  await filter("*")
+  await expect(dialog.getByRole("status")).toHaveText("匹配 2 个会话")
+  await expect(dialog.getByText("Alpha movable")).toHaveCount(0)
+  expect(reads.every((read) => read.includes("kind=root&project_id=project-alpha"))).toBe(true)
+  expect(reads.some((read) => read.includes("offset=1&kind=root&project_id=project-alpha&category=*"))).toBe(true)
+  await page.screenshot({ path: info.outputPath("category-browser.png"), animations: "disabled" })
+  const restored = page.waitForRequest("**/api/v1/sessions/alpha-search", { timeout: 5000 })
+  await dialog.getByRole("button", { name: "Alpha searchable investigation" }).click()
+  await restored
+  await expect(page.locator("header").getByText("Alpha searchable investigation", { exact: true })).toBeVisible()
+  expect(projectWrites).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Project category browsing preserves the current chat if a new result vanished", async ({ page }, info) => {
+  const { fixtureSessions } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.route("**/api/v1/sessions?*project_id=project-alpha*", (route) => route.fulfill({ json: {
+    sessions: [{ ...fixtureSessions[0], id: "vanished", root_session_id: "vanished", title: "Gone", category: null }],
+    total: 1, limit: 1000, offset: 0,
+  } }))
+  await page.route("**/api/v1/sessions/vanished", (route) => route.fulfill({ status: 404, json: { error: "missing" } }))
+  const dialog = await openCategories(page, info.project.name === "phone-chromium")
+  await dialog.getByRole("button", { name: "Gone", exact: true }).click()
+  await expect(page.getByText("此项目中已无法访问该会话。请重新打开分类列表以刷新。")).toBeVisible()
+  await expect(page.locator("header").getByText("Alpha current", { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem("lotus_next_last_session"))).toBe("all-surface-session")
 })

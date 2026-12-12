@@ -79,6 +79,13 @@ export async function listAllSessionPages(
         if (query.root_session_id && session.root_session_id !== query.root_session_id) {
           throw new Error("Session list returned a row from another root tree");
         }
+        if (query.project_id !== undefined && session.project_id !== query.project_id) {
+          throw new Error("Session list returned a row from another Project");
+        }
+        if ((query.category !== undefined && session.category !== query.category)
+          || (query.uncategorized && session.category !== null)) {
+          throw new Error("Session list returned a row outside the selected category");
+        }
         if (sessionsById.has(session.id)) {
           snapshotChanged = true;
         } else {

@@ -909,6 +909,8 @@ export interface SessionSummary {
   gold_config?: GoldConfig | null;
   /** Authoritative Project identity mirrored from the session index. */
   project_id?: string | null;
+  /** Manual Root category, independent of Project sidebar sections. */
+  category?: string | null;
   /** Session working directory mirrored from the session index. */
   workspace_path?: string | null;
   created_by_schedule_id?: string | null;
@@ -1013,6 +1015,9 @@ export interface ListSessionsQuery {
   offset?: number;
   kind?: SessionKind;
   root_session_id?: string;
+  project_id?: string;
+  category?: string;
+  uncategorized?: true;
 }
 
 export interface CreateSessionRequest {
@@ -1618,7 +1623,7 @@ export class AgentClient {
   /**
    * List backend sessions (V2 index-backed).
    */
-  async listSessions(query: ListSessionsQuery = {}): Promise<ListSessionsResponse> {
+  async listSessions(query: ListSessionsQuery = {}, signal?: AbortSignal): Promise<ListSessionsResponse> {
     const params = new URLSearchParams();
     if (query.limit !== undefined) params.set("limit", String(query.limit));
     if (query.offset !== undefined) params.set("offset", String(query.offset));
@@ -1626,12 +1631,17 @@ export class AgentClient {
     if (query.root_session_id !== undefined) {
       params.set("root_session_id", query.root_session_id);
     }
+    if (query.project_id !== undefined) params.set("project_id", query.project_id);
+    if (query.category !== undefined) params.set("category", query.category);
+    if (query.uncategorized) params.set("uncategorized", "true");
     const suffix = params.size > 0 ? `?${params.toString()}` : "";
     debugLog("[AgentClient]", "sessions.list.request", query);
-    const response = await apiClient.get<ListSessionsResponse>(`sessions${suffix}`);
+    const response = signal
+      ? await apiClient.get<ListSessionsResponse>(`sessions${suffix}`, { signal, cache: "no-store" })
+      : await apiClient.get<ListSessionsResponse>(`sessions${suffix}`);
     // Remember what this backend can serve. A pre-feature server omits the list,
     // so optional endpoints stay unrequested rather than 404-ing on every load.
-    setBackendFeatures(response.features);
+    if (query.project_id === undefined) setBackendFeatures(response.features);
     debugLog("[AgentClient]", "sessions.list.response", summarizeSessionList(response.sessions));
     return response;
   }
