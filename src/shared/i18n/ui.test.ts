@@ -184,6 +184,35 @@ describe("English UI localization", () => {
     expect(groupChats([{ id: "date", createdAt: new Date("2026-07-06T12:00:00").getTime() }] as Parameters<typeof groupChats>[0], new Date("2026-07-10T12:00:00"))[0].label).toBe("7月6日")
   })
 
+  it("localizes every editable template at selection time and keeps model instructions stable", async () => {
+    await changeLocale("zh-CN")
+    const simplified = TASK_TEMPLATES.map(({ prefill }) => prefill)
+    await changeLocale("en-US")
+    const english = TASK_TEMPLATES.map(({ title, description, prefill, taskPrompt }) => ({ title, description, prefill, taskPrompt }))
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      const drafts = new Set<string>()
+      for (const [index, template] of TASK_TEMPLATES.entries()) {
+        const source = english[index]!
+        const context = `${locale} / ${template.id}`
+        expect(template.taskPrompt, context).toBe(source.taskPrompt)
+        if (template.id === "blank") {
+          expect(template.prefill, context).toBe("")
+          expect(template.taskPrompt, context).toBeUndefined()
+          continue
+        }
+        if (locale === "zh-TW") expect(template.prefill, context).not.toBe(simplified[index])
+        expect(template.prefill.trim(), context).not.toBe("")
+        expect(drafts.has(template.prefill), context).toBe(false)
+        drafts.add(template.prefill)
+        for (const key of ["prefill", "title", "description"] as const) {
+          expect(template[key], context).not.toMatch(/^ui\./)
+          if (locale !== "en-US") expect(template[key], context).not.toBe(source[key])
+        }
+      }
+    }
+  })
+
   it("updates shared labels without translating model prompts or backend diagnostics", async () => {
     const prompt = TASK_TEMPLATES.find((item) => item.taskPrompt)?.taskPrompt
     const diagnostic = "HTTP 429: 后端原始消息; request_id=abc"
