@@ -54,14 +54,14 @@ test("Stop is a primary realtime control and never enters the message queue", as
 
   const input = page.getByRole("textbox", { name: "消息", exact: true })
   await input.fill("这条消息只用于同时显示发送与停止控件")
-  const queue = page.getByRole("button", { name: "加入队列", exact: true })
-  await expect(queue).toBeVisible()
+  const interject = page.getByRole("button", { name: "插话", exact: true })
+  await expect(interject).toBeVisible()
 
-  const [stopBackground, queueBackground, stopForeground, squareFill] = await Promise.all([
+  const [stopBackground, interjectBackground, stopForeground, squareFill] = await Promise.all([
     stop.evaluate(
       (element) => element.ownerDocument.defaultView!.getComputedStyle(element).backgroundColor,
     ),
-    queue.evaluate(
+    interject.evaluate(
       (element) => element.ownerDocument.defaultView!.getComputedStyle(element).backgroundColor,
     ),
     stop.evaluate(
@@ -71,7 +71,7 @@ test("Stop is a primary realtime control and never enters the message queue", as
       .locator("svg")
       .evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).fill),
   ])
-  expect(stopBackground).toBe(queueBackground)
+  expect(stopBackground).toBe(interjectBackground)
   expect(squareFill).toBe(stopForeground)
   expect(squareFill).not.toBe(stopBackground)
   await testInfo.attach("solid-primary-stop", {

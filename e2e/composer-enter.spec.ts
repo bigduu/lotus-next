@@ -43,7 +43,7 @@ for (const running of [false, true]) {
     await expect(input).toBeVisible()
     if (running) {
       await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()
-      await expect(page.getByRole("button", { name: "加入队列", exact: true })).toBeDisabled()
+      await expect(page.getByRole("button", { name: "插话", exact: true })).toBeDisabled()
       const timing = page.getByRole("combobox", { name: "发送时机", exact: true })
       await expect(timing).toHaveValue("after_round")
       await expect(timing.locator("option:checked")).toHaveText("插话")

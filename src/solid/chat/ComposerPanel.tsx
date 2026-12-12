@@ -47,6 +47,12 @@ import { useBambooVersion } from "../bootstrap/Root"
 import { createComposerDraftRecovery, type ComposerDraftMode } from "./createComposerDraftRecovery"
 import { LiveBootstrapRetryNotice } from "./status/live-retry/LiveBootstrapRetryNotice"
 
+const composerLabels = {
+  direct: { placeholder: "send_a_message_ae2f86f0", action: "send_message_00881483" },
+  after_round: { placeholder: "composer_interject_placeholder", action: "after_tool_call_252b019e" },
+  after_run: { placeholder: "type_a_message_to_add_to_the_queue_38c6f67b", action: "add_to_queue_bc3b684c" },
+} as const
+
 type Chat = ReturnType<typeof createChat>
 type DraftIdentity = { key: string }
 type RecalledDraft = { text: string; revision: number }
@@ -235,6 +241,8 @@ export function ComposerPanel(props: {
     supportsAutomaticSessionLoopStatus(useBambooVersion()), getBackendStorageScope())
   const sideChatCommand = () => commands.isSideChatCommand(value())
   const loopDraft = () => isSessionLoopCommand(value())
+  const sendLabels = createMemo(() => queuedSend() && !sideChatCommand() && !loopDraft()
+    ? composerLabels[queue.mode] : composerLabels.direct)
   const submissionPending = () => submitting() || props.chat.submissionPending || queue.busy || commands.busy
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
@@ -600,7 +608,7 @@ export function ComposerPanel(props: {
               busy={submissionPending()}
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
-              placeholder={text(queuedSend() ? "type_a_message_to_add_to_the_queue_38c6f67b" : "send_a_message_ae2f86f0")}
+              placeholder={text(sendLabels().placeholder)}
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
@@ -682,8 +690,7 @@ export function ComposerPanel(props: {
             }>
               <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>
                 <Button size="icon" class="size-8 rounded-full" type="button"
-                  aria-label={text(showResume() ? "resume_interrupted_chat"
-                    : queuedSend() && !sideChatCommand() && !loopDraft() ? "add_to_queue_bc3b684c" : "send_message_00881483")}
+                  aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
                   disabled={!props.chat.booted || (showResume()
                     ? blocked()

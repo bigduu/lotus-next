@@ -547,7 +547,7 @@ test("a held Root mode change fences Goal and queued guidance through an unconfi
   await expect(page.getByRole("button", { name: "恢复切换" })).toBeVisible()
   await expect(page.getByRole("status").filter({ hasText: "服务器已确认 Ultra 编排" })).toHaveCount(0)
   await composer.fill("Keep queued guidance in this draft")
-  await expect(page.getByRole("button", { name: "加入队列", exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "插话", exact: true })).toBeVisible()
   await composer.press("Enter")
   await expectComposerText(composer, "Keep queued guidance in this draft")
   expect(selects).toBe(1)

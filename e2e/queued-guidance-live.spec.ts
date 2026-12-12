@@ -215,12 +215,11 @@ test("queued guidance appears immediately and the live transcript hands off each
 
   const composer = page.getByRole("textbox", { name: "消息", exact: true })
   const timing = page.getByRole("combobox", { name: "发送时机" })
-  const enqueue = page.getByRole("button", { name: "加入队列", exact: true })
   const queue = page.locator('details[aria-label="待发送队列"]')
   const sendGuidance = async (mode: "after_run" | "after_round") => {
     await composer.fill(guidanceText)
     await timing.selectOption(mode)
-    await enqueue.click()
+    await page.getByRole("button", { name: mode === "after_round" ? "插话" : "加入队列", exact: true }).click()
     await expect.poll(() => queued).toMatchObject({ text: guidanceText, mode })
   }
 
