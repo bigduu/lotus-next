@@ -11,7 +11,7 @@ vi.mock("@lucide/solid", () => {
   return {
     BarChart3: icon, BookOpen: icon, Bug: icon, Clock: icon, Code: icon, FileSearch: icon, FileText: icon,
     GitCompare: icon, HelpCircle: icon, Loader2: icon, MessageSquare: icon, Network: icon, Pin: icon,
-    Plus: icon, Search: icon, Wrench: icon,
+    Plus: icon, Search: icon, SquarePen: icon, Wrench: icon, X: icon,
   }
 })
 
@@ -108,7 +108,7 @@ it("localizes accessible search and recovery actions in English", async () => {
 
 it("uses the shared press and keyboard-focus feedback without changing template selection", () => {
   render()
-  const card = host.querySelector("button")!
+  const card = host.querySelector<HTMLButtonElement>(".home-template")!
   expect(card.classList.contains("button-interaction")).toBe(true)
   expect(card.classList.contains("focus-visible:ring-2")).toBe(true)
   expect(card.querySelector('[aria-hidden="true"]')).not.toBeNull()
