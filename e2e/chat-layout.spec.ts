@@ -165,19 +165,25 @@ test("the wide new-session composer aligns with the home column", async ({ page 
   const main = page.locator("[data-chat-layout]")
   await expect(main.getByTestId("home-dashboard")).toBeVisible()
   await expect(main.locator("[data-chat-body]")).toHaveCSS("padding-inline-end", "0px")
-  const alignment = await main.evaluate((element) => {
-    const home = element.querySelector('[data-testid="home-dashboard"] > div')!.getBoundingClientRect()
-    const composer = element.querySelector("[data-composer-surface]")!.getBoundingClientRect()
-    const pane = element.querySelector("[data-chat-body]")!.getBoundingClientRect()
-    return {
-      leftDifference: Math.abs(home.left - composer.left),
-      widthDifference: Math.abs(home.width - composer.width),
-      widthRatio: composer.width / pane.width,
-    }
-  })
-  expect(alignment.leftDifference).toBeLessThanOrEqual(1)
-  expect(alignment.widthDifference).toBeLessThanOrEqual(1)
-  expect(alignment.widthRatio).toBeCloseTo(0.9, 3)
+  const checkAlignment = async () => {
+    const alignment = await main.evaluate((element) => {
+      const home = element.querySelector('[data-testid="home-dashboard"] > div')!.getBoundingClientRect()
+      const composer = element.querySelector("[data-composer-surface]")!.getBoundingClientRect()
+      const pane = element.querySelector("[data-chat-body]")!.getBoundingClientRect()
+      return {
+        leftDifference: Math.abs(home.left - composer.left),
+        widthDifference: Math.abs(home.width - composer.width),
+        widthRatio: composer.width / pane.width,
+      }
+    })
+    expect(alignment.leftDifference).toBeLessThanOrEqual(1)
+    expect(alignment.widthDifference).toBeLessThanOrEqual(1)
+    expect(alignment.widthRatio).toBeCloseTo(0.9, 3)
+  }
+  await checkAlignment()
+  // Reproduce space reserved by classic scrollbars even on hosts with overlay scrollbars.
+  await main.getByTestId("home-dashboard").evaluate((node) => { node.style.paddingInline = "10px" })
+  await checkAlignment()
   expect(observation.pageErrors).toEqual([])
 })
 

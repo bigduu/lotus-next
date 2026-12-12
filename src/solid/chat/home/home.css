@@ -1,3 +1,5 @@
+/* Size this column from the chat pane like the composer. Only the content
+   inside it should measure the narrower space left after scrollbar gutters. */
 .home {
   container: home / inline-size;
 }
