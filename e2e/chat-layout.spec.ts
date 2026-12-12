@@ -36,7 +36,7 @@ function history(id: string) {
   ]
 }
 
-async function openLayout(page: Page) {
+async function openLayout(page: Page, childTitle = "Layout child") {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", "all-surface-session")
@@ -63,7 +63,7 @@ async function openLayout(page: Page) {
     const actor = sessions.find((item) => path === "/api/v1/actors/" + item.id + "/snapshot")
     if (actor) {
       const snapshot = actorSnapshotFixture(actor.id, actor.id === mainId ? 1 : 0)
-      if (snapshot.nodes[1]) Object.assign(snapshot.nodes[1], { actor_id: childId, title: "Layout child" })
+      if (snapshot.nodes[1]) Object.assign(snapshot.nodes[1], { actor_id: childId, title: childTitle })
       return route.fulfill({ json: snapshot })
     }
     if (sessions.some((item) => path === `/api/v1/task/${item.id}`)) return route.fulfill({ json: { items: [] } })
@@ -274,4 +274,24 @@ test("the child transcript uses the shared reading column", async ({ page }, tes
   await page.screenshot({ path: screenshot, animations: "disabled" })
   await testInfo.attach("Child transcript baseline", { path: screenshot, contentType: "image/png" })
   expect(observation.pageErrors).toEqual([])
+})
+
+test("a narrow agent card gives the title a line above its status", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone-chromium", "narrow phone layout")
+  const title = "Task: build a dedupe index of existing issues before reviewing them"
+  await openLayout(page, title)
+  await page.keyboard.press("Escape")
+  const card = page.locator('[data-subagent-id="layout-child"]')
+  await expect(card.getByTitle(title)).toBeVisible()
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    const layout = await card.evaluate((element) => {
+      const heading = element.querySelector(".actor-title")!.getBoundingClientRect()
+      const meta = element.querySelector(".actor-meta")!.getBoundingClientRect()
+      return { width: heading.width, after: meta.top >= heading.bottom, overflow: element.scrollWidth - element.clientWidth }
+    })
+    expect(layout.width).toBeGreaterThan(105)
+    expect(layout.after).toBe(true)
+    expect(layout.overflow).toBeLessThanOrEqual(1)
+  }
 })

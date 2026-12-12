@@ -119,7 +119,17 @@ test("assistant Markdown keeps its width when message actions appear after strea
   const completed = (await settled.boundingBox())!
   expect(completed.width).toBeCloseTo(streaming.width, 0)
   expect(completed.x).toBeCloseTo(streaming.x, 0)
-  expect((await actions.boundingBox())!.y).toBeGreaterThanOrEqual(completed.y + completed.height)
+  const rail = (await actions.boundingBox())!
+  if (testInfo.project.name === "desktop-chromium") {
+    expect(rail.x).toBeGreaterThanOrEqual(completed.x + completed.width)
+    expect(rail.y).toBeLessThan(completed.y + completed.height)
+    await actions.hover()
+    await actions.getByRole("button", { name: "复制", exact: true }).focus()
+    await expect(actions).toHaveCSS("opacity", "1")
+    expect(await settled.boundingBox()).toEqual(completed)
+  } else {
+    expect(rail.y).toBeGreaterThanOrEqual(completed.y + completed.height)
+  }
   expect(await page.locator("[data-history-viewport]").evaluate((element) =>
     element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
   expect(observation.pageErrors).toEqual([])

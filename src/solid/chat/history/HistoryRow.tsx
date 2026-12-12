@@ -312,12 +312,17 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   )
 }
 
-function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg" }> }) {
+function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg" }>; live?: boolean }) {
   const text = createUiText()
   const key = () => renderItemKey(props.item)
   const source = () => props.sideChat?.allows(key()) ? props.sideChat : undefined
   const target = () => props.messageActions?.target(key())
   const user = () => props.item.m.role === "user" && !isDeliveredMessage(props.item.m)
+  const rowLayout = () => {
+    if (user() && target()) return userMessageLayout(Boolean(source()))
+    if (props.item.m.role === "assistant" && (props.live || props.messageActions)) return "reply-row min-w-0"
+    return "min-w-0"
+  }
   const editing = () => {
     const draft = props.messageActions?.editing
     return user() && draft?.target.key === key() ? draft : null
@@ -339,7 +344,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   return (
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
-        <div class={user() && target() ? userMessageLayout(Boolean(source())) : "min-w-0"}>
+        <div class={rowLayout()}>
           <Show when={user()}>{actions()}</Show>
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>

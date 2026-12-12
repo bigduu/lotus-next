@@ -5,7 +5,7 @@
 @import "./shared/theme/process-activity.css";
 @import "./shared/theme/disclosure-panel.css";
 @import "./shared/theme/confirmation-icon.css";
-@plugin "@tailwindcss/typography";
+/* Reading typography is loaded with AssistantMarkdown. */
 /* Translation prose is not a source of utility classes. */
 @source not "./shared/i18n";
 /* Unit fixtures and assertions are not application class sources. */
@@ -101,7 +101,7 @@
 /* Keep press feedback out of reduced-motion mode entirely. A later, less
    specific :active override cannot beat the enabled-state selector. */
 @media (prefers-reduced-motion: no-preference) {
-  .button-interaction:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  body:not([data-vdi-safe="true"]) .button-interaction:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
     transform: scale(0.98);
   }
   body:not([data-vdi-safe="true"]) .session-title-arrival {
@@ -125,9 +125,9 @@
   .surface-motion {
     animation: enter var(--motion-normal) var(--motion-ease);
     --tw-enter-opacity: 0;
-    --tw-enter-scale: 0.95;
+    --tw-enter-scale: 0.98;
     --tw-exit-opacity: 0;
-    --tw-exit-scale: 0.95;
+    --tw-exit-scale: 0.98;
   }
   .surface-motion[data-state="closed"] {
     animation: surface-exit var(--motion-fast) var(--motion-ease);
@@ -137,13 +137,13 @@
   .surface-responsive {
     --tw-enter-scale: 1;
     --tw-exit-scale: 1;
-    --tw-enter-translate-y: 1rem;
-    --tw-exit-translate-y: 1rem;
+    --tw-enter-translate-y: .625rem;
+    --tw-exit-translate-y: .625rem;
   }
   @media (width >= 40rem) {
     .surface-responsive {
-      --tw-enter-scale: 0.95;
-      --tw-exit-scale: 0.95;
+      --tw-enter-scale: 0.98;
+      --tw-exit-scale: 0.98;
       --tw-enter-translate-y: 0;
       --tw-exit-translate-y: 0;
     }
@@ -254,8 +254,12 @@ body[data-vdi-safe="true"] * {
   -webkit-backdrop-filter: none !important;
 }
 
-body[data-vdi-safe="true"] .motion-page-enter {
-  animation: none;
+body[data-vdi-safe="true"] :is(.motion-page-enter, .motion-content-enter, .surface-motion) {
+  animation: none !important;
+}
+body[data-vdi-safe="true"] .sidebar-view::before,
+body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-motion) {
+  transition: none !important;
 }
 
 
@@ -272,4 +276,110 @@ body[data-vdi-safe="true"] .motion-page-enter {
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
+}
+
+.sidebar-drawer {
+  transition: translate var(--motion-normal) var(--motion-ease);
+}
+@media (max-height: 42rem) {
+  .sidebar-drawer { overflow-y: auto; }
+  .sidebar-drawer > * { flex-shrink: 0; }
+}
+
+.sidebar-view {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 3px;
+  border-radius: .75rem;
+  background: var(--sidebar-accent);
+}
+.sidebar-view::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc(50% - 3px);
+  border-radius: .5625rem;
+  background: var(--background);
+  box-shadow: 0 1px 3px #0002;
+  transition: transform var(--motion-normal) var(--motion-ease);
+}
+.sidebar-view[data-project]::before { transform: translateX(100%); }
+.sidebar-view button {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  min-width: 0;
+  height: 1.875rem;
+  padding-inline: .25rem;
+  border-radius: .5625rem;
+  font-size: .8125rem;
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+.sidebar-view button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/* The transcript can be narrow even in a desktop window with a dock. */
+[data-subagent-id] { container: actor / inline-size; }
+@container actor (width < 27rem) {
+  [data-subagent-id] > button { flex-wrap: wrap; row-gap: .25rem; }
+  .actor-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .actor-meta {
+    order: 1;
+    flex-wrap: wrap;
+    width: 100%;
+    padding-inline-start: 1.375rem;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (min-width: 48rem) and (hover: hover) and (pointer: fine) {
+  /* Match the user action slots before streaming finishes, including the optional quote. */
+  [data-can-quote] { --reply-actions: 7.375rem; }
+  .reply-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--reply-actions, 5.5rem);
+    align-items: start;
+  }
+  .reply-row > [data-message-actions] { margin: .5rem 0 0 auto; }
+  @container chat (width < 35rem) {
+    .reply-row { --reply-actions: 3.625rem; }
+    .reply-row > [data-message-actions] {
+      flex-wrap: wrap;
+      justify-content: end;
+      max-width: 100%;
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  /* A square hit area also covers the visually rounded corners. */
+  header[role="banner"] > button:first-child,
+  [data-message-actions] button { position: relative; min-width: 44px; min-height: 44px; }
+  header[role="banner"] > button:first-child::before,
+  [data-message-actions] button::before { content: ""; position: absolute; inset: 0; }
+  .discussion-column form button { min-width: 44px; min-height: 44px; }
+  .composer-touch { position: relative; margin: 6px; }
+  .composer-touch::before { content: ""; position: absolute; inset: -6px; }
+  .user-row { grid-template-columns: 44px minmax(0, 1fr); }
+  .user-can-quote { grid-template-columns: 90px minmax(0, 1fr); }
+  @media (min-width: 48rem) {
+    .user-row { grid-template-columns: 136px minmax(0, 1fr); }
+    .user-can-quote { grid-template-columns: 182px minmax(0, 1fr); }
+  }
+  [data-message-actions] { opacity: 1; }
+  [data-message-actions] > div { min-width: 44px; min-height: 44px; }
 }

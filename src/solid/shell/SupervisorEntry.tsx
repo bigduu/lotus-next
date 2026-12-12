@@ -124,6 +124,7 @@ export function SupervisorEntry(props: Props) {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openContext(event)
         }}>
         <Button type="button" variant="ghost" aria-current={props.active ? "page" : undefined}
+          title={text("supervisor_entry_description")}
           aria-describedby={`${descriptionId} ${statusId}${failed() ? ` ${failureId}` : ""}`}
           aria-busy={props.busy ? "true" : undefined} disabled={props.disabled}
           class={cn("min-w-0 flex-1 justify-start gap-2", props.unread && "font-semibold")} onClick={props.onSelect}>
@@ -146,11 +147,13 @@ export function SupervisorEntry(props: Props) {
         </Button>
         <span id={statusId} class="sr-only">{status()}</span>
         <Show when={failed()}><span id={failureId} class="sr-only">{text("session_last_run_failed_hint")}</span></Show>
-        <Button type="button" variant="ghost" size="icon" class="mr-1 size-8 shrink-0 text-muted-foreground"
-          aria-label={text("supervisor_rename")} title={text("supervisor_rename")} aria-haspopup="dialog"
-          disabled={!props.chat || props.disabled} onClick={(event) => openRename(event.currentTarget)}>
-          <Pencil class="size-3.5" aria-hidden="true" />
-        </Button>
+        <Show when={props.chat}>
+          <Button type="button" variant="ghost" size="icon" class="mr-1 size-8 shrink-0 text-muted-foreground"
+            aria-label={text("supervisor_rename")} title={text("supervisor_rename")} aria-haspopup="dialog"
+            disabled={props.disabled} onClick={(event) => openRename(event.currentTarget)}>
+            <Pencil class="size-3.5" aria-hidden="true" />
+          </Button>
+        </Show>
         <DropdownMenu modal={false} open={menuOpen()} onOpenChange={changeMenu} placement="bottom-end">
           <DropdownMenuTrigger ref={(node: HTMLButtonElement) => { menuTrigger = node }}
             aria-haspopup="menu" aria-label={text("session_actions_e6f6d875")} disabled={props.disabled}
@@ -176,7 +179,7 @@ export function SupervisorEntry(props: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p id={descriptionId} class="px-3 pb-1 text-xs leading-5 text-muted-foreground">{text("supervisor_entry_description")}</p>
+      <p id={descriptionId} class={props.active ? "px-3 pb-1 text-xs leading-5 text-muted-foreground" : "sr-only"}>{text("supervisor_entry_description")}</p>
     </div>
     <Dialog open={surface() === "rename"} onOpenChange={(open) => { if (!open && !saving()) setSurface(null) }}>
       <DialogContent dismissable={!saving()} class="pointer-events-auto! z-[60]"

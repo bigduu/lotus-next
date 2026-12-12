@@ -235,7 +235,7 @@ export function ChatViewport(props: {
   })
 
   return (
-    <div class="relative flex min-h-0 min-w-0 flex-1">
+    <div class="relative flex min-h-0 min-w-0 flex-1" data-can-quote={props.onAskSideChat ? "" : undefined}>
       <VirtualHistory
         class="w-full"
         tabIndex={-1}

@@ -1,3 +1,12 @@
+/* Keep Tailwind prose rules with the renderer that uses them. */
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@reference "tailwindcss/theme.css";
+@plugin "@tailwindcss/typography";
+@source inline("prose prose-p:my-2 prose-headings:mt-4 prose-headings:mb-2 prose-a:text-primary prose-li:my-0.5");
+
+/* Lazy prose loads after the shell utilities, so explicitly retain the column width. */
+.assistant-streamdown { max-width: none; }
+
 /* The display-contents reveal host still separates prose from its first and last blocks. */
 .assistant-streamdown > [data-assistant-reveal-block] > :first-child:not([data-streamdown="code-block"]) {
   margin-block-start: 0;
@@ -24,3 +33,49 @@
 .dark .assistant-streamdown [data-solid-code-token] {
   color: var(--lotus-code-color-dark, inherit);
 }
+
+.assistant-streamdown [data-streamdown="table-wrapper"],
+.assistant-streamdown [data-streamdown="code-block"] {
+  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+  border-radius: var(--radius);
+  overflow: hidden;
+  margin-block: .75rem;
+}
+
+.assistant-streamdown [data-streamdown="table-wrapper"] {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.assistant-streamdown [data-streamdown="table"] {
+  margin: 0;
+  width: 100%;
+  color: var(--foreground);
+}
+
+.assistant-streamdown [data-streamdown="table"] :is(th, td) {
+  padding: .625rem .875rem;
+  min-width: min(7rem, 28vw);
+  line-height: 1.55;
+  vertical-align: top;
+}
+
+.assistant-streamdown [data-streamdown="table"] th {
+  color: var(--foreground);
+  font-weight: 600;
+  background: var(--sidebar);
+}
+.assistant-streamdown [data-streamdown="code-block"] { background: var(--background); }
+.assistant-streamdown [data-streamdown="code-block-header"] {
+  color: var(--muted-foreground);
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--border);
+}
+
+.assistant-streamdown [data-streamdown="code-block-body"] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+}
+
+.assistant-streamdown a { color: var(--primary); }
