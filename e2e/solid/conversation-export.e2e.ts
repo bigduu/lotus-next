@@ -17,7 +17,7 @@ const session = {
 type MessageFixture = { role: "user" | "assistant"; content: string; id: string; created_at: string }
 const message = (id: string, role: MessageFixture["role"], content: string): MessageFixture => ({ id, role, content, created_at: at })
 
-async function fixture(page: Page, baseURL: string | undefined, messages: readonly MessageFixture[], paginated = false) {
+async function fixture(page: Page, baseURL: string | undefined, messages: readonly MessageFixture[], paginated = false, prefixGate?: Promise<void>) {
   const entry = new URL("/", baseURL)
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -34,9 +34,10 @@ async function fixture(page: Page, baseURL: string | undefined, messages: readon
   })
   await page.route(`**/api/v1/sessions/${id}`, (route) => route.fulfill({ json: { session }, headers: { ETag: '"1"' } }))
   const reads: Array<string | null> = []
-  await page.route((url) => url.pathname === `/api/v1/history/${id}`, (route) => {
+  await page.route((url) => url.pathname === `/api/v1/history/${id}`, async (route) => {
     const before = new URL(route.request().url()).searchParams.get("before_message_id")
     reads.push(before)
+    if (before) await prefixGate
     if (!paginated) return route.fulfill({ json: { session_id: id, messages } })
     const firstVisible = messages.length - 1
     return route.fulfill({ json: {
@@ -68,6 +69,7 @@ test("downloads the exact complete Markdown without expanding displayed history"
   await selectExport(page, "Markdown")
   const result = await download
   expect(result.suggestedFilename()).toBe(`${title}.md`)
+  await expect(page.getByRole("status").filter({ hasText: `Markdown download started: ${title}.md` })).toBeVisible()
   const path = await result.path()
   expect(await readFile(path!, "utf8")).toBe(
     `# ${title}\n\n## User\n\n较早的问题\n\n## Assistant\n\n**较早回复**\n\n## User\n\n最近一条消息\n`,
@@ -99,12 +101,13 @@ test("lazily exports CJK and a wide Mermaid diagram as a mixed-orientation PDF",
   const download = page.waitForEvent("download")
   try {
     await selectExport(page, "PDF")
-    await expect(page.locator("[data-pdf-export-overlay]").getByRole("status")).toHaveText("Exporting PDF…")
+    await expect(page.getByRole("status").filter({ hasText: "Exporting PDF" })).toHaveText("Exporting PDF…")
     await expect.poll(() => loaded).toBe(1)
   } finally { release() }
 
   const result = await download
   expect(result.suggestedFilename()).toBe(`${title}.pdf`)
+  await expect(page.getByRole("status").filter({ hasText: `PDF download started: ${title}.pdf` })).toBeVisible()
   const output = testInfo.outputPath("conversation.pdf")
   await result.saveAs(output)
   const pdf = await readFile(output)
@@ -131,10 +134,82 @@ test("keeps PDF download failures local and dismissible", async ({ page, baseURL
   await open()
   await expect(page.getByText("Export fixture", { exact: true })).toBeVisible()
   await selectExport(page, "PDF")
-  const overlay = page.locator("[data-pdf-export-overlay]")
-  await expect(overlay.getByRole("alert")).toContainText("Could not export PDF")
-  await overlay.click({ position: { x: 1, y: 1 } })
-  await expect(overlay).toHaveCount(0)
+  const error = page.getByRole("alert").filter({ hasText: "Could not export the complete conversation" })
+  await expect(error).toBeVisible()
+  await expect(page.getByText(/download started/)).toHaveCount(0)
+  await expect(page.locator("[data-pdf-export-document]")).toHaveCount(0)
+  await page.locator("[data-conversation-export]").getByRole("button", { name: "Close", exact: true }).click()
+  await expect(error).toHaveCount(0)
   await expect(page.getByText("Export fixture", { exact: true })).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("shows cancellable progress before history arrives, blocks both exports and allows retry", async ({ page, baseURL }) => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const { open, reads, observation } = await fixture(page, baseURL, [
+    message("first", "user", "Previous message"), message("last", "assistant", "Last message"),
+  ], true, gate)
+  const downloads: string[] = []
+  page.on("download", (download) => downloads.push(download.suggestedFilename()))
+  await open()
+  await expect(page.getByText("Last message", { exact: true })).toBeVisible()
+  const progress = page.getByRole("status").filter({ hasText: "Exporting Markdown…" })
+  try {
+    await selectExport(page, "Markdown")
+    await expect.poll(() => reads.filter(Boolean)).toEqual(["earlier-fixture"])
+    await expect(progress).toBeVisible()
+    await page.getByRole("banner").getByRole("button", { name: "More", exact: true }).click()
+    for (const format of ["Markdown", "PDF"]) {
+      await expect(page.getByRole("menuitem", { name: `Export as ${format}`, exact: true })).toBeDisabled()
+    }
+    await page.keyboard.press("Escape")
+    await page.getByRole("button", { name: "Cancel export" }).click()
+    await expect(progress).toHaveCount(0)
+    await selectExport(page, "Markdown")
+    await expect.poll(() => reads.filter(Boolean)).toHaveLength(2)
+    await expect(progress).toBeVisible()
+  } finally { release() }
+  await expect(page.getByText(`Markdown download started: ${title}.md`, { exact: true })).toBeVisible()
+  await expect(progress).toHaveCount(0)
+  await expect.poll(() => downloads).toEqual([`${title}.md`])
+  await expect(page.getByText(/Could not export/)).toHaveCount(0)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("cancelling during PDF layout removes the capture and permits a fresh download", async ({ page, baseURL }) => {
+  const { open, observation } = await fixture(page, baseURL, [message("last", "user", "Cancel during layout")])
+  const downloads: string[] = []
+  page.on("download", (download) => downloads.push(download.suggestedFilename()))
+  await open()
+  await expect(page.getByText("Cancel during layout", { exact: true })).toBeVisible()
+  await page.evaluate(() => {
+    const ready = document.fonts.ready
+    const gate = new Promise<void>((resolve) => window.addEventListener("release-fonts", () => resolve(), { once: true }))
+    Object.defineProperty(document.fonts, "ready", {
+      configurable: true,
+      get() {
+        const target = document.querySelector("[data-pdf-export-document]")
+        if (!target) return ready
+        target.setAttribute("data-waiting-for-fonts", "")
+        return gate.then(() => ready)
+      },
+    })
+  })
+  await selectExport(page, "PDF")
+  const capture = page.locator("[data-pdf-export-document]")
+  try {
+    await expect(capture).toHaveAttribute("data-waiting-for-fonts", "")
+    await page.getByRole("button", { name: "Cancel export" }).click()
+    await expect(capture).toHaveCount(0)
+    await expect(page.locator("[data-conversation-export]")).toHaveCount(0)
+  } finally {
+    await page.evaluate(() => window.dispatchEvent(new Event("release-fonts")))
+  }
+  const download = page.waitForEvent("download")
+  await selectExport(page, "PDF")
+  await download
+  await expect(page.getByText(`PDF download started: ${title}.pdf`, { exact: true })).toBeVisible()
+  expect(downloads).toEqual([`${title}.pdf`])
   expect(observation.pageErrors).toEqual([])
 })
