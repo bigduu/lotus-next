@@ -277,3 +277,51 @@ export interface UnifiedTimelinePoint {
   total_tokens: number;
   prompt_cached_tool_outputs?: number;
 }
+
+export interface ThresholdCandidate {
+  triggerRatio: number;
+  triggerTokens: number;
+  expectedCompactions: number;
+  deltaVsCurrentPercent: number;
+}
+
+export interface ThresholdGroup {
+  provider: string;
+  model: string;
+  windowTokens: number;
+  rounds: number;
+  epochs: number;
+  currentTriggerRatio: number;
+  observedTriggerTokens: number | null;
+  candidates: ThresholdCandidate[];
+  recommendation:
+    | { kind: "insufficient_sample"; reason: string }
+    | {
+        kind: "band";
+        bestRatio: number;
+        band: { fromRatio: number; toRatio: number };
+        savingVsCurrentPercent: number;
+      };
+}
+
+export interface ThresholdSweep {
+  scannedAt: string;
+  cached: boolean;
+  stale?: boolean;
+  localUsageLoggingEnabled?: boolean;
+  range: MetricsDateRange;
+  assumptions: {
+    cacheReadMultiplier: number;
+    cacheWriteMultiplier: number;
+    outputMultiplier: number;
+    timeAxis: string;
+  };
+  excluded: {
+    callsWithoutEpoch: number;
+    rowsWithoutWindow: number;
+    rowsWithoutPrompt?: number;
+    incompleteIdentity?: number;
+    retrievalWindowCalls?: number;
+  };
+  groups: ThresholdGroup[];
+}

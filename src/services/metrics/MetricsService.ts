@@ -18,6 +18,7 @@ import type {
   SessionDetail,
   SessionMetrics,
   MetricsSessionQuery,
+  ThresholdSweep,
   UnifiedSummary,
   UnifiedTimelinePoint,
 } from "./types";
@@ -39,6 +40,11 @@ const buildQueryString = (query: Record<string, string | number | undefined>): s
 };
 
 export class MetricsService {
+  async getThresholdSweep({ startDate, endDate }: MetricsDateRange, signal: AbortSignal): Promise<ThresholdSweep> {
+    const query = buildQueryString({ startDate, endDate });
+    return apiClient.getOnce<ThresholdSweep>(`agent/metrics/compression-threshold-sweep${query}`, { signal });
+  }
+
   async getSummary(range: MetricsDateRange = {}): Promise<MetricsSummary> {
     const query = buildQueryString({
       start_date: range.startDate,
