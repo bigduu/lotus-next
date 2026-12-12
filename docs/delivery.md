@@ -7,8 +7,14 @@ failure. [Local verification commands](verification.md)
 ## Merge order
 
 Development and review run in parallel. `dev` accepts one pull request at a time,
-in merge order: it requires `Feature acceptance` and an up-to-date branch, so each
-merge moves the base and puts every other open pull request behind it.
+in merge order: it requires `Feature acceptance`, `Browser acceptance`, `Node 22`,
+`Node 24`, `Native Actor acceptance` (reported as `Native Actor acceptance / Native
+Actor / Node 24`) and an up-to-date branch, so each merge moves the base and puts
+every other open pull request behind it.
+
+The gate is not only the aggregate: a lane that fails early holds the pull request
+before the browser round finishes, so a broken unit test costs minutes rather than
+the length of the browser suite.
 
 Update a pull request's base only when it is the next one to merge: merge `dev`
 into its branch, push, then wait for `Feature acceptance` on that head. GitHub's
