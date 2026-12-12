@@ -1,5 +1,5 @@
 import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
-import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onSettled } from "solid-js"
 import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
 import { getBackendStorageScope, isApiError } from "@services/api"
@@ -51,9 +51,10 @@ export function DiscussionChannel(props: {
   reading?: {
     tracked: boolean
     unread: boolean
+    hasEarlierGap: boolean
     visible: boolean
     onDisplayed: (visible: readonly number[], own: readonly number[]) => void
-    onMarkRead: () => void
+    onMarkRead: (fetchedTail: number | undefined) => void
   }
   onOpenSidebar: () => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
@@ -64,6 +65,7 @@ export function DiscussionChannel(props: {
   ownsSendScope: () => boolean
 }) {
   const text = createUiText()
+  const earlierGapId = createUniqueId()
   const locale = createUiLocale()
   const [members, setMembers] = createSignal<DiscussionMember[]>([])
   const [messages, setMessages] = createSignal<DiscussionMessage[]>([])
@@ -336,9 +338,18 @@ export function DiscussionChannel(props: {
       <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
         aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <h1 class="min-w-0 flex-1 truncate text-sm font-semibold">{props.binding.title}</h1>
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-sm font-semibold">{props.binding.title}</h1>
+        <Show when={props.reading?.hasEarlierGap && !accessLost()}>
+          <p id={earlierGapId} class="truncate text-xs text-muted-foreground" title={text("discussion_earlier_unread_gap")}>
+            {text("discussion_earlier_unread_gap")}
+          </p>
+        </Show>
+      </div>
       <Show when={props.reading?.unread && !accessLost()}>
-        <Button type="button" size="sm" variant="ghost" onClick={() => props.reading?.onMarkRead()}>
+        <Button type="button" size="sm" variant="ghost"
+          aria-describedby={props.reading?.hasEarlierGap ? earlierGapId : undefined}
+          onClick={() => props.reading?.onMarkRead(cursor)}>
           {text("discussion_mark_read")}
         </Button>
       </Show>

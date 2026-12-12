@@ -30,7 +30,7 @@ function makeBinding(group_id: string, title: string): DiscussionBinding {
   return { group_id, title, member: reader, local_members: [], can_add_members: false }
 }
 
-async function unreadFixture(page: Page, { groups = 2, supported = true, existing = 0, withProject = false } = {}) {
+async function unreadFixture(page: Page, { groups = 2, supported = true, existing = 0, withProject = false, withUnreadSession = false } = {}) {
   await page.addInitScript(project => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -40,6 +40,19 @@ async function unreadFixture(page: Page, { groups = 2, supported = true, existin
   const sessionFeatures = ["agent_discussions_v1"]
   if (supported) sessionFeatures.push("agent_discussion_activity_v1")
   const observation = await installArtifactRuntime(page, standaloneScenario, [], { sessionFeatures })
+  if (withUnreadSession) {
+    const sessions = ["all-surface-session", "unread-fixture-session"].map((id, index) => ({
+      id, title: index ? "待查看会话" : "All-surface acceptance", title_version: 1,
+      kind: "root", root_session_id: id, parent_session_id: null,
+      model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
+      created_at: "2026-12-08T00:00:00Z", updated_at: "2026-12-08T00:00:00Z",
+      last_activity_at: "2026-12-08T00:00:00Z", message_count: index ? 1 : 0,
+      is_running: false, last_run_status: "completed", has_pending_question: false, permission_mode: "default",
+    }))
+    await page.route(/\/api\/v1\/sessions(?:\?|$)/, route => route.fulfill({
+      json: { sessions, total: sessions.length, limit: 200, offset: 0, features: sessionFeatures },
+    }))
+  }
   if (withProject) {
     const project = {
       id: "unread-fixture-project", name: "编辑测试项目", status: "active", revision: 1, resource_revision: 1,
@@ -56,6 +69,7 @@ async function unreadFixture(page: Page, { groups = 2, supported = true, existin
   const reads: { group: string; after: number | null }[] = []
   const activityRequests: string[] = []
   const excluded = new Set<string>()
+  const summaryThrough = new Map<string, number>()
   let activityAvailable = true
   const publish = (group: string, author: DiscussionMember, kind: DiscussionMessage["kind"], text?: string) => {
     const messages = history.get(group)!
@@ -75,7 +89,7 @@ async function unreadFixture(page: Page, { groups = 2, supported = true, existin
       activityRequests.push(url.search)
       if (!activityAvailable) return route.fulfill({ status: 503, json: { message: "Unavailable" } })
       return route.fulfill({ json: bindings.filter(binding => !excluded.has(binding.group_id)).map(binding => {
-        const messages = history.get(binding.group_id)!
+        const messages = history.get(binding.group_id)!.slice(0, summaryThrough.get(binding.group_id))
         return {
           group_id: binding.group_id, member_id: binding.member.id, last_sequence: messages.length,
           last_incoming_sequence: messages.findLast(entry => entry.kind !== "human" ||
@@ -102,6 +116,7 @@ async function unreadFixture(page: Page, { groups = 2, supported = true, existin
   await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("heading", { name: "All-surface acceptance" })).toBeVisible()
   return { activityRequests, reads, bindings, excluded, publish, observation,
+    limitSummary(group: string, through: number) { summaryThrough.set(group, through) },
     lastSequence: (group: string) => history.get(group)!.length, setActivityAvailable: (enabled: boolean) => {
     activityAvailable = enabled
   } }
@@ -172,6 +187,83 @@ test("leaves a latest-window gap unread through older paging and own posts", asy
   await expect(markRead(page)).toHaveCount(0)
   await showSidebar(page, roomB)
   await expect(row(page, roomB)).not.toHaveAccessibleDescription("未读消息")
+})
+
+test("mark as read covers the confirmed transcript while its activity summary is behind", async ({ page }) => {
+  const fixture = await unreadFixture(page, { existing: 45 })
+  await expect.poll(() => fixture.activityRequests.length).toBeGreaterThan(0)
+  await openRoom(page, roomA)
+  fixture.limitSummary(roomB, 119)
+  for (let index = 0; index < 74; index++) fixture.publish(roomB, agent, "agent")
+  await showSidebar(page, roomB)
+  await expect(row(page, roomB)).toHaveAccessibleDescription("未读消息")
+  await openRoom(page, roomB)
+  await expect(message(page, 119)).toBeInViewport()
+  await expect(markRead(page)).toBeVisible()
+
+  const viewport = channel(page).locator("[data-history-viewport]")
+  await viewport.hover()
+  await page.mouse.wheel(0, -15000)
+  await expect(message(page, 119)).not.toBeInViewport()
+  // The independently fetched transcript now knows about 120, but it was never visible.
+  fixture.publish(roomB, agent, "agent")
+  await expect.poll(() => fixture.reads.some(read => read.group === roomB && read.after === 120)).toBe(true)
+  await expect(message(page, 120)).not.toBeInViewport()
+  const key = "lotus-next.discussion-read.v1:" + JSON.stringify([standaloneScenario.origin + "/api/v1", roomB, reader.id])
+  const readThrough = () => page.evaluate(key => localStorage.getItem(key), key)
+  // The unseen gap still matters to passive reading; only the explicit action may skip it.
+  expect(await readThrough()).toBe("45")
+  await markRead(page).click()
+  await expect(markRead(page)).toHaveCount(0)
+  await showSidebar(page, roomB)
+  await expect(row(page, roomB)).not.toHaveAccessibleDescription("未读消息")
+  const caughtUp = page.waitForResponse(response => response.url().includes("/api/v1/discussions/activity"))
+  fixture.limitSummary(roomB, 120)
+  await setDocumentVisibility(page, "visible")
+  const response = await caughtUp
+  expect(await response.json()).toContainEqual(expect.objectContaining({ group_id: roomB, last_sequence: 120 }))
+  // A summary-only update must not recreate the marker. Check the explicit boundary too,
+  // so a too-early assertion before the browser processes the response cannot pass.
+  await expect.poll(readThrough).toBe("120")
+  await expect(row(page, roomB)).not.toHaveAccessibleDescription("未读消息")
+
+  fixture.publish(roomB, agent, "agent")
+  fixture.limitSummary(roomB, 121)
+  await setDocumentVisibility(page, "visible")
+  await expect(row(page, roomB)).toHaveAccessibleDescription("未读消息")
+  expect(await readThrough()).toBe("120")
+})
+
+test("discussion and ordinary session use the same leading unread dot", async ({ page }) => {
+  const fixture = await unreadFixture(page, { withUnreadSession: true })
+  await expect.poll(() => fixture.activityRequests.length).toBeGreaterThan(0)
+  await showSidebar(page, roomB)
+  const discussion = row(page, roomB)
+  const session = page.getByRole("button", { name: "待查看会话", exact: true })
+  await expect(session).toHaveAccessibleDescription("未读消息")
+  fixture.publish(roomB, agent, "agent")
+  await setDocumentVisibility(page, "visible")
+  await expect(discussion).toHaveAccessibleDescription("未读消息")
+  await expect(discussion).toHaveAccessibleName("发布交接")
+  await expect(session).toHaveAccessibleName("待查看会话")
+  await expect(discussion.locator("svg.lucide-hash")).toBeVisible()
+
+  const dot = '[data-sidebar-unread-dot], span[aria-hidden="true"].rounded-full.bg-primary'
+  const discussionDot = discussion.locator(dot)
+  const sessionDot = session.locator(dot)
+  await expect(discussionDot).toBeVisible()
+  await expect(sessionDot).toBeVisible()
+  await expect(discussionDot).toHaveAttribute("aria-hidden", "true")
+  await expect(sessionDot).toHaveAttribute("aria-hidden", "true")
+  const [discussionDotBox, sessionDotBox, discussionTitle, sessionTitle] = await Promise.all([
+    discussionDot.boundingBox(), sessionDot.boundingBox(),
+    discussion.getByText("发布交接", { exact: true }).boundingBox(),
+    session.getByText("待查看会话", { exact: true }).boundingBox(),
+  ])
+  expect(discussionDotBox!.width).toBe(sessionDotBox!.width)
+  expect(discussionDotBox!.height).toBe(sessionDotBox!.height)
+  expect(discussionDotBox!.x + discussionDotBox!.width / 2).toBeLessThan(discussionTitle!.x)
+  expect(sessionDotBox!.x + sessionDotBox!.width / 2).toBeLessThan(sessionTitle!.x)
 })
 
 test("keeps unread through reconnect and remount and scopes it to the current reader and membership", async ({ page }) => {

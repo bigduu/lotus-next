@@ -12,7 +12,7 @@ type Room = {
   displayed: Set<number>
 }
 
-type Status = { readerId: string; unread: boolean }
+type Status = { readerId: string; unread: boolean; hasEarlierGap: boolean }
 
 function parsePosition(value: string | null): number | undefined {
   if (value === null || !/^\d+$/.test(value)) return undefined
@@ -49,14 +49,15 @@ export function createDiscussionUnread(scope: () => string | null, online: () =>
   let refreshActivity: (() => void) | undefined
   const [statuses, setStatuses] = createSignal<ReadonlyMap<string, Status>>(new Map(), {
     equals: (a, b) => a.size === b.size && [...b].every(([id, status]) =>
-      a.get(id)?.readerId === status.readerId && a.get(id)?.unread === status.unread),
+      a.get(id)?.readerId === status.readerId && a.get(id)?.unread === status.unread
+      && a.get(id)?.hasEarlierGap === status.hasEarlierGap),
   })
 
   const publish = () => {
-    setStatuses(new Map([...rooms].map(([id, room]) => [id, {
-      readerId: room.activity.member_id,
-      unread: room.activity.last_incoming_sequence > room.readThrough,
-    }])))
+    setStatuses(new Map([...rooms].map(([id, room]) => {
+      const unread = room.activity.last_incoming_sequence > room.readThrough
+      return [id, { readerId: room.activity.member_id, unread, hasEarlierGap: unread && room.displayed.size > 0 }]
+    })))
   }
 
   createEffect(scope, (current) => {
@@ -141,21 +142,25 @@ export function createDiscussionUnread(scope: () => string | null, online: () =>
   const recordDisplayed = (binding: DiscussionBinding, displayed: readonly number[], own: readonly number[]) => {
     const room = currentRoom(binding)
     if (!room || document.visibilityState === "hidden") return
+    const hadLaterRows = room.displayed.size > 0
     for (const sequence of [...displayed, ...own]) {
       if (sequence > room.readThrough) room.displayed.add(sequence)
     }
     let through = room.readThrough
     // A latest window or scroll jump can leave an unseen gap before these rows.
     while (room.displayed.has(through + 1)) through++
-    if (through === room.readThrough) return
-    savePosition(room, through)
-    publish()
+    const advanced = through > room.readThrough
+    if (advanced) savePosition(room, through)
+    if (advanced || hadLaterRows !== (room.displayed.size > 0)) publish()
   }
 
-  const markRead = (binding: DiscussionBinding) => {
+  const markRead = (binding: DiscussionBinding, fetchedTail?: number) => {
     const room = currentRoom(binding)
     if (!room) return
-    savePosition(room, room.activity.last_sequence)
+    // Explicitly acknowledge everything already known at the click. The room's
+    // validated transcript may be ahead of the separate batched activity response.
+    const tail = typeof fetchedTail === "number" && Number.isSafeInteger(fetchedTail) ? fetchedTail : 0
+    savePosition(room, Math.max(room.activity.last_sequence, tail))
     publish()
   }
 
