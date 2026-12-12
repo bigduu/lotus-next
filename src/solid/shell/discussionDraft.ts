@@ -17,6 +17,14 @@ function createRoom(initial: Draft) {
 }
 export type DiscussionDrafts = Map<string, ReturnType<typeof createRoom>>
 
+export function forgetDiscussionDraft(rooms: DiscussionDrafts, backend: string, group: string, reader: string) {
+  const key = discussionDraftPrefix + JSON.stringify([backend, group, reader])
+  const room = rooms.get(key)
+  if (room) resetRoom(room)
+  rooms.delete(key)
+  try { sessionStorage.removeItem(key) } catch { /* Recovery may be disabled. */ }
+}
+
 function resetRoom(room: ReturnType<typeof createRoom>, result?: RoomSend) {
   room.current = emptyDraft()
   room.activeSend = undefined

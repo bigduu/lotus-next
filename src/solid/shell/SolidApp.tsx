@@ -10,7 +10,7 @@ import { SIDE_CHAT_FEATURE } from "@services/chat/sideChat"
 import { DISCUSSION_GUESTS_FEATURE } from "@services/discussionGuests"
 import type { ProjectManifest } from "@services/project/types"
 import {
-  DISCUSSIONS_FEATURE, DISCUSSION_ACTIVITY_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
+  DISCUSSIONS_FEATURE, DISCUSSION_MANAGEMENT_FEATURE, DISCUSSION_ACTIVITY_FEATURE, DISCUSSION_MULTI_MENTIONS_FEATURE, DISCUSSION_PARTICIPATION_FEATURE,
   discussionsService, type DiscussionBinding, type DiscussionMember,
 } from "@services/discussions"
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
@@ -109,7 +109,8 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { ProjectWorkPane } from "../project-work/ProjectWorkPane"
 import { createSubagentFileChanges } from "../workbench/review/createSubagentFileChanges"
 import { createHistoryPrefix } from "../workbench/review/createHistoryPrefix"
-import type { DiscussionDrafts } from "./discussionDraft"
+import type { DiscussionActions, DiscussionRequest } from "./DiscussionActions"
+import { forgetDiscussionDraft, type DiscussionDrafts } from "./discussionDraft"
 
 const WorkflowRunsDialog = lazy(() => import("../workbench/workflows/WorkflowRunsDialog"), { export: "WorkflowRunsDialog" })
 const WorktreeManager = lazy(() => import("../workspace/WorktreeManager"), { export: "WorktreeManager" })
@@ -118,6 +119,7 @@ const SettingsPage = lazy(() => import("../settings/SettingsPage"), { export: "S
 const SubagentsPane = lazy(() => import("../workbench/subagents/SubagentsPane"), { export: "SubagentsPane" })
 const SessionTaskDag = lazy(() => import("../workbench/tasks/SessionTaskDag"), { export: "SessionTaskDag" })
 const SideChatPane = lazy(() => import("../workbench/side-chat/SideChatPane"), { export: "SideChatPane" })
+const DiscussionManagementDialog = lazy(() => import("./DiscussionManagementDialog"), { export: "DiscussionManagementDialog" })
 const DiscussionDialog = lazy(() => import("./DiscussionDialog"), { export: "DiscussionDialog" })
 const DiscussionChannel = lazy(() => import("./DiscussionChannel"), { export: "DiscussionChannel" })
 const RightWorkbench = lazy(() => import("../workbench/RightWorkbench"), { export: "RightWorkbench" })
@@ -152,6 +154,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [discussionBindings, setDiscussionBindings] = createSignal<DiscussionBinding[]>([])
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
   const [discussionSetup, setDiscussionSetup] = createSignal<{ binding?: DiscussionBinding; member?: DiscussionMember } | null>(null)
+  const [discussionRequest, setDiscussionRequest] = createSignal<DiscussionRequest | null>(null)
+  const [memberRequest, setMemberRequest] = createSignal<string | null>(null)
+  const retiredDiscussions = new Set<string>()
   const discussionDrafts: DiscussionDrafts = new Map()
   // POSTs survive room navigation but are cancelled if the entire owner shell is torn down.
   const discussionSendController = new AbortController()
@@ -412,13 +417,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const supportsMultipleDiscussionMentions = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_MULTI_MENTIONS_FEATURE))
   const supportsDiscussionParticipation = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_PARTICIPATION_FEATURE))
   const backendSupportsDiscussions = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSIONS_FEATURE))
+  const supportsManagement = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_MANAGEMENT_FEATURE))
   const supportsDiscussions = () => props.ownerAccess && backendSupportsDiscussions()
   const backendSupportsDiscussionActivity = createExternalSnapshot(onBackendFeatures, () => backendSupports(DISCUSSION_ACTIVITY_FEATURE))
   const tracksDiscussionRead = () => supportsDiscussions() && backendSupportsDiscussionActivity()
   const discussionUnread = createDiscussionUnread(() => tracksDiscussionRead() ? getBackendStorageScope() : null,
     () => availability() !== false)
   const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
-    && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup()
+    && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup() && !discussionRequest()
     && !workspaceOpen() && worktreeManager() !== "open" && !deletion.confirmation() && !link() && !image()
     && !(workflowSession() && workflowSession() === currentSession())
   createEffect(supportsDiscussions, (supported) => {
@@ -426,12 +432,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       setDiscussionBindings([])
       setDiscussionId(null)
       setDiscussionSetup(null)
+      setDiscussionRequest(null)
+      setMemberRequest(null)
+      retiredDiscussions.clear()
       return
     }
     const controller = new AbortController()
     void discussionsService.list(controller.signal).then(bindings => {
       if (!controller.signal.aborted) setDiscussionBindings(previous => [
-        ...bindings.filter(binding => !previous.some(entry => entry.group_id === binding.group_id)), ...previous,
+        ...bindings.filter(binding => !retiredDiscussions.has(binding.group_id) && !previous.some(entry => entry.group_id === binding.group_id)), ...previous,
       ])
     }).catch(error => { if (!controller.signal.aborted) openError(error) })
     return () => controller.abort()
@@ -1127,16 +1136,46 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setHistoryReveal({ source: "search", visit, id: messageId, token: revealToken })
   }
   const openDiscussion = (binding: DiscussionBinding) => {
-    if (!supportsDiscussions()) return
+    if (!supportsDiscussions() || retiredDiscussions.has(binding.group_id)) return
+    setMemberRequest(null)
     navigationVersion += 1
     dismissSidebar()
     setProjectWork(null)
     setDiscussionId(binding.group_id)
   }
   const saveDiscussionBinding = (binding: DiscussionBinding) => {
+    if (retiredDiscussions.has(binding.group_id)) return
     setDiscussionBindings(previous => previous.some(entry => entry.group_id === binding.group_id)
-      ? previous.map(entry => entry.group_id === binding.group_id ? binding : entry)
+      ? previous.map(entry => entry.group_id === binding.group_id && (entry.revision ?? 0) <= (binding.revision ?? 0) ? binding : entry)
       : [...previous, binding])
+  }
+  const discussionProject = (binding: DiscussionBinding) => {
+    const id = discussionProjectId(binding, id => chat.chats.find(entry => entry.id === id))
+    if (!id || sections.busy().has(id)) return
+    const project = projects()[id]
+    return project?.status === "active" && project.sidebar ? project : undefined
+  }
+  const discussionActions: DiscussionActions = {
+    canMove: binding => binding.revision !== undefined && !!discussionProject(binding),
+    manage: request => {
+      if (!supportsDiscussions() || !supportsManagement()) return
+      dismissSidebar()
+      setDiscussionRequest(request)
+    },
+  }
+  const applyDiscussionChange = (original: DiscussionBinding, saved: DiscussionBinding | null) => {
+    const id = original.group_id
+    if (saved && !saved.archived) {
+      retiredDiscussions.delete(id)
+      saveDiscussionBinding(saved)
+      return
+    }
+    // Ignore late list and membership responses for a retired room.
+    retiredDiscussions.add(id)
+    if (!saved) forgetDiscussionDraft(discussionDrafts, getBackendStorageScope(), id, original.member.id)
+    setDiscussionBindings(previous => previous.filter(binding => binding.group_id !== id))
+    if (discussionId() === id) setDiscussionId(null)
+    if (memberRequest() === id) setMemberRequest(null)
   }
   const openProjectManagerChat = async (projectId: string) => {
     const version = ++navigationVersion
@@ -1448,6 +1487,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
             bindings: discussionBindings(), selected: discussionId(), onSelect: openDiscussion,
+            actions: supportsManagement() ? discussionActions : undefined,
+            onMembers: binding => { openDiscussion(binding); setMemberRequest(binding.group_id) },
             isUnread: binding => discussionUnread.status(binding)?.unread ?? false,
             onCreate: () => { dismissSidebar(); setDiscussionSetup({}) },
           } : undefined}
@@ -1596,6 +1637,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <Show when={binding().member.id} keyed>{readerId => (
               <Loading fallback={<div class="flex flex-1 items-center justify-center text-sm text-muted-foreground" role="status">{text("discussion_loading")}</div>}>
                 <DiscussionChannel binding={binding()} readerId={readerId} drafts={discussionDrafts} guestAccess={supportsDiscussionGuests()}
+                  actions={supportsManagement() ? discussionActions : undefined}
+                  membersRequested={memberRequest() === groupId} onMembersOpened={() => setMemberRequest(null)}
                   multipleMentions={supportsMultipleDiscussionMentions()} sidebarCollapsed={sidebarCollapsed()}
                   reading={tracksDiscussionRead() ? {
                     tracked: !!discussionUnread.status(binding()),
@@ -2018,6 +2061,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             })
           }} />
       </Show>
+      <Show when={supportsDiscussions() && supportsManagement() && discussionRequest()} keyed>{request => (
+        <Loading fallback={null}>
+          <DiscussionManagementDialog request={request} project={discussionProject} refreshProjects={() => appStore.getState().loadProjects()}
+            onResult={applyDiscussionChange} onClose={() => setDiscussionRequest(null)} />
+        </Loading>
+      )}</Show>
       <Show when={discussionSetup()} keyed>{setup => (
         <Loading fallback={null}>
           <DiscussionDialog binding={setup.binding} member={setup.member}

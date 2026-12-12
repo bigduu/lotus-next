@@ -1,10 +1,12 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { QuickEntry } from "../chat/QuickTaskEntry"
 import type { CategoryDrop } from "./project-drag/categoryDrag"
 import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
+import { DiscussionMenu, type DiscussionActions } from "./DiscussionActions"
+import { createDiscussionDrag } from "./project-drag/createDiscussionDrag"
 import type { DiscussionBinding } from "@services/discussions"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
@@ -84,6 +86,8 @@ type Props = {
   discussions?: {
     bindings: readonly DiscussionBinding[]
     selected: string | null
+    actions?: DiscussionActions
+    onMembers?: (binding: DiscussionBinding) => void
     isUnread?: (binding: DiscussionBinding) => boolean
     onSelect: (binding: DiscussionBinding) => void
     onCreate: () => void
@@ -342,6 +346,16 @@ export function Sidebar(props: Props) {
   })
   const shownDiscussions = (projectId: string | null) => (discussionsByProject().get(projectId) ?? [])
     .filter((binding) => binding.title.toLowerCase().includes(query()))
+  // Undefined keeps legacy rooms in their original project-level list.
+  // A removed section falls back to Unsectioned, without changing the room.
+  const discussionSection = (binding: DiscussionBinding, projectId: string) => {
+    const target = binding.placement
+    const sections = props.projects[projectId]?.sidebar?.sections
+    if (!sections?.length || target?.project_id !== projectId) return undefined
+    return sections.some(section => section.id === target.section_id) ? target.section_id : null
+  }
+  const roomsIn = (id: string | null, section?: string | null) => shownDiscussions(id)
+    .filter(binding => !id || discussionSection(binding, id) === section)
   const hasManagerEntry = (project: ProjectManifest | undefined) => props.ownerAccess && project?.status === "active"
   const managerProjects = createMemo(() => {
     const bySession = new Map<string, string>()
@@ -502,7 +516,9 @@ export function Sidebar(props: Props) {
     const project = group && inProject ? props.projects[group.key] : undefined
     const preferences = props.sections.preferences()
     const manager = !!activeManagerProject()
-    const section = project && id && !manager ? getSessionSection(preferences, project.id, id, project.section) : null
+    const room = project && discussionsByProject().get(project.id)?.find(binding => binding.group_id === props.discussions?.selected)
+    const location = project && room ? discussionSection(room, project.id) : undefined
+    const section = project && id && !manager ? getSessionSection(preferences, project.id, id, project.section) : location ?? null
     const hasSections = !!project && getProjectSections(preferences, project.id, project.section).length > 0
     const bucket = project && hasSections ? group?.chats.filter((chat) =>
       getSessionSection(preferences, project.id, chat.id, project.section) === section) : group?.chats
@@ -517,7 +533,7 @@ export function Sidebar(props: Props) {
     const previewRows = preview ? bucketIndex + 1 - PROJECT_PREVIEW_COUNT : 0
     const olderIndex = older().findIndex((item) => item.key === group?.key)
     const selection = props.booted ? JSON.stringify([grouping(), id, props.discussions?.selected]) : null
-    return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, !!id && !manager] as const
+    return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, (!!id && !manager) || location !== undefined] as const
   }, { equals: (previous, next) => previous?.every((value, index) => value === next[index]) ?? false })
   let previousSelection: string | null = null
   let navigated = false
@@ -600,6 +616,11 @@ export function Sidebar(props: Props) {
   }
   const sectionUnavailable = (id: string) => props.projects[id]?.status !== "active"
     || props.projects[id]?.sidebar === undefined || props.sections.busy().has(id)
+  let newActionsTrigger!: HTMLButtonElement
+  const activeProjectForSection = () => {
+    const id = activeGroup()?.key
+    return projectMode() && id && !sectionMoveDisabled(id) ? id : undefined
+  }
   const sectionMoveDisabled = (id: string) => selecting() || !props.ownerAccess || !!props.suspended || sectionUnavailable(id)
   const dragDisabled = (id: string) => !!query() || sectionMoveDisabled(id)
   const showDragHandle = (id: string) => !query() && props.projects[id]?.status === "active"
@@ -787,22 +808,36 @@ export function Sidebar(props: Props) {
     )
   }
 
-  const DiscussionRows = (rowProps: { projectId: string | null }) => (
+  const movableRoom = (binding: DiscussionBinding, projectId: string) =>
+    !props.mobile && !dragDisabled(projectId) && !!props.discussions?.actions?.canMove(binding)
+      && !!discussionsByProject().get(projectId)?.some(entry => entry.group_id === binding.group_id && entry.revision === binding.revision)
+  const roomDrag = createDiscussionDrag({
+    enabled: movableRoom,
+    sections: id => props.projects[id]?.sidebar?.sections ?? [],
+    manage: request => props.discussions?.actions?.manage(request),
+  })
+  const DiscussionRows = (rowProps: { projectId: string | null; sectionId?: string | null }) => (
     <Show when={props.discussions}>{(navigation) => (
-      <For each={shownDiscussions(rowProps.projectId)} keyed={(binding) => binding.group_id}>
+      <For each={roomsIn(rowProps.projectId, rowProps.sectionId)} keyed={(binding) => binding.group_id}>
         {binding => {
           const unreadId = createUniqueId()
           const unread = () => navigation().isUnread?.(binding())
-          return <button type="button" data-discussion-row={binding().group_id}
+          const context = createSidebarContextMenu(() => props.ownerAccess && !selecting() && !!navigation().onMembers)
+          const draggable = () => !!rowProps.projectId && movableRoom(binding(), rowProps.projectId)
+          return <div class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
+            onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}>
+            <button type="button" data-discussion-row={binding().group_id} title={binding().title}
+            onPointerDown={event => roomDrag.start(event, binding(), rowProps.projectId)}
             aria-current={navigation().selected === binding().group_id ? "page" : undefined}
             aria-describedby={unread() ? unreadId : undefined}
-            onClick={() => navigation().onSelect(binding())}
+            onClick={event => { if (!roomDrag.suppress(event)) navigation().onSelect(binding()) }}
             style={navigation().selected === binding().group_id
               ? { "background-image": "linear-gradient(to right, var(--sidebar-primary) 3px, transparent 3px)" }
               : undefined}
-            class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+            class={cn("mb-0.5 flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
+            <Show when={draggable()}><GripVertical class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /></Show>
             <span class="relative flex size-3.5 shrink-0 items-center justify-center">
               <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
               <Show when={unread()}><SidebarUnreadDot besideIcon /></Show>
@@ -811,7 +846,12 @@ export function Sidebar(props: Props) {
             <Show when={unread()}>
               <span id={unreadId} hidden>{text("unread_messages_519491f4")}</span>
             </Show>
-          </button>
+            </button>
+            <Show when={props.ownerAccess && navigation().onMembers}>{open =>
+              <DiscussionMenu binding={binding()} context={context} disabled={selecting()}
+                actions={navigation().actions} onMembers={() => open()(binding())} />
+            }</Show>
+          </div>
         }}
       </For>
     )}</Show>
@@ -958,7 +998,7 @@ export function Sidebar(props: Props) {
                   disabled={!props.booted || !!props.suspended}
                   onOpen={() => props.onOpenProjectManagerChat(current().id)} />
               </Show>
-              <Show when={shownDiscussions(current().id).length > 0}>
+              <Show when={roomsIn(current().id).length > 0}>
                 <div class="ms-3"><DiscussionRows projectId={current().id} /></div>
               </Show>
               <Show when={sections().length > 0} fallback={<DropTarget target={{ projectId: current().id, sectionId: null }}
@@ -974,12 +1014,19 @@ export function Sidebar(props: Props) {
                     const selected = () => group().chats.filter((chat) =>
                       getSessionSection(props.sections.preferences(), current().id, chat.id, current().section) === section().id,
                     )
-                    return <Show when={!query() || selected().length > 0}>
+                    const rooms = () => roomsIn(current().id, section().id)
+                    const detail = () => {
+                      const sessions = text("project_sessions", { count: selected().length })
+                      return rooms().length ? text("project_sidebar_counts", {
+                        v0: sessions, v1: text("project_discussions", { count: rooms().length }),
+                      }) : sessions
+                    }
+                    return <Show when={!query() || selected().length > 0 || rooms().length > 0}>
                       <DropTarget target={{ projectId: current().id, sectionId: section().id }} disabled={dragDisabled(current().id)}
                         data-project-section={section().name} data-section-id={section().id ?? "none"} data-section-project={current().id}
                         aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                         <Disclosure label={section().name} sectionHeader contextMenu={context} disabled={!!query()}
-                          detail={text("project_sessions", { count: selected().length })}
+                          detail={detail()} stackedDetail={rooms().length > 0}
                           expanded={!!query() || (disclosures().get(groupId()) ?? true)}
                           actions={<>
                             <Show when={drag && showDragHandle(current().id) && section().id !== LEGACY_PROJECT_SECTION_ID && section().id}>
@@ -1013,9 +1060,10 @@ export function Sidebar(props: Props) {
                             </Show>
                           </>}
                           onToggle={() => setDisclosure(groupId(), !(disclosures().get(groupId()) ?? true))}>
+                          <DiscussionRows projectId={current().id} sectionId={section().id} />
                           <SessionBucket chats={selected()} disclosureKey={groupId()} projectId={current().id}
                             section={section()} sections={sections()} drag={drag} />
-                          <Show when={selected().length === 0}>
+                          <Show when={selected().length === 0 && rooms().length === 0}>
                             <p class="px-2 py-2 text-xs text-muted-foreground">{text("sidebar_section_empty")}</p>
                           </Show>
                         </Disclosure>
@@ -1037,6 +1085,15 @@ export function Sidebar(props: Props) {
         <button type="button" class="fixed inset-0 z-40 bg-black/50 md:hidden"
           aria-label={text("close_3fd47edc")} onClick={props.onDismiss} onKeyDown={dismissOnEscape} />
       </Show>
+      <Show when={roomDrag.hint()}>{hint => (
+        <div role="status" data-discussion-drop="" class="pointer-events-none fixed rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md"
+          style={{ left: Math.max(4, Math.min(hint().x + 12, window.innerWidth - 272)) + "px",
+            top: Math.max(4, Math.min(hint().y + 12, window.innerHeight - 100)) + "px",
+            "z-index": 60, "max-width": "16rem", "overflow-wrap": "anywhere" }}>
+          {hint().target === undefined ? text("discussion_manage_reject")
+            : text("discussion_manage_drop", { v0: hint().target ?? text("sidebar_no_section") })}
+        </div>
+      )}</Show>
       <aside
         ref={(element) => { drawer = element }}
         id="sidebar-navigation"
@@ -1075,12 +1132,45 @@ export function Sidebar(props: Props) {
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <Button id="sidebar-new-session" class="my-1 w-full gap-2 rounded-xl" onClick={() => {
-            props.onNewChat()
-            props.onClose()
-          }}>
-            <SquarePen class="size-4" />{text("new_session_58e21b87")}
-          </Button>
+          <div class="my-1 flex min-w-0 items-center gap-1">
+            <Button id="sidebar-new-session" class="min-w-0 flex-1 gap-2 rounded-xl" onClick={() => {
+              props.onNewChat()
+              props.onClose()
+            }}>
+              <SquarePen class="size-4" /><span class="truncate">{text("new_session_58e21b87")}</span>
+            </Button>
+            <Show when={props.discussions}>{navigation => <>
+              <Button type="button" variant="outline" size="icon" class="rounded-xl"
+                aria-label={text("discussion_create")} title={text("discussion_create")}
+                onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon"
+                  ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
+                  aria-label={text("discussion_manage_new_actions")} title={text("discussion_manage_new_actions")}>
+                  <MoreHorizontal class="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={() => navigation().onCreate()}>
+                    <MessageSquarePlus />{text("discussion_create")}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => { props.onOpenProjectManager(newActionsTrigger); props.onClose() }}>
+                    <FolderClosed />{text("new_project_0e1a7040")}
+                  </DropdownMenuItem>
+                  <Show when={activeProjectForSection()}>{id =>
+                    <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create" })}>
+                      <Plus />{text("sidebar_create_section")}
+                    </DropdownMenuItem>
+                  }</Show>
+                  <Show when={navigation().actions}>{actions => <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => actions().manage({ action: "archives" })}>
+                      <ArchiveRestore />{text("discussion_manage_archives")}
+                    </DropdownMenuItem>
+                  </>}</Show>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>}</Show>
+          </div>
           <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
             <FolderClosed class="size-4" />{text("manage_projects_302f96cf")}
           </Button>
@@ -1129,11 +1219,6 @@ export function Sidebar(props: Props) {
               <span role="status" class="absolute inset-x-0 top-0 truncate">{text("sidebar_sections_saving")}</span>
             </Show>
           </span>
-          <Show when={props.discussions}>{(navigation) => (
-            <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
-              aria-label={text("discussion_create")} title={text("discussion_create")}
-              onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
-          )}</Show>
           <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (
             <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
               aria-label={text("session_delete_start_selection")} title={text("session_delete_start_selection")}
