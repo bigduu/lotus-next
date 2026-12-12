@@ -220,10 +220,29 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
   expect(first!.x + first!.width).toBeLessThanOrEqual(canvas!.x + canvas!.width)
   const zoom = (key: "session_task_dag_zoom_in" | "session_task_dag_zoom_out" | "session_task_dag_fit") =>
     card.getByRole("button", { name: f.copy(key), exact: true }).click()
+  const nodeScale = () => prepareNode.evaluate(element => element.getBoundingClientRect().width / (element as HTMLElement).offsetWidth)
+  await expect.poll(nodeScale).toBeLessThan(1)
+  const initial = await nodeScale()
+  expect(initial).toBeGreaterThanOrEqual(0.649)
+  const connected = () => graph.evaluate(element => {
+    const nodes = new Map(Array.from(element.querySelectorAll<HTMLElement>("[data-task-id]"), node =>
+      [node.dataset.taskId, node.getBoundingClientRect()] as const))
+    const paths = element.querySelectorAll<SVGPathElement>("path[data-edge-from]")
+    return paths.length === 12 && Array.from(paths).every(path => {
+      const source = nodes.get(path.dataset.edgeFrom)!
+      const target = nodes.get(path.dataset.edgeTo)!
+      const matrix = path.getScreenCTM()!
+      const start = path.getPointAtLength(0).matrixTransform(matrix)
+      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix)
+      return start.x >= source.left && start.x <= source.right && Math.abs(start.y - source.bottom) < 1 &&
+        end.x >= target.left && end.x <= target.right && Math.abs(end.y - target.top) < 4
+    })
+  })
+  await expect.poll(connected).toBe(true)
   await zoom("session_task_dag_zoom_in")
-  await expect(card.getByText("125%", { exact: true })).toBeVisible()
+  await expect.poll(nodeScale).toBeCloseTo(initial * 1.25, 2)
   await zoom("session_task_dag_zoom_out")
-  await expect(card.getByText("100%", { exact: true })).toBeVisible()
+  await expect.poll(nodeScale).toBeCloseTo(initial, 2)
 
   if (info.project.name === "desktop-chromium") {
     const separator = page.getByRole("separator", { name: f.copy("resize_workbench"), exact: true })
@@ -235,6 +254,10 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
     await page.mouse.up()
     await expect.poll(async () => (await workbench.boundingBox())!.width).toBeGreaterThan(before.width + 95)
 
+    await expect.poll(nodeScale).toBeCloseTo(initial, 2)
+    await zoom("session_task_dag_zoom_in")
+    await zoom("session_task_dag_zoom_in")
+    await expect.poll(connected).toBe(true)
     const viewport = (await graph.boundingBox())!
     const beforePan = await graph.evaluate((element) => ({ x: element.scrollLeft, y: element.scrollTop }))
     expect(viewport.height).toBeGreaterThan(400)
@@ -255,7 +278,10 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
   await expect.poll(() => graph.evaluate((element) =>
     element.scrollWidth - element.clientWidth <= 1 && element.scrollHeight - element.clientHeight <= 1,
   )).toBe(true)
+  await expect.poll(connected).toBe(true)
   await reviewNode.click()
+  await expect(graph.locator('[data-edge-from="review"][opacity="1"]')).toHaveCount(4)
+  await expect(graph.locator('[data-edge-to="report"][opacity="0.28"]')).toHaveCount(2)
   const steps = card.getByRole("list", { name: f.copy("session_task_dag_steps"), exact: true })
   await expect(steps.getByRole("listitem")).toHaveCount(4)
   const lotus = steps.getByRole("listitem").filter({ hasText: "Check Lotus source" })
