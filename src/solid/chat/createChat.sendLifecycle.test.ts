@@ -810,3 +810,81 @@ describe("Solid image attachment visibility", () => {
     expect(pane.chat.pendingUserImages).toHaveLength(0)
   })
 })
+
+describe("quick task creation and first message", () => {
+  const details = (id: string, category: string | null) => ({
+    id, root_session_id: id, kind: "root", project_id: id, category, root_mode_birth_token: "a".repeat(64),
+    root_mode_transition_epoch: 0, root_orchestration_only: false, thinking_mode: "standard",
+  } as SessionSummary)
+
+  it("keeps separate snapshots when the main pane navigates during creation and a bound pane sends", async () => {
+    const first = deferred<{ session: SessionSummary }>()
+    const a = details("a", "*")
+    const b = details("b", null)
+    const create = vi.spyOn(agentClient, "createSession").mockReturnValueOnce(first.promise).mockResolvedValueOnce({ session: b })
+    vi.mocked(agentClient.getSession).mockImplementation(async (id) => ({ session: id === "a" ? a : b }))
+    vi.mocked(agentClient.sendMessage).mockImplementation(async (req) => acknowledge(req.session_id!))
+    const main = await mount()
+    const onSessionCreated = vi.fn()
+    const pane = await mount(null, { onSessionCreated })
+    const pending = main.chat.send("  task a  ", { projectId: "a", quickTask: { kind: "fixed", category: "*" } })
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1))
+    await settleChat(() => { appStore.setState({ currentSessionId: "another" }) })
+    await settleChat(async () => {
+      await expect(pane.chat.send("task b", { projectId: "b", quickTask: { kind: "fixed", category: null } }))
+        .resolves.toMatchObject({ kind: "accepted", sessionId: "b" })
+      first.resolve({ session: a })
+      await expect(pending).resolves.toMatchObject({ kind: "accepted", sessionId: "a", navigated: false })
+    })
+    expect(onSessionCreated).toHaveBeenCalledExactlyOnceWith("b")
+    expect(appStore.getState().currentSessionId).toBe("another")
+    expect(create.mock.calls[0][1]).not.toBe(create.mock.calls[1][1])
+    expect(vi.mocked(agentClient.sendMessage).mock.calls.map(([req]) => [req.session_id, req.message]))
+      .toEqual([["b", "task b"], ["a", "  task a  "]])
+  })
+
+  it.each([true, false])("recovers Ultra mode before the first message and rechecks current authority (%s)", async (current) => {
+    const session = details("a", "*")
+    vi.spyOn(agentClient, "createSession").mockResolvedValue({ session })
+    vi.mocked(agentClient.getSession).mockResolvedValueOnce({ session }).mockResolvedValue({ session: {
+      ...session, thinking_mode: current ? "ultra" : "standard", root_orchestration_only: current,
+      root_mode_transition_epoch: current ? 1 : 2,
+    } })
+    const change = vi.spyOn(agentClient, "selectRootMode").mockRejectedValue(new NetworkRequestError())
+    const recover = vi.spyOn(agentClient, "recoverRootMode").mockImplementation(async (_id, operation) => ({
+      operation_id: operation.operationId, status: "committed", expected_epoch: 0, resulting_epoch: 1,
+      enabled_at_completion: true, thinking_mode_at_completion: "ultra", root_tool_authority_revision: 1,
+    }))
+    vi.mocked(agentClient.sendMessage).mockResolvedValue(acknowledge("a"))
+    const { chat } = await mount(null)
+    await settleChat(async () => {
+      const result = await chat.send("task", { projectId: "a", quickTask: { kind: "fixed", category: "*" }, thinkingMode: "ultra" })
+      expect(result.kind).toBe(current ? "accepted" : "blocked")
+    })
+    expect(change).toHaveBeenCalledExactlyOnceWith("a", expect.objectContaining({ enabled: true, expectedEpoch: 0 }))
+    expect(recover.mock.calls).toEqual(change.mock.calls)
+    expect(agentClient.sendMessage).toHaveBeenCalledTimes(current ? 1 : 0)
+  })
+
+  it("keeps message delivery distinct from creation when the chat response is lost", async () => {
+    const session = details("a", "*")
+    const create = vi.spyOn(agentClient, "createSession").mockResolvedValue({ session })
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ status: "succeeded", session })
+    vi.mocked(agentClient.getSession).mockResolvedValue({ session })
+    vi.mocked(agentClient.sendMessage).mockRejectedValueOnce(new NetworkRequestError()).mockResolvedValueOnce(acknowledge("a"))
+    const { chat } = await mount(null)
+    const options = { projectId: "a", quickTask: { kind: "fixed", category: "*" } } as const
+    const send = (value: string) => chat.send(value, { ...options, images: [image] })
+    await settleChat(async () => {
+      await expect(send("task")).resolves.toMatchObject({ kind: "unconfirmed" })
+      await expect(send("different")).resolves.toMatchObject({ kind: "blocked" })
+      await expect(send("task")).resolves.toMatchObject({ kind: "accepted" })
+    })
+    expect(create).toHaveBeenCalledTimes(1)
+    const calls = vi.mocked(agentClient.sendMessage).mock.calls
+    expect(calls).toHaveLength(2)
+    expect(calls[0]).toEqual(calls[1])
+    expect(calls[0][0].session_id).toBe("a")
+    expect(calls[0][0].idempotencyKey).not.toBe(create.mock.calls[0][1])
+  })
+})

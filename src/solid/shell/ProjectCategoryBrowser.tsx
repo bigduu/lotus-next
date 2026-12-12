@@ -15,6 +15,7 @@ export function ProjectCategoryBrowser(props: {
   project: ProjectManifest
   supported: boolean
   initialCategory?: string | null
+  onNewTask?: (category: string | null) => void
   membership: string
   onSelect: (id: string) => void
   onClose: () => void
@@ -84,6 +85,13 @@ export function ProjectCategoryBrowser(props: {
               options={options()} value={filter()}
               selectedLabel={filter().startsWith(categoryPrefix) ? filter().slice(categoryPrefix.length) : undefined}
               onSelect={setFilter} disabled={!Array.isArray(inventory())} />
+            <Show when={filter() !== "all" && Array.isArray(inventory())}>
+              <Show when={props.onNewTask} fallback={<p class="text-xs text-muted-foreground">{text("quick_unavailable")}</p>}>
+                <Button variant="outline" onClick={() => props.onNewTask?.(filter() === "none" ? null : filter().slice(categoryPrefix.length))}>
+                  {text("quick_in_category")}
+                </Button>
+              </Show>
+            </Show>
             <Show when={inventory() === "failed" || results() === "failed"} fallback={
               <Show when={inventory() && results()} fallback={<p role="status">{text("project_category_loading")}</p>}>
                 <p role="status" class="text-sm text-muted-foreground">

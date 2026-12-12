@@ -1023,6 +1023,9 @@ export interface ListSessionsQuery {
 }
 
 export interface CreateSessionRequest {
+  title_generated?: boolean;
+  category?: string | null;
+  workspace_path?: string;
   title?: string;
   project_id?: string;
   system_prompt?: string;

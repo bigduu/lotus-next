@@ -1,4 +1,5 @@
 import { hasSubmittedReply, queuedInputId, waitForQueuedOutcome } from "./queuedReply"
+import type { Classification, QuickTaskAttempt } from "@services/chat/quickTaskCreation"
 import { newChatRequestId } from "@services/chat/requestId"
 import { supportsContinuousUpstreamRetry, readUpstreamRetryCapability, isRetryRunId, type UpstreamRetrySelection, type UpstreamRetryFeedback } from "@services/chat/upstreamRetry"
 import type { PublicRunDiagnostic } from "@services/chat/runDiagnostic"
@@ -459,6 +460,9 @@ export function createChat(
   const [owned, setOwned] = createSignal(false)
   const operationSequenceRef = cell(0)
   const activeSendRef = cell<ActiveSendOperation | null>(null)
+  // Per-pane, retained across navigation and ambiguous creation/message responses.
+  let quickAttempt: QuickTaskAttempt | undefined
+  const [quickFeedback, setQuickFeedback] = createSignal<{ sessionId?: string; text: string; error?: boolean; created?: boolean; category?: string | null }>()
   let unconfirmedSend: {
     backend: string
     navigationEpoch: number
@@ -2621,6 +2625,7 @@ export function createChat(
         workspacePath?: string | null
         projectId?: string | null
         templatePrompt?: PendingTemplatePromptSnapshot | null
+        quickTask?: Classification
         /** Initial permission mode when this send creates a NEW session. */
         permissionMode?: SessionPermissionMode
         /** Frozen picker value for this new-session submission. */
@@ -2635,9 +2640,14 @@ export function createChat(
     ): Promise<SendSubmissionResult> => {
       if (opts?.isOriginCurrent && !opts.isOriginCurrent()) return { kind: "blocked" }
       const startSid = readSessionId()
+      if (startSid && opts?.quickTask) return { kind: "blocked" }
+      if (!startSid && quickAttempt && !opts?.quickTask) {
+        setQuickFeedback({ text: uiText("quick_check_creation"), error: true })
+        return { kind: "blocked" }
+      }
       if (isSessionExecutionBlocked(startSid)) return { kind: "blocked" }
-      const body = text.trim()
-      if (!body && !opts?.images?.length) return { kind: "ignored" }
+      const body = opts?.quickTask ? text : text.trim()
+      if (!body.trim() && !opts?.images?.length) return { kind: "ignored" }
       const submittedImages = opts?.images?.map((image) => ({ ...image })) ?? []
       if (activeSendRef.current) return { kind: "busy" }
 
@@ -2741,7 +2751,43 @@ export function createChat(
           // their stored mode (PATCH is the only change path).
           permission_mode: !startSid && opts?.permissionMode ? opts.permissionMode : undefined,
         }
-        const local = startSid ? isLocalTextChatId(startSid) : canStartLocalTextChat(request)
+        const backend = getBackendStorageScope()
+        if (opts?.quickTask) {
+          const intent = opts.quickTask
+          const signature = JSON.stringify([intent, request, opts.liveBootstrapResume])
+          const { freezeQuickTask, resolveQuickTask, readCreation, requireBackend, CreationRejected } = await import("@services/chat/quickTaskCreation")
+          try {
+            requireBackend(backend)
+            if (quickAttempt && (quickAttempt.signature !== signature || quickAttempt.backend !== backend)) {
+              await readCreation(quickAttempt)
+              throw new Error(uiText("quick_request_changed"))
+            }
+            if (!quickAttempt) {
+              if (intent.kind === "automatic") setQuickFeedback({ text: uiText("quick_classifying") })
+              quickAttempt = await freezeQuickTask(request, intent, signature)
+            }
+            setQuickFeedback({ text: uiText("quick_creating") })
+            const session = await resolveQuickTask(quickAttempt)
+            requireBackend(backend)
+            const { confirmQuickMode } = await import("./quickTaskMode")
+            await confirmQuickMode(quickAttempt, request.thinking_mode === "ultra")
+            requireBackend(backend)
+            request.session_id = session.id
+            delete request.thinking_mode
+            delete request.root_orchestration_only
+            delete request.project_id
+            delete request.workspace_path
+            delete request.system_prompt
+            delete request.permission_mode
+            delete request.reasoning_effort
+          } catch (error) {
+            if (error instanceof CreationRejected) quickAttempt = undefined
+            setQuickFeedback({ text: getErrorMessage(error), error: true, created: !!quickAttempt?.session })
+            releaseSubmission()
+            return { kind: "blocked" }
+          }
+        }
+        const local = startSid ? isLocalTextChatId(startSid) : !opts?.quickTask && canStartLocalTextChat(request)
         if (local && opts?.liveBootstrapResume) {
           // A negotiated local request can be admitted by an Actor instead.
           request.execution = { live_bootstrap_resume: true }
@@ -2752,7 +2798,6 @@ export function createChat(
             ...(opts?.liveBootstrapResume ? { live_bootstrap_resume: true } : {}),
           }
         }
-        const backend = getBackendStorageScope()
         const navigationEpoch = operation.originNavigationEpoch
         const previous = unconfirmedSend
         // Compare wire content only after an ambiguous submission. Successful sends
@@ -2764,7 +2809,7 @@ export function createChat(
           releaseSubmission()
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
         }
-        const id = sameAttempt ? previous.id : newChatRequestId()
+        const id = opts?.quickTask && quickAttempt ? quickAttempt.messageKey : sameAttempt ? previous.id : newChatRequestId()
         noteSessionOperation(startSid, operation.id)
         clearSendFailure(startSid)
         unconfirmedSend = { backend, navigationEpoch, request, id, operationId: operation.id, local }
@@ -2778,7 +2823,7 @@ export function createChat(
           : await submit()
         acknowledgedSessionId =
           typeof res?.session_id === "string" ? res.session_id.trim() : ""
-        if (!acknowledgedSessionId || (startSid && acknowledgedSessionId !== startSid)) {
+        if (!acknowledgedSessionId || (request.session_id && acknowledgedSessionId !== request.session_id)) {
           throw new Error("The chat submission response did not acknowledge the expected session.")
         }
         acknowledgedMessageId = typeof res.message_id === "string" && res.message_id.trim() ? res.message_id.trim() : null
@@ -2796,9 +2841,16 @@ export function createChat(
         } else {
           throw new Error("The server did not confirm the submitted chat turn.")
         }
+        if (opts?.quickTask && quickAttempt) {
+          const category = quickAttempt.payload.category
+          setQuickFeedback(quickAttempt.automatic ? { sessionId: acknowledgedSessionId, category,
+            text: category ? uiText("quick_classified", { name: category }) : uiText("quick_unclassified") } : undefined)
+          quickAttempt = undefined
+        }
         unconfirmedSend = null
         recordUsedModel(submittedModel, submittedModelRef?.provider)
       } catch (err) {
+        if (opts?.quickTask) setQuickFeedback(undefined)
         console.error("[createChat] message submission was not acknowledged", err)
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
@@ -3321,6 +3373,21 @@ export function createChat(
     get pendingUserMessages() { return pendingUserMessages() },
     get historyPrecedesNewTurn() { return historyPrecedesNewTurn() },
     executionCompatibility,
+    get quickFeedback() {
+      const feedback = quickFeedback()
+      if (feedback?.sessionId && currentChat()?.id === feedback.sessionId &&
+        currentChat()?.category !== undefined && currentChat()?.category !== feedback.category) return undefined
+      return feedback
+    },
+    takeCreatedTask() {
+      if (activeSendRef.current || readSessionId() || !quickAttempt?.session || quickAttempt.backend !== getBackendStorageScope()) return
+      const target = { id: quickAttempt.session.id, project: quickAttempt.payload.project_id! }
+      if (unconfirmedSend?.id === quickAttempt.messageKey) unconfirmedSend = null
+      quickAttempt = undefined
+      setQuickFeedback(undefined)
+      clearSendFailure(null)
+      return target
+    },
     get sending() { return sending() },
     get submissionPending() { return submissionPending() },
     select,

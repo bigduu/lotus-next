@@ -1657,3 +1657,202 @@ test("Category drag leaves a narrow sidebar swipe available for normal scrolling
   await expect(page.locator("[data-category-destinations]")).toHaveCount(0)
   expect(projectWrites).toEqual([])
 })
+
+const taskCapabilities = ["sessions.manual_categories.v1", "sessions.project_category_list.v1",
+  "sessions.create_category.v1", "projects.session_category_suggestion.v1"]
+
+for (const outcome of ["selected", "timeout", "fixed", "recovered"]) {
+  test(`Quick task starts with one submission and a bound Project root (${outcome})`, async ({ page }, info) => {
+    test.skip(info.project.name === "tablet-chromium", "desktop and phone")
+    const { fixtureSessions, observation } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+    const suggestions: unknown[] = []
+    const creations: { key?: string; body: Record<string, unknown> }[] = []
+    const sends: ChatRequest[] = []
+    const lookups: string[] = []
+    const task = "Investigate the build\nKeep this suffix"
+    const category = outcome === "fixed" ? "__new__" : outcome === "timeout" ? null : "Support"
+    const id = "new-quick-root"
+    const session = { ...fixtureSessions[0]!, id, category, title: "Build task", root_session_id: id }
+    await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({
+      json: { categories: [{ name: "Support", session_count: 3 }, { name: "__new__", session_count: 1 }] },
+    }))
+    await page.route("**/api/v1/projects/project-alpha/session-category-suggestion", async (route) => {
+      suggestions.push(route.request().postDataJSON())
+      if (outcome === "timeout") await new Promise((resolve) => setTimeout(resolve, 3500))
+      await route.fulfill({ json: { project_id: alphaId, category: "Support", outcome: "selected" } })
+    })
+    await page.route("**/api/v1/sessions", (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      creations.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() })
+      fixtureSessions.push(session)
+      return outcome === "recovered" ? route.fulfill({ status: 502, json: {} }) : route.fulfill({ status: 201, json: { session } })
+    })
+    await page.route("**/api/v1/session-create-operations/*", (route) => {
+      lookups.push(route.request().url().split("/").at(-1)!)
+      return route.fulfill({ json: { status: "succeeded", session } })
+    })
+    await page.route("**/api/v1/chat", (route) => {
+      sends.push(route.request().postDataJSON())
+      return route.fulfill({ json: { session_id: id, status: "started" } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.locator("header h1")).toContainText("Alpha current")
+    await openSidebar(page, info.project.name === "phone-chromium")
+    const field = page.getByRole("textbox", { name: "快速任务", exact: true })
+    await expect(field).toBeVisible()
+    const entry = page.locator("[data-quick-task]")
+    await expect(entry).toContainText("Project Alpha")
+    if (outcome === "fixed") {
+      await entry.getByRole("button", { name: "任务分类" }).click()
+      await page.getByRole("listbox", { name: "任务分类" }).getByText("__new__", { exact: true }).click()
+    }
+    await field.fill("Investigate the build")
+    await field.press("Shift+Enter")
+    await field.pressSequentially("Keep this suffix")
+    await expect(field).toHaveValue(task)
+    await field.dispatchEvent("keydown", { key: "Enter", isComposing: true })
+    await page.screenshot({ path: info.outputPath("quick-entry.png"), animations: "disabled" })
+    expect(creations).toEqual([])
+    expect(suggestions).toEqual([])
+    await field.press("Enter")
+    await expect.poll(() => sends.length).toBe(1)
+    expect(suggestions).toEqual(outcome === "fixed" ? [] : [{ task_text: task }])
+    expect(creations).toHaveLength(1)
+    expect(creations[0].key).toBeTruthy()
+    expect(creations[0].body).toMatchObject({ project_id: alphaId, category, title_generated: false })
+    expect(lookups).toEqual(outcome === "recovered" ? [creations[0].key] : [])
+    expect(sends[0]).toMatchObject({ session_id: id, message: task })
+    expect(sends[0].thinking_mode).toBeUndefined()
+    expect(sends[0].root_orchestration_only).toBeUndefined()
+    await expect(page.locator("header")).toContainText("Project Alpha / " + (category ?? "未分类"))
+    if (outcome !== "fixed") await expect(page.locator("[data-composer-region]")).toContainText(
+      category ? "AI 已选择「Support」" : "未获得分类建议",
+    )
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+test("Quick task keeps draft text, owner and images independent of browsing and resumes a scoped entry", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "desktop parallel sidebar and composer")
+  const { observation } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  await page.route("**/api/v1/projects/*/session-categories", (route) =>
+    route.fulfill({ json: { categories: [{ name: "*", session_count: 1 }] } }))
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  const attach = (name: string) => page.locator('[data-composer-surface] input[type="file"]')
+    .setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await attach("private.png")
+  await expect(page.getByAltText("private.png")).toBeVisible()
+  const entry = page.locator("[data-quick-task]")
+  const field = entry.getByRole("textbox", { name: "快速任务" })
+  await field.fill("Retain this")
+  const pick = async (container: Locator, name: string, value: string) => {
+    await container.getByRole("button", { name, exact: true }).click()
+    await page.getByRole("listbox", { name }).getByText(value, { exact: true }).click()
+  }
+  await project(page, alphaId).getByRole("button", { name: "Project Alpha 项目操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "按分类浏览会话" }).click()
+  const dialog = page.getByRole("dialog", { name: "按分类浏览会话 · Project Alpha" })
+  await pick(dialog, "会话分类", "*")
+  await expect(entry).toContainText("自动分类")
+  await dialog.getByRole("button", { name: /在此分类创建任务/ }).click()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const path = page.locator("[data-quick-path]")
+  await expect(editor).toHaveText("Retain this")
+  await expect(path).toContainText("*")
+  await expect(page.getByAltText("private.png")).toHaveCount(0)
+  await attach("task.png")
+  await expect(page.getByAltText("task.png")).toBeVisible()
+  await pick(path, "任务分类", "新建分类…")
+  const category = path.getByLabel("分类名称")
+  await category.fill("x".repeat(81))
+  await expect(entry.getByRole("button", { name: "创建并开始" })).toBeDisabled()
+  await pick(path, "任务分类", "*")
+  await pick(path, "任务分类", "新建分类…")
+  await category.press("Escape")
+  await expect(path).toContainText("自动分类")
+  await pick(path, "任务分类", "未分类")
+  await row(project(page, betaId), "beta-session").getByRole("button", { name: "Beta independent", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  await expect(entry).toContainText("Project Alpha")
+  await expect(entry).toContainText("未分类")
+  await expect(field).toHaveValue("Retain this")
+  await expect(page.getByAltText("task.png")).toHaveCount(0)
+  await page.getByRole("button", { name: "新建会话", exact: true }).click()
+  await expect(path).toContainText("Project Alpha")
+  await expect(path).toContainText("未分类")
+  await pick(path, "任务项目", "Project Beta")
+  await expect(entry).toContainText("Project Beta")
+  await expect(path).toContainText("自动分类")
+  await expect(editor).toHaveText("Retain this")
+  await expect(page.getByAltText("task.png")).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Quick task shows missing capabilities and never attempts a fallback create", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "capability contract")
+  await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities.slice(0, 3) })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  const dialog = await openCategories(page, false)
+  await dialog.getByRole("button", { name: "会话分类", exact: true }).click()
+  await page.getByRole("listbox", { name: "会话分类" }).getByText("未分类", { exact: true }).click()
+  await expect(dialog).toContainText("当前服务或账号不支持快速任务")
+  await expect(page.locator("[data-quick-task]")).toHaveCount(0)
+})
+
+test("Quick task preserves a rejected draft, bypasses classification for null and never hijacks later navigation", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "parallel sidebar and composer")
+  const { fixtureSessions, observation } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  const created = { ...fixtureSessions[0]!, id: "late", root_session_id: "late", category: null, title: "Later" }
+  const creations: string[] = []
+  const sends: ChatRequest[] = []
+  let suggestions = 0
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.route("**/api/v1/projects/*/session-category-suggestion", (route) => {
+    suggestions++
+    return route.fulfill({ status: 403, json: {} })
+  })
+  await page.route("**/api/v1/sessions", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    expect(route.request().postDataJSON().category).toBeNull()
+    creations.push(route.request().headers()["idempotency-key"])
+    if (creations.length === 1) return route.fulfill({ status: 422, json: { error: "Invalid project" } })
+    await pending
+    fixtureSessions.push(created)
+    return route.fulfill({ status: 201, json: { session: created } })
+  })
+  await page.route("**/api/v1/chat", (route) => {
+    sends.push(route.request().postDataJSON())
+    return route.fulfill({ json: { session_id: created.id, status: "started" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  const entry = page.locator("[data-quick-task]")
+  await entry.getByRole("button", { name: "任务分类" }).click()
+  await page.getByRole("listbox", { name: "任务分类" }).getByText("未分类", { exact: true }).click()
+  const field = entry.getByRole("textbox", { name: "快速任务" })
+  await field.fill("submitted")
+  const send = entry.getByRole("button", { name: "创建并开始" })
+  await send.click()
+  await expect(page.locator("[data-composer-region] [role=alert]").first()).toBeVisible()
+  await expect(field).toHaveValue("submitted")
+  await expect(entry).toContainText("未分类")
+  await send.click()
+  await expect.poll(() => creations.length).toBe(2)
+  await expect(field).toBeDisabled()
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("later edit")
+  await row(project(page, betaId), "beta-session").getByRole("button", { name: "Beta independent", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  release()
+  await expect.poll(() => sends.length).toBe(1)
+  await expect(field).toBeEnabled()
+  await expect(field).toHaveValue("later edit")
+  await expect(entry).toContainText("Project Alpha")
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  expect(sends[0]).toMatchObject({ message: "submitted", session_id: created.id })
+  expect(suggestions).toBe(0)
+  expect(observation.pageErrors).toEqual([])
+})

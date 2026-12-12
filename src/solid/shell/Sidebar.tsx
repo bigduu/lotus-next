@@ -1,6 +1,7 @@
 import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
+import type { QuickEntry } from "../chat/QuickTaskEntry"
 import type { CategoryDrop } from "./project-drag/categoryDrag"
 import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
@@ -49,6 +50,7 @@ const PROJECT_PREVIEW_STEP = 50
 const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
 const DATE_GROUP_ROWS_PER_FRAME = 64
+const QuickTaskEntry = lazy(() => import("../chat/QuickTaskEntry"), { export: "QuickTaskEntry" })
 const SessionCategoryDialog = lazy(() => import("./SessionCategoryDialog"), { export: "SessionCategoryDialog" })
 const ProjectCategoryBrowser = lazy(() => import("./ProjectCategoryBrowser"), { export: "ProjectCategoryBrowser" })
 const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
@@ -64,6 +66,8 @@ type Props = {
   booted: boolean
   messageSearchEnabled?: boolean
   categoryBrowsing?: boolean
+  quick?: QuickEntry
+  onCategoryTask?: (projectId: string, category: string | null) => void
   chats: ChatItem[]
   currentSessionId: string | null
   viewingSessionId: string | null
@@ -1093,6 +1097,9 @@ export function Sidebar(props: Props) {
             </DropdownMenu>
           </Show>
         </div>
+        <Show when={props.quick && !selecting() && props.quick}>{(entry) => (
+          <Loading><QuickTaskEntry entry={entry()} /></Loading>
+        )}</Show>
         <div class="px-3 pb-2">
           <div class="relative">
             <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -1247,6 +1254,10 @@ export function Sidebar(props: Props) {
           <Loading>
             <ProjectCategoryBrowser project={project()} supported={!!props.categoryBrowsing}
               initialCategory={scope.category} membership={categoryMembership()}
+              onNewTask={props.quick && !props.quick.disabled ? (category) => {
+                setCategoryProject(null)
+                props.onCategoryTask?.(scope.id, category)
+              } : undefined}
               onClose={() => setCategoryProject(null)}
               onSelect={(sessionId) => { setCategoryProject(null); void select(sessionId, undefined, scope.id) }} />
           </Loading>
