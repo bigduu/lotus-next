@@ -16,6 +16,7 @@ export function WorktreeRootField(props: {
   disabled?: boolean
   required?: boolean
   placeholder?: string
+  error?: string | null
   children?: JSX.Element
 }) {
   const text = createUiText()
@@ -25,6 +26,7 @@ export function WorktreeRootField(props: {
     <label for={props.id} class="text-xs font-medium">{props.label}</label>
     <div class="flex items-center gap-2">
       <Input id={props.id} value={props.value} required={props.required} disabled={props.disabled}
+        aria-invalid={props.error ? "true" : undefined} aria-describedby={props.error ? props.id + "-error" : undefined}
         placeholder={props.placeholder} autocomplete="off" class="min-w-0 flex-1"
         onInput={(event) => props.onChange(event.currentTarget.value)} />
       <Show when={canBrowse()}>
@@ -35,5 +37,6 @@ export function WorktreeRootField(props: {
       </Show>
       {props.children}
     </div>
+    <Show when={props.error}><p id={props.id + "-error"} class="text-xs text-destructive">{props.error}</p></Show>
   </div>
 }
