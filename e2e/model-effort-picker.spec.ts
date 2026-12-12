@@ -257,7 +257,8 @@ test("short model and effort labels align with the composer toolbar without a sp
     const composer = trigger.closest("[data-composer-surface]")!
     const permission = composer.querySelector('[aria-haspopup="listbox"][data-slot="select-trigger"]')!
     const send = composer.querySelector('button[aria-label="发送消息"]')!
-    const [model, effort] = [...trigger.querySelectorAll(":scope > span")]
+    const model = trigger.querySelector("[data-model-name]")!
+    const effort = trigger.querySelector(".effort-trigger-label")!
     const text = trigger.ownerDocument.createRange()
     text.selectNodeContents(model)
     const center = (element: { getBoundingClientRect(): { y: number; height: number } }) => {
@@ -298,15 +299,26 @@ test("the toolbar keeps the model name readable when the provider prefix cannot 
     await page.reload()
     const picker = modelEffortPicker(page)
     await expect(picker).toHaveAccessibleDescription(/auto\/deepseek-flash/)
-    for (const width of [1000, 390]) {
+    for (const [width, wideFont] of [[1000, false], [390, false], [390, true]] as const) {
       await page.setViewportSize({ width, height: 720 })
+      // Exercise wider glyphs even on hosts where the default system font fits.
+      if (wideFont) await picker.evaluate(element => { element.style.fontFamily = "monospace" })
       const name = picker.locator("[data-model-name]")
       await expect(name).toHaveText("deepseek-flash")
-      await expect.poll(() => name.evaluate(element => {
+      await expect.poll(() => picker.evaluate(control => {
+        const bounds = control.getBoundingClientRect()
+        const element = control.querySelector("[data-model-name]")!
+        const label = control.querySelector(".effort-trigger-label")!
         const frame = element.parentElement!.getBoundingClientRect()
         const box = element.getBoundingClientRect()
-        return element.scrollWidth <= element.clientWidth && box.top >= frame.top && box.bottom <= frame.bottom
-      })).toBe(true)
+        const effort = label.getBoundingClientRect()
+        return {
+          height: bounds.height,
+          nameFits: element.scrollWidth <= element.clientWidth && box.top >= frame.top && box.bottom <= frame.bottom,
+          effortFits: label.scrollWidth <= label.clientWidth && effort.top >= bounds.top && effort.bottom <= bounds.bottom,
+          separate: box.right <= effort.left || box.bottom <= effort.top,
+        }
+      })).toEqual({ height: 32, nameFits: true, effortFits: true, separate: true })
     }
   }
   expect(observation.pageErrors).toEqual([])
