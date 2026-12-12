@@ -165,6 +165,7 @@ export function ComposerPanel(props: {
     draftEpoch: () => props.draftEpoch,
     navigationVersion: props.navigationVersion,
   })
+  const [focusWorktreeRoot, setFocusWorktreeRoot] = createSignal(false)
   const [worktreeNotice, setWorktreeNotice] = createSignal<{ message: string; isCurrent: () => boolean } | null>(null)
   const queue = props.guidanceQueue
   const queuedSend = () => !props.semantic && Boolean(props.chat.currentSessionId && (running() || queue.hasUnconfirmed))
@@ -354,7 +355,14 @@ export function ComposerPanel(props: {
       if (origin.prepare) {
         try { submission.workspacePath = await origin.prepare() }
         catch {
-          if (origin.isCurrent()) setWorktreeNotice({
+          if (!origin.isCurrent()) return
+          if (worktree.missingDraftRoot) {
+            setWorktreeNotice(null)
+            if (compactToolbar()) setMoreOpen(true)
+            setFocusWorktreeRoot(true)
+            return
+          }
+          setWorktreeNotice({
             message: worktree.error ?? text("chat_worktree_prepare_failed"),
             isCurrent: origin.isCurrent,
           })
@@ -431,6 +439,8 @@ export function ComposerPanel(props: {
           showWorkspaceName={Boolean(props.projectId && !props.selectedWorktreePath)}
           value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
           disabled={worktree.locked || submitting() || props.chat.submissionPending}
+          missingRoot={worktree.missingDraftRoot} focusRoot={focusWorktreeRoot() && worktree.missingDraftRoot}
+          onRootFocused={() => setFocusWorktreeRoot(false)}
           preparedPath={worktree.preparedPath} error={worktree.error} />
         <Show when={!props.projectId || props.selectedWorktreePath || worktree.preparedPath}>
           <button type="button" class={composerControlClassName}
