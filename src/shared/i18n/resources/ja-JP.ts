@@ -6,6 +6,10 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    close_3fd47edc: "閉じる",
+    sidebar_session_drag_hint: "ドラッグして会話を並べ替えるか、別のセクションに移動します",
+    sidebar_cross_project_drop_unavailable: "別のプロジェクトには移動できません。会話が属するプロジェクト内にドロップしてください。",
+    new_session_c57c30bc: "新しい会話",
     project_browse_categories: "カテゴリー別に会話を表示",
     quick_moved: "作成した会話のプロジェクトまたはカテゴリーが変更されました。移動先にはタスクを送信していません。",
     quick_open: "下書きを残して作成済みの会話を開く",

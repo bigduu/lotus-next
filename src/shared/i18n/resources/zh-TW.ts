@@ -6,6 +6,10 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    close_3fd47edc: "關閉",
+    sidebar_session_drag_hint: "拖曳以調整會話順序，或移至其他區段",
+    sidebar_cross_project_drop_unavailable: "不支援跨專案移動。請拖曳到會話所屬的專案內。",
+    new_session_c57c30bc: "新會話",
     project_browse_categories: "依分類瀏覽會話",
     quick_moved: "新建的會話已移至其他專案或分類。任務尚未傳送到新位置。",
     quick_open: "保留草稿並開啟新建的會話",

@@ -6,6 +6,10 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    close_3fd47edc: "बंद करें",
+    sidebar_session_drag_hint: "बातचीत का क्रम बदलने या इसे दूसरे सेक्शन में ले जाने के लिए खींचें",
+    sidebar_cross_project_drop_unavailable: "दूसरे प्रोजेक्ट में नहीं ले जा सकते। बातचीत को उसी प्रोजेक्ट में छोड़ें।",
+    new_session_c57c30bc: "नई बातचीत",
     project_browse_categories: "श्रेणी के अनुसार बातचीत देखें",
     quick_moved: "नई बातचीत किसी दूसरे प्रोजेक्ट या श्रेणी में चली गई है। कार्य वहाँ नहीं भेजा गया है।",
     quick_open: "ड्राफ़्ट रखते हुए नई बातचीत खोलें",

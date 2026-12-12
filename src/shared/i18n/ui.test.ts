@@ -40,6 +40,7 @@ describe("English UI localization", () => {
     expect(uiText("category_drag_preview", { project, name })).toContain(`${project} / ${name}`)
     expect(uiText("project_category_count", { total: 205 })).toContain("205")
     const keys = [
+      "close_3fd47edc", "sidebar_session_drag_hint", "sidebar_cross_project_drop_unavailable", "new_session_c57c30bc",
       "project_browse_categories", "quick_moved", "quick_open", "quick_task", "quick_start", "quick_project",
       "quick_category", "quick_auto", "quick_classifying", "quick_creating", "quick_classified", "quick_unclassified",
       "quick_mode_failed", "quick_check_creation", "quick_creation_failed", "quick_category_invalid", "quick_request_changed",
@@ -55,6 +56,10 @@ describe("English UI localization", () => {
     for (const key of keys) {
       const translated = i18n.getResource(locale, "translation", `ui.${key}`)
       expect(translated, key).toEqual(expect.any(String))
+      // These two short drag labels use the same characters in both Chinese scripts.
+      if (locale === "zh-TW" && key !== "category_drag_current" && key !== "category_drag_preview") {
+        expect(translated, key).not.toBe(uiZhCn[key])
+      }
       expect(placeholders(translated), key).toEqual(placeholders(uiEnUs[key]))
       if (locale !== "en-US") expect(translated, key).not.toBe(uiEnUs[key])
     }

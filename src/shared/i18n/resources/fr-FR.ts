@@ -6,6 +6,10 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    close_3fd47edc: "Fermer",
+    sidebar_session_drag_hint: "Faites glisser la conversation pour la réordonner ou la déplacer vers une autre section",
+    sidebar_cross_project_drop_unavailable: "Impossible de changer de projet. Déposez la conversation dans son projet actuel.",
+    new_session_c57c30bc: "Nouvelle conversation",
     project_browse_categories: "Parcourir les conversations par catégorie",
     quick_moved: "La conversation créée a été déplacée. La tâche n’a pas été envoyée à sa nouvelle destination.",
     quick_open: "Garder le brouillon et ouvrir la conversation créée",
