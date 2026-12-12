@@ -802,9 +802,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (!paletteOpen() && !settingsOpen() && version === navigationVersion) restoreCommandFocus(returnFocus())
     })
   }
-  const openSettings = () => {
+  const openSettings = (trigger?: HTMLElement) => {
     if (settingsOpen()) return
-    const element = document.activeElement
+    const element = trigger ?? document.activeElement
     const opener = element instanceof HTMLElement ? element : null
     settingsReturnFocus = mobileSidebar() && sidebarOpen()
       ? () => (activeDiscussion() ? discussionLauncher : sidebarLauncher) ?? null

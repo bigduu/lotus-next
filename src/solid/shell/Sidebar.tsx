@@ -109,7 +109,7 @@ type Props = {
   onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
   onOpenOnboarding?: () => void
-  onOpenSettings: () => void
+  onOpenSettings: (opener: HTMLButtonElement) => void
   onOpenPalette?: (opener: HTMLElement) => void
   onOpenWorktrees?: () => void
   onError: (error: unknown) => void
@@ -1337,7 +1337,7 @@ export function Sidebar(props: Props) {
             </Button>
           </Show>
           <div class="flex items-center gap-1">
-            <Button variant="ghost" class="min-w-0 flex-1 justify-start gap-2" onClick={() => { props.onOpenSettings(); props.onClose() }}>
+            <Button variant="ghost" class="min-w-0 flex-1 justify-start gap-2" onClick={(event) => { props.onOpenSettings(event.currentTarget); props.onClose() }}>
               <Cog class="size-4" /><span class="truncate">{text("system_settings_68ea5dd4")}</span>
             </Button>
             <Show when={props.onOpenOnboarding}>

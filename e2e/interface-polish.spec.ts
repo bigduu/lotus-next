@@ -31,6 +31,16 @@ async function moveUp(history: Locator, page: Page) {
   await page.mouse.wheel(0, -320)
   // A trackpad scroll can take several frames, even after the last item leaves the viewport.
   await expect.poll(bottomGap).toBeGreaterThanOrEqual(318)
+  // A virtualized list can still adjust its scroll origin while measuring newly visible rows.
+  await expect.poll(() => history.evaluate(async (element) => {
+    const top = element.scrollTop
+    const view = element.ownerDocument.defaultView!
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise<void>((resolve) => view.requestAnimationFrame(() => resolve()))
+      if (element.scrollTop !== top) return false
+    }
+    return element.scrollHeight - element.clientHeight - top >= 318
+  })).toBe(true)
 }
 
 test("manual onboarding stays available in an established conversation and Settings restores its opener", async ({ page }, info) => {
@@ -45,6 +55,11 @@ test("manual onboarding stays available in an established conversation and Setti
   const initial = await scroll()
   for (const back of [true, false]) {
     if (mobile) await drawer(page).click()
+    else if (back) {
+      // A pointer click need not move focus to the button (for example in WebKit).
+      await editor(page).focus()
+      await settings.evaluate((el) => el.addEventListener("mousedown", (event) => event.preventDefault(), { once: true }))
+    }
     await settings.click()
     const title = page.getByRole("heading", { name: "系统设置", exact: true })
     await expect(title).toBeVisible()
