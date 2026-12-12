@@ -68,33 +68,35 @@ export function ProjectCategoryBrowser(props: {
   }
   return (
     <ResponsiveDialog open onOpenChange={(open) => { if (!open) props.onClose() }}>
-      <ResponsiveDialogContent class="gap-3 overflow-y-auto px-5 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5">
-        <ResponsiveDialogTitle class="break-words pr-8 leading-snug">{text("project_browse_categories")} · {props.project.name}</ResponsiveDialogTitle>
-        <Show when={props.supported} fallback={<p role="status">{text("project_category_unsupported")}</p>}>
-          <SearchablePicker label={text("project_category")} searchLabel={text("project_category_search")}
-            options={options()} value={filter()}
-            selectedLabel={filter().startsWith(categoryPrefix) ? filter().slice(categoryPrefix.length) : undefined}
-            onSelect={setFilter} disabled={!Array.isArray(inventory())} />
-          <Show when={inventory() === "failed" || results() === "failed"} fallback={
-            <Show when={inventory() && results()} fallback={<p role="status">{text("project_category_loading")}</p>}>
-              <p role="status" class="text-sm text-muted-foreground">
-                {rows().length ? text("project_category_matches", { total: rows().length }) : text("project_category_empty")}
-              </p>
-              <div class="min-h-0 max-h-[50dvh] space-y-1 overflow-y-auto overscroll-contain">
-                <For each={rows().slice(0, limit())} keyed={(session) => session.id}>{(row) => (
-                  <button type="button" class="block w-full break-words rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => props.onSelect(row().id)}>{row().title || row().id}</button>
-                )}</For>
-                <Show when={limit() < rows().length}>
-                  <Button variant="outline" onClick={() => setLimit((value) => value + batchSize)}>{text("picker_show_more")}</Button>
-                </Show>
-              </div>
+      <ResponsiveDialogContent>
+        <div class="flex min-h-0 flex-col gap-3 overflow-y-auto p-5">
+          <ResponsiveDialogTitle class="break-words pr-8 leading-snug">{text("project_browse_categories")} · {props.project.name}</ResponsiveDialogTitle>
+          <Show when={props.supported} fallback={<p role="status">{text("project_category_unsupported")}</p>}>
+            <SearchablePicker label={text("project_category")} searchLabel={text("project_category_search")}
+              options={options()} value={filter()}
+              selectedLabel={filter().startsWith(categoryPrefix) ? filter().slice(categoryPrefix.length) : undefined}
+              onSelect={setFilter} disabled={!Array.isArray(inventory())} />
+            <Show when={inventory() === "failed" || results() === "failed"} fallback={
+              <Show when={inventory() && results()} fallback={<p role="status">{text("project_category_loading")}</p>}>
+                <p role="status" class="text-sm text-muted-foreground">
+                  {rows().length ? text("project_category_matches", { total: rows().length }) : text("project_category_empty")}
+                </p>
+                <div class="min-h-0 max-h-[50dvh] space-y-1 overflow-y-auto overscroll-contain">
+                  <For each={rows().slice(0, limit())} keyed={(session) => session.id}>{(row) => (
+                    <button type="button" class="block w-full break-words rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:ring-2 ring-inset focus-visible:ring-ring"
+                      onClick={() => props.onSelect(row().id)}>{row().title || row().id}</button>
+                  )}</For>
+                  <Show when={limit() < rows().length}>
+                    <Button variant="outline" onClick={() => setLimit((value) => value + batchSize)}>{text("picker_show_more")}</Button>
+                  </Show>
+                </div>
+              </Show>
+            }>
+              <p role="alert">{text("project_category_error")}</p>
+              <Button variant="outline" onClick={() => setRevision((value) => value + 1)}>{text("retry_b8784c8d")}</Button>
             </Show>
-          }>
-            <p role="alert">{text("project_category_error")}</p>
-            <Button variant="outline" onClick={() => setRevision((value) => value + 1)}>{text("retry_b8784c8d")}</Button>
           </Show>
-        </Show>
+        </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
   )
