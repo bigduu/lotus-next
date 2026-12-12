@@ -2,6 +2,7 @@ import type { AppLocale } from "../types"
 import type { uiEnUs } from "./ui-en-US"
 
 type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
+  | `discussion_manage_${string}`
   | "discussion_clear_mention"
   | "discussion_complete_field"
   | "discussion_display_name_example"
@@ -14,6 +15,21 @@ type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
 
 export const discussionUi = {
   "zh-TW": {
+    "discussion_manage_actions": "討論組操作",
+    "discussion_manage_new_actions": "更多新增選項",
+    "discussion_manage_rename": "重新命名討論組",
+    "discussion_manage_archive": "封存討論組",
+    "discussion_manage_archive_hint": "封存「{{v0}}」後，訊息及工作階段連結會保留，暫停發言和訪客存取。未使用的邀請將失效。",
+    "discussion_manage_archives": "已封存的討論組",
+    "discussion_manage_empty": "尚無已封存的討論組",
+    "discussion_manage_restore": "還原討論組",
+    "discussion_manage_delete": "永久刪除討論組",
+    "discussion_manage_delete_hint": "永久刪除「{{v0}}」及其共享訊息、成員關係和邀請？私人工作階段、專案、工作與檔案都會保留。此操作無法復原。",
+    "discussion_manage_move_hint": "只移動討論組，成員的私人工作階段保留在原處。",
+    "discussion_manage_drop": "將討論組移至「{{v0}}」",
+    "discussion_manage_reject": "請選擇相同專案下的分區。",
+    "discussion_manage_conflict": "討論組或專案已變更，請確認最新資料後再試。",
+    "discussion_manage_unavailable": "討論組已無法使用，請查看已封存的討論組或重新整理清單。",
     "discussion_complete_field": "請先填寫或選擇「{{v0}}」。",
     "discussion_display_name_example": "例如，程式碼審查員",
     "discussion_role_example": "例如，檢查邊界條件並回報迴歸風險。",
@@ -81,6 +97,21 @@ export const discussionUi = {
     "discussion_guest_loading": "正在載入討論…"
   },
   "fr-FR": {
+    "discussion_manage_actions": "Actions de la discussion",
+    "discussion_manage_new_actions": "Autres options de création",
+    "discussion_manage_rename": "Renommer la discussion",
+    "discussion_manage_archive": "Archiver la discussion",
+    "discussion_manage_archive_hint": "Archiver « {{v0}} » ? Les messages et les liens vers les sessions sont conservés. Les envois et les accès invités sont suspendus. Les invitations non utilisées expirent.",
+    "discussion_manage_archives": "Discussions archivées",
+    "discussion_manage_empty": "Aucune discussion archivée",
+    "discussion_manage_restore": "Restaurer la discussion",
+    "discussion_manage_delete": "Supprimer définitivement la discussion",
+    "discussion_manage_delete_hint": "Supprimer définitivement « {{v0}} », ses messages partagés, ses adhésions et invitations ? Les sessions privées, projets, tâches et fichiers seront conservés. Cette action est irréversible.",
+    "discussion_manage_move_hint": "Seule la discussion est déplacée. Les sessions des membres restent à leur place.",
+    "discussion_manage_drop": "Déplacer la discussion vers {{v0}}",
+    "discussion_manage_reject": "Choisissez une section du même projet.",
+    "discussion_manage_conflict": "La discussion ou le projet a changé. Vérifiez les informations avant de réessayer.",
+    "discussion_manage_unavailable": "Discussion indisponible. Consultez les archives ou actualisez la liste.",
     "discussion_complete_field": "Renseignez « {{v0}} » pour continuer.",
     "discussion_display_name_example": "Par exemple, Responsable de la revue",
     "discussion_role_example": "Vérifier les cas limites et signaler les risques de régression.",
@@ -148,6 +179,21 @@ export const discussionUi = {
     "discussion_guest_loading": "Chargement de la discussion…"
   },
   "ja-JP": {
+    "discussion_manage_actions": "ディスカッションの操作",
+    "discussion_manage_new_actions": "その他の作成方法",
+    "discussion_manage_rename": "ディスカッション名を変更",
+    "discussion_manage_archive": "ディスカッションをアーカイブ",
+    "discussion_manage_archive_hint": "「{{v0}}」をアーカイブしますか？ メッセージとセッションの関連付けは保持され、投稿とゲストアクセスは停止します。未使用の招待は無効になります。",
+    "discussion_manage_archives": "アーカイブ済みのディスカッション",
+    "discussion_manage_empty": "アーカイブ済みのディスカッションはありません",
+    "discussion_manage_restore": "ディスカッションを復元",
+    "discussion_manage_delete": "ディスカッションを完全に削除",
+    "discussion_manage_delete_hint": "「{{v0}}」と共有メッセージ、メンバー登録、招待を完全に削除しますか？ 個人セッション、プロジェクト、タスク、ファイルは保持されます。元に戻せません。",
+    "discussion_manage_move_hint": "ディスカッションのみを移動し、メンバーのセッションはそのまま残します。",
+    "discussion_manage_drop": "ディスカッションを「{{v0}}」に移動",
+    "discussion_manage_reject": "同じプロジェクト内のセクションを選んでください。",
+    "discussion_manage_conflict": "ディスカッションまたはプロジェクトが変更されました。最新の内容を確認してからやり直してください。",
+    "discussion_manage_unavailable": "ディスカッションを利用できません。アーカイブを確認するか、一覧を更新してください。",
     "discussion_complete_field": "「{{v0}}」を入力または選択してください。",
     "discussion_display_name_example": "例　コードレビュアー",
     "discussion_role_example": "境界条件を確認し、回帰リスクを報告する。",
@@ -215,6 +261,21 @@ export const discussionUi = {
     "discussion_guest_loading": "ディスカッションを読み込み中…"
   },
   "hi-IN": {
+    "discussion_manage_actions": "चर्चा की कार्रवाइयाँ",
+    "discussion_manage_new_actions": "बनाने के अन्य विकल्प",
+    "discussion_manage_rename": "चर्चा का नाम बदलें",
+    "discussion_manage_archive": "चर्चा संग्रहित करें",
+    "discussion_manage_archive_hint": "“{{v0}}” को संग्रहित करें? संदेश और सत्र लिंक बने रहेंगे। पोस्ट और अतिथि की पहुँच रुक जाएगी। अप्रयुक्त निमंत्रण समाप्त हो जाएँगे।",
+    "discussion_manage_archives": "संग्रहित चर्चाएँ",
+    "discussion_manage_empty": "कोई संग्रहित चर्चा नहीं है",
+    "discussion_manage_restore": "चर्चा बहाल करें",
+    "discussion_manage_delete": "चर्चा स्थायी रूप से हटाएँ",
+    "discussion_manage_delete_hint": "“{{v0}}” और उसके साझा संदेश, सदस्यता और निमंत्रण स्थायी रूप से हटाएँ? निजी सत्र, परियोजनाएँ, कार्य और फ़ाइलें सुरक्षित रहेंगी। इसे वापस नहीं किया जा सकता।",
+    "discussion_manage_move_hint": "केवल चर्चा स्थानांतरित होगी। सदस्यों के सत्र वहीं रहेंगे।",
+    "discussion_manage_drop": "चर्चा को {{v0}} में ले जाएँ",
+    "discussion_manage_reject": "उसी परियोजना का अनुभाग चुनें।",
+    "discussion_manage_conflict": "चर्चा या परियोजना बदल गई है। दोबारा प्रयास करने से पहले नई जानकारी देखें।",
+    "discussion_manage_unavailable": "चर्चा उपलब्ध नहीं है। संग्रहित चर्चाएँ देखें या सूची रीफ़्रेश करें।",
     "discussion_complete_field": "आगे बढ़ने के लिए “{{v0}}” भरें या चुनें।",
     "discussion_display_name_example": "उदाहरण के लिए, कोड समीक्षक",
     "discussion_role_example": "सीमांत स्थितियों की जाँच करें और रिग्रेशन के जोखिम बताएँ।",

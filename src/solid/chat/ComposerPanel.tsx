@@ -97,7 +97,8 @@ export function ComposerPanel(props: {
   const locale = createUiLocale()
   let column!: HTMLDivElement
   let surface!: HTMLDivElement
-  const [compactToolbar, setCompactToolbar] = createSignal(false)
+  const [columnWidth, setColumnWidth] = createSignal(0)
+  const compactToolbar = () => columnWidth() > 0 && columnWidth() < 600
   const [moreOpen, setMoreOpen] = createSignal(false)
   const [moreLayer, setMoreLayer] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true })
   const draftKey = () => props.chat.currentSessionId ?? ""
@@ -132,7 +133,7 @@ export function ComposerPanel(props: {
           if (draftKey() === key && !compactToolbar()) focusEditor()
         })
       }
-      setCompactToolbar(compact)
+      setColumnWidth(width)
     }
     // Switching toolbars can resize the observed column during delivery.
     const observer = new ResizeObserver(() => {
@@ -665,8 +666,8 @@ export function ComposerPanel(props: {
               </span>
             </Show>
           </div>
-          <div class="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-            <ContextUsageRing usage={usage()} onClick={() => {
+          <div class="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
+            <ContextUsageRing compact={columnWidth() < (queuedSend() ? 540 : 460)} usage={usage()} onClick={() => {
               const id = props.chat.currentSessionId
               if (id) props.onOpenGoal(id)
             }} />

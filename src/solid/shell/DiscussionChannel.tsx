@@ -1,4 +1,5 @@
 import { ArrowDown, AtSign, CheckCheck, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
+import { DiscussionMenu, type DiscussionActions } from "./DiscussionActions"
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onSettled } from "solid-js"
 import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
@@ -60,6 +61,9 @@ export function DiscussionChannel(props: {
   onOpenMemberSession: (link: DiscussionSessionLink) => void
   onAddMember: () => void
   onEditMember: (member: DiscussionMember) => void
+  actions?: DiscussionActions
+  membersRequested?: boolean
+  onMembersOpened?: () => void
   onBindingChange: (binding: DiscussionBinding) => void
   sendSignal: AbortSignal
   ownsSendScope: () => boolean
@@ -75,6 +79,11 @@ export function DiscussionChannel(props: {
   const [actionError, setActionError] = createSignal("")
   const [accessLost, setAccessLost] = createSignal(false)
   const [rosterOpen, setRosterOpen] = createSignal(false)
+  createEffect(() => props.membersRequested, requested => {
+    if (!requested) return
+    const frame = requestAnimationFrame(() => { setRosterOpen(true); props.onMembersOpened?.() })
+    return () => cancelAnimationFrame(frame)
+  })
   const [inviting, setInviting] = createSignal(false)
   const [editingGuest, setEditingGuest] = createSignal<DiscussionGuest>()
   const [removal, setRemoval] = createSignal<DiscussionMember>()
@@ -152,10 +161,13 @@ export function DiscussionChannel(props: {
   })
   createEffect(() => [messages(), readViewport(), canRecordRead()] as const, recordReading)
 
+  const unavailable = (error: unknown) => props.actions && isApiError(error) && error.status === 404
+  const readFailure = (error: unknown) => unavailable(error)
+    ? text("discussion_manage_unavailable") : error instanceof Error ? error.message : text("discussion_read_failed")
   const checkAccessFailure = (error: unknown) => {
     if (!isApiError(error) || ![401, 403, 404].includes(error.status)) return false
     setAccessLost(true)
-    composer.discard(error.status === 401)
+    if (!unavailable(error)) composer.discard(error.status === 401)
     return true
   }
 
@@ -198,7 +210,7 @@ export function DiscussionChannel(props: {
     } catch (error) {
       if (!controller.signal.aborted) {
         checkAccessFailure(error)
-        setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+        setReadError(readFailure(error))
       }
     } finally {
       reading = false
@@ -229,7 +241,7 @@ export function DiscussionChannel(props: {
       setMessages(current => [...older, ...current])
     } catch (error) {
       if (controller.signal.aborted) return
-      if (checkAccessFailure(error)) setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+      if (checkAccessFailure(error)) setReadError(readFailure(error))
       else status = "failed"
     } finally {
       readingEarlier = false
@@ -254,7 +266,8 @@ export function DiscussionChannel(props: {
     if (result.status === "sending") setActionError("")
     if (result.status === "rejected") {
       if (isApiError(result.error) && [401, 403, 404].includes(result.error.status)) setAccessLost(true)
-      setActionError(result.error instanceof Error ? result.error.message : text("discussion_write_failed"))
+      setActionError(unavailable(result.error) ? text("discussion_manage_unavailable")
+        : result.error instanceof Error ? result.error.message : text("discussion_write_failed"))
     }
     if (result.status === "confirmed") {
       if (!props.reading || sticky.following()) sticky.resume()
@@ -278,7 +291,8 @@ export function DiscussionChannel(props: {
         return
       }
       if (isApiError(error) && [401, 403, 404].includes(error.status)) {
-        composer.finishSend({ operationId, status: "rejected", error }, error.status === 401 ? "host" : "room")
+        composer.finishSend({ operationId, status: "rejected", error },
+          unavailable(error) ? undefined : error.status === 401 ? "host" : "room")
       } else if (fresh && isApiError(error) && [400, 422].includes(error.status)) {
         composer.finishSend({ operationId, status: "rejected", error })
       } else unconfirmed()
@@ -354,7 +368,7 @@ export function DiscussionChannel(props: {
           <CheckCheck class="size-4" /><span class="hidden sm:inline">{text("discussion_mark_read")}</span>
         </Button>
       </Show>
-      <Show when={props.guestAccess}>
+      <Show when={props.guestAccess && !accessLost()}>
         <Button type="button" size="sm" variant="outline" aria-label={text("discussion_guest_invite")}
           title={text("discussion_guest_invite")} onClick={() => setInviting(true)}>
           <UserRoundPlus class="size-4" /><span class="hidden sm:inline">{text("discussion_guest_invite")}</span>
@@ -419,6 +433,9 @@ export function DiscussionChannel(props: {
           </Show>
         </PopoverContent>
       </Popover>
+      <Show when={props.actions && props.binding.revision !== undefined && !accessLost()}>
+        <DiscussionMenu binding={props.binding} actions={props.actions} onMembers={() => setRosterOpen(true)} />
+      </Show>
     </header>
     <Show when={inviting()}>
       <DiscussionGuestInvite title={props.binding.title} create={createInvite} onClose={() => setInviting(false)} />

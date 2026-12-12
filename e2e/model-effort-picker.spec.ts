@@ -354,6 +354,28 @@ for (const width of [390, 820, 1440]) {
     await expect(picker).toHaveAccessibleDescription(`${alternateModel} · Fixture provider ${max}`)
     await expect(usage).toHaveAttribute("title", /62%/)
     await expect(usage).toHaveAttribute("title", /100%/)
+    if (width === 1440) {
+      // A desktop viewport can have a phone-sized chat column beside the workbench.
+      const column = page.locator("[data-composer-column]").first()
+      await page.setViewportSize({ width, height: 380 })
+      await input.fill("A draft that wraps across several lines. ".repeat(16))
+      for (const size of [416, 360, 320, 280]) {
+        await column.evaluate((element, width) => { element.style.maxWidth = width + "px" }, size)
+        await expect.poll(async () => {
+          const boxes = await Promise.all([usage.boundingBox(), picker.boundingBox(), send.boundingBox(), composer.boundingBox()])
+          const [context, model, submit, outer] = boxes
+          return !!context && !!model && !!submit && !!outer && Math.abs(outer.width - size) < 1
+            && context.y === model.y && model.y === submit.y && context.x >= outer.x
+            && submit.x + submit.width <= outer.x + outer.width && model.width > 80 && submit.width === 32
+        }).toBe(true)
+        await expect(usage).toHaveAttribute("title", /100%/)
+        expect((await input.boundingBox())!.height).toBeLessThanOrEqual(95)
+        await expect(send).toBeInViewport()
+      }
+      await page.setViewportSize({ width, height: 1000 })
+      await column.evaluate(element => { element.style.maxWidth = "" })
+      await expect(usage.locator("[data-prefix-cache]")).toBeVisible()
+    }
     await input.fill("Synthetic compact picker draft")
     await expect(send).toBeEnabled()
     const triggerBefore = await picker.boundingBox()
