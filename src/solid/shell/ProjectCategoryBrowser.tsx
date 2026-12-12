@@ -20,6 +20,7 @@ export function ProjectCategoryBrowser(props: {
   onClose: () => void
 }) {
   const text = createUiText()
+  let resultList: HTMLDivElement | undefined
   const [filter, setFilter] = createSignal(props.initialCategory === undefined ? "all" : props.initialCategory === null ? "none" : categoryPrefix + props.initialCategory)
   const [revision, setRevision] = createSignal(0)
   const [inventory, setInventory] = createSignal<Inventory | "failed">()
@@ -40,6 +41,11 @@ export function ProjectCategoryBrowser(props: {
   createEffect(() => [projectId(), revision(), props.membership] as const, ([id]) => {
     if (!id) return
     const controller = new AbortController()
+    // A live category edit can remove the focused result and disable the
+    // picker in the same render. Move focus before tearing down the list.
+    if (resultList?.contains(document.activeElement)) {
+      resultList.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>('[data-slot="responsive-dialog-close"]')?.focus({ preventScroll: true })
+    }
     setInventory(undefined)
     void projectService.sessionCategories(id, controller.signal).then(
       (categories) => { if (!controller.signal.aborted) setInventory(categories) },
@@ -83,7 +89,7 @@ export function ProjectCategoryBrowser(props: {
                 <p role="status" class="text-sm text-muted-foreground">
                   {rows().length ? text("project_category_matches", { total: rows().length }) : text("project_category_empty")}
                 </p>
-                <div class="min-h-0 max-h-[50dvh] space-y-1 overflow-y-auto overscroll-contain">
+                <div ref={(element) => { resultList = element }} class="min-h-0 max-h-[50dvh] space-y-1 overflow-y-auto overscroll-contain">
                   <For each={rows().slice(0, limit())} keyed={(session) => session.id}>{(row) => (
                     <button type="button" class="block w-full break-words rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:ring-2 ring-inset focus-visible:ring-ring"
                       onClick={() => props.onSelect(row().id)}>{row().title || row().id}</button>

@@ -24,6 +24,7 @@ export function SessionCategoryDialog(props: {
   const [names, setNames] = createSignal<string[]>([])
   const [choice, setChoice] = createSignal("none")
   const [draft, setDraft] = createSignal("")
+  const [loading, setLoading] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   const [notice, setNotice] = createSignal<"conflict" | "save" | "undone">()
@@ -51,6 +52,8 @@ export function SessionCategoryDialog(props: {
     ? (await projectService.sessionCategories(props.target.projectId, signal)).map(({ name }) => name) : []
 
   const load = async () => {
+    if (loading()) return
+    setLoading(true)
     setFailed(false)
     setCurrent(undefined)
     try {
@@ -63,16 +66,19 @@ export function SessionCategoryDialog(props: {
       setDraft("")
     } catch {
       if (!signal.aborted) setFailed(true)
+    } finally {
+      if (!signal.aborted) setLoading(false)
     }
   }
 
   const save = async (revert: boolean) => {
     const last = undo()
     const before = revert ? last?.saved : current()
-    if (saving() || !before || (revert ? !last : !changed())) return
+    if (saving() || loading() || !before || (revert ? !last : !changed())) return
     // Keep Escape and Tab inside the dialog as the active button is replaced.
     panel?.focus({ preventScroll: true })
     setSaving(true)
+    setFailed(false)
     setNotice(undefined)
     try {
       // Undo must use the successful PATCH receipt even if a newer feed event arrived.
@@ -142,9 +148,10 @@ export function SessionCategoryDialog(props: {
             </Show>
           }>
             {(receipt) => <>
+              <Show when={loading()}><p role="status">{text("project_category_loading")}</p></Show>
               <p role="status" class="break-words text-sm">{text("category_moved", { name: label(receipt().saved.category) })}</p>
               <div class="flex flex-wrap justify-end gap-2">
-                <Button variant="outline" disabled={saving()} onClick={() => void save(true)}>{text("category_undo")}</Button>
+                <Button variant="outline" disabled={saving() || loading()} onClick={() => void save(true)}>{text("category_undo")}</Button>
                 <Show when={props.target.projectId}>
                   <Button disabled={saving()} onClick={() => props.onView(receipt().saved.category)}>{text("category_view")}</Button>
                 </Show>

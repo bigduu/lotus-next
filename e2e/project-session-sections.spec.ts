@@ -1388,9 +1388,20 @@ test("Root category editing keeps the draft and uses the exact receipt for Undo"
   let revision = 1
   let release!: () => void
   const pending = new Promise<void>((resolve) => { release = resolve })
-  let inventoryReads = 0
-  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => {
-    inventoryReads++
+  let inventoryState: "ready" | "fail" | "retry" = "ready"
+  let releaseInventory!: () => void
+  const slowInventory = new Promise<void>((resolve) => { releaseInventory = resolve })
+  let retryStarted = false
+  await page.route("**/api/v1/projects/project-alpha/session-categories", async (route) => {
+    if (inventoryState === "fail") {
+      inventoryState = "retry"
+      return route.fulfill({ status: 400, json: { error: "inventory unavailable" } })
+    }
+    if (inventoryState === "retry") {
+      retryStarted = true
+      await slowInventory
+      inventoryState = "ready"
+    }
     return route.fulfill({ json: { categories: ["*", "__new__"].map((name) => ({ name, session_count: 1 })) } })
   })
   await page.route("**/api/v1/sessions/all-surface-session", async (route) => {
@@ -1443,14 +1454,22 @@ test("Root category editing keeps the draft and uses the exact receipt for Undo"
   await input.fill("  ")
   await expect(save).toBeDisabled()
   await pick("*")
-  const previousReads = inventoryReads
+  inventoryState = "fail"
   await save.click()
   await expect(save).toBeDisabled()
   await page.keyboard.press("Enter")
   await expect.poll(() => writes.length).toBe(2)
   release()
   await expect(dialog.getByText("已移至*")).toBeVisible()
-  await expect.poll(() => inventoryReads).toBeGreaterThan(previousReads)
+  await dialog.getByRole("button", { name: "重试" }).click()
+  await expect.poll(() => retryStarted).toBe(true)
+  const undo = dialog.getByRole("button", { name: "撤销" })
+  try {
+    await expect(undo).toBeDisabled()
+  } finally {
+    releaseInventory()
+  }
+  await expect(undo).toBeEnabled()
   root.category = "__new__"
   revision++
   await dialog.getByRole("button", { name: "撤销" }).click()
