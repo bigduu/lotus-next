@@ -7,7 +7,7 @@ import { createUiLocale } from "../../shell/uiText"
 const circumference = 2 * Math.PI * 7
 
 /** Current-session context usage and the latest completed provider cache rate. */
-export function ContextUsageRing(props: { usage?: TokenUsage | null; onClick: () => void }) {
+export function ContextUsageRing(props: { compact?: boolean; usage?: TokenUsage | null; onClick: () => void }) {
   const locale = createUiLocale()
   const text: typeof uiText = (key, values) => uiText(key, { ...values, lng: locale() })
   const display = createMemo(() => {
@@ -65,9 +65,9 @@ export function ContextUsageRing(props: { usage?: TokenUsage | null; onClick: ()
           stroke-dasharray={String(circumference)} stroke-dashoffset={String(circumference * (1 - entry().fill / 100))}
           class={cn("stroke-current transition-all", entry().aboveTrigger ? "text-destructive" : entry().pct > 65 ? "text-amber-500" : "text-primary")} />
       </svg>
-      <span class="hidden text-sm tabular-nums sm:inline">{entry().pct}%</span>
+      <span style={{ display: props.compact ? "none" : undefined }} class="hidden text-sm tabular-nums sm:inline">{entry().pct}%</span>
       <Show when={entry().cacheLabel}>
-        <span data-prefix-cache="" class="hidden text-xs tabular-nums text-muted-foreground sm:inline-flex">Cache {entry().cacheLabel}</span>
+        <span data-prefix-cache="" style={{ display: props.compact ? "none" : undefined }} class="hidden text-xs tabular-nums text-muted-foreground sm:inline-flex">Cache {entry().cacheLabel}</span>
       </Show>
     </button>
   }</Show>
