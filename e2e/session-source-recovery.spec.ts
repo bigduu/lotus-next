@@ -159,7 +159,7 @@ test("a failed source run keeps its completed live tool until canonical history 
   await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("banner")).toContainText(session.title)
   const input = page.getByRole("textbox", { name: "消息", exact: true })
-  await expect(page.getByRole("combobox", { name: "权限模式", exact: true })).toBeEnabled()
+  await expect(page.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeEnabled()
   await input.fill("Perform the synthetic action once.")
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect.poll(() => subscriptions).toBe(1)
@@ -229,7 +229,7 @@ test("a candidate typed Source rejection preserves the unsent draft and the orig
   await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("banner")).toContainText(session.title)
   const input = page.getByRole("textbox", { name: "消息", exact: true })
-  await expect(page.getByRole("combobox", { name: "权限模式", exact: true })).toBeEnabled()
+  await expect(page.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeEnabled()
   const draft = "Do not lose this rejected draft 原文."
   await input.fill(draft)
   await page.getByRole("button", { name: "发送消息", exact: true }).click()

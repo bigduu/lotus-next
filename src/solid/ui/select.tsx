@@ -28,6 +28,7 @@ interface SelectProps {
   required?: boolean
   size?: "sm" | "default"
   selectOnly?: boolean
+  includeValueInLabel?: boolean
   leadingIcon?: JSX.Element
   class?: string
 }
@@ -70,14 +71,15 @@ function SelectContent() {
   )
 }
 
-type SelectTriggerProps = Pick<SelectProps, "label" | "size" | "class" | "describedBy" | "placeholder" | "selectOnly" | "leadingIcon">
+type SelectTriggerProps = Pick<SelectProps, "label" | "size" | "class" | "describedBy" | "placeholder" | "selectOnly" | "leadingIcon" | "includeValueInLabel">
 
 function SelectTrigger(props: SelectTriggerProps) {
   const select = SelectPrimitive.useSelectContext()
+  const valueLabel = () => select.selectedOptions()[0]?.label ?? props.placeholder
   return (
     <SelectPrimitive.Trigger
       role={props.selectOnly ? "combobox" : undefined}
-      aria-label={props.label}
+      aria-label={props.includeValueInLabel && valueLabel() ? `${props.label} · ${valueLabel()}` : props.label}
       aria-describedby={props.describedBy}
       data-slot="select-trigger"
       data-size={props.size ?? "default"}
@@ -90,7 +92,7 @@ function SelectTrigger(props: SelectTriggerProps) {
     >
       {props.leadingIcon}
       {props.selectOnly ? (
-        <span data-slot="select-value">{select.selectedOptions()[0]?.label ?? props.placeholder}</span>
+        <span data-slot="select-value">{valueLabel()}</span>
       ) : (
         <SelectPrimitive.Value<SelectOption> data-slot="select-value">
           {(state) => state.selectedOption()?.label ?? props.placeholder}
@@ -133,7 +135,7 @@ export function Select(props: SelectProps) {
       {/* Keep the hidden form control out of WebKit's scrollable listbox renderer. */}
       <SelectPrimitive.HiddenSelect size={1} />
       <SelectTrigger label={props.label} size={props.size} class={props.class} describedBy={props.describedBy} placeholder={props.placeholder}
-        selectOnly={props.selectOnly} leadingIcon={props.leadingIcon} />
+        selectOnly={props.selectOnly} includeValueInLabel={props.includeValueInLabel} leadingIcon={props.leadingIcon} />
       <SelectContent />
     </SelectPrimitive.Root>
   )

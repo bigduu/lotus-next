@@ -54,7 +54,7 @@ const fill = (label: string, value: string) => dispatch(() => {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
   input.dispatchEvent(new Event("input", { bubbles: true }))
 })
-const open = async () => { await settle(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Chat workspace"]')!.click()) }
+const open = async () => { await settle(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Chat workspace · "]')!.click()) }
 const close = async () => {
   await settle(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
 }
@@ -89,8 +89,9 @@ describe("NewChatWorktreeControl", () => {
   it("defaults to the current workspace and does not load inventory until opened", async () => {
     const h = mount()
     expect(mocks.list).not.toHaveBeenCalled()
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Chat workspace"]')!
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Chat workspace · "]')!
     expect(trigger.textContent).toBe("repo")
+    expect(trigger.getAttribute("aria-label")).toBe("Chat workspace · repo")
     expect(trigger.title).toBe("/repo")
     expect(h.onChange).not.toHaveBeenCalled()
     await open()
@@ -233,8 +234,9 @@ describe("NewChatWorktreeControl", () => {
     { preparedPath: "/external/worktrees/my-task" },
   ])("allows inspection but locks all configuration for %j", async (props) => {
     const h = mount({ value: selection(), ...props })
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Chat workspace"]')!
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Chat workspace · "]')!
     expect(trigger.disabled).toBe(false)
+    expect(trigger.getAttribute("aria-label")).toBe(props.preparedPath ? "Chat workspace · Worktree ready" : "Chat workspace · New worktree")
     await open()
     expect(button("Current workspace").disabled).toBe(true)
     expect(button("New worktree").disabled).toBe(true)

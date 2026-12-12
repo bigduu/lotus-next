@@ -1572,7 +1572,7 @@ export const uiZhCn = {
   "undo_removal_2016190c": "撤销移除",
   "refreshing_71659de8": "正在刷新…",
   "refresh_request_0ab317cc": "刷新请求",
-  "system_prompt_b9068145": "系统提示词:{{v0}}",
+  "system_prompt_b9068145": "系统提示词：{{v0}}",
   "project_690aa0ce": "项目:{{v0}}",
   "select_project_682279bf": "选择项目",
   "no_project_4fdaa950": "不指定项目",

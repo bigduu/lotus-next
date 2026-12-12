@@ -64,6 +64,7 @@ for (const scenario of [standaloneScenario, embeddedScenario, secureRemoteScenar
     await expect(placeholder).toHaveAttribute("data-placeholder", "输入消息，发送后将插话…")
     await expect(interject).toBeDisabled()
     await timing.selectOption("after_run")
+    await expect(timing).toHaveAccessibleName("发送时机 · 排队")
     await expect(placeholder).toHaveAttribute("data-placeholder", "输入消息，发送后加入队列…")
     await expect(surface.getByRole("button", { name: "加入队列", exact: true })).toBeDisabled()
     await surface.locator('input[type="file"]').setInputFiles({ name: "queued.png", mimeType: "image/png", buffer: pixel })
@@ -91,6 +92,7 @@ for (const scenario of [standaloneScenario, embeddedScenario, secureRemoteScenar
 
     await surface.locator('input[type="file"]').setInputFiles({ name: "only-image.png", mimeType: "image/png", buffer: pixel })
     await timing.selectOption("after_round")
+    await expect(timing).toHaveAccessibleName("发送时机 · 插话")
     await expect(placeholder).toHaveAttribute("data-placeholder", "输入消息，发送后将插话…")
     await interject.click()
     await expect.poll(() => queue.length).toBe(2)

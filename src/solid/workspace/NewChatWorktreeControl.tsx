@@ -72,6 +72,9 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
     if (requested) setOpen(true)
   })
 
+  const workspaceLabel = () => props.preparedPath ? uiText("chat_worktree_ready") : newWorktree() ? uiText("chat_worktree_new")
+    : props.showWorkspaceName && props.workspacePath ? environmentPathName(props.workspacePath) : uiText("chat_worktree_current")
+
   const selectWorktree = () => {
     const repository = defaultSource()
     if (locked() || loading() || !props.projectId || !repository || props.value) return
@@ -80,11 +83,11 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
 
   return <div class="min-w-0 max-w-full space-y-1" data-new-chat-worktree-control>
     <Popover open={open()} placement="top-start" onOpenChange={setOpen}>
-      <PopoverTrigger type="button" aria-label={uiText("chat_worktree_control")} title={props.preparedPath || props.value?.repository || props.workspacePath || uiText("chat_worktree_current")}
+      <PopoverTrigger type="button" aria-label={`${uiText("chat_worktree_control")} · ${workspaceLabel()}`}
+          title={props.preparedPath || props.value?.repository || props.workspacePath || uiText("chat_worktree_current")}
           class={cn(composerControlClassName, newWorktree() && "bg-primary/10 text-primary")}>
           {props.error ? <AlertCircle class="size-4 shrink-0" /> : props.preparedPath ? <Check class="size-4 shrink-0" /> : newWorktree() ? <GitBranch class="size-4 shrink-0" /> : <FolderGit2 class="size-4 shrink-0" />}
-          <span class="truncate">{props.preparedPath ? uiText("chat_worktree_ready") : newWorktree() ? uiText("chat_worktree_new")
-            : props.showWorkspaceName && props.workspacePath ? environmentPathName(props.workspacePath) : uiText("chat_worktree_current")}</span>
+          <span class="truncate">{workspaceLabel()}</span>
           <ChevronDown class="size-3 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent ref={setLayer} class="rounded-xl p-0" aria-label={uiText("chat_worktree_control")}
