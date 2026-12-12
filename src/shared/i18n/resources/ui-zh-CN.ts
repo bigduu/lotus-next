@@ -197,6 +197,8 @@ export const uiZhCn = {
   "chat_worktree_source_differs": "已选工作区（{{workspace}}）不是此来源检出目录。Git 清单提供的是上方目录；将使用该目录的 HEAD，而不是已选工作区的 HEAD。",
   "chat_worktree_source_unavailable": "此来源检出目录不在当前项目的可用清单中。请选择可用来源，或切回当前工作区。",
   "chat_worktree_root": "目标根目录",
+  "chat_worktree_choose_folder": "选择文件夹",
+  "chat_worktree_root_required": "请选择本次检出的目标根目录。",
   "chat_worktree_root_hint": "请使用已存在的绝对路径目录，且位于 Git 仓库和 Git 元数据目录之外。新文件夹会在其中创建；此设置不会保存为默认根目录。",
   "chat_worktree_name": "文件夹名称",
   "chat_worktree_branch": "新分支",

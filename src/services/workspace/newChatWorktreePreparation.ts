@@ -86,7 +86,8 @@ export class NewChatWorktreePreparation {
     if (this.busy) throw new NewChatWorktreePreparationError("failed")
     if (this.uncertain) throw this.error ?? new NewChatWorktreePreparationError("uncertain")
     if (!this.projectId?.trim() || (this.selection ? !isValidSelection(this.selection) : !automatic)) {
-      this.error = new NewChatWorktreePreparationError("invalid")
+      const missingRoot = this.selection && typeof this.selection.root === "string" && !this.selection.root.trim()
+      this.error = new NewChatWorktreePreparationError(missingRoot ? "missing-root" : "invalid")
       this.changed()
       throw this.error
     }

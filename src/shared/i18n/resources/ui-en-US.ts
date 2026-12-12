@@ -197,6 +197,8 @@ export const uiEnUs = {
   "chat_worktree_source_differs": "The selected workspace ({{workspace}}) is not this source checkout. Git inventory exposes the source shown above; its HEAD will be used, not the selected workspace's HEAD.",
   "chat_worktree_source_unavailable": "This source checkout is not available in the current Project inventory. Choose an available source or return to the current workspace.",
   "chat_worktree_root": "Destination root",
+  "chat_worktree_choose_folder": "Choose a folder",
+  "chat_worktree_root_required": "Choose a destination root for this checkout.",
   "chat_worktree_root_hint": "Use an existing absolute directory outside Git repositories and Git metadata. The new folder is created inside it; this does not save a default root.",
   "chat_worktree_name": "Folder name",
   "chat_worktree_branch": "New branch",
