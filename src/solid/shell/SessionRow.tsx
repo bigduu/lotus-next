@@ -45,6 +45,7 @@ export function SessionRow(props: {
   mergeState?: CheckoutMergeState
   dragHandle?: JSX.Element
   sections?: readonly ProjectSidebarSection[]
+  onMoveToCategory?: () => void
   onMoveToSection?: (sectionId: string | null) => void
   onSelect: () => void
   onRename: (title: string) => void
@@ -83,6 +84,7 @@ export function SessionRow(props: {
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let internalPointer = false
+  let categoryAfterMenu = false
   let renameAfterMenu = false
 
   const running = () => props.running ?? props.chat.isRunning === true
@@ -101,6 +103,10 @@ export function SessionRow(props: {
   }
   const onMenuCloseAutoFocus = () => {
     context.restoreFocus()
+    if (categoryAfterMenu) {
+      categoryAfterMenu = false
+      queueMicrotask(() => props.onMoveToCategory?.())
+    }
     if (renameAfterMenu) {
       renameAfterMenu = false
       queueMicrotask(rename)
@@ -253,6 +259,9 @@ export function SessionRow(props: {
               <MoreHorizontal class="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent class="min-w-32 rounded-xl" onCloseAutoFocus={onMenuCloseAutoFocus}>
+              <Show when={props.onMoveToCategory}>
+                <DropdownMenuItem onSelect={() => { categoryAfterMenu = true }}><List />{text("category_move")}</DropdownMenuItem>
+              </Show>
               <Show when={props.projectId && props.onMoveToSection}>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger><List />{text("sidebar_move_to_section")}</DropdownMenuSubTrigger>
