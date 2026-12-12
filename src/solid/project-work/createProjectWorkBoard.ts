@@ -16,7 +16,10 @@ export function createProjectWorkBoard(
   const [page, setPage] = createSignal<ProjectBoardPage | null>(null)
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
-  const access = createMemo(() => ({ projectId: projectId(), owner: owner() }))
+  // A Project manifest refresh (for example, a PM binding) does not change board access.
+  const access = createMemo(() => ({ projectId: projectId(), owner: owner() }), {
+    equals: (previous, next) => previous?.projectId === next.projectId && previous?.owner === next.owner,
+  })
   const [planningSupport, setPlanningSupport] = createSignal<{ access: ReturnType<typeof access>; supported: boolean }>()
   const supportsPlanning = () => {
     const known = planningSupport()
