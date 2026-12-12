@@ -1,5 +1,9 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "workbench_maximize": "Maximize workbench",
+  "workbench_restore": "Restore workbench",
+  "inspector_include_children": "Load missing subagent changes",
+  "workbench_reset_width": "Double-click or press Enter to restore automatic width",
   "workbench_closed_after_error": "The workbench closed because it couldn’t load. You can reopen it from the chat header.",
   "magpie_pending_notice": "Magpie selected {{v0}}. Review it before Bamboo uses it.",
   "magpie_pending_dismiss": "Later",

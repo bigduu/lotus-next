@@ -109,6 +109,7 @@ test("workbench restores each session's tools, order, selected tab and collapsed
   await expect(panel.getByRole("tab", { name: "检查器", exact: true })).toHaveAttribute("aria-selected", "true")
   await panel.getByRole("tab", { name: "子代理", exact: true }).click()
   await expect(panel.getByText("当前会话暂无子代理")).toBeVisible()
+  await expect.poll(async () => (await panel.getByRole("tree").boundingBox())?.height ?? 0).toBeGreaterThan(320)
   await expect(panel.getByRole("textbox", { name: "消息", exact: true })).toHaveCount(0)
 
   await page.getByRole("button", { name: "Session B", exact: true }).click()
@@ -264,6 +265,25 @@ test("restored browser descriptors reconcile live tabs without recreating missin
   expect(observation.pageErrors).toEqual([])
 })
 
+test("the active tab keeps its close action on screen as the strip fills and resizes", async ({ page }) => {
+  const observation = await installSessions(page)
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "打开侧边面板" }).click()
+  const panel = page.locator("#right-workbench")
+  for (const label of ["检查器", "Review", "子代理"]) await openTool(page, label)
+  const tab = panel.getByRole("tab", { name: "子代理", exact: true })
+  const inside = () => tab.evaluate(element => {
+    const item = element.parentElement!.getBoundingClientRect()
+    const list = element.closest('[role="tablist"]')!.getBoundingClientRect()
+    return item.left >= list.left - 1 && item.right <= list.right + 1
+  })
+  await expect.poll(inside).toBe(true)
+  await page.setViewportSize({ width: 320, height: 700 })
+  await expect.poll(inside).toBe(true)
+  await expect(tab).toHaveAttribute("aria-selected", "true")
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("desktop workbench grows past 840px and 46vw while preserving chat space and its preferred width", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "Desktop resize acceptance")
   await page.setViewportSize({ width: 2400, height: 1000 })
@@ -303,9 +323,18 @@ test("desktop workbench grows past 840px and 46vw while preserving chat space an
   await page.getByRole("button", { name: "Session B", exact: true }).click()
   await expectCollapsedWorkbench(panel)
   await page.getByRole("button", { name: "打开侧边面板" }).click()
-  await expect.poll(width).toBeCloseTo(520, 0)
+  const automaticWidth = Math.round((2400 - 288) * 0.46)
+  await expect.poll(width).toBeCloseTo(automaticWidth, 0)
+  expect(await savedWidth(sessionB)).toBeNull()
   await divider.press("End")
   await expect.poll(() => savedWidth(sessionB)).toBeCloseTo(360, 0)
+  await divider.press("Enter")
+  await expect.poll(width).toBeCloseTo(automaticWidth, 0)
+  await divider.press("End")
+  await divider.dblclick()
+  await expect.poll(() => savedWidth(sessionB)).toBe("auto")
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await expect.poll(width).toBeCloseTo(automaticWidth, 0)
   await page.getByRole("button", { name: "Session A", exact: true }).click()
   await expect.poll(width).toBeCloseTo(preferredWidth, 0)
   expect(observation.pageErrors).toEqual([])

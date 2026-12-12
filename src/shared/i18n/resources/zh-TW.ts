@@ -6,6 +6,10 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    workbench_maximize: "最大化工作面板",
+    workbench_restore: "還原工作面板",
+    inspector_include_children: "載入尚未計入的子代理變更",
+    workbench_reset_width: "按兩下或按 Enter 恢復自動寬度",
     workbench_closed_after_error: "工作面板無法顯示，已關閉。可從對話頂端重新開啟。",
     close_3fd47edc: "關閉",
     sidebar_session_drag_hint: "拖曳以調整會話順序，或移至其他區段",

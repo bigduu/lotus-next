@@ -198,7 +198,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
             </div>
           </div>
           <ActorTree topology={topology()} selectedActorId={child()?.actorId ?? props.rootId}
-            revealSelected={!reading()}
+            fillHeight revealSelected={!reading()}
             expansion={{ ids: expandedIds(), update: props.onExpandedChange }}
             onSelectActor={(id) => {
               if (id === props.rootId) return

@@ -6,6 +6,10 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    workbench_maximize: "作業パネルを最大化",
+    workbench_restore: "作業パネルを元に戻す",
+    inspector_include_children: "未集計のサブエージェントの変更を読み込む",
+    workbench_reset_width: "ダブルクリックまたは Enter で幅を自動調整",
     workbench_closed_after_error: "ワークベンチを読み込めなかったため閉じました。チャット上部から開き直せます。",
     close_3fd47edc: "閉じる",
     sidebar_session_drag_hint: "ドラッグして会話を並べ替えるか、別のセクションに移動します",

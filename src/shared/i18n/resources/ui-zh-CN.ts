@@ -1,5 +1,9 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "workbench_maximize": "最大化工作面板",
+  "workbench_restore": "还原工作面板",
+  "inspector_include_children": "加载尚未计入的子代理变更",
+  "workbench_reset_width": "双击或按 Enter 恢复自动宽度",
   "workbench_closed_after_error": "工作面板无法显示，已关闭。可从会话顶部重新打开。",
   "magpie_pending_notice": "Magpie 已选择 {{v0}}。在 Bamboo 中确认后才会生效。",
   "magpie_pending_dismiss": "稍后",

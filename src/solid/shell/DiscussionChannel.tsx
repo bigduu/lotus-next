@@ -1,4 +1,4 @@
-import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
+import { ArrowDown, AtSign, CheckCheck, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onSettled } from "solid-js"
 import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
@@ -56,7 +56,7 @@ export function DiscussionChannel(props: {
     onDisplayed: (visible: readonly number[], own: readonly number[]) => void
     onMarkRead: (fetchedTail: number | undefined) => void
   }
-  onOpenSidebar: () => void
+  onOpenSidebar: (button: HTMLButtonElement) => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
   onAddMember: () => void
   onEditMember: (member: DiscussionMember) => void
@@ -336,10 +336,10 @@ export function DiscussionChannel(props: {
   return <main class="discussion-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
     <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
       <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
-        aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
+        aria-label={text("menu_4ce4cafd")} onClick={(event) => props.onOpenSidebar(event.currentTarget)}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-sm font-semibold">{props.binding.title}</h1>
+        <h1 class="truncate text-sm font-semibold" title={props.binding.title}>{props.binding.title}</h1>
         <Show when={props.reading?.hasEarlierGap && !accessLost()}>
           <p id={earlierGapId} class="truncate text-xs text-muted-foreground" title={text("discussion_earlier_unread_gap")}>
             {text("discussion_earlier_unread_gap")}
@@ -348,14 +348,16 @@ export function DiscussionChannel(props: {
       </div>
       <Show when={props.reading?.unread && !accessLost()}>
         <Button type="button" size="sm" variant="ghost"
+          aria-label={text("discussion_mark_read")} title={text("discussion_mark_read")}
           aria-describedby={props.reading?.hasEarlierGap ? earlierGapId : undefined}
           onClick={() => props.reading?.onMarkRead(cursor)}>
-          {text("discussion_mark_read")}
+          <CheckCheck class="size-4" /><span class="hidden sm:inline">{text("discussion_mark_read")}</span>
         </Button>
       </Show>
       <Show when={props.guestAccess}>
-        <Button type="button" size="sm" variant="outline" onClick={() => setInviting(true)}>
-          <UserRoundPlus class="size-4" />{text("discussion_guest_invite")}
+        <Button type="button" size="sm" variant="outline" aria-label={text("discussion_guest_invite")}
+          title={text("discussion_guest_invite")} onClick={() => setInviting(true)}>
+          <UserRoundPlus class="size-4" /><span class="hidden sm:inline">{text("discussion_guest_invite")}</span>
         </Button>
       </Show>
       <Popover open={rosterOpen()} onOpenChange={setRosterOpen} placement="bottom-end">
