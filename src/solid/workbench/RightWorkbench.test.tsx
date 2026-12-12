@@ -495,6 +495,36 @@ it.each([false, true])("restores focus after button dismissal, hidden opener=%s"
   await vi.waitFor(() => expect(document.activeElement).toBe(hidden ? fallback : opener))
 })
 
+it.each(["mounted", "unmounted"] as const)("returns focus to the launcher after a docked collapse: %s", async (mode) => {
+  const [visible, setVisible] = createSignal(true)
+  const workbench = () => <RightWorkbench docked visible={visible()} activeTab="inspector" openToolTabs={["inspector"]}
+    onTabChange={() => {}} onToolClose={() => {}} onClose={() => setVisible(false)}
+    inspector={null} review={null} subagents={null} browser={null} />
+  const { host } = mount({}, () => <><button aria-controls="right-workbench">Open workbench</button>
+    <Show when={mode === "mounted" || visible()}>{workbench()}</Show></>)
+  const launcher = host.querySelector<HTMLButtonElement>('[aria-controls="right-workbench"]')!
+  const collapse = button(host.querySelector("#right-workbench")!, "收起工作面板")
+  dispatch(() => { collapse.focus(); collapse.click() })
+  expect(visible()).toBe(false)
+  await vi.waitFor(() => expect(document.activeElement).toBe(launcher))
+})
+
+it("leaves an unrelated control focused when the docked workbench collapses", async () => {
+  const [visible, setVisible] = createSignal(true)
+  const { host } = mount({}, () => <>
+    <button aria-controls="right-workbench">Open workbench</button>
+    <button data-unrelated onClick={() => setVisible(false)}>Unrelated action</button>
+    <RightWorkbench docked visible={visible()} activeTab="inspector" openToolTabs={["inspector"]}
+      onTabChange={() => {}} onToolClose={() => {}} onClose={() => setVisible(false)}
+      inspector={null} review={null} subagents={null} browser={null} />
+  </>)
+  const unrelated = host.querySelector<HTMLButtonElement>("[data-unrelated]")!
+  dispatch(() => { unrelated.focus(); unrelated.click() })
+  expect(visible()).toBe(false)
+  await frame()
+  expect(document.activeElement).toBe(unrelated)
+})
+
 it("keeps the real model popover usable across workbench sizes and repeated focus cycles", async () => {
   const close = vi.fn()
   const [docked, setDocked] = createSignal(true)

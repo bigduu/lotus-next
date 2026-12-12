@@ -1,5 +1,5 @@
 import { useTabsContext, type TabsContextValue } from "@kobalte/core/tabs"
-import { createContext, createEffect, createMemo, createSignal, For, onSettled, Show, useContext, type Accessor } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, useContext, type Accessor } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { DragDropManager } from "@dnd-kit/dom"
 import { isSortable, Sortable } from "@dnd-kit/dom/sortable"
@@ -149,6 +149,34 @@ export function RightWorkbenchSurface(props: WorkbenchSurfaceProps) {
       }
     },
   )
+
+  // A non-modal collapse hides the pane while focus is still inside it, so the
+  // browser drops focus to the body. Modal dismissal returns to its own opener
+  // above; the docked pane hands focus back to the launcher that owns it.
+  const returnDockedFocus = (element: HTMLElement | undefined) => {
+    const scope = props.focusScopeKey
+    const currentScope = props.getCurrentFocusScope
+    const frame = requestAnimationFrame(() => {
+      if (!pageVisible() || modal() || (currentScope && currentScope() !== scope)) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== document.body && !element?.contains(active)) return
+      const launcher = document.querySelector<HTMLElement>('[aria-controls="right-workbench"]')
+      if (canRestoreFocus(launcher)) launcher.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }
+  createEffect(() => ({ open: visible(), modal: modal(), element: panel() }), (state, previous) => {
+    if (!previous?.open || state.open || previous.modal) return
+    return returnDockedFocus(state.element)
+  })
+  onCleanup(() => {
+    // The pane can be removed in the same update that hides it, before the
+    // effect above observes the closed state.
+    const element = panel()
+    const orphaned = document.activeElement === document.body || element?.contains(document.activeElement) === true
+    if (!orphaned || !pageVisible()) return
+    returnDockedFocus(element)
+  })
 
   createEffect(
     () => [modal() && !props.interactionSuspended, panel()] as const,
