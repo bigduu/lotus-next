@@ -107,6 +107,7 @@ export const uiZhCn = {
   "discussion_session_narrow": "按标题、项目或分区缩小范围，也可以继续翻页。",
   "discussion_session_create_destination": "新建位置：{{v0}}",
   "discussion_mark_read": "标为已读",
+  "discussion_earlier_unread_gap": "更早的消息可能还没读完。",
   "discussion_session_project": "项目",
   "discussion_session_section": "分区",
   "discussion_session_no_project": "不指定项目",
