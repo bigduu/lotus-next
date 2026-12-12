@@ -801,7 +801,14 @@ export function Sidebar(props: Props) {
       }) : sessions
     }
     const DropTarget = drag?.Target ?? StaticDropTarget
-    const context = createSidebarContextMenu(() => Boolean(project()))
+    // A manifest update must not remount the focused Project actions.
+    const hasProject = createMemo(() => Boolean(project()))
+    const wrapProjectHeader = (header: JSX.Element) => (
+      <DropTarget target={{ projectId: group().key, sectionId: null }}
+        disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
+        class="rounded-md feedback-motion switch-feedback">{header}</DropTarget>
+    )
+    const context = createSidebarContextMenu(hasProject)
     let openWorkAfterMenu: string | undefined
     const onProjectMenuClosed = () => {
       const id = openWorkAfterMenu
@@ -828,9 +835,7 @@ export function Sidebar(props: Props) {
       <Disclosure label={group().label} expanded={expanded()} disabled={!!query()} onToggle={toggle}
         projectId={project()?.id} projectBusy={props.sections.busy().has(group().key)} contextMenu={context}
         detail={countLabel()} stackedDetail={discussionCount() > 0}
-        wrapHeader={project() ? (header) => <DropTarget target={{ projectId: group().key, sectionId: null }}
-          disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
-          class="rounded-md feedback-motion switch-feedback">{header}</DropTarget> : undefined}
+        wrapHeader={hasProject() ? wrapProjectHeader : undefined}
         actions={<Show when={project()}>{(current) => <>
           <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
             aria-controls={props.activeProjectWorkId === current().id ? "project-work-pane" : undefined}
