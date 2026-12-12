@@ -260,8 +260,9 @@ test("discussion and ordinary session use the same leading unread dot", async ({
     discussion.getByText("发布交接", { exact: true }).boundingBox(),
     session.getByText("待查看会话", { exact: true }).boundingBox(),
   ])
-  expect(discussionDotBox!.width).toBe(sessionDotBox!.width)
-  expect(discussionDotBox!.height).toBe(sessionDotBox!.height)
+  // The sliding drawer can introduce subpixel rounding in Chromium's viewport coordinates.
+  expect(discussionDotBox!.width).toBeCloseTo(sessionDotBox!.width, 2)
+  expect(discussionDotBox!.height).toBeCloseTo(sessionDotBox!.height, 2)
   expect(discussionDotBox!.x + discussionDotBox!.width / 2).toBeLessThan(discussionTitle!.x)
   expect(sessionDotBox!.x + sessionDotBox!.width / 2).toBeLessThan(sessionTitle!.x)
 })

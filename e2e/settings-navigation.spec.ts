@@ -505,6 +505,7 @@ test("finds settings by name or hint, keeps the active editor and restores the c
   const search = settings.getByRole("textbox", { name: "搜索设置" })
   await expect(settings.getByText("已聚焦", { exact: true })).toBeAttached()
   await search.fill("不存在的分类")
+  await expect(settings.locator(".settings-search")).toHaveCSS("box-shadow", /4px/)
   await expect(settings.getByText("没有匹配的选项")).toBeVisible()
   await search.press("Escape")
   await expect(search).toHaveValue("")

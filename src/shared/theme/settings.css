@@ -40,6 +40,7 @@ body[data-vdi-safe="true"] .motion-content-enter { animation: none; }
 }
 
 .settings-search:focus-within { border-color: var(--focus-ring); }
+.settings-search:has(input:focus-visible) { box-shadow: var(--focus-shadow); }
 .settings-search input { width: 100%; min-width: 0; color: var(--foreground); }
 .settings-search input:focus-visible { box-shadow: none; }
 .settings-search input::placeholder { color: var(--muted-foreground); }
@@ -96,6 +97,9 @@ body[data-vdi-safe="true"] .motion-content-enter { animation: none; }
   background: var(--accent);
   color: var(--foreground);
   font-weight: 600;
+}
+
+.settings-nav-item[aria-current="page"]:not(:focus-visible) {
   box-shadow: inset 3px 0 var(--primary);
 }
 

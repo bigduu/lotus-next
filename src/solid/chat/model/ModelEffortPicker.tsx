@@ -133,7 +133,7 @@ export function ModelEffortPicker(props: {
       <PopoverTrigger type="button" data-testid="model-effort-picker" aria-label={text("model_and_reasoning_effort")}
         aria-describedby={`${pickerId}-model${providerDescription() ? ` ${pickerId}-provider` : ""} ${pickerId}-effort`}
         title={`${modelText()} · ${currentLabel()}`} aria-disabled={!open() && triggerDisabled() ? "true" : undefined}
-        class={cn("model-effort-trigger aria-disabled:cursor-not-allowed aria-disabled:opacity-50", composerControlClassName)}>
+        class={cn("model-effort-trigger aria-disabled:cursor-not-allowed aria-disabled:opacity-50", composerControlClassName, "gap-1 px-1")}>
         {/* In a single visible line, wrap a long namespace below the model name.
             Keep the complete identifier in the title and accessible description. */}
         <span id={`${pickerId}-model`} aria-label={modelText()} class="flex h-5 min-w-0 overflow-hidden text-left"

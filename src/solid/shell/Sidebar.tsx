@@ -797,7 +797,9 @@ export function Sidebar(props: Props) {
             aria-current={navigation().selected === binding().group_id ? "page" : undefined}
             aria-describedby={unread() ? unreadId : undefined}
             onClick={() => navigation().onSelect(binding())}
-            style={navigation().selected === binding().group_id ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
+            style={navigation().selected === binding().group_id
+              ? { "background-image": "linear-gradient(to right, var(--sidebar-primary) 3px, transparent 3px)" }
+              : undefined}
             class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
@@ -1056,7 +1058,7 @@ export function Sidebar(props: Props) {
       >
         <div class="flex shrink-0 items-center gap-2 px-4 py-3">
           <BrandMark class="size-7" />
-          <span class="flex-1 text-base font-semibold tracking-tight">Bodhi</span>
+          <span data-slot="sidebar-title" class="flex-1 text-base font-semibold tracking-tight">Bodhi</span>
           <Button size="icon" variant="ghost" class="size-8 text-muted-foreground"
             aria-label={text("collapse_sidebar_bb0b6e36")} onClick={() => props.mobile ? props.onDismiss() : props.onToggleCollapse()}>
             <Show when={props.mobile} fallback={<PanelLeftClose class="size-4" />}><X class="size-4" /></Show>
@@ -1109,7 +1111,7 @@ export function Sidebar(props: Props) {
               onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
               onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
-              class="border-border bg-background py-1.5 pl-8 pr-7 shadow-none" />
+              class="border-border bg-background py-1.5 pl-8 pr-8 shadow-none" />
             <Show when={search()}>
               <button type="button" onClick={clearSearch} aria-label={text("clear_bce23772")}
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">

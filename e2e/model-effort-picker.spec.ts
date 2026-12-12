@@ -257,7 +257,7 @@ test("short model and effort labels align with the composer toolbar without a sp
     const composer = trigger.closest("[data-composer-surface]")!
     const permission = composer.querySelector('[aria-haspopup="listbox"][data-slot="select-trigger"]')!
     const send = composer.querySelector('button[aria-label="发送消息"]')!
-    const [model, effort] = [...trigger.querySelectorAll("span")]
+    const [model, effort] = [...trigger.querySelectorAll(":scope > span")]
     const text = trigger.ownerDocument.createRange()
     text.selectNodeContents(model)
     const center = (element: { getBoundingClientRect(): { y: number; height: number } }) => {

@@ -619,7 +619,8 @@ export function ComposerPanel(props: {
             if (event.currentTarget.files) void addFiles(event.currentTarget.files)
             event.currentTarget.value = ""
           }} />
-          <div class="flex min-w-0 flex-wrap items-center gap-1" style={{ flex: "1 1 auto" }}>
+          <div class="flex min-w-0 flex-wrap items-center gap-1"
+            style={{ flex: compactToolbar() ? "1 0 100%" : "1 1 auto" }}>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
               {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}
             </Show>
