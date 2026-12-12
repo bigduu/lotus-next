@@ -886,8 +886,11 @@ export const uiEnUs = {
   // An unknown state must never read as a proven merge.
   "worktree_state_merged": "Merged into {{base}}",
   "worktree_state_in_progress": "Unmerged vs. {{base}}",
-  "worktree_state_primary": "Project checkout",
-  "worktree_state_unknown": "Merge target unreadable",
+  "worktree_state_primary": "Checkout",
+  "worktree_state_unknown": "Merge state unknown",
+  "worktree_state_main_checkout": "Main checkout",
+  "worktree_state_base_tip": "Worktree at {{base}}",
+  "worktree_state_base": "base branch",
   "worktrees_description": "Manage repository checkouts and open one for a new session.",
   "worktrees_global_root": "Default worktree directory",
   "worktrees_root_hint": "Choose an existing directory on the backend host. Changes apply to worktrees created here; existing checkouts stay in place. An unavailable directory returns an error.",
