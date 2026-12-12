@@ -128,6 +128,21 @@ describe("input draft revision ownership", () => {
     expect(store.getState().inputStates["acknowledged-session"].content).toBe("newer draft")
   })
 
+  it("moves a later image edit with its text and never replaces a destination image", () => {
+    const store = createHarness()
+    const image = { id: "photo", name: "photo.png", size: 1, type: "image/png", base64: "AA==" }
+    store.getState().setInputContent("", "edited during submission")
+    store.getState().setAttachments("", [image])
+    const revision = store.getState().getInputState("").contentRevision
+    store.getState().setAttachments("target", [{ ...image, id: "other" }])
+    expect(store.getState().moveInputContentIfRevision("", revision, "target")).toBe(false)
+    expect(store.getState().getInputState("target").attachments[0].id).toBe("other")
+    store.getState().setAttachments("target", [])
+    expect(store.getState().moveInputContentIfRevision("", revision, "target")).toBe(true)
+    expect(store.getState().getInputState("target")).toMatchObject({ content: "edited during submission", attachments: [image] })
+    expect(store.getState().getInputState("")).toMatchObject({ content: "", attachments: [] })
+  })
+
   it("does not reuse an old revision after the input state is cleared and recreated", () => {
     const store = createHarness()
     store.getState().setInputContent("session", "old draft")

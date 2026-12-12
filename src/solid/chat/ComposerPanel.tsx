@@ -430,13 +430,13 @@ export function ComposerPanel(props: {
       const latest = appStore.getState()
       if (images.length && latest.getInputState(key).attachments === submittedAttachments) latest.setAttachments(key, [])
       const cleared = latest.setInputContentIfRevision(key, draft.contentRevision, "")
-      const remainingImages = latest.getInputState(key).attachments.length > 0
-      if (!cleared && result.navigated && key !== result.sessionId && !(quick && remainingImages)) {
-        latest.moveInputContentIfRevision(key, latest.inputStates[key]?.contentRevision ?? 0, result.sessionId)
+      const afterAck = latest.getInputState(key)
+      if (result.navigated && key !== result.sessionId && (!cleared || afterAck.attachments.length)) {
+        latest.moveInputContentIfRevision(key, afterAck.contentRevision, result.sessionId)
       }
       if (quick) {
         const remaining = latest.getInputState(key)
-        sessionCreated(result.sessionId, !!remaining.content || remainingImages)
+        sessionCreated(result.sessionId, !!remaining.content || remaining.attachments.length > 0)
       }
       if (result.navigated && key !== result.sessionId) {
         if (draft.thinkingModeRevision !== undefined) latest.clearInputThinkingModeIfRevision(key, draft.thinkingModeRevision)
