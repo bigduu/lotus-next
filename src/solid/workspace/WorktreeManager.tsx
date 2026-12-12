@@ -12,6 +12,7 @@ import { Button } from "../ui/button"
 import { Input } from "../ui/input"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { SearchablePicker } from "../ui/searchable-picker"
+import { Skeleton } from "../ui/skeleton"
 import { Switch } from "../ui/switch"
 import { projectPickerOption, repositoryPickerOption } from "./pickerOptions"
 import { effectiveWorktreeRoot, WorktreeDestination } from "./WorktreeDestination"
@@ -55,6 +56,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   const selectedProject = createMemo(() => projects()[selectedProjectId()])
   const defaultRoot = createMemo(() => effectiveWorktreeRoot(listing(), preferences()))
   const root = () => checkoutRoot() ?? defaultRoot()?.path ?? ""
+  const showInventory = () => Boolean(selectedProjectId() && (loading() || listing()))
   const preferenceDisabled = () => loading() || busy() || !preferences()
   let contextVersion = 0
   let actionInFlight = false
@@ -216,7 +218,8 @@ export function WorktreeManager(props: WorktreeManagerProps) {
         <Show when={createdPath()}>{(path) => (
           <p role="status" class="break-all text-sm">{text("worktrees_created", { path: path() })}</p>
         )}</Show>
-        <div class="min-h-0 space-y-4 overflow-y-auto pr-1" style={{ "max-height": "70dvh" }}>
+        <div class="min-h-0 space-y-4 overflow-y-auto pr-1"
+          style={{ "max-height": "70dvh", height: showInventory() ? "70dvh" : undefined }}>
           <section class="space-y-2 rounded-md border p-3">
             <WorktreeRootField id="worktree-global-root" label={text("worktrees_global_root")} value={globalRoot()}
               disabled={preferenceDisabled()} onChange={setGlobalRoot} placeholder="/Volumes/External/worktree">
@@ -252,15 +255,37 @@ export function WorktreeManager(props: WorktreeManagerProps) {
               </div>
             </Show>
           </section>
-          <Show when={loading()}><p role="status">{text("loading_4927a53b")}</p></Show>
+          <Show when={showInventory()}>
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-medium">{text("worktrees_repositories")}</h3>
+              <Button variant="ghost" size="sm" disabled={loading() || busy()} onClick={() => void run(refresh)}>
+                <RefreshCw class="size-4" />{text("worktrees_refresh")}
+              </Button>
+            </div>
+          </Show>
+          <Show when={loading()}>
+            <div role="status">
+              <span class="sr-only">{text("loading_4927a53b")}</span>
+              <Show when={selectedProjectId()} fallback={<Skeleton aria-hidden="true" class="bg-muted-foreground/20 h-4 w-1/3" />}>
+                <div aria-hidden="true" class="space-y-4">
+                  <For each={[0, 1, 2]}>{() => (
+                    <div class="space-y-2 rounded-md border p-3">
+                      <Skeleton class="bg-muted-foreground/20 h-4 w-1/3" />
+                      <div class="flex items-center justify-between gap-2 border-t pt-2">
+                        <div class="flex-1 space-y-2">
+                          <Skeleton class="bg-muted-foreground/20 h-4 w-1/2" />
+                          <Skeleton class="bg-muted-foreground/20 h-3 w-3/4" />
+                        </div>
+                        <Skeleton class="bg-muted-foreground/20 h-8 w-24" />
+                      </div>
+                    </div>
+                  )}</For>
+                </div>
+              </Show>
+            </div>
+          </Show>
           <Show when={listing()}>{(current) => (
             <>
-              <div class="flex items-center justify-between">
-                <h3 class="text-sm font-medium">{text("worktrees_repositories")}</h3>
-                <Button variant="ghost" size="sm" disabled={busy()} onClick={() => void run(refresh)}>
-                  <RefreshCw class="size-4" />{text("worktrees_refresh")}
-                </Button>
-              </div>
               <For each={current().repositories} keyed={(repo) => repo.path} fallback={
                 <p class="text-sm text-muted-foreground">{text("worktrees_no_repositories")}</p>
               }>{(repo) => (

@@ -86,9 +86,27 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
     }
     await entry.click()
   }
+  let releaseInventory!: () => void
+  const held = new Promise<void>((resolve) => { releaseInventory = resolve })
+  await page.route("**/api/v1/projects/project-a/worktrees", async (route) => {
+    await held
+    await route.fallback()
+  }, { times: 1 })
   await openManager()
   const dialog = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+  const height = () => dialog.evaluate((node) => node.offsetHeight)
+  await expect(dialog.getByRole("status")).toContainText("加载中")
+  const refresh = dialog.getByRole("button", { name: "刷新", exact: true })
+  await expect(dialog.getByRole("heading", { name: "仓库与 worktree" })).toBeVisible()
+  await expect(refresh).toBeDisabled()
+  await expect(dialog.getByRole("status").locator('[data-slot="skeleton"]').first()).toBeVisible()
+  const pendingHeight = await height()
+  await page.screenshot({ path: info.outputPath("inventory-pending.png"), animations: "disabled" })
+  releaseInventory()
   await expect(dialog.getByRole("article", { name: "/repo/zenith", exact: true })).toContainText("有未提交修改")
+  await expect(refresh).toBeEnabled()
+  expect(await height()).toBe(pendingHeight)
+  await expect(dialog.locator('[data-slot="skeleton"]')).toHaveCount(0)
   await expect(dialog.getByText("Repository discovery reached its depth limit", { exact: true })).toBeVisible()
   await dialog.getByRole("article", { name: "/repo/tools", exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath("project-child-repositories.png"), fullPage: true, animations: "disabled" })

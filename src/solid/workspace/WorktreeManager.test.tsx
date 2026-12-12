@@ -74,6 +74,34 @@ afterEach(() => {
   vi.resetAllMocks()
 })
 
+it("reserves repository rows while loading and removes them on failure", async () => {
+  let fail!: (error: Error) => void
+  mocks.list.mockReturnValueOnce(new Promise((_, reject) => { fail = reject }))
+  await mount()
+  const status = document.querySelector('[role="status"]')!
+  expect(status.querySelector(".sr-only")?.textContent).toContain("加载中")
+  expect(status.querySelectorAll('[aria-hidden="true"] [data-slot="skeleton"]').length).toBeGreaterThan(1)
+  expect(buttons("刷新")[0]?.disabled).toBe(true)
+  expect(document.querySelector("form")).toBeNull()
+  await settle(() => fail(new Error("Inventory unavailable")))
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("Inventory unavailable")
+  expect(document.querySelector('[data-slot="skeleton"]')).toBeNull()
+  expect(buttons("刷新")).toHaveLength(0)
+})
+
+it("does not present repository placeholders when only preferences are loading", async () => {
+  appStore.setState({ projects: {} })
+  let finish!: () => void
+  mocks.preferences.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ project_roots: {} }) }))
+  await mount()
+  expect(document.querySelector('[role="status"]')).not.toBeNull()
+  expect(document.body.textContent).not.toContain("仓库与 worktree")
+  expect(buttons("刷新")).toHaveLength(0)
+  expect(mocks.list).not.toHaveBeenCalled()
+  await settle(finish)
+  expect(document.querySelector('[role="status"]')).toBeNull()
+})
+
 it("shows native status and sessions, then creates in the explicit one-off root without saving it", async () => {
   await mount()
   expect(document.body.textContent).toContain("有未提交修改")
