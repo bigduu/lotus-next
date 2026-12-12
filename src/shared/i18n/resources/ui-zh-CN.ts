@@ -1573,6 +1573,7 @@ export const uiZhCn = {
   "remove_image_86d72aab": "移除图片",
   "messages_4da199fa": "消息",
   "enter_to_send_shift_enter_for_a_new_line_b6153e81": "Enter 发送，Shift+Enter 换行",
+  "composer_interject_placeholder": "输入消息，发送后将插话…",
   "type_a_message_to_add_to_the_queue_38c6f67b": "输入消息，发送后加入队列…",
   "send_a_message_ae2f86f0": "发送消息…",
   "estimated_from_streamed_text_not_used_for_billing_1de5fc8d": "根据流式文本估算，不用于计费",
