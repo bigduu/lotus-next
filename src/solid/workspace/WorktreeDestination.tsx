@@ -40,18 +40,20 @@ export function WorktreeDestination(props: {
   root: string
   name: string
   defaultRoot: EffectiveRoot
+  oneOff?: boolean
   disabled?: boolean
   onUseDefault: (path: string) => void
 }) {
   const text = createUiText()
+  const oneOff = () => props.oneOff ?? (props.root !== props.defaultRoot?.path)
   return <div class="space-y-1 rounded-lg bg-muted/60 p-2.5 text-xs">
     <p class="font-medium">{text("chat_worktree_target")}</p>
     <p class="break-all font-mono" data-worktree-target>{destinationPath(props.root, props.name) ?? text("chat_worktree_target_empty")}</p>
-    <Show when={props.root.trim() && props.root !== props.defaultRoot?.path}>
+    <Show when={props.root.trim() && oneOff()}>
       <p class="text-muted-foreground">{text("worktrees_root_checkout_only")}</p>
     </Show>
     <WorktreeDefaultRoot root={props.defaultRoot} />
-    <Show when={props.defaultRoot && props.root !== props.defaultRoot.path ? props.defaultRoot : null}>
+    <Show when={oneOff() ? props.defaultRoot : null}>
       {(root) => <Button type="button" variant="outline" size="sm" disabled={props.disabled}
         onClick={() => props.onUseDefault(root().path)}>{text("worktrees_use_default_root")}</Button>}
     </Show>

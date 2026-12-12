@@ -11,6 +11,7 @@ export function ProjectManagerEntry(props: {
   active: boolean
   unread: boolean
   running: boolean
+  activityUnconfirmed?: boolean
   disabled: boolean
   onOpen: () => Promise<void>
 }) {
@@ -18,7 +19,8 @@ export function ProjectManagerEntry(props: {
   const statusId = createUniqueId()
   const [opening, setOpening] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
-  const status = () => opening() ? text("loading_4927a53b") : props.running ? text("running_1f0eb99b")
+  const status = () => opening() ? text("loading_4927a53b")
+    : props.running ? text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")
     : props.unread ? text("unread_messages_519491f4") : ""
 
   const open = async () => {
@@ -43,7 +45,9 @@ export function ProjectManagerEntry(props: {
         onClick={() => { void open() }}
         class={cn("flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring",
           props.active && "bg-sidebar-accent", (props.active || props.unread) && "font-medium")}>
-        {opening() || props.running ? <SessionRunningIndicator /> : <MessageSquare aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />}
+        {opening() || props.running
+          ? <SessionRunningIndicator unconfirmed={!opening() && props.activityUnconfirmed} />
+          : <MessageSquare aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />}
         <span class="min-w-0 flex-1 truncate">{text("project_manager_chat")}</span>
         <Show when={props.unread}><span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-primary" /></Show>
       </button>

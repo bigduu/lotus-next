@@ -22,6 +22,7 @@ interface Props {
   unread: boolean
   busy: boolean
   running: boolean
+  activityUnconfirmed?: boolean
   disabled: boolean
   onSelect: () => void
   onRename: (id: string, title: string) => void | Promise<void>
@@ -47,7 +48,8 @@ export function SupervisorEntry(props: Props) {
 
   const title = () => props.chat?.title?.trim() || "Supervisor"
   const failed = () => !!props.chat && !props.running && props.chat.lastRunStatus === "error"
-  const status = () => props.running ? text("running_1f0eb99b") : props.unread ? text("unread_messages_519491f4") : ""
+  const status = () => props.running ? text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")
+    : props.unread ? text("unread_messages_519491f4") : ""
   const focusMenu = () => menuTrigger?.focus({ preventScroll: true })
   const changeMenu = (open: boolean) => {
     setMenuOpen(open)
@@ -126,7 +128,7 @@ export function SupervisorEntry(props: Props) {
           class={cn("min-w-0 flex-1 justify-start gap-2", props.unread && "font-semibold")} onClick={props.onSelect}>
           <span class="flex size-4 shrink-0 items-center justify-center">
             <Show when={props.running} fallback={<CircleDot class="size-4" aria-hidden="true" />}>
-              <SessionRunningIndicator />
+              <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             </Show>
           </span>
           <span class="min-w-0 flex-1 truncate text-left" title={title()}>{title()}</span>
