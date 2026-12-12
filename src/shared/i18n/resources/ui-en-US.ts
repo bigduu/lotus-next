@@ -1149,6 +1149,7 @@ export const uiEnUs = {
   "turn_token_count_other": "{{count, number}} tokens",
   "sidebar_create_section": "Create section",
   "project_browse_categories": "Browse session categories",
+  "quick_moved": "The created session moved. Your task has not been sent there.",
   "quick_open": "Keep draft and open created session",
   "quick_task": "Quick task",
   "quick_start": "Create and start",

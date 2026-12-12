@@ -1044,7 +1044,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (booted) void appStore.getState().loadProjects().catch(openError)
   })
 
-  const select = async (id: string, messageId?: string, categoryProjectId?: string) => {
+  const select = async (id: string, messageId?: string, categoryProjectId?: string | null) => {
     const version = ++navigationVersion
     const revealToken = ++historyRevealToken
     setHistoryReveal(undefined)
@@ -1056,15 +1056,21 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
     }
     // Search and Project category reads can be newer than the global sidebar index.
-    if ((messageId || categoryProjectId) && !selectSessionById(id)(appStore.getState())) {
+    const scoped = categoryProjectId !== undefined
+    const cached = selectSessionById(id)(appStore.getState())
+    if (scoped && cached && (cached.config.projectId ?? null) !== categoryProjectId) {
+      await appStore.getState().refreshChatsNow()
+      if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
+    }
+    if ((messageId || scoped) && !cached) {
       const restored = await appStore.getState().restoreSession(id)
       if (version !== navigationVersion || revealToken !== historyRevealToken
         || previousSession !== appStore.getState().currentSessionId) return
-      if (!restored) throw new Error(text(categoryProjectId ? "project_category_session_gone" : "session_content_search_message_unavailable"))
+      if (!restored) throw new Error(text(scoped ? "project_category_session_gone" : "session_content_search_message_unavailable"))
     }
-    if (categoryProjectId) {
+    if (scoped) {
       const session = selectSessionById(id)(appStore.getState())
-      if (session?.kind !== "root" || session.config.projectId !== categoryProjectId) {
+      if (session?.kind !== "root" || (session.config.projectId ?? null) !== categoryProjectId) {
         throw new Error(text("project_category_session_gone"))
       }
     }
@@ -1278,9 +1284,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   let submitQuick: (() => void) | undefined
   const [startingQuick, setStartingQuick] = createSignal(false)
   const [quickBusy, setQuickBusy] = createSignal(false)
-  const quickProject = () => newSession()?.projectId ?? (retainDraft() ? null : chat.currentChat?.config.projectId ?? null)
-  const quickMembership = createMemo(() => chat.chats.filter((item) => item.config.projectId === quickProject())
-    .map((item) => JSON.stringify([item.id, item.category])).join(","))
+  const quickProject = createMemo(() => {
+    if (newSession() || retainDraft()) return newSession()?.projectId ?? null
+    if (projectWorkFull()) return projectWork()?.id ?? null
+    const discussion = activeDiscussion()
+    if (discussion) return discussionProjectId(discussion, (id) => chat.chats.find((item) => item.id === id)) ?? null
+    return chat.currentChat?.config.projectId ?? null
+  })
+  const quickMembership = createMemo(() => {
+    const id = quickProject()
+    if (!quickSupported || !id) return ""
+    return JSON.stringify(chat.chats.filter((item) => item.kind === "root" && item.config.projectId === id)
+      .map((item) => [item.id, item.category]))
+  })
   const chooseQuick = (id: string, choice: TaskChoice) => {
     if (chat.submissionPending || startingQuick() || quickBusy()) return
     const previous = newSession()
@@ -1872,10 +1888,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               const intent = currentSession() ? null : newSession()
               const revision = appStore.getState().getInputState("").contentRevision
               const guideAtSubmission = guideNeedsFirstMessage() ? onboardingVisit : null
-              return (id) => {
+              return (id, keepDraft) => {
                 const state = appStore.getState()
                 const edited = state.getInputState("").contentRevision !== revision
-                sessionCreated(id, intent, edited && state.currentSessionId !== id)
+                sessionCreated(id, intent, keepDraft ?? (edited && state.currentSessionId !== id))
                 if (guideAtSubmission === onboardingVisit && guideNeedsFirstMessage() && currentSession() === id) {
                   setOnboardingStep("sessions")
                 }

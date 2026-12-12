@@ -1856,3 +1856,66 @@ test("Quick task preserves a rejected draft, bypasses classification for null an
   expect(suggestions).toBe(0)
   expect(observation.pageErrors).toEqual([])
 })
+
+test("Quick task clears an acknowledged worktree draft without taking back the current chat", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "simultaneous sidebar and composer")
+  const { backend, fixtureSessions } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  const owner = backend.projects[alphaId]
+  owner.new_chat_worktree = true
+  const path = "/prepared/worktree"
+  const created = { ...fixtureSessions[0]!, id: "prepared", root_session_id: "prepared", category: null, workspace_path: path }
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.route("**/api/v1/projects/project-alpha/worktrees*", (route) => route.fulfill({
+    json: route.request().method() === "POST" ? { path, project_owned_at_revision: owner.revision }
+      : { project_id: alphaId, default_root: "/prepared", repositories: [{ path: owner.project_path, error: null, worktrees: [] }] },
+  }))
+  await page.route("**/api/v1/sessions", (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    expect(route.request().postDataJSON()).toMatchObject({ workspace_path: path, project_id: alphaId, category: null })
+    fixtureSessions.push(created)
+    return route.fulfill({ status: 201, json: { session: created } })
+  })
+  const sends: ChatRequest[] = []
+  await page.route("**/api/v1/chat", async (route) => {
+    sends.push(route.request().postDataJSON())
+    await pending
+    await route.fulfill({ json: { session_id: created.id, status: "started" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  const entry = page.locator("[data-quick-task]")
+  await entry.getByRole("button", { name: "任务分类" }).click()
+  await page.getByRole("listbox", { name: "任务分类" }).getByText("未分类", { exact: true }).click()
+  const field = entry.getByRole("textbox", { name: "快速任务" })
+  await field.fill("prepared task")
+  await field.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  await row(project(page, betaId), "beta-session").getByRole("button", { name: "Beta independent", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  release()
+  await expect(field).toBeEnabled()
+  await expect(field).toHaveValue("")
+  await expect(entry).toContainText("Project Beta")
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  expect(sends[0]).toMatchObject({ message: "prepared task", session_id: created.id })
+})
+
+test("Quick task takes the foreground Project when the previous chat is hidden", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "narrow desktop with full-page Work board")
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  const entry = page.locator("[data-quick-task]")
+  await expect(entry).toContainText("Project Alpha")
+  await page.getByRole("button", { name: "Project Beta 看板", exact: true }).click()
+  await expect(page.locator("#project-work-pane")).toBeVisible()
+  await expect(entry).toContainText("Project Beta")
+  await entry.getByRole("textbox", { name: "快速任务" }).fill("Keep Beta")
+  await page.getByRole("button", { name: "Project Beta 看板", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await expect(entry).toContainText("Project Beta")
+})

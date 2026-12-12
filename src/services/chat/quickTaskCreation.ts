@@ -74,9 +74,13 @@ export async function freezeQuickTask(request: ChatRequest, intent: Classificati
 /** A status read can report a Root that was moved after creation. Never send to a different owner. */
 function confirm(attempt: QuickTaskAttempt, session: SessionSummary | undefined) {
   if (!session || session.kind !== "root" || !session.id?.trim() || session.root_session_id !== session.id ||
-    session.parent_session_id || session.project_id !== attempt.payload.project_id ||
-    session.category !== attempt.payload.category || (attempt.session && attempt.session.id !== session.id)) throw uncertainCreation()
+    session.parent_session_id || (attempt.session && attempt.session.id !== session.id)) throw uncertainCreation()
+  // The operation succeeded even if a second client already changed the destination.
+  // Keep that identity available to open explicitly, without delivering the task there.
   attempt.session = session
+  if (session.project_id !== attempt.payload.project_id || session.category !== attempt.payload.category) {
+    throw new Error(uiText("quick_moved"))
+  }
   return session
 }
 
@@ -101,10 +105,9 @@ export async function resolveQuickTask(attempt: QuickTaskAttempt): Promise<Sessi
   requireBackend(attempt.backend)
   const first = !attempt.submitted
   attempt.submitted = true
+  let response
   try {
-    const response = await agentClient.createSession(attempt.payload, attempt.key)
-    requireBackend(attempt.backend)
-    return confirm(attempt, response?.session)
+    response = await agentClient.createSession(attempt.payload, attempt.key)
   } catch (error) {
     if (first && isApiError(error) && [400, 401, 403, 404, 422].includes(error.status)) {
       throw new CreationRejected(error.message)
@@ -114,4 +117,11 @@ export async function resolveQuickTask(attempt: QuickTaskAttempt): Promise<Sessi
     if (session) return session
     throw uncertainCreation()
   }
+  requireBackend(attempt.backend)
+  if (!response?.session?.id) {
+    const recovered = await readCreation(attempt)
+    if (recovered) return recovered
+    throw uncertainCreation()
+  }
+  return confirm(attempt, response.session)
 }

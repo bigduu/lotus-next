@@ -1147,6 +1147,7 @@ export const uiZhCn = {
   "turn_token_count_other": "{{count, number}} 个 token",
   "sidebar_create_section": "创建分区",
   "project_browse_categories": "按分类浏览会话",
+  "quick_moved": "已创建的会话被移到其他项目或分类，任务尚未发送到新位置。",
   "quick_open": "保留草稿并打开已创建的会话",
   "quick_task": "快速任务",
   "quick_start": "创建并开始",

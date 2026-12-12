@@ -78,7 +78,7 @@ export function ComposerPanel(props: {
   reference: { work_id: string; id: string; title: string } | null
   onClearReference: () => void
   canSendIngress: boolean
-  captureSessionCreated: () => (sessionId: string) => void
+  captureSessionCreated: () => (sessionId: string, keepDraft?: boolean) => void
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
@@ -421,15 +421,22 @@ export function ComposerPanel(props: {
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
-      if (!key) sessionCreated(result.sessionId)
-      if (origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
+      if (!key && !quick) sessionCreated(result.sessionId)
+      // Quick drafts stay in the sidebar after navigation. Clear acknowledged revisions
+      // even if the originating prepared worktree is no longer the active view.
+      if (!quick && origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
       if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
       const latest = appStore.getState()
       if (images.length && latest.getInputState(key).attachments === submittedAttachments) latest.setAttachments(key, [])
       const cleared = latest.setInputContentIfRevision(key, draft.contentRevision, "")
-      if (!cleared && result.navigated && key !== result.sessionId) {
+      const remainingImages = latest.getInputState(key).attachments.length > 0
+      if (!cleared && result.navigated && key !== result.sessionId && !(quick && remainingImages)) {
         latest.moveInputContentIfRevision(key, latest.inputStates[key]?.contentRevision ?? 0, result.sessionId)
+      }
+      if (quick) {
+        const remaining = latest.getInputState(key)
+        sessionCreated(result.sessionId, !!remaining.content || remainingImages)
       }
       if (result.navigated && key !== result.sessionId) {
         if (draft.thinkingModeRevision !== undefined) latest.clearInputThinkingModeIfRevision(key, draft.thinkingModeRevision)

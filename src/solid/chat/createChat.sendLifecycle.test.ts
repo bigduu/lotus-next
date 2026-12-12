@@ -866,6 +866,21 @@ describe("quick task creation and first message", () => {
     expect(agentClient.sendMessage).toHaveBeenCalledTimes(current ? 1 : 0)
   })
 
+  it("offers the confirmed Root after another client moved it without sending to the new owner", async () => {
+    const session = { ...details("a", "moved"), project_id: "b" }
+    const create = vi.spyOn(agentClient, "createSession").mockRejectedValue(new NetworkRequestError())
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ status: "succeeded", session })
+    const { chat } = await mount()
+    await settleChat(async () => {
+      const result = await chat.send("draft", { projectId: "a", quickTask: { kind: "fixed", category: "*" } })
+      expect(result.kind).toBe("blocked")
+    })
+    expect(chat.quickFeedback?.created).toBe(true)
+    expect(chat.takeCreatedTask()).toEqual({ id: "a", project: "b" })
+    expect(agentClient.sendMessage).not.toHaveBeenCalled()
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
   it("keeps message delivery distinct from creation when the chat response is lost", async () => {
     const session = details("a", "*")
     const create = vi.spyOn(agentClient, "createSession").mockResolvedValue({ session })

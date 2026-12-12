@@ -3381,7 +3381,7 @@ export function createChat(
     },
     takeCreatedTask() {
       if (activeSendRef.current || readSessionId() || !quickAttempt?.session || quickAttempt.backend !== getBackendStorageScope()) return
-      const target = { id: quickAttempt.session.id, project: quickAttempt.payload.project_id! }
+      const target = { id: quickAttempt.session.id, project: quickAttempt.session.project_id ?? null }
       if (unconfirmedSend?.id === quickAttempt.messageKey) unconfirmedSend = null
       quickAttempt = undefined
       setQuickFeedback(undefined)

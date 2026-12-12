@@ -20,7 +20,7 @@ export type QuickEntry = {
   disabled: boolean
   onChange: (project: string, choice: TaskChoice) => void
   onSubmit: () => void
-  onOpen: (id: string, project: string) => void
+  onOpen: (id: string, project: string | null) => void
   membership: string
 }
 export const classification = (choice: TaskChoice): Classification | undefined => {
@@ -32,7 +32,7 @@ export const classification = (choice: TaskChoice): Classification | undefined =
 export function QuickPath(props: { entry: QuickEntry }) {
   const text = createUiText()
   const input = () => props.entry
-  const project = () => input().projectId
+  const project = createMemo(() => input().projectId)
   const choice = () => input().choice
   const options = createMemo(() => Object.values(input().projects)
     .filter((item) => item.status === "active" && item.project_path_status === "configured")
