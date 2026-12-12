@@ -374,8 +374,8 @@ describe("SettingsConfigShare", () => {
     const unnamed = "00000000-0000-4000-8000-000000000003"
     vi.mocked(configShareService.inventory).mockResolvedValueOnce({
       providers: [
-        { id: first, type: "openai", label: "magpie" },
         { id: second, type: "openai", label: " magpie " },
+        { id: first, type: "openai", label: "magpie" },
         { id: unnamed, type: "anthropic", label: unnamed },
       ],
       scenarios: [{ name: "chat", provider: second, model: "auto/deepseek-flash" }],
@@ -386,6 +386,7 @@ describe("SettingsConfigShare", () => {
     for (const id of [first, second, unnamed]) expect(document.body.textContent).not.toContain(id)
     expect(document.body.textContent).toContain("Anthropic")
     expect(document.querySelectorAll(`label[title="Provider ID: ${second}"]`)).toHaveLength(2)
+    expect(document.querySelector(`label[title="Provider ID: ${second}"]`)?.textContent).toBe("magpie (OpenAI, 2 of 2)")
     await check("Subagent model: worker / magpie (OpenAI, 1 of 2) · worker-model")
     await check("chat: magpie (OpenAI, 2 of 2) · auto/deepseek-flash")
     await check("magpie (OpenAI, 1 of 2)")

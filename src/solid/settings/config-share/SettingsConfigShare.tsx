@@ -20,9 +20,11 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function ExportSettings(props: { id: string; share: ConfigShare }) {
   const { share, id } = props
   const { text, inventory, selection, locked, includeSecrets, choose } = share
+  // Match SettingsProviders even when the server changes the inventory order.
+  const providers = createMemo(() => [...(inventory()?.providers ?? [])].sort((a, b) => a.id.localeCompare(b.id)))
   const providerNames = createMemo(() => {
     const groups = new Map<string, { id: string; providerType: string }[]>()
-    for (const { id, label, type } of inventory()?.providers ?? []) {
+    for (const { id, label, type } of providers()) {
       const providerType = PROVIDER_LABELS[type] ?? type
       const normalized = label.trim().replace(/\s+/g, " ")
       const name = normalized && !uuid.test(normalized) ? normalized : providerType
@@ -55,7 +57,7 @@ function ExportSettings(props: { id: string; share: ConfigShare }) {
     <Show when={!share.loading()} fallback={<p>{text("share_loading")}</p>}>
       <fieldset disabled={locked() || !inventory()} class="space-y-3">
         <legend class="mb-2 text-sm font-medium">{text("share_providers")}</legend>
-        <For each={inventory()?.providers}>{(provider) => <div class="space-y-2 rounded border p-2">
+        <For each={providers()}>{(provider) => <div class="space-y-2 rounded border p-2">
           <Check label={providerName(provider.id)} title={providerTitle(provider.id)} checked={selection().providers.includes(provider.id)}
             onChange={(checked) => share.chooseProvider(provider.id, checked)} />
           <div class="ml-5 flex flex-wrap gap-4">
