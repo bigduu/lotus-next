@@ -452,6 +452,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
   type SideChatScope = NonNullable<ReturnType<typeof sideChatScope>>
   const [sideChatIntent, setSideChatIntent] = createSignal<(PendingSideChatIntent & { scope: SideChatScope }) | null>(null)
+  const [sideChatFocus, setSideChatFocus] = createSignal<{ token: number; scope: SideChatScope } | null>(null)
   const [historyReveal, setHistoryReveal] = createSignal<HistoryRevealRequest & (
     { source: "side-chat"; scope: SideChatScope } | { source: "search"; visit: ReturnType<typeof sessionView> }
   )>()
@@ -463,6 +464,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   let historyRevealToken = 0
   let sideChatToken = 0
+  let sideChatFocusToken = 0
   const visibleWorkbenchTools = () => workbenchState().tools.filter((tab) =>
     (tab !== "side-chat" || sideChatScope() !== null) && (tab !== "work" || supervisorWorkEnabled()),
   )
@@ -798,6 +800,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
 
   const openWorkbenchTab = (tab: RightWorkbenchTab | null) => {
     if (tab === "side-chat" && !sideChatScope()) return
+    if (tab === "side-chat") {
+      // Selecting Side Chat is an explicit open, so its composer may take focus.
+      // A restored session or a newly revealed tab requests no such focus.
+      const scope = sideChatScope()
+      if (scope) setSideChatFocus({ token: ++sideChatFocusToken, scope })
+    }
     if (tab === "work" && !supervisorWorkEnabled()) {
       if (managerWorkProjectId()) {
         openManagerProjectWork(workbenchLauncher)
@@ -1368,6 +1376,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   active={!settingsOpen() && workbenchVisible() && visibleWorkbenchTab() === "side-chat"}
                   intent={sideChatIntent()?.scope === scope ? sideChatIntent() ?? undefined : undefined}
                   onConsumeIntent={(token) => setSideChatIntent((pending) => pending?.scope === scope && pending.token === token ? null : pending)}
+                  focusRequest={sideChatFocus()?.scope === scope ? sideChatFocus() ?? undefined : undefined}
+                  onConsumeFocusRequest={(token) => setSideChatFocus((pending) => pending?.scope === scope && pending.token === token ? null : pending)}
                   onQuoteToMain={(answer) => quoteToMain(scope, answer)}
                   onRevealSource={(id) => revealSideChatSource(scope, id)} />
               }</Show>}
