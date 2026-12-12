@@ -9,7 +9,7 @@ export type WorkbenchSubagents = {
 
 export interface WorkbenchState {
   open: boolean
-  dockWidth: number | null
+  dockWidth: number | "auto" | null
   tab: RightWorkbenchTab | null
   tools: WorkbenchToolTab[]
   order: string[]
@@ -47,7 +47,7 @@ export function readWorkbenchState(key: string | null): WorkbenchState {
     return {
       open: item.open === true,
       dockWidth: typeof item.dockWidth === "number" && Number.isFinite(item.dockWidth) && item.dockWidth > 0
-        ? item.dockWidth : null,
+        ? item.dockWidth : item.dockWidth === "auto" ? "auto" : null,
       tab: tab === "browser" || savedTools.includes(tab as WorkbenchToolTab) ? tab as RightWorkbenchTab : null,
       tools: savedTools,
       order: Array.isArray(item.order) ? [...new Set<string>(item.order

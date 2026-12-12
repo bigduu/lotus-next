@@ -176,6 +176,7 @@ export interface ActorTreeProps {
   selectedActorId: string | null
   onSelectActor: (actorId: string) => void
   revealSelected?: boolean
+  fillHeight?: boolean
   expansion?: { ids: ReadonlySet<string>; update: (change: UpdateExpansion) => void }
   unreadActorIds?: ReadonlySet<string>
   error?: string | null
@@ -326,7 +327,8 @@ export function ActorTree(props: ActorTreeProps) {
           aria-activedescendant={`${id}-actor-${activeIndex()}`}
           tabindex={0}
           onKeyDown={onTreeKeyDown}
-          class="min-h-0 max-h-80 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class={cn("min-h-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            props.fillHeight ? "flex-1" : "max-h-80")}
           data-actor-tree-scroll=""
         >
           <div class="relative w-full" style={{ height: `${virtualizer.totalSize()}px` }} data-actor-tree-virtual="">
@@ -414,11 +416,12 @@ function ActorRow(props: {
         data-actor-id={node().actorId}
         class={cn(
           "absolute left-0 top-0 flex h-16 w-full cursor-pointer items-center gap-2 overflow-hidden border-b px-2 text-left text-sm hover:bg-accent/50",
-          props.selected && "bg-muted/30",
-          !props.selected && props.active && "bg-primary/5",
+          props.selected && "bg-accent text-accent-foreground",
+          !props.selected && props.active && "bg-primary/10",
         )}
         style={{
           transform: `translateY(${props.item().start}px)`,
+          "box-shadow": props.selected ? "inset 3px 0 var(--primary)" : undefined,
           "padding-inline-start": `calc(8px + min(${Math.min(node().depth, 8) * 16}px, ${Math.min(node().depth, 6) * 2.5}cqi))`,
         }}
         onClick={(event) => {
@@ -446,8 +449,9 @@ function ActorRow(props: {
             </span>
             <Show when={unread()}><span class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /></Show>
           </span>
-          <span class="block truncate text-xs text-muted-foreground">
-            {node().role || text("agent_5e84ea61")} · {lifecycle()}{stopWarning() ? ` · ${stopWarning()}` : ""} · <span data-actor-placement="" title={description()}>{placement()}</span> · {health()}
+          <span class="block truncate text-xs text-muted-foreground" title={[lifecycle(), stopWarning(), placement(), health(), ...counts()].filter(Boolean).join(" · ")}>
+            {node().role || text("agent_5e84ea61")} · {lifecycle()}{stopWarning() ? ` · ${stopWarning()}` : ""} · <span data-actor-placement="" title={description()}>{placement()}</span>
+            <Show when={node().health !== null}> · {health()}</Show>
             {counts().length ? ` · ${counts().join(" · ")}` : ""}
           </span>
         </span>

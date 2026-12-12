@@ -161,6 +161,25 @@ function normalizeFileChangePath(
   return workspace ? `${workspace}/${normalizedPath.replace(/^\.\//, "")}` : normalizedPath
 }
 
+/** Resolve the same file identity for a chat preview and its Review destination. */
+export function sessionFileLocation(
+  payload: FileChangeResultPayload,
+  sessionWorkspace?: string,
+  source?: SubagentFileChangeSource,
+) {
+  const filePath = normalizeFileChangePath(
+    payload.file_path,
+    payload.workspace,
+    source ? source.workspace : sessionWorkspace,
+  )
+  // A remote environment or an unresolved relative path has its own file
+  // identity even if the displayed path appears elsewhere in this tree.
+  const id = source && (source.separateFileLocation || !isAbsoluteFileChangePath(filePath))
+    ? `subagent-file:${JSON.stringify([source.sessionId, filePath])}`
+    : `file:${filePath}`
+  return { id, filePath }
+}
+
 /**
  * Present a session as files rather than tool invocations while preserving the
  * chronological patches for every file. Groups are ordered by their latest
@@ -176,17 +195,7 @@ export function groupSessionFileChanges(
   >()
 
   changes.forEach((change, index) => {
-    const source = change.source
-    const filePath = normalizeFileChangePath(
-      change.payload.file_path,
-      change.payload.workspace,
-      source ? source.workspace : sessionWorkspace,
-    )
-    // A remote environment or an unresolved relative path has its own file
-    // identity even if the displayed path appears elsewhere in this tree.
-    const id = source && (source.separateFileLocation || !isAbsoluteFileChangePath(filePath))
-      ? `subagent-file:${JSON.stringify([source.sessionId, filePath])}`
-      : `file:${filePath}`
+    const { id, filePath } = sessionFileLocation(change.payload, sessionWorkspace, change.source)
     const stats = getFileChangePayloadDiffStats(change.payload)
     const existing = groups.get(id)
 

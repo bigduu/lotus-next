@@ -33,7 +33,7 @@ interface ResizableLayoutProps {
   desktopSidebar: boolean
   workbenchDocked: boolean
   sidebarWidth: WidthPreference
-  workbenchWidth: WidthPreference
+  workbenchWidth: WidthPreference & { reset?: () => void }
   workbenchMaxWidth: number
   containerWidth: number
   suspended: boolean
@@ -124,6 +124,11 @@ export function ResizableLayout(props: ResizableLayoutProps) {
         data-resize-panel={side}
         aria-label={uiText(side === "sidebar" ? "resize_sidebar" : "resize_workbench")}
         aria-controls={`${side}-panel`}
+        aria-keyshortcuts={side === "workbench" ? "Enter" : undefined}
+        title={side === "workbench" ? uiText("workbench_reset_width") : undefined}
+        onDblClick={() => {
+          if (!props.suspended && side === "workbench") props.workbenchWidth.reset?.()
+        }}
         aria-valuemin={roundedWidth(boundsFor(side).min)}
         aria-valuemax={roundedWidth(boundsFor(side).max)}
         aria-valuenow={roundedWidth(visibleWidth(side))}
@@ -147,8 +152,9 @@ export function ResizableLayout(props: ResizableLayoutProps) {
         onPointerUp={(event) => {
           if (gesture?.pointerId !== event.pointerId) return
           const width = widthAt(gesture, event.clientX)
+          const moved = event.clientX !== gesture.from
           cancelGesture()
-          changeWidth(side, width)
+          if (moved) changeWidth(side, width)
         }}
         onPointerCancel={(event) => {
           if (gesture?.pointerId === event.pointerId) cancelGesture()
@@ -158,6 +164,11 @@ export function ResizableLayout(props: ResizableLayoutProps) {
         }}
         onKeyDown={(event) => {
           if (props.suspended) return
+          if (side === "workbench" && event.key === "Enter" && props.workbenchWidth.reset) {
+            event.preventDefault()
+            props.workbenchWidth.reset()
+            return
+          }
           const bounds = boundsFor(side)
           const direction = side === "sidebar" ? 1 : -1
           const step = props.containerWidth * 0.05 || 10

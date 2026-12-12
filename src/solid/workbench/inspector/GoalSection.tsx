@@ -1,6 +1,7 @@
 import { createSignal, onSettled } from "solid-js"
 import { agentClient, type GoldConfig, type GoalState } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
+import { goalStatusLabel } from "../../chat/status/goalStatusLabel"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 
@@ -19,7 +20,7 @@ export function GoalSection(props: {
   const [resumeAfterRestart, setResumeAfterRestart] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
   const [saveError, setSaveError] = createSignal("")
-  const goal = () => props.goldConfig?.goal
+  const goal = () => props.goldConfig?.goal ?? props.goldConfig?.evaluation_prompt
   const visibleGoalState = () => props.goldConfig?.enabled && goal()?.trim() === props.goalState?.objective
     ? props.goalState
     : null
@@ -111,7 +112,7 @@ export function GoalSection(props: {
         <>
           <p class="text-sm leading-relaxed">{goal()}</p>
           {visibleGoalState()?.status ? (
-            <div class="mt-1.5 text-xs text-muted-foreground">{uiText("status_ed1eb79b")}{visibleGoalState()?.status}</div>
+            <div class="mt-1.5 text-xs text-muted-foreground">{uiText("status_ed1eb79b")}{uiText(goalStatusLabel(visibleGoalState()!.status))}</div>
           ) : null}
           {stopReason() && <p class="mt-1 text-xs text-muted-foreground">{stopReason()}</p>}
         </>
