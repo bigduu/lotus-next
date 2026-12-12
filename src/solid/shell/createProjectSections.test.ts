@@ -2,6 +2,7 @@ import { createRoot, flush } from "solid-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ApiError } from "@services/api/errors"
 import { projectService, type PatchProjectRequest, type ProjectManifest, type ProjectSidebar } from "@services/project"
+import { confirmedProjectRevision } from "@shared/store/appStore/slices/projectSlice"
 import { appStore } from "@shared/store/appStore/state"
 import { uiText } from "@shared/i18n/text"
 import {
@@ -293,6 +294,9 @@ describe("durable Project sidebar sections", () => {
       .mockResolvedValueOnce(manifest())
       .mockResolvedValueOnce({ ...manifest(empty), revision: 2 })
       .mockImplementationOnce(() => new Promise<ProjectManifest>((resolve) => { finishFreshRead = resolve }))
+      // The event shares the pending revision-3 read, then fetches its own revision.
+      .mockResolvedValueOnce({ ...manifest(empty), revision: 4 })
+      .mockRejectedValue(new Error("Unexpected Project read"))
     vi.spyOn(projectService, "patchProject").mockRejectedValueOnce(new ApiError("stale", 412, "Precondition Failed"))
     appStore.setState(projectActions)
     await projectActions.ensureProject("p1", { force: true })
@@ -305,7 +309,10 @@ describe("durable Project sidebar sections", () => {
       finishFreshRead({ ...manifest(empty), revision: 3 })
       expect(await pending).toBe(false)
     })
+    expect(get).toHaveBeenCalledTimes(4)
+    expect(get).toHaveBeenNthCalledWith(4, "p1")
     expect(writeError("p1")).toContain("无法读取最新版本")
+    expect(confirmedProjectRevision(appStore.getState().projects.p1!)).toBe(4)
     expect(appStore.getState().projects.p1!.revision).toBe(4)
   })
 
