@@ -1154,6 +1154,7 @@ export const uiZhCn = {
   "project_category_count": "该分类共 {{total}} 个会话",
   "project_category_loading": "正在加载会话…",
   "project_category_empty": "当前分类下没有会话。",
+  "project_category_session_gone": "此项目中已无法访问该会话。请重新打开分类列表以刷新。",
   "project_category_error": "无法加载项目会话，请重试。",
   "project_category_unsupported": "当前 Bamboo 版本不支持按分类浏览会话。",
   "project_category_matches": "匹配 {{total}} 个会话",

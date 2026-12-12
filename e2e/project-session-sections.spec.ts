@@ -1303,7 +1303,12 @@ test("Project category browsing keeps exact names and older roots across Host pa
   }))
   await page.route("**/api/v1/sessions?*", async (route) => {
     const params = new URL(route.request().url()).searchParams
-    if (!params.has("project_id")) return route.fallback()
+    if (!params.has("project_id")) {
+      if (params.get("kind") !== "root") return route.fallback()
+      // A second client created this root after the global index was loaded.
+      const initial = fixtureSessions.filter((row) => row.id !== "alpha-search")
+      return route.fulfill({ json: { sessions: initial, total: initial.length, offset: 0, limit: 200 } })
+    }
     reads.push(params.toString())
     if (params.get("category") === "Slow") await slow
     if (fail) {
@@ -1344,8 +1349,27 @@ test("Project category browsing keeps exact names and older roots across Host pa
   expect(reads.every((read) => read.includes("kind=root&project_id=project-alpha"))).toBe(true)
   expect(reads.some((read) => read.includes("offset=1&kind=root&project_id=project-alpha&category=*"))).toBe(true)
   await page.screenshot({ path: info.outputPath("category-browser.png"), animations: "disabled" })
+  const restored = page.waitForRequest("**/api/v1/sessions/alpha-search", { timeout: 5000 })
   await dialog.getByRole("button", { name: "Alpha searchable investigation" }).click()
+  await restored
   await expect(page.locator("header").getByText("Alpha searchable investigation", { exact: true })).toBeVisible()
   expect(projectWrites).toEqual([])
   expect(observation.pageErrors).toEqual([])
+})
+
+test("Project category browsing preserves the current chat if a new result vanished", async ({ page }, info) => {
+  const { fixtureSessions } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.route("**/api/v1/sessions?*project_id=project-alpha*", (route) => route.fulfill({ json: {
+    sessions: [{ ...fixtureSessions[0], id: "vanished", root_session_id: "vanished", title: "Gone", category: null }],
+    total: 1, limit: 1000, offset: 0,
+  } }))
+  await page.route("**/api/v1/sessions/vanished", (route) => route.fulfill({ status: 404, json: { error: "missing" } }))
+  const dialog = await openCategories(page, info.project.name === "phone-chromium")
+  await dialog.getByRole("button", { name: "Gone", exact: true }).click()
+  await expect(page.getByText("此项目中已无法访问该会话。请重新打开分类列表以刷新。")).toBeVisible()
+  await expect(page.locator("header").getByText("Alpha current", { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem("lotus_next_last_session"))).toBe("all-surface-session")
 })

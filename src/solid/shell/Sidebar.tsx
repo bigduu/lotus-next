@@ -70,7 +70,7 @@ type Props = {
   onClose: () => void
   onDismiss: () => void
   onToggleCollapse: () => void
-  onSelect: (id: string, messageId?: string) => void | Promise<void>
+  onSelect: (id: string, messageId?: string, categoryProjectId?: string) => void | Promise<void>
   discussions?: {
     bindings: readonly DiscussionBinding[]
     selected: string | null
@@ -526,7 +526,7 @@ export function Sidebar(props: Props) {
     setGrouping(next)
     try { localStorage.setItem(GROUPING_KEY, next) } catch { /* The current sidebar still changes. */ }
   }
-  const select = async (...target: [id: string, messageId?: string]) => {
+  const select = async (...target: [id: string, messageId?: string, categoryProjectId?: string]) => {
     const openingMessage = target[1] !== undefined
     if (openingMessage) props.onClose()
     try {
@@ -1111,7 +1111,7 @@ export function Sidebar(props: Props) {
           <Loading>
             <ProjectCategoryBrowser project={project()} supported={!!props.categoryBrowsing}
               onClose={() => setCategoryProject(null)}
-              onSelect={(sessionId) => { setCategoryProject(null); void select(sessionId) }} />
+              onSelect={(sessionId) => { setCategoryProject(null); void select(sessionId, undefined, id) }} />
           </Loading>
         )}</Show>
       )}</Show>

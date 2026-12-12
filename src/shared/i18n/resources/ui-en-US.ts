@@ -1156,6 +1156,7 @@ export const uiEnUs = {
   "project_category_count": "Sessions in category · {{total}}",
   "project_category_loading": "Loading sessions…",
   "project_category_empty": "No sessions in this category.",
+  "project_category_session_gone": "This session is unavailable in this Project. Reopen the category list to refresh it.",
   "project_category_error": "Could not load Project sessions. Try again.",
   "project_category_unsupported": "This Bamboo version does not support browsing session categories.",
   "project_category_matches": "Matching sessions · {{total}}",

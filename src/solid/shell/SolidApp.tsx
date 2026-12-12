@@ -1039,7 +1039,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (booted) void appStore.getState().loadProjects().catch(openError)
   })
 
-  const select = async (id: string, messageId?: string) => {
+  const select = async (id: string, messageId?: string, categoryProjectId?: string) => {
     const version = ++navigationVersion
     const revealToken = ++historyRevealToken
     setHistoryReveal(undefined)
@@ -1050,11 +1050,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (!await appStore.getState().restoreSession(id)) throw new Error(text("workflow_run_not_found"))
       if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
     }
-    if (messageId && !appStore.getState().chats.some((item) => item.id === id)) {
+    // Search and Project category reads can be newer than the global sidebar index.
+    if ((messageId || categoryProjectId) && !selectSessionById(id)(appStore.getState())) {
       const restored = await appStore.getState().restoreSession(id)
       if (version !== navigationVersion || revealToken !== historyRevealToken
         || previousSession !== appStore.getState().currentSessionId) return
-      if (!restored) throw new Error(text("session_content_search_message_unavailable"))
+      if (!restored) throw new Error(text(categoryProjectId ? "project_category_session_gone" : "session_content_search_message_unavailable"))
+    }
+    if (categoryProjectId) {
+      const session = selectSessionById(id)(appStore.getState())
+      if (session?.kind !== "root" || session.config.projectId !== categoryProjectId) {
+        throw new Error(text("project_category_session_gone"))
+      }
     }
     setDiscussionId(null)
     setNewSession(null)
