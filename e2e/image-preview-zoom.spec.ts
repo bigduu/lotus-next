@@ -185,7 +185,7 @@ for (const natural of [
       expect(box.width).toBeGreaterThanOrEqual(1000)
       await expect.poll(fittedWidth).toBeCloseTo(natural.width * scale, 0)
       const fitted = (await image.boundingBox())!
-      if ("minimum" in natural) expect(fitted.width).toBeGreaterThanOrEqual(box.width * natural.minimum[index]!)
+      if (natural.minimum) expect(fitted.width).toBeGreaterThanOrEqual(box.width * natural.minimum[index]!)
       else expect(fitted.width).toBe(128)
       expect(fitted.height).toBeCloseTo(natural.height * scale, 0)
       expect(fitted.x).toBeCloseTo(frame.x + (frame.width - fitted.width) / 2, 0)
