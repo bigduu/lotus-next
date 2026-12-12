@@ -1575,6 +1575,7 @@ export const uiEnUs = {
   "remove_image_86d72aab": "Remove image",
   "messages_4da199fa": "Messages",
   "enter_to_send_shift_enter_for_a_new_line_b6153e81": "Enter to send, Shift+Enter for a new line",
+  "composer_interject_placeholder": "Type a message to interject…",
   "type_a_message_to_add_to_the_queue_38c6f67b": "Type a message to add to the queue…",
   "send_a_message_ae2f86f0": "Send a message…",
   "estimated_from_streamed_text_not_used_for_billing_1de5fc8d": "Estimated from streamed text; not used for billing",
