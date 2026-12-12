@@ -1,6 +1,7 @@
 import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
+import type { CategoryDrop } from "./project-drag/categoryDrag"
 import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import type { DiscussionBinding } from "@services/discussions"
@@ -226,7 +227,7 @@ export function Sidebar(props: Props) {
   let supervisorInFlight = false
   const [pinnedProjects, setPinnedProjects] = createSignal(readPinnedProjectIds())
   const [categoryProject, setCategoryProject] = createSignal<{ id: string; category?: string | null } | null>(null)
-  const [categoryTarget, setCategoryTarget] = createSignal<{ id: string; projectId: string | null; createdAt: string; title: string } | null>(null)
+  const [categoryTarget, setCategoryTarget] = createSignal<{ id: string; projectId: string | null; createdAt: string; title: string; drop?: CategoryDrop } | null>(null)
   const categoryMembership = createMemo(() => {
     const id = categoryProject()?.id
     if (!id) return ""
@@ -1182,6 +1183,10 @@ export function Sidebar(props: Props) {
             </div>}>
               <SidebarProjectDrag projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
                 scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), categoryTarget()?.id, sectionDialog(), pendingArchive()])}
+                onMoveCategory={props.categoryBrowsing && !props.mobile ? (drop) => {
+                  if (!categoryTarget()) setCategoryTarget({ id: drop.before.id, createdAt: drop.before.createdAt,
+                    projectId: drop.before.projectId, title: drop.title, drop })
+                } : undefined}
                 onMoveSession={moveSession} onMoveSection={moves.moveSection}>
                 {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
               </SidebarProjectDrag>
@@ -1221,7 +1226,7 @@ export function Sidebar(props: Props) {
       </aside>
       <Show when={props.categoryBrowsing && categoryTarget()} keyed>{(target) => (
         <Loading>
-          <SessionCategoryDialog target={target} sessionTitle={target.title}
+          <SessionCategoryDialog target={target} drop={target.drop} sessionTitle={target.title}
             projectName={target.projectId ? props.projects[target.projectId]?.name ?? text("unknown_project_9714067d") : text("unassigned_52496e5a")}
             onClose={() => {
               setCategoryTarget(null)

@@ -9,6 +9,7 @@ import {
 } from "@/lib/workbench/sidebarDrag"
 import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancellation"
 import { workbenchSensors } from "@/lib/workbench/workbenchSensors"
+import { createCategoryDrag, type CategoryDrop } from "./categoryDrag"
 import { createUiText } from "../uiText"
 
 interface HandleProps {
@@ -30,6 +31,7 @@ export interface SidebarDragParts {
 
 export type SidebarProjectDragProps = SidebarDragState & {
   scopeKey: string
+  onMoveCategory?: (drop: CategoryDrop) => void
   onMoveSession: (pickup: SidebarDragPickup, target: SidebarDropTarget, after?: boolean) => Promise<boolean>
   onMoveSection: (pickup: SidebarDragPickup, target: SidebarDropTarget, after: boolean) => void
   children: (parts: SidebarDragParts) => JSX.Element
@@ -75,6 +77,7 @@ function highlightedStyle(style: TargetProps["style"], active: boolean) {
 
 export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   const text = createUiText()
+  const categories = createCategoryDrag()
   const manager = new DragDropManager({ sensors: workbenchSensors })
   const currentState = (): SidebarDragState => ({
     projects: appStore.getState().projects, chats: props.chats, preferences: props.preferences, busy: props.busy,
@@ -86,6 +89,7 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   const [returnFocus, setReturnFocus] = createSignal<FocusReturn | null>(null)
 
   const clear = () => {
+    categories.clear()
     pickup = null
     focusVersion += 1
     setDragging(null)
@@ -162,7 +166,7 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   createEffect(() => props.scopeKey, () => cancel())
   createEffect(
     () => [props.projects, props.chats, props.preferences, props.busy] as const,
-    () => { if (pickup && !validSidebarSource(pickup, currentState(), pickup.revision)) cancel() },
+    () => { if (pickup && (!validSidebarSource(pickup, currentState(), pickup.revision) || !categories.valid(pickup, currentState()))) cancel() },
   )
   createEffect(
     () => ({ focus: returnFocus(), scope: props.scopeKey, busy: props.busy, projects: props.projects }),
@@ -202,10 +206,12 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
         const state = currentState()
         if (!source || !validSidebarSource(source, state)) { event.preventDefault(); return }
         pickup = { ...source, revision: state.projects[source.projectId]!.revision }
+        if (props.onMoveCategory) categories.start(pickup, state, event.operation.source?.element, event.operation.activatorEvent)
       }),
       listen("dragstart", () => {
         if (pickup) setDragging(sourceId(pickup))
       }),
+      listen("dragmove", ({ to }) => { if (to) categories.move(to) }),
       listen("dragover", ({ operation }) => {
         const target = sidebarDropTarget(operation.target?.data)
         setOver({
@@ -216,9 +222,18 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
       listen("dragend", (event) => {
         const source = pickup
         const operation = event.operation
+        const point = event.nativeEvent instanceof PointerEvent
+          ? { x: event.nativeEvent.clientX, y: event.nativeEvent.clientY } : operation.position.current
+        const category = categories.finish(point)
+        const valid = source && categories.valid(source, currentState())
         const zone = sidebarDropTarget(operation.target?.data)
         clear()
-        if (event.canceled || !source || !zone || !validSidebarDrop(source, zone, currentState())) return
+        if (event.canceled || !source || !valid) return
+        if (category !== undefined) {
+          if (category && validSidebarSource(source, currentState(), source.revision)) props.onMoveCategory?.(category)
+          return
+        }
+        if (!zone || !validSidebarDrop(source, zone, currentState())) return
         if (source.kind === "section") {
           const element = operation.target?.element
           const header = element?.querySelector("[data-sidebar-section-header]") ?? element
@@ -276,6 +291,7 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
 
   return <>
     {over().crossProject ? <p role="status" class="px-3 py-2 text-xs text-muted-foreground">{text("sidebar_cross_project_drop_unavailable")}</p> : null}
+    <categories.Targets />
     {props.children(children)}
   </>
 }
