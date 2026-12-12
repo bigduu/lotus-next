@@ -18,6 +18,23 @@ describe("ProjectService", () => {
     vi.clearAllMocks()
   })
 
+  it("reads the Project category inventory without rewriting names", async () => {
+    const categories = [{ name: "*", session_count: 2 }, { name: "__new__", session_count: 1 }]
+    const { signal } = new AbortController()
+    api.get.mockResolvedValueOnce({ categories })
+    await expect(projectService.sessionCategories("id/a", signal)).resolves.toEqual(categories)
+    expect(api.get).toHaveBeenCalledExactlyOnceWith("projects/id%2Fa/session-categories", { signal, cache: "no-store" })
+  })
+
+  it.each([
+    { categories: null },
+    { categories: [{ name: "Support", session_count: -1 }] },
+    { categories: [{ name: "A", session_count: 1 }, { name: "A", session_count: 2 }] },
+  ])("rejects an invalid category inventory (%j)", async (response) => {
+    api.get.mockResolvedValueOnce(response)
+    await expect(projectService.sessionCategories("alpha", new AbortController().signal)).rejects.toThrow()
+  })
+
   it("lists projects via GET projects", async () => {
     api.get.mockReturnValueOnce(ok({ projects: [] }))
     await projectService.listProjects()

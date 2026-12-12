@@ -1314,6 +1314,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           sidebar={<Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarCollapsed()} width="100%"
           booted={chat.booted} messageSearchEnabled={messageSearchEnabled}
+          categoryBrowsing={capabilities.includes("sessions.manual_categories.v1") && capabilities.includes("sessions.project_category_list.v1")}
           chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {

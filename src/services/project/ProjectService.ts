@@ -37,6 +37,22 @@ export class ProjectService {
     }
   }
 
+  async sessionCategories(projectId: string, signal: AbortSignal) {
+    const data = await apiClient.get<{ categories: { name: string; session_count: number }[] }>(
+      `projects/${encodeURIComponent(projectId)}/session-categories`, { signal, cache: "no-store" },
+    );
+    const seen = new Set<string>();
+    if (!Array.isArray(data.categories)) throw new Error("Missing Project category inventory");
+    for (const entry of data.categories) {
+      if (typeof entry.name !== "string" || !entry.name.trim() || seen.has(entry.name)
+        || !Number.isSafeInteger(entry.session_count) || entry.session_count < 0) {
+        throw new Error("Invalid Project category inventory");
+      }
+      seen.add(entry.name);
+    }
+    return data.categories;
+  }
+
   async listProjects(): Promise<ProjectListResponse> {
     return apiClient.get<ProjectListResponse>("projects", {
       signal: this.signal(),
