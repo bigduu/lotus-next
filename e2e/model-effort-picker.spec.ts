@@ -288,6 +288,30 @@ test("short model and effort labels align with the composer toolbar without a sp
   expect(observation.pageErrors).toEqual([])
 })
 
+test("the toolbar keeps the model name readable when the provider prefix cannot fit", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Explicit desktop and phone sizes")
+  const { main, observation } = await setup(page)
+  const model = "auto/deepseek-flash"
+  Object.assign(main, { model, model_ref: { provider, model } })
+  for (const locale of ["en-US", "zh-CN"]) {
+    await page.evaluate(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    await page.reload()
+    const picker = modelEffortPicker(page)
+    await expect(picker).toHaveAccessibleDescription(/auto\/deepseek-flash/)
+    for (const width of [1000, 390]) {
+      await page.setViewportSize({ width, height: 720 })
+      const name = picker.locator("[data-model-name]")
+      await expect(name).toHaveText("deepseek-flash")
+      await expect.poll(() => name.evaluate(element => {
+        const frame = element.parentElement!.getBoundingClientRect()
+        const box = element.getBoundingClientRect()
+        return element.scrollWidth <= element.clientWidth && box.top >= frame.top && box.bottom <= frame.bottom
+      })).toBe(true)
+    }
+  }
+  expect(observation.pageErrors).toEqual([])
+})
+
 for (const width of [390, 820, 1440]) {
   test(`compact picker keeps long model names, modes, context and send usable at ${width}px`, async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-chromium", "explicit responsive viewport and localized geometry")

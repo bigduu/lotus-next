@@ -72,6 +72,11 @@ export function ModelEffortPicker(props: {
     : undefined
   const accent = () => accents[displayed()]
   const modelText = () => props.model || text("select_a_model_1afed6a8")
+  const nameStart = () => {
+    const model = modelText()
+    const index = model.lastIndexOf("/") + 1
+    return index < model.length ? index : 0
+  }
   const filtered = createMemo(() => {
     const term = query().trim().toLowerCase()
     if (!term) return props.modelGroups
@@ -129,8 +134,14 @@ export function ModelEffortPicker(props: {
         aria-describedby={`${pickerId}-model${providerDescription() ? ` ${pickerId}-provider` : ""} ${pickerId}-effort`}
         title={`${modelText()} · ${currentLabel()}`} aria-disabled={!open() && triggerDisabled() ? "true" : undefined}
         class={cn("model-effort-trigger aria-disabled:cursor-not-allowed aria-disabled:opacity-50", composerControlClassName)}>
-        <span id={`${pickerId}-model`} class="min-w-0 truncate text-left">{modelText()}</span>
-        <span id={`${pickerId}-effort`} class="effort-trigger-label shrink-0 truncate">{currentLabel()}</span>
+        {/* In a single visible line, wrap a long namespace below the model name.
+            Keep the complete identifier in the title and accessible description. */}
+        <span id={`${pickerId}-model`} aria-label={modelText()} class="flex h-5 min-w-0 overflow-hidden text-left"
+          style={{ "flex-wrap": "wrap-reverse", "align-content": "flex-end" }}>
+          <Show when={nameStart()}><span class="shrink-0">{modelText().slice(0, nameStart())}</span></Show>
+          <span data-model-name class="max-w-full truncate">{modelText().slice(nameStart())}</span>
+        </span>
+        <span id={`${pickerId}-effort`} class="effort-trigger-label shrink-0 truncate text-xs">{currentLabel()}</span>
         <Show when={providerDescription()}><span id={`${pickerId}-provider`} class="sr-only">{providerDescription()}</span></Show>
         <ChevronDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>
