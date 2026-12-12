@@ -10,11 +10,13 @@ Development and review run in parallel. `dev` accepts one pull request at a time
 in merge order: it requires `Feature acceptance` and an up-to-date branch, so each
 merge moves the base and puts every other open pull request behind it.
 
-Update a pull request's base only when it is the next one to merge, then wait for
-`Feature acceptance` on that head and merge. A pull request behind an unrelated
-merge stays behind; updating it straight away cancels the run already in progress
-and starts over. Resolve every review conversation first — `dev` requires
-conversation resolution, including on findings that are not merge blockers.
+Update a pull request's base only when it is the next one to merge: merge `dev`
+into its branch, push, then wait for `Feature acceptance` on that head. GitHub's
+Update branch button is disabled in this repository. A pull request behind an
+unrelated merge stays behind; refreshing it straight away cancels the run already
+in progress and starts over. Resolve every review conversation first — `dev`
+requires conversation resolution, so even a review note that would not otherwise
+block holds the merge until its thread is resolved.
 
 ## Publish an approved release
 
