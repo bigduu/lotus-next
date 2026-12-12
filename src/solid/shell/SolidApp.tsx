@@ -1469,9 +1469,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   reading={tracksDiscussionRead() ? {
                     tracked: !!discussionUnread.status(binding()),
                     unread: discussionUnread.status(binding())?.unread ?? false,
+                    hasEarlierGap: discussionUnread.status(binding())?.hasEarlierGap ?? false,
                     visible: discussionVisible(),
                     onDisplayed: (visible, own) => discussionUnread.recordDisplayed(binding(), visible, own),
-                    onMarkRead: () => discussionUnread.markRead(binding()),
+                    onMarkRead: (fetchedTail) => discussionUnread.markRead(binding(), fetchedTail),
                   } : undefined}
                   onOpenSidebar={openSidebar}
                   sendSignal={discussionSendController.signal}

@@ -107,6 +107,7 @@ export const uiEnUs = {
   "discussion_session_narrow": "Narrow by title, project or section, or browse more results.",
   "discussion_session_create_destination": "Create in: {{v0}}",
   "discussion_mark_read": "Mark as read",
+  "discussion_earlier_unread_gap": "Earlier messages may still be unread.",
   "discussion_session_project": "Project",
   "discussion_session_section": "Section",
   "discussion_session_no_project": "No project",
