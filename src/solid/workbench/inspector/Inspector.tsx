@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import { ArrowRight, Copy, FileDiff, FolderGit2, X } from "@lucide/solid"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
 import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
@@ -25,6 +26,8 @@ export interface InspectorProps {
   workspace?: string | null
   fileChangeGroups?: readonly SessionFileChangeGroup[]
   historyStatus?: string | null
+  status?: JSX.Element
+  onIncludeChildren?: () => void
   onEditWorkspace?: () => void
   onOpenReview?: (fileId?: string) => void
   onCopySessionId: (sessionId: string) => void
@@ -100,8 +103,16 @@ function InspectorContent(props: InspectorProps) {
         <Button size="icon" variant="ghost" aria-label={text("close_inspector_ac416b66")} onClick={() => props.onClose?.()}><X /></Button>
       </div>
     </Show>
-    <div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-      <Show when={isSupervisor() && sessionId()} keyed fallback={<Actors active />}>
+    <div class="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3 [overflow-wrap:anywhere]">
+      <Show when={chat()}>{(current) => (
+        <header class="min-w-0 px-1 py-1" data-inspector-session>
+          <h2 class="truncate text-sm font-semibold" title={current().title}>{current().title || current().id}</h2>
+          <p class="mt-1 truncate text-xs text-muted-foreground">
+            {[provider(), config()?.model_ref?.model || config()?.model].filter(Boolean).join(" · ")}
+          </p>
+        </header>
+      )}</Show>
+      <Show when={isSupervisor() && sessionId()} keyed>
         {(id) => <SupervisorExtras active={props.open && sessionId() === id && Boolean(isSupervisor())} actors={Actors} />}
       </Show>
       <section class="rounded-lg border p-3">
@@ -126,7 +137,7 @@ function InspectorContent(props: InspectorProps) {
           <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="size-1.5 animate-pulse rounded-full bg-primary" />{text("evaluating_task_progress_602a2eb0")}</p>
         </Show>
         <Show when={taskList()?.items.length} fallback={<p class="text-xs text-muted-foreground">{text("no_tasks_yet_da968898")}</p>}>
-          <ul class="space-y-1.5"><For each={taskList()?.items ?? []} keyed={(task) => task.id}>{(task) => {
+          <ul class="max-h-48 space-y-1.5 overflow-y-auto"><For each={taskList()?.items ?? []} keyed={(task) => task.id}>{(task) => {
             const status = () => taskStatus[task().status] ?? taskStatus.pending
             return <li class="flex gap-2 text-sm">
               <span role="img" aria-label={text(status().label)} title={text(status().label)}
@@ -143,7 +154,7 @@ function InspectorContent(props: InspectorProps) {
           </div>
         )}</Show>
       </section>
-      <Show when={props.historyStatus || groups().length || canReviewSubagents()}>
+      <Show when={props.historyStatus || groups().length || canReviewSubagents() || props.onIncludeChildren}>
         <section class="rounded-lg border p-3">
           <div class="mb-1.5 flex items-center justify-between gap-2">
             <span class="text-xs font-medium text-muted-foreground">{text("file_changes_4d016b2f")}</span>
@@ -152,13 +163,18 @@ function InspectorContent(props: InspectorProps) {
             </Show>
           </div>
           <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
+          {props.status}
+          <Show when={props.onIncludeChildren}>
+            <button type="button" class="mb-2 text-left text-xs text-primary hover:underline"
+              onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
+          </Show>
           <Show when={groups().length}>
             <div class="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
               <span>{text("count_files", { count: fileSummary().fileCount })} · {text("count_changes", { count: fileSummary().editCount })}</span>
               <ChangeCounts added={fileSummary().addedLines} removed={fileSummary().removedLines} />
             </div>
-            <div class="space-y-0.5"><For each={groups()} keyed={(group) => group.id}>{(group) => {
-              const name = () => displayFileChangePath(group().filePath, "basename", props.workspace ?? undefined)
+            <div class="max-h-40 space-y-0.5 overflow-y-auto"><For each={groups()} keyed={(group) => group.id}>{(group) => {
+              const name = () => displayFileChangePath(group().filePath, "relative", props.workspace ?? undefined)
               return <button type="button" class="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-xs hover:bg-accent"
                 onClick={() => props.onOpenReview?.(group().id)} title={text("view_in_review_93af0688", { v0: name() })}>
                 <FileDiff class="size-3.5 shrink-0 text-muted-foreground" />
@@ -172,6 +188,7 @@ function InspectorContent(props: InspectorProps) {
           </Show>
         </section>
       </Show>
+      <Show when={!isSupervisor()}><Actors active /></Show>
       <Show when={sessionId()}>{(id) => (
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>

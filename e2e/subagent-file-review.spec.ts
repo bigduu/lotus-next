@@ -112,7 +112,11 @@ test("Root Review combines durable edits from a child and a nested child in the 
   const inspector = workbench.getByRole("tabpanel", { name: "Inspector" })
   await expect(inspector.getByRole("tree")).toBeVisible()
   await expect(inspector.getByRole("button", { name: "Review", exact: true })).toBeVisible()
+  await expect(inspector.locator("[data-inspector-session]")).toContainText("Root with edits")
   expect(childReads).toEqual([])
+  await inspector.getByRole("button", { name: "Load missing subagent changes" }).click()
+  await expect(inspector.getByText("Some subagent file changes could not be loaded.")).toBeVisible()
+  expect(childReads.sort()).toEqual([worker, nested])
   await workbench.getByRole("button", { name: "Collapse workbench" }).click()
   await page.getByRole("button", { name: "Open Environment" }).click()
   const changes = page.getByRole("region", { name: "Environment" }).getByRole("button", { name: /Changes/ })
@@ -160,9 +164,62 @@ test("Root Review combines durable edits from a child and a nested child in the 
   const reviewEntry = inspector.getByRole("button", { name: "Review", exact: true })
   await expect(reviewEntry).toBeVisible()
   expect(childReads).not.toContain(otherWorker)
+  await expect(inspector.locator("[data-inspector-session]")).toContainText("Other Root")
+  await inspector.getByRole("button", { name: "Load missing subagent changes" }).click()
+  await expect(inspector.getByText("other.txt", { exact: true })).toBeVisible()
+  await expect(inspector.getByText(/shared\.txt/)).toHaveCount(0)
   await reviewEntry.click()
   await expect(review.getByText("other.txt", { exact: true })).toBeVisible()
   await expect(review.getByText("Subagent: Other worker")).toBeVisible()
   await expect(review.getByText(/shared\.txt/)).toHaveCount(0)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("a long diff scrolls inside one file and Review can compare without dragging the dock", async ({ page }, info) => {
+  await page.addInitScript((id) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_next_last_session", id)
+  }, root)
+  const lines = Array.from({ length: 180 }, (_, index) => `line ${index + 1}`)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [
+    { id: "request", role: "user", content: "Update both files", created_at: createdAt },
+    { id: "run", role: "assistant", content: "", created_at: createdAt,
+      tool_calls: ["shared-provider-call", "other-call"].map((id, index) => ({
+        id, type: "function", function: { name: "Edit", arguments: JSON.stringify({ file_path: index ? "last.txt" : "long.txt" }) },
+      })) },
+    edit("result", "/main/long.txt", lines.join("\n+")),
+    { ...edit("last", "/main/last.txt", "last"), tool_call_id: "other-call" },
+  ])
+  await page.goto(standaloneScenario.entryUrl)
+  await page.locator("[data-process-toggle]").click()
+  await page.locator("[data-tool-call-entry-toggle]").first().click()
+  await page.getByRole("button", { name: "View long.txt in Review" }).click()
+  const panel = page.locator("#right-workbench")
+  await expect(panel.getByRole("tab", { name: "Review" })).toHaveCount(1)
+  await expect(panel.locator("details[open] summary")).toContainText("long.txt")
+  const scroll = panel.locator("[data-review-scroll]")
+  await expect(scroll).toBeVisible()
+  await expect.poll(() => scroll.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+  expect((await scroll.boundingBox())!.height).toBeLessThanOrEqual(page.viewportSize()!.height / 2 + 1)
+  await scroll.evaluate(element => { element.scrollTop = element.scrollHeight })
+  await expect(scroll.getByText("+line 180", { exact: true })).toBeInViewport()
+  await expect(panel.locator("details[open] summary")).toBeInViewport()
+  if (info.project.name === "desktop-chromium") {
+    const width = (await panel.boundingBox())!.width
+    await panel.locator("details[open] summary").click()
+    await expect(scroll).toHaveCount(0)
+    await page.getByRole("button", { name: "View long.txt in Review" }).click()
+    await expect(scroll).toBeVisible()
+    await panel.getByRole("button", { name: "Maximize workbench" }).click()
+    await expect(panel).toHaveAttribute("aria-modal", "true")
+    const compare = panel.getByRole("button", { name: "Compare", exact: true })
+    await compare.click()
+    await expect(compare).toHaveAttribute("aria-pressed", "true")
+    await expect(scroll.locator("table")).toBeVisible()
+    await panel.getByRole("button", { name: "Restore workbench" }).click()
+    await expect.poll(async () => (await panel.boundingBox())!.width).toBeCloseTo(width, 0)
+    await expect(panel.getByRole("button", { name: "Unified" })).toHaveAttribute("aria-pressed", "true")
+  }
   expect(observation.pageErrors).toEqual([])
 })

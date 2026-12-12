@@ -6,17 +6,11 @@ import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 import type { LoopControlAction } from "../commands/createComposerCommands"
+import { goalStatusLabel } from "./goalStatusLabel"
 import type { SessionLoopView } from "./createSessionLoopStatus"
 
 type TextKey = Parameters<ReturnType<typeof createUiText>>[0]
 
-const goalLabels = new Map<string, TextKey>([
-  ["active", "session_goal_status_active"],
-  ["complete", "session_goal_status_complete"],
-  ["blocked", "session_goal_status_blocked"],
-  ["need_input", "session_goal_status_need_input"],
-  ["budget_limited", "session_goal_status_budget_limited"],
-])
 const loopLabels: Record<SessionLoopState, TextKey> = {
   scheduled: "session_loop_status_scheduled",
   paused: "session_feature_status_paused",
@@ -42,7 +36,7 @@ export function SessionFeatureStatus(props: {
     if (!config.enabled) return "session_feature_status_paused"
     const state = props.goalState
     return state?.objective === objective
-      ? goalLabels.get(state.status) ?? "session_goal_status_enabled"
+      ? goalStatusLabel(state.status)
       : "session_goal_status_enabled"
   })
   const goalLabel = () => {

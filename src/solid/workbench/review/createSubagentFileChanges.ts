@@ -169,19 +169,24 @@ export function createSubagentFileChanges(
     const readAttempt = attempt()
     const changes: SessionFileChange[] = []
     let loading = false
+    let deferred = false
     let unavailable = children().length < (root()?.subagentCount ?? 0)
     let truncated = false
     for (const { child, revision } of sources()) {
       const entry = entries.get(child.id)
       if (!entry || entry.birth !== birth(child)) {
         loading ||= activeView
+        deferred ||= !activeView
         continue
       }
-      loading ||= activeView && needsRead(entry, revision, readAttempt)
+      if (needsRead(entry, revision, readAttempt)) {
+        loading ||= activeView
+        deferred ||= !activeView
+      }
       unavailable ||= entry.failed
       truncated ||= entry.truncated
       for (const change of entry.changes) changes.push(change)
     }
-    return { changes, loading, unavailable, truncated, retry }
+    return { changes, loading, deferred, unavailable, truncated, retry }
   })
 }

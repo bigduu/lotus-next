@@ -1,6 +1,6 @@
 import { ChevronRight, Columns2, FileDiff, LoaderCircle, Rows3, WrapText } from "@lucide/solid"
 import { Dynamic } from "@solidjs/web"
-import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
+import { createMemo, createSignal, For, onSettled, Show, untrack, useContext } from "solid-js"
 
 import { safeViewImageSource } from "@/lib/chat/viewImageSources"
 import { sessionMessagePresentation } from "@/lib/chat/sessionMessagePresentation"
@@ -12,6 +12,7 @@ import { getFileChangePayloadDiffStats, parseFileChangeResultPayload, type FileC
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { createStoreSelector } from "../../state/createStoreSelector"
 import { Badge } from "../../ui/badge"
+import { FileReviewContext } from "./fileReviewContext"
 import { DiffBody } from "../../workbench/ReviewPane"
 import type { ProcessPart } from "./historyProjection"
 import { approvalStatus, buildEntries, cleanParams, presentTool, prettyResult, type Entry } from "./toolPresentation"
@@ -65,6 +66,7 @@ function EntryHeading(props: { entry: Entry; running: boolean; open?: boolean })
 
 function FileChange(props: { payload: FileChangeResultPayload }) {
   const text = createUiText()
+  const review = useContext(FileReviewContext)
   const [width, setWidth] = createSignal(0)
   const [wrap, setWrap] = createSignal(false)
   const [compare, setCompare] = createSignal(false)
@@ -81,7 +83,13 @@ function FileChange(props: { payload: FileChangeResultPayload }) {
     <div ref={(element) => { container = element }} class="mt-1.5 overflow-hidden rounded-md border bg-background/50">
       <div class="flex items-center gap-2 border-b bg-muted/40 px-2.5 py-1.5">
         <FileDiff class="size-3.5 shrink-0 text-muted-foreground" />
-        <span class="min-w-0 flex-1 truncate font-mono text-[11px]" title={props.payload.file_path}>{fileName()}</span>
+        <Show when={review} fallback={
+          <span class="min-w-0 flex-1 truncate font-mono text-[11px]" title={props.payload.file_path}>{fileName()}</span>
+        }>
+          <button type="button" class="min-w-0 flex-1 truncate text-left font-mono text-[11px] text-primary hover:underline"
+            title={props.payload.file_path} aria-label={text("view_in_review_93af0688", { v0: fileName() })}
+            onClick={() => review?.(props.payload)}>{fileName()} · Review</button>
+        </Show>
         <span class="shrink-0 text-[11px]">
           <span class="text-green-600 dark:text-green-400">+{stats().added}</span>{" "}
           <span class="text-red-600 dark:text-red-400">−{stats().removed}</span>

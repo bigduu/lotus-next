@@ -75,7 +75,20 @@ it("uses the preference of the current session without a remount", () => {
 it("rejects invalid user widths and falls back if legacy storage is unavailable", () => {
   vi.spyOn(localStorage, "getItem").mockImplementation(() => { throw new Error("blocked") })
   const width = mount()
-  expect(width.width()).toBe(520)
+  expect(width.width()).toBe(734)
   for (const value of [NaN, Infinity, -1, 0]) width.resize(value)
-  expect(width.width()).toBe(520)
+  expect(width.width()).toBe(734)
+})
+
+it("adapts an untouched dock to the available space until the user picks a width", () => {
+  localStorage.setItem(legacyKey, "12")
+  const width = mount()
+  expect(width.width()).toBe(734)
+  width.layout(1440)
+  expect(width.width()).toBe(518)
+  width.layout(1440, 0)
+  expect(width.width()).toBe(648)
+  width.resize(610)
+  width.layout(1920)
+  expect(width.width()).toBe(610)
 })

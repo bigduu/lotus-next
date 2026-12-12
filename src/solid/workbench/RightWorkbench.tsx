@@ -4,7 +4,7 @@ import { Dynamic, type JSX } from "@solidjs/web"
 import { DragDropManager } from "@dnd-kit/dom"
 import { isSortable, Sortable } from "@dnd-kit/dom/sortable"
 import { hideOthers } from "aria-hidden"
-import { ArrowLeft, Bot, ChevronDown, FileDiff, Globe2, GripVertical, ListChecks, MessageSquare, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
+import { ArrowLeft, Bot, ChevronDown, FileDiff, Globe2, GripVertical, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
 
 import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancellation"
 import { workbenchSensors } from "@/lib/workbench/workbenchSensors"
@@ -41,6 +41,8 @@ interface WorkbenchSurfaceProps {
   getCurrentFocusScope?: () => string | null
   docked?: boolean
   expanded?: boolean
+  onToggleExpanded?: () => void
+  onRestore?: () => void
   visible?: boolean
   pageVisible?: boolean
   interactionSuspended?: boolean
@@ -92,7 +94,7 @@ const toolEntries = [
 
 const nameOf = (entry: typeof toolEntries[number], text: UiText) => entry.label ? text(entry.label) : "Review"
 const entryFor = (id: RightWorkbenchTab) => toolEntries.find((entry) => entry.id === id)!
-const triggerClass = "h-full min-w-0 flex-1 justify-start bg-transparent px-2 feedback-motion"
+const triggerClass = "h-full min-w-0 flex-1 justify-start gap-1.5 bg-transparent px-1 text-xs feedback-motion"
 const triggerStyle = { "background-color": "transparent", "border-color": "transparent", "box-shadow": "none", "outline-width": "2px" }
 const closeClass = "mr-1 flex size-6 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 
@@ -229,7 +231,8 @@ export function RightWorkbenchSurface(props: WorkbenchSurfaceProps) {
       '[aria-expanded="true"]:is([aria-haspopup="listbox"], [data-slot="dropdown-menu-trigger"])',
     )) return
     event.preventDefault()
-    props.onClose()
+    if (props.onRestore) props.onRestore()
+    else props.onClose()
   }
 
   return (
@@ -306,8 +309,9 @@ function SortableWorkbenchTab(props: {
   return (
     <div
       ref={setNode}
-      class={cn("flex h-9 min-w-0 flex-none select-none items-center rounded-md border text-muted-foreground feedback-motion switch-feedback", props.selected ? "border-border bg-background text-foreground shadow-sm" : "border-transparent bg-transparent hover:bg-accent")}
-      style={{ "max-width": "208px", opacity: props.dragging ? 0.6 : 1 }}
+      class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
+        props.selected ? "bg-background text-foreground shadow-sm" : "hover:bg-accent hover:text-foreground")}
+      style={{ "max-width": "min(100%, 208px)", "border-bottom": props.selected ? "2px solid var(--primary)" : "2px solid transparent", opacity: props.dragging ? 0.6 : 1 }}
     >
       <button
         ref={setHandle}
@@ -316,7 +320,7 @@ function SortableWorkbenchTab(props: {
         data-workbench-tab-handle={props.id}
         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
         title={props.text("drag_to_reorder_use_alt_left_right_to_move_bb4c333a")}
-        class="flex size-5 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        class="flex size-5 shrink-0 items-center justify-center rounded-sm opacity-50 outline-none group-hover/row:opacity-100 group-focus-within/row:opacity-100 feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         style={{ "margin-left": "4px", "touch-action": "none", cursor: "grab" }}
         onFocusIn={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -479,8 +483,27 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
     }
   })
 
-  createEffect(() => ({ key: selectedValue(), ids: visibleTabIds(), element: tabList() }), ({ ids, element }) => {
-    element?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  // Scroll only the strip, including the tab's handle and close action.
+  const revealTab = (list: HTMLElement | undefined) => {
+    const item = list?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.parentElement
+    if (!list || !item || !list.clientWidth) return
+    const strip = list.getBoundingClientRect()
+    const tab = item.getBoundingClientRect()
+    if (tab.left < strip.left) list.scrollLeft += tab.left - strip.left
+    else if (tab.right > strip.right) list.scrollLeft += tab.right - strip.right
+  }
+  createEffect(tabList, (element) => {
+    if (!element) return
+    const observer = new ResizeObserver(() => revealTab(element))
+    observer.observe(element)
+    return () => observer.disconnect()
+  })
+  createEffect(() => ({ key: selectedValue(), ids: visibleTabIds(), element: tabList() }), ({ element }) => {
+    // The trigger may receive focus before its close button is laid out.
+    const frame = requestAnimationFrame(() => revealTab(element))
+    return () => cancelAnimationFrame(frame)
+  })
+  createEffect(visibleTabIds, (ids) => {
     const closing = closingTab
     if (!closing || ids.includes(closing.key)) return
     const frame = requestAnimationFrame(() => {
@@ -508,7 +531,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   return (
     <Tabs value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
       <RegisterTabsContext />
-      <div class="flex shrink-0 items-center gap-1 border-b bg-muted/50 px-2 pt-1">
+      <div class="flex shrink-0 items-center gap-0.5 border-b bg-muted/40 px-1.5 py-1">
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>
@@ -519,7 +542,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
           <TabsList
             ref={setTabList}
             aria-label={text("workbench_tabs_e5ddf68a")}
-            class="min-w-0 flex-1 justify-start overflow-x-auto rounded-none bg-transparent p-0"
+            class="min-w-0 flex-1 justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0" style={{ "scrollbar-width": "none" }}
             // Kobalte handles Escape even when it cannot clear the tab selection.
             onKeyDown={scope?.escape}
           >
@@ -615,7 +638,15 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
           </DropdownMenuContent>
         </DropdownMenu>
         {props.environmentAction}
-        <Button size="icon" variant="ghost" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
+        <Show when={props.onToggleExpanded}>
+          <Button size="icon" variant="ghost" class="size-8 shrink-0"
+            title={text(props.expanded ? "workbench_restore" : "workbench_maximize")}
+            aria-label={text(props.expanded ? "workbench_restore" : "workbench_maximize")}
+            onClick={() => props.onToggleExpanded?.()}>
+            <Show when={props.expanded} fallback={<Maximize2 />}><Minimize2 /></Show>
+          </Button>
+        </Show>
+        <Button size="icon" variant="ghost" class="size-8 shrink-0" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
       </div>
 
       <Show when={visible() && props.openToolTabs.includes("inspector")}>
