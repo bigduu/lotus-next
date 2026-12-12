@@ -1,8 +1,9 @@
-import { Bell, Blocks, BookOpen, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Settings2, Share2, ShieldCheck } from "@lucide/solid"
-import { createMemo, createUniqueId, For, lazy, Loading, Show } from "solid-js"
+import { Bell, Blocks, BookOpen, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { ADVANCED_ONLY_SETTINGS_TABS, experienceModeStore } from "@shared/store/experienceModeState"
 import { createStoreSelector } from "../state/createStoreSelector"
+import { isCommandComposing } from "@/lib/commandComposition"
 import { createUiText } from "../shell/uiText"
 import { SettingsGeneral } from "./SettingsGeneral"
 import "@/shared/theme/settings.css"
@@ -97,37 +98,92 @@ export function SettingsPage(props: {
   })).filter((group) => group.tabs.length > 0))
   const tabs = createMemo(() => visible().flatMap((group) => group.tabs))
   const current = () => tabs().find((entry) => entry.id === props.tab) ?? groups[0].tabs[0]
+  // Filtering changes only the navigation. Keep the active editor and any unsaved form mounted.
+  const [query, setQuery] = createSignal("")
+  const normalized = () => query().trim().toLowerCase()
+  const matches = createMemo(() => {
+    const term = normalized()
+    if (!term) return visible()
+    return visible().map((group) => ({
+      ...group,
+      tabs: group.tabs.filter((tab) => {
+        const names = [label(tab), text(group.label), text(`settings_hint_${tab.id}`)]
+        if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
+          text("chat_draft_completion"), text("experience_mode_94057abe"))
+        return names.some((name) => name.toLowerCase().includes(term))
+      }),
+    })).filter((group) => group.tabs.length)
+  })
+  let search!: HTMLInputElement
+  let content!: HTMLDivElement
+  const clear = () => {
+    setQuery("")
+    search.focus({ preventScroll: true })
+  }
   const choose = (value: string) => {
     const next = tabs().find((tab) => tab.id === value)
-    if (next) props.onTabChange(next.id)
+    if (!next) return
+    const filtered = Boolean(query())
+    setQuery("")
+    props.onTabChange(next.id)
+    if (filtered) requestAnimationFrame(() => {
+      if (content.isConnected && current().id === next.id && !query()) {
+        content.scrollTop = 0
+        content.querySelector<HTMLElement>(".settings-title")?.focus({ preventScroll: true })
+      }
+    })
   }
+  createEffect(() => current().id, () => { content.scrollTop = 0 })
 
   return (
     <div class="settings-layout">
-      <div class="settings-mobile-nav">
-        <label for={categoryId} class="sr-only">{text("system_settings_68ea5dd4")}</label>
-        <select id={categoryId} value={current().id} onChange={(event) => choose(event.currentTarget.value)} class="settings-select">
-          <For each={visible()}>{(group) => <optgroup label={text(group.label)}>
-            <For each={group.tabs}>{(tab) => <option value={tab.id}>{label(tab)}</option>}</For>
-          </optgroup>}</For>
-        </select>
+      <div class="settings-navigation" data-filtering={normalized() ? "" : undefined}>
+        <div class="settings-search">
+          <Search aria-hidden="true" class="size-4 shrink-0" />
+          <input ref={(node) => { search = node }} value={query()} aria-label={text("settings_search")}
+            placeholder={text("settings_search")} onInput={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.defaultPrevented || isCommandComposing(event)) return
+              if (event.key === "Escape" && query()) {
+                event.preventDefault()
+                event.stopPropagation()
+                clear()
+              } else if (event.key === "Enter" && normalized()) {
+                const first = matches()[0]?.tabs[0]
+                if (first) choose(first.id)
+              }
+            }} />
+          <Show when={query()}>
+            <button type="button" class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent"
+              aria-label={text("clear_search_b6f00afa")} onClick={clear}><X class="size-4" aria-hidden="true" /></button>
+          </Show>
+        </div>
+        <div class="settings-mobile-nav">
+          <label for={categoryId} class="sr-only">{text("system_settings_68ea5dd4")}</label>
+          <select id={categoryId} value={current().id} onChange={(event) => choose(event.currentTarget.value)} class="settings-select">
+            <For each={visible()}>{(group) => <optgroup label={text(group.label)}>
+              <For each={group.tabs}>{(tab) => <option value={tab.id}>{label(tab)}</option>}</For>
+            </optgroup>}</For>
+          </select>
+        </div>
+        <nav aria-label={text("system_settings_68ea5dd4")} class="settings-nav">
+          <Show when={!matches().length}><p role="status" class="p-3 text-sm text-muted-foreground">{text("no_matching_options_e4a57cc0")}</p></Show>
+          <For each={matches()}>{(group) => <div class="settings-nav-group">
+            <h3 class="settings-nav-heading">{text(group.label)}</h3>
+            <div class="settings-nav-links">
+              <For each={group.tabs}>{(tab) => (
+                <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item" onClick={() => choose(tab.id)}>
+                  <Dynamic component={tab.icon} class="size-4 shrink-0" aria-hidden="true" />{label(tab)}
+                </button>
+              )}</For>
+            </div>
+          </div>}</For>
+        </nav>
       </div>
-      <nav aria-label={text("system_settings_68ea5dd4")} class="settings-nav">
-        <For each={visible()}>{(group) => <div class="settings-nav-group">
-          <h3 class="settings-nav-heading">{text(group.label)}</h3>
-          <div class="settings-nav-links">
-            <For each={group.tabs}>{(tab) => (
-              <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item" onClick={() => choose(tab.id)}>
-                <Dynamic component={tab.icon} class="size-4 shrink-0" aria-hidden="true" />{label(tab)}
-              </button>
-            )}</For>
-          </div>
-        </div>}</For>
-      </nav>
-      <div class="settings-scroll">
+      <div class="settings-scroll" ref={(node) => { content = node }}>
         <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel motion-content-enter${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
           <div class="settings-panel-heading">
-            <h2 id={headingId} class="settings-title">{label(tab)}</h2>
+            <h2 id={headingId} tabindex={-1} class="settings-title">{label(tab)}</h2>
             <p class="settings-panel-hint">{text(`settings_hint_${tab.id}`)}</p>
           </div>
           <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>

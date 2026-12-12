@@ -72,6 +72,7 @@
 @supports selector(:has(*)) {
   [data-composer-surface]:has(.composer-editor:focus-visible) {
     background: var(--focus-surface);
+    border-color: transparent;
     outline: 2px solid transparent;
     outline-offset: 2px;
     box-shadow: var(--focus-shadow);
