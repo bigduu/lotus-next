@@ -10,6 +10,7 @@ import { SettingsPage } from "./SettingsPage"
 vi.mock("@lucide/solid", () => {
   const Icon = () => null
   return Object.fromEntries([
+    "Search", "X",
     "Bell", "Blocks", "BookOpen", "CalendarClock", "ChartNoAxesCombined", "Cpu", "Database", "FileText",
     "Gauge", "Globe", "Monitor", "Moon", "Network", "Plug", "RotateCw", "Settings2", "Share2", "ShieldCheck", "Sun",
   ].map((name) => [name, Icon]))

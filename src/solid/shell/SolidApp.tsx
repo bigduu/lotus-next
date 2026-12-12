@@ -1622,7 +1622,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               {text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")}
             </div>
           </Show>
-          <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
+          <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-1 border-b border-border/70 px-2 py-2 md:px-4">
             <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarCollapsed() ? "" : "md:hidden"}
               aria-label={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
@@ -1630,7 +1630,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <PanelLeftOpen class="size-4" />
             </Button>
             <div class={compactHeader() ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 items-center gap-2"}>
-              <h1 ref={animateTitle} data-session-title="" tabindex={-1} class="min-w-0 flex-1 truncate text-sm font-medium">
+              <h1 ref={animateTitle} data-session-title="" tabindex={-1} title={chat.currentChat?.title} class="min-w-0 flex-1 truncate px-1 text-base font-semibold">
                 {chat.currentChat?.title || text("new_session_c57c30bc")}
               </h1>
               <Show when={categoryBrowsing && chat.currentChat?.kind === "root" && chat.currentChat.category !== undefined && chat.currentChat}>{(root) => {

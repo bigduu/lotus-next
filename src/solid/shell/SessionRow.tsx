@@ -166,10 +166,10 @@ export function SessionRow(props: {
           if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove"
         }}
         onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}
-        style={props.active ? { "box-shadow": "inset 0 0 0 1px var(--border)" } : undefined}
+        style={props.active ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
         class={cn(
           "group/row relative mb-0.5 flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
-          props.active && "bg-sidebar-accent",
+          props.active && "bg-sidebar-accent text-sidebar-accent-foreground",
         )}
       >
         <button
@@ -207,9 +207,11 @@ export function SessionRow(props: {
               <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             ) : runFailed() ? (
               <AlertCircle aria-hidden="true" class="size-3.5 text-destructive" />
+            ) : props.chat.pinned ? (
+              <Pin class="size-3.5 text-muted-foreground" aria-hidden="true" />
             ) : null}
             <Show when={props.unread && !runFailed()}>
-              <SidebarUnreadDot besideIcon={running()} />
+              <SidebarUnreadDot besideIcon={running() || props.chat.pinned} />
             </Show>
           </span>
           <span ref={animateTitle} data-session-title="" class="min-w-0 flex-1 truncate">{props.chat.title || text("new_session_c57c30bc")}</span>

@@ -483,7 +483,7 @@ export function Sidebar(props: Props) {
       projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
   })
   const emptySearch = () => (
-    <Show when={!props.mobile && searchActive() && !shownGroups().length && !priorityChats().length && !shownDiscussions(null).length}>
+    <Show when={searchActive() && !shownGroups().length && !priorityChats().length && !shownDiscussions(null).length}>
       <div class="space-y-2 px-2 py-4">
         <p role="status" class="break-words text-sm text-muted-foreground">
           {text("sidebar_search_no_conversations", { query: searchText() })}
@@ -797,6 +797,7 @@ export function Sidebar(props: Props) {
             aria-current={navigation().selected === binding().group_id ? "page" : undefined}
             aria-describedby={unread() ? unreadId : undefined}
             onClick={() => navigation().onSelect(binding())}
+            style={navigation().selected === binding().group_id ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
             class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
@@ -1053,15 +1054,15 @@ export function Sidebar(props: Props) {
           props.collapsed && "md:hidden",
         )}
       >
-        <div class="flex items-center gap-2 px-4 py-3">
-          <BrandMark class="size-6" />
-          <span class="flex-1 text-sm font-semibold dark:font-medium">Bodhi</span>
-          <Button size="icon" variant="ghost" class="hidden size-8 text-muted-foreground md:inline-flex"
-            aria-label={text("collapse_sidebar_bb0b6e36")} onClick={props.onToggleCollapse}>
-            <PanelLeftClose class="size-4" />
+        <div class="flex shrink-0 items-center gap-2 px-4 py-3">
+          <BrandMark class="size-7" />
+          <span class="flex-1 text-base font-semibold tracking-tight">Bodhi</span>
+          <Button size="icon" variant="ghost" class="size-8 text-muted-foreground"
+            aria-label={text("collapse_sidebar_bb0b6e36")} onClick={() => props.mobile ? props.onDismiss() : props.onToggleCollapse()}>
+            <Show when={props.mobile} fallback={<PanelLeftClose class="size-4" />}><X class="size-4" /></Show>
           </Button>
         </div>
-        <div class="px-2 pb-2">
+        <div class="px-3 pb-2">
           <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
             unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
             busy={supervisorOpening()} running={Boolean(supervisor() && props.isRunning(supervisor()!))}
@@ -1072,11 +1073,11 @@ export function Sidebar(props: Props) {
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => {
+          <Button id="sidebar-new-session" class="my-1 w-full gap-2 rounded-xl" onClick={() => {
             props.onNewChat()
             props.onClose()
           }}>
-            <Plus class="size-4" />{text("new_session_58e21b87")}
+            <SquarePen class="size-4" />{text("new_session_58e21b87")}
           </Button>
           <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
             <FolderClosed class="size-4" />{text("manage_projects_302f96cf")}
@@ -1108,7 +1109,7 @@ export function Sidebar(props: Props) {
               onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
               onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
-              class="border-transparent bg-transparent py-1.5 pl-8 pr-7 shadow-none" />
+              class="border-border bg-background py-1.5 pl-8 pr-7 shadow-none" />
             <Show when={search()}>
               <button type="button" onClick={clearSearch} aria-label={text("clear_bce23772")}
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
@@ -1117,7 +1118,7 @@ export function Sidebar(props: Props) {
             </Show>
           </div>
         </div>
-        <div class="flex items-center gap-2 px-3">
+        <div class="flex items-center gap-1 px-4">
           <span class="relative min-w-0 flex-1 text-xs font-medium text-muted-foreground">
             <span class={props.sections.busy().size ? "invisible" : undefined}>
               {projectMode() ? text("project_79f326be") : text("recent_997a5e6e")}
@@ -1181,7 +1182,7 @@ export function Sidebar(props: Props) {
               {props.projects[entry()[0]].name} · {text(sectionWriteErrorText[entry()[1]])}
             </p>}
           </For>
-          <Show when={!rootChats().length && (props.mobile || !searchActive())}>
+          <Show when={!rootChats().length && !searchActive()}>
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
           <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
@@ -1215,7 +1216,7 @@ export function Sidebar(props: Props) {
             </Disclosure>
           </Show>
         </div>
-        <div class="p-2">
+        <div class="border-t px-3 py-2">
           <Show when={props.onOpenWorktrees}>
             <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenWorktrees?.(); props.onClose() }}>
               <GitBranch class="size-4" />{text("worktrees_title")}

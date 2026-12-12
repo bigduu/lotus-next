@@ -2,6 +2,8 @@
   /* Fit short labels without a spacer; truncate long models within the toolbar. */
   inline-size: max-content;
   max-inline-size: min(45vw, 12.5rem);
+  padding-inline: 0.25rem;
+  column-gap: 0.25rem;
 }
 .effort-trigger-label { max-inline-size: 4.5em; }
 

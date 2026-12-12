@@ -159,13 +159,13 @@ export function SettingsGeneral(props: { ownerAccess: boolean }) {
                 class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
                 style={{ "background-color": accentColors().accent, color: accentColors().accentForeground }}
               >
-                Active
+                {uiText("accent_selected_sample")}
               </span>
               <span
                 class="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium"
                 style={{ "border-color": accentColors().primary, color: accentColors().primary }}
               >
-                Focus
+                {uiText("accent_focus_sample")}
               </span>
             </div>
             <span class="text-xs text-muted-foreground">{accentColors().primary.toUpperCase()}</span>

@@ -569,7 +569,7 @@ export function ComposerPanel(props: {
           }} />}
       </Show>
       <div ref={(element) => { surface = element }} data-composer-surface=""
-        class="min-w-0 rounded-3xl border border-transparent bg-card p-1.5">
+        class="min-w-0 rounded-2xl border border-input bg-card p-1.5 shadow-sm">
         <Show when={attachments().length}>
           <div data-composer-attachments=""
             class="flex max-h-[clamp(5.25rem,calc(35dvh-2rem),16rem)] flex-wrap content-start gap-2 overflow-y-auto overscroll-contain scroll-py-1 px-2 py-1.5">
@@ -619,8 +619,7 @@ export function ComposerPanel(props: {
             if (event.currentTarget.files) void addFiles(event.currentTarget.files)
             event.currentTarget.value = ""
           }} />
-          <div class="flex min-w-0 flex-wrap items-center gap-1"
-            style={{ flex: compactToolbar() ? "1 0 100%" : "1 1 auto" }}>
+          <div class="flex min-w-0 flex-wrap items-center gap-1" style={{ flex: "1 1 auto" }}>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
               {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}
             </Show>
@@ -651,7 +650,7 @@ export function ComposerPanel(props: {
               </Popover>
             </Show>
             <Show when={typeof props.chat.outputRate === "number"}>
-              <span data-output-rate="" class="ml-auto max-w-28 min-w-0 truncate text-xs tabular-nums text-muted-foreground"
+              <span data-output-rate="" class="ml-auto max-w-full text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]"
                 title={text("estimated_from_streamed_text_not_used_for_billing_1de5fc8d")}>
                 {text("output_rate", { rate: props.chat.outputRate?.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}
               </span>

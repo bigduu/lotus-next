@@ -481,3 +481,42 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   expect(observation.errorResponses).toEqual([]);
   expect(observation.pageErrors).toEqual([]);
 });
+
+test("finds settings by name or hint, keeps the active editor and restores the conversation draft", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.goto(standaloneScenario.entryUrl)
+  const draft = page.getByRole("textbox", { name: "消息", exact: true })
+  await draft.fill("保留这段草稿")
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  const menu = page.getByRole("button", { name: "菜单", exact: true })
+  if (await menu.isVisible()) {
+    await menu.click()
+    await sidebar.getByRole("button", { name: "收起侧栏", exact: true }).click()
+    await expect(menu).toBeFocused()
+    await menu.click()
+  }
+  await sidebar.getByRole("button", { name: "系统设置", exact: true }).click()
+  const settings = settingsSurface(page)
+  const search = settings.getByRole("textbox", { name: "搜索设置" })
+  await expect(settings.getByText("已聚焦", { exact: true })).toBeAttached()
+  await search.fill("不存在的分类")
+  await expect(settings.getByText("没有匹配的选项")).toBeVisible()
+  await search.press("Escape")
+  await expect(search).toHaveValue("")
+  await search.fill("连接模型服务")
+  await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible()
+  await settings.getByRole("button", { name: "提供方", exact: true }).click()
+  await expect(settings.getByRole("heading", { name: "提供方", exact: true })).toBeFocused()
+  await expect(search).toHaveValue("")
+  await search.fill("消息气泡")
+  await search.press("Enter")
+  await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible()
+  await closeSettings(settings)
+  await expect(draft).toHaveText("保留这段草稿")
+  expect(observation.pageErrors).toEqual([])
+})
