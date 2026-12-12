@@ -16,9 +16,31 @@
     <meta name="apple-mobile-web-app-title" content="Bodhi" />
     <meta name="theme-color" content="#0a0a0a" />
     <title>Bodhi</title>
+    <style>
+      /* A cold start may still be fetching the entry module and theme. */
+      #boot { display: none; }
+      #root:empty + #boot {
+        position: fixed; inset: 0; display: grid; place-content: center; justify-items: center;
+        gap: 12px; padding: 24px; background: #fff; color: #202020; text-align: center;
+        font: 600 20px/1.4 system-ui, sans-serif;
+      }
+      @media (prefers-color-scheme: dark) {
+        #root:empty + #boot { background: #202020; color: #ededed; }
+      }
+      #boot-help {
+        visibility: hidden; font: 400 14px/1.5 system-ui, sans-serif;
+        animation: reveal-help 0s 15s forwards;
+      }
+      @keyframes reveal-help { to { visibility: visible; } }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="boot" role="status">
+      <img src="/favicon.svg" width="56" height="56" alt="" />
+      Bodhi
+      <p id="boot-help">Startup is taking longer than usual. Reload the window to retry.</p>
+    </div>
     <script type="module" src="/src/solid/entry.tsx"></script>
   </body>
 </html>
