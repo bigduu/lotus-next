@@ -114,7 +114,7 @@ export function createCategoryDrag() {
               <div data-category-index={index()} data-drop-active={over() === option ? "true" : undefined}
                 class="flex flex-col rounded-md px-3 py-2 text-sm"
                 style={over() === option ? { background: "var(--accent)", "box-shadow": "inset 0 0 0 2px var(--ring)" } : {}}>
-                <span class="truncate">{label(option)}</span>
+                <span class="whitespace-pre-wrap break-words">{label(option)}</span>
                 <Show when={option.session_count !== undefined}>
                   <span class="text-xs text-muted-foreground">{text("project_category_count", { total: option.session_count! })}</span>
                 </Show>

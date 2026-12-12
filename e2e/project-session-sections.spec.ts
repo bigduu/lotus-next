@@ -1518,8 +1518,10 @@ test("Category drag uses the picked root and conditional menu Undo without a sec
   let version = 1
   let release!: () => void
   const pending = new Promise<void>((resolve) => { release = resolve })
+  const longNames = ["A", "B"].map((suffix) => "Support".repeat(11) + suffix)
   await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({
-    json: { categories: [{ name: "Support", session_count: 205 }, { name: "__new__", session_count: 2 }] },
+    json: { categories: [{ name: "Support", session_count: 205 }, { name: "__new__", session_count: 2 },
+      ...longNames.map((name) => ({ name, session_count: 1 }))] },
   }))
   await page.route("**/api/v1/sessions/all-surface-session", async (route) => {
     const request = route.request()
@@ -1563,6 +1565,11 @@ test("Category drag uses the picked root and conditional menu Undo without a sec
   }
   await page.screenshot({ path: info.outputPath("category-before.png"), animations: "disabled" })
   await start()
+  for (const name of longNames) {
+    const label = panel.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
   await hover(target)
   await expect(panel.getByRole("status")).toContainText("Project Alpha / Support")
   await page.keyboard.press("Escape")
