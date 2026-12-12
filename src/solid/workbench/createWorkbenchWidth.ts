@@ -22,7 +22,7 @@ export function createWorkbenchWidth(
   const requestedWidth = () => {
     const preference = preferredWidth() ?? legacyWidth
     if (typeof preference === "number") return preference
-    return Math.round((containerWidth() - sidebarWidth()) * 0.46)
+    return Math.round((containerWidth() - sidebarWidth()) * 0.45)
   }
   const maxWidth = createMemo(() => getWorkbenchMaxWidth(containerWidth(), sidebarWidth()))
   const canDock = createMemo(() => maxWidth() >= MIN_WORKBENCH_WIDTH)

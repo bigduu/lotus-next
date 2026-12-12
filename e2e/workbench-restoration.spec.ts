@@ -323,7 +323,7 @@ test("desktop workbench grows past 840px and 46vw while preserving chat space an
   await page.getByRole("button", { name: "Session B", exact: true }).click()
   await expectCollapsedWorkbench(panel)
   await page.getByRole("button", { name: "打开侧边面板" }).click()
-  const automaticWidth = Math.round((2400 - 288) * 0.46)
+  const automaticWidth = Math.round((2400 - 288) * 0.45)
   await expect.poll(width).toBeCloseTo(automaticWidth, 0)
   expect(await savedWidth(sessionB)).toBeNull()
   await divider.press("End")
