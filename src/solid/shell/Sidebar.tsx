@@ -42,6 +42,10 @@ import type { SessionDeletion } from "./createSessionDeletion"
 const GROUPING_KEY = "lotus.sidebar.grouping-mode.v1"
 const PRIORITY_KEY = "lotus.sidebar.priority.v1"
 const PROJECT_PREVIEW_COUNT = 7
+/** Rows a single preview expand adds, so one click never mounts a whole Project bucket. */
+const PROJECT_PREVIEW_STEP = 50
+/** Older calendar days a single 更早 expand opens. */
+const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
 const DATE_GROUP_ROWS_PER_FRAME = 64
 const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
@@ -209,6 +213,11 @@ export function Sidebar(props: Props) {
   const [disclosures, setDisclosures] = createSignal(readProjectDisclosures())
   const [closedDates, setClosedDates] = createSignal(new Set<string>())
   const [olderOpen, setOlderOpen] = createSignal(false)
+  const [olderReveal, setOlderReveal] = createSignal(0)
+  // Rows a Project preview has revealed beyond PROJECT_PREVIEW_COUNT. Kept in
+  // memory on purpose: a reload restores the fold, not a whole mounted bucket.
+  const [previewReveal, setPreviewReveal] = createSignal(new Map<string, number>())
+  const [pendingRowDrops, setPendingRowDrops] = createSignal<string[]>([])
   const [supervisorOpening, setSupervisorOpening] = createSignal(false)
   const [supervisorError, setSupervisorError] = createSignal<string | null>(null)
   let supervisorInFlight = false
@@ -446,6 +455,9 @@ export function Sidebar(props: Props) {
   const recentGroupCount = () => groups()[0]?.key === "__pinned" ? 6 : 5
   const older = createMemo(() => projectMode() ? [] : groups().slice(recentGroupCount()))
   const olderCount = createMemo(() => older().reduce((count, group) => count + group.chats.length, 0))
+  // 更早 opens a few days at a time; every older day mounts its own rows.
+  const olderShown = createMemo(() => older().slice(0, OLDER_DAY_STEP + olderReveal()))
+  const olderHidden = createMemo(() => older().length - olderShown().length)
   const shownGroups = createMemo(() => {
     if (!query()) return projectMode() ? groups() : groups().slice(0, recentGroupCount())
     return groups().map((group) => ({
@@ -479,18 +491,27 @@ export function Sidebar(props: Props) {
     const bucket = project && hasSections ? group?.chats.filter((chat) =>
       getSessionSection(preferences, project.id, chat.id, project.section) === section) : group?.chats
     const bucketKey = project ? (hasSections ? sectionKey(project.id, section) : projectKey(project.id)) : group?.key
+    const bucketIndex = bucket && id ? bucket.findIndex((chat) => chat.id === id) : -1
+    // A section write can publish the active row at its old recency rank before
+    // the placement is committed. Only reveal the final position.
     const preview = inProject && group?.key !== "__pinned" && bucketKey
-        && (bucket?.findIndex((chat) => chat.id === id) ?? -1) >= PROJECT_PREVIEW_COUNT
+        && bucketIndex >= PROJECT_PREVIEW_COUNT && id && !pendingRowDrops().includes(id)
       ? `preview:${bucketKey}` : null
+    // Rows the preview must reveal so the selected session stays mounted.
+    const previewRows = preview ? bucketIndex + 1 - PROJECT_PREVIEW_COUNT : 0
+    const olderIndex = older().findIndex((item) => item.key === group?.key)
     const selection = props.booted ? JSON.stringify([grouping(), id, props.discussions?.selected]) : null
-    return [group?.key, project?.id, section, older().some((item) => item.key === group?.key), selection, inProject, preview, !!id && !manager] as const
+    return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, !!id && !manager] as const
   }, { equals: (previous, next) => previous?.every((value, index) => value === next[index]) ?? false })
   let previousSelection: string | null = null
   let navigated = false
-  createEffect(activePath, ([group, project, section, activeIsOlder, selection, inProject, preview, openSessionSection]) => {
+  createEffect(activePath, ([group, project, section, olderIndex, selection, inProject, preview, previewRows, openSessionSection]) => {
     if (previousSelection !== null && selection !== null && previousSelection !== selection) navigated = true
     previousSelection = selection
-    if (activeIsOlder) setOlderOpen(true)
+    if (olderIndex >= 0) {
+      setOlderOpen(true)
+      setOlderReveal((current) => Math.max(current, olderIndex + 1 - OLDER_DAY_STEP, 0))
+    }
     if (group && !inProject) {
       setClosedDates((state) => {
         if (!state.has(group)) return state
@@ -511,6 +532,15 @@ export function Sidebar(props: Props) {
         if (preview && (navigated || !next.has(preview))) next.set(preview, true)
         return next
       })
+      if (preview && previewRows > 0) {
+        // Reveal exactly enough for the selected row, never the rest of the bucket.
+        setPreviewReveal((current) => {
+          const key = preview
+          const needed = Math.max(previewRows, PROJECT_PREVIEW_STEP)
+          if ((current.get(key) ?? 0) >= needed) return current
+          return new Map(current).set(key, needed)
+        })
+      }
     }
   })
 
@@ -560,20 +590,45 @@ export function Sidebar(props: Props) {
     && props.projects[id]?.sidebar !== undefined
   const moves = createSidebarProjectDragMoves({
     state: () => ({ projects: props.projects, chats: rootChats(), preferences: props.sections.preferences(), busy: props.sections.busy() }),
-    bucketSessionIds: (id, section) => {
+    bucketSessionIds: (id, section, movedId) => {
       const group = groups().find((candidate) => candidate.key === id)
-      return group?.chats.filter((entry) => getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
+      // Include an acknowledged move even if the section refresh has not rendered yet.
+      return group?.chats.filter((entry) => entry.id === movedId
+        || getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
         .map((entry) => entry.id) ?? []
     },
     update: props.sections.update,
-    onMovedSection: (id, section) => {
+    onMovedSection: (id, section, index) => {
       const group = section === null && !getProjectSections(props.sections.preferences(), id, props.projects[id]?.section).length
         ? projectKey(id) : sectionKey(id, section)
       setDisclosure(projectKey(id), true)
       setDisclosure(group, true)
       setDisclosure(`preview:${group}`, true)
+      // Show the row that just landed, without opening the whole destination.
+      // A refresh that has not applied the move yet cannot be located; reveal one
+      // step so the destination still opens instead of staying at the preview.
+      const needed = index >= PROJECT_PREVIEW_COUNT
+        ? Math.max(index + 1 - PROJECT_PREVIEW_COUNT, PROJECT_PREVIEW_STEP)
+        : index === -1 ? PROJECT_PREVIEW_STEP : 0
+      if (needed) {
+        setPreviewReveal((current) => {
+          const key = `preview:${group}`
+          if ((current.get(key) ?? 0) >= needed) return current
+          return new Map(current).set(key, needed)
+        })
+      }
     },
   })
+
+  const moveSession: typeof moves.moveSession = async (source, target, after) => {
+    if (!target.sessionId) return moves.moveSession(source, target, after)
+    setPendingRowDrops((ids) => [...ids, source.id])
+    try {
+      return await moves.moveSession(source, target, after)
+    } finally {
+      setPendingRowDrops((ids) => ids.filter((id) => id !== source.id))
+    }
+  }
 
   const SessionBucket = (bucket: {
     chats: ChatItem[]
@@ -589,7 +644,35 @@ export function Sidebar(props: Props) {
     const expanded = () => disclosures().get(previewKey()) === true
     const hasPreview = () => projectMode() && bucket.disclosureKey !== undefined && bucket.disclosureKey !== "__pinned" && !query()
       && bucket.chats.length > PROJECT_PREVIEW_COUNT
-    const visible = () => hasPreview() && !expanded() ? bucket.chats.slice(0, PROJECT_PREVIEW_COUNT) : bucket.chats
+    // `expanded` is the stored fold; how much of the bucket it has revealed lives
+    // in memory so one action cannot mount every remaining row at once.
+    const revealed = () => expanded() ? (previewReveal().get(previewKey()) ?? PROJECT_PREVIEW_STEP) : 0
+    const windowCount = () => Math.min(bucket.chats.length, PROJECT_PREVIEW_COUNT + revealed())
+    const visible = () => hasPreview() ? bucket.chats.slice(0, windowCount()) : bucket.chats
+    const hiddenCount = () => hasPreview() ? bucket.chats.length - windowCount() : 0
+    let collapseControl: HTMLButtonElement | undefined
+    const revealMore = () => {
+      if (!expanded()) {
+        setDisclosure(previewKey(), true)
+        setPreviewReveal((current) => new Map(current).set(previewKey(), PROJECT_PREVIEW_STEP))
+      } else {
+        setPreviewReveal((current) => new Map(current)
+          .set(previewKey(), (current.get(previewKey()) ?? PROJECT_PREVIEW_STEP) + PROJECT_PREVIEW_STEP))
+      }
+      // The reveal control unmounts once the bucket is fully shown; keep a
+      // keyboard user inside the bucket instead of dropping focus to the page.
+      queueMicrotask(() => { if (hiddenCount() === 0) collapseControl?.focus() })
+    }
+    const foldPreview = () => {
+      const key = previewKey()
+      setDisclosure(key, false)
+      setPreviewReveal((current) => {
+        if (!current.has(key)) return current
+        const next = new Map(current)
+        next.delete(key)
+        return next
+      })
+    }
     const [renderedCount, setRenderedCount] = createSignal(FIRST_DATE_GROUP_ROWS)
     const progressive = () => !projectMode() && !bucket.priority && !query()
     const rows = createMemo(() => {
@@ -664,11 +747,21 @@ export function Sidebar(props: Props) {
             />
           )
         }}</For>
-        <Show when={hasPreview()}>
+        <Show when={hasPreview() && hiddenCount() > 0}>
           <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
-            onClick={() => setDisclosure(previewKey(), !expanded())}>
-            <ChevronRight class={cn("size-3 shrink-0", expanded() && "rotate-90")} aria-hidden="true" />
-            {expanded() ? text("collapse_afd4b783") : `${text("expand_00bd3960")} ${text("count_items", { count: bucket.chats.length - PROJECT_PREVIEW_COUNT })}`}
+            onClick={revealMore}>
+            <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
+            {hiddenCount() > PROJECT_PREVIEW_STEP
+              ? text("sidebar_reveal_more", { step: PROJECT_PREVIEW_STEP, remaining: hiddenCount() })
+              : `${text("expand_00bd3960")} ${text("count_items", { count: hiddenCount() })}`}
+          </button>
+        </Show>
+        <Show when={hasPreview() && expanded()}>
+          <button type="button" ref={(element) => { collapseControl = element }}
+            class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+            onClick={foldPreview}>
+            <ChevronRight class="size-3 shrink-0 rotate-90" aria-hidden="true" />
+            {text("collapse_afd4b783")}
           </button>
         </Show>
       </>
@@ -1072,7 +1165,7 @@ export function Sidebar(props: Props) {
             </div>}>
               <SidebarProjectDrag projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
                 scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, sectionDialog(), pendingArchive()])}
-                onMoveSession={moves.moveSession} onMoveSection={moves.moveSection}>
+                onMoveSession={moveSession} onMoveSection={moves.moveSection}>
                 {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
               </SidebarProjectDrag>
             </Loading>
@@ -1080,7 +1173,16 @@ export function Sidebar(props: Props) {
           <Show when={!query() && older().length > 0}>
             <Disclosure label={text("earlier_c56a5bb6")} expanded={olderOpen()} onToggle={() => setOlderOpen((value) => !value)}
               detail={`${text("count_days", { count: older().length })} · ${text("project_sessions", { count: olderCount() })}`}>
-              <For each={older()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
+              <For each={olderShown()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
+              <Show when={olderHidden() > 0}>
+                <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+                  onClick={() => setOlderReveal((current) => current + OLDER_DAY_STEP)}>
+                  <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
+                  {olderHidden() > OLDER_DAY_STEP
+                    ? `${text("sidebar_reveal_days", { count: OLDER_DAY_STEP })} · ${text("sidebar_remaining_days", { count: olderHidden() })}`
+                    : text("sidebar_reveal_days", { count: olderHidden() })}
+                </button>
+              </Show>
             </Disclosure>
           </Show>
         </div>

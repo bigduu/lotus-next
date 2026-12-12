@@ -359,6 +359,25 @@ describe("Sidebar date disclosures", () => {
     expect(props.onDelete).not.toHaveBeenCalled()
   })
 
+  it("opens older dates one bounded step at a time", () => {
+    render({ chats: Array.from({ length: 25 }, (_, index) => chat(`d-${index}`, 5 - index)), currentSessionId: null })
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(5)
+    click("更早")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(10)
+    expect(container.textContent).toContain("展开 5 天 · 还剩 15 天")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(15)
+    expect(container.textContent).toContain("展开 5 天 · 还剩 10 天")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(20)
+    // The last page states only its own size instead of repeating the remainder.
+    expect(container.textContent).toContain("展开 5 天")
+    expect(container.textContent).not.toContain("还剩")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(25)
+    expect(container.textContent).not.toContain("还剩")
+  })
+
   it("omits the older disclosure for exactly five populated dates with gaps", () => {
     render({ chats: [chat("a", 5), chat("b", 2), chat("c", -10), chat("d", -30), chat("e", -60)] })
     expect(container.textContent).not.toContain("更早")
@@ -731,6 +750,54 @@ describe("Sidebar project grouping", () => {
     expect(button("展开 3 个")).toBeDefined()
   })
 
+  it("reveals a large Project bucket one bounded step at a time", async () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-0" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    // The fold still opens at seven rows; the rest waits behind one fixed step.
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
+    expect(container.textContent).toContain("展开 50 个 · 还剩 113 个")
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    expect(container.textContent).toContain("展开 50 个 · 还剩 63 个")
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(107)
+    // The last step never exceeds what is left.
+    expect(container.textContent).toContain("展开 13 个")
+    await settle(async () => button("展开 13 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(120)
+    expect(container.textContent).not.toContain("展开")
+    // The reveal control is gone, so focus moves to the remaining control.
+    expect(document.activeElement).toBe(button("收起"))
+    run(() => button("收起").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
+  })
+
+  it("restores an expanded preview as one bounded step instead of the whole bucket", () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-0" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    unmount()
+    render()
+    // The fold is remembered; how much it had revealed is not.
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    expect(container.textContent).toContain("还剩 63 个")
+  })
+
+  it("reveals a selected session beyond one step without opening the rest", () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-80" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    expect(row("p-session-80")?.getAttribute("data-active")).toBe("true")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(81)
+    expect(container.textContent).toContain("展开 39 个")
+  })
+
   it("reveals all matching sessions during search in project mode", () => {
     render({
       chats: Array.from({ length: 9 }, (_, index) =>
@@ -875,6 +942,31 @@ describe("Sidebar server sections", () => {
     await drop(section, { projectId: "p1", sessionId: "second" })
     expect(section.querySelector("button")!.getAttribute("aria-expanded")).toBe("true")
     expect(section.contains(row("second"))).toBe(true)
+  })
+
+  it.each([
+    { age: "newer", offset: 1, target: 56, count: 58 },
+    { age: "older", offset: -150, target: 0, count: 57 },
+    { age: "active older", offset: -150, target: 0, count: 57, active: true },
+  ])("reveals the $age cross-section drop at its final position", async ({ offset, target, count, active }) => {
+    const p1 = project("p1", "Zenith")
+    p1.sidebar!.sections.push({ id: lotusA, name: "lotus" })
+    const at = new Date(2026, 8, 5, 12).getTime()
+    const chats = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`dest-${index}`, "p1", { createdAt: at - index * 1000 }))
+    for (const entry of chats) p1.sidebar!.session_sections[entry.id] = lotusA
+    installProjectBackend({ p1 })
+    render({ chats: [...chats, projectChat("moving", "p1", { createdAt: at + offset * 1000 })], currentSessionId: active ? "moving" : null })
+    run(() => buttonByLabel("切换为项目视图").click())
+    const destination = () => container.querySelector(`[data-section-id="${lotusA}"]`)!
+    await settle(() => click("展开 50 个"))
+    expect(renderedSessions(destination())).toHaveLength(57)
+
+    await dropOnRow("moving", `dest-${target}`, true, lotusA)
+    const visible = renderedSessions(destination())
+    expect(visible).toHaveLength(count)
+    expect(visible.slice(target, target + 2)).toEqual([`dest-${target}`, "moving"])
+    expect(props.onSelect).not.toHaveBeenCalled()
   })
 
   it("rejects project-header drops for archived projects", async () => {
