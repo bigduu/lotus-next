@@ -10,6 +10,7 @@ import { Button } from "../../ui/button"
 import { selectSessionTasks } from "./createSessionTaskDag"
 
 const MIN_ZOOM = 0.125
+const MIN_AUTO_ZOOM = 0.65
 const MAX_ZOOM = 2
 const ZOOM_STEP = 1.25
 
@@ -137,6 +138,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
   const items = selectSessionTasks(() => props.sessionId)
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
   const [scale, setScale] = createSignal(1)
+  const [sizing, setSizing] = createSignal<"auto" | "fit" | "manual">("auto")
   let host: HTMLElement | undefined
   let viewport: HTMLDivElement | undefined
   let selectedButton: HTMLButtonElement | undefined
@@ -159,15 +161,40 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
     scrollAfterZoom = null
     drag = null
     setSelectedId(null)
+    setSizing("auto")
     setScale(1)
     if (viewport) {
       viewport.scrollTop = 0
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2
     }
   })
-  createEffect(hasLayout, (ready) => {
-    if (ready && viewport) viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2
-    if (!ready) drag = null
+  // A progress update should not move the user's reading position.
+  const bounds = createMemo(() => ({ width: layout()?.width, height: layout()?.height }), {
+    equals: (a, b) => a?.width === b.width && a?.height === b.height,
+  })
+  createEffect(() => ({ ...bounds(), mode: sizing(), session: props.sessionId }), ({ mode, width, height }) => {
+    const element = viewport
+    if (!element || !width || !height) { drag = null; return }
+    if (mode === "manual") return
+    const measure = () => {
+      if (!element.clientWidth || !element.clientHeight) return
+      // Keep large plans readable on entry. Explicit Fit shows the complete plan.
+      const ratio = Math.min(1, element.clientWidth / width, element.clientHeight / height)
+      const next = mode === "fit" ? ratio : Math.max(MIN_AUTO_ZOOM, ratio)
+      const target = {
+        left: Math.max(0, (width * next - element.clientWidth) / 2),
+        top: mode === "fit" ? 0 : element.scrollTop,
+      }
+      if (next === scale()) element.scrollTo(target)
+      else {
+        scrollAfterZoom = target
+        setScale(next)
+      }
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
   })
   createEffect(scale, () => {
     if (scrollAfterZoom) viewport?.scrollTo(scrollAfterZoom)
@@ -179,6 +206,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
     const element = viewport
     const previous = scale()
     if (!element || !graph || next === previous) return
+    setSizing("manual")
     const ratio = next / previous
     const margin = Math.max(0, (element.clientWidth - graph.width * previous) / 2)
     scrollAfterZoom = {
@@ -188,11 +216,9 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
     setScale(next)
   }
   const fit = () => {
-    const graph = layout()
-    const element = viewport
-    if (!element || !graph || !element.clientWidth || !element.clientHeight) return
-    element.scrollTo(0, 0)
-    setScale(Math.min(1, element.clientWidth / graph.width, element.clientHeight / graph.height))
+    scrollAfterZoom = null
+    setSizing("fit")
+    viewport?.scrollTo(0, 0)
   }
   const toggle = (task: TaskItem, element: HTMLButtonElement) => {
     const opening = selectedId() !== task.id
@@ -256,7 +282,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
         {(graph) => (
           <div role="region" aria-label={text("session_task_dag_dependencies")} tabindex={0}
             ref={(element) => { viewport = element }}
-            class="min-h-0 flex-1 cursor-grab select-none overflow-auto overscroll-contain bg-muted/30 ring-inset active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-0 min-w-0 flex-1 cursor-grab select-none overflow-auto overscroll-contain bg-muted/30 ring-inset active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onPointerDown={(event) => {
               if (event.pointerType === "touch" || event.button !== 0 || drag ||
                 event.target instanceof Element && event.target.closest("button")) return
@@ -265,7 +291,9 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
               drag = { pointerId: event.pointerId, left: element.scrollLeft + event.clientX, top: element.scrollTop + event.clientY }
             }}
             onPointerMove={(event) => {
-              if (drag?.pointerId === event.pointerId) event.currentTarget.scrollTo(drag.left - event.clientX, drag.top - event.clientY)
+              if (drag?.pointerId !== event.pointerId) return
+              setSizing("manual")
+              event.currentTarget.scrollTo(drag.left - event.clientX, drag.top - event.clientY)
             }}
             onLostPointerCapture={(event) => {
               if (drag?.pointerId === event.pointerId) drag = null
@@ -288,7 +316,8 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
                   <For each={graph().edges} keyed={(edge) => JSON.stringify([edge.from, edge.to, edge.kind])}>{(edge) => {
                     const highlighted = () => edge().from === selected()?.id || edge().to === selected()?.id
                     return (
-                      <path d={edge().path} class={highlighted() ? "text-primary" : undefined}
+                      <path d={edge().path} data-edge-from={edge().from} data-edge-to={edge().to}
+                        opacity={selected() && !highlighted() ? 0.28 : 1} class={highlighted() ? "text-primary" : undefined}
                         fill="none" stroke="currentColor" stroke-width={highlighted() ? 2 : 1.5} stroke-linejoin="round"
                         stroke-dasharray={edge().kind === "step" ? "4 3" : undefined}
                         marker-end={edge().kind === "dependency" ? `url(#${highlighted() ? selectedArrowId : arrowId})` : undefined} />
