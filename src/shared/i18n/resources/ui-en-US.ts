@@ -2654,6 +2654,7 @@ export const uiEnUs = {
   "the_instance_list_could_not_be_reloaded_reload_before_c_b8ee7a2a": "{{v0}} The instance list could not be reloaded. Reload before continuing; do not create it again.",
   "switch_the_chat_model_preference_to_another_enabled_pro_9448959e": "Switch the Chat model preference to another enabled provider and save before disabling this instance.",
   "confirm_and_save_the_chat_provider_in_default_model_pre_0f535ee4": "Confirm and save the Chat provider in Default model preferences before disabling this instance.",
+  "share_provider_id": "Provider ID: {{id}}",
   "provider_switch_duplicate_context": "{{providerType}}, {{index}} of {{count}}",
   "provider_switch_saved": "Provider state saved.",
   "provider_switch_failed": "Could not confirm the provider state. Reload the list or try again.",

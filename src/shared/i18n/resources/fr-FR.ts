@@ -154,6 +154,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     message_delete_failed: "Impossible de supprimer ce message. Réessayez ou annulez.",
     message_delete_unavailable: "Ce message ne peut plus être supprimé.",
     enable_57077dfa: "Activer {{v0}}",
+    share_provider_id: "ID du fournisseur : {{id}}",
     provider_switch_duplicate_context: "{{providerType}}, {{index}} sur {{count}}",
     provider_switch_saved: "État du fournisseur enregistré.",
     provider_switch_failed: "Impossible de confirmer l’état du fournisseur. Rechargez la liste ou réessayez.",
