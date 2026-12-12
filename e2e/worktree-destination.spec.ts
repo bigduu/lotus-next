@@ -37,8 +37,10 @@ async function install(page: Page, withDefaults: boolean) {
       workspace_count: 1, created_at: time, updated_at: time,
     }]
   }))
-  const preferences: {default_root: string | null; project_roots: Record<string,string>} = { default_root: withDefaults ? globalRoot : null,
-    project_roots: withDefaults ? { "project-2": projectRoot } : {} }
+  const preferences: { default_root: string | null; project_roots: Record<string, string> } = {
+    default_root: withDefaults ? globalRoot : null,
+    project_roots: withDefaults ? { "project-2": projectRoot } : {},
+  }
   const preferenceWrites: unknown[] = []
   const creates: unknown[] = []
   const bindings: unknown[] = []
@@ -53,8 +55,8 @@ async function install(page: Page, withDefaults: boolean) {
     if (path === "/api/v1/projects") return route.fulfill({ json: { projects: [...projects.values()] } })
     if (path === "/api/v1/worktrees/preferences") {
       if (method === "PUT") {
-        const {root, project_id} = request.postDataJSON() as {root: string | null; project_id?: string}
-        preferenceWrites.push({root, ...(project_id ? {project_id} : {})})
+        const { root, project_id } = request.postDataJSON() as { root: string | null; project_id?: string }
+        preferenceWrites.push(request.postDataJSON())
         if (project_id && root) preferences.project_roots[project_id] = root
         else if (project_id) delete preferences.project_roots[project_id]
         else preferences.default_root = root
@@ -278,39 +280,78 @@ test("browses a new chat destination without a default and creates only on first
   expect(state.observation.pageErrors).toEqual([])
 })
 
-for (const [scope, reuseDefault] of [
-  ["global", false], ["project", false], ["global", true], ["project", true],
-] as const) {
-  test(`uses the ${reuseDefault ? "restored default" : "one-off checkout destination"} when saving a ${scope} default`, async ({ page }) => {
-    const state = await install(page, true)
-    await openSidebarAction(page, "Worktree 管理")
-    const manager = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
-    await manager.getByRole("button", { name: "项目", exact: true }).click()
-    await manager.getByRole("option", { name: /Boreal/ }).click()
-    const checkoutRoot = manager.getByRole("textbox", { name: "本次创建的根目录", exact: true })
-    await expect(checkoutRoot).toHaveValue(projectRoot)
-    await manager.getByRole("textbox", { name: "目录名", exact: true }).fill(checkoutName)
-    await manager.getByRole("textbox", { name: "从当前 HEAD 创建新分支", exact: true }).fill(branchName)
-    await pickCustomFolder(page, "本次创建的根目录")
-    await chooseSource(page, "源仓库")
-    if (reuseDefault) await manager.getByRole("button", { name: "使用默认目录", exact: true }).click()
+async function prepareCheckout(page: Page) {
+  const state = await install(page, true)
+  await openSidebarAction(page, "Worktree 管理")
+  const manager = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+  await manager.getByRole("button", { name: "项目", exact: true }).click()
+  await manager.getByRole("option", { name: /Boreal/ }).click()
+  const checkoutRoot = manager.getByRole("textbox", { name: "本次创建的根目录", exact: true })
+  const useDefault = manager.getByRole("button", { name: "使用默认目录", exact: true })
+  await expect(checkoutRoot).toHaveValue(projectRoot)
+  await manager.getByRole("textbox", { name: "目录名", exact: true }).fill(checkoutName)
+  await manager.getByRole("textbox", { name: "从当前 HEAD 创建新分支", exact: true }).fill(branchName)
+  await pickCustomFolder(page, "本次创建的根目录")
+  await chooseSource(page, "源仓库")
+
+  async function saveDefault(scope: "global" | "project", root: string | null) {
     const field = scope === "global" ? "全局 worktree 根目录" : "项目 worktree 根目录"
     const save = manager.getByRole("button", { name: "保存", exact: true }).nth(scope === "global" ? 0 : 1)
-    const nextRoot = "/data/defaults/new-" + scope
-    await manager.getByRole("textbox", { name: field, exact: true }).fill(nextRoot)
+    const expected = [...state.preferenceWrites, scope === "global" ? { root } : { root, project_id: "project-2" }]
+    await manager.getByRole("textbox", { name: field, exact: true }).fill(root ?? "")
     await save.click()
-    await expect.poll(() => state.preferenceWrites).toEqual([scope === "global" ? {root: nextRoot} : {root: nextRoot, project_id: "project-2"}])
+    await expect.poll(() => state.preferenceWrites).toEqual(expected)
     await expect(save).toBeEnabled()
-    const preview = manager.locator("[data-worktree-target]")
-    const observed = { field: await checkoutRoot.inputValue(), preview: await preview.textContent() }
+  }
+
+  async function expectCheckout(root: string) {
+    const field = await checkoutRoot.inputValue()
+    const preview = await manager.locator("[data-worktree-target]").textContent()
     await manager.getByRole("button", { name: "创建 worktree", exact: true }).click()
     await expect.poll(() => state.creates.length).toBe(1)
     expect(state.observation.pageErrors).toEqual([])
-    const root = reuseDefault ? (scope === "global" ? projectRoot : nextRoot) : customRoot
-    expect({ ...observed, create: state.creates[0] }).toEqual({
-      field: root,
-      preview: root + "/" + checkoutName,
-      create: { ...checkout, root },
+    expect({ field, preview, creates: state.creates }).toEqual({
+      field: root, preview: root + "/" + checkoutName, creates: [{ ...checkout, root }],
     })
+  }
+  return { manager, useDefault, saveDefault, expectCheckout }
+}
+
+for (const scope of ["global", "project"] as const) {
+  for (const reuseDefault of [false, true]) {
+    test(`uses the ${reuseDefault ? "restored default" : "one-off checkout destination"} when saving a ${scope} default`, async ({ page }) => {
+      const { useDefault, saveDefault, expectCheckout } = await prepareCheckout(page)
+      if (reuseDefault) await useDefault.click()
+      const nextRoot = "/data/defaults/new-" + scope
+      await saveDefault(scope, nextRoot)
+      await expectCheckout(reuseDefault ? (scope === "global" ? projectRoot : nextRoot) : customRoot)
+    })
+  }
+}
+
+for (const follow of [false, true]) {
+  test(`an equal Project default only takes over on explicit request (follow=${follow})`, async ({ page }) => {
+    const { useDefault, saveDefault, expectCheckout } = await prepareCheckout(page)
+    await saveDefault("project", customRoot)
+    if (follow) {
+      await expect(useDefault).toBeVisible()
+      await useDefault.click()
+      await expect(useDefault).toHaveCount(0)
+    }
+    await saveDefault("project", projectRoot)
+    await expectCheckout(follow ? projectRoot : customRoot)
+  })
+}
+
+for (const nextRoot of ["/data/defaults/new-project", null]) {
+  test(`uses the confirmed default after a failed inventory refresh (clear=${!nextRoot})`, async ({ page }) => {
+    const { manager, useDefault, saveDefault, expectCheckout } = await prepareCheckout(page)
+    await page.route("**/api/v1/projects/project-2/worktrees", (route) => route.request().method() === "GET"
+      ? route.fulfill({ status: 400, json: { error: { type: "api_error", message: "Inventory unavailable" } } })
+      : route.fallback())
+    await saveDefault("project", nextRoot)
+    await expect(manager.getByRole("alert")).toContainText("Inventory unavailable")
+    await useDefault.click()
+    await expectCheckout(nextRoot ?? globalRoot)
   })
 }

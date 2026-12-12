@@ -36,8 +36,8 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   const [globalRoot, setGlobalRoot] = createSignal("")
   const [projectRoot, setProjectRoot] = createSignal("")
   const [repository, setRepository] = createSignal("")
-  const [root, setRoot] = createSignal("")
-  const [inheritedRoot, setInheritedRoot] = createSignal("")
+  // Only null follows the default. An explicit path may happen to equal it.
+  const [checkoutRoot, setCheckoutRoot] = createSignal<string | null>(null)
   const [name, setName] = createSignal("")
   const [branch, setBranch] = createSignal("")
   const [busy, setBusy] = createSignal(false)
@@ -54,10 +54,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
   )
   const selectedProject = createMemo(() => projects()[selectedProjectId()])
   const defaultRoot = createMemo(() => effectiveWorktreeRoot(listing(), preferences()))
-  const useDefaultRoot = (path: string) => {
-    setInheritedRoot(path)
-    setRoot(path)
-  }
+  const root = () => checkoutRoot() ?? defaultRoot()?.path ?? ""
   const preferenceDisabled = () => loading() || busy() || !preferences()
   let contextVersion = 0
   let actionInFlight = false
@@ -105,7 +102,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
       setProjectRoot(prefs.project_roots?.[id] ?? "")
       setListing(next)
       retainRepository(id, next)
-      useDefaultRoot(next?.default_root ?? "")
+      setCheckoutRoot(null)
     }).catch((failure) => { if (isCurrent()) setError(getErrorMessage(failure)) })
       .finally(() => { if (isCurrent()) setLoading(false) })
   })
@@ -138,28 +135,30 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     }
   }
 
-  const refresh = async (id: string, isCurrent: () => boolean) => {
+  const refresh = async (id: string, isCurrent: () => boolean, repositoriesOnly = false) => {
     if (!id || !isCurrent()) return
     const next = await worktreeService.list(id)
     if (!isCurrent()) return
-    setListing(next)
+    setListing((current) => repositoriesOnly && current ? { ...current, repositories: next.repositories } : next)
     retainRepository(id, next)
   }
 
   const saveRoot = (projectScope: boolean) => run(async (id, isCurrent) => {
     if (projectScope && !id) return
-    // Compare against the default last applied to the form, not a possibly stale inventory refresh.
-    const followsDefault = root() === inheritedRoot()
     const value = projectScope ? projectRoot() : globalRoot()
     const next = await worktreeService.saveRoot(value.trim() ? value : null, projectScope ? id : undefined)
     if (!isCurrent()) return
     setPreferences(next)
     setGlobalRoot(next.default_root ?? "")
-    setProjectRoot(next.project_roots?.[id] ?? "")
-    const nextInheritedRoot = next.project_roots?.[id] ?? next.default_root ?? ""
-    setInheritedRoot(nextInheritedRoot)
-    if (followsDefault) setRoot(nextInheritedRoot)
-    await refresh(id, isCurrent)
+    const override = next.project_roots?.[id]
+    setProjectRoot(override ?? "")
+    // The save has committed even when the inventory read fails or is stale.
+    setListing((current) => current && {
+      ...current,
+      default_root: override ?? next.default_root ?? null,
+      default_root_source: override ? "project" : next.default_root ? "global" : null,
+    })
+    await refresh(id, isCurrent, true)
   })
 
   const saveNewChatDefault = (enabled: boolean) => run(async (id, isCurrent) => {
@@ -314,7 +313,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                   <p class="break-all text-xs text-muted-foreground">{text("chat_worktree_source_head", { path: path() })}</p>
                 )}</Show>
                 <WorktreeRootField id="worktree-root" label={text("worktrees_create_root")} value={root()} required disabled={busy()}
-                  onChange={setRoot} />
+                  onChange={setCheckoutRoot} />
                 <div class="grid gap-3 sm:grid-cols-2">
                   <div class="space-y-1">
                     <label for="worktree-name" class="text-xs">{text("worktrees_folder")}</label>
@@ -327,7 +326,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                   </div>
                 </div>
                 <WorktreeDestination root={root()} name={name().trim()} defaultRoot={defaultRoot()} disabled={loading() || busy()}
-                  onUseDefault={useDefaultRoot} />
+                  oneOff={checkoutRoot() !== null} onUseDefault={() => setCheckoutRoot(null)} />
                 <Button type="submit" disabled={busy() || !canCreate()}>{text("worktrees_create")}</Button>
               </form>
             </>
