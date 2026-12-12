@@ -90,11 +90,15 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
       <PopoverContent ref={setLayer} class="rounded-xl p-0" aria-label={uiText("chat_worktree_control")}
         onOpenAutoFocus={(event) => {
           if (!props.focusRoot) return
-          const root = layer()?.querySelector<HTMLInputElement>(`input[id="${id}-root"]`)
-          if (!root) return
           event.preventDefault()
-          root.focus()
-          props.onRootFocused?.()
+          // A rapid reopen can replace the closing portal in the same render.
+          queueMicrotask(() => {
+            if (!open() || !props.focusRoot) return
+            const root = layer()?.querySelector<HTMLInputElement>(`input[id="${id}-root"]`)
+            if (!root?.isConnected) return
+            root.focus()
+            props.onRootFocused?.()
+          })
         }}
         style={{ width: "25rem", "max-width": "calc(100vw - 24px)" }}>
         <DialogLayerMount value={layer}><div class="space-y-4 overflow-y-auto p-4" style={{ "max-height": "min(38rem, 75dvh)" }}>
