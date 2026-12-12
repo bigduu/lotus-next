@@ -368,6 +368,53 @@ describe("SettingsConfigShare", () => {
     expect(settingsService.getProviderCatalog).not.toHaveBeenCalled()
   })
 
+  it("keeps provider IDs in tooltips and export routing, including same-name and unnamed providers", async () => {
+    const first = "00000000-0000-4000-8000-000000000001"
+    const second = "00000000-0000-4000-8000-000000000002"
+    const unnamed = "00000000-0000-4000-8000-000000000003"
+    vi.mocked(configShareService.inventory).mockResolvedValueOnce({
+      providers: [
+        { id: second, type: "openai", label: " magpie " },
+        { id: first, type: "openai", label: "magpie" },
+        { id: unnamed, type: "anthropic", label: unnamed },
+      ],
+      scenarios: [{ name: "chat", provider: second, model: "auto/deepseek-flash" }],
+      subagent_models: [{ name: "worker", provider: first, model: "worker-model" }],
+      env: [],
+    })
+    await mount()
+    for (const id of [first, second, unnamed]) expect(document.body.textContent).not.toContain(id)
+    expect(document.body.textContent).toContain("Anthropic")
+    expect(document.querySelectorAll(`label[title="Provider ID: ${second}"]`)).toHaveLength(2)
+    expect(document.querySelector(`label[title="Provider ID: ${second}"]`)?.textContent).toBe("magpie (OpenAI, 2 of 2)")
+    await check("Subagent model: worker / magpie (OpenAI, 1 of 2) · worker-model")
+    await check("chat: magpie (OpenAI, 2 of 2) · auto/deepseek-flash")
+    await check("magpie (OpenAI, 1 of 2)")
+    await click("Generate sharing string")
+    expect(configShareService.export).toHaveBeenCalledExactlyOnceWith({
+      providers: [second], provider_base_urls: [], provider_api_keys: [], scenarios: ["chat"], subagent_models: [], env: {},
+    }, false, undefined, expect.any(AbortSignal))
+  })
+
+  it("preserves readable names matching IDs and avoids collisions with generated labels", async () => {
+    vi.mocked(configShareService.inventory).mockResolvedValueOnce({
+      providers: [
+        { id: "relay", type: "openai", label: "relay" },
+        { id: "a", type: "openai", label: "Work" },
+        { id: "b", type: "openai", label: "Work" },
+        { id: "c", type: "openai", label: "Work (OpenAI, 1 of 2)" },
+      ],
+      scenarios: [], subagent_models: [], env: [],
+    })
+    await mount()
+    await check("relay")
+    await check("Work (OpenAI, 1 of 2)")
+    await click("Generate sharing string")
+    expect(configShareService.export).toHaveBeenCalledExactlyOnceWith({
+      providers: ["relay", "c"], provider_base_urls: [], provider_api_keys: [], scenarios: [], subagent_models: [], env: {},
+    }, false, undefined, expect.any(AbortSignal))
+  })
+
   it("starts with no secrets, URLs or values selected and preserves all nine scenario choices", async () => {
     await mount()
     expect(document.body.textContent).toContain("Base URLs with embedded credentials, query strings or fragments")
@@ -376,8 +423,8 @@ describe("SettingsConfigShare", () => {
     expect(document.body.textContent).toContain("Environment variable names that differ only in case count as conflicts.")
     expect(document.body.textContent).toContain("When importing role mappings into a setup without chat defaults, include the Chat mapping.")
     expect([...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].every((input) => !input.checked)).toBe(true)
-    for (const name of PROVIDER_DEFAULT_MODEL_REF_KEYS) expect(document.body.textContent).toContain(`${name}: sample / fake-model`)
-    await check("Sample (sample)")
+    for (const name of PROVIDER_DEFAULT_MODEL_REF_KEYS) expect(document.body.textContent).toContain(`${name}: Sample · fake-model`)
+    await check("Sample")
     await check("SAMPLE_TOKEN")
     await click("Generate sharing string")
     expect(configShareService.export).toHaveBeenCalledExactlyOnceWith({
@@ -390,7 +437,7 @@ describe("SettingsConfigShare", () => {
     const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) }
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard })
     await mount()
-    await check("Sample (sample)")
+    await check("Sample")
     await check("Allow the selected API keys and environment values in this export")
     await check("Include API key")
     expect(button("Generate sharing string").disabled).toBe(true)
@@ -408,7 +455,7 @@ describe("SettingsConfigShare", () => {
 
   it("checks an optional metadata passphrase before metadata-only export", async () => {
     await mount()
-    await check("Sample (sample)")
+    await check("Sample")
     expect(button("Generate sharing string").disabled).toBe(false)
     for (const value of ["short", "界".repeat(3), " ".repeat(12), "界".repeat(342)]) {
       await fill("Export passphrase (required for keys or values)", value)

@@ -157,6 +157,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     message_delete_failed: "このメッセージを削除できませんでした。再試行するか、キャンセルしてください。",
     message_delete_unavailable: "このメッセージは現在削除できません。",
     enable_57077dfa: "{{v0}} を有効にする",
+    share_provider_id: "プロバイダー ID：{{id}}",
     provider_switch_duplicate_context: "{{providerType}}、{{count}} 件中 {{index}} 件目",
     provider_switch_saved: "プロバイダーの状態を保存しました。",
     provider_switch_failed: "プロバイダーの状態を確認できませんでした。一覧を再読み込みするか、もう一度お試しください。",

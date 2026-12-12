@@ -44,9 +44,9 @@ test("selective export and redacted import fit desktop and narrow viewports (syn
 
   await page.goto("/e2e/config-share.html")
   await expect(page.getByRole("heading", { name: "Configuration sharing", exact: true })).toBeVisible()
-  await expect(page.getByRole("checkbox", { name: "Sample provider (sample)", exact: true })).toBeVisible()
+  await expect(page.getByRole("checkbox", { name: "Sample provider", exact: true })).toBeVisible()
   await expect(page.getByRole("checkbox", { name: "Allow the selected API keys and environment values in this export" })).not.toBeChecked()
-  await page.getByRole("checkbox", { name: "Sample provider (sample)", exact: true }).check()
+  await page.getByRole("checkbox", { name: "Sample provider", exact: true }).check()
   await page.getByRole("button", { name: "Generate sharing string", exact: true }).click()
   await expect(page.getByRole("textbox", { name: "Sharing string", exact: true })).toHaveValue(exported)
   await page.getByRole("button", { name: "Cancel and clear sharing data", exact: true }).click()

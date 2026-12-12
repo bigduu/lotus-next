@@ -157,6 +157,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     message_delete_failed: "無法刪除這則訊息。請重試或取消。",
     message_delete_unavailable: "這則訊息目前無法刪除。",
     enable_57077dfa: "啟用 {{v0}}",
+    share_provider_id: "供應商 ID：{{id}}",
     provider_switch_duplicate_context: "{{providerType}}，第 {{index}} 個，共 {{count}} 個",
     provider_switch_saved: "已儲存提供者狀態。",
     provider_switch_failed: "無法確認提供者狀態。請重新載入清單或再試一次。",
