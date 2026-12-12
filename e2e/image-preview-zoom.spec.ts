@@ -3,11 +3,21 @@ import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { openProcessActivities } from "./support/processActivity.js"
 
-async function openImageHistory(page: Page) {
+async function openImageHistory(page: Page, dimensions?: { width: number; height: number }) {
   const id = "preview-zoom-session"
   const title = "Preview zoom fixture"
   const at = "2026-12-10T00:00:00Z"
-  const bytes = await readFile(new URL("../src/assets/hero.png", import.meta.url))
+  const bytes = dimensions
+    ? Buffer.from(await page.evaluate(({ width, height }) => {
+        const canvas = document.createElement("canvas")
+        canvas.width = width
+        canvas.height = height
+        const context = canvas.getContext("2d")!
+        context.fillStyle = "#246b8a"
+        context.fillRect(0, 0, width, height)
+        return canvas.toDataURL().split(",")[1]!
+      }, dimensions), "base64")
+    : await readFile(new URL("../src/assets/hero.png", import.meta.url))
   const dataUrl = `data:image/png;base64,${bytes.toString("base64")}`
   await page.addInitScript((sessionId) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -139,6 +149,63 @@ async function settleTranscript(transcript: Locator) {
         stableSince = performance.now()
       }
     }
+  })
+}
+
+for (const natural of [
+  { width: 1616, height: 1085, minimum: [0.6, 0.75] },
+  { width: 343, height: 180, minimum: [0.8, 0.8] },
+  { width: 32, height: 24 },
+] as const) {
+  test(`fits a ${natural.width} × ${natural.height} attachment to the desktop dialog without drift`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-chromium", "desktop fit and resize")
+    await page.setViewportSize({ width: 1259, height: 700 })
+    const observation = await openImageHistory(page, natural)
+    const thumbnail = page.locator('[data-message-row="attached-image"] img')
+    await thumbnail.evaluate((image: HTMLImageElement) => image.decode())
+    await settleTranscript(page.locator("[data-history-viewport]").first())
+    await thumbnail.locator("..").press("Enter")
+    const dialog = page.getByRole("dialog")
+    const viewport = dialog.getByRole("region", { name: "图片查看区" })
+    const image = dialog.locator("img")
+    const zoomIn = dialog.getByRole("button", { name: "放大", exact: true })
+    const fit = dialog.getByRole("button", { name: "适应窗口" })
+    const readout = dialog.locator('[aria-live="polite"]')
+    await expect(zoomIn).toBeEnabled()
+    await finishOpening(dialog)
+    await expect(image).toHaveJSProperty("naturalWidth", natural.width)
+    await expect(image).toHaveJSProperty("naturalHeight", natural.height)
+    for (const [index, screen] of [{ width: 1259, height: 700 }, { width: 2560, height: 1440 }].entries()) {
+      await page.setViewportSize(screen)
+      await expect.poll(async () => (await dialog.boundingBox())!.height).toBeCloseTo(screen.height * 0.85, 0)
+      const box = (await dialog.boundingBox())!
+      const frame = (await viewport.boundingBox())!
+      const scale = Math.min(4, frame.width / natural.width, frame.height / natural.height)
+      const fittedWidth = () => image.evaluate((element) => element.getBoundingClientRect().width)
+      expect(box.width).toBeGreaterThanOrEqual(1000)
+      await expect.poll(fittedWidth).toBeCloseTo(natural.width * scale, 0)
+      const fitted = (await image.boundingBox())!
+      if (natural.minimum) expect(fitted.width).toBeGreaterThanOrEqual(box.width * natural.minimum[index]!)
+      else expect(fitted.width).toBe(128)
+      expect(fitted.height).toBeCloseTo(natural.height * scale, 0)
+      expect(fitted.x).toBeCloseTo(frame.x + (frame.width - fitted.width) / 2, 0)
+      expect(fitted.y).toBeCloseTo(frame.y + (frame.height - fitted.height) / 2, 0)
+      await expect(readout).toHaveText(`${Math.round(scale * 100)}%`)
+      await zoomIn.click()
+      await expect.poll(fittedWidth).toBeCloseTo(fitted.width * 1.25, 0)
+      await expect(readout).toHaveText(`${Math.round(scale * 125)}%`)
+      expect(await dialog.boundingBox()).toEqual(box)
+      await fit.click()
+      await expect.poll(fittedWidth).toBeCloseTo(fitted.width, 0)
+      await expect(readout).toHaveText(`${Math.round(scale * 100)}%`)
+      expect(await dialog.boundingBox()).toEqual(box)
+    }
+    if (natural.width === 343) {
+      await page.setViewportSize({ width: 345, height: 700 })
+      await expect(readout).toHaveText("100%")
+      await expect.poll(async () => (await image.boundingBox())!.width).toBeCloseTo(343, 0)
+    }
+    expect(observation.pageErrors).toEqual([])
   })
 }
 

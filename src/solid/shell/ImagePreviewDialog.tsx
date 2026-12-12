@@ -11,6 +11,8 @@ type View = Point & { zoom: number }
 const center: Point = { x: 0, y: 0 }
 const fitView: View = { ...center, zoom: 1 }
 const zoomStep = 1.25
+// Fit may enlarge screenshots, but keep tiny icons from filling a desktop window.
+const maxFitUpscale = 4
 const maxZoom = 8
 const panKeys = new Map<string, Point>([
   ["ArrowLeft", { x: 40, y: 0 }],
@@ -33,7 +35,7 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
     const available = bounds()
     const size = naturalSize()
     if (!available?.width || !available.height || !size) return
-    const scale = Math.min(1, available.width / size.width, available.height / size.height)
+    const scale = Math.min(maxFitUpscale, available.width / size.width, available.height / size.height)
     return { width: size.width * scale, height: size.height * scale, scale }
   })
 
@@ -89,7 +91,7 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
     const measure = () => setBounds({ width: element.clientWidth, height: element.clientHeight })
     const observer = new ResizeObserver(measure)
     observer.observe(element)
-    measure()
+    const frame = requestAnimationFrame(measure)
 
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return
@@ -107,6 +109,7 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
     element.addEventListener("wheel", wheel, { passive: false })
     element.addEventListener("mousewheel", legacyWheel, { passive: false })
     return () => {
+      cancelAnimationFrame(frame)
       observer.disconnect()
       element.removeEventListener("wheel", wheel)
       element.removeEventListener("mousewheel", legacyWheel)
