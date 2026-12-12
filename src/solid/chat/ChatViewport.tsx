@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
-import { ArrowDown, LoaderCircle } from "@lucide/solid"
+import { ArrowDown, CircleHelp, LoaderCircle } from "@lucide/solid"
 import type { SideChatQuote } from "@services/chat/sideChat"
 import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
@@ -11,6 +11,7 @@ import { BrandMark } from "../ui/brand-mark"
 import { Button } from "../ui/button"
 import { HISTORY_ROW_GAP, VirtualHistory, type HistoryReadingAnchor, type ScrollToHistoryEntry } from "../history/VirtualHistory"
 import { createUiText } from "../shell/uiText"
+import { NoticeActionButton } from "../shell/Toasts"
 import { MessageBody, userMessageLayout } from "./MessageBody"
 import { InlineActorGroup, InlineActorNotice, InlineActorPrefix } from "./actor-status/InlineActorStatus"
 import { createInlineActorStatus } from "./actor-status/createInlineActorStatus"
@@ -37,6 +38,7 @@ const savedHistoryContentReady = (viewport: HTMLDivElement) =>
 
 export function ChatViewport(props: {
   chat: Chat
+  activityUnconfirmed?: boolean
   theme: "light" | "dark"
   onOpenLink: (url: string) => void
   onPreviewImage: (url: string) => void
@@ -346,8 +348,13 @@ export function ChatViewport(props: {
             </Show>
             <Show when={showCommandWait()}>
               <p role="status" class="flex items-center gap-2 px-1 py-1 text-sm text-muted-foreground">
-                <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
-                {text("runtime_notice_background_exec_running_93d0e2c1")}
+                <Show when={props.activityUnconfirmed} fallback={<>
+                  <LoaderCircle class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                  {text("runtime_notice_background_exec_running_93d0e2c1")}
+                </>}>
+                  <CircleHelp class="size-4 shrink-0" aria-hidden="true" />
+                  {text("background_command_status_unconfirmed")}
+                </Show>
               </p>
             </Show>
             <Show when={!wait().yielded && !props.chat.sending && props.chat.streamPhase !== "streaming" && props.chat.streamStatus}>
@@ -373,9 +380,10 @@ export function ChatViewport(props: {
       </div>
       <Show when={messageActions.notice}>
         {(notice) => <div class="chat-column pointer-events-none absolute inset-x-0 bottom-3 z-10">
-          <p role={notice().error ? "alert" : "status"} class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">
-            {notice().text}
-          </p>
+          <div class="pointer-events-auto w-fit max-w-full break-words rounded-md border bg-popover px-3 py-2 text-sm">
+            <p role={notice().error ? "alert" : "status"}>{notice().text}</p>
+            <Show when={notice().action}>{(action) => <NoticeActionButton action={action()} />}</Show>
+          </div>
         </div>}
       </Show>
       <Show when={!sticky.following()}>

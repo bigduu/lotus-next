@@ -1,7 +1,7 @@
 import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import { NO_PROJECT_GROUP_KEY, type ProjectManifest } from "@services/project"
+import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import type { DiscussionBinding } from "@services/discussions"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -9,6 +9,7 @@ import { appStore } from "@shared/store/appStore/state"
 import { confirmedProjectRevision } from "@shared/store/appStore/slices/projectSlice"
 import { openLocalFolder } from "@shared/utils/openExternalLink"
 import { isCommandComposing } from "@/lib/commandComposition"
+import { discussionProjectId } from "@/lib/discussionProject"
 import { groupChats, groupChatsByProject, type ChatGroup } from "@/lib/groupChats"
 import {
   createProjectSection, getProjectSections, getSessionSection, LEGACY_PROJECT_SECTION_ID, readPinnedProjectIds, readProjectDisclosures,
@@ -63,6 +64,7 @@ type Props = {
   ownerAccess: boolean
   suspended?: boolean
   isRunning: (chat: ChatItem) => boolean
+  activityUnconfirmed?: boolean
   onClose: () => void
   onDismiss: () => void
   onToggleCollapse: () => void
@@ -70,12 +72,12 @@ type Props = {
   discussions?: {
     bindings: readonly DiscussionBinding[]
     selected: string | null
-    sending: boolean
     isUnread?: (binding: DiscussionBinding) => boolean
     onSelect: (binding: DiscussionBinding) => void
     onCreate: () => void
   }
-  onNewChat: (projectId?: string | null, sectionId?: string | null) => void
+  onNewChat: () => void
+  onNewProjectChat: (projectId: string, sectionId?: string | null) => void
   onMoveToSection: (projectId: string, sessionId: string, sectionId: string | null) => void
   onTogglePin: (chat: ChatItem) => void
   onRename: (id: string, title: string) => void | Promise<void>
@@ -121,6 +123,7 @@ function Disclosure(props: {
   onToggle: () => void
   label: string
   detail?: string
+  stackedDetail?: boolean
   disabled?: boolean
   actions?: JSX.Element
   wrapHeader?: (header: JSX.Element) => JSX.Element
@@ -139,8 +142,15 @@ function Disclosure(props: {
           disabled={props.disabled} onClick={props.onToggle}
           class="flex select-none min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground disabled:cursor-default">
           <ChevronRight aria-hidden="true" class={cn("size-3 shrink-0 feedback-motion transition-transform", props.expanded && "rotate-90")} />
-          <span class="truncate">{props.label}</span>
-          <Show when={props.detail}><span class="ml-auto whitespace-nowrap pl-2 font-normal">{props.detail}</span></Show>
+          <Show when={props.stackedDetail} fallback={<>
+            <span class="truncate">{props.label}</span>
+            <Show when={props.detail}><span class="ml-auto whitespace-nowrap pl-2 font-normal">{props.detail}</span></Show>
+          </>}>
+            <span class="flex min-w-0 flex-col">
+              <span class="truncate">{props.label}</span>
+              <span class="font-normal">{props.detail}</span>
+            </span>
+          </Show>
         </button>
         {props.actions}
       </div>
@@ -178,6 +188,19 @@ export function Sidebar(props: Props) {
   })
   const priorityPrefix = `${PRIORITY_KEY}.${encodeURIComponent(getBackendStorageScope())}:`
   const [search, setSearch] = createSignal("")
+  let searchInput: HTMLInputElement | undefined
+  let searchComposing = false
+  const clearSearch = () => {
+    setSearch("")
+    searchInput?.focus({ preventScroll: true })
+  }
+  const onSearchKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !search() || props.mobile
+      || props.suspended || searchComposing || isCommandComposing(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    clearSearch()
+  }
   const [grouping, setGrouping] = createSignal(readGrouping())
   const [order, setOrder] = createSignal(sessionOrderSnapshot())
   const [readMarkers, setReadMarkers] = createSignal(sessionReadMarkersSnapshot())
@@ -255,7 +278,10 @@ export function Sidebar(props: Props) {
     }
   })
 
-  const query = createMemo(() => search().trim().toLowerCase())
+  const searchText = createMemo(() => search().trim())
+  const query = createMemo(() => searchText().toLowerCase())
+  const searchActive = () => props.booted && !props.suspended && !selecting()
+    && (props.mobile ? props.open : !props.collapsed) && Boolean(query())
   const matchesQuery = (chat: ChatItem) => {
     const value = query()
     return !value || chat.title.toLowerCase().includes(value) || chat.id.toLowerCase().includes(value)
@@ -281,9 +307,7 @@ export function Sidebar(props: Props) {
     const sessions = new Map(rootChats().map((chat) => [chat.id, chat]))
     const groups = new Map<string | null, DiscussionBinding[]>()
     for (const binding of bindings) {
-      const origin = binding.local_members.find((link) => link.member_id === binding.member.id)
-      const session = origin && sessions.get(origin.session_id)
-      const projectId = session && session.createdAtExact === origin?.session_birth ? session.config?.projectId?.trim() : undefined
+      const projectId = discussionProjectId(binding, (id) => sessions.get(id))
       const key = projectId && props.projects[projectId] ? projectId : null
       const group = groups.get(key)
       if (group) group.push(binding)
@@ -302,6 +326,21 @@ export function Sidebar(props: Props) {
       }
     }
     return bySession
+  })
+  const projectSessionCounts = createMemo(() => {
+    const counts = new Map<string, number>()
+    if (!projectMode()) return counts
+    const managers = managerProjects()
+    // Bound managers already have a row even before their summary is loaded.
+    for (const projectId of managers.values()) counts.set(projectId, 1)
+    // The inventory, not rendered rows, carries Project membership. A pinned
+    // Session still belongs here, and a Manager's summary is not a second row.
+    for (const chat of rootChats()) {
+      if (managers.has(chat.id)) continue
+      const projectId = chat.config?.projectId?.trim()
+      if (projectId) counts.set(projectId, (counts.get(projectId) ?? 0) + 1)
+    }
+    return counts
   })
   const managerChat = (project: ProjectManifest) =>
     project.project_manager_session_id
@@ -415,6 +454,16 @@ export function Sidebar(props: Props) {
     })).filter((group) => group.chats.length > 0 ||
       projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
   })
+  const emptySearch = () => (
+    <Show when={!props.mobile && searchActive() && !shownGroups().length && !priorityChats().length && !shownDiscussions(null).length}>
+      <div class="space-y-2 px-2 py-4">
+        <p role="status" class="break-words text-sm text-muted-foreground">
+          {text("sidebar_search_no_conversations", { query: searchText() })}
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={clearSearch}>{text("clear_search_b6f00afa")}</Button>
+      </div>
+    </Show>
+  )
   const projectKey = (id: string) => `project:${id}`
   const sectionKey = (projectId: string, sectionId: string | null) => `section:${JSON.stringify([projectId, sectionId])}`
 
@@ -499,13 +548,8 @@ export function Sidebar(props: Props) {
       setSupervisorOpening(false)
     }
   }
-  const enclosingProject = () => {
-    if (!projectMode()) return null
-    const key = activeGroup()?.key
-    return key && key !== "__pinned" && key !== NO_PROJECT_GROUP_KEY ? key : null
-  }
-  const openNew = (projectId?: string | null, sectionId?: string | null) => {
-    props.onNewChat(projectId, sectionId)
+  const openNewProjectChat = (projectId: string, sectionId?: string | null) => {
+    props.onNewProjectChat(projectId, sectionId)
     props.onClose()
   }
   const sectionUnavailable = (id: string) => props.projects[id]?.status !== "active"
@@ -595,6 +639,7 @@ export function Sidebar(props: Props) {
               active={props.currentSessionId === entry().id}
               unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
               running={running()}
+              activityUnconfirmed={props.activityUnconfirmed}
               projectId={sessionProjectId()}
               sectionId={sessionSection()}
               sections={sessionSections()}
@@ -639,7 +684,7 @@ export function Sidebar(props: Props) {
           return <button type="button" data-discussion-row={binding().group_id}
             aria-current={navigation().selected === binding().group_id ? "page" : undefined}
             aria-describedby={unread() ? unreadId : undefined}
-            disabled={navigation().sending} onClick={() => navigation().onSelect(binding())}
+            onClick={() => navigation().onSelect(binding())}
             class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
@@ -661,10 +706,27 @@ export function Sidebar(props: Props) {
       const current = project()
       return current && hasManagerEntry(current) ? managerChat(current) : undefined
     })
-    const count = () => (groups().find((item) => item.key === group().key)?.chats.length ?? group().chats.length)
-      + Number(!!manager()) + (discussionsByProject().get(group().key)?.length ?? 0)
+    const sessionCount = () => {
+      const current = project()
+      return current ? projectSessionCounts().get(current.id) ?? 0
+        : groups().find((item) => item.key === group().key)?.chats.length ?? group().chats.length
+    }
+    const discussionCount = () => project() ? discussionsByProject().get(group().key)?.length ?? 0 : 0
+    const countLabel = () => {
+      const sessions = text("project_sessions", { count: sessionCount() })
+      return discussionCount() ? text("project_sidebar_counts", {
+        v0: sessions, v1: text("project_discussions", { count: discussionCount() }),
+      }) : sessions
+    }
     const DropTarget = drag?.Target ?? StaticDropTarget
-    const context = createSidebarContextMenu(() => Boolean(project()))
+    // A manifest update must not remount the focused Project actions.
+    const hasProject = createMemo(() => Boolean(project()))
+    const wrapProjectHeader = (header: JSX.Element) => (
+      <DropTarget target={{ projectId: group().key, sectionId: null }}
+        disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
+        class="rounded-md feedback-motion switch-feedback">{header}</DropTarget>
+    )
+    const context = createSidebarContextMenu(hasProject)
     let openWorkAfterMenu: string | undefined
     const onProjectMenuClosed = () => {
       const id = openWorkAfterMenu
@@ -690,10 +752,8 @@ export function Sidebar(props: Props) {
     return (
       <Disclosure label={group().label} expanded={expanded()} disabled={!!query()} onToggle={toggle}
         projectId={project()?.id} projectBusy={props.sections.busy().has(group().key)} contextMenu={context}
-        detail={text("project_sessions", { count: count() })}
-        wrapHeader={project() ? (header) => <DropTarget target={{ projectId: group().key, sectionId: null }}
-          disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
-          class="rounded-md feedback-motion switch-feedback">{header}</DropTarget> : undefined}
+        detail={countLabel()} stackedDetail={discussionCount() > 0}
+        wrapHeader={hasProject() ? wrapProjectHeader : undefined}
         actions={<Show when={project()}>{(current) => <>
           <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
             aria-controls={props.activeProjectWorkId === current().id ? "project-work-pane" : undefined}
@@ -706,7 +766,7 @@ export function Sidebar(props: Props) {
             {text("project_work_board")}
           </button>
           <button type="button" aria-label={text("new_session_in_1e893198", { v0: current().name })}
-            disabled={current().status !== "active"} onClick={() => openNew(current().id)}
+            disabled={current().status !== "active"} onClick={() => openNewProjectChat(current().id)}
             class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default">
             <SquarePen class="size-3.5" />
           </button>
@@ -717,7 +777,7 @@ export function Sidebar(props: Props) {
               <MoreHorizontal class="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent class="min-w-40 rounded-xl" onCloseAutoFocus={onProjectMenuClosed}>
-              <DropdownMenuItem disabled={current().status === "archived"} onSelect={() => openNew(current().id)}>
+              <DropdownMenuItem disabled={current().status === "archived"} onSelect={() => openNewProjectChat(current().id)}>
                 <Plus />{text("new_session_58e21b87")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { openWorkAfterMenu = current().id }}>
@@ -773,6 +833,7 @@ export function Sidebar(props: Props) {
               <Show when={hasManagerEntry(current()) && (!query() || matchesManager(current()))}>
                 <ProjectManagerEntry projectId={current().id} sessionId={managerId()}
                   active={managerActive()} running={runningIds().has(managerId() ?? "")}
+                  activityUnconfirmed={props.activityUnconfirmed}
                   unread={managerUnread()}
                   disabled={!props.booted || !!props.suspended}
                   onOpen={() => props.onOpenProjectManagerChat(current().id)} />
@@ -808,7 +869,7 @@ export function Sidebar(props: Props) {
                             <Show when={!dragDisabled(current().id)}>
                               <button type="button" aria-label={text("sidebar_section_new_session", { v0: section().name })}
                                 class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                                onClick={() => openNew(current().id, section().id)}>
+                                onClick={() => openNewProjectChat(current().id, section().id)}>
                                 <SquarePen class="size-3.5" />
                               </button>
                             </Show>
@@ -820,7 +881,7 @@ export function Sidebar(props: Props) {
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent onCloseAutoFocus={context.restoreFocus}>
                                   <Show when={!dragDisabled(current().id)}>
-                                    <DropdownMenuItem onSelect={() => openNew(current().id, section().id)}>
+                                    <DropdownMenuItem onSelect={() => openNewProjectChat(current().id, section().id)}>
                                       <Plus />{text("sidebar_section_new_session", { v0: section().name })}
                                     </DropdownMenuItem>
                                   </Show>
@@ -887,13 +948,17 @@ export function Sidebar(props: Props) {
           <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
             unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
             busy={supervisorOpening()} running={Boolean(supervisor() && props.isRunning(supervisor()!))}
+            activityUnconfirmed={props.activityUnconfirmed}
             disabled={!props.booted || supervisorOpening()}
             onSelect={() => { void openSupervisor() }}
             onRename={props.onRename} onClear={props.onClear} />
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => openNew(enclosingProject())}>
+          <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => {
+            props.onNewChat()
+            props.onClose()
+          }}>
             <Plus class="size-4" />{text("new_session_58e21b87")}
           </Button>
           <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
@@ -918,11 +983,14 @@ export function Sidebar(props: Props) {
         <div class="px-3 pb-2">
           <div class="relative">
             <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input value={search()} onInput={(event) => setSearch(event.currentTarget.value)}
+            <Input ref={(element) => { searchInput = element }} value={search()}
+              onInput={(event) => setSearch(event.currentTarget.value)} onKeyDown={onSearchKeyDown}
+              onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
+              onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
               class="border-transparent bg-transparent py-1.5 pl-8 pr-7 shadow-none" />
             <Show when={search()}>
-              <button type="button" onClick={() => setSearch("")} aria-label={text("clear_bce23772")}
+              <button type="button" onClick={clearSearch} aria-label={text("clear_bce23772")}
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
                 <X class="size-3.5" />
               </button>
@@ -940,7 +1008,7 @@ export function Sidebar(props: Props) {
           </span>
           <Show when={props.discussions}>{(navigation) => (
             <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
-              aria-label={text("discussion_create")} title={text("discussion_create")} disabled={navigation().sending}
+              aria-label={text("discussion_create")} title={text("discussion_create")}
               onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
           )}</Show>
           <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (
@@ -966,9 +1034,8 @@ export function Sidebar(props: Props) {
           </div>
         )}</Show>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-          <Show when={props.messageSearchEnabled && props.booted && !props.suspended && !selecting()
-            && (props.mobile ? props.open : !props.collapsed) && query()}>
-            <SessionContentSearch query={search().trim()}
+          <Show when={props.messageSearchEnabled && searchActive()} fallback={emptySearch()}>
+            <SessionContentSearch query={searchText()} emptySessions={emptySearch()}
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={priorityChats().length > 0}>
@@ -994,7 +1061,7 @@ export function Sidebar(props: Props) {
               {props.projects[entry()[0]].name} · {text(sectionWriteErrorText[entry()[1]])}
             </p>}
           </For>
-          <Show when={!rootChats().length}>
+          <Show when={!rootChats().length && (props.mobile || !searchActive())}>
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
           <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
