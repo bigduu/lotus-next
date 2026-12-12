@@ -44,7 +44,7 @@ export interface InputStateSliceActions {
     expectedRevision: number,
     content: string,
   ) => boolean;
-  // Atomically move a revision-owned draft into an empty target session
+  // Atomically move the text and images together, only into an empty target draft.
   moveInputContentIfRevision: (
     sourceSessionId: string,
     expectedRevision: number,
@@ -211,18 +211,20 @@ export const createInputStateSlice: StateCreator<AppState, [], [], InputStateSli
         defaultInputStateForSession(sourceSessionId);
       const target = state.inputStates[targetSessionId] ||
         defaultInputStateForSession(targetSessionId);
-      if (source.contentRevision !== expectedRevision || target.content) return state;
+      if (source.contentRevision !== expectedRevision || target.content || target.attachments.length) return state;
       moved = true;
       return {
         inputStates: {
           ...state.inputStates,
           [sourceSessionId]: {
             ...source,
+            attachments: [],
             content: "",
             contentRevision: nextInputContentRevision(),
           },
           [targetSessionId]: {
             ...target,
+            attachments: source.attachments,
             content: source.content,
             contentRevision: nextInputContentRevision(),
           },

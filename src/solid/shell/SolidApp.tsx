@@ -44,6 +44,7 @@ import type { PendingSideChatIntent, SideChatIntent } from "@/lib/sideChatIntent
 import { ChatViewport } from "../chat/ChatViewport"
 import type { HistoryRevealRequest } from "../chat/history/createHistoryReveal"
 import type { MessageNotice } from "../chat/message-actions/createMessageActions"
+import type { QuickEntry, TaskChoice } from "../chat/QuickTaskEntry"
 import { ComposerPanel } from "../chat/ComposerPanel"
 import { createGuidanceQueue } from "../chat/guidance/createGuidanceQueue"
 import { transcriptWorkWait } from "../chat/status/transcriptWorkWait"
@@ -126,7 +127,7 @@ const Inspector = lazy(() => import("../workbench/inspector/Inspector"), { expor
 const HomeDashboard = lazy(() => import("../chat/home/HomeDashboard"), { export: "HomeDashboard" })
 
 
-type SectionIntent = { projectId: string; sectionId?: string | null }
+type SectionIntent = { projectId: string; sectionId?: string | null; quick?: TaskChoice }
 const MIN_PROJECT_WORK_SPLIT_WIDTH = 880
 
 function isBoundProjectManager(session: ChatItem | undefined, project: ProjectManifest | undefined): boolean {
@@ -138,11 +139,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const text = createUiText()
   const capabilities = useBambooCapabilities()
   const categoryBrowsing = capabilities.includes("sessions.manual_categories.v1") && capabilities.includes("sessions.project_category_list.v1")
+  const quickSupported = categoryBrowsing && capabilities.includes("sessions.create_category.v1")
+    && capabilities.includes("projects.session_category_suggestion.v1") && props.ownerAccess
   const messageSearchEnabled = capabilities.includes(SESSION_CONTENT_SEARCH_FEATURE)
   const [settingsOpen, setSettingsOpen] = createSignal(false)
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>("general")
   const [projectManager, setProjectManager] = createSignal<"unopened" | "open" | "closed">("unopened")
   const projectsOpen = () => projectManager() === "open"
+  const hasDraftImages = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.attachments.length))
   const hasNewChatText = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.content.trim()))
   const [discussionBindings, setDiscussionBindings] = createSignal<DiscussionBinding[]>([])
   const [discussionId, setDiscussionId] = createSignal<string | null>(null)
@@ -299,7 +303,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return id ? projects()[id] : undefined
   }
   const displayWorkspace = () => chat.currentChat?.config?.workspacePath ?? selectedWorktreePath()
-    ?? draftProject()?.project_path ?? pickedWorkspace()
+    ?? (!currentSession() ? draftProject()?.project_path ?? pickedWorkspace() : null)
   const remotePlacement = () => {
     const session = chat.currentChat
     const placement = session?.id === currentSession() ? session?.placement : null
@@ -1040,7 +1044,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (booted) void appStore.getState().loadProjects().catch(openError)
   })
 
-  const select = async (id: string, messageId?: string, categoryProjectId?: string) => {
+  const select = async (id: string, messageId?: string, categoryProjectId?: string | null) => {
     const version = ++navigationVersion
     const revealToken = ++historyRevealToken
     setHistoryReveal(undefined)
@@ -1052,20 +1056,26 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
     }
     // Search and Project category reads can be newer than the global sidebar index.
-    if ((messageId || categoryProjectId) && !selectSessionById(id)(appStore.getState())) {
+    const scoped = categoryProjectId !== undefined
+    const cached = selectSessionById(id)(appStore.getState())
+    if (scoped && cached && (cached.config.projectId ?? null) !== categoryProjectId) {
+      await appStore.getState().refreshChatsNow()
+      if (version !== navigationVersion || previousSession !== appStore.getState().currentSessionId) return
+    }
+    if ((messageId || scoped) && !cached) {
       const restored = await appStore.getState().restoreSession(id)
       if (version !== navigationVersion || revealToken !== historyRevealToken
         || previousSession !== appStore.getState().currentSessionId) return
-      if (!restored) throw new Error(text(categoryProjectId ? "project_category_session_gone" : "session_content_search_message_unavailable"))
+      if (!restored) throw new Error(text(scoped ? "project_category_session_gone" : "session_content_search_message_unavailable"))
     }
-    if (categoryProjectId) {
+    if (scoped) {
       const session = selectSessionById(id)(appStore.getState())
-      if (session?.kind !== "root" || session.config.projectId !== categoryProjectId) {
+      if (session?.kind !== "root" || (session.config.projectId ?? null) !== categoryProjectId) {
         throw new Error(text("project_category_session_gone"))
       }
     }
     setDiscussionId(null)
-    setNewSession(null)
+    if (!retainDraft()) setNewSession(null)
     const work = projectWork()
     const workSessionId = work?.managerSessionId ?? work?.executionSession?.id
     if (projectWorkFull() || (workSessionId && workSessionId !== id)) setProjectWork(null)
@@ -1179,7 +1189,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       select: (target) => {
         setProjectWork(null)
         setSidebarOpen(false)
-        setNewSession(null)
+        if (!retainDraft()) setNewSession(null)
         chat.select(target)
       },
       notFound: () => new Error(text("workflow_run_not_found")),
@@ -1237,15 +1247,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (current()) reportNotice({ text: text("conversation_export_failed"), error: true })
     }
   }
+  const retainDraft = () => quickSupported && (hasNewChatText() || hasDraftImages() || Boolean(newSession()?.quick))
   const beginNewDraft = () => {
     navigationVersion += 1
     setDiscussionId(null)
     if (projectWorkFull() || projectWork()?.executionSession) setProjectWork(null)
     setPaletteOpen(false)
-    setDraftEpoch((epoch) => epoch + 1)
+    if (!retainDraft()) setDraftEpoch((epoch) => epoch + 1)
   }
   const newChat = (projectId?: string | null, sectionId?: string | null) => {
     beginNewDraft()
+    if (retainDraft()) {
+      chat.newChat()
+      return
+    }
     setPickedWorktree(null)
     if (projectId) setPickedWorkspace(null)
     setNewSession(projectId ? { projectId, sectionId } : null)
@@ -1264,7 +1279,66 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     beginNewDraft()
     setPickedWorktree(null)
     setPickedWorkspace(null)
-    setNewSession(projectId ? { projectId } : null)
+    setNewSession(projectId ? { projectId, quick: newSession()?.quick ? { kind: "automatic" } : undefined } : null)
+  }
+  let submitQuick: (() => void) | undefined
+  const [startingQuick, setStartingQuick] = createSignal(false)
+  const [quickBusy, setQuickBusy] = createSignal(false)
+  const quickProject = createMemo(() => {
+    if (newSession() || retainDraft()) return newSession()?.projectId ?? null
+    if (projectWorkFull()) return projectWork()?.id ?? null
+    const discussion = activeDiscussion()
+    if (discussion) return discussionProjectId(discussion, (id) => chat.chats.find((item) => item.id === id)) ?? null
+    return chat.currentChat?.config.projectId ?? null
+  })
+  const quickMembership = createMemo(() => {
+    const id = quickProject()
+    if (!quickSupported || !id) return ""
+    return JSON.stringify(chat.chats.filter((item) => item.kind === "root" && item.config.projectId === id)
+      .map((item) => [item.id, item.category]))
+  })
+  const chooseQuick = (id: string, choice: TaskChoice) => {
+    if (chat.submissionPending || startingQuick() || quickBusy()) return
+    const previous = newSession()
+    if (previous?.projectId === id && previous.quick === choice) return
+    if (previous?.projectId !== id) {
+      setPickedWorktree(null)
+      setPickedWorkspace(null)
+      setDraftEpoch((epoch) => epoch + 1)
+    }
+    setNewSession({ projectId: id, quick: choice,
+      sectionId: previous?.projectId === id ? previous.sectionId : undefined })
+  }
+  const quick: QuickEntry = {
+    get projects() { return projects() },
+    get projectId() { return quickProject() },
+    get choice() { return newSession()?.quick ?? { kind: "automatic" as const } },
+    get disabled() { return !chat.booted || chat.submissionPending || startingQuick() || quickBusy() },
+    get membership() { return quickMembership() },
+    onOpen: (id, project) => { void select(id, undefined, project).catch(openError) },
+    onChange: chooseQuick,
+    onSubmit: () => {
+      const id = quickProject()
+      if (!id || quick.disabled || !hasNewChatText()) return
+      if (!selectableDraftProject(id)) {
+        reportNotice({ text: text("quick_choose_project"), error: true })
+        return
+      }
+      chooseQuick(id, quick.choice)
+      setStartingQuick(true)
+      if (currentSession() || activeDiscussion() || projectWorkFull()) {
+        beginNewDraft()
+        chat.newChat()
+      }
+      dismissSidebar()
+      const version = navigationVersion
+      const revision = appStore.getState().getInputState("").contentRevision
+      requestAnimationFrame(() => {
+        setStartingQuick(false)
+        if (version === navigationVersion && !currentSession() && chatPageVisible()
+          && appStore.getState().getInputState("").contentRevision === revision) submitQuick?.()
+      })
+    },
   }
   const newGlobalChat = () => {
     const state = appStore.getState()
@@ -1281,16 +1355,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const project = selectableDraftProject(intent?.projectId)
     beginNewDraft()
     // An existing draft can already have an explicit Project, Section, or checkout.
-    if (!project) setNewSession(null)
-    if ((intent && !project) || (project?.new_chat_worktree === true && pickedWorktree()?.projectId === project.id)) {
+    if (!project && !retainDraft()) setNewSession(null)
+    if (!retainDraft() && ((intent && !project) || (project?.new_chat_worktree === true && pickedWorktree()?.projectId === project.id))) {
       setPickedWorkspace(null)
       setPickedWorktree(null)
     }
     chat.newChat()
   }
-  const sessionCreated = (sessionId: string, intent: SectionIntent | null) => {
+  const sessionCreated = (sessionId: string, intent: SectionIntent | null, keepDraft: boolean) => {
     if (!intent) return
-    if (newSession() === intent) setNewSession(null)
+    if (!keepDraft && newSession() === intent) setNewSession(null)
     if (intent.sectionId !== undefined) {
       void assignSessionToSection(
         appStore.getState, intent.projectId, sessionId, intent.sectionId, projects()[intent.projectId]?.section,
@@ -1322,7 +1396,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           sidebar={<Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarCollapsed()} width="100%"
           booted={chat.booted} messageSearchEnabled={messageSearchEnabled}
-          categoryBrowsing={categoryBrowsing}
+          categoryBrowsing={categoryBrowsing} quick={quickSupported ? quick : undefined}
+          onCategoryTask={(projectId, category) => {
+            if (!quickSupported || quick.disabled) return
+            chooseQuick(projectId, { kind: "fixed", category })
+            beginNewDraft()
+            chat.newChat()
+            dismissSidebar()
+            requestAnimationFrame(() => document.getElementById("lotus-message-input")?.focus())
+          }}
           chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
@@ -1784,7 +1866,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <ComposerPanel chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
-            projectId={newSession()?.projectId ?? null} onSelectProject={selectDraftProject}
+            projectId={!currentSession() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
+            quick={quickSupported && newSession()?.quick ? quick : undefined}
+            onQuickBusy={setQuickBusy} registerQuick={(send) => { submitQuick = send }}
             onOpenWorkspacePicker={openWorkspacePicker}
             pageVisible={chatPageVisible()}
             selectedWorktreePath={selectedWorktreePath()} draftEpoch={draftEpoch()} navigationVersion={() => navigationVersion}
@@ -1801,10 +1885,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             }}
             onModelFailureChange={(active) => { modelFailureScope = active ? sessionView() : null }}
             onPreviewImage={openImagePreview} onAttachmentsChange={setDraftAttachments} captureSessionCreated={() => {
-              const intent = newSession()
+              const intent = currentSession() ? null : newSession()
+              const revision = appStore.getState().getInputState("").contentRevision
               const guideAtSubmission = guideNeedsFirstMessage() ? onboardingVisit : null
-              return (id) => {
-                sessionCreated(id, intent)
+              return (id, keepDraft) => {
+                const state = appStore.getState()
+                const edited = state.getInputState("").contentRevision !== revision
+                sessionCreated(id, intent, keepDraft ?? (edited && state.currentSessionId !== id))
                 if (guideAtSubmission === onboardingVisit && guideNeedsFirstMessage() && currentSession() === id) {
                   setOnboardingStep("sessions")
                 }
@@ -1851,7 +1938,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             navigationVersion += 1
             setPickedWorktree(null)
             setPickedWorkspace(path)
-            if (path) setNewSession(null)
+            if (path && !newSession()?.quick) setNewSession(null)
             return true
           }} />
       </Show>

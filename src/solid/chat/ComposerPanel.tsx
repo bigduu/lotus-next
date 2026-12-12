@@ -28,6 +28,7 @@ import { createUiLocale, createUiText } from "../shell/uiText"
 import type { createChat } from "./createChat"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
+import { QuickPath, classification, type QuickEntry } from "./QuickTaskEntry"
 import { NewChatProjectControl, NewChatPromptControl } from "./ComposerDraftControls"
 import { ComposerInputHistory } from "./ComposerInputHistory"
 import { NewSessionPermissionControl, PermissionModeControl } from "./permissions/PermissionModeControl"
@@ -57,6 +58,9 @@ export function ComposerPanel(props: {
   guidanceQueue: ReturnType<typeof createGuidanceQueue>
   workspacePath: string | null
   setupNeedsModel?: boolean
+  quick?: QuickEntry
+  registerQuick?: (submit?: () => void) => void
+  onQuickBusy?: (busy: boolean) => void
   inputId?: string
   projectId: string | null
   onSelectProject: (id: string | null) => void
@@ -74,7 +78,7 @@ export function ComposerPanel(props: {
   reference: { work_id: string; id: string; title: string } | null
   onClearReference: () => void
   canSendIngress: boolean
-  captureSessionCreated: () => (sessionId: string) => void
+  captureSessionCreated: () => (sessionId: string, keepDraft?: boolean) => void
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
@@ -175,12 +179,15 @@ export function ComposerPanel(props: {
   const [predict, setPredict] = createSignal(getDraftCompletionEnabled())
   const [submitting, setSubmitting] = createSignal(false)
   let active = false
-  const [attachments, setAttachments] = createSignal<ChatImageAttachment[]>([])
+  // Match the text owner even when the sidebar opens a fresh task over a chat with images.
+  const imageDraft = createMemo(() => inputs()[draftKey()]?.attachments)
+  const attachments = createMemo(() => (imageDraft() ?? []).map((item) => ({
+    ...item, url: 'data:' + item.type + ';base64,' + item.base64,
+  })))
   const hasDraft = () => Boolean(value().trim() || attachments().length)
   const showResume = () => !hasDraft() && !props.semantic && !queuedSend() && props.chat.canResumeInterrupted
   createEffect(attachments, (current) => { props.onAttachmentsChange?.(current) })
   const [commandNotice, setCommandNotice] = createSignal<{ key: string; message: string } | null>(null)
-  let attachmentRevision = 0
   const models = createComposerModelControls({
     chat: props.chat,
     draftKey,
@@ -232,8 +239,9 @@ export function ComposerPanel(props: {
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
   const changeAttachments = (change: (current: ChatImageAttachment[]) => ChatImageAttachment[]) => {
-    attachmentRevision += 1
-    setAttachments(change)
+    const key = draftKey()
+    appStore.getState().setAttachments(key, change(attachments()).map(({ id, name, base64, size, type }) =>
+      ({ id, name, base64, size, type })))
   }
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
   const draftIdentity = createMemo<DraftIdentity>(() => ({ key: draftKey() }), {
@@ -309,10 +317,17 @@ export function ComposerPanel(props: {
   const send = async () => {
     const key = draftKey()
     const draft = appStore.getState().getInputState(key)
+    const quick = !key && props.quick
+    const intent = quick ? classification(quick.choice) : undefined
+    if (quick && (!intent || !draft.content.trim() || !props.projectId || props.projectId !== quick.projectId ||
+      quick.projects[props.projectId]?.status !== "active" || quick.projects[props.projectId]?.project_path_status !== "configured")) {
+      setCommandNotice({ key, message: text(!intent ? "category_rules" : "quick_choose_project") })
+      return
+    }
     const suppressDraftSubmission = draftRecovery.captureSubmission()
     if (commands.handleSideChat(draft) || commands.handleCompact(draft)) return
     const images = attachments()
-    const submittedAttachmentRevision = attachmentRevision
+    const submittedAttachments = draft.attachments
     const useQueue = queuedSend()
     const semantic = props.semantic
     const payload = images.length ? images.map(({ base64, name, size, type }) => ({ base64, name, size, type })) : undefined
@@ -323,6 +338,7 @@ export function ComposerPanel(props: {
       return
     }
     active = true
+    if (quick) props.onQuickBusy?.(true)
     setSubmitting(true)
     setCommandNotice(null)
     const reference = props.reference
@@ -345,7 +361,7 @@ export function ComposerPanel(props: {
       if (verdict !== "pass") {
         if (await verdict !== "pass" || !origin.isCurrent() || blocked() ||
           semantic !== props.semantic || useQueue !== queuedSend() || draft.contentRevision !== appStore.getState().getInputState(key).contentRevision ||
-          attachmentRevision !== submittedAttachmentRevision) return
+          appStore.getState().getInputState(key).attachments !== submittedAttachments) return
       }
       const selectedSkill = commands.selectedSkill
       if (semantic && selectedSkill) {
@@ -377,7 +393,7 @@ export function ComposerPanel(props: {
         else {
           liveBootstrapResume = await negotiated
           const draftChanged = draft.contentRevision !== appStore.getState().getInputState(key).contentRevision ||
-            attachmentRevision !== submittedAttachmentRevision
+            appStore.getState().getInputState(key).attachments !== submittedAttachments
           // Worktree preparation already committed to a frozen request. New
           // edits stay in the composer while that request proceeds.
           if (!origin.isCurrent() || blocked() || semantic !== props.semantic || useQueue !== queuedSend() ||
@@ -398,21 +414,29 @@ export function ComposerPanel(props: {
         : useQueue ? await queue.send(draft.content, payload) : await props.chat.send(draft.content, {
         ...submission,
         skillIds: selectedSkill ? [selectedSkill.id] : undefined,
-        isOriginCurrent: origin.prepare ? origin.isCurrent : undefined,
+        isOriginCurrent: origin.prepare || quick ? origin.isCurrent : undefined,
+        ...(intent ? { quickTask: intent } : {}),
         ...(liveBootstrapResume ? { liveBootstrapResume: true } : {}),
       })
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
-      if (!key) sessionCreated(result.sessionId)
-      if (origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
+      if (!key && !quick) sessionCreated(result.sessionId)
+      // Quick drafts stay in the sidebar after navigation. Clear acknowledged revisions
+      // even if the originating prepared worktree is no longer the active view.
+      if (!quick && origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
       if (reference && origin.isCurrent() && props.reference?.id === reference.id) props.onClearReference()
       if (selectedSkill) commands.clearSkill(selectedSkill)
-      if (attachmentRevision === submittedAttachmentRevision) changeAttachments(() => [])
       const latest = appStore.getState()
+      if (images.length && latest.getInputState(key).attachments === submittedAttachments) latest.setAttachments(key, [])
       const cleared = latest.setInputContentIfRevision(key, draft.contentRevision, "")
-      if (!cleared && result.navigated && key !== result.sessionId) {
-        latest.moveInputContentIfRevision(key, latest.inputStates[key]?.contentRevision ?? 0, result.sessionId)
+      const afterAck = latest.getInputState(key)
+      if (result.navigated && key !== result.sessionId && (!cleared || afterAck.attachments.length)) {
+        latest.moveInputContentIfRevision(key, afterAck.contentRevision, result.sessionId)
+      }
+      if (quick) {
+        const remaining = latest.getInputState(key)
+        sessionCreated(result.sessionId, !!remaining.content || remaining.attachments.length > 0)
       }
       if (result.navigated && key !== result.sessionId) {
         if (draft.thinkingModeRevision !== undefined) latest.clearInputThinkingModeIfRevision(key, draft.thinkingModeRevision)
@@ -423,10 +447,15 @@ export function ComposerPanel(props: {
       if (origin.isCurrent()) focusEditor()
     } finally {
       active = false
+      if (quick) props.onQuickBusy?.(false)
       setSubmitting(false)
     }
   }
 
+  onSettled(() => {
+    props.registerQuick?.(() => { if (!draftKey() && props.quick) void send() })
+    return () => props.registerQuick?.()
+  })
   const secondaryControls = () => (
     <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-composer-secondary-controls="">
       <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
@@ -434,7 +463,7 @@ export function ComposerPanel(props: {
         <Paperclip class="size-4" />
       </Button>
       <Show when={draftKey() === ""}>
-        <NewChatProjectControl projectId={props.projectId} onSelect={props.onSelectProject} />
+        <Show when={!props.quick}><NewChatProjectControl projectId={props.projectId} onSelect={props.onSelectProject} /></Show>
         <NewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
           showWorkspaceName={Boolean(props.projectId && !props.selectedWorktreePath)}
           value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
@@ -466,6 +495,21 @@ export function ComposerPanel(props: {
     <div ref={(element) => { column = element }} data-composer-region="" data-composer-column=""
       data-composer-compact={String(compactToolbar())}
       class="chat-column relative min-w-0 shrink-0 pb-3 pt-1">
+      <Show when={!draftKey() && props.quick}>{(entry) => (
+        <div data-quick-path="" class="mb-1 flex min-w-0 flex-wrap items-center gap-1 px-2">
+          <QuickPath entry={entry()} />
+        </div>
+      )}</Show>
+      <Show when={props.chat.quickFeedback && (props.chat.quickFeedback.sessionId ?? "") === draftKey() && props.chat.quickFeedback}>
+        {(feedback) => <p role={feedback().error ? "alert" : "status"} class="mx-2 mb-2 break-words text-xs">{feedback().text}
+          <Show when={feedback().created && props.quick}>
+            <button class="ml-2 underline" type="button" disabled={props.quick?.disabled} onClick={() => {
+              const target = props.chat.takeCreatedTask()
+              if (target) props.quick?.onOpen(target.id, target.project)
+            }}>{text("quick_open")}</button>
+          </Show>
+        </p>}
+      </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
         manualPending={commands.compactPending} runActive={running()} />
