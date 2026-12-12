@@ -328,7 +328,7 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   height: 1.875rem;
   padding-inline: .25rem;
   border-radius: .5625rem;
-  font-size: .8125rem;
+  font-size: .75rem;
   cursor: pointer;
   color: var(--muted-foreground);
 }

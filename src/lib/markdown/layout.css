@@ -22,11 +22,6 @@
     max-width: 100%;
   }
 
-  .assistant-streamdown [data-streamdown="table-wrapper"] > div:last-child {
-    max-width: 100%;
-    overflow-x: auto;
-  }
-
   .assistant-streamdown [data-streamdown="table"] {
     width: max-content;
     min-width: 100%;
