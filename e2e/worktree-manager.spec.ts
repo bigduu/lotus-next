@@ -94,7 +94,7 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
   }, { times: 1 })
   await openManager()
   const dialog = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
-  const height = () => dialog.evaluate((node) => node.offsetHeight)
+  const height = () => dialog.evaluate((node) => node.clientHeight)
   await expect(dialog.getByRole("status")).toContainText("加载中")
   const refresh = dialog.getByRole("button", { name: "刷新", exact: true })
   await expect(dialog.getByRole("heading", { name: "仓库与 worktree" })).toBeVisible()
