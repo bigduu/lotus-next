@@ -259,10 +259,8 @@ function CodeElement(props: ElementProps) {
   )
 }
 const TableElement = (props: ElementProps) => (
-  <div class="my-4 min-w-0 rounded-lg border bg-sidebar p-2" data-streamdown="table-wrapper">
-    <div class="rounded-md border bg-background">
-      <ContentElement {...props} />
-    </div>
+  <div class="min-w-0" data-streamdown="table-wrapper">
+    <ContentElement {...props} />
   </div>
 )
 

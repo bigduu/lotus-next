@@ -74,8 +74,8 @@ function InlineActorCard(props: {
           <Match when={status() === "done"}><Check class="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" /></Match>
         </Switch>
         <Bot class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate text-sm font-medium">{title()}</span>
-        <span id={metadataId} class="flex shrink-0 items-center gap-2">
+        <span title={title()} class="actor-title min-w-0 flex-1 truncate text-sm font-medium">{title()}</span>
+        <span id={metadataId} class="actor-meta flex shrink-0 items-center gap-2">
           <Show when={props.actor.placement?.host ? props.actor.placement : undefined}>
             {(placement) => <Placement placement={placement()} />}
           </Show>

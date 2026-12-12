@@ -1,6 +1,6 @@
 import {
   BarChart3, BookOpen, Bug, Clock, Code, FileSearch, FileText, GitCompare, HelpCircle,
-  Loader2, MessageSquare, Network, Pin, Plus, Search, Wrench,
+  Loader2, MessageSquare, Network, Pin, Plus, Search, SquarePen, Wrench, X,
 } from "@lucide/solid"
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { Dynamic } from "@solidjs/web"
@@ -13,6 +13,7 @@ import { createUiLocale } from "../../shell/uiText"
 import { BrandMark } from "../../ui/brand-mark"
 import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
+import "./home.css"
 
 const cardInteraction = "button-interaction outline-none focus-visible:ring-2"
 const icons: Record<string, typeof Plus> = {
@@ -39,7 +40,7 @@ function SessionShortcut(props: {
   text: typeof uiText
   onOpen: () => void
 }) {
-  return <button type="button" onClick={props.onOpen}
+  return <button type="button" title={props.chat.title} onClick={props.onOpen}
     class={cn(cardInteraction, "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent")}>
     <Switch fallback={<MessageSquare class="size-3.5 shrink-0 text-muted-foreground" />}>
       <Match when={props.chat.isRunning}><Loader2 class="size-3.5 shrink-0 animate-spin text-primary" /></Match>
@@ -95,31 +96,39 @@ export function HomeDashboard(props: {
   })
 
   return <div data-testid="home-dashboard" class="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]">
-    <div class="chat-column px-4 py-6">
-      <div class="mb-5 flex items-center gap-3">
-        <BrandMark class="size-9" />
-        <div>
-          <h1 class="text-base font-semibold">{text("start_a_new_task_625aa91a")}</h1>
-          <p class="text-xs text-muted-foreground">{text("choose_a_template_or_type_below_6a05a677")}</p>
+    <div class="home chat-column px-4 py-6">
+      <div class="home-welcome">
+        <span aria-hidden="true" class="home-mark"><BrandMark class="size-9" /></span>
+        <div class="min-w-0 flex-1">
+          <h1 class="text-2xl font-semibold tracking-tight">{text("start_a_new_task_625aa91a")}</h1>
+          <p class="mt-1 text-sm text-muted-foreground">{text("choose_a_template_or_type_below_6a05a677")}</p>
         </div>
+        <Show when={groups().length > 0}>
+          <Button variant="secondary" onClick={() => props.onDescribeTask()}>
+            <SquarePen aria-hidden="true" />{text("home_describe_task")}
+          </Button>
+        </Show>
       </div>
 
       <Show when={sections().length}>
-        <div class="mb-5 grid gap-3 sm:grid-cols-2">
+        <div class="home-history">
           <For each={sections()} keyed={(section) => section.key}>{(section) =>
-            <section class="rounded-lg border p-2">
-              <div class="mb-1 px-1 text-xs font-medium text-muted-foreground">{section().label}</div>
-              <For each={section().items} keyed={(chat) => chat.id}>{(chat) =>
-                <SessionShortcut chat={chat()} locale={locale()} text={text} onOpen={() => props.onOpenSession(chat().id)} />
-              }</For>
+            <section>
+              <h2 class="text-xs font-medium text-muted-foreground">{section().label}</h2>
+              <div class="home-grid">
+                <For each={section().items} keyed={(chat) => chat.id}>{(chat) =>
+                  <SessionShortcut chat={chat()} locale={locale()} text={text} onOpen={() => props.onOpenSession(chat().id)} />
+                }</For>
+              </div>
             </section>
           }</For>
         </div>
       </Show>
 
-      <div class="mb-3">
+      <div class="relative mb-5">
+        <Search aria-hidden="true" class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <Input ref={(element) => { search = element }} aria-label={text("search_templates_28062b4d")}
-          value={query()} placeholder={text("search_templates_28062b4d")} class="h-9"
+          value={query()} placeholder={text("search_templates_28062b4d")} class="h-10 rounded-xl bg-muted/50 px-10 shadow-none"
           onInput={(event) => setQuery(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || !query() || event.isComposing || event.keyCode === 229) return
@@ -127,21 +136,25 @@ export function HomeDashboard(props: {
             event.stopPropagation()
             clearSearch()
           }} />
+        <Show when={query() && groups().length}>
+          <Button type="button" size="icon" variant="ghost" class="absolute right-1 top-1/2 size-8 -translate-y-1/2"
+            aria-label={text("clear_search_b6f00afa")} onClick={clearSearch}><X aria-hidden="true" /></Button>
+        </Show>
       </div>
 
       <For each={groups()} keyed={(group) => group.category}>{(group) =>
         <section class="mb-4">
-          <div class="mb-1.5 text-xs font-medium text-muted-foreground">{group().label}</div>
-          <div class="grid gap-2 sm:grid-cols-2">
+          <h2 class="mb-2 text-sm font-semibold">{group().label}</h2>
+          <div class="home-grid gap-2">
             <For each={group().items} keyed={(item) => item.template.id}>{(item) =>
               <button type="button" onClick={() => pick(item().template)}
-                class={cn(cardInteraction, "flex items-start gap-2.5 rounded-xl border p-3 text-left hover:bg-accent")}>
-                <span aria-hidden="true" class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent text-primary">
+                class={cn(cardInteraction, "home-template flex items-start gap-3 rounded-xl p-3 text-left")}>
+                <span aria-hidden="true" class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-background text-primary shadow-xs">
                   <Dynamic component={icons[item().template.icon] ?? Plus} class="size-4" />
                 </span>
                 <span class="min-w-0">
                   <span class="block text-sm font-medium">{item().title}</span>
-                  <span class="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-muted-foreground">{item().description}</span>
+                  <span class="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground">{item().description}</span>
                 </span>
               </button>
             }</For>

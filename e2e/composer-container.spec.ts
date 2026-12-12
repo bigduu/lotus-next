@@ -1,6 +1,36 @@
 import { expect, test, type Locator } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
+test("new chat fits the workspace and delivery controls in two rows above the compact breakpoint", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "explicit pane widths")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.route("**/api/v1/sessions?*", (route) => route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByTestId("home-dashboard")).toBeVisible()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await editor.fill("保留新会话草稿")
+  const column = page.locator("[data-composer-column]")
+  const toolbar = column.locator("[data-composer-toolbar]")
+  const workspace = toolbar.getByRole("button", { name: /^会话工作区 · .+$/ })
+  const prompt = toolbar.getByRole("button", { name: /系统提示词.*Bodhi/ })
+  const send = toolbar.getByRole("button", { name: "发送消息", exact: true })
+  for (const width of [616, 668, 1024]) {
+    await column.evaluate((el, size) => { el.style.width = size + "px" }, width)
+    await expect(workspace).toBeVisible()
+    await expect(prompt).toBeVisible()
+    await expect(send).toBeEnabled()
+    await expect.poll(() => toolbar.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(width < 1024 ? 68 : 32)
+    expect(await toolbar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect(editor).toHaveText("保留新会话草稿")
+  }
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("narrow composer uses its container and preserves drafts across More and resize", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => {

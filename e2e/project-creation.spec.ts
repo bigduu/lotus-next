@@ -13,7 +13,8 @@ function apiError(message: string) {
   return { error: { type: "api_error", message } }
 }
 
-async function install(page: Page, { legacy = false, createConflict = false, beforeValidate, beforeCreate }: {
+async function install(page: Page, { legacy = false, createConflict = false, beforeValidate, beforeCreate, bindings = [] }: {
+  bindings?: string[]
   legacy?: boolean
   createConflict?: boolean
   beforeValidate?: () => Promise<void>
@@ -63,8 +64,8 @@ async function install(page: Page, { legacy = false, createConflict = false, bef
       } })
       saved = {
         id: "new-project", name: body.name, project_path: body.project_path, project_path_status: "configured",
-        status: "active", revision: 1, resource_revision: 1, schema_version: 3, workspace_bindings: [],
-        workspace_count: 1, created_at: time, updated_at: time,
+        status: "active", revision: 1, resource_revision: 1, schema_version: 3, workspace_bindings: bindings.map((path) => ({ path })),
+        workspace_count: bindings.length + 1, created_at: time, updated_at: time,
       }
       return route.fulfill({ status: 201, json: saved })
     }
@@ -251,4 +252,30 @@ test("a creation acknowledged after dismissal leaves a confirmation and cannot b
   } finally {
     held.resolve()
   }
+})
+
+test("bound folders are disclosed together, with a labelled Host picker for the next one", async ({ page }) => {
+  const bindings = Array.from({ length: 12 }, (_, i) => root + "/worktree-" + i + "/" + "folder".repeat(12))
+  await install(page, { bindings })
+  const form = await manager(page)
+  await form.projectName.fill(name)
+  await form.path.fill(projectPath)
+  await form.submit.click()
+  const summary = form.dialog.locator("summary").filter({ hasText: "已绑定的工作目录（12）" })
+  await expect(summary).toBeVisible()
+  const folders = summary.locator("..").getByRole("list")
+  await expect(folders).toBeHidden()
+  await summary.click()
+  await expect(folders.getByRole("listitem")).toHaveCount(12)
+  await expect(folders.getByTitle(bindings[11])).toBeVisible()
+  expect(await folders.evaluate((list) => list.scrollHeight > list.clientHeight && list.scrollWidth <= list.clientWidth)).toBe(true)
+  await form.dialog.getByRole("button", { name: "绑定目录", exact: true }).click()
+  const field = form.dialog.getByRole("textbox", { name: "工作目录绝对路径", exact: true })
+  await expect(field).toBeFocused()
+  await field.locator("..").getByRole("button", { name: "浏览文件夹", exact: true }).click()
+  const browser = page.getByRole("dialog", { name: "浏览文件夹", exact: true })
+  await browser.getByRole("button", { name, exact: true }).click()
+  await browser.getByRole("button", { name: "选择此文件夹", exact: true }).click()
+  await expect(field).toHaveValue(canonicalPath)
+  await expect(form.path).toHaveValue("")
 })

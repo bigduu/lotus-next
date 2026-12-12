@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import { ArrowRight, Copy, FileDiff, FolderGit2, X } from "@lucide/solid"
+import { ArrowRight, Copy, FileDiff, FolderGit2, ListChecks, X } from "@lucide/solid"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
 import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -115,24 +115,23 @@ function InspectorContent(props: InspectorProps) {
       <Show when={isSupervisor() && sessionId()} keyed>
         {(id) => <SupervisorExtras active={props.open && sessionId() === id && Boolean(isSupervisor())} actors={Actors} />}
       </Show>
-      <section class="rounded-lg border p-3">
+      <section class="rounded-xl border border-border/70 bg-background p-3">
         <div class="mb-2 flex items-center justify-between">
-          <span class="text-xs font-medium text-muted-foreground">{text("working_directory_3db7b06b")}</span>
+          <h3 class="flex items-center gap-2 text-sm font-medium"><FolderGit2 aria-hidden="true" class="size-4 text-muted-foreground" />{text("working_directory_3db7b06b")}</h3>
           <Show when={props.onEditWorkspace}>
-            <button type="button" onClick={() => props.onEditWorkspace?.()} class="text-xs text-primary hover:underline">
+            <button type="button" onClick={() => props.onEditWorkspace?.()} class="rounded-md px-1.5 py-1 text-xs text-primary hover:bg-accent">
               {text(sessionId() ? "change_6b01fce4" : "select_c11330b8")}
             </button>
           </Show>
         </div>
         <div class="flex items-center gap-2">
-          <FolderGit2 class="size-4 shrink-0 text-muted-foreground" />
           <span class="min-w-0 flex-1 truncate font-mono text-xs" title={props.workspace || undefined}>{props.workspace || text("default_directory_4ff28651")}</span>
         </div>
         <Show when={sessionId()}><p class="mt-1.5 text-[11px] text-muted-foreground">{text("set_when_the_session_is_created_changes_apply_to_new_se_33699fd8")}</p></Show>
       </section>
       <Show when={sessionId()} keyed>{(id) => <GoalSection sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
-      <section class="rounded-lg border p-3">
-        <div class="mb-2 text-xs font-medium text-muted-foreground">{text("task_list_a4ea7d95")}</div>
+      <section class="rounded-xl border border-border/70 bg-background p-3">
+        <h3 class="mb-2 flex items-center gap-2 text-sm font-medium"><ListChecks aria-hidden="true" class="size-4 text-muted-foreground" />{text("task_list_a4ea7d95")}</h3>
         <Show when={evaluation()?.isEvaluating}>
           <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="size-1.5 animate-pulse rounded-full bg-primary" />{text("evaluating_task_progress_602a2eb0")}</p>
         </Show>
@@ -155,11 +154,11 @@ function InspectorContent(props: InspectorProps) {
         )}</Show>
       </section>
       <Show when={props.historyStatus || groups().length || canReviewSubagents() || props.onIncludeChildren}>
-        <section class="rounded-lg border p-3">
+        <section class="rounded-xl border border-border/70 bg-background p-3">
           <div class="mb-1.5 flex items-center justify-between gap-2">
-            <span class="text-xs font-medium text-muted-foreground">{text("file_changes_4d016b2f")}</span>
+            <h3 class="flex items-center gap-2 text-sm font-medium"><FileDiff aria-hidden="true" class="size-4 text-muted-foreground" />{text("file_changes_4d016b2f")}</h3>
             <Show when={props.onOpenReview}>
-              <button type="button" onClick={() => props.onOpenReview?.()} class="flex items-center gap-0.5 text-xs text-primary hover:underline">Review<ArrowRight class="size-3" /></button>
+              <button type="button" onClick={() => props.onOpenReview?.()} class="flex items-center gap-0.5 rounded-md px-1.5 py-1 text-xs text-primary hover:bg-accent">Review<ArrowRight class="size-3" /></button>
             </Show>
           </div>
           <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
@@ -192,7 +191,7 @@ function InspectorContent(props: InspectorProps) {
       <Show when={sessionId()}>{(id) => (
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
-      <details class="rounded-lg border p-3">
+      <details class="rounded-xl border border-border/70 bg-background p-3">
         <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground">{text("advanced_details_d305be8b")}</summary>
         <div class="mt-3 space-y-3">
           <div>
@@ -229,7 +228,7 @@ function SupervisorExtras(props: { active: boolean; actors: (input: { active: bo
   const Actors = untrack(() => props.actors)
   return <>
     <LazySupervisorManagedSessionsPanel active={props.active} onSelectSession={openSession} />
-    <details class="rounded-lg border p-3" onToggle={(event) => setAuxiliaryOpen(event.currentTarget.open)} data-testid="supervisor-auxiliary-agents">
+    <details class="rounded-xl border border-border/70 bg-background p-3" onToggle={(event) => setAuxiliaryOpen(event.currentTarget.open)} data-testid="supervisor-auxiliary-agents">
       <summary class="cursor-pointer text-xs font-medium text-muted-foreground">{text("supervisor_sessions_auxiliary")}</summary>
       <div class="mt-3"><Actors active={auxiliaryOpen() && props.active} /></div>
     </details>

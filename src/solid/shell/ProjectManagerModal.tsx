@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Check, FolderPlus, Loader2, Plus, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, FolderClosed, FolderPlus, Loader2, Plus, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { uiText } from "@shared/i18n/text"
 import { appStore } from "@shared/store/appStore/state"
@@ -279,19 +279,23 @@ export function ProjectManagerModal(props: {
                           {project().project_path || text("no_primary_directory_configured_095fa19f")}
                         </div>
                         {project().workspace_bindings.length > 0 ? (
-                          <div class="mt-1 space-y-0.5">
-                            {project().workspace_bindings.map((binding) => (
-                              <div class="truncate text-[11px] text-muted-foreground">
-                                + {binding.path}
-                              </div>
-                            ))}
-                          </div>
+                          <details class="mt-2 text-xs text-muted-foreground">
+                            <summary class="cursor-pointer rounded py-1">
+                              {text("project_bound_folders", { count: project().workspace_bindings.length })}
+                            </summary>
+                            <ul class="max-h-36 space-y-2 overflow-y-auto overscroll-contain py-2">
+                              <For each={project().workspace_bindings} keyed={(binding) => binding.path}>{(binding) => (
+                                <li class="flex min-w-0 items-start gap-2">
+                                  <FolderClosed aria-hidden="true" class="size-3.5 shrink-0" />
+                                  <span class="min-w-0 wrap-anywhere" title={binding().path}>{binding().path}</span>
+                                </li>
+                              )}</For>
+                            </ul>
+                          </details>
                         ) : null}
                       </div>
                       {busyId() === project().id ? (
                         <Loader2 class="size-4 shrink-0 animate-spin text-muted-foreground" />
-                      ) : isActive() ? (
-                        <Check class="size-4 shrink-0 text-primary" />
                       ) : null}
                     </div>
 
@@ -344,19 +348,28 @@ export function ProjectManagerModal(props: {
                     </div>
 
                     {bindingFor() === project().id ? (
-                      <div class="mt-2 flex gap-2">
-                        <Input
-                          class="h-8 flex-1"
-                          placeholder={text("absolute_working_directory_path_b1c49808")}
-                          value={bindingPath()}
-                          ref={(element) => queueMicrotask(() => element.isConnected && element.focus())}
-                          onInput={(e) => setBindingPath(e.currentTarget.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") void submitBinding(project())
-                          }}
-                        />
-                        <Button size="sm" class="h-8" onClick={() => void submitBinding(project())} disabled={!bindingPath().trim() || !!busyId()}>
-                          {text("attach_3dd97f4d")}</Button>
+                      <div class="mt-3 space-y-2">
+                        <label for="project-binding-path" class="text-xs">{text("absolute_working_directory_path_b1c49808")}</label>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <Input id="project-binding-path" class="h-8 min-w-0 flex-1 basis-48"
+                            placeholder={text("absolute_working_directory_path_b1c49808")}
+                            value={bindingPath()} readonly={!!busyId()} aria-describedby="project-bind-host"
+                            ref={(element) => queueMicrotask(() => element.isConnected && element.focus())}
+                            onInput={(event) => setBindingPath(event.currentTarget.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) void submitBinding(project())
+                            }} />
+                          <Show when={directory.scope()}>{(scope) =>
+                            <HostFolderBrowseButton scope={scope()} label={text("host_folder_browse")}
+                              initialPath={isAbsoluteHostFolder(bindingPath().trim()) ? bindingPath().trim() : undefined}
+                              selectLabel={text("host_folder_select")} disabled={!!busyId()} validate={directory.validate}
+                              onSelect={(folder) => { if (bindingFor() === project().id) setBindingPath(folder) }} />
+                          }</Show>
+                          <Button size="sm" class="h-8" onClick={() => void submitBinding(project())} disabled={!bindingPath().trim() || !!busyId()}>
+                            {text("attach_3dd97f4d")}
+                          </Button>
+                        </div>
+                        <p id="project-bind-host" class="text-xs text-muted-foreground">{text("host_folder_server", { host: getBackendHost() })}</p>
                       </div>
                     ) : null}
                   </li>

@@ -10,6 +10,7 @@ import type { SideChatIntent } from "@/lib/sideChatIntent"
 import { fileToAttachment, type ChatImageAttachment } from "@/lib/chatImageAttachments"
 import { peekPendingTemplatePrompt } from "@/lib/taskTemplates"
 import { getRootModeFenceState } from "@/lib/rootModeTransitionState"
+import { cn } from "@/lib/utils"
 import { Button } from "../ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { DialogLayerMount } from "../ui/layer-scope"
@@ -628,8 +629,9 @@ export function ComposerPanel(props: {
             if (event.currentTarget.files) void addFiles(event.currentTarget.files)
             event.currentTarget.value = ""
           }} />
-          <div class="flex min-w-0 flex-wrap items-center gap-1"
-            style={{ flex: compactToolbar() ? "1 0 100%" : "1 1 auto" }}>
+          <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1"
+            data-composer-new-actions={!draftKey() && !compactToolbar() ? "" : undefined}
+            style={{ flex: compactToolbar() ? "1 0 auto" : "1 1 auto" }}>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
               {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}
             </Show>
@@ -650,7 +652,7 @@ export function ComposerPanel(props: {
             </Show>
             <Show when={compactToolbar()} fallback={secondaryControls()}>
               <Popover placement="top-start" open={moreOpen()} onOpenChange={setMoreOpen}>
-                <PopoverTrigger as={Button} type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
+                <PopoverTrigger as={Button} type="button" variant="ghost" size="icon" class={cn(composerIconButtonClassName, "composer-touch")}
                   aria-label={text("more_38844b13")} title={text("more_38844b13")}>
                   <Ellipsis class="size-4" />
                 </PopoverTrigger>
@@ -666,7 +668,7 @@ export function ComposerPanel(props: {
               </span>
             </Show>
           </div>
-          <div class="ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
+          <div class="composer-delivery ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
             <ContextUsageRing compact={columnWidth() < (queuedSend() ? 540 : 460)} usage={usage()} onClick={() => {
               const id = props.chat.currentSessionId
               if (id) props.onOpenGoal(id)
@@ -674,7 +676,7 @@ export function ComposerPanel(props: {
             <Show when={!pickerInQuestion()}>{picker()}</Show>
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactToolbar()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
-              <Button size="icon" class="size-8 rounded-full" type="button"
+              <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
                 aria-label={text(monitoredCommand() ? "stop_background_command" : "stop_generation_9ad0aac3")}
                 disabled={props.chat.backgroundCommandStopStatus === "stopping"} onClick={() => {
                   if (!monitoredCommand()) liveRetry.cancelForStop()
@@ -684,13 +686,13 @@ export function ComposerPanel(props: {
               </Button>
             </Show>
             <Show when={!submissionPending()} fallback={
-              <Button size="icon" class="size-8 rounded-full" type="button" disabled
+              <Button size="icon" class="composer-touch size-8 rounded-full" type="button" disabled
                 aria-label={text("sending_2d88d503")}>
                 <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
               </Button>
             }>
               <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>
-                <Button size="icon" class="size-8 rounded-full" type="button"
+                <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
                   aria-label={text(showResume() ? "resume_interrupted_chat" : sendLabels().action)}
                   title={showResume() ? text("resume_interrupted_chat") : undefined}
                   disabled={!props.chat.booted || (showResume()

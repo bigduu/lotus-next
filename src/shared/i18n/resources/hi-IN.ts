@@ -6,6 +6,9 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    project_bound_folders: "जोड़े गए कार्य फ़ोल्डर ({{count}})",
+    project_work_empty_hint: "प्रोजेक्ट की चैट में अपना पहला काम बताएँ और सहायक से उसे इस बोर्ड पर जोड़ने के लिए कहें।",
+    project_work_deadline_as_of: "स्नैपशॉट का समय",
     development_9ec42862: "विकास",
     troubleshooting_0793d14f: "समस्या निवारण",
     analysis_2af437d3: "विश्लेषण",

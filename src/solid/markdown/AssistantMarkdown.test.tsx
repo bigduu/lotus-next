@@ -378,7 +378,7 @@ describe("AssistantMarkdown security, layout and theme semantics", () => {
     expect(root?.className).toContain("max-w-none")
     expect(root?.className).toContain("[overflow-wrap:anywhere]")
     expect((root as HTMLElement).style.getPropertyValue("--tw-prose-code")).toBe("var(--foreground)")
-    expect(view.container.querySelector('[data-streamdown="table-wrapper"] > div > table')).not.toBeNull()
+    expect(view.container.querySelector('[data-streamdown="table-wrapper"] > table')).not.toBeNull()
     expect(view.container.querySelector('[data-streamdown="table-header-cell"]')).not.toBeNull()
     const codeBlock = view.container.querySelector<HTMLElement>('[data-streamdown="code-block"]')
     const codeHeader = view.container.querySelector<HTMLElement>(
@@ -387,8 +387,10 @@ describe("AssistantMarkdown security, layout and theme semantics", () => {
     const codeBody = view.container.querySelector<HTMLElement>(
       '[data-streamdown="code-block-body"]',
     )
-    expect(codeBlock?.className.split(" ")).toEqual(expect.arrayContaining(["my-2", "p-1.5", "gap-1"]))
-    expect(codeHeader?.className).toContain("h-5")
+    expect(codeBlock?.children).toHaveLength(2)
+    expect(codeHeader?.textContent).toBe("text")
+    expect(codeHeader?.nextElementSibling).toBe(codeBody)
+    expect(codeBody?.classList.contains("border")).toBe(false)
     expect(codeBody?.className.split(" ")).toEqual(expect.arrayContaining(["text-sm", "px-3", "py-2.5"]))
     expect(codeBody?.querySelector("pre > code")?.textContent).toBe("/a/very/long/path/without/a/breakpoint")
 

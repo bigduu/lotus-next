@@ -353,7 +353,7 @@ export function DiscussionChannel(props: {
         aria-label={text("menu_4ce4cafd")} onClick={(event) => props.onOpenSidebar(event.currentTarget)}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <div class="min-w-0 flex-1">
-        <h1 class="truncate text-sm font-semibold" title={props.binding.title}>{props.binding.title}</h1>
+        <h1 class="truncate text-base font-semibold" title={props.binding.title}>{props.binding.title}</h1>
         <Show when={props.reading?.hasEarlierGap && !accessLost()}>
           <p id={earlierGapId} class="truncate text-xs text-muted-foreground" title={text("discussion_earlier_unread_gap")}>
             {text("discussion_earlier_unread_gap")}
@@ -375,7 +375,7 @@ export function DiscussionChannel(props: {
         </Button>
       </Show>
       <Popover open={rosterOpen()} onOpenChange={setRosterOpen} placement="bottom-end">
-        <PopoverTrigger as={Button} type="button" size="sm" variant="ghost" aria-label={text("discussion_members")}>
+        <PopoverTrigger as={Button} type="button" size="sm" variant="ghost" title={text("discussion_members")} aria-label={text("discussion_members")}>
           <UsersRound class="size-4" /> <span class="tabular-nums">{members().length || 1}</span>
         </PopoverTrigger>
         <PopoverContent class="max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" aria-label={text("discussion_members")}>
@@ -533,7 +533,7 @@ export function DiscussionChannel(props: {
       <form class="min-w-0 rounded-2xl border border-input bg-card px-2 pb-2 focus-within:border-ring/50" onSubmit={send}>
         <DiscussionRecipientChips members={composer.selected()} disabled={accessLost()}
           label={name => text("discussion_clear_mention", { v0: name })} onRemove={composer.removeRecipient} />
-        <DiscussionMentionInput inputRef={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1}
+        <DiscussionMentionInput inputRef={element => { editor = element }} class="max-h-44 min-h-13 text-base leading-7" rows={1}
           label={text("discussion_message")} suggestionLabel={text("discussion_guest_mention")}
           placeholder={text("discussion_write_to", { v0: props.binding.title })} value={composer.draft().text}
           members={members()} selected={composer.selected().map(member => member.id)} onInput={composer.edit}

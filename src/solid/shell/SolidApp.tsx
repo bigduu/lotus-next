@@ -176,7 +176,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [draftEpoch, setDraftEpoch] = createSignal(0)
   const [sidebarOpen, setSidebarOpen] = createSignal(false)
   const [onboardingStep, setOnboardingStep] = createSignal(initialOnboardingStep())
-  let onboardingVisit = 0
+  const [onboardingVisit, setOnboardingVisit] = createSignal(0)
   const guideNeedsFirstMessage = () => onboardingStep() === "composer" || onboardingStep() === "conversation"
   const [composerReady, setComposerReady] = createSignal(false)
   const sidebarCollapsed = createStoreSelector(uiLayoutStore, (layout) => layout.sidebar.collapsed)
@@ -228,7 +228,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const [connectionLost, setConnectionLost] = createSignal(false)
   const chat = createChat(undefined, undefined, { pageVisible: chatPageVisible })
-  const visibleOnboardingStep = () => chat.booted && chatPageVisible() ? onboardingStep() : null
+  const visibleOnboardingStep = () => {
+    if (!chat.booted || !chatPageVisible()) return null
+    if (!onboardingVisit() && guideNeedsFirstMessage() && chat.currentSessionId
+      && (chat.messages.length || (chat.currentChat?.messageCount ?? 0) > 0)) return null
+    return onboardingStep()
+  }
   const composerRunning = createMemo(() => chat.currentChat?.isRunning === true
     || (chat.sending && (chat.streaming !== null || chat.liveAnswerCommitted)) || transcriptWorkWait(chat).monitoredCommand)
   const guidanceQueue = createGuidanceQueue(() => chat.currentSessionId, composerRunning, () => chat.messages)
@@ -785,6 +790,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     return anchors
   })
+  const openPalette = (opener: HTMLElement | null) => {
+    paletteReturnFocus = captureWorkbenchFocusReturn(opener, workbench.key(), workbench.key, tabDrag.current?.getSourceId())
+    paletteNavigationVersion = navigationVersion
+    setPaletteOpen(true)
+  }
   const closePalette = () => {
     const returnFocus = paletteReturnFocus
     const version = paletteNavigationVersion
@@ -793,12 +803,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (!paletteOpen() && !settingsOpen() && version === navigationVersion) restoreCommandFocus(returnFocus())
     })
   }
-  const openSettings = () => {
+  const openSettings = (trigger?: HTMLElement) => {
     if (settingsOpen()) return
-    const element = document.activeElement
+    const element = trigger ?? document.activeElement
     const opener = element instanceof HTMLElement ? element : null
-    settingsReturnFocus = paletteOpen() ? paletteReturnFocus
-      : captureWorkbenchFocusReturn(opener, workbench.key(), workbench.key, tabDrag.current?.getSourceId())
+    settingsReturnFocus = mobileSidebar() && sidebarOpen()
+      ? () => (activeDiscussion() ? discussionLauncher : sidebarLauncher) ?? null
+      : paletteOpen() ? paletteReturnFocus
+        : captureWorkbenchFocusReturn(opener, workbench.key(), workbench.key, tabDrag.current?.getSourceId())
     setSidebarOpen(false)
     setPaletteOpen(false)
     setSettingsOpen(true)
@@ -835,12 +847,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if ((!event.metaKey && !event.ctrlKey) || event.key.toLowerCase() !== "k" || isCommandComposing(event)) return
       event.preventDefault()
       if (paletteOpen()) closePalette()
-      else {
-        const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-        paletteReturnFocus = captureWorkbenchFocusReturn(opener, workbench.key(), workbench.key, tabDrag.current?.getSourceId())
-        paletteNavigationVersion = navigationVersion
-        setPaletteOpen(true)
-      }
+      else openPalette(document.activeElement instanceof HTMLElement ? document.activeElement : null)
     }
     window.addEventListener("keydown", onKey, true)
     return () => {
@@ -1496,10 +1503,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           onOpenWorktrees={() => setWorktreeManager("open")}
           onOpenOnboarding={chat.booted && chatPageVisible() ? () => {
             dismissSidebar()
-            onboardingVisit += 1
+            setOnboardingVisit((visit) => visit + 1)
             showOnboardingStep("composer")
           } : undefined}
-          onOpenSettings={openSettings}
+          onOpenSettings={openSettings} onOpenPalette={openPalette}
           onMoveToSection={(projectId, sessionId, sectionId) => {
             void sections.update(projectId, (previous) =>
               setSessionSection(previous, projectId, sessionId, sectionId, projects()[projectId]?.section),
@@ -1681,7 +1688,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </Show>
           <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-1 border-b border-border/70 px-2 py-2 md:px-4">
             <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarCollapsed() ? "" : "md:hidden"}
-              aria-label={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
+              aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
               onClick={openSidebar}>
               <PanelLeftOpen class="size-4" />
@@ -1690,6 +1697,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <h1 ref={animateTitle} data-session-title="" tabindex={-1} title={chat.currentChat?.title} class="min-w-0 flex-1 truncate px-1 text-base font-semibold">
                 {chat.currentChat?.title || text("new_session_c57c30bc")}
               </h1>
+              <Show when={compactHeader() && currentSession() && displayWorkspace()}>{(path) =>
+                <span class="flex min-w-0 items-center gap-1 px-1 text-xs text-muted-foreground" title={path()}>
+                  <FolderClosed aria-hidden="true" class="size-3 shrink-0" />
+                  <span class="truncate">{environmentPathName(path())}</span>
+                </span>
+              }</Show>
               <Show when={categoryBrowsing && chat.currentChat?.kind === "root" && chat.currentChat.category !== undefined && chat.currentChat}>{(root) => {
                 const path = () => {
                   const id = root().config.projectId
@@ -1761,7 +1774,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </Show>
             <Show when={currentSession()} keyed>{(id) => (
               <DropdownMenu>
-                <DropdownMenuTrigger aria-label={text("more_38844b13")} class="rounded-md p-2 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
+                <DropdownMenuTrigger title={text("more_38844b13")} aria-label={text("more_38844b13")} class="rounded-md p-2 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                   <MoreHorizontal class="size-4" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent class="min-w-44">
@@ -1771,7 +1784,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     </DropdownMenuItem>
                   </Show>
                   <Show when={compactHeader()}>
-                    <DropdownMenuItem onSelect={openWorkspacePicker}>
+                    <DropdownMenuItem title={displayWorkspace() ?? undefined} onSelect={openWorkspacePicker}>
                       <FolderClosed />{text("select_working_directory_18240aa3")}
                     </DropdownMenuItem>
                     <Show when={taskInMenu() && taskList().length > 0}>
@@ -1978,12 +1991,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             onPreviewImage={openImagePreview} onAttachmentsChange={setDraftAttachments} captureSessionCreated={() => {
               const intent = currentSession() ? null : newSession()
               const revision = appStore.getState().getInputState("").contentRevision
-              const guideAtSubmission = guideNeedsFirstMessage() ? onboardingVisit : null
+              const guideAtSubmission = visibleOnboardingStep() && guideNeedsFirstMessage() ? onboardingVisit() : null
               return (id, keepDraft) => {
                 const state = appStore.getState()
                 const edited = state.getInputState("").contentRevision !== revision
                 sessionCreated(id, intent, keepDraft ?? (edited && state.currentSessionId !== id))
-                if (guideAtSubmission === onboardingVisit && guideNeedsFirstMessage() && currentSession() === id) {
+                if (guideAtSubmission === onboardingVisit() && guideNeedsFirstMessage() && currentSession() === id) {
                   setOnboardingStep("sessions")
                 }
               }
@@ -2111,6 +2124,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             onNewChat={() => { setSettingsOpen(false); dismissSidebar(); newGlobalChat() }}
             onSelect={(id) => { setSettingsOpen(false); setSidebarOpen(false); void select(id).catch(openError) }}
             onSettings={openSettings}
+            onFocusComposer={chatPageVisible() && composerReady() && !(mobileSidebar() && sidebarOpen())
+              ? () => { paletteReturnFocus = () => document.getElementById("lotus-message-input") }
+              : undefined}
             getReturnFocusTarget={() => !settingsOpen() && paletteNavigationVersion === navigationVersion ? paletteReturnFocus() : null} />
         </Loading>
       </Show>

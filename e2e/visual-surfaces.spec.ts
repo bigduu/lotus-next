@@ -44,6 +44,8 @@ for (const theme of ["light", "dark"] as const) {
         }))
       }, accent)
       await page.reload()
+      // A cold reload can show the new-chat editor before the saved session takes ownership.
+      await expect(page.getByRole("heading", { name: "Markdown 主题检查", exact: true })).toBeVisible()
       const composer = page.getByRole("textbox", { name: "消息", exact: true }).first()
       await expect(composer).toBeVisible()
       await page.keyboard.press("Tab")
