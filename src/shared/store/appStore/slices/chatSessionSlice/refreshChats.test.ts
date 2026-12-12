@@ -225,6 +225,25 @@ describe("session title authority", () => {
 });
 
 describe("lazy session index loading", () => {
+  it.each([
+    { project_id: "other", category: "*" },
+    { project_id: "alpha", category: null },
+    { project_id: "alpha", category: "other" },
+  ])("rejects out-of-scope results on a later Project page (%j)", async (foreign) => {
+    const query = { kind: "root", project_id: "alpha", category: "*" } as const;
+    const listSessions = vi.fn()
+      .mockResolvedValueOnce(page([{ ...summary("a"), ...query }], 0, 1, 2))
+      .mockResolvedValueOnce(page([{ ...summary("b"), ...foreign }], 1));
+    await expect(listAllSessionPages(query, { listSessions })).rejects.toThrow("Session list returned");
+    expect(listSessions).toHaveBeenLastCalledWith({ ...query, offset: 1, limit: 1000 });
+  });
+
+  it("requires explicit null for an uncategorized root", async () => {
+    const listSessions = vi.fn().mockResolvedValue(page([{ ...summary("legacy"), project_id: "alpha" }], 0));
+    await expect(listAllSessionPages({ project_id: "alpha", kind: "root", uncategorized: true }, { listSessions }))
+      .rejects.toThrow("outside the selected category");
+  });
+
   it("overlaps full-size root windows while checking ordered membership twice", async () => {
     const all = Array.from({ length: 3001 }, (_, index) => summary(`s-${index}`));
     const firstWindow = deferred<void>();

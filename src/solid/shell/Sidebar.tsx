@@ -48,6 +48,7 @@ const PROJECT_PREVIEW_STEP = 50
 const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
 const DATE_GROUP_ROWS_PER_FRAME = 64
+const ProjectCategoryBrowser = lazy(() => import("./ProjectCategoryBrowser"), { export: "ProjectCategoryBrowser" })
 const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
 type Grouping = "date" | "project"
 
@@ -60,6 +61,7 @@ type Props = {
   width: number | string
   booted: boolean
   messageSearchEnabled?: boolean
+  categoryBrowsing?: boolean
   chats: ChatItem[]
   currentSessionId: string | null
   viewingSessionId: string | null
@@ -72,7 +74,7 @@ type Props = {
   onClose: () => void
   onDismiss: () => void
   onToggleCollapse: () => void
-  onSelect: (id: string, messageId?: string) => void | Promise<void>
+  onSelect: (id: string, messageId?: string, categoryProjectId?: string) => void | Promise<void>
   discussions?: {
     bindings: readonly DiscussionBinding[]
     selected: string | null
@@ -222,6 +224,7 @@ export function Sidebar(props: Props) {
   const [supervisorError, setSupervisorError] = createSignal<string | null>(null)
   let supervisorInFlight = false
   const [pinnedProjects, setPinnedProjects] = createSignal(readPinnedProjectIds())
+  const [categoryProject, setCategoryProject] = createSignal<string | null>(null)
   const [sectionDialog, setSectionDialog] = createSignal<{ id: string; mode: "create" | "manage" } | null>(null)
   const [pendingArchive, setPendingArchive] = createSignal<string | null>(null)
   const [archiveBusy, setArchiveBusy] = createSignal(false)
@@ -553,7 +556,7 @@ export function Sidebar(props: Props) {
     setGrouping(next)
     try { localStorage.setItem(GROUPING_KEY, next) } catch { /* The current sidebar still changes. */ }
   }
-  const select = async (...target: [id: string, messageId?: string]) => {
+  const select = async (...target: [id: string, messageId?: string, categoryProjectId?: string]) => {
     const openingMessage = target[1] !== undefined
     if (openingMessage) props.onClose()
     try {
@@ -878,6 +881,9 @@ export function Sidebar(props: Props) {
               <DropdownMenuItem onSelect={() => { openWorkAfterMenu = current().id }}>
                 <List />{text("project_work_title")}
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setCategoryProject(current().id)}>
+                <List />{text("project_browse_categories")}
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => toggleProjectPin(current().id)}>
                 {pinnedProjects().has(current().id) ? <PinOff /> : <Pin />}
                 {text(pinnedProjects().has(current().id) ? "unpin_c92179b7" : "pin_173f88d2")}
@@ -1164,7 +1170,7 @@ export function Sidebar(props: Props) {
               <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
             </div>}>
               <SidebarProjectDrag projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
-                scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, sectionDialog(), pendingArchive()])}
+                scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), sectionDialog(), pendingArchive()])}
                 onMoveSession={moveSession} onMoveSection={moves.moveSection}>
                 {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
               </SidebarProjectDrag>
@@ -1202,6 +1208,15 @@ export function Sidebar(props: Props) {
           </Button>
         </div>
       </aside>
+      <Show when={categoryProject()} keyed>{(id) => (
+        <Show when={props.projects[id]}>{(project) => (
+          <Loading>
+            <ProjectCategoryBrowser project={project()} supported={!!props.categoryBrowsing}
+              onClose={() => setCategoryProject(null)}
+              onSelect={(sessionId) => { setCategoryProject(null); void select(sessionId, undefined, id) }} />
+          </Loading>
+        )}</Show>
+      )}</Show>
       <Show when={sectionDialog()} keyed>{(scope) => (
         <Show when={props.ownerAccess && props.projects[scope.id]}>{(project) => (
           <ProjectSectionDialog projectName={project().name} mode={scope.mode}
