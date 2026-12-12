@@ -478,6 +478,21 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (tab === "browser") return browserEnabled() ? tab : null
     return tab && visibleWorkbenchTools().includes(tab) ? tab : null
   }
+  const failedWorkbench = () => {
+    const visit = workbench.capture()
+    onSettled(() => {
+      if (!visit.isCurrent()) return
+      // Side Chat normally stays mounted even when collapsed. Unmount it too,
+      // without discarding its separately stored draft or other sessions' tabs.
+      visit.update(state => ({
+        ...state, open: false,
+        tab: state.tab === "side-chat" ? null : state.tab,
+        tools: state.tools.filter(tool => tool !== "side-chat"),
+      }))
+      reportMessageNotice({ text: text("workbench_closed_after_error"), error: true })
+    })
+    return <aside id="right-workbench" hidden />
+  }
   const environmentFromWorkbench = () => environmentHandoff() === sessionView() && workbenchState().open
   const workbenchAvailable = () => !activeDiscussion() && !projectWork() && !environmentFromWorkbench()
   const workbenchVisible = () => workbenchAvailable() && workbenchState().open
@@ -657,6 +672,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     activateTab: browser.activateTab, entryOpen: browserEntryOpen, linkPending: () => browserLink() !== null,
   })
 
+  // Keep the snapshot refresh callback from constructing a JSX memo when it reads active.
+  const subagentsActive = () => !settingsOpen() && workbenchVisible() && workbenchState().tab === "subagents"
   const reviewing = () => workbenchVisible() && visibleWorkbenchTab() === "review"
   const inspecting = () => workbenchVisible() && visibleWorkbenchTab() === "inspector"
   const environment = createEnvironment({
@@ -1451,7 +1468,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           onError={openError}
         />}
         workbench={<Show when={!activeDiscussion() && (workbenchState().open || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
-          <Loading fallback={<aside id="right-workbench" hidden />}>
+          <Errored fallback={failedWorkbench}><Loading fallback={<aside id="right-workbench" hidden />}>
             <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={taskExpanded()} pageVisible={!settingsOpen() && !projectWork()} width="100%"
               environmentAction={<Show when={canSwitchToEnvironment() && !docked()}>
                 <EnvironmentLauncher environment={environment} onSwitch={switchToEnvironment}
@@ -1530,7 +1547,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 workspace={displayWorkspace()} targetFile={workbenchState().reviewTarget}
                 historyStatus={historyStatus()} status={subagentFileStatus()} />}
               subagents={<SubagentsPane rootId={rootId()} descendantCount={descendants()}
-                active={!settingsOpen() && workbenchVisible() && workbenchState().tab === "subagents"}
+                active={subagentsActive()}
                 selection={workbenchState().subagents} readingAnchors={childAnchors()}
                 theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={openImagePreview}
                 onSelectChild={selectWorkbenchActor}
@@ -1549,7 +1566,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               taskDag={dagSession() ? <SessionTaskDag sessionId={dagSession()!} expanded={taskExpanded()}
                 onToggleExpanded={taskExpanded() || containerWidth() >= 768
                   ? () => setExpandedDagScope(taskExpanded() ? null : activeDagScope()) : undefined} /> : undefined} />
-          </Loading>
+          </Loading></Errored>
         </Show>}>
         <Show when={discussionId()} keyed>
           {groupId => <Show when={discussionBindings().find(entry => entry.group_id === groupId)}>{binding => (

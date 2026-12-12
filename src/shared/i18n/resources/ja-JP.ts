@@ -6,6 +6,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    workbench_closed_after_error: "ワークベンチを読み込めなかったため閉じました。チャット上部から開き直せます。",
     close_3fd47edc: "閉じる",
     sidebar_session_drag_hint: "ドラッグして会話を並べ替えるか、別のセクションに移動します",
     sidebar_cross_project_drop_unavailable: "別のプロジェクトには移動できません。会話が属するプロジェクト内にドロップしてください。",

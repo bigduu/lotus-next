@@ -6,6 +6,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    workbench_closed_after_error: "Le panneau de travail n’a pas pu se charger et s’est fermé. Vous pouvez le rouvrir en haut de la conversation.",
     close_3fd47edc: "Fermer",
     sidebar_session_drag_hint: "Faites glisser la conversation pour la réordonner ou la déplacer vers une autre section",
     sidebar_cross_project_drop_unavailable: "Impossible de changer de projet. Déposez la conversation dans son projet actuel.",

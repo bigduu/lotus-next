@@ -6,6 +6,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    workbench_closed_after_error: "工作面板無法顯示，已關閉。可從對話頂端重新開啟。",
     close_3fd47edc: "關閉",
     sidebar_session_drag_hint: "拖曳以調整會話順序，或移至其他區段",
     sidebar_cross_project_drop_unavailable: "不支援跨專案移動。請拖曳到會話所屬的專案內。",
