@@ -357,7 +357,8 @@ for (const width of [390, 820, 1440]) {
     if (width === 1440) {
       // A desktop viewport can have a phone-sized chat column beside the workbench.
       const column = page.locator("[data-composer-column]").first()
-      await input.fill("A draft that wraps across several lines. ".repeat(10))
+      await page.setViewportSize({ width, height: 380 })
+      await input.fill("A draft that wraps across several lines. ".repeat(16))
       for (const size of [416, 360, 320, 280]) {
         await column.evaluate((element, width) => { element.style.maxWidth = width + "px" }, size)
         await expect.poll(async () => {
@@ -368,7 +369,10 @@ for (const width of [390, 820, 1440]) {
             && submit.x + submit.width <= outer.x + outer.width && model.width > 80 && submit.width === 32
         }).toBe(true)
         await expect(usage).toHaveAttribute("title", /100%/)
+        expect((await input.boundingBox())!.height).toBeLessThanOrEqual(95)
+        await expect(send).toBeInViewport()
       }
+      await page.setViewportSize({ width, height: 1000 })
       await column.evaluate(element => { element.style.maxWidth = "" })
       await expect(usage.locator("[data-prefix-cache]")).toBeVisible()
     }

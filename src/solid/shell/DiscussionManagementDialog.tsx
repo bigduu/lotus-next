@@ -27,6 +27,8 @@ export function DiscussionManagementDialog(props: {
   const [room, setRoom] = createSignal(initial.action === "archives" ? undefined : initial.binding)
   const [archived, setArchived] = createSignal<DiscussionBinding[]>([])
   const [title, setTitle] = createSignal(room()?.title ?? "")
+  // A successful drop needs no confirmation. Reveal the move form on failure.
+  const [showForm, setShowForm] = createSignal(initial.action !== "move" || !initial.drop)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal("")
   const [blocked, setBlocked] = createSignal(false)
@@ -84,6 +86,7 @@ export function DiscussionManagementDialog(props: {
       props.onClose()
     } catch (failure) {
       if (!current()) return
+      setShowForm(true)
       if (isApiError(failure) && failure.status === 409) await recover(original)
       else setError(text(isApiError(failure) && failure.status === 404 ? "discussion_manage_unavailable" : "discussion_write_failed"))
     } finally { if (current()) setBusy(false) }
@@ -105,6 +108,7 @@ export function DiscussionManagementDialog(props: {
         const target = project()
         if (!target || (initial.action === "move" && initial.drop && target.id !== initial.drop.projectId)
           || (section() !== null && !choices().some(s => s.id === section()))) {
+          setShowForm(true)
           setError(text("discussion_manage_reject"))
           return
         }
@@ -123,16 +127,17 @@ export function DiscussionManagementDialog(props: {
   })
   const close = () => { if (!busy()) props.onClose() }
   const confirm = () => action() === "delete" || action() === "archive"
-  return <ResponsiveDialog open onOpenChange={open => { if (!open) close() }}>
-    <ResponsiveDialogContent dismissable={!busy()} class="gap-3 p-4 sm:max-w-md" aria-busy={busy()}>
-      <ResponsiveDialogTitle>{text(labels[action()])}</ResponsiveDialogTitle>
-      <ResponsiveDialogDescription class="break-words">
+  return <ResponsiveDialog open={showForm()} onOpenChange={open => { if (!open) close() }}>
+    <ResponsiveDialogContent dismissable={!busy()} class="gap-3 overflow-y-auto p-4 sm:max-w-md"
+      style={{ "padding-bottom": "calc(1rem + env(safe-area-inset-bottom, 0px))" }} aria-busy={busy()}>
+      <ResponsiveDialogTitle class="pe-6">{text(labels[action()])}</ResponsiveDialogTitle>
+      <ResponsiveDialogDescription class="break-words" hidden={action() === "archives"}>
         {action() === "archives" ? text("discussion_manage_archives") :
           confirm() ? text(action() === "delete" ? "discussion_manage_delete_hint" : "discussion_manage_archive_hint",
             { v0: room()!.title }) : room()?.title}
       </ResponsiveDialogDescription>
       <Show when={room()}>{binding =>
-        <p class="truncate text-xs text-muted-foreground">{binding().member.name} · {binding().group_id}</p>
+        <p class="break-all text-xs text-muted-foreground">{binding().member.name} · {binding().group_id}</p>
       }</Show>
       <Show when={action() === "archives"} fallback={
         <form class="grid min-w-0 gap-3" onSubmit={event => { event.preventDefault(); submit() }}>

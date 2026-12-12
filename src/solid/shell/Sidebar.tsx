@@ -509,6 +509,23 @@ export function Sidebar(props: Props) {
   const projectKey = (id: string) => `project:${id}`
   const sectionKey = (projectId: string, sectionId: string | null) => `section:${JSON.stringify([projectId, sectionId])}`
 
+  // Reveal a confirmed destination even if a different conversation is
+  // selected. Do not rewrite saved folds or expand rooms on initial load.
+  let previousRooms = new Map<string, DiscussionBinding>()
+  createEffect(() => props.discussions?.bindings, bindings => {
+    const next = new Map<string, DiscussionBinding>()
+    for (const room of bindings ?? []) {
+      next.set(room.group_id, room)
+      const previous = previousRooms.get(room.group_id)
+      const target = room.placement
+      if (!previous || !target || (target.project_id === previous.placement?.project_id
+        && target.section_id === previous.placement?.section_id)) continue
+      setDisclosures(state => new Map(state).set(projectKey(target.project_id), true)
+        .set(sectionKey(target.project_id, target.section_id), true))
+    }
+    previousRooms = next
+  })
+
   const activePath = createMemo(() => {
     const group = activeGroup()
     const id = props.currentSessionId
