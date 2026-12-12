@@ -6,6 +6,11 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    startup_failed: "Lotus Next n’a pas pu démarrer",
+    startup_recovery_hint: "Essayez de recharger la page. La réinitialisation rétablit les panneaux de travail et d’environnement par défaut pour toutes les conversations de ce serveur. Vos messages et brouillons sont conservés.",
+    startup_reload: "Recharger",
+    startup_reset_layout: "Réinitialiser la disposition",
+    startup_reset_failed: "Impossible de réinitialiser la disposition. Vérifiez les paramètres de stockage du navigateur et réessayez.",
     workbench_maximize: "Agrandir le panneau",
     workbench_restore: "Rétablir le panneau",
     inspector_include_children: "Charger les modifications manquantes des sous-agents",

@@ -6,6 +6,11 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    startup_failed: "Lotus Next を起動できませんでした",
+    startup_recovery_hint: "まず再読み込みをお試しください。レイアウトをリセットすると、このサーバー上のすべての会話でワークベンチと環境パネルが初期状態に戻ります。メッセージと下書きは保持されます。",
+    startup_reload: "再読み込み",
+    startup_reset_layout: "レイアウトをリセット",
+    startup_reset_failed: "レイアウトをリセットできませんでした。ブラウザーのストレージ設定を確認して、もう一度お試しください。",
     workbench_maximize: "作業パネルを最大化",
     workbench_restore: "作業パネルを元に戻す",
     inspector_include_children: "未集計のサブエージェントの変更を読み込む",

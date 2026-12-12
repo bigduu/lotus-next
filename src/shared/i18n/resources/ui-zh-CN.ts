@@ -1,5 +1,10 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "startup_failed": "Lotus Next 无法启动",
+  "startup_recovery_hint": "请先尝试重新加载。重置布局会将当前服务器上所有会话的工作面板和环境面板恢复为默认状态，消息和草稿会保留。",
+  "startup_reload": "重新加载",
+  "startup_reset_layout": "重置布局",
+  "startup_reset_failed": "无法重置布局，请检查浏览器存储设置后重试。",
   "workbench_maximize": "最大化工作面板",
   "workbench_restore": "还原工作面板",
   "inspector_include_children": "加载尚未计入的子代理变更",
