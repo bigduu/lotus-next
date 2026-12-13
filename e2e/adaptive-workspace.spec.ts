@@ -26,7 +26,7 @@ async function prepare(page: Page) {
   await page.goto(standaloneScenario.entryUrl)
   const summary = page.getByRole("group", { name: "Session progress" })
   const map = summary.getByRole("button", { name: "Open task map" })
-  await expect(map).toContainText("Check the menu")
+  await expect(summary.locator('[data-progress-task="test"]')).toContainText("Check the menu")
   const editor = page.locator("#lotus-message-input")
   await editor.fill("Keep this draft")
   return { editor, map, panel: page.locator("#right-workbench"), observation,

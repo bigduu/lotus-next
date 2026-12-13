@@ -639,6 +639,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
   const taskList = createSessionTaskDag(dagSession, () => chat.currentChat?.isRunning === true || (chat.sending && chat.streaming !== null))
   const taskSelections = new Map<string, { id: string; related: boolean }>()
+  const [taskRequest, setTaskRequest] = createSignal<{ visit: ReturnType<typeof sessionView>; id: string | null }>()
+  createEffect(() => workbenchVisible() && visibleWorkbenchTab() === "task-dag" ? sessionView() : null, visit => {
+    setTaskRequest(request => request?.visit === visit ? request : undefined)
+  })
   // Only persist the docked layout. Maximize belongs to this visit and tool.
   const expansionScope = () => {
     if (!workbenchVisible() || settingsOpen() || containerWidth() < 768) return null
@@ -1008,7 +1012,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ? JSON.stringify([binding.scope_id, binding.binding_revision]) : null
   })
   const featuredWork = createMemo(() => supervisorWorkEnabled() && workBinding() ? conversationTicket(tickets) : undefined)
-  const hasWork = () => taskList().length || agentCount() || fileChangeSummary().fileCount || goal() || featuredWork()
+  const hasWork = () => taskList().length || fileChangeSummary().fileCount || goal() || featuredWork()
   const [workSelection, setWorkSelection] = createSignal<{
     session: ReturnType<typeof sessionView>; binding: string; id: string | null; focus: boolean
   } | null>(null)
@@ -1766,6 +1770,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 })} />}
               taskDag={dagSession() ? () => <SessionTaskDag sessionId={dagSession()!} expanded={expanded()}
                 selections={taskSelections} scopeKey={workbench.key()}
+                request={taskRequest()?.visit === sessionView() ? taskRequest() : undefined}
+                onRequestHandled={handled => setTaskRequest(current => current === handled ? undefined : current)}
                 onToggleExpanded={expansionScope() ? toggleExpanded : undefined} /> : undefined} />
           </Loading></Errored>
         </Show>}>
@@ -2037,9 +2043,11 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               if (session.id && sessionView() === session) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
             }}>
             <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
-              workSummary={<Show when={session.id && chat.currentChat?.id === session.id && hasWork()}>
+              workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
+                (hasWork() || actors.hasChildren())}>
                 <Loading fallback={null}>
                   <ConversationWork tasks={taskList()} changes={fileChangeSummary()} agents={agentCount()}
+                    snapshot={actors.progressSnapshot()} agentsUnconfirmed={actors.unconfirmed()}
                     goal={goal()} work={featuredWork()} selectedWork={currentWorkSelection()?.id}
                     onOpenWork={id => {
                       if (sessionView() === session && featuredWork()?.ticket.id === id) openTicketWork(id)
@@ -2047,13 +2055,18 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     partial={fileChanges().some(group => group.truncated) || prefix().hasUnreadEarlier || subagentChanges().deferred || subagentChanges().loading ||
                       subagentChanges().unavailable || subagentChanges().truncated}
                     focused={focused()} activeTab={workbenchVisible() ? visibleWorkbenchTab() : null}
-                    unconfirmed={activityUnconfirmed()} onOpen={(tab, event) => {
+                    unconfirmed={activityUnconfirmed()} onOpen={(tab, event, id) => {
                       if (sessionView() !== session) return
                       if (event.detail === 0) measureContainerWidth()
                       if (tab === "review") openReview()
-                      else if (tab === "subagents") openSubagentTree()
-                      else if (tab === "inspector") openGoal()
-                      else openWorkbenchTab(tab)
+                      else if (tab === "subagents") {
+                        if (!id) openSubagentTree()
+                        else if (actors.progressSnapshot()?.nodes.some(node => node.role === "child" && node.actor_id === id)) selectWorkbenchActor(id)
+                      } else if (tab === "inspector") openGoal()
+                      else if (dagSession() === session.id && (!id || taskList().some(item => item.id === id))) {
+                        setTaskRequest({ visit: session, id: id ?? null })
+                        openWorkbenchTab(tab)
+                      }
                     }} />
                 </Loading>
               </Show>}

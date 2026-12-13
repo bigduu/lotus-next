@@ -55,7 +55,7 @@ export function ChatViewport(props: {
   canRetryAnswer?: boolean
   onAnswerRetryFocus?: () => void
   workspace?: string | null
-  workSummary?: JSX.Element
+  workSummary?: (actors: ReturnType<typeof createInlineActorStatus>) => JSX.Element
   attachments?: readonly TimelineAttachment[]
   pageVisible?: boolean
   onOpenActor?: (id: string) => void
@@ -363,7 +363,7 @@ export function ChatViewport(props: {
             <Show when={!wait().yielded && !props.chat.sending && props.chat.streamPhase !== "streaming" && props.chat.streamStatus}>
               <p class="py-1 text-xs text-muted-foreground" role="status">{props.chat.streamStatus}</p>
             </Show>
-            {props.workSummary}
+            {props.workSummary?.(actorStatus)}
           </div>
         }
       />

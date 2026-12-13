@@ -1,5 +1,6 @@
-import { Bot, Check, ChevronRight, CircleDot, CircleHelp, Files, Target, Workflow } from "@lucide/solid"
-import { createMemo, onSettled, Show } from "solid-js"
+import { AlertCircle, Bot, Check, ChevronRight, Circle, CircleDot, CircleHelp, CircleMinus, Files, Target, Workflow } from "@lucide/solid"
+import { createMemo, For, Match, onSettled, Show, Switch } from "solid-js"
+import type { ActorSubtreeSnapshot } from "@services/chat/actorSnapshot"
 import type { TaskItem } from "@services/chat/AgentService"
 import type { SessionFileChangeSummary } from "@/lib/sessionFileChanges"
 import type { RightWorkbenchTab } from "@/lib/workbenchTabTypes"
@@ -8,14 +9,75 @@ import type { WorkView } from "@services/tickets/types"
 import type { sessionGoal } from "./status/goalStatusLabel"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import { revealPanel } from "../ui/panelMotion"
+import { agentProgress, progressLabel, taskProgress, type ConversationProgress } from "./conversationProgress"
 import "./conversation-work.css"
 
 type Destination = "task-dag" | "review" | "subagents" | "inspector"
+
+type OpenDestination = (tab: Destination, event: MouseEvent, id?: string) => void
+
+function ProgressCard(props: {
+  target: "task-dag" | "subagents"
+  progress: ConversationProgress
+  unconfirmed: boolean
+  open: boolean
+  onOpen: OpenDestination
+}) {
+  const text = createUiText()
+  const tasks = props.target === "task-dag"
+  const title = () => text(tasks ? "session_task_dag_title" : "conversation_agents")
+  const action = () => text(tasks ? "session_task_dag_open" : "open_subagent_tree")
+  const summary = () => props.unconfirmed ? props.progress.total + " · " + text("session_activity_unconfirmed") :
+    text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
+  return (
+    <section role="group" data-progress-card={tasks ? "tasks" : "agents"} aria-label={title()}>
+      <button type="button" class="progress-heading" aria-label={action()} title={action()}
+        aria-description={summary()} aria-expanded={props.open ? "true" : "false"}
+        onClick={event => props.onOpen(props.target, event)}>
+        {tasks ? <Workflow /> : <Bot />}
+        <span class="truncate text-foreground">{title()}</span>
+        <span class="flex-1" />
+        <Show when={!props.unconfirmed} fallback={
+          <span class="work-state">{props.progress.total} · {text("plugin_connection_unknown")}</span>
+        }>
+          <span class="progress-count">{props.progress.completed} / {props.progress.total}</span>
+        </Show>
+        <ChevronRight />
+        <Show when={!props.unconfirmed}>
+          <span class="progress-track" aria-hidden="true">
+            <span style={{ transform: "scaleX(" + props.progress.completed / props.progress.total + ")" }} />
+          </span>
+        </Show>
+      </button>
+      <For each={props.progress.rows} keyed={row => row.id}>{row => {
+        const status = () => props.unconfirmed ? "unknown" : row().status
+        const label = () => row().title?.trim() || text(tasks ? "session_task_dag_steps" : "sub_agent_acd37b4c")
+        return (
+          <button type="button" class="progress-step" data-state={status()}
+            data-progress-task={tasks ? row().id : undefined} data-progress-agent={tasks ? undefined : row().id}
+            title={label()} onClick={event => props.onOpen(props.target, event, row().id)}>
+            <Switch fallback={<Circle />}>
+              <Match when={status() === "running" || status() === "in_progress"}><span class="activity-pulse" aria-hidden="true" /></Match>
+              <Match when={status() === "error" || status() === "blocked"}><AlertCircle class="text-destructive" /></Match>
+              <Match when={status() === "unknown"}><CircleHelp /></Match>
+              <Match when={status() === "done"}><Check class="text-green-700 dark:text-green-400" /></Match>
+              <Match when={status() === "cancelled" || status() === "skipped" || status() === "retired"}><CircleMinus /></Match>
+            </Switch>
+            <span class="truncate text-foreground">{label()}</span>
+            <span class="work-state">{text(progressLabel[status()])}</span>
+          </button>
+        )
+      }}</For>
+    </section>
+  )
+}
 
 export function ConversationWork(props: {
   tasks: readonly TaskItem[]
   changes: SessionFileChangeSummary
   agents: number
+  snapshot: ActorSubtreeSnapshot | null
+  agentsUnconfirmed: boolean
   goal: ReturnType<typeof sessionGoal>
   work?: WorkView
   selectedWork?: string | null
@@ -24,7 +86,7 @@ export function ConversationWork(props: {
   focused: boolean
   unconfirmed: boolean
   activeTab: RightWorkbenchTab | null
-  onOpen: (tab: Destination, event: MouseEvent) => void
+  onOpen: OpenDestination
 }) {
   const text = createUiText()
   const locale = createUiLocale()
@@ -32,11 +94,8 @@ export function ConversationWork(props: {
     locale()
     return ticketWorkStatusLabel(view)
   }
-  const active = createMemo(() => props.tasks.find(task => task.status === "in_progress"))
-  const done = createMemo(() => props.tasks.filter(task => task.status === "completed").length)
-  const complete = () => done() === props.tasks.length
-  const description = () => active()?.description || text(complete() ? "completed_f28461bb" :
-    props.tasks.some(task => task.status === "blocked") ? "session_task_dag_blocked" : "session_task_dag_pending")
+  const tasks = createMemo(() => taskProgress(props.tasks))
+  const agents = createMemo(() => agentProgress(props.snapshot, props.agents))
   const action = (tab: Destination) => ({
     type: "button" as const,
     get "aria-expanded"() { return props.activeTab === tab ? "true" as const : "false" as const },
@@ -47,68 +106,54 @@ export function ConversationWork(props: {
   return (
     <div ref={element => { root = element }} class="conversation-work" role="group"
       aria-label={text("conversation_work")} data-quiet={props.focused || undefined}>
-      <Show when={props.goal}>{(goal) =>
-        <button {...action("inspector")} data-result="goal" title={goal().objective}
-          aria-description={text("session_goal_settings_label")}>
-          <Target aria-hidden="true" />
-          <span class="truncate text-foreground">{goal().objective}</span>
-          <span class="flex-1" />
-          <span class="work-state">{text(goal().status)}</span>
-          <ChevronRight />
-        </button>}
-      </Show>
-      <Show when={props.work}>{(view) =>
-        <button type="button" data-result="work" title={view().ticket.contract.title}
-          aria-expanded={props.activeTab === "work" && props.selectedWork === view().ticket.id ? "true" : "false"}
-          onClick={() => props.onOpenWork(view().ticket.id)}>
-          <CircleDot aria-hidden="true" />
-          <span class="truncate text-foreground">{view().ticket.contract.title}</span>
-          <span class="flex-1" />
-          <span class="work-state">{status(view())}</span>
-          <ChevronRight />
-        </button>}
-      </Show>
-      <Show when={props.tasks.length}>
-        <button {...action("task-dag")} aria-label={text("session_task_dag_open")}
-          aria-description={description() + " · " + text("session_task_dag_progress", { completed: done(), total: props.tasks.length })}
-          title={description()}>
-          <Show when={active()} fallback={complete() ? <Check class="text-green-700 dark:text-green-400" /> : <Workflow />}>
-            <Show when={!props.unconfirmed} fallback={<CircleHelp aria-label={text("session_activity_unconfirmed")} />}>
-              <span class="activity-pulse" aria-hidden="true" />
-            </Show>
-          </Show>
-          <span class="truncate text-foreground">{description()}</span>
-          <span class="flex-1" />
-          <span class="work-track"><span style={{ width: (done() / props.tasks.length * 100) + "%" }} /></span>
-          <span>{done()} / {props.tasks.length}</span>
-          <span class="work-label">{text("session_task_dag_title")}</span>
-          <ChevronRight />
-        </button>
-      </Show>
-      <Show when={props.changes.fileCount}>
-        <button {...action("review")} title={text("view_file_changes_93cce2ed")}
-          aria-description={text("view_file_changes_93cce2ed")}>
-          <Files />
-          <span class="truncate text-foreground">{text("count_files", { count: props.changes.fileCount })}</span>
-          <Show when={props.partial}><span class="truncate">{text("conversation_partial")}</span></Show>
-          <span class="work-stats">
-            <span class="text-green-700 dark:text-green-400">+{props.changes.addedLines}</span>{" "}
-            <span class="text-red-700 dark:text-red-400">−{props.changes.removedLines}</span>
-          </span>
-          <span class="flex-1" />
-          <span class="work-label">{text("workbench_review")}</span>
-          <ChevronRight />
-        </button>
-      </Show>
-      <Show when={props.agents > 0}>
-        <button {...action("subagents")} aria-label={text("open_subagent_tree")} aria-description={String(props.agents)} title={text("open_subagent_tree")}>
-          <Bot />
-          <span class="truncate text-foreground">{text("conversation_agents")}</span>
-          <span>{props.agents}</span>
-          <span class="flex-1" />
-          <ChevronRight />
-        </button>
-      </Show>
+      <div class="progress-pair">
+        <Show when={tasks().total}>
+          <ProgressCard target="task-dag" progress={tasks()} unconfirmed={props.unconfirmed}
+            open={props.activeTab === "task-dag"} onOpen={props.onOpen} />
+        </Show>
+        <Show when={agents().total}>
+          <ProgressCard target="subagents" progress={agents()} unconfirmed={!props.snapshot || props.agentsUnconfirmed || props.unconfirmed}
+            open={props.activeTab === "subagents"} onOpen={props.onOpen} />
+        </Show>
+      </div>
+      <div class="work-context">
+        <Show when={props.goal}>{(goal) =>
+          <button {...action("inspector")} data-result="goal" title={goal().objective}
+            aria-description={text("session_goal_settings_label")}>
+            <Target aria-hidden="true" />
+            <span class="truncate text-foreground">{goal().objective}</span>
+            <span class="flex-1" />
+            <span class="work-state">{text(goal().status)}</span>
+            <ChevronRight />
+          </button>}
+        </Show>
+        <Show when={props.work}>{(view) =>
+          <button type="button" data-result="work" title={view().ticket.contract.title}
+            aria-expanded={props.activeTab === "work" && props.selectedWork === view().ticket.id ? "true" : "false"}
+            onClick={() => props.onOpenWork(view().ticket.id)}>
+            <CircleDot aria-hidden="true" />
+            <span class="truncate text-foreground">{view().ticket.contract.title}</span>
+            <span class="flex-1" />
+            <span class="work-state">{status(view())}</span>
+            <ChevronRight />
+          </button>}
+        </Show>
+        <Show when={props.changes.fileCount}>
+          <button {...action("review")} title={text("view_file_changes_93cce2ed")}
+            aria-description={text("view_file_changes_93cce2ed")}>
+            <Files />
+            <span class="truncate text-foreground">{text("count_files", { count: props.changes.fileCount })}</span>
+            <Show when={props.partial}><span class="truncate">{text("conversation_partial")}</span></Show>
+            <span class="work-stats">
+              <span class="text-green-700 dark:text-green-400">+{props.changes.addedLines}</span>{" "}
+              <span class="text-red-700 dark:text-red-400">−{props.changes.removedLines}</span>
+            </span>
+            <span class="flex-1" />
+            <span class="work-label">{text("workbench_review")}</span>
+            <ChevronRight />
+          </button>
+        </Show>
+      </div>
     </div>
   )
 }
