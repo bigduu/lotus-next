@@ -215,7 +215,7 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await expect(task).toBeVisible();
   await expect(workbench).toHaveRole("dialog");
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
-  const dag = header.getByRole("button", { name: "Open task map", exact: true });
+  const dag = page.getByRole("group", { name: "Session progress" }).getByRole("button", { name: "Open task map", exact: true });
   await page.setViewportSize({ width: 512, height: 740 });
   await expect(dag).toBeVisible();
   await expect.poll(() => title.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(40);
@@ -225,8 +225,10 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await expect(task).toBeVisible();
   await releaseResize();
   await expect(workbench).toHaveRole("complementary");
-  await expect(dag).toHaveCount(0);
-  await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeFocused();
+  // The conversation shortcut remains in place even as the header compresses.
+  await expect(dag).toHaveAttribute("aria-expanded", "true");
+  await expect(dag).toBeFocused();
+  await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeInViewport();
   const dockedScreenshot = info.outputPath("dense-remote-header-docked-focus.png");
   await page.screenshot({ path: dockedScreenshot, animations: "disabled" });
   await info.attach("Focus after docking the Workbench", { path: dockedScreenshot, contentType: "image/png" });
@@ -240,7 +242,7 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await info.attach("Focus after collapsing the docked Workbench", { path: dockedCollapseScreenshot, contentType: "image/png" });
   await dag.press("Enter");
   await expect(workbench).toHaveRole("complementary");
-  await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeFocused();
+  await expect(dag).toBeFocused();
   await resizeBeforeDelivery(1120);
   await task.focus();
   await releaseResize();

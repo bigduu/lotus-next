@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { QuickEntry } from "../chat/QuickTaskEntry"
@@ -1182,44 +1182,42 @@ export function Sidebar(props: Props) {
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <div class="my-1 flex min-w-0 items-center gap-1">
-            <Button id="sidebar-new-session" variant="outline" class="min-w-0 flex-1 justify-start gap-2 rounded-xl bg-background shadow-xs" onClick={() => {
+          <div class="my-1 flex min-w-0 items-center rounded-xl border bg-background shadow-xs">
+            <Button id="sidebar-new-session" variant="ghost" class="min-w-0 flex-1 justify-start rounded-l-xl" onClick={() => {
               props.onNewChat()
               props.onClose()
             }}>
               <SquarePen class="size-4 text-primary" /><span class="truncate">{text("new_session_58e21b87")}</span>
             </Button>
-            <Show when={props.discussions}>{navigation => <>
-              <Button type="button" variant="ghost" size="icon" class="rounded-xl"
-                aria-label={text("discussion_create")} title={text("discussion_create")}
-                onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon"
-                  ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
-                  aria-label={text("discussion_manage_new_actions")} title={text("discussion_manage_new_actions")}>
-                  <MoreHorizontal class="size-4" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent>
+            <span aria-hidden="true" class="h-4 border-l" />
+            <DropdownMenu>
+              <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon" class="rounded-r-xl text-muted-foreground"
+                ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
+                aria-label={text("discussion_manage_new_actions")} title={text("discussion_manage_new_actions")}>
+                <ChevronDown class="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <Show when={props.discussions}>{navigation =>
                   <DropdownMenuItem onSelect={() => navigation().onCreate()}>
                     <MessageSquarePlus />{text("discussion_create")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => { props.onOpenProjectManager(newActionsTrigger); props.onClose() }}>
-                    <FolderClosed />{text("new_project_0e1a7040")}
+                }</Show>
+                <DropdownMenuItem onSelect={() => { props.onOpenProjectManager(newActionsTrigger); props.onClose() }}>
+                  <FolderClosed />{text("new_project_0e1a7040")}
+                </DropdownMenuItem>
+                <Show when={activeProjectForSection()}>{id =>
+                  <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create" })}>
+                    <Plus />{text("sidebar_create_section")}
                   </DropdownMenuItem>
-                  <Show when={activeProjectForSection()}>{id =>
-                    <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create" })}>
-                      <Plus />{text("sidebar_create_section")}
-                    </DropdownMenuItem>
-                  }</Show>
-                  <Show when={navigation().actions}>{actions => <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem onSelect={() => actions().manage({ action: "archives" })}>
-                      <ArchiveRestore />{text("discussion_manage_archives")}
-                    </DropdownMenuItem>
-                  </>}</Show>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>}</Show>
+                }</Show>
+                <Show when={props.discussions?.actions}>{actions => <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => actions().manage({ action: "archives" })}>
+                    <ArchiveRestore />{text("discussion_manage_archives")}
+                  </DropdownMenuItem>
+                </>}</Show>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
         <Show when={props.quick && !selecting() && props.quick}>{(entry) => (

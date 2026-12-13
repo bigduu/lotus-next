@@ -6,7 +6,7 @@ import { ReviewPane } from "./ReviewPane"
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  return { Columns2: Icon, FileDiff: Icon, Rows3: Icon, WrapText: Icon }
+  return { Check: Icon, ChevronDown: Icon, ChevronRight: Icon, MessageSquarePlus: Icon, Columns2: Icon, FileDiff: Icon, Rows3: Icon, WrapText: Icon }
 })
 
 const observers = new Set<() => void>()
@@ -122,4 +122,40 @@ it("shows no file disclosures when the session has no reviewed changes", () => {
   const view = mount([])
   expect(view.disclosures()).toHaveLength(0)
   expect(view.host.textContent).toContain("当前会话还没有文件变更。")
+})
+
+it("keeps excerpts inert, includes the correct file in a handoff and scopes marks to a session and revision", () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const [id, setId] = createSignal("one")
+  const [replacement, setReplacement] = createSignal("<img src=x>")
+  const onDiscuss = vi.fn()
+  const groups = () => groupSessionFileChanges([{
+    id: "edit", payload: { operation: "Edit", file_path: "guide.txt",
+      diff: { unified: "@@ -1 +1 @@\n-old\n+" + replacement() } },
+  }])
+  const dispose = render(() => <ReviewPane sessionId={id()} groups={groups()} onDiscuss={onDiscuss} />, host)
+  disposers.add(() => { dispose(); host.remove() })
+  const click = (name: string) => {
+    ;[...host.querySelectorAll("button")].find(button => button.textContent === name)!.click()
+    flush()
+  }
+  flush()
+  expect(host.querySelector("section")?.textContent).toContain("<img src=x>")
+  expect(host.querySelector("img")).toBeNull()
+  click("修改前")
+  expect(host.querySelector("section")?.textContent).toContain("old")
+  click("差异")
+  expect(host.querySelector('[role="table"]')).not.toBeNull()
+  click("带回对话")
+  expect(onDiscuss).toHaveBeenCalledWith("one", expect.objectContaining({ filePath: "guide.txt" }))
+  click("标为已看")
+  expect(host.textContent).toContain("已看 1 / 1")
+  setReplacement("updated")
+  flush()
+  expect(host.textContent).toContain("标为已看")
+  expect(host.textContent).not.toContain("已看 1 / 1")
+  click("标为已看")
+  setId("two")
+  flush()
+  expect(host.textContent).not.toContain("已看 1 / 1")
 })
