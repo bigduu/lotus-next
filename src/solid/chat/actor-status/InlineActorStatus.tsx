@@ -9,6 +9,7 @@ import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
 import { createUiText } from "../../shell/uiText"
 import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
+import { statusLabel, statusOf } from "./actorStatusLabel"
 import type { createInlineActorStatus } from "./createInlineActorStatus"
 
 export type InlineActorStatus = ReturnType<typeof createInlineActorStatus>
@@ -16,24 +17,6 @@ export type InlineActorStatus = ReturnType<typeof createInlineActorStatus>
 type Status = keyof typeof statusLabel
 const FINISHED_CARDS_PER_PAGE = 20
 const finishedStatuses = new Set<Status>(["done", "error", "cancelled", "retired"])
-const statusLabel = {
-  running: "running_1f0eb99b", done: "done_c0b3fbff", error: "failed_28384d7a",
-  cancelled: "workflow_run_status_cancelled", queued: "workflow_run_status_queued",
-  idle: "idle_dae661d1", retired: "exited_899df7e2", unknown: "plugin_connection_unknown",
-} as const
-
-function statusOf(status?: string): Status {
-  switch (status?.toLowerCase()) {
-    case "running": return "running"
-    case "completed": case "succeeded": case "done": return "done"
-    case "error": case "failed": return "error"
-    case "cancelled": return "cancelled"
-    case "queued": case "reserved": return "queued"
-    case "idle": case "cold": case "created": return "idle"
-    case "retired": return "retired"
-    default: return "unknown"
-  }
-}
 
 function Placement(props: { placement: SessionPlacement }) {
   const text = createUiText()

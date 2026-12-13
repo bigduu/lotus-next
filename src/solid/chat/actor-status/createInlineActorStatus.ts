@@ -90,5 +90,9 @@ export function createInlineActorStatus(options: {
     return state().error || (state().gapReason
       ? text("agent_structure_cannot_be_confirmed_right_now_reload_st_2ba610a7") : null)
   })
-  return { groups, error, refresh }
+  // The conversation overview covers the entire tree only in its root chat.
+  const progressSnapshot = createMemo(() => parentId() === rootId() ? visibleSnapshot() : null)
+  const hasChildren = createMemo(() => progressSnapshot()?.nodes.some(node => node.role === "child")
+    ?? Boolean(parentId() === rootId() && count()))
+  return { groups, error, refresh, progressSnapshot, hasChildren, unconfirmed: () => Boolean(deferredNotice()) }
 }

@@ -26,7 +26,7 @@ async function prepare(page: Page) {
   await page.goto(standaloneScenario.entryUrl)
   const summary = page.getByRole("group", { name: "Session progress" })
   const map = summary.getByRole("button", { name: "Open task map" })
-  await expect(map).toContainText("Check the menu")
+  await expect(summary.locator('[data-progress-task="test"]')).toContainText("Check the menu")
   const editor = page.locator("#lotus-message-input")
   await editor.fill("Keep this draft")
   return { editor, map, panel: page.locator("#right-workbench"), observation,
@@ -74,6 +74,7 @@ test("conversation actions share space and restore focus, selection and the draf
     } else {
       await banner.getByRole("button", { name: "More", exact: true }).click()
       await page.getByRole("menuitem", { name: "Focus on conversation" }).click()
+      await expect(page.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0)
       await expect(exit).toBeFocused()
       await exit.click()
       await expect(node).toHaveAttribute("aria-expanded", "true")
