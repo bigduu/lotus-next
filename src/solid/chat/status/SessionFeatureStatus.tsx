@@ -1,4 +1,4 @@
-import { ChevronUp, Repeat2, Target } from "@lucide/solid"
+import { ChevronRight, ChevronUp, Repeat2, Target } from "@lucide/solid"
 import { createMemo, createSignal, Show } from "solid-js"
 import type { GoalState, GoldConfig } from "@services/chat/AgentService"
 import type { SessionLoopState } from "@services/chat/sessionLoop"
@@ -11,7 +11,7 @@ import type { SessionLoopView } from "./createSessionLoopStatus"
 
 type TextKey = Parameters<ReturnType<typeof createUiText>>[0]
 
-const loopLabels: Record<SessionLoopState, TextKey> = {
+export const loopLabels: Record<SessionLoopState, TextKey> = {
   scheduled: "session_loop_status_scheduled",
   paused: "session_feature_status_paused",
   stopped: "session_loop_status_stopped",
@@ -23,15 +23,16 @@ export function SessionFeatureStatus(props: {
   goalState?: GoalState | null
   loop: SessionLoopView | null
   onOpenGoal: () => void
+  onOpenLoop: () => void
   onLoopControl: (action: LoopControlAction) => void
   loopControlUnavailable: (action: LoopControlAction) => string | null
 }) {
   const text = createUiText()
   const locale = createUiLocale()
   const [open, setOpen] = createSignal(false)
-  const goal = createMemo(() => sessionGoal(props.goldConfig, props.goalState)?.status)
+  const goal = createMemo(() => sessionGoal(props.goldConfig, props.goalState))
   const goalLabel = () => {
-    const status = goal()
+    const status = goal()?.status
     return status ? text("session_goal_indicator", { status: text(status) }) : null
   }
   const loop = () => props.loop?.loop
@@ -83,7 +84,10 @@ export function SessionFeatureStatus(props: {
           <Show when={goalLabel()}>{(label) =>
             <div class="flex items-center gap-2 p-2">
               <Target class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span class="min-w-0 flex-1 text-sm">{label()}</span>
+              <div class="min-w-0 flex-1 text-sm">
+                {label()}
+                <p class="truncate text-xs text-muted-foreground">{goal()?.objective}</p>
+              </div>
               <Button type="button" variant="ghost" size="sm" aria-label={text("session_goal_settings_label")}
                 onClick={() => { setOpen(false); props.onOpenGoal() }}>
                 {text("session_goal_settings_action")}
@@ -93,17 +97,19 @@ export function SessionFeatureStatus(props: {
           <Show when={loopLabel()}>{(label) =>
             <div class="flex items-center gap-2 p-2">
               <Repeat2 class={`size-4 shrink-0 ${loopIconClass() || "text-muted-foreground"}`} aria-hidden="true" />
-              <div class="min-w-0 flex-1" aria-live="polite">
-                <div class="text-sm">{label()}</div>
+              <button type="button" class="min-w-0 flex-1 text-left" aria-label={text("plans_loop_setup")}
+                onClick={() => { setOpen(false); props.onOpenLoop() }}>
+                <span class="flex items-center gap-1 text-sm">{label()}<ChevronRight class="size-3.5" aria-hidden="true" /></span>
+                <Show when={loop()?.prompt}>{prompt => <span class="block truncate text-xs text-muted-foreground">{prompt()}</span>}</Show>
                 <Show when={loopDetail()}>
-                  {(detail) => <p class="mt-0.5 text-xs text-muted-foreground">{detail()}</p>}
+                  {(detail) => <span class="mt-0.5 block text-xs text-muted-foreground">{detail()}</span>}
                 </Show>
-              </div>
+              </button>
               <Show when={loopAction()}>{(action) =>
                 <span class="shrink-0" title={props.loopControlUnavailable(action()) ?? undefined}>
                   <Button type="button" variant={action() === "resume" ? "secondary" : "ghost"} size="sm"
                     aria-label={text(action() === "resume" ? "session_loop_resume_label" : "session_loop_stop_label")}
-                    disabled={Boolean(props.loopControlUnavailable(action()))} onClick={() => props.onLoopControl(action())}>
+                    disabled={props.loop?.stale || Boolean(props.loopControlUnavailable(action()))} onClick={() => props.onLoopControl(action())}>
                     {text(action() === "resume" ? "session_loop_resume" : "session_loop_stop_action")}
                   </Button>
                 </span>}

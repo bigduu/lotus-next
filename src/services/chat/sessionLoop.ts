@@ -19,6 +19,9 @@ export type SessionLoopMode = "fixed" | "adaptive"
 export interface SessionLoopStatus {
   session_id: string
   loop: {
+    prompt?: string
+    interval_seconds?: number
+    expires_at?: string
     mode?: SessionLoopMode
     state: SessionLoopState
     next_fire_at: string | null

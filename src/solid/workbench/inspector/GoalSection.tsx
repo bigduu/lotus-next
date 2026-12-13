@@ -1,141 +1,204 @@
-import { Pencil, Plus, Target } from "@lucide/solid"
-import { createEffect, createSignal, onSettled } from "solid-js"
-import { agentClient, type GoldConfig, type GoalState } from "@services/chat/AgentService"
-import { appStore } from "@shared/store/appStore/state"
-import { goalStatusLabel } from "../../chat/status/goalStatusLabel"
+import { ArrowLeft, ChevronRight, Pause, Pencil, Play, Repeat2, Target, Trash2 } from "@lucide/solid"
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js"
+import type { GoldConfig, GoalState } from "@services/chat/AgentService"
+import { sessionGoal } from "../../chat/status/goalStatusLabel"
+import type { SessionFeaturePage, SessionFeatureTools } from "../../chat/status/sessionFeatures"
+import { loopLabels } from "../../chat/status/SessionFeatureStatus"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
+import { Switch } from "../../ui/switch"
+import { revealPanel } from "../../ui/panelMotion"
+import { LoopSettings } from "./LoopSettings"
+import "./session-plans.css"
 
-export function GoalSection(props: {
-  request?: object
+type FeatureProps = {
   sessionId: string
+  tools: SessionFeatureTools
   goldConfig?: GoldConfig | null
   goalState?: GoalState | null
-}) {
-  const uiText = createUiText()
+}
+
+export function GoalSection(props: FeatureProps & { request?: { section: SessionFeaturePage | "usage" } }) {
+  const text = createUiText()
+  const goal = createMemo(() => sessionGoal(props.goldConfig, props.goalState))
+  const loop = () => props.tools.loop.snapshot?.loop
+  const [page, setPage] = createSignal<SessionFeaturePage>("guide")
+  let details!: HTMLDetailsElement
   let heading!: HTMLElement
+  let body!: HTMLDivElement
   createEffect(() => props.request, request => {
-    if (!request) return
+    if (!request || request.section === "usage") return
+    details.open = true
+    setPage(request.section)
     const frame = requestAnimationFrame(() => {
       heading.focus({ preventScroll: true })
-      heading.scrollIntoView({ block: "nearest" })
+      details.scrollIntoView({ block: "nearest" })
     })
     return () => cancelAnimationFrame(frame)
   })
-  let mounted = true
-  onSettled(() => () => { mounted = false })
+  createEffect(page, () => revealPanel(body, "fade"))
+  function navigate(next: SessionFeaturePage) {
+    setPage(next)
+    heading.focus({ preventScroll: true })
+    heading.scrollIntoView({ block: "nearest" })
+  }
+  return <section class="inspector-row">
+    <details class="inspector-goal" ref={el => { details = el }}>
+      <summary ref={el => { heading = el }}><Target aria-hidden="true" />{text("plans_title")}</summary>
+      <div ref={el => { body = el }} class="session-plans" data-plan-page={page()}>
+        <Show when={page() === "guide"} fallback={<>
+          <button type="button" class="plan-back" aria-label={text("plans_back")} onClick={() => navigate("guide")}>
+            <ArrowLeft aria-hidden="true" />
+            {text(page() === "goal" ? "plans_goal" : "plans_loop")}
+          </button>
+          <Show when={page() === "goal"} fallback={
+            <LoopSettings sessionId={props.sessionId} tools={props.tools} />
+          }>
+            <GoalSettings {...props} onCancel={() => navigate("guide")} />
+          </Show>
+        </>}>
+          <button type="button" class="plan-choice" onClick={() => navigate("goal")}>
+            <Target aria-hidden="true" />
+            <span><strong>{text("plans_goal")}</strong>
+              <small>{goal()?.objective || text("plans_goal_hint")}</small></span>
+            <Show when={goal()}>{current => <em>{text(current().status)}</em>}</Show>
+            <ChevronRight aria-hidden="true" />
+          </button>
+          <button type="button" class="plan-choice" onClick={() => navigate("loop")}>
+            <Repeat2 aria-hidden="true" />
+            <span><strong>{text("plans_loop")}</strong>
+              <small>{loop()?.prompt || text("plans_loop_hint")}</small></span>
+            <Show when={loop()}>{current => <em>{text(props.tools.loop.snapshot?.stale
+              ? "session_loop_status_unconfirmed" : loopLabels[current().state])}</em>}</Show>
+            <ChevronRight aria-hidden="true" />
+          </button>
+          <p class="plan-note">{text("plans_independent")}</p>
+        </Show>
+      </div>
+    </details>
+  </section>
+}
+
+function GoalSettings(props: FeatureProps & { onCancel: () => void }) {
+  const text = createUiText()
+  const goal = createMemo(() => sessionGoal(props.goldConfig, props.goalState))
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
-  const [autoContinue, setAutoContinue] = createSignal(false)
-  const [recoverTimeouts, setRecoverTimeouts] = createSignal(false)
-  const [resumeAfterRestart, setResumeAfterRestart] = createSignal(false)
+  const [auto, setAuto] = createSignal(false)
+  const [timeouts, setTimeouts] = createSignal(false)
+  const [restart, setRestart] = createSignal(false)
+  const [clearing, setClearing] = createSignal(false)
   const [saving, setSaving] = createSignal(false)
-  const [saveError, setSaveError] = createSignal("")
-  const goal = () => props.goldConfig?.goal ?? props.goldConfig?.evaluation_prompt
-  const visibleGoalState = () => props.goldConfig?.enabled && goal()?.trim() === props.goalState?.objective
-    ? props.goalState
-    : null
-  const supportsRestartRecovery = () => typeof props.goldConfig?.resume_after_restart === "boolean"
-  const recoveryPolicy = () => {
+  const [failed, setFailed] = createSignal(false)
+  const disabled = () => saving() || props.tools.commands.featureBlocked
+  const paused = () => Boolean(goal() && !props.goldConfig?.enabled)
+  const supportsRestart = () => typeof props.goldConfig?.resume_after_restart === "boolean"
+  const recovery = () => {
     const policy = props.goldConfig?.recovery
     return policy && policy.max_attempts > 0 ? policy : { max_attempts: 3, max_elapsed_seconds: 900 }
   }
-  const stopReason = () => visibleGoalState()?.stop_reason === "continuation_budget"
-    ? uiText("goal_stopped_at_continuation_limit")
-    : visibleGoalState()?.stop_reason === "no_progress"
-      ? uiText("goal_stopped_without_progress")
-      : visibleGoalState()?.stop_reason === "verification_unavailable"
-        ? uiText("goal_verification_unavailable")
-        : null
-
-  const save = async () => {
-    if (saving()) return
-    const g = draft().trim()
-    setSaving(true)
-    setSaveError("")
-    try {
-      await agentClient.patchSession(props.sessionId, {
-        gold_config: {
-          ...(props.goldConfig ?? { enabled: true }), enabled: true, goal: g || null,
-          auto_continue_enabled: autoContinue(),
-          ...(supportsRestartRecovery() ? { resume_after_restart: autoContinue() && resumeAfterRestart() } : {}),
-          recovery: recoverTimeouts() && autoContinue()
-            ? recoveryPolicy()
-            : { max_attempts: 0, max_elapsed_seconds: 0 },
-        },
-      })
-      if (mounted) setEditing(false)
-      await appStore.getState().loadChatHistory(props.sessionId)
-    } catch { if (mounted) setSaveError("failed") }
-    finally { if (mounted) setSaving(false) }
+  const reason = () => {
+    const state = props.goalState
+    if (!state || !goal() || paused() || state.objective !== goal()?.objective) return null
+    if (state.status === "need_input") return text("plans_need_input")
+    if (state.stop_reason === "continuation_budget") return text("goal_stopped_at_continuation_limit")
+    if (state.stop_reason === "no_progress") return text("goal_stopped_without_progress")
+    if (state.stop_reason === "verification_unavailable") return text("goal_verification_unavailable")
+    return null
   }
-
-  return (
-    <section class="inspector-row">
-      <div>
-        <details class="inspector-goal">
-          <summary ref={element => { heading = element }}><Target aria-hidden="true" />{uiText("target_57060c88")}</summary>
-          <div class="inspector-body text-xs leading-relaxed text-muted-foreground">
-            {!goal() && <p>{uiText("no_goal_set_set_one_for_the_agent_to_pursue_and_check_f_221f6826")}</p>}
-            <p class="mt-1 font-medium">{uiText("chat_commands_a9207e15")}</p>
-            <p class="mt-1 select-text"><code>{uiText("goal_goal_text_4fe4dd06")}</code>{uiText("set_and_pursue_270d1beb")}<code>/goal off</code>{uiText("pause_bfaa6e86")}{supportsRestartRecovery() && <><code>/goal resume</code>{uiText("goal_resume_command_description")}</>}<code>/goal clear</code>{uiText("clear_531ffd78")}</p>
+  const edit = () => {
+    setDraft(goal()?.objective ?? "")
+    setAuto(props.goldConfig?.auto_continue_enabled ?? false)
+    setTimeouts((props.goldConfig?.recovery?.max_attempts ?? 0) > 0)
+    setRestart(props.goldConfig?.resume_after_restart ?? false)
+    setFailed(false)
+    setEditing(true)
+  }
+  let mounted = true
+  onCleanup(() => { mounted = false })
+  if (!untrack(goal)) edit()
+  const save = async (config: GoldConfig) => {
+    if (disabled() || props.tools.sessionId !== props.sessionId) return
+    setSaving(true)
+    setFailed(false)
+    const saved = await props.tools.commands.saveGoal(props.sessionId, config)
+    if (!mounted) return
+    setSaving(false)
+    if (!saved) { setFailed(true); return }
+    setClearing(false)
+    setEditing(false)
+    if (!config.goal && !config.evaluation_prompt) props.onCancel()
+  }
+  const submit = () => {
+    const objective = draft().trim()
+    if (!objective) return
+    void save({
+      ...props.goldConfig, enabled: !paused(), goal: objective,
+      auto_continue_enabled: auto(),
+      ...(supportsRestart() ? { resume_after_restart: auto() && restart() } : {}),
+      recovery: timeouts() && auto() ? recovery() : { max_attempts: 0, max_elapsed_seconds: 0 },
+    })
+  }
+  return <div class="plan-editor">
+    <Show when={editing() || !goal()} fallback={
+      <Show when={goal()}>{current => <>
+        <p class="plan-task">{current().objective}</p>
+        <p role="status" class="plan-caption">{text(current().status)} · {text(paused() ? "plans_paused" :
+          props.goldConfig?.auto_continue_enabled ? "plans_auto" : "plans_manual")}</p>
+        <Show when={reason()}>{message => <p class="plan-caption">{message()}</p>}</Show>
+        <Show when={!clearing()} fallback={<>
+          <p role="alert">{text("plans_confirm_clear")}</p>
+          <div class="plan-actions">
+            <Button size="sm" variant="ghost" disabled={saving()} onClick={() => setClearing(false)}>{text("cancel_2cd0f3be")}</Button>
+            <Button size="sm" variant="destructive" disabled={disabled()} onClick={() => void save({
+              ...props.goldConfig, enabled: false, goal: null, evaluation_prompt: null, auto_continue_enabled: false,
+              auto_answer_enabled: false, recovery: { max_attempts: 0, max_elapsed_seconds: 0 },
+              ...(supportsRestart() ? { resume_after_restart: false } : {}),
+            })}>{text("plans_clear")}</Button>
           </div>
-        </details>
-        {!editing() ? (
-          <button
-            type="button"
-            onClick={() => {
-              setDraft(goal() ?? "")
-              setAutoContinue(props.goldConfig?.auto_continue_enabled ?? false)
-              setRecoverTimeouts((props.goldConfig?.recovery?.max_attempts ?? 0) > 0)
-              setResumeAfterRestart(props.goldConfig?.resume_after_restart ?? false)
-              setSaveError("")
-              setEditing(true)
-            }}
-            class="inspector-action"
-            aria-label={goal() ? uiText("edit_05183656") : uiText("goal_set_action")}
-            title={goal() ? uiText("edit_05183656") : uiText("goal_set_action")}
-          >
-            {goal() ? <Pencil aria-hidden="true" /> : <Plus aria-hidden="true" />}
-          </button>
-        ) : null}
+        </>}>
+          <div class="plan-actions">
+            <Button size="sm" variant="ghost" class="mr-auto" title={text("plans_clear")} aria-label={text("plans_clear")}
+              disabled={saving()} onClick={() => setClearing(true)}><Trash2 aria-hidden="true" /></Button>
+            <Button size="sm" variant="ghost" disabled={disabled()} onClick={() => void save({ ...props.goldConfig, enabled: paused() })}>
+              <Show when={paused()} fallback={<Pause aria-hidden="true" />}><Play aria-hidden="true" /></Show>
+              {text(paused() ? "plans_enable" : "plans_pause")}
+            </Button>
+            <Button size="sm" variant="secondary" disabled={saving()} onClick={edit}><Pencil aria-hidden="true" />{text("edit_05183656")}</Button>
+          </div>
+        </Show>
+      </>}</Show>
+    }>
+      <label class="plan-field">{text("plans_goal_question")}
+        <textarea rows={3} value={draft()} placeholder={text("plans_goal_example")} disabled={saving()}
+          onInput={e => { setDraft(e.currentTarget.value); setFailed(false) }} />
+      </label>
+      <div class="plan-setting">
+        <span>{text("plans_auto")}</span>
+        <Switch checked={auto()} disabled={saving()} onCheckedChange={setAuto} aria-label={text("plans_auto")} />
       </div>
-      {editing() ? (
-        <>
-          <textarea
-            value={draft()}
-            onInput={(event) => setDraft(event.currentTarget.value)}
-            autofocus
-            placeholder={uiText("describe_the_goal_for_this_session_668b351d")}
-            class="min-h-16 w-full resize-y rounded-md border bg-background px-2.5 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-          <label class="mt-2 flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={autoContinue()} onChange={(event) => setAutoContinue(event.currentTarget.checked)} />
-            {uiText("continue_pursuing_the_goal_automatically_9a0d0cd4")}</label>
-          <label class="mt-2 flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={recoverTimeouts()} disabled={!autoContinue()} onChange={(event) => setRecoverTimeouts(event.currentTarget.checked)} />
-            {uiText("attempt_recovery_after_an_output_timeout_227c0054")}</label>
-          {autoContinue() && recoverTimeouts() && <p class="mt-1 text-xs text-muted-foreground">{uiText("extra_attempts_per_goal_at_most_71934320")} {Math.min(recoveryPolicy().max_attempts, 10)} {uiText("attempts_recovery_window_123ea7f2")} {Math.min(recoveryPolicy().max_elapsed_seconds, 3600) / 60} {uiText("minutes_stopping_ends_the_wait_4accfbf3")}</p>}
-          {supportsRestartRecovery() && <label class="mt-2 flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={resumeAfterRestart()} disabled={!autoContinue()} onChange={(event) => setResumeAfterRestart(event.currentTarget.checked)} />
-            {uiText("goal_resume_after_restart")}</label>}
-          {saveError() && <p role="alert" class="mt-1 text-xs text-destructive">{uiText("could_not_save_goal_please_try_again_46d0ad3b")}</p>}
-          <div class="mt-1.5 flex justify-end gap-2">
-            <Button size="sm" variant="secondary" disabled={saving()} onClick={() => setEditing(false)}>
-              {uiText("cancel_2cd0f3be")}</Button>
-            <Button size="sm" disabled={saving()} onClick={save}>
-              {uiText("save_a3030bf8")}</Button>
-          </div>
-        </>
-      ) : goal() ? (
-        <div class="inspector-body">
-          <p class="text-sm leading-relaxed">{goal()}</p>
-          {visibleGoalState()?.status ? (
-            <div class="mt-1.5 text-xs text-muted-foreground">{uiText("status_ed1eb79b")}{uiText(goalStatusLabel(visibleGoalState()!.status))}</div>
-          ) : null}
-          {stopReason() && <p class="mt-1 text-xs text-muted-foreground">{stopReason()}</p>}
-        </div>
-      ) : null}
-    </section>
-  )
+      <p class="plan-caption">{text(auto() ? "plans_auto_help" : "plans_manual_help")}</p>
+      <Show when={auto()}>
+        <details class="plan-options">
+          <summary>{text("plans_recovery")}</summary>
+          <label><input type="checkbox" checked={timeouts()} disabled={saving()} onChange={e => setTimeouts(e.currentTarget.checked)} />
+            {text("attempt_recovery_after_an_output_timeout_227c0054")}</label>
+          <Show when={timeouts()}><p class="plan-caption">{text("plans_timeout_limit", {
+            count: Math.min(recovery().max_attempts, 10), minutes: Math.min(recovery().max_elapsed_seconds, 3600) / 60,
+          })}</p></Show>
+          <Show when={supportsRestart()}><label><input type="checkbox" checked={restart()} disabled={saving()}
+            onChange={e => setRestart(e.currentTarget.checked)} />{text("goal_resume_after_restart")}</label></Show>
+        </details>
+      </Show>
+      <p class="plan-note">{text(paused() ? "plans_save_paused" : "plans_save_note")}</p>
+      <div class="plan-actions">
+        <Button size="sm" variant="ghost" disabled={saving()} onClick={() => {
+          if (goal()) { setEditing(false); setFailed(false) } else props.onCancel()
+        }}>{text("cancel_2cd0f3be")}</Button>
+        <Button size="sm" disabled={disabled() || !draft().trim()} onClick={submit}>{text("plans_save")}</Button>
+      </div>
+    </Show>
+    <Show when={failed()}><p role="alert">{text("could_not_save_goal_please_try_again_46d0ad3b")}</p></Show>
+    <Show when={!saving() && props.tools.commands.featureBlocked}><p class="plan-caption">{text("plans_wait")}</p></Show>
+  </div>
 }
