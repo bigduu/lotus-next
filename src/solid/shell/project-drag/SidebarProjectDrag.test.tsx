@@ -95,7 +95,7 @@ beforeEach(() => {
     chats: [{ id: "root", config: { projectId: "p1" } }] as ChatItem[],
     busy: new Set(),
     preferences: { version: 1, projects: { p1: { sections: project.sidebar!.sections, sessionSections: {}, hiddenLegacy: false } } },
-    scopeKey: "session-a", onMoveSession: vi.fn(async () => false), onMoveSection: vi.fn(), children: () => null,
+    scopeKey: "session-a", onMoveSession: vi.fn(async () => false), onMoveSection: vi.fn(), onReady: vi.fn(),
   }
   appStore.setState({ projects: props.projects })
   const [scope, setScope] = createSignal(props)

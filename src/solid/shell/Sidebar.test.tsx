@@ -1,4 +1,4 @@
-import { createContext, createSignal, createUniqueId, flush, For, omit, Show, useContext } from "solid-js"
+import { createContext, createSignal, createUniqueId, flush, For, onSettled, Show, useContext } from "solid-js"
 import { render as renderSolid, type ComponentProps, type JSX } from "@solidjs/web"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -19,10 +19,10 @@ const dragHarness = vi.hoisted(() => ({ current: null as SidebarProjectDragProps
 vi.mock("./project-drag/SidebarProjectDrag", () => {
   const Handle: SidebarDragParts["Handle"] = (props) =>
     <button data-sidebar-drag-handle={`${props.source.kind}:${props.source.id}`} aria-label={props.label} disabled={props.disabled} />
-  const Target: SidebarDragParts["Target"] = (props) => <div {...omit(props, "target", "disabled")} />
   return { SidebarProjectDrag: (props: SidebarProjectDragProps) => {
     dragHarness.current = props
-    return <>{props.children({ Handle, Target })}</>
+    onSettled(() => { props.onReady({ Handle, BindTarget: () => null, isOver: () => false, style: style => style }) })
+    return null
   } }
 })
 
@@ -602,6 +602,8 @@ describe("Sidebar project grouping", () => {
     expect(container.querySelector(`[data-sidebar-session-shortcut="${manager.id}"]`)).toBeNull()
     expect(row(ordinary.id)).not.toBeNull()
     expect(container.querySelector('[data-sidebar-project-manager="p2"]')).toBeNull()
+    await settle()
+    expect(managerEntry.disabled).toBe(false)
     await settle(() => managerEntry.click())
     expect(props.onOpenProjectManagerChat).toHaveBeenCalledWith("p1")
     search(manager.id)

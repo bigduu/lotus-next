@@ -532,7 +532,7 @@ async function sidebarGeometryFrames(scope: Locator, sessionId: string, count: n
           source: measure(source),
           label: measure(source.querySelector("button")!),
           peer: measure(projectElement.querySelector('[data-sidebar-session="alpha-search"]')!),
-          header: measure(projectElement.querySelector("[data-project-drop]")!),
+          header: measure(projectElement.firstElementChild!),
         },
         scrollTop: list.scrollTop,
         feedbackElements: sidebar.querySelectorAll("[data-dnd-dragging], [data-dnd-placeholder]").length,
@@ -658,7 +658,7 @@ test("internal pointer drag accepts empty sections and rejects cross-project and
   expect(observation.consoleErrors).toEqual([])
 })
 
-test("loading the project drag chunk exposes readable inert rows before editable ownership is ready", async ({ page }, testInfo) => {
+test("loading the project drag chunk keeps navigation and folding usable without enabling mutations", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "delayed desktop code loading")
   const { observation, projectWrites } = await installSectionFixture(page)
   await page.addInitScript(() => localStorage.setItem("lotus.sidebar.grouping-mode.v1", "date"))
@@ -674,16 +674,45 @@ test("loading the project drag chunk exposes readable inert rows before editable
   const switcher = page.getByRole("button", { name: "切换为项目视图", exact: true })
   await switcher.click()
   await expect.poll(() => requested).toBe(true)
-  const loading = page.locator('aside [inert][aria-busy="true"]')
-  await expect(loading).toContainText("Alpha movable")
-  await loading.locator('[data-sidebar-session="alpha-unsectioned"] button').first().click({ force: true })
-  await expect(page.locator('[data-sidebar-session="all-surface-session"] [aria-current="page"]')).toBeVisible()
-  await loading.locator('[data-sidebar-session="alpha-unsectioned"] button[aria-haspopup="menu"]').click({ force: true })
-  await expect(page.getByRole("menu")).toHaveCount(0)
-  release()
-  await expect(loading).toHaveCount(0)
-  const movable = row(project(page, alphaId), "alpha-unsectioned")
-  await expect(handle(project(page, alphaId), "session", "alpha-unsectioned")).toBeVisible()
+  const alpha = project(page, alphaId)
+  const movable = row(alpha, "alpha-unsectioned")
+  const open = movable.getByRole("button", { name: "Alpha movable", exact: true })
+  const fold = disclosure(alpha)
+  const beta = disclosure(project(page, betaId))
+  const menu = movable.locator('button[aria-haspopup="menu"]')
+  try {
+    await page.getByRole("button", { name: "切换为最近视图", exact: true }).click()
+    await expect(alpha).toHaveCount(0)
+    await switcher.click()
+    await expect(movable).toContainText("Alpha movable")
+    await expect(open).toBeVisible()
+    await open.click()
+    await expect(open).toHaveAttribute("aria-current", "page")
+    await fold.click()
+    await expect(fold).toHaveAttribute("aria-expanded", "false")
+    await expect(movable).toHaveCount(0)
+    await fold.press("Enter")
+    await expect(open).toBeVisible()
+    await beta.click()
+    await expect(beta).toHaveAttribute("aria-expanded", "false")
+    await expect(alpha.locator("[data-sidebar-drag-handle], [data-sidebar-drop-target], [data-project-drop], [data-section-project]")).toHaveCount(0)
+    await expect(movable).toHaveAttribute("draggable", "false")
+    await expect(menu).toBeDisabled()
+    await expect(alpha.locator('button[aria-haspopup="menu"]:enabled')).toHaveCount(0)
+    await open.press("Shift+F10")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await open.focus()
+    const original = await open.elementHandle()
+    const [before] = await sidebarGeometryFrames(alpha, "alpha-unsectioned", 1)
+    release()
+    await expect(handle(alpha, "session", "alpha-unsectioned")).toBeEnabled()
+    await expect(open).toBeFocused()
+    expect(await open.evaluate((current, prior) => current === prior, original)).toBe(true)
+    await expect(beta).toHaveAttribute("aria-expanded", "false")
+    expectStableSidebarGeometry(await sidebarGeometryFrames(alpha, "alpha-unsectioned", 3), before)
+  } finally {
+    release()
+  }
   await movable.getByRole("button", { name: "会话操作", exact: true }).click()
   await page.getByRole("menuitem", { name: "重命名", exact: true }).click()
   const draft = project(page, alphaId).locator('input:not([placeholder])')
@@ -694,6 +723,23 @@ test("loading the project drag chunk exposes readable inert rows before editable
   expect(projectWrites).toHaveLength(0)
   expect(observation.pageErrors).toEqual([])
   expect(observation.consoleErrors).toEqual([])
+})
+
+test("a missing project drag chunk leaves navigation and menu actions available", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "failed desktop code loading")
+  const { observation, projectWrites } = await installSectionFixture(page)
+  await page.route("**/assets/SidebarProjectDrag-*.js", (route) => route.abort())
+  await page.goto(standaloneScenario.entryUrl)
+  const alpha = project(page, alphaId)
+  const movable = row(alpha, "alpha-unsectioned")
+  const open = movable.getByRole("button", { name: "Alpha movable", exact: true })
+  await open.click()
+  await expect(open).toHaveAttribute("aria-current", "page")
+  await movable.getByRole("button", { name: "会话操作", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: "重命名", exact: true })).toBeVisible()
+  await expect(alpha.locator("[data-sidebar-drag-handle], [data-sidebar-drop-target]")).toHaveCount(0)
+  expect(projectWrites).toHaveLength(0)
+  expect(observation.pageErrors).toEqual([])
 })
 
 test("keyboard internal moves restore connected focus and section order survives reload", async ({ page }, testInfo) => {

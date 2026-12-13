@@ -1,7 +1,7 @@
 import { DragDropManager, Draggable, Droppable, Feedback } from "@dnd-kit/dom"
 import { GripVertical } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, omit, onSettled, type Component } from "solid-js"
-import type { ComponentProps, JSX } from "@solidjs/web"
+import { createEffect, createMemo, createSignal, onSettled, type Component } from "solid-js"
+import type { ComponentProps } from "@solidjs/web"
 import { appStore } from "@shared/store/appStore/state"
 import {
   sidebarDragSource, sidebarDropTarget, validSidebarDrop, validSidebarSource,
@@ -27,6 +27,14 @@ type TargetProps = ComponentProps<"div"> & {
 export interface SidebarDragParts {
   Handle: Component<HandleProps>
   Target: Component<TargetProps>
+  pending: () => boolean
+}
+
+export interface DragBindings {
+  Handle: Component<HandleProps>
+  BindTarget: Component<{ element: HTMLDivElement; input: TargetProps }>
+  isOver: (target: TargetProps) => boolean
+  style: typeof highlightedStyle
 }
 
 export type SidebarProjectDragProps = SidebarDragState & {
@@ -34,7 +42,7 @@ export type SidebarProjectDragProps = SidebarDragState & {
   onMoveCategory?: (drop: CategoryDrop) => void
   onMoveSession: (pickup: SidebarDragPickup, target: SidebarDropTarget, after?: boolean) => Promise<boolean>
   onMoveSection: (pickup: SidebarDragPickup, target: SidebarDropTarget, after: boolean) => void
-  children: (parts: SidebarDragParts) => JSX.Element
+  onReady: (bindings: DragBindings) => void
 }
 
 interface FocusReturn {
@@ -136,13 +144,15 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
     </button>
   }
 
-  function Target(input: TargetProps) {
-    let element!: HTMLDivElement
+  const targetId = (input: TargetProps) =>
+    JSON.stringify(["target", input.target.projectId, input.target.sectionId, input["data-project-drop"] !== undefined])
+
+  function BindTarget(props: { element: HTMLDivElement; input: TargetProps }) {
+    const input = props.input
     let entity: Droppable | undefined
-    const id = createMemo(() => JSON.stringify(["target", input.target.projectId, input.target.sectionId, input["data-project-drop"] !== undefined]))
-    const active = () => over().id === id() && !over().crossProject
+    const id = createMemo(() => targetId(input))
     onSettled(() => {
-      const item = new Droppable({ id: id(), data: input.target, element, disabled: input.disabled === true }, manager)
+      const item = new Droppable({ id: id(), data: input.target, element: props.element, disabled: input.disabled === true }, manager)
       entity = item
       return () => {
         entity = undefined
@@ -155,13 +165,8 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
       entity.data = target
       entity.disabled = disabled
     })
-    return <div {...omit(input, "target", "disabled", "style", "children", "ref")} ref={(target) => { element = target }}
-      data-sidebar-drop-target="" data-drop-active={active() ? "true" : undefined} style={highlightedStyle(input.style, active())}>
-      {input.children}
-    </div>
+    return null
   }
-
-  const children = { Handle, Target }
 
   createEffect(() => props.scopeKey, () => cancel())
   createEffect(
@@ -273,6 +278,7 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
     document.addEventListener("keydown", key, true)
     window.addEventListener("blur", cancel)
     window.addEventListener("resize", cancel, true)
+    props.onReady({ Handle, BindTarget, style: highlightedStyle, isOver: input => !over().crossProject && over().id === targetId(input) })
     return () => {
       cancel()
       observer.disconnect()
@@ -292,6 +298,5 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   return <>
     {over().crossProject ? <p role="status" class="px-3 py-2 text-xs text-muted-foreground">{text("sidebar_cross_project_drop_unavailable")}</p> : null}
     <categories.Targets />
-    {props.children(children)}
   </>
 }
