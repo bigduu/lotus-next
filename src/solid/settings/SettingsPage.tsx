@@ -1,11 +1,13 @@
 import { Bell, Blocks, BookOpen, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show, useContext } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { ADVANCED_ONLY_SETTINGS_TABS, experienceModeStore } from "@shared/store/experienceModeState"
 import { settingsSearchTerms } from "@shared/i18n/settingsSearch"
 import { canOpenSettingsTab, settingsScopes, type SettingsTab } from "../shell/settingsSections"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { isCommandComposing } from "@/lib/commandComposition"
+import { SettingsLeaveContext } from "../shell/settingsLeave"
+import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { createUiText } from "../shell/uiText"
 import { SettingsGeneral } from "./SettingsGeneral"
 import "@/shared/theme/settings.css"
@@ -88,6 +90,7 @@ export function SettingsPage(props: {
   onModelReady?: () => void
 }) {
   const text = createUiText()
+  const leave = useContext(SettingsLeaveContext)
   const categoryId = "settings-category"
   const headingId = createUniqueId()
   const advanced = createStoreSelector(experienceModeStore, (state) => state.isAdvanced)
@@ -127,9 +130,16 @@ export function SettingsPage(props: {
     setQuery("")
     search.focus({ preventScroll: true })
   }
-  const choose = (value: string) => {
+  const choose = (value: string, picker?: HTMLSelectElement) => {
     const next = tabs().find((tab) => tab.id === value)
     if (!next) return
+    if (next.id !== current().id && leave?.defer(() => activate(next))) {
+      if (picker) picker.value = current().id
+      return
+    }
+    activate(next)
+  }
+  const activate = (next: Tab) => {
     const filtered = Boolean(query()) || gated(next)
     if (gated(next)) experienceModeStore.getState().setMode("advanced")
     setQuery("")
@@ -145,6 +155,12 @@ export function SettingsPage(props: {
 
   return (
     <div class="settings-layout">
+      <Show when={leave?.pending()}>
+        <ConfirmActionDialog open showCloseButton={false} title={text("provider_discard_title")}
+          description={text("provider_discard_hint")} cancelLabel={text("continue_editing_fd4b9e3b")}
+          confirmLabel={text("provider_discard_confirm")} onCloseAutoFocus={(event) => event.preventDefault()}
+          onClose={() => leave?.stay()} onConfirm={() => leave?.discard()} />
+      </Show>
       <div class="settings-navigation" data-filtering={normalized() ? "" : undefined}>
         <div class="settings-search">
           <Search aria-hidden="true" class="size-4 shrink-0" />
@@ -170,7 +186,7 @@ export function SettingsPage(props: {
         </div>
         <div class="settings-mobile-nav">
           <label for={categoryId} class="sr-only">{text("system_settings_68ea5dd4")}</label>
-          <select id={categoryId} value={current().id} onChange={(event) => choose(event.currentTarget.value)} class="settings-select">
+          <select id={categoryId} value={current().id} onChange={(event) => choose(event.currentTarget.value, event.currentTarget)} class="settings-select">
             <Show when={gated(current())}><option value={current().id} disabled hidden>{label(current())}</option></Show>
             <For each={visible()}>{(group) => <optgroup label={text(group.label)}>
               <For each={group.tabs}>{(tab) => <option value={tab.id}>{label(tab)}</option>}</For>

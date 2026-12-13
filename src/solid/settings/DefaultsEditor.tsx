@@ -6,6 +6,7 @@ import { getRuntimeModelIds, type ProviderDefaultModelRefKey, type ProviderInsta
 import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
 import { cn } from "@/lib/utils"
 import { createStoreSelector } from "../state/createStoreSelector"
+import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Select, type SelectOption } from "../ui/select"
@@ -139,6 +140,9 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
 
   const firstSetup = () => props.verifyFirstModel === true && !snapshot()?.defaults?.chat
   const dirty = createMemo(() => JSON.stringify(draft()) !== JSON.stringify(baseline()))
+  // A first-run suggestion can enable Save without being a user edit.
+  let displayed = untrack(draft)
+  watchProviderDraft(() => dirty() && JSON.stringify(draft()) !== JSON.stringify(displayed))
   const compatibilitySync = createMemo(() => {
     const current = snapshot()
     return !!current?.defaults?.chat.provider &&
@@ -150,12 +154,10 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     setBaseline(next)
     const candidates = setup ? value.instances.filter((instance) => instance.enabled)
       .flatMap((instance) => getRuntimeModelIds(instance).map((model) => ({ provider: instance.id, model }))) : []
-    if (candidates.length === 1) {
-      const [candidate] = candidates
-      setDraft({ ...next, roles: { ...next.roles, chat: { ...candidate, reasoningEffort: "" } } })
-    } else {
-      setDraft(next)
-    }
+    displayed = candidates.length === 1
+      ? { ...next, roles: { ...next.roles, chat: { ...candidates[0], reasoningEffort: "" } } }
+      : next
+    setDraft(displayed)
   })
   createEffect(() => [snapshot(), props.verifyFirstModel] as const, ([current, supportsVerification]) => {
     const revision = ++resolvedRead
@@ -217,6 +219,8 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       }
       const { confirmed, remainingIssues } = await saveDefaults(selected, previous, text)
       if (disposed) return
+      // onModelReady may return to chat before the batched signal updates.
+      displayed = selected
       setDraft(confirmed)
       setBaseline(confirmed)
       if (remainingIssues.length) {
