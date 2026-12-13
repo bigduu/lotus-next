@@ -86,6 +86,7 @@
     "jspdf": "^4.2.1",
     "linkifyjs": "^4.3.3",
     "mermaid": "^11.16.1",
+    "motion": "15.0.2",
     "oxlint": "^1.69.0",
     "pako": "2.2.0",
     "rehype-sanitize": "^6.0.0",

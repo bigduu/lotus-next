@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, Ellipsis, FolderOpen, LoaderCircle, Paperclip, Play, Square, X } from "@lucide/solid"
+import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, GitBranch, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Square, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -30,7 +30,8 @@ import type { createChat } from "./createChat"
 import { createComposerCommands } from "./commands/createComposerCommands"
 import { ComposerCommandMenus } from "./commands/ComposerCommandMenus"
 import { QuickPath, classification, type QuickEntry } from "./QuickTaskEntry"
-import { NewChatProjectControl, NewChatPromptControl } from "./ComposerDraftControls"
+import type { HomeActions } from "./home/HomeDashboard"
+import { createDraftPrompt, NewChatProjectControl, NewChatPromptControl } from "./ComposerDraftControls"
 import { ComposerInputHistory } from "./ComposerInputHistory"
 import { NewSessionPermissionControl, PermissionModeControl } from "./permissions/PermissionModeControl"
 import { createNewChatWorktree } from "../workspace/createNewChatWorktree"
@@ -61,6 +62,7 @@ const ComposerEditor = lazy(() => import("../composer/ComposerEditor"), { export
 
 export function ComposerPanel(props: {
   chat: Chat
+  home?: HomeActions
   running: boolean
   guidanceQueue: ReturnType<typeof createGuidanceQueue>
   workspacePath: string | null
@@ -103,6 +105,16 @@ export function ComposerPanel(props: {
   const [moreOpen, setMoreOpen] = createSignal(false)
   const [moreLayer, setMoreLayer] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true })
   const draftKey = () => props.chat.currentSessionId ?? ""
+  const useToolsMenu = () => !draftKey() || compactToolbar()
+  const prompt = createDraftPrompt()
+  let toolsButton!: HTMLButtonElement
+  let browsing = false
+  const browse = (view: Parameters<HomeActions["open"]>[0]) => {
+    if (!props.home) return
+    browsing = true
+    setMoreOpen(false)
+    props.home.open(view, toolsButton)
+  }
   const [recalledDrafts, setRecalledDrafts] = createSignal<ReadonlyMap<string, RecalledDraft>>(new Map())
   const ownedRecall = (key: string, revision: number) => {
     const saved = recalledDrafts().get(key)
@@ -126,7 +138,7 @@ export function ComposerPanel(props: {
       const width = column.clientWidth
       if (!width) return
       const compact = width < 600
-      if (!compact && moreOpen()) {
+      if (!compact && draftKey() && moreOpen()) {
         const key = draftKey()
         setMoreOpen(false)
         if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
@@ -384,7 +396,7 @@ export function ComposerPanel(props: {
           if (!origin.isCurrent()) return
           if (worktree.missingDraftRoot) {
             setWorktreeNotice(null)
-            if (compactToolbar()) setMoreOpen(true)
+            if (useToolsMenu()) setMoreOpen(true)
             setFocusWorktreeRoot(true)
             return
           }
@@ -469,9 +481,21 @@ export function ComposerPanel(props: {
   const secondaryControls = () => (
     <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-composer-secondary-controls="">
       <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
-        aria-label={text("add_images_9f0d4e46")} onClick={() => filePicker.click()}>
+        aria-label={text("add_images_9f0d4e46")} title={text("add_images_9f0d4e46")}
+        onClick={() => { filePicker.click(); setMoreOpen(false) }}>
         <Paperclip class="size-4" />
+        <Show when={useToolsMenu()}><span>{text("add_images_9f0d4e46")}</span></Show>
       </Button>
+      <Show when={props.home}>{(home) => <>
+        <button type="button" onClick={() => browse("templates")}><LayoutGrid />{text("home_templates")}</button>
+        <Show when={home().showHistory()}>
+          <button type="button" onClick={() => browse("history")}><History />{text("home_history")}</button>
+        </Show>
+        <Show when={home().showSuggestions()}>
+          <button type="button" onClick={() => browse("suggestions")}><Lightbulb />{text("home_show_tips")}</button>
+        </Show>
+        <hr class="my-1" />
+      </>}</Show>
       <Show when={draftKey() === ""}>
         <Show when={!props.quick}><NewChatProjectControl projectId={props.projectId} onSelect={props.onSelectProject} /></Show>
         <NewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
@@ -482,7 +506,7 @@ export function ComposerPanel(props: {
           onRootFocused={() => setFocusWorktreeRoot(false)}
           preparedPath={worktree.preparedPath} error={worktree.error} />
         <Show when={!props.projectId || props.selectedWorktreePath || worktree.preparedPath}>
-          <button type="button" class={cn(composerControlClassName, !mentionWorkspace() && "composer-default-action")}
+          <button type="button" class={composerControlClassName}
             aria-label={workspaceLabel()} title={mentionWorkspace() || text("default_working_directory_3d80c40d")}
             onClick={() => { setMoreOpen(false); props.onOpenWorkspacePicker() }}>
             <FolderOpen class="size-4 shrink-0" />
@@ -493,11 +517,26 @@ export function ComposerPanel(props: {
         <Show when={worktree.busy}><span role="status" class="px-2 text-xs text-muted-foreground">
           {text("chat_worktree_preparing")}
         </span></Show>
-        <NewChatPromptControl />
+        <NewChatPromptControl prompt={prompt} />
       </Show>
     </div>
   )
 
+  const contextChip = "flex min-w-12 cursor-pointer items-center gap-1.5 rounded-lg bg-muted px-2.5 py-1.5 text-[13px] hover:bg-accent"
+  const toolsMenu = () => (
+    <Popover placement="top-start" open={moreOpen()} onOpenChange={setMoreOpen}>
+      <PopoverTrigger ref={(element: HTMLButtonElement) => { toolsButton = element }}
+        as={Button} type="button" variant="ghost" size="icon" class={cn(composerIconButtonClassName, "composer-touch", !draftKey() && "composer-add shrink-0 rounded-full bg-muted text-foreground hover:bg-accent")}
+        aria-label={text("more_38844b13")} title={props.home ? [text("add_images_9f0d4e46"), text("home_templates"), text("more_38844b13")].join(" · ") : text("more_38844b13")}>
+        <Show when={!draftKey()} fallback={<Ellipsis class="size-4" />}><Plus class="size-4" /></Show>
+      </PopoverTrigger>
+      <PopoverContent ref={setMoreLayer} aria-label={text("more_38844b13")}
+        onCloseAutoFocus={(event) => { if (browsing) { browsing = false; event.preventDefault() } }}
+        class="composer-tools w-60 max-w-[calc(100vw-24px)] rounded-2xl p-1.5">
+        <DialogLayerMount value={moreLayer}>{secondaryControls()}</DialogLayerMount>
+      </PopoverContent>
+    </Popover>
+  )
   const pickerInQuestion = () => props.rootAuthority.liveModelSelection && visibleQuestion(props.chat)?.interaction_kind === "clarification"
   const picker = () => <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
   return (<>
@@ -578,7 +617,27 @@ export function ComposerPanel(props: {
             })
           }} />}
       </Show>
-      <div ref={(element) => { surface = element }} data-composer-surface=""
+      <Show when={!draftKey()}>
+        <div class="draft-context flex gap-1.5 overflow-x-auto">
+          <Show when={mentionWorkspace() && !props.projectId}>
+            <button type="button" class={contextChip} onClick={props.onOpenWorkspacePicker} title={mentionWorkspace() ?? undefined}
+              aria-label={text("working_directory_3db7b06b") + " · " + workspaceLabel()}>
+              <FolderOpen /><span class="truncate">{workspaceLabel()}</span>
+            </button>
+          </Show>
+          <Show when={worktree.automatic || worktree.selection || worktree.preparedPath}>
+            <button type="button" class={contextChip} onClick={() => setMoreOpen(true)} title={worktree.preparedPath ?? worktree.selection?.repository}>
+              <GitBranch /><span class="truncate">{text(worktree.preparedPath ? "chat_worktree_ready" : "chat_worktree_new")}</span>
+            </button>
+          </Show>
+          <Show when={prompt.active() && !prompt.active()?.isDefault && prompt.active()}>{(choice) =>
+            <button type="button" class={contextChip} onClick={() => setMoreOpen(true)} title={text("system_prompt_b9068145", { v0: choice().name })}>
+              <BookText /><span class="truncate">{choice().name}</span>
+            </button>
+          }</Show>
+        </div>
+      </Show>
+      <div ref={(element) => { surface = element }} data-composer-surface="" data-submitting={submitting() ? "" : undefined}
         class="min-w-0 rounded-2xl border border-input bg-card p-1.5 shadow-sm">
         <Show when={attachments().length}>
           <div data-composer-attachments=""
@@ -610,7 +669,7 @@ export function ComposerPanel(props: {
               busy={submissionPending()}
               label={text("messages_4da199fa")}
               title={text("enter_to_send_shift_enter_for_a_new_line_b6153e81")}
-              placeholder={text(sendLabels().placeholder)}
+              placeholder={text(props.home ? "home_draft_hint" : sendLabels().placeholder)}
               inputRef={setInputRef}
               mentionsEnabled={Boolean(mentionWorkspace())}
               mentionScope={mentionWorkspace()}
@@ -630,8 +689,9 @@ export function ComposerPanel(props: {
             event.currentTarget.value = ""
           }} />
           <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1"
-            data-composer-new-actions={!draftKey() && !compactToolbar() ? "" : undefined}
-            style={{ flex: compactToolbar() ? "1 0 auto" : "1 1 auto" }}>
+            data-composer-new-actions={!draftKey() ? "" : undefined}
+            style={{ flex: !draftKey() ? "0 0 auto" : compactToolbar() ? "1 0 auto" : "1 1 auto" }}>
+            <Show when={!draftKey()}>{toolsMenu()}</Show>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
               {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}
             </Show>
@@ -650,16 +710,8 @@ export function ComposerPanel(props: {
                 />
               }}
             </Show>
-            <Show when={compactToolbar()} fallback={secondaryControls()}>
-              <Popover placement="top-start" open={moreOpen()} onOpenChange={setMoreOpen}>
-                <PopoverTrigger as={Button} type="button" variant="ghost" size="icon" class={cn(composerIconButtonClassName, "composer-touch")}
-                  aria-label={text("more_38844b13")} title={text("more_38844b13")}>
-                  <Ellipsis class="size-4" />
-                </PopoverTrigger>
-                <PopoverContent ref={setMoreLayer} aria-label={text("more_38844b13")} class="max-w-[calc(100vw-24px)]">
-                  <DialogLayerMount value={moreLayer}>{secondaryControls()}</DialogLayerMount>
-                </PopoverContent>
-              </Popover>
+            <Show when={draftKey()}>
+              <Show when={compactToolbar()} fallback={secondaryControls()}>{toolsMenu()}</Show>
             </Show>
             <Show when={typeof props.chat.outputRate === "number"}>
               <span data-output-rate="" class="ml-auto max-w-full text-xs tabular-nums text-muted-foreground [overflow-wrap:anywhere]"

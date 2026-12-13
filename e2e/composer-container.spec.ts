@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
-test("new chat fits the workspace and delivery controls in two rows above the compact breakpoint", async ({ page }, info) => {
+test("new chat keeps one toolbar row and exposes workspace choices in More above the compact breakpoint", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-chromium", "explicit pane widths")
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => {
@@ -16,15 +16,21 @@ test("new chat fits the workspace and delivery controls in two rows above the co
   await editor.fill("保留新会话草稿")
   const column = page.locator("[data-composer-column]")
   const toolbar = column.locator("[data-composer-toolbar]")
-  const workspace = toolbar.getByRole("button", { name: /^会话工作区 · .+$/ })
-  const prompt = toolbar.getByRole("button", { name: /系统提示词.*Bodhi/ })
+  const more = toolbar.getByRole("button", { name: "更多", exact: true })
+  const menu = page.getByRole("dialog", { name: "更多", exact: true })
+  const workspace = menu.getByRole("button", { name: /^会话工作区 · .+$/ })
+  const prompt = menu.getByRole("button", { name: /系统提示词.*Bodhi/ })
   const send = toolbar.getByRole("button", { name: "发送消息", exact: true })
   for (const width of [616, 668, 1024]) {
     await column.evaluate((el, size) => { el.style.width = size + "px" }, width)
+    await expect(menu).toHaveCount(0)
+    await more.click()
     await expect(workspace).toBeVisible()
     await expect(prompt).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(more).toBeFocused()
     await expect(send).toBeEnabled()
-    await expect.poll(() => toolbar.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(width < 1024 ? 68 : 32)
+    await expect.poll(() => toolbar.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(32)
     expect(await toolbar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     await expect(editor).toHaveText("保留新会话草稿")
   }

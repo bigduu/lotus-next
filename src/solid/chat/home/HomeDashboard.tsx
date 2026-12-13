@@ -1,8 +1,8 @@
 import {
   ArrowLeft, BarChart3, BookOpen, Bug, Clock, Code, FileSearch, FileText, GitCompare, HelpCircle,
-  History, LayoutGrid, Lightbulb, Loader2, MessageSquare, Network, Pin, Plus, Search, SquarePen, Wrench, X,
+  History, LayoutGrid, Loader2, MessageSquare, Network, Pin, Plus, Search, SquarePen, Wrench, X,
 } from "@lucide/solid"
-import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
+import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js"
 import { Dynamic } from "@solidjs/web"
 import { uiText } from "@shared/i18n/text"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -10,7 +10,6 @@ import { surfaceMotion } from "@shared/theme/motion"
 import { CATEGORY_LABELS, CATEGORY_ORDER, setPendingTemplatePrompt, TASK_TEMPLATES, type TaskTemplate } from "@/lib/taskTemplates"
 import { cn } from "@/lib/utils"
 import { createUiLocale } from "../../shell/uiText"
-import { BrandMark } from "../../ui/brand-mark"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { ConfirmActionDialog } from "../../ui/confirm-action-dialog"
 import { TaskSuggestion, createSuggestionPreference } from "./TaskSuggestion"
@@ -56,11 +55,18 @@ function SessionShortcut(props: {
   </button>
 }
 
+export type HomeActions = {
+  showHistory: () => boolean
+  showSuggestions: () => boolean
+  open: (view: "templates" | "history" | "suggestions", trigger: HTMLElement) => void
+}
+
 /** Session shortcuts and editable quick-start suggestions for the empty main pane. */
 export function HomeDashboard(props: {
   chats: readonly ChatItem[]
   hasDraft?: boolean
   pauseSuggestions?: boolean
+  registerActions: (actions?: HomeActions) => void
   onOpenSession: (id: string) => void
   onPickTemplate: (prefill: string) => void
   onDescribeTask: () => void
@@ -74,23 +80,28 @@ export function HomeDashboard(props: {
   let home!: HTMLDivElement
   let search!: HTMLInputElement
   let accepted = false
+  let opener: HTMLElement | undefined
 
   function switchView(next: ReturnType<typeof view>) {
-    const previous = view()
     setView(next)
     if (next === "start") setQuery("")
     queueMicrotask(() => {
       if (!home.isConnected || view() !== next) return
       home.scrollTop = 0
-      const target = next === "start" ? '[data-home-open="' + previous + '"]'
-        : next === "templates" ? "input" : ".home-history button"
-      home.querySelector<HTMLElement>(target)?.focus({ preventScroll: true })
+      const target = next === "start" ? opener
+        : home.querySelector<HTMLElement>(next === "templates" ? "input" : ".home-history button")
+      target?.focus({ preventScroll: true })
     })
   }
 
   function toggleTips(hide: boolean) {
     tips.set(hide)
-    queueMicrotask(() => home.querySelector<HTMLElement>(hide ? "[data-show-tips]" : ".home-suggestion-pick")?.focus({ preventScroll: true }))
+    queueMicrotask(() => {
+      if (!home.isConnected) return
+      if (hide && !opener?.isConnected) return props.onDescribeTask()
+      const target = hide ? opener : home.querySelector<HTMLElement>(".home-suggestion-pick")
+      target?.focus({ preventScroll: true })
+    })
   }
 
   function clearSearch() {
@@ -131,6 +142,21 @@ export function HomeDashboard(props: {
   })
 
   const showHistory = () => sections().length > 0
+  onSettled(() => {
+    props.registerActions({
+      showHistory,
+      showSuggestions: () => !props.hasDraft && tips.dismissed(),
+      open(next, trigger) {
+        opener = trigger
+        if (next === "suggestions") {
+          setView("start")
+          setQuery("")
+          toggleTips(false)
+        } else switchView(next)
+      },
+    })
+    return () => props.registerActions()
+  })
   return <div ref={(element) => { home = element }} data-testid="home-dashboard" data-home-view={view()}
     class="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]"
     onKeyDown={(event) => {
@@ -228,22 +254,7 @@ export function HomeDashboard(props: {
         </div>
       }>
         <div class="home-welcome">
-          <BrandMark class="home-mark" />
           <h1 class="text-center text-2xl font-semibold tracking-tight">{text("start_a_new_task_625aa91a")}</h1>
-          <div class="home-links">
-            <button type="button" class="home-link" data-home-open="templates" onClick={() => switchView("templates")}>
-              <LayoutGrid aria-hidden="true" />{text("home_templates")}
-            </button>
-            <Show when={showHistory()}>
-              <button type="button" class="home-link" data-home-open="history" onClick={() => switchView("history")}>
-                <History aria-hidden="true" />{text("home_history")}
-              </button>
-            </Show>
-            <Show when={tips.dismissed() && !props.hasDraft}>
-              <button type="button" class="home-icon" data-show-tips="" title={text("home_show_tips")}
-                aria-label={text("home_show_tips")} onClick={() => toggleTips(false)}><Lightbulb aria-hidden="true" /></button>
-            </Show>
-          </div>
           <Show when={!tips.dismissed()}>
             <div class="home-suggestion-slot" inert={props.hasDraft} aria-hidden={props.hasDraft ? "true" : undefined}>
               <TaskSuggestion icon={(template) => icons[template.icon] ?? Plus} paused={!!props.hasDraft || !!props.pauseSuggestions}

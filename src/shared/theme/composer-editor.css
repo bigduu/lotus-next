@@ -1,3 +1,30 @@
+[data-composer-surface] {
+  transition: background-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
+}
+
+@supports selector(:has(*)) {
+  [data-composer-surface]:has(.composer-editor:focus-visible) {
+    background: var(--focus-surface);
+    border-color: transparent;
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow: var(--focus-shadow);
+  }
+
+  [data-composer-surface] .composer-editor:focus-visible {
+    outline: none;
+    box-shadow: none;
+  }
+}
+
+@media (forced-colors: active) {
+  [data-composer-surface]:has(.composer-editor:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
 /* Tiptap's placeholder and prediction are decorations on the same textbox. */
 .composer-editor p.is-editor-empty:first-child:not(:has([data-draft-completion]))::before {
   content: attr(data-placeholder);
@@ -11,4 +38,34 @@
   color: var(--muted-foreground);
   pointer-events: none;
   user-select: none;
+}
+
+/* One brief trace on submit, outside the editor and keyboard focus ring. */
+@property --send-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes send-trace {
+  0% { --send-angle: -65deg; opacity: 0; }
+  18%, 70% { opacity: .85; }
+  100% { --send-angle: 295deg; opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @supports (mask-composite: exclude) {
+    body:not([data-vdi-safe="true"]) [data-composer-surface] { position: relative; }
+    body:not([data-vdi-safe="true"]) [data-composer-surface][data-submitting]::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+      inset: -1px;
+      padding: 2px;
+      border-radius: inherit;
+      background: conic-gradient(from var(--send-angle), transparent 70%, #78b6fc 83%, #6686f5 89%, #9a87e5 92%, transparent);
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask-composite: exclude;
+      opacity: 0;
+      animation: send-trace .8s ease-out;
+    }
+  }
 }

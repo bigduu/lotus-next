@@ -21,7 +21,7 @@ vi.mock("@lucide/solid", () => {
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
   return Object.fromEntries([
     "ChevronDown", "ChevronRight", "CircleAlert", "CircleCheck", "CircleDot", "CircleMinus",
-    "CircleOff", "CirclePause", "CircleSlash", "CircleX", "Clock3", "LoaderCircle", "RefreshCw",
+    "CircleOff", "CirclePause", "CircleSlash", "CircleX", "Clock3", "LoaderCircle", "Network", "RefreshCw",
   ].map((name) => [name, Icon]))
 })
 

@@ -227,7 +227,7 @@ describe("ActorTree", () => {
     const mounted = virtual.querySelectorAll('[role="treeitem"]')
     expect(mounted.length).toBeGreaterThan(0)
     expect(mounted.length).toBeLessThan(30)
-    expect(Number.parseFloat(virtual.style.height)).toBe(130 * 64)
+    expect(Number.parseFloat(virtual.style.height)).toBe(130 * 54)
     expect(treeItem(container, "child-0")?.getAttribute("aria-posinset")).toBe("1")
     expect(treeItem(container, "child-0")?.getAttribute("aria-setsize")).toBe("129")
     expect(virtual.textContent).not.toContain("child-128")

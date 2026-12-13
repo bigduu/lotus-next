@@ -173,12 +173,14 @@ test("the wide new-session composer aligns with the home column", async ({ page 
       return {
         leftDifference: Math.abs(home.left - composer.left),
         widthDifference: Math.abs(home.width - composer.width),
-        widthRatio: composer.width / pane.width,
+        centerDifference: Math.abs(composer.x + composer.width / 2 - pane.x - pane.width / 2),
+        composerWidth: composer.width,
       }
     })
     expect(alignment.leftDifference).toBeLessThanOrEqual(1)
     expect(alignment.widthDifference).toBeLessThanOrEqual(1)
-    expect(alignment.widthRatio).toBeCloseTo(0.9, 3)
+    expect(alignment.centerDifference).toBeLessThanOrEqual(1)
+    expect(alignment.composerWidth).toBe(640)
   }
   await checkAlignment()
   // Reproduce space reserved by classic scrollbars even on hosts with overlay scrollbars.

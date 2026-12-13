@@ -12,12 +12,15 @@
 
 /* Leave breathing room below an empty editor on tall screens. The space
    disappears before the editor, notices or phone keyboard need it. */
-@media (min-width: 48rem) and (min-height: 36rem) {
+@media (min-height: 32rem) {
   [data-chat-body]:has(> [data-home-view="start"])::after {
     content: "";
-    flex: 0 1 clamp(0px, 50dvh - 10rem, 26rem);
+    flex: 0 1 clamp(0px, 50dvh - 6rem, 36rem);
   }
   .home > .home-welcome { margin-block-end: 0; }
+  [data-home-view="start"] ~ [data-composer-column] [data-composer-editor] {
+    min-height: clamp(3rem, 7dvh, 4.75rem);
+  }
 
 }
 
@@ -31,21 +34,24 @@
   padding-block: 2rem;
 }
 
-.home-mark {
-  width: 3rem;
-  height: 3rem;
-  color: var(--primary);
+[data-home-view="start"] > .home, [data-home-view="start"] ~ .chat-column { max-width: 40rem; }
+[data-home-view="start"] ~ [data-composer-column] [data-composer-surface] {
+  padding: clamp(.5rem, 1.25cqi, .875rem);
+  background: var(--background);
+  border-radius: 1.375rem;
 }
-
-.home-links, .home-browser-nav, .home-link, .home-icon, .home-suggestion, .home-suggestion-copy {
+[data-home-view="start"] ~ [data-composer-column] [data-composer-surface]:not(:focus-within) {
+  border-color: color-mix(in oklab, var(--foreground) 16%, var(--background));
+  box-shadow: 0 .125rem .25rem #00000006, 0 .5rem 1.25rem #00000008;
+}
+.home-welcome h1 {
+  font-size: clamp(1.375rem, 4.5cqi, 1.75rem);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.home-browser-nav, .home-link, .home-icon, .home-suggestion, .home-suggestion-copy {
   display: flex;
   align-items: center;
-}
-
-.home-links {
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: .375rem;
 }
 
 .home-link, .home-icon, .home-suggestion-pick {
@@ -166,6 +172,10 @@
 
 @media (max-height: 32rem) {
   .home-welcome { padding-block: .75rem; gap: .5rem; }
-  .home-mark { display: none; }
   .home-suggestion { margin-top: 0; }
+}
+
+.dark [data-home-view="start"] ~ [data-composer-column] [data-composer-surface]:not(:focus-within) {
+  background: color-mix(in oklab, var(--background), white 3%);
+  box-shadow: inset 0 1px 0 #ffffff05, 0 8px 24px #0002;
 }

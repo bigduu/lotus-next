@@ -26,21 +26,24 @@ export function NewChatProjectControl(props: { projectId: string | null; onSelec
       options={options()} value={props.projectId ?? ""} onSelect={(value) => props.onSelect(value || null)}
       selectedLabel={selected()?.name ?? text("select_project_682279bf")}
       title={selected()?.project_path ?? text("select_project_682279bf")} placement="top-start"
-      triggerClass={composerControlClassName + (props.projectId ? "" : " composer-default-action")}
+      triggerClass={composerControlClassName}
       leadingIcon={<FolderClosed aria-hidden="true" class="size-4 shrink-0" />} />
   </Show>
 }
 
-export function NewChatPromptControl() {
-  const text = createUiText()
+export function createDraftPrompt() {
   const prompts = createStoreSelector(appStore, (state) => state.systemPrompts)
   const selectedId = createStoreSelector(appStore, (state) => state.lastSelectedPromptId)
   const active = createMemo(() => prompts().find((prompt) => prompt.id === selectedId())
     ?? prompts().find((prompt) => prompt.isDefault) ?? prompts()[0])
+  return { active, prompts }
+}
 
-  return <Show when={active()}>{(prompt) =>
+export function NewChatPromptControl(props: { prompt: ReturnType<typeof createDraftPrompt> }) {
+  const text = createUiText()
+  return <Show when={props.prompt.active()}>{(prompt) =>
     <DropdownMenu placement="top-start">
-      <DropdownMenuTrigger type="button" class={composerControlClassName + (prompt().isDefault ? " composer-default-action" : "")}
+      <DropdownMenuTrigger type="button" class={composerControlClassName}
         aria-label={text("system_prompt_b9068145", { v0: prompt().name })}
         title={text("system_prompt_b9068145", { v0: prompt().name })}>
         <BookText class="size-4 shrink-0" />
@@ -48,7 +51,7 @@ export function NewChatPromptControl() {
         <ChevronDown class="size-3 shrink-0 opacity-60" />
       </DropdownMenuTrigger>
       <DropdownMenuContent>
-        <For each={prompts()} keyed={(entry) => entry.id}>{(entry) =>
+        <For each={props.prompt.prompts()} keyed={(entry) => entry.id}>{(entry) =>
           <DropdownMenuItem onSelect={() => appStore.getState().setLastSelectedPromptId(entry().id)}>
             <Show when={entry().id === prompt().id} fallback={<span class="size-3.5" />}><Check class="size-3.5" /></Show>
             <span class="truncate">{entry().name}</span>

@@ -16,7 +16,7 @@ import { Button } from "../../ui/button"
 
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
 
-const ROW_HEIGHT = 64
+const ROW_HEIGHT = 54
 const INITIAL_RECT = { width: 320, height: 320 }
 
 type Text = ReturnType<typeof createUiText>
@@ -418,13 +418,14 @@ function ActorRow(props: {
         aria-description={description()}
         data-actor-id={node().actorId}
         class={cn(
-          "absolute left-0 top-0 flex h-16 w-full cursor-pointer items-center gap-2 overflow-hidden border-b px-2 text-left text-sm hover:bg-accent/50",
+          "absolute left-0 top-0 flex w-full cursor-pointer items-center gap-1.5 overflow-hidden border-b px-2 text-left text-sm hover:bg-accent/50",
           props.selected && "bg-accent text-accent-foreground",
           !props.selected && props.active && "bg-primary/10",
         )}
         style={{
+          height: `${ROW_HEIGHT}px`,
           transform: `translateY(${props.item().start}px)`,
-          "box-shadow": props.selected ? "inset 3px 0 var(--primary)" : undefined,
+          "box-shadow": props.selected ? "inset 2px 0 var(--primary)" : undefined,
           "padding-inline-start": `calc(8px + min(${Math.min(node().depth, 8) * 16}px, ${Math.min(node().depth, 6) * 2.5}cqi))`,
         }}
         onClick={(event) => {
@@ -447,15 +448,18 @@ function ActorRow(props: {
         </span>
         <span class="min-w-0 flex-1">
           <span class="flex min-w-0 items-center gap-1">
-            <span data-actor-title="" class="line-clamp-2 font-medium leading-tight [overflow-wrap:anywhere]" title={node().title}>
+            <span data-actor-title="" class="truncate font-medium leading-tight" title={node().title}>
               {actorTitle(node(), text)}
             </span>
             <Show when={unread()}><span class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /></Show>
           </span>
-          <span class="block truncate text-xs text-muted-foreground" title={[lifecycle(), stopWarning(), placement(), health(), ...counts()].filter(Boolean).join(" · ")}>
-            {node().role || text("agent_5e84ea61")} · {lifecycle()}{stopWarning() ? ` · ${stopWarning()}` : ""} · <span data-actor-placement="" title={description()}>{placement()}</span>
-            <Show when={node().health !== null}> · {health()}</Show>
+          <span class="block truncate text-xs text-muted-foreground" title={[node().role, lifecycle(), stopWarning(), placement(), health(), ...counts()].filter(Boolean).join(" · ")}>
+            <span class={cn((node().lifecycle === "failed" || node().lifecycle === "lost") && "text-destructive")}>{lifecycle()}</span>
+            <Show when={stopWarning()}> · {stopWarning()}</Show>
             {counts().length ? ` · ${counts().join(" · ")}` : ""}
+            <Show when={node().health !== null}> · {health()}</Show>
+            <span class={node().placement === "unknown" ? "sr-only" : undefined}> · <span data-actor-placement="" title={description()}>{placement()}</span></span>
+            <span class="sr-only">{node().role || text("agent_5e84ea61")}</span>
           </span>
         </span>
       </div>

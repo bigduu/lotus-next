@@ -5,14 +5,14 @@ import { selectSettingsCategory } from "../support/settingsNavigation"
 
 const labelsByLocale = {
   "en-US": {
-    menu: "Menu", settings: "System Settings", general: "General", limits: "Model limits",
+    menu: "Menu", settings: "System Settings", general: "General", limits: "Context and replies",
     add: "Add model", pattern: "Model pattern", required: "Model pattern is required",
     context: "context window", margin: "safety margin (tokens)", marginHeading: "Safety margin (tokens)",
     save: "Save", saved: "Saved", draft: "Unsaved draft", overridden: "Overridden",
     unverified: "Saved, window unverified", effective: "Effective window", current: "Current effective window",
   },
   "zh-CN": {
-    menu: "菜单", settings: "系统设置", general: "通用", limits: "模型限额",
+    menu: "菜单", settings: "系统设置", general: "通用", limits: "对话与回复长度",
     add: "新增模型", pattern: "模型匹配串", required: "模型匹配串不能为空",
     context: "上下文窗口", margin: "安全余量（Token）", marginHeading: "安全余量（Token）",
     save: "保存", saved: "已保存", draft: "未保存的草稿", overridden: "已覆盖",
@@ -80,7 +80,7 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     await page.goto(entryUrl)
     await openLimits()
     const panel = settings.locator("[data-settings-model-limits]")
-    const existing = panel.getByRole("row").filter({
+    const existing = panel.getByRole("listitem").filter({
       has: page.getByRole("combobox", { name: original.model_pattern + " " + labels.context, exact: true }),
     })
     await expect(existing.getByText(labels.effective + " 72K", { exact: true })).toBeVisible()
@@ -89,14 +89,14 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     const add = panel.getByRole("button", { name: labels.add, exact: true })
     const save = panel.getByRole("button", { name: labels.save, exact: true })
     await add.click()
-    const draft = panel.getByRole("row").last()
+    const draft = panel.getByRole("listitem").last()
     const model = draft.getByRole("combobox", { name: labels.pattern, exact: true })
     await expect(model).toHaveValue("")
     await expect(draft.getByText(labels.overridden, { exact: true })).toHaveCount(0, { timeout: 1000 })
     const draftStatus = draft.getByText(labels.draft, { exact: true })
     await expect(draftStatus).toBeInViewport()
     await expect(model).toHaveAccessibleDescription(labels.required)
-    await expect(panel.getByRole("columnheader", { name: labels.marginHeading, exact: true })).toBeVisible()
+    await expect(draft.getByText(labels.marginHeading, { exact: true })).toBeVisible()
     await testInfo.attach("model-limit-draft-" + locale, {
       body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
     })
@@ -116,12 +116,12 @@ for (const locale of ["en-US", "zh-CN"] as const) {
       name: original.model_pattern + " " + labels.context, exact: true,
     })
     await editedContext.fill("88K")
-    await editedContext.press("Escape")
+    await expect(editedContext).toHaveAttribute("aria-expanded", "false")
     await expect(existing.getByText(labels.draft, { exact: true })).toBeVisible()
     await expect(existing.getByText(labels.current + " 72K", { exact: true })).toBeVisible()
     await selectSettingsCategory(settings, "general", labels.general)
     await selectSettingsCategory(settings, "model-limits", labels.limits)
-    await expect(panel.getByRole("row")).toHaveCount(2)
+    await expect(panel.getByRole("listitem")).toHaveCount(1)
     await expect(editedContext).toHaveValue("96K")
     await expect(existing.getByText(labels.overridden, { exact: true })).toBeVisible()
     expect(saves).toEqual([])
@@ -130,7 +130,7 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     await choose()
     const context = draft.getByRole("combobox", { name: added.model_pattern + " " + labels.context, exact: true })
     await context.fill("128K")
-    await context.press("Escape")
+    await expect(context).toHaveAttribute("aria-expanded", "false")
     const margin = draft.getByRole("textbox", { name: added.model_pattern + " " + labels.margin, exact: true })
     await margin.fill("2500")
     await save.click()

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
-import { Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
+import { Plug, Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
 import { serviceFactory } from "@services/common/ServiceFactory"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
@@ -442,9 +442,11 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const failure = () => state().providerStatus === "unavailable" || state().providerStatus === "incompatible"
 
   return (
-    <div class="space-y-3">
-      <div class="flex items-center justify-between">
-        <p class="text-xs text-muted-foreground">{text("configure_llm_providers_api_keys_and_available_models_4caf6573")}</p>
+    <div class="provider-page space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="flex items-center gap-2 text-sm font-semibold">
+          <Plug aria-hidden="true" class="size-4 text-muted-foreground" />{text("provider_connections")}
+        </h3>
         <Show when={!adding() && showProviderList() && !createNotice() && !pendingCreate()}>
           <Button ref={(element) => { addProviderButton = element }} size="sm" variant="secondary"
             disabled={providerActionsLocked()} onClick={() => setAdding(true)}>
@@ -550,12 +552,12 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
             const statusId = createUniqueId()
             const errorId = `${statusId}-error`
             return (
-              <li class="rounded-lg border p-3">
+              <li class="provider-connection rounded-2xl bg-background p-3">
                 <Show when={editing() === id()} fallback={
-                  <div class="flex items-center gap-2">
-                    <div class="min-w-0 flex-1">
+                  <div class="connection-row flex items-center gap-1">
+                    <div class="min-w-0 flex-1 pl-1">
                       <div class="flex items-center gap-1.5">
-                        <span class="truncate text-sm font-medium">{name()}</span>
+                        <span class="truncate text-sm font-medium" title={name()}>{name()}</span>
                         <Show when={!instance().enabled}>
                           <Badge variant="secondary" class="shrink-0 px-1.5 text-[10px]">{text("disabled_a8c3698b")}</Badge>
                         </Show>
@@ -574,13 +576,13 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                       <RefreshCw class={cn("size-3.5", fetchingId() === id() && "animate-spin")} />
                     </button>
                     <button type="button" data-provider-edit={id()}
-                      aria-label={text("edit_05183656")} disabled={providerActionsLocked()}
+                      aria-label={text("edit_05183656")} title={text("edit_05183656")} disabled={providerActionsLocked()}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
                       onClick={() => {
                         editSavedInstance(id())
                         if (createNotice() && !pendingCreatedId()) setCreateNotice(null)
                       }}><Pencil class="size-3.5" /></button>
-                    <button type="button" aria-label={text("delete_2f9daa82")} disabled={providerActionsLocked()}
+                    <button type="button" aria-label={text("delete_2f9daa82")} title={text("delete_2f9daa82")} disabled={providerActionsLocked()}
                       class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-50"
                       onClick={() => { setDeleteError(null); setDeleting(instance()) }}><Trash2 class="size-3.5" /></button>
                   </div>
@@ -618,7 +620,9 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
           <p class="text-xs text-muted-foreground">{text("no_provider_instances_yet_click_add_to_create_one_9f673789")}</p>
         </Show>
       </Show>
-      <DefaultsEditor verifyFirstModel={supportsFirstRun()} onModelReady={props.onModelReady} />
+      <div hidden={adding() || !!editing()}>
+        <DefaultsEditor verifyFirstModel={supportsFirstRun()} onModelReady={props.onModelReady} />
+      </div>
       <ResponsiveDialog open={deleting() !== null} onOpenChange={(open) => { if (!open && !deleteBusy()) setDeleting(null) }}>
         <ResponsiveDialogContent class="gap-3 p-4">
           <ResponsiveDialogTitle>{text("delete_provider_instance_c190bd28")}</ResponsiveDialogTitle>

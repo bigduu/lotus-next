@@ -34,9 +34,15 @@ export async function revealComposerSettings(page: Page): Promise<void> {
     const width = element.getBoundingClientRect().width
     return width > 0 && element.getAttribute("data-composer-compact") === String(width < 600)
   })).toBe(true)
-  if (await column.getAttribute("data-composer-compact") === "true") {
-    const more = column.getByRole("button", { name: /^(More|更多)$/ })
+  const more = column.getByRole("button", { name: /^(More|更多)$/ })
+  if (await more.count()) {
     if (await more.getAttribute("aria-expanded") !== "true") await more.click()
     await expect(page.getByRole("dialog", { name: /^(More|更多)$/ })).toBeVisible()
   }
+}
+
+export async function openHomeTool(page: Page, name: "任务模板" | "继续会话" | "显示任务建议") {
+  await expect(page.getByTestId("home-dashboard")).toBeVisible()
+  await revealComposerSettings(page)
+  await page.getByRole("dialog", { name: "更多", exact: true }).getByRole("button", { name, exact: true }).click()
 }

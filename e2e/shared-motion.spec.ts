@@ -55,3 +55,19 @@ test("surface enter and exit share timing tokens and reduced motion removes anim
   await surface.evaluate((el) => el.setAttribute("data-state", "open"))
   await expect(surface).toHaveCSS("animation-name", "none")
 })
+
+test("send and thinking feedback stay still in reduced motion and VDI mode", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await page.setContent(`<style>${styles}</style>
+    <div data-composer-surface data-submitting></div><span class="thinking-orbit"></span>`)
+  const names = () => page.evaluate(() => [
+    getComputedStyle(document.querySelector("[data-composer-surface]")!, "::after").animationName,
+    getComputedStyle(document.querySelector(".thinking-orbit")!).animationName,
+  ])
+  expect(await names()).toEqual(["send-trace", "thinking-orbit"])
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  expect(await names()).toEqual(["none", "none"])
+  await page.evaluate(() => { document.body.dataset.vdiSafe = "true" })
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  expect(await names()).toEqual(["none", "none"])
+})

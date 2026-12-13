@@ -46,6 +46,8 @@ import { ChatViewport } from "../chat/ChatViewport"
 import type { HistoryRevealRequest } from "../chat/history/createHistoryReveal"
 import type { MessageNotice } from "../chat/message-actions/createMessageActions"
 import type { QuickEntry, TaskChoice } from "../chat/QuickTaskEntry"
+import { cn } from "@/lib/utils"
+import type { HomeActions } from "../chat/home/HomeDashboard"
 import { ComposerPanel } from "../chat/ComposerPanel"
 import { createGuidanceQueue } from "../chat/guidance/createGuidanceQueue"
 import { transcriptWorkWait } from "../chat/status/transcriptWorkWait"
@@ -382,6 +384,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
   })
   const [forking, setForking] = createSignal<ReturnType<typeof sessionView> | null>(null)
+  const [homeActions, setHomeActions] = createSignal<HomeActions>()
   const showHome = () => !currentSession() && !chat.sending && !chat.pendingUserText
     && chat.pendingUserImages.length === 0 && chat.pendingUserMessages.length === 0
   const providerSettings = createStoreSelector(providerStore, (state) => state.providerSnapshot)
@@ -1728,7 +1731,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               {text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")}
             </div>
           </Show>
-          <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-1 border-b border-border/70 px-2 py-2 md:px-4">
+          <header role="banner" class={cn("flex min-h-14 min-w-0 shrink-0 items-center gap-1 border-b px-2 py-2 md:px-4",
+            showHome() ? "border-transparent text-muted-foreground" : "border-border/70")}>
             <Button ref={(element) => { sidebarLauncher = element }} variant="ghost" size="icon" class={sidebarCollapsed() ? "" : "md:hidden"}
               aria-label={text("menu_4ce4cafd")} title={text("menu_4ce4cafd")} aria-controls={mobileSidebar() ? "sidebar-panel" : undefined}
               aria-expanded={mobileSidebar() ? (sidebarOpen() ? "true" : "false") : undefined}
@@ -1736,7 +1740,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <PanelLeftOpen class="size-4" />
             </Button>
             <div class={compactHeader() ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 items-center gap-2"}>
-              <h1 ref={animateTitle} data-session-title="" tabindex={-1} title={chat.currentChat?.title} class="min-w-0 flex-1 truncate px-1 text-base font-semibold">
+              <h1 ref={animateTitle} data-session-title="" tabindex={-1} title={chat.currentChat?.title} class={cn("min-w-0 flex-1 truncate px-1", showHome() ? "text-sm font-medium" : "text-base font-semibold")}>
                 {chat.currentChat?.title || text("new_session_c57c30bc")}
               </h1>
               <Show when={compactHeader() && currentSession() && displayWorkspace()}>{(path) =>
@@ -1918,7 +1922,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={!showHome()} fallback={
             <Show when={chat.booted}>
               <Loading fallback={null}>
-                <HomeDashboard chats={chat.chats} hasDraft={hasNewChatText()}
+                <HomeDashboard registerActions={setHomeActions} chats={chat.chats} hasDraft={hasNewChatText()}
                   pauseSuggestions={!chatPageVisible() || sidebarOpen() || paletteOpen() || projectsOpen() || !!visibleOnboardingStep() || hasDraftImages()}
                   onOpenSession={(id) => { void select(id).catch(openError) }}
                   onPickTemplate={(prefill) => { appStore.getState().setInputContent("", prefill); focusComposer() }} onDescribeTask={focusComposer} />
@@ -2022,7 +2026,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <ToastCard notice={recovery} onDismiss={dismissNotice} onRestoreFocus={restoreNoticeFocus} />
             </div>
           )}</Show>
-          <ComposerPanel chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
+          <ComposerPanel home={showHome() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
             inputId="lotus-message-input" workspacePath={displayWorkspace()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
             projectId={!currentSession() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}

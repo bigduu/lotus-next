@@ -1,3 +1,4 @@
+import { openHomeTool } from "./support/composer.js"
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
@@ -12,8 +13,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(home).toBeVisible()
     expect(await page.locator("html").evaluate((element) => element.classList.contains("dark"))).toBe(colorScheme === "dark")
     await expect(home.locator(".home-template, .home-history, input")).toHaveCount(0)
-    await expect(home.locator("[data-home-suggestion]")).toHaveCount(1)
-    await home.getByRole("button", { name: "任务模板", exact: true }).click()
+    await expect(home.locator("[data-home-suggestion]")).toHaveCount(0)
+    await openHomeTool(page, "任务模板")
     const card = home.getByRole("button", { name: /代码评审/ })
     const layout = () => card.evaluate((element) => {
       const button = element as HTMLElement
@@ -52,7 +53,10 @@ test("one optional suggestion never moves the editor or replaces an existing dra
   const home = page.getByTestId("home-dashboard")
   const suggestion = home.locator(".home-suggestion-pick")
   const editor = page.getByRole("textbox", { name: "消息", exact: true })
-  const templates = home.getByRole("button", { name: "任务模板", exact: true })
+  const more = page.locator("[data-composer-toolbar]").getByRole("button", { name: "更多", exact: true })
+  await expect(home).toBeVisible()
+  await expect(suggestion).toHaveCount(0)
+  await openHomeTool(page, "显示任务建议")
   await expect(suggestion).toBeVisible()
   await expect(suggestion.locator(".home-suggestion-copy")).toHaveCSS("animation-name", "none")
   await expect(editor).toBeVisible()
@@ -62,17 +66,17 @@ test("one optional suggestion never moves the editor or replaces an existing dra
   await expect(suggestion).not.toHaveText(first!)
   expect(await editor.boundingBox()).toEqual(start)
   await home.getByRole("button", { name: "隐藏任务建议" }).click()
-  const show = home.getByRole("button", { name: "显示任务建议" })
-  await expect(show).toBeFocused()
+  await expect(more).toBeFocused()
   await page.reload()
-  await expect(show).toBeVisible()
-  await show.press("Enter")
+  await expect(home).toBeVisible()
+  await expect(suggestion).toHaveCount(0)
+  await openHomeTool(page, "显示任务建议")
   await expect(suggestion).toBeFocused()
-  await templates.click()
+  await openHomeTool(page, "任务模板")
   const search = home.getByRole("textbox", { name: "搜索模板…" })
   await expect(search).toBeFocused()
   await search.press("Escape")
-  await expect(templates).toBeFocused()
+  await expect(more).toBeFocused()
   await editor.fill("手写草稿")
   await expect(suggestion).toBeHidden()
   await expect(editor).toHaveText("手写草稿")

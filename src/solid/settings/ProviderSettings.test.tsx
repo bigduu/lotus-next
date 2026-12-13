@@ -26,7 +26,7 @@ import { InstanceEditor } from "./InstanceEditor"
 vi.mock("../ui/responsive-dialog", () => import("./test/ResponsiveDialog"))
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  return { Check: Icon, ChevronDown: Icon, ChevronRight: Icon, Pencil: Icon, Plus: Icon, RefreshCw: Icon, Trash2: Icon }
+  return { Plug: Icon, MessageSquare: Icon, SlidersHorizontal: Icon, Check: Icon, ChevronDown: Icon, ChevronRight: Icon, Pencil: Icon, Plus: Icon, RefreshCw: Icon, Trash2: Icon }
 })
 vi.mock("../ui/switch", () => ({
   Switch: (props: {
@@ -913,6 +913,22 @@ describe("Provider defaults authoritative refresh", () => {
     expect(container.textContent).toContain("当前继承模型 · effective-fast")
   })
 
+  it("reveals a broken task route while the default chat model is valid", async () => {
+    const degraded: ProviderInstancesConfig = {
+      ...snapshot(),
+      defaults: { chat: { provider: instance.id, model: "new-chat" }, fast: { provider: "removed", model: "previous" } },
+    }
+    setStore({
+      providerSnapshot: null,
+      providerRepairSnapshot: degraded,
+      providerRepairIssues: findProviderSnapshotRelationIssues(degraded),
+      providerStatus: "degraded",
+    })
+    const container = await mount(() => <DefaultsEditor />)
+    expect(container.querySelector("details")?.open).toBe(true)
+    expect((roleByName("combobox", "快速模型", container) as HTMLInputElement).value).toBe("previous")
+  })
+
   it("verifies the single admitted model before saving the first chat preference", async () => {
     const model = "new-chat"
     const admitted = { ...instance, config: { ...instance.config, runtime_models: [model] } }
@@ -1043,21 +1059,21 @@ describe("Provider defaults authoritative refresh", () => {
     expect(container.querySelector(".text-emerald-500")?.textContent).toBe("已保存")
   })
 
-  it("shows the four everyday Bodhi roles with guidance and keeps specialist routes collapsed", async () => {
+  it("shows chat first and groups all task-specific routes behind one disclosure", async () => {
     setStore({})
 
     const container = await mount(() => <DefaultsEditor />)
     const primary = container.querySelector('[role="group"][aria-label="常用模型用途"]')
     const advanced = container.querySelector("details")
 
-    expect(primary?.textContent).toContain("对话(必填)")
-    expect(primary?.textContent).toContain("快速")
-    expect(primary?.textContent).toContain("视觉")
-    expect(primary?.textContent).toContain("子代理")
-    expect(primary?.textContent).toContain("用于主对话，也是除工作审查外其他未设置用途的最终回退模型。")
-    expect(container.textContent).toContain("工作审查未设置时只回退到已配置的快速模型")
-    expect(primary?.textContent).toContain("用于标题生成、Mermaid 修复等轻量任务")
-    expect(primary?.textContent).toContain("视觉回退；未设置时依次回退到快速、对话模型")
+    expect(primary?.querySelectorAll('[role="combobox"]')).toHaveLength(3)
+    expect(primary?.textContent).not.toContain("快速")
+    expect(advanced?.textContent).toContain("快速")
+    expect(advanced?.textContent).toContain("视觉")
+    expect(advanced?.textContent).toContain("子代理")
+    expect(advanced?.textContent).toContain("工作审查未设置时只回退到已配置的快速模型")
+    expect(advanced?.textContent).toContain("用于标题生成、Mermaid 修复等轻量任务")
+    expect(advanced?.textContent).toContain("视觉回退；未设置时依次回退到快速、对话模型")
     expect(roleByName("combobox", "对话(必填)推理强度", container)).toBeDefined()
     expect(roleByName("combobox", "快速推理强度", container)).toBeDefined()
     expect(roleByName("combobox", "视觉推理强度", container)).toBeDefined()
@@ -1068,8 +1084,8 @@ describe("Provider defaults authoritative refresh", () => {
     expect(primary?.textContent).not.toContain("搜索")
     expect(primary?.textContent).not.toContain("代码审查")
     expect(advanced?.open).toBe(false)
-    expect(advanced?.querySelector("summary")?.textContent).toContain("高级模型路由")
-    expect(advanced?.querySelector("summary")?.textContent).toContain("一般无需配置")
+    expect(advanced?.querySelector("summary")?.textContent).toContain("按任务选择模型")
+    expect(advanced?.textContent).toContain("工作审查")
   })
 
   it("persists a reasoning effort for each model role", async () => {

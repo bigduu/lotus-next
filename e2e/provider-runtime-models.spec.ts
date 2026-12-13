@@ -394,11 +394,13 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
   await page.goto(standaloneScenario.entryUrl)
   await openProviders(page)
   await editProvider(olderInstance.label).click()
+  await page.getByRole("button", { name: "高级设置", exact: true }).click()
   await expect(save).toBeVisible()
   await expect(experiment).toHaveCount(0)
   await page.getByRole("button", { name: "取消", exact: true }).click()
 
   await editProvider(instance.label).click()
+  await page.getByRole("button", { name: "高级设置", exact: true }).click()
   await expect(toggle).not.toBeChecked()
   await testInfo.attach("litellm-experiment-default-off", {
     body: await experiment.screenshot({ animations: "disabled" }),
@@ -410,6 +412,7 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
   expect(writes[0].config).not.toHaveProperty("litellm_wire_types")
 
   await editProvider(instance.label).click()
+  await page.getByRole("button", { name: "高级设置", exact: true }).click()
   await toggle.click()
   await save.click()
   await expect(editProvider(instance.label)).toBeVisible()
@@ -419,6 +422,7 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
   await page.reload()
   await expect(page.locator("#settings-category")).toHaveValue("providers")
   await editProvider(instance.label).click()
+  await page.getByRole("button", { name: "高级设置", exact: true }).click()
   await expect(toggle).toBeVisible()
   await expect(toggle).toBeChecked()
   await toggle.click()
@@ -466,12 +470,18 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
     }
     await route.fulfill({ json: { model_limits: {} } })
   })
-  const expandPurposes = () => page.locator("details > summary").filter({ hasText: "高级模型路由" }).click()
+  const expandPurposes = () => page.locator("details > summary").filter({ hasText: "按任务选择模型" }).click()
   await page.goto(standaloneScenario.entryUrl)
   await openProviders(page)
   await expandPurposes()
   await expect(page.getByRole("combobox", { name: "工作审查模型", exact: true })).toHaveValue("work-review")
   await expect(page.getByRole("combobox", { name: "工作审查推理强度", exact: true })).toHaveText("关闭")
+  // Exercise pointer selection below the last row of the disclosure. A clipped
+  // menu can still be present in the accessibility tree and accept key events.
+  const workerModel = page.getByRole("combobox", { name: "子代理 worker 模型", exact: true })
+  await workerModel.fill("")
+  await page.getByRole("option", { name: "worker-model", exact: true }).click()
+  await expect(workerModel).toHaveValue("worker-model")
   await page.getByRole("combobox", { name: "快速推理强度", exact: true }).click()
   await page.getByRole("option", { name: "低", exact: true }).click()
   await page.getByRole("button", { name: "保存偏好", exact: true }).click()
@@ -681,7 +691,7 @@ for (const typedDefault of [true, false]) {
     await page.goto(standaloneScenario.entryUrl)
     await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
     await page.getByRole("button", { name: "新建会话", exact: true }).click()
-    await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
     await page.getByTestId("model-effort-picker").click()
     await page.getByTestId("model-picker-model").click()
     const firstOption = page.getByRole("group", { name: "Default relay" }).getByRole("button", { name: custom, exact: true })

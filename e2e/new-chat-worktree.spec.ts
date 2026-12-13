@@ -128,7 +128,7 @@ async function newProjectChat(page: Page) {
   const groupToggle = page.getByRole("button", { name: "切换为项目视图", exact: true })
   if (await groupToggle.isVisible()) await groupToggle.click()
   await page.getByRole("button", { name: "在 Zenith 中新建会话", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
 }
 
 async function configure(page: Page) {
@@ -154,7 +154,7 @@ async function configureInSection(page: Page) {
   const groupToggle = page.getByRole("button", { name: "切换为项目视图", exact: true })
   if (await groupToggle.isVisible()) await groupToggle.click()
   await page.getByRole("button", { name: `在 ${sectionInZenith.name} 中新建会话`, exact: true }).click()
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   await revealComposerSettings(page)
   await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await page.getByRole("button", { name: "新建 worktree", exact: true }).click()
@@ -430,7 +430,7 @@ for (const outcome of ["accepted", "unconfirmed"] as const) {
 
     await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeEnabled()
     expect(state.executes).toEqual([])
-    await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
     await expectComposerText(editor, "Replacement draft")
     await revealComposerSettings(page)
     await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toHaveText("zenith")

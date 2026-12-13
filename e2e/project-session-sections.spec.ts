@@ -231,7 +231,7 @@ for (const grouping of ["Project", "Recent"]) {
         await page.keyboard.press("Control+k")
         await page.getByRole("option", { name: "新建对话", exact: true }).click()
       }
-      await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+      await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
       await revealComposerSettings(page)
       await expect(page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })).toHaveText("Project Alpha")
       await expect(page.getByText("项目目录 · /workspace/project-alpha", { exact: true })).toBeVisible()
@@ -282,7 +282,7 @@ for (const destination of ["archived", "missing", "unconfigured", "explicitly un
     await expect(page.getByRole("banner").getByRole("heading", { name: "Alpha current", exact: true })).toBeVisible()
     if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
     await page.getByRole("button", { name: "新建会话", exact: true }).click()
-    await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
     await revealComposerSettings(page)
     const picker = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
     if (destination === "explicitly unassigned") {
