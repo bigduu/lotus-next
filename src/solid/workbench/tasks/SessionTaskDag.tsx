@@ -85,6 +85,9 @@ function TaskDagDetails(props: { task: TaskItem; items: readonly TaskItem[]; id:
         <TaskStatus status={props.task.status} />
         <GraphButton label={text("project_work_close_details")} onClick={props.onClose}><X /></GraphButton>
       </div>
+      <Show when={typeof props.task.notes === "string" && props.task.notes.trim() && props.task.notes !== props.task.description}>
+        <p class="whitespace-pre-wrap break-words text-sm">{props.task.notes}</p>
+      </Show>
       <Show when={parentName()}>
         <p class="break-words text-xs text-muted-foreground">{text("session_task_dag_parent", { task: parentName() })}</p>
       </Show>
@@ -135,6 +138,8 @@ export interface SessionTaskDagProps {
   sessionId: string
   scopeKey?: string | null
   selections?: Map<string, { id: string; related: boolean }>
+  request?: { id: string | null }
+  onRequestHandled?: (request: { id: string | null }) => void
   expanded?: boolean
   onToggleExpanded?: () => void
 }
@@ -185,18 +190,30 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
     if (id) props.selections?.set(selectionKey(), { id, related })
     else props.selections?.delete(selectionKey())
   }
-  createEffect(selectionKey, (key) => {
+  // Handle a card jump and restoration together. On a phone the panel mounts
+  // on each open, so the overview must override a saved branch on that first render.
+  const [jump, setJump] = createSignal(0)
+  createEffect(() => ({ key: selectionKey(), request: props.request }), ({ key, request }, previous) => {
+    if (key === previous?.key && !request) return
     selectedButton = undefined
     scrollAfterZoom = null
     drag = null
     const saved = props.selections?.get(key)
-    setSelectedId(saved?.id ?? null)
-    setFocusMode(saved?.related ?? false)
+    const target = request?.id && items().find(item => item.id === request.id)
+    const id = target ? target.id : saved?.id ?? null
+    const related = request ? Boolean(target) : saved?.related ?? false
+    setSelectedId(id)
+    setFocusMode(related)
     setSizing("auto")
-    setScale(1)
+    if (key !== previous?.key) setScale(1)
     if (viewport) {
       viewport.scrollTop = 0
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2
+    }
+    if (request) {
+      remember(id, related)
+      setJump(value => value + 1)
+      props.onRequestHandled?.(request)
     }
   })
   createEffect(() => selectedId() !== null && !selected(), (removed) => {
@@ -214,7 +231,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
   const bounds = createMemo(() => ({ width: layout()?.width, height: layout()?.height }), {
     equals: (a, b) => a?.width === b.width && a?.height === b.height,
   })
-  const view = () => ({ ...bounds(), mode: sizing(), session: props.sessionId, focus: focusId() })
+  const view = () => ({ ...bounds(), mode: sizing(), session: props.sessionId, focus: focusId(), jump: jump() })
   createEffect(view, ({ mode, width, height, focus }) => {
     const element = viewport
     if (!element || !width || !height) { drag = null; return }
