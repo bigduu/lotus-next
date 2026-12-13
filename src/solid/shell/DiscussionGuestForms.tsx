@@ -114,7 +114,13 @@ export function DiscussionGuestInvite(props: {
   }
 
   return <ResponsiveDialog open onOpenChange={open => { if (!open && !busy()) props.onClose() }}>
-    <ResponsiveDialogContent class="max-h-[92dvh] gap-4 overflow-y-auto p-5 pb-5 sm:pb-5" closeLabel={text("discussion_guest_close")} dismissable={!busy()}>
+    <ResponsiveDialogContent class="max-h-[92dvh] gap-4 overflow-y-auto p-5 pb-5 sm:pb-5" closeLabel={text("discussion_guest_close")} dismissable={!busy()}
+      onOpenAutoFocus={(event: Event) => {
+        // Disabling the submit button can queue a focus reset that runs after the link has taken focus.
+        if (invite() && event.currentTarget instanceof HTMLElement && event.currentTarget.contains(document.activeElement)) {
+          event.preventDefault()
+        }
+      }}>
       <ResponsiveDialogTitle>{text(props.delegation ? "discussion_guest_share" : "discussion_guest_invite")}</ResponsiveDialogTitle>
       <ResponsiveDialogDescription>
         {text("discussion_guest_invite_hint", { v0: props.title })}
@@ -159,7 +165,7 @@ export function DiscussionGuestInvite(props: {
         <label class="grid min-w-0 gap-1.5 text-sm font-medium">
           {text("discussion_guest_link")}
           <Input class="font-mono text-xs" readonly value={link().url}
-            ref={node => { requestAnimationFrame(() => { if (node.isConnected) node.focus() }) }}
+            ref={node => queueMicrotask(() => { if (node.isConnected) node.focus() })}
             onFocus={event => event.currentTarget.select()} />
         </label>
         <div class="flex flex-wrap gap-2">

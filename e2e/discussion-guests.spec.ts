@@ -122,6 +122,10 @@ test("opens only the guest room, localizes it, and delegates current permissions
   await expect(invite.getByRole("textbox", { name: "邀请链接" })).toHaveValue(
     new URL("/?discussion=guest#room=" + room + "&code=" + delegated, page.url()).href,
   )
+  // Check after the dialog has processed both the disabled submit and the replacement link.
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 4; frame++) await new Promise(resolve => requestAnimationFrame(resolve))
+  })
   await expect(invite.getByRole("textbox", { name: "邀请链接" })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(invite).toBeHidden()
