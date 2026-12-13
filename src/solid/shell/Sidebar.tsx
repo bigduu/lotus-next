@@ -50,6 +50,7 @@ const PRIORITY_KEY = "lotus.sidebar.priority.v1"
 const PROJECT_PREVIEW_COUNT = 7
 /** Rows a single preview expand adds, so one click never mounts a whole Project bucket. */
 const PROJECT_PREVIEW_STEP = 50
+const TITLE_SEARCH_STEP = 50
 /** Older calendar days a single 更早 expand opens. */
 const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
@@ -206,7 +207,12 @@ export function Sidebar(props: Props) {
     })
   })
   const priorityPrefix = `${PRIORITY_KEY}.${encodeURIComponent(getBackendStorageScope())}:`
-  const [search, setSearch] = createSignal("")
+  const [search, setSearchText] = createSignal("")
+  const [searchLimit, setSearchLimit] = createSignal(TITLE_SEARCH_STEP)
+  const setSearch = (value: string) => {
+    setSearchLimit(TITLE_SEARCH_STEP)
+    setSearchText(value)
+  }
   let searchInput: HTMLInputElement | undefined
   const restoreRowFocus = (id: string) => {
     requestAnimationFrame(() => {
@@ -501,14 +507,47 @@ export function Sidebar(props: Props) {
   // 更早 opens a few days at a time; every older day mounts its own rows.
   const olderShown = createMemo(() => older().slice(0, OLDER_DAY_STEP + olderReveal()))
   const olderHidden = createMemo(() => older().length - olderShown().length)
-  const shownGroups = createMemo(() => {
-    if (!query()) return projectMode() ? groups() : groups().slice(0, recentGroupCount())
-    return groups().map((group) => ({
+  // Reserve space for exact matches anywhere in the index. Use one budget
+  // across dates, Projects and pinned shortcuts, preserving their display order.
+  const searchResults = createMemo(() => {
+    const value = query()
+    if (!value) return
+    const exact = (chat: ChatItem) => chat.title.toLowerCase() === value || chat.id.toLowerCase() === value
+    let exactCount = 0
+    for (const group of groups()) {
+      for (const chat of group.chats) if (exact(chat)) exactCount++
+    }
+    const limit = searchLimit()
+    const remaining = { exact: Math.min(limit, exactCount), partial: Math.max(0, limit - exactCount) }
+    let hasMore = false
+    const visible = groups().map(group => ({
       ...group,
-      chats: group.chats.filter(matchesQuery),
-    })).filter((group) => group.chats.length > 0 ||
+      chats: group.chats.filter(chat => {
+        if (hasMore && !remaining.exact && !remaining.partial) return false
+        if (!matchesQuery(chat)) return false
+        const kind = exact(chat) ? "exact" : "partial"
+        if (!remaining[kind]) {
+          hasMore = true
+          return false
+        }
+        remaining[kind]--
+        return true
+      }),
+    })).filter(group => group.chats.length > 0 ||
       projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
+    return { visible, hasMore }
   })
+  const shownGroups = createMemo(() => searchResults()?.visible ?? (projectMode() ? groups() : groups().slice(0, recentGroupCount())))
+  const revealSearchResults = () => {
+    const selector = "[data-sidebar-session], [data-sidebar-pinned-session]"
+    const previous = new Set(drawer?.querySelectorAll(selector))
+    setSearchLimit(limit => limit + TITLE_SEARCH_STEP)
+    queueMicrotask(() => {
+      const next = Array.from(drawer?.querySelectorAll(selector) ?? []).find(row => !previous.has(row))
+      const target = next?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ;(target ?? searchInput)?.focus()
+    })
+  }
   const emptySearch = () => (
     <Show when={searchActive() && !shownGroups().length && !shownDiscussions(null).length}>
       <div class="space-y-2 px-2 py-4">
@@ -1361,6 +1400,13 @@ export function Sidebar(props: Props) {
               onMoveSession={moveSession} onMoveSection={moves.moveSection}>
               {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
             </SidebarProjectTree>
+          </Show>
+          <Show when={searchResults()?.hasMore}>
+            <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+              onClick={revealSearchResults}>
+              <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
+              {text("picker_show_more")}
+            </button>
           </Show>
           <Show when={!query() && older().length > 0}>
             <Disclosure label={text("earlier_c56a5bb6")} expanded={olderOpen()} onToggle={() => setOlderOpen((value) => !value)}

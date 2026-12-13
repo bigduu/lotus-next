@@ -947,3 +947,63 @@ test("an expired invitation removes the link and restores the preview without ge
   await expect(generate).toBeEnabled()
   expect(created).toBe(1)
 })
+
+for (const supported of [true, false]) {
+  test(`palette distinguishes matching conversation titles with Discussion support ${supported}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "Desktop keyboard navigation")
+    const group = "pagination-room"
+    const chat = root("matching-session", title)
+    const binding: DiscussionBinding = {
+      group_id: group, title, member: implementer, can_add_members: true, can_manage_members: true,
+      local_members: [{ member_id: implementer.id, session_id: implementation.id, session_birth: birth }],
+    }
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+      localStorage.setItem("lotus_next_last_session", "all-surface-session")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const discussionRequests: string[] = []
+    await page.route("**/api/v1/**", async route => {
+      const { pathname, searchParams } = new URL(route.request().url())
+      if (route.request().method() !== "GET") return route.fallback()
+      if (pathname === "/api/v1/projects") return route.fulfill({ json: { projects: [project] } })
+      if (pathname === "/api/v1/sessions") {
+        const sessions = searchParams.get("kind") === "child" ? [] : [implementation, chat]
+        return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: supported ? [feature] : [] } })
+      }
+      if (pathname.startsWith("/api/v1/discussions")) discussionRequests.push(pathname)
+      if (pathname === "/api/v1/discussions") return route.fulfill({ json: [binding] })
+      if (pathname === "/api/v1/discussions/" + group) {
+        return route.fulfill({ json: { group_id: group, title, last_sequence: 0, members: [implementer], messages: [] } })
+      }
+      if (pathname === "/api/v1/sessions/" + chat.id) return route.fulfill({ json: { session: chat }, headers: { ETag: '"1"' } })
+      if (pathname === "/api/v1/history/" + chat.id) return route.fulfill({ json: { session_id: chat.id, messages: [] } })
+      return route.fallback()
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.getByRole("heading", { name: implementation.title })).toBeVisible()
+    if (supported) await expect(page.getByRole("button", { name: title, exact: true })).toHaveCount(2)
+    const palette = page.locator("[data-command-palette]")
+    const search = async () => {
+      await page.keyboard.press("Control+k")
+      await palette.getByRole("combobox").fill(title)
+      await expect(palette.getByRole("option")).toHaveCount(supported ? 2 : 1)
+    }
+    await search()
+    if (supported) {
+      await expect(palette.getByRole("option").first()).toContainText("会话")
+      await expect(palette.getByRole("option").last()).toContainText("讨论组")
+      await expect(palette.getByRole("option").last()).toContainText(project.name)
+      await info.attach("Discussion title results", { body: await palette.screenshot(), contentType: "image/png" })
+      await page.keyboard.press("ArrowDown")
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("main", { name: title })).toBeVisible()
+      await search()
+    }
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("main").getByRole("heading", { name: title, exact: true })).toBeVisible()
+    if (!supported) expect(discussionRequests).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
