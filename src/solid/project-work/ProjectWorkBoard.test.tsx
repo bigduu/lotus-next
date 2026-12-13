@@ -448,3 +448,46 @@ it("retains the last adopted context after an assignment stops without presentin
   expect(document.querySelector('[data-testid="project-work-context-pending"]')?.textContent).toContain("Project revision 2")
   expect(document.querySelector('[data-testid="project-work-details"]')?.textContent).not.toContain("owner-session")
 })
+
+it("opens a manager's Inspector link on the current Project board and lets the user close it", async () => {
+  await view.update({ ownerAccess: true, project, initialTicketId: "work-2" })
+  await settle()
+  const detail = document.querySelector<HTMLElement>("[data-project-work-task-detail]")
+  expect(detail?.getAttribute("aria-label")).toBe("Work 2")
+  await settle(() => detail?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+  expect(document.querySelector("[data-project-work-task-detail]")).toBeNull()
+})
+
+it("does not substitute a different card when the Inspector selection has disappeared", async () => {
+  await view.update({ ownerAccess: true, project, initialTicketId: "removed" })
+  await settle()
+  expect(document.querySelector("[data-project-work-task-detail]")).toBeNull()
+})
+
+it("follows an Inspector link across the board snapshot until the selected Ticket appears", async () => {
+  const first = page(), second = page(), last = page()
+  first.data.rows.length = 1
+  second.data.rows.length = 2
+  first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "cards" }
+  second.next_cursor = { ...first.next_cursor, offset: 2 }
+  vi.mocked(projectBoardClient.page).mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(last)
+  await view.update({ ownerAccess: true, project, initialTicketId: "work-2" })
+  await settle()
+  await settle()
+  await settle()
+  expect(vi.mocked(projectBoardClient.page).mock.calls.map((call) => call[2])).toEqual([undefined, first, second])
+  expect(document.querySelector("[data-project-work-task-detail]")?.getAttribute("aria-label")).toBe("Work 2")
+})
+
+it("lets a manual choice supersede a pending Inspector link", async () => {
+  const first = page()
+  first.data.rows.length = 1
+  first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "cards" }
+  let finish!: (value: ProjectBoardPage) => void
+  vi.mocked(projectBoardClient.page).mockResolvedValueOnce(first).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await view.update({ ownerAccess: true, project, initialTicketId: "work-2" })
+  await settle()
+  await settle(() => document.querySelector<HTMLButtonElement>('[data-testid="project-work-work-0"]')!.click())
+  await settle(() => finish(page()))
+  expect(document.querySelector("[data-project-work-task-detail]")?.getAttribute("aria-label")).toBe("Work 0")
+})

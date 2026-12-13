@@ -190,7 +190,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   onSettled(() => () => discussionSendController.abort())
   const activeDiscussion = createMemo(() => discussionBindings().find(binding => binding.group_id === discussionId()))
   const [projectWork, setProjectWork] = createSignal<{
-    id: string; opener: HTMLElement | null; executionSession?: WorkExecutionSession; managerSessionId?: string
+    id: string; opener: HTMLElement | null; executionSession?: WorkExecutionSession; managerSessionId?: string; initialTicketId?: string
   } | null>(null)
   const [projectWorkError, setProjectWorkError] = createSignal<string | null>(null)
   const [projectToEdit, setProjectToEdit] = createSignal<string | null>(null)
@@ -1377,15 +1377,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     closeProjectWork()
   }
   const openProjectWork = (id: string, options: {
-    executionSession?: WorkExecutionSession; managerSessionId?: string; opener?: HTMLElement
+    executionSession?: WorkExecutionSession; managerSessionId?: string; initialTicketId?: string; opener?: HTMLElement
   } = {}) => {
     const { executionSession, managerSessionId, opener = document.activeElement } = options
     setDiscussionId(null)
     const current = projectWork()
     // Either explicit choice supersedes a pending Manager open.
-    if (current?.id === id && !current.executionSession && !executionSession) { dismissProjectWork(); return }
+    if (current?.id === id && !current.executionSession && !executionSession && !options.initialTicketId) { dismissProjectWork(); return }
     navigationVersion += 1
-    const scope = { id, opener: opener instanceof HTMLElement ? opener : null, executionSession, managerSessionId }
+    const scope = { id, opener: opener instanceof HTMLElement ? opener : null, executionSession, managerSessionId, initialTicketId: options.initialTicketId }
     setProjectWorkError(null)
     setProjectWork(scope)
     setSidebarOpen(false)
@@ -1397,10 +1397,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (projectWork() === scope) setProjectWorkError(getErrorMessage(error))
     })
   }
-  const openManagerProjectWork = (opener: HTMLElement | undefined) => {
+  const openManagerProjectWork = (opener: HTMLElement | undefined, initialTicketId?: string) => {
     const projectId = managerWorkProjectId()
     const sessionId = currentSession()
-    if (projectId && sessionId) openProjectWork(projectId, { managerSessionId: sessionId, opener })
+    if (projectId && sessionId) openProjectWork(projectId, { managerSessionId: sessionId, opener, initialTicketId })
   }
   const openProjectWorkSession: OpenWorkSession = async (id, verifyAccess, isWorkCurrent) => {
     const scope = projectWork()
@@ -1741,6 +1741,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onNewTabOpened={() => resetBrowserEntry(false)} />
               </Show>}
               inspector={<Inspector open={!settingsOpen() && inspecting()} sessionId={currentSession()}
+                managerProjectId={managerWorkProjectId()} onProjectBoard={openManagerProjectWork}
+                onProjectSession={(id, projectId) => {
+                  if (managerWorkProjectId() === projectId) void select(id, undefined, projectId)
+                    .catch(() => reportNotice({ text: text("project_category_session_gone"), error: true }))
+                }}
+                supervisorTickets={supervisorWorkEnabled() && workBinding() ? tickets : undefined} onSupervisorTicket={openTicketWork}
                 goalRequest={goalRequest()?.visit === sessionView() ? goalRequest() : undefined}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
                 onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
@@ -2212,6 +2218,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         <Show when={projectWork()} keyed>{(scope) => (
           <ProjectWorkPane project={projects()[scope.id] ?? null} metadataError={projectWorkError()} docked={projectWorkDocked()}
             ownerAccess={props.ownerAccess} onClose={dismissProjectWork} onOpenSession={openProjectWorkSession}
+            initialTicketId={scope.initialTicketId}
             executionSession={scope.executionSession?.id === currentSession() ? scope.executionSession : undefined} />
         )}</Show>
         </ResizableLayout>
