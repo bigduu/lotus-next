@@ -1,6 +1,6 @@
 import { CalendarClock, Clock3, Play, Square } from "@lucide/solid"
-import { createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js"
-import type { SessionLoopCommand } from "@services/chat/sessionLoop"
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js"
+import type { SessionLoopCommand, SessionLoopStatus } from "@services/chat/sessionLoop"
 import { loopLabels } from "../../chat/status/SessionFeatureStatus"
 import type { SessionFeatureTools } from "../../chat/status/sessionFeatures"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -40,11 +40,10 @@ export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTo
   let mounted = true
   onCleanup(() => { mounted = false })
   onSettled(() => { if (!confirmed()) props.tools.loop.inspect() })
-  const keepTask = () => {
-    const previous = loop()
+  const keepTask = (previous: SessionLoopStatus["loop"]) => {
     if (!previous) return
-    setDraft(previous.prompt ?? "")
-    setAdaptive(previous.mode === "adaptive")
+    if (previous.prompt !== undefined) setDraft(previous.prompt)
+    if (previous.mode) setAdaptive(previous.mode === "adaptive")
     const interval = previous.interval_seconds
     if (interval && previous.mode !== "adaptive") {
       const divisor = intervalUnit(interval)
@@ -52,12 +51,25 @@ export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTo
       setAmount(String(interval / divisor))
     }
   }
+  // Seed a newly opened form from a live receipt, including stops made in chat.
+  // Later status reads must leave the user's unsaved changes alone.
+  let initialized = false
+  createEffect(() => confirmed() ? status() : null, current => {
+    if (!current) return
+    const previous = current.loop
+    if (previous?.state === "scheduled" || previous?.state === "paused") {
+      initialized = false
+      return
+    }
+    if (!initialized) keepTask(previous)
+    initialized = true
+  })
   const apply = async (command: Schedule | "resume" | "stop") => {
     if (disabled() || props.tools.sessionId !== props.sessionId) return
     if (typeof command === "string" ? !active() || (command === "resume" && loop()?.state !== "paused") : active()) return
     setPending(true)
     setError(false)
-    if (command === "stop") keepTask()
+    if (command === "stop") keepTask(loop() ?? null)
     const { sessionId, tools } = props
     const ok = typeof command === "string"
       ? await tools.commands.controlLoop(sessionId, command)
