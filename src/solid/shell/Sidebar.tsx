@@ -856,7 +856,9 @@ export function Sidebar(props: Props) {
             class={cn("mb-0.5 flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
-            <Show when={draggable()}><GripVertical class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /></Show>
+            <Show when={draggable()}>
+              <GripVertical class={cn("size-3.5 shrink-0 text-muted-foreground", rowProps.pending && "invisible")} aria-hidden="true" />
+            </Show>
             <span class="relative flex size-3.5 shrink-0 items-center justify-center">
               <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
               <Show when={unread()}><SidebarUnreadDot besideIcon /></Show>
