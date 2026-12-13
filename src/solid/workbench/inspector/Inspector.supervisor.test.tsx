@@ -86,22 +86,26 @@ const stagedHistory = () => vi.fn(async (id: string, options?: { beforeApply?: (
   if ((options?.beforeApply && !await options.beforeApply()) || (options?.canApply && !options.canApply())) throw new DOMException("History read discarded", "AbortError")
   if (options?.selectOnApply) appStore.setState({ currentSessionId: id, latestActiveSessionId: id })
 })
-it("hydrates persisted history before selecting an idle managed target opened for the first time", async () => {
-  const { select } = await navigation(), history = deferred<void>()
-  const load = vi.fn(async (id: string) => {
-    await history.promise
-    appStore.setState((state) => ({ chats: state.chats.map((chat) => chat.id !== id ? chat : { ...chat,
-      messages: [{ id: "persisted", role: "assistant", type: "text", content: "Saved target history", createdAt: "2026-10-25T00:00:00Z" }] }) }))
+function pendingTargetHistory() {
+  const gate = deferred<void>()
+  const read = vi.spyOn(agentClient, "getHistory").mockImplementation(async (id) => {
+    await gate.promise
+    return { session_id: id, messages: [{ id: "persisted", role: "assistant", content: "x".repeat(1_100_000),
+      created_at: "2026-10-25T00:00:00Z" }] }
   })
-  dispatch(() => appStore.setState({ loadChatHistory: load }))
+  return { ...gate, read }
+}
+
+it("selects an oversized target and commits its persisted history together", async () => {
+  await navigation()
+  const history = pendingTargetHistory()
   let opening!: Promise<boolean>
   await settle(async () => { opening = managed.select!("target") })
-  expect(load).toHaveBeenCalledExactlyOnceWith("target", { throwOnError: true })
-  expect(select).not.toHaveBeenCalled()
+  expect(history.read).toHaveBeenCalledOnce()
   expect(appStore.getState().currentSessionId).toBe(supervisor)
-  await settle(async () => { history.resolve(); await opening })
-  expect(select).toHaveBeenCalledExactlyOnceWith("target")
-  expect(appStore.getState().chats.find((chat) => chat.id === "target")?.messages[0]).toMatchObject({ content: "Saved target history" })
+  await settle(async () => { history.resolve(); expect(await opening).toBe(true) })
+  expect(appStore.getState().currentSessionId).toBe("target")
+  expect(appStore.getState().chats.find((chat) => chat.id === "target")?.messages[0]?.id).toBe("persisted")
 })
 it("does not hydrate or select a late restored target after the user selects another session", async () => {
   const { select } = await navigation(), restored = deferred<boolean>(), load = vi.fn()
@@ -114,22 +118,20 @@ it("does not hydrate or select a late restored target after the user selects ano
   expect(appStore.getState().currentSessionId).toBe("other")
 })
 it("a slow managed history read cannot override a newer user selection", async () => {
-  const { select } = await navigation(), history = deferred<void>(), load = vi.fn(() => history.promise)
-  dispatch(() => appStore.setState({ loadChatHistory: load }))
+  const { select } = await navigation(), history = pendingTargetHistory()
   let opening!: Promise<boolean>
   await settle(async () => { opening = managed.select!("target") })
-  expect(load).toHaveBeenCalledExactlyOnceWith("target", { throwOnError: true })
+  expect(history.read).toHaveBeenCalledOnce()
   dispatch(() => appStore.setState({ currentSessionId: "other" }))
   await settle(async () => { history.resolve(); expect(await opening).toBe(false) })
   expect(select).not.toHaveBeenCalled()
   expect(appStore.getState().currentSessionId).toBe("other")
 })
 it("closing the Inspector retires an unfinished managed navigation before selection", async () => {
-  const { close, select } = await navigation(), history = deferred<void>(), load = vi.fn(() => history.promise)
-  dispatch(() => appStore.setState({ loadChatHistory: load }))
+  const { close, select } = await navigation(), history = pendingTargetHistory()
   let opening!: Promise<boolean>
   await settle(async () => { opening = managed.select!("target") })
-  expect(load).toHaveBeenCalledExactlyOnceWith("target", { throwOnError: true })
+  expect(history.read).toHaveBeenCalledOnce()
   close()
   await settle(async () => { history.resolve(); expect(await opening).toBe(false) })
   expect(select).not.toHaveBeenCalled()
