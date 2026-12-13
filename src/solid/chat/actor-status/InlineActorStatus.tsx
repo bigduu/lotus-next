@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowRight, Bot, Check, ChevronRight, Container, Loader2, Monitor, Server } from "@lucide/solid"
+import { AlertCircle, ArrowRight, Bot, Check, ChevronRight, Container, Monitor, Server } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
 
 import { cn } from "@/lib/utils"
@@ -69,7 +69,7 @@ function InlineActorCard(props: {
         onClick={() => props.onOpen?.(props.id)}
         class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left enabled:cursor-pointer enabled:hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
         <Switch fallback={<AlertCircle class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}>
-          <Match when={status() === "running"}><Loader2 class="size-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" /></Match>
+          <Match when={status() === "running"}><span class="activity-pulse" aria-hidden="true" /></Match>
           <Match when={status() === "error"}><AlertCircle class="size-3.5 shrink-0 text-destructive" aria-hidden="true" /></Match>
           <Match when={status() === "done"}><Check class="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" /></Match>
         </Switch>

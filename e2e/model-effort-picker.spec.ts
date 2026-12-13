@@ -842,7 +842,7 @@ for (const width of [1024, 390]) {
     const workbench = page.locator("#right-workbench")
     // Keep two sortable targets: one tab alone cannot move with ArrowRight.
     await workbench.getByRole("button", { name: "打开工作面板标签页" }).click()
-    await page.getByRole("menuitem", { name: "Review", exact: true }).click()
+    await page.getByRole("menuitem", { name: "审阅", exact: true }).click()
     const switcher = await openFixtureSubagent(page, workbench)
     await switcher.focus()
     const expectTranscript = () => expect(workbench.getByText("Evidence transcript")).toBeAttached()

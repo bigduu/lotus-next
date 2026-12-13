@@ -423,11 +423,11 @@ describe("Solid PermissionModeControl", () => {
     expect(selectedMode()).toBe("bypass"); expect(patch).not.toHaveBeenCalled()
   })
 
-  it("localizes risk and error text while keeping all three explicit mode names", async () => {
+  it("localizes risk and error text with plain permission mode names", async () => {
     await changeLocale("zh-CN")
-    await mount(); await choose("auto")
-    expect(selector().getAttribute("aria-label")).toBe("权限模式 · Default")
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("为当前会话启用 Auto？")
-    expect(button("启用 Auto")).toBeTruthy(); expect(button("取消")).toBeTruthy()
+    await mount(); await choose("不再询问")
+    expect(selector().getAttribute("aria-label")).toBe("权限模式 · 按需确认")
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("允许这个会话跳过所有确认？")
+    expect(button("跳过所有确认")).toBeTruthy(); expect(button("取消")).toBeTruthy()
   })
 })

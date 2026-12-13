@@ -417,27 +417,27 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   await page.getByRole("button", { name: "系统设置", exact: true }).click();
   const settings = settingsSurface(page);
   await selectSettingsCategory(settings, "model-limits", "对话与回复长度");
-  const output = settings.getByRole("combobox", { name: "fixture-model 最大输出" });
-  const expandOutput = settings.getByRole("button", { name: "展开fixture-model 最大输出选项" });
+  const output = settings.getByRole("combobox", { name: "fixture-model 单次回复上限" });
+  const expandOutput = settings.getByRole("button", { name: "展开fixture-model 单次回复上限选项" });
   const save = settings.getByRole("button", { name: "保存", exact: true });
   const observedRow = settings.getByRole("listitem").filter({ hasText: "observed-model" });
-  const observedContext = observedRow.getByRole("combobox", { name: "observed-model 上下文窗口" });
-  const observedOutput = observedRow.getByRole("combobox", { name: "observed-model 最大输出" });
+  const observedContext = observedRow.getByRole("combobox", { name: "observed-model 对话容量" });
+  const observedOutput = observedRow.getByRole("combobox", { name: "observed-model 单次回复上限" });
 
   const guide = settings.getByText("这些数值有什么用？")
-  await expect(settings.getByText(/兼容回退/)).toBeHidden()
+  await expect(settings.getByText(/无法获取模型设置时/)).toBeHidden()
   await guide.click()
-  const fallbackLimits = settings.getByText(/兼容回退/);
+  const fallbackLimits = settings.getByText(/无法获取模型设置时/);
   await expect(fallbackLimits).toContainText("475K");
-  await expect(fallbackLimits).toContainText("最大输出 自动");
+  await expect(fallbackLimits).toContainText("单次回复上限 自动");
   await guide.click()
   for (const [model, window] of [["provider-model", "200K"], ["reported-475k", "475K"], ["unavailable-model", "—"]]) {
     const row = settings.getByRole("listitem").filter({ hasText: model })
     await expect(row).toContainText(window)
     await expect(row.getByRole("combobox")).toHaveCount(0)
   }
-  await expect(settings.getByRole("combobox", { name: "fixture-model 上下文窗口" })).toHaveValue("256K");
-  await expect(settings.getByText("生效窗口 192K", { exact: true })).toBeVisible();
+  await expect(settings.getByRole("combobox", { name: "fixture-model 对话容量" })).toHaveValue("256K");
+  await expect(settings.getByText("实际容量 192K", { exact: true })).toBeVisible();
   await expect(output).toHaveValue("32K");
   await expect(observedRow.getByText("跟随默认")).toBeVisible();
   await expect(observedRow).toContainText("475K（回退值）")
@@ -454,7 +454,7 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   await expect(observedContext).toHaveValue("475K");
   await expect(observedOutput).toHaveValue("");
   await expect(observedOutput).toHaveAttribute("placeholder", "自动");
-  await expect(observedRow.getByText("当前生效窗口 475K（回退值）", { exact: true })).toBeVisible();
+  await expect(observedRow.getByText("当前容量 475K（回退值）", { exact: true })).toBeVisible();
   await observedContext.fill("128K");
   await expect(observedContext).toHaveAttribute("aria-expanded", "false");
   await save.click();
@@ -465,7 +465,7 @@ test("model limits show effective windows and preserve automatic and fixed outpu
     max_output_tokens: null,
   };
   expect(modelLimits).toEqual([fixed, automatic]);
-  await expect(observedRow.getByText("生效窗口 128K", { exact: true })).toBeVisible();
+  await expect(observedRow.getByText("实际容量 128K", { exact: true })).toBeVisible();
 
   await expandOutput.click();
   await expect(page.getByRole("option", { name: /^32K/ })).toBeVisible();

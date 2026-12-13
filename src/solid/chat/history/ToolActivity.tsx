@@ -88,7 +88,7 @@ function FileChange(props: { payload: FileChangeResultPayload }) {
         }>
           <button type="button" class="min-w-0 flex-1 truncate text-left font-mono text-[11px] text-primary hover:underline"
             title={props.payload.file_path} aria-label={text("view_in_review_93af0688", { v0: fileName() })}
-            onClick={() => review?.(props.payload)}>{fileName()} · Review</button>
+            onClick={() => review?.(props.payload)}>{fileName()} · {text("workbench_review")}</button>
         </Show>
         <span class="shrink-0 text-[11px]">
           <span class="text-green-600 dark:text-green-400">+{stats().added}</span>{" "}

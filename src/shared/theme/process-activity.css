@@ -50,3 +50,48 @@ body[data-vdi-safe="true"] .process-activity-shimmer { color: var(--foreground);
   }
 }
 @keyframes thinking-orbit { to { rotate: 1turn; } }
+
+/* The core stays still and readable. Only its soft outer ring breathes. */
+.activity-pulse, .task-flow {
+  color: color-mix(in srgb, var(--activity-tone), #5295f4 72%);
+}
+.activity-pulse {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: .875rem;
+  height: .875rem;
+  vertical-align: middle;
+}
+.activity-pulse::before, .activity-pulse::after {
+  content: "";
+  grid-area: 1 / 1;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.activity-pulse::after { opacity: .16; transform: scale(1.65); }
+.task-flow { display: none; }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"]) .activity-pulse::after {
+    animation: activity-breathe 3.6s ease-in-out infinite;
+  }
+  body:not([data-vdi-safe="true"]) .task-flow {
+    display: inline;
+    animation: task-flow 3.6s ease-in-out infinite;
+  }
+  @keyframes activity-breathe {
+    0%, 32%, 100% { opacity: .12; transform: scale(1.55); }
+    62% { opacity: .24; transform: scale(2.25); }
+  }
+  @keyframes task-flow {
+    0% { opacity: 0; stroke-dashoffset: 16; }
+    16%, 44% { opacity: .88; }
+    62%, 100% { opacity: 0; stroke-dashoffset: -102; }
+  }
+}
+@media (forced-colors: active) {
+  .activity-pulse::before { background: CanvasText; }
+}

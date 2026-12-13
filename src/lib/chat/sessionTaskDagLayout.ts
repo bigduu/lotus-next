@@ -2,9 +2,13 @@ import type { TaskItem } from "@services/chat/AgentService"
 
 export const taskNodeWidth = 188
 export const taskNodeHeight = 80
-const rowGap = 42
+// A marker starts at the shaft endpoint, independent of the selected stroke width.
+export const taskArrowLength = 8
+const arrowGap = 2
+const straight = 6
+const rowGap = 54
 const rowSpacing = taskNodeHeight + rowGap
-const columnSpacing = taskNodeWidth + 14
+const columnGap = 14
 const laneSpacing = 14
 const padding = 12
 
@@ -36,7 +40,16 @@ function rankTasks(ids: readonly string[], edges: readonly TaskEdge[]) {
   return ready.length === ids.length ? ranks : null
 }
 
-export function layoutSessionTaskDag(items: readonly TaskItem[]) {
+/** Keep only direct relationships, in plan order. Do not infer edges across hidden tasks. */
+export function relatedTasks(items: readonly TaskItem[], task: TaskItem) {
+  const ids = new Set(task.depends_on)
+  ids.add(task.id)
+  if (task.parent_id) ids.add(task.parent_id)
+  return items.filter((item) =>
+    ids.has(item.id) || item.parent_id === task.id || item.depends_on?.includes(task.id))
+}
+
+export function layoutSessionTaskDag(items: readonly TaskItem[], availableWidth = Infinity) {
   const ids = items.map((item) => item.id)
   const prerequisites = new Map(items.map((item) => [item.id, new Set(item.depends_on)]))
   const dependencies: TaskEdge[] = []
@@ -80,6 +93,10 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
     row.push(id)
   }
   const maxColumns = rows.reduce((largest, row) => Math.max(largest, row.length), 1)
+  // Use the panel width before scaling text. The same geometry drives cards and ports.
+  const space = availableWidth - padding * 2 - lanesWidth - (maxColumns - 1) * columnGap
+  const nodeWidth = Math.max(124, Math.min(taskNodeWidth, Math.floor(space / maxColumns)))
+  const columnSpacing = nodeWidth + columnGap
   const positions = new Map<string, { x: number; y: number }>()
   rows.forEach((row, rank) => {
     row.forEach((id, column) => positions.set(id, {
@@ -115,13 +132,14 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
     entries.sort((a, b) => a.target - b.target)
     entries.forEach(({ line, start }, index) => {
       const node = positions.get(start ? line.start : line.end)!
-      const x = node.x + 8 + (taskNodeWidth - 16) * (index + 1) / (entries.length + 1)
+      const x = node.x + 8 + (nodeWidth - 16) * (index + 1) / (entries.length + 1)
       if (start) line.x1 = x
       else line.x2 = x
     })
   }
 
   return {
+    nodeWidth,
     positions,
     edges: lines.map((line) => {
       const { edge, laneX, x1, x2 } = line
@@ -132,17 +150,30 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
         return { ...edge, path: `M ${x1} ${start.y} V ${gutter} H ${x2} V ${end.y}` }
       }
       const y1 = start.y + taskNodeHeight
-      const y2 = end.y - (edge.kind === "dependency" ? 2 : 0)
+      const y2 = end.y - (edge.kind === "dependency" ? taskArrowLength + arrowGap : 0)
+      // Approach the base of the arrow from directly above, even after a wide bend.
+      const shaft = `L ${x2} ${y2}`
       if (laneX !== undefined) {
-        // Keep departure and arrival segments in opposite halves of the gap.
-        // A lane is never shared by two lines touching the same rank.
-        const offset = 10 + (rowGap / 2 - 10) * edgeLanes.get(edge)! / laneEnds.length
-        return { ...edge, path: `M ${x1} ${y1} V ${y1 + offset} H ${laneX} V ${end.y - offset} H ${x2} V ${y2}` }
+        // Round the four corners without taking space from the terminal shaft.
+        // Departures and arrivals occupy separate channels in the gap between rows.
+        const r = 6
+        const inset = straight + r
+        const offset = inset + (rowGap / 2 - inset - (taskArrowLength + arrowGap) / 2) * edgeLanes.get(edge)! / laneEnds.length
+        const out = y1 + offset
+        const into = y2 - offset
+        const path = [
+          `M ${x1} ${y1} V ${out - r} Q ${x1} ${out} ${x1 - r} ${out}`,
+          `H ${laneX + r} Q ${laneX} ${out} ${laneX} ${out + r}`,
+          `V ${into - r} Q ${laneX} ${into} ${laneX + r} ${into}`,
+          `H ${x2 - r} Q ${x2} ${into} ${x2} ${into + r}`, shaft,
+        ].join(" ")
+        return { ...edge, path }
       }
-      const bend = (y1 + y2) / 2
-      return { ...edge, path: `M ${x1} ${y1} C ${x1} ${bend}, ${x2} ${bend}, ${x2} ${y2}` }
+      const bend = (y2 - y1 - straight * 2) * 0.72
+      const path = `M ${x1} ${y1} V ${y1 + straight} C ${x1} ${y1 + straight + bend}, ${x2} ${y2 - straight - bend}, ${x2} ${y2 - straight} ${shaft}`
+      return { ...edge, path }
     }),
-    width: padding * 2 + lanesWidth + taskNodeWidth + (maxColumns - 1) * columnSpacing,
+    width: padding * 2 + lanesWidth + nodeWidth + (maxColumns - 1) * columnSpacing,
     height: padding * 2 + taskNodeHeight + Math.max(0, rows.length - 1) * rowSpacing,
   }
 }

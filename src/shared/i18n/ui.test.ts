@@ -259,8 +259,8 @@ describe("English UI localization", () => {
 
   it.each([
     ["en-US", "Default", "Bypass", "Auto"],
-    ["zh-CN", "默认", "跳过审批", "自动"],
-    ["zh-TW", "預設", "略過審批", "自動"],
+    ["zh-CN", "按需确认", "仅强制确认", "不再询问"],
+    ["zh-TW", "按需確認", "僅強制確認", "不再詢問"],
     ["ja-JP", "既定", "通常の承認を省略", "自動"],
     ["fr-FR", "Par défaut", "Ignorer les demandes courantes", "Automatique"],
     ["hi-IN", "डिफ़ॉल्ट", "सामान्य अनुरोध छोड़ें", "स्वचालित"],
@@ -319,7 +319,7 @@ describe("English UI localization", () => {
 
   it.each([
     ["en-US", "Unsaved draft", "Saved, window unverified", "Current effective window 72K", "Safety margin (tokens)"],
-    ["zh-CN", "未保存的草稿", "已保存，窗口待确认", "当前生效窗口 72K", "安全余量（Token）"],
+    ["zh-CN", "未保存的草稿", "已保存，容量待确认", "当前容量 72K", "预留空间（Token）"],
     ["zh-TW", "未儲存的草稿", "已儲存，視窗待確認", "目前生效的視窗 72K", "安全餘量（Token）"],
     ["ja-JP", "未保存の下書き", "保存済み・ウィンドウ未確認", "現在の有効ウィンドウ 72K", "安全マージン（トークン）"],
     ["fr-FR", "Brouillon non enregistré", "Enregistré, fenêtre non vérifiée", "Fenêtre effective actuelle 72K", "Marge de sécurité (jetons)"],

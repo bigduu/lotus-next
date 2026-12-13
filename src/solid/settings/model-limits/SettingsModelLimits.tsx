@@ -252,7 +252,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
           <Show when={fallback()}>{(defaults) =>
             <div class="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
               {text("model_limits_compatibility_fallback")}
-              {" · "}{text("context_window_bb074b86")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_context_tokens)}</span>
+              {" · "}{text("model_limits_context_limit")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_context_tokens)}</span>
               {" · "}{text("max_output_d6601037")} <span class="font-medium text-foreground"><Show when={defaults().max_output_tokens} fallback={automatic()}>{(tokens) => formatTokenCount(tokens())}</Show></span>
               {" · "}{text("safety_margin_40253c60")} <span class="font-medium text-foreground">{formatTokenCount(defaults().safety_margin)}</span>
             </div>
@@ -322,7 +322,7 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
               <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                 <Show when={row().customized || isDraft()} fallback={<>
                   <span>{text("follow_defaults_a44f9f9f")}</span>
-                  <span title={effective()?.provider}>{text("context_window_bb074b86")} {effectiveContext() ?? "—"}</span>
+                  <span title={effective()?.provider}>{text("model_limits_context_limit")} {effectiveContext() ?? "—"}</span>
                 </>}>
                   <Badge class="max-w-full whitespace-normal" variant={status().variant}>{text(status().label)}</Badge>
                 </Show>
@@ -374,8 +374,12 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
               <div>
                 <p>{text("safety_margin_40253c60")}</p>
                 <Input class="h-8 text-xs" aria-label={text("safety_margin_b3945952", { v0: model() })}
+                  aria-describedby={row().id + "-reserve-hint"}
                   inputmode="decimal" placeholder={automatic()} value={row().safety_margin} disabled={disabled()}
                   onInput={(event) => update(row().id, { safety_margin: event.currentTarget.value })} />
+                <p id={row().id + "-reserve-hint"} class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {text("limits_reserve_hint")}
+                </p>
               </div>
             </div>
           </Show>

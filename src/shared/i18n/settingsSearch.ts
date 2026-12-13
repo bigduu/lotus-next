@@ -5,7 +5,7 @@ export const settingsSearchTerms = {
   notifications: ["notifications", "alerts", "通知", "提醒"],
   providers: ["providers", "model", "models", "apikey", "api密钥", "api密鑰", "api秘钥", "模型", "提供方", "提供商", "供应商", "供應商", "服务商"],
   "config-share": ["configuration sharing", "import", "export", "配置分享", "导入", "导出"],
-  "model-limits": ["model limits", "context", "tokens", "模型限额", "模型限制", "模型", "上下文", "回复长度", "最大输出", "安全余量"],
+  "model-limits": ["model limits", "context", "tokens", "模型限额", "模型限制", "模型", "上下文", "回复长度", "对话容量", "预留空间", "单次回复", "最大输出", "安全余量"],
   retry: ["network retry", "网络重试"],
   mcp: ["mcp"],
   clusters: ["clusters", "nodes", "集群", "节点"],

@@ -180,6 +180,7 @@ it("shows the running indicator for work in flight even when the backend reports
   const indicator = () => view.row("s").querySelector("[data-session-running]")
   expect(indicator()).not.toBeNull()
   expect(indicator()?.getAttribute("aria-hidden")).toBe("true")
+  expect(indicator()?.querySelector(".activity-pulse")).not.toBeNull()
   const button = view.row("s").querySelector("button")!
   expect(button.textContent).toBe("s")
   expect(button.firstElementChild?.contains(indicator())).toBe(true)
@@ -188,6 +189,7 @@ it("shows the running indicator for work in flight even when the backend reports
   setState({ running: false, isRunning: true })
   flush()
   expect(indicator()).toBeNull()
+  expect(view.row("s").querySelector(".activity-pulse")).toBeNull()
 
   setState({ isRunning: true })
   flush()

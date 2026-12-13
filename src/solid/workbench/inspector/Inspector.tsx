@@ -38,7 +38,7 @@ export interface InspectorProps {
 
 const taskStatus = {
   pending: { icon: "○", class: "text-muted-foreground", label: "session_task_dag_pending" },
-  in_progress: { icon: "◐", class: "text-primary", label: "ticket_in_progress_5026a63b" },
+  in_progress: { icon: "", class: "activity-pulse", label: "ticket_in_progress_5026a63b" },
   completed: { icon: "✓", class: "text-emerald-500", label: "completed_f28461bb" },
   blocked: { icon: "!", class: "text-destructive", label: "session_task_dag_blocked" },
   skipped: { icon: "–", class: "text-muted-foreground", label: "skipped_71e95b28" },
@@ -162,7 +162,7 @@ function InspectorContent(props: InspectorProps) {
           </button>
         </h3>
         <Show when={evaluation()?.isEvaluating}>
-          <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="size-1.5 animate-pulse rounded-full bg-primary" />{text("evaluating_task_progress_602a2eb0")}</p>
+          <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="activity-pulse" aria-hidden="true" />{text("evaluating_task_progress_602a2eb0")}</p>
         </Show>
         <Show when={visibleTasks().length}>
           <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={visibleTasks()} keyed={(task) => task.id}>{(task) => {
@@ -187,7 +187,7 @@ function InspectorContent(props: InspectorProps) {
           <div class="flex items-center justify-between gap-2">
             <h3 class="inspector-label"><FileDiff aria-hidden="true" />{text("file_changes_4d016b2f")}</h3>
             <Show when={props.onOpenReview}>
-              <button type="button" onClick={() => props.onOpenReview?.()} class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-2 text-xs text-primary hover:bg-accent">Review<ArrowRight class="size-3" /></button>
+              <button type="button" onClick={() => props.onOpenReview?.()} class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-2 text-xs text-primary hover:bg-accent">{text("workbench_review")}<ArrowRight class="size-3" /></button>
             </Show>
           </div>
           <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>

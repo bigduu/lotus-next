@@ -14,9 +14,9 @@ const labelsByLocale = {
   "zh-CN": {
     menu: "菜单", settings: "系统设置", general: "通用", limits: "对话与回复长度",
     add: "新增模型", pattern: "模型匹配串", required: "模型匹配串不能为空",
-    context: "上下文窗口", margin: "安全余量（Token）", marginHeading: "安全余量（Token）",
+    context: "对话容量", margin: "预留空间（Token）", marginHeading: "预留空间（Token）",
     save: "保存", saved: "已保存", draft: "未保存的草稿", overridden: "已覆盖",
-    unverified: "已保存，窗口待确认", effective: "生效窗口", current: "当前生效窗口",
+    unverified: "已保存，容量待确认", effective: "实际容量", current: "当前容量",
   },
 } as const
 
