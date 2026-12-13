@@ -7,11 +7,11 @@ const labels = {
     settings: "System Settings", menu: "Menu", permissions: "Permission",
     summary: "Choose a default for new sessions and manage additional rules for tool approvals.",
     newSessions: "Default permissions for new sessions",
-    modes: ["Default", "Bypass", "Auto"],
+    modes: ["Use policy", "Forced only", "Skip prompts"],
     effects: [
       "Use Bamboo’s approval policy, which can ask before dangerous operations.",
       "Skip ordinary approvals. Mandatory confirmations still apply.",
-      "Run without approval prompts. Hard denials still apply.",
+      "Skip all prompts, including mandatory confirmations. Hard denials still apply.",
     ],
     empty: "No additional approval rules. Each session still follows its permission mode and built-in policies.",
     failed: "Could not save. Please try again.",
@@ -24,7 +24,7 @@ const labels = {
     effects: [
       "沿用 Bamboo 的审批策略。危险操作可能需要确认。",
       "跳过常规审批。强制确认规则仍然生效。",
-      "不弹出审批提示。硬性拒绝策略仍然生效。",
+      "跳过所有审批提示，包括强制确认。硬性拒绝策略仍然生效。",
     ],
     empty: "暂无附加审批规则。每个会话仍遵循自己的权限模式和内置策略。",
     failed: "保存失败，请重试",

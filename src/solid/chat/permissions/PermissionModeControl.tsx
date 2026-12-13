@@ -1,6 +1,7 @@
 import { ShieldAlert } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, onSettled, Show } from "solid-js"
 import type { TOptions } from "i18next"
+import { permissionModes } from "@shared/i18n/permissionModes"
 import i18n from "@shared/i18n/runtime"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -15,11 +16,9 @@ import { Select } from "../../ui/select"
 
 function createPermissionOptions() {
   const ui = createUiText()
-  return createMemo(() => [
-    { value: "default", label: ui("settings_permission_mode_default") },
-    { value: "bypass", label: ui("settings_permission_mode_bypass") },
-    { value: "auto", label: ui("settings_permission_mode_auto") },
-  ])
+  return createMemo(() => permissionModes.map(({ value, label, hint }) => ({
+    value, label: ui(label), description: ui(hint),
+  })))
 }
 
 const controlClass = cn(composerControlClassName,
@@ -31,13 +30,15 @@ function createPermissionText() {
 }
 
 export function NewSessionPermissionControl() {
+  const ui = createUiText()
   const text = createPermissionText()
   const draftOptions = createPermissionOptions()
   const mode = createStoreSelector(newSessionPermissionStore, (state) => state.mode)
   onSettled(() => { void newSessionPermissionStore.getState().refresh() })
   return (
     <div class="flex min-w-0 items-center" data-permission-scope="new-session" title={text(`help.${mode()}`)}>
-      <Select selectOnly includeValueInLabel options={draftOptions()} label={text("label")} value={mode()} size="sm" placement="top-start"
+      <Select selectOnly openOnType includeValueInLabel options={draftOptions()} listDescription={ui("permission_scope_next")}
+        label={text("label")} value={mode()} size="sm" placement="top-start"
         leadingIcon={<ShieldAlert aria-hidden="true" class={cn("size-4 shrink-0", mode() === "auto" ? "text-amber-500" : "text-muted-foreground")} />}
         class={cn(controlClass, mode() === "auto" && "text-amber-700 dark:text-amber-400")}
         onValueChange={(value) => {
@@ -49,6 +50,7 @@ export function NewSessionPermissionControl() {
 }
 
 export function PermissionModeControl(props: { sessionId: string; title: string }) {
+  const ui = createUiText()
   const text = createPermissionText()
   const options = createPermissionOptions()
   const id = createUniqueId()
@@ -79,7 +81,9 @@ export function PermissionModeControl(props: { sessionId: string; title: string 
   return (
     <section ref={(element) => { control = element }} data-variant="composer" aria-label={text("section")}
       title={[help(), error()].filter(Boolean).join(" ")} class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-      <Select selectOnly includeValueInLabel options={options()} label={text("label")} value={confirmed() ? mode() ?? "" : ""} size="sm" placement="top-start"
+      <Select selectOnly openOnType includeValueInLabel options={options()}
+        listDescription={ui(inherits() ? "permission_scope_supervisor" : "permission_scope_session")}
+        label={text("label")} value={confirmed() ? mode() ?? "" : ""} size="sm" placement="top-start"
         leadingIcon={<ShieldAlert aria-hidden="true" class={cn("size-4 shrink-0", confirmed() && mode() === "auto" ? "text-amber-500" : "text-muted-foreground")} />}
         placeholder={text(request()?.status === "unsupported" ? "unavailable" : busy() ? "loading" : "unconfirmed")}
         class={cn(controlClass, "disabled:opacity-70", confirmed() && mode() === "auto" && "text-amber-700 dark:text-amber-400")}

@@ -14,8 +14,8 @@ for (const locale of ["en-US", "zh-CN"]) {
     const english = locale === "en-US"
     const permission = page.getByRole("combobox", { name: english ? /^Permission mode · .+$/ : /^权限模式 · .+$/ })
     await expect(permission).toBeEnabled()
-    await expect(permission).toHaveAccessibleName(english ? "Permission mode · Default" : "权限模式 · 按需确认")
-    await expect(permission).toHaveText(english ? "Default" : "按需确认")
+    await expect(permission).toHaveAccessibleName(english ? "Permission mode · Use policy" : "权限模式 · 按需确认")
+    await expect(permission).toHaveText(english ? "Use policy" : "按需确认")
     await expect(permission).toHaveAttribute("data-slot", "select-trigger")
     await expect(permission).toHaveAttribute("aria-haspopup", "listbox")
     await permission.focus()
@@ -23,12 +23,20 @@ for (const locale of ["en-US", "zh-CN"]) {
     const options = page.getByRole("listbox")
     await expect(options).toBeVisible()
     await expect(options.locator("..")).toHaveClass(/bg-popover/)
-    await expect(options.getByRole("option")).toHaveText(english ? ["Default", "Bypass", "Auto"] : ["按需确认", "仅强制确认", "不再询问"])
+    await expect(options).toHaveAccessibleDescription(english ? "This session" : "当前会话")
+    const labels = english ? ["Use policy", "Forced only", "Skip prompts"] : ["按需确认", "仅强制确认", "不再询问"]
+    const hints = english ? [/approval policy/, /Mandatory confirmations/, /Hard denials/] : [/审批策略/, /强制确认规则/, /硬性拒绝/]
+    await expect(options.getByRole("option")).toHaveCount(3)
+    for (const [index, label] of labels.entries()) {
+      const option = options.getByRole("option", { name: label, exact: true })
+      await expect(option.getByText(hints[index])).toBeVisible()
+      await expect(option).toHaveAccessibleDescription(hints[index])
+    }
     await testInfo.attach(`permission-options-${locale}`, { body: await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`permission-options-${locale}.png`) }), contentType: "image/png" })
     await page.keyboard.press("Escape")
     await expect(options).toHaveCount(0)
     await expect(permission).toBeFocused()
-    await expect(permission).toHaveText(english ? "Default" : "按需确认")
+    await expect(permission).toHaveText(english ? "Use policy" : "按需确认")
     const icon = page.getByRole("button", { name: english ? "About Ultra orchestration" : "查看 Ultra 编排说明", exact: true })
     await expect(icon).toHaveCount(0)
     await expect(page.getByRole("status").filter({ hasText: english ? "Server confirmed standard mode" : "服务器已确认普通模式" })).toHaveCount(1)
