@@ -196,3 +196,21 @@ it("shows the running indicator for work in flight even when the backend reports
   flush()
   expect(indicator()).toBeNull()
 })
+
+it("only separates a generated run time for a scheduled session and follows renames", () => {
+  const title = "Daily (2026-12-12T07:29:59.316602+00:00)"
+  const [item, setItem] = createSignal(chat("a", { title }))
+  const { row } = mount(() => <SessionRow chat={item()} active={false} unread={false} {...actions} />)
+  expect(row("a").querySelector("[data-session-title]")?.textContent).toBe(title)
+  expect(row("a").querySelector("time")).toBeNull()
+  setItem(chat("a", { title, createdByScheduleId: "daily" }))
+  flush()
+  expect(row("a").querySelector("[data-session-title]")?.textContent).toBe("Daily")
+  expect(row("a").querySelector("time")?.getAttribute("datetime")).toBe("2026-12-12T07:29:59.316602+00:00")
+  expect(row("a").querySelector("button")?.getAttribute("aria-label")).toContain("2026")
+  setItem(chat("a", { title: "Renamed", createdByScheduleId: "daily" }))
+  flush()
+  expect(row("a").querySelector("time")).toBeNull()
+  expect(row("a").querySelector("button")?.getAttribute("aria-label")).toBeNull()
+  expect(row("a").querySelector("[data-session-title]")?.textContent).toBe("Renamed")
+})

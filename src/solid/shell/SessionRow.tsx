@@ -2,6 +2,7 @@ import { AlertCircle, Check, Copy, List, MoreHorizontal, Pencil, Pin, PinOff, Ro
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { ChatItem } from "@shared/types/chatMessages"
+import { sessionRunTitle } from "@/lib/sessionRunTitle"
 import { cn } from "@/lib/utils"
 import type { CheckoutMergeState } from "@/lib/worktreeMergeState"
 import { SIDEBAR_SESSION_DRAG_TYPE, type ProjectSidebarSection } from "@/lib/projectSidebarPreferences"
@@ -17,7 +18,7 @@ import {
 import { createSidebarContextMenu } from "./createSidebarContextMenu"
 import { createSessionTitleMotion } from "./createSessionTitleMotion"
 import { SessionRunningIndicator } from "./SessionRunningIndicator"
-import { createUiText } from "./uiText"
+import { createUiLocale, createUiText } from "./uiText"
 import { WorktreeStateBadge, worktreeStateLabel } from "./WorktreeStateBadge"
 
 const actionsButtonClass = [
@@ -82,6 +83,8 @@ export function SessionRow(props: {
       if (button.isConnected && (active === previous || active === button.ownerDocument.body)) button.focus({ preventScroll: true })
     })
   }
+  const locale = createUiLocale()
+  const runTitle = createMemo(() => props.chat.createdByScheduleId ? sessionRunTitle(props.chat.title, locale()) : undefined)
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let internalPointer = false
@@ -180,6 +183,8 @@ export function SessionRow(props: {
           aria-checked={props.selection ? (props.selection.checked ? "true" : "false") : undefined}
           aria-current={!props.selection && props.active ? "page" : undefined}
           aria-describedby={description()}
+          title={runTitle()?.label}
+          aria-label={runTitle()?.label}
           onClick={(event) => {
             if (props.selection) {
               props.selection.toggle()
@@ -216,7 +221,12 @@ export function SessionRow(props: {
             </Show>
           </span>
           <span class="min-w-0 flex-1">
-            <span ref={animateTitle} data-session-title="" class="block truncate">{props.chat.title || text("new_session_c57c30bc")}</span>
+            <span class="flex items-center gap-1.5">
+              <span ref={animateTitle} data-session-title="" class="flex-1 truncate">{runTitle()?.name || props.chat.title || text("new_session_c57c30bc")}</span>
+              <Show when={runTitle()}>{(run) => (
+                <time datetime={run().datetime} class="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{run().clock}</time>
+              )}</Show>
+            </span>
             <Show when={props.active && props.mergeState}>{(merge) => (
               <span aria-hidden="true" class="line-clamp-2 wrap-anywhere text-xs font-normal text-muted-foreground">{worktreeStateLabel(merge(), text)}</span>
             )}</Show>

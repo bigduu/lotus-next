@@ -1,12 +1,13 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { GitBranch, RefreshCw } from "@lucide/solid"
 
+import { sessionRunTitle } from "@/lib/sessionRunTitle"
 import { appStore } from "@shared/store/appStore/state"
 import { getErrorMessage } from "@services/api/errors"
 import { projectService } from "@services/project"
 import { worktreeService, type GitWorktree, type ProjectWorktrees, type WorktreePreferences } from "@services/workspace/WorktreeService"
 
-import { createUiText } from "../shell/uiText"
+import { createUiLocale, createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
@@ -30,6 +31,7 @@ const usableRepositories = (inventory: ProjectWorktrees | null) => inventory?.re
 
 export function WorktreeManager(props: WorktreeManagerProps) {
   const text = createUiText()
+  const locale = createUiLocale()
   const projects = createStoreSelector(appStore, (state) => state.projects)
   const [projectId, setProjectId] = createSignal("")
   const [preferences, setPreferences] = createSignal<WorktreePreferences | null>(null)
@@ -316,11 +318,21 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                       <div class="flex flex-wrap gap-1">
                         <For each={entry().sessions} keyed={(session) => session.id} fallback={
                           <span class="text-xs text-muted-foreground">{text("worktrees_no_sessions")}</span>
-                        }>{(session) => (
-                          <Button variant="ghost" size="sm" disabled={busy()} onClick={() => props.onSession(session().id)}>
-                            {session().title || session().id}{session().active ? ` · ${text("worktrees_active_session")}` : ""}
-                          </Button>
-                        )}</For>
+                        }>{(session) => {
+                          // The inventory only supplies id, title and activity. Format a literal UTC
+                          // suffix here without claiming the session was created by a schedule.
+                          const run = createMemo(() => sessionRunTitle(session().title, locale()))
+                          return (
+                            <Button variant="ghost" size="sm" class="h-auto min-h-8 max-w-full flex-wrap justify-start py-1"
+                              title={run()?.label || session().title || session().id} disabled={busy()} onClick={() => props.onSession(session().id)}>
+                              <span class="truncate">{run()?.name || session().title || session().id}</span>
+                              <Show when={run()}>{(item) => (
+                                <time datetime={item().datetime} class="whitespace-normal text-xs font-normal tabular-nums text-muted-foreground">{item().full}</time>
+                              )}</Show>
+                              {session().active ? ` · ${text("worktrees_active_session")}` : ""}
+                            </Button>
+                          )
+                        }}</For>
                       </div>
                     </article>
                   )}</For>
