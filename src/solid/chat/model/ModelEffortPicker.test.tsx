@@ -230,15 +230,16 @@ describe("ModelEffortPicker effort", () => {
     expect(range().value).toBe("0")
   })
 
-  it("keeps Ultra preview and confirmation compact without an explanatory footer", () => {
+  it("explains the preview and waits for Ultra confirmation", () => {
     const picker = renderPicker({ value: "max", allowUltra: true, thinkingMode: "standard" })
     expect(picker.trigger().textContent).not.toContain("Ultra")
     open(picker.trigger())
-    expect(document.querySelector('.model-effort-panel p[aria-hidden]')).toBeNull()
+    const help = () => document.querySelector('.model-effort-panel [aria-live]')!.textContent
+    expect(help()).toContain("请求模型使用最高推理档。")
     pointerEvent(range(), "pointerdown")
     changeInput(range(), "7")
     expect(picker.props.onChange).not.toHaveBeenCalled()
-    expect(document.querySelector('.model-effort-panel p[aria-hidden]')).toBeNull()
+    expect(help()).toContain("主动调度 SubAgent")
     const meteors = [...document.querySelectorAll<HTMLElement>(".effort-meteors i")]
     expect(meteors).toHaveLength(3)
     expect(new Set(meteors.map((item) => item.style.animationDuration)).size).toBe(3)
@@ -248,10 +249,30 @@ describe("ModelEffortPicker effort", () => {
     expect(picker.props.onChange).toHaveBeenCalledExactlyOnceWith("ultra")
     picker.rerender({ thinkingMode: "ultra" })
     expect(picker.trigger().title).toContain("Ultra")
-    expect(document.querySelector('.model-effort-panel p[aria-hidden]')).toBeNull()
+    expect(help()).toContain("主动调度 SubAgent")
     picker.rerender({ thinkingMode: "standard" })
-    expect(document.querySelector('.model-effort-panel p[aria-hidden]')).toBeNull()
+    expect(help()).toContain("请求模型使用最高推理档。")
     expect(document.querySelector(".effort-meteors")).toBeNull()
+  })
+
+  it("lists only current levels and never commits unconfirmed or disabled choices", () => {
+    const picker = renderPicker({ value: "medium", allowUltra: true, thinkingMode: null })
+    open(picker.trigger())
+    const levels = [...document.querySelectorAll<HTMLButtonElement>(".model-effort-panel button")]
+      .find(button => button.textContent === "全部档位")!
+    interact(() => levels.click())
+    const choices = () => [...document.querySelectorAll<HTMLButtonElement>("[data-effort-option]")]
+    expect(choices()).toHaveLength(8)
+    expect(choices().every(button => button.getAttribute("aria-disabled") === "true" && button.getAttribute("aria-pressed") === "false")).toBe(true)
+    interact(() => choices()[7]!.click())
+    expect(picker.props.onChange).not.toHaveBeenCalled()
+    picker.rerender({ allowUltra: false, disabled: true })
+    expect(choices()).toHaveLength(7)
+    expect(choices().every(button => button.getAttribute("aria-disabled") === "true")).toBe(true)
+    picker.rerender({ disabled: false })
+    interact(() => choices()[0]!.click())
+    expect(picker.props.onChange).toHaveBeenCalledExactlyOnceWith("auto")
+    expect(range().value).toBe("3")
   })
 
   it("exposes product Ultra only to the root and preserves its separate ordinary effort", () => {

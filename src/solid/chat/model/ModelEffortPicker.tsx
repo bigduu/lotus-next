@@ -27,6 +27,8 @@ const accents: Record<ThinkingPickerSelection, string> = {
 }
 const adjustmentKeys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"]
 
+type PickerPage = "effort" | "models" | "levels"
+
 interface ModelGroup { provider: string; label: string; models: string[] }
 
 export function ModelEffortPicker(props: {
@@ -47,11 +49,12 @@ export function ModelEffortPicker(props: {
   const text = createUiText()
   const pickerId = createUniqueId()
   const [open, setOpen] = createSignal(false)
-  const [page, setPage] = createSignal<"effort" | "models">("effort")
+  const [page, setPage] = createSignal<PickerPage>("effort")
   const [query, setQuery] = createSignal("")
   const [preview, setPreview] = createSignal<number | null>(null)
   let searchRef: HTMLInputElement | undefined
-  let modelListRef: HTMLDivElement | undefined
+  let listRef: HTMLDivElement | undefined
+  let backRef: HTMLButtonElement | undefined
   let sliderRef: HTMLInputElement | undefined
   let modelButtonRef: HTMLButtonElement | undefined
   let pointerActive = false
@@ -89,15 +92,22 @@ export function ModelEffortPicker(props: {
   const providerLabel = () => props.modelGroups.find((group) => group.provider === props.modelProvider)?.label ?? props.modelProvider
   const providerDescription = () => props.model ? providerLabel() : undefined
   const selectionLabel = () => `${modelText()} · ${currentLabel()}`
-  const focus = (screen: "effort" | "models", disabled: boolean) => {
+  const focus = (screen: PickerPage, disabled: boolean) => {
+    if (screen === "levels") {
+      const target = listRef?.querySelector<HTMLButtonElement>('[data-effort-option][aria-pressed="true"]')
+        ?? listRef?.querySelector<HTMLButtonElement>("[data-effort-option]")
+        ?? backRef
+      target?.focus()
+      return
+    }
     const target = screen === "models" ? searchRef : disabled && !unavailableModels() ? modelButtonRef : sliderRef
     target?.focus({ preventScroll: true })
   }
-  const containModelWheel = (event: WheelEvent) => {
-    if (page() !== "models" || event.ctrlKey || event.deltaY === 0) return
+  const containListWheel = (event: WheelEvent) => {
+    if (page() === "effort" || event.ctrlKey || event.deltaY === 0) return
 
     // WebKit can scroll the document when the list has no overflow or the pointer is over the search field.
-    const list = modelListRef
+    const list = listRef
     const canScroll = list?.contains(event.target as Node) && (event.deltaY < 0
       ? list.scrollTop > 0
       : list.scrollHeight - list.clientHeight - list.scrollTop > 1)
@@ -127,6 +137,28 @@ export function ModelEffortPicker(props: {
     if (!effortDisabled() && next && next !== selected()) props.onChange(next)
   }
 
+  const navigate = (event: KeyboardEvent & { currentTarget: HTMLDivElement }) => {
+    if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+    if (event.key === "Tab") {
+      // The nonmodal portal is outside the trigger's tab order. Return to the trigger at either edge.
+      const controls = event.currentTarget.querySelectorAll("input:enabled, button:enabled")
+      if (event.target === controls[event.shiftKey ? 0 : controls.length - 1]) {
+        event.preventDefault()
+        changeOpen(false)
+      }
+      return
+    }
+    if (page() === "effort" || event.shiftKey || !["ArrowDown", "ArrowUp"].includes(event.key)) return
+    const options = Array.from(listRef?.querySelectorAll<HTMLButtonElement>("button:enabled") ?? [])
+    const current = options.findIndex(button => button === event.target)
+    const down = event.key === "ArrowDown"
+    if (current < 0 && event.target !== searchRef) return
+    event.preventDefault()
+    if (current < 0) options[down ? 0 : options.length - 1]?.focus()
+    else if (!down && current === 0) (page() === "models" ? searchRef : backRef)?.focus()
+    else options[current + (down ? 1 : -1)]?.focus()
+  }
+
   return (
     <Popover open={open()} onOpenChange={changeOpen} placement={
       `${props.menuPlacement === "down" ? "bottom" : "top"}-${props.menuAlign === "left" ? "start" : "end"}`
@@ -149,93 +181,96 @@ export function ModelEffortPicker(props: {
         <Show when={providerDescription()}><span id={`${pickerId}-provider`} class="sr-only">{providerDescription()}</span></Show>
         <ChevronDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>
-      <PopoverContent clipToViewport class="model-effort-panel flex w-64 max-w-[calc(100vw-1.5rem)] flex-col rounded-2xl p-2.5 shadow-xl"
-        style={{ "max-height": page() === "models"
+      <PopoverContent clipToViewport class="model-effort-panel flex w-64 max-w-[calc(100vw-1.5rem)] flex-col rounded-2xl p-2 shadow-xl"
+        style={{ "max-height": page() !== "effort"
           ? "min(calc(100dvh - 1rem), var(--kb-popper-content-available-height, 100dvh))"
           : undefined }}
-        onWheel={containModelWheel}
+        onWheel={containListWheel} onKeyDown={navigate}
         onOpenAutoFocus={(event) => { event.preventDefault(); untrack(() => focus(page(), effortDisabled())) }}>
         <Show when={open()}>
           <Show when={page() === "effort"} fallback={
             <>
               <div class="mb-2 flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
-                <button type="button" aria-label={text("back_2d1d8c1e")} onClick={() => { setPage("effort"); setQuery("") }}
+                <button ref={node => { backRef = node }} type="button" aria-label={text("back_2d1d8c1e")} onClick={() => { setPage("effort"); setQuery("") }}
                   class="flex size-7 items-center justify-center rounded-full outline-none hover:bg-accent">
                   <ChevronLeft class="size-4" aria-hidden="true" />
                 </button>
-                <span>{text("select_a_model_1afed6a8")}</span>
+                <span>{text(page() === "models" ? "select_a_model_1afed6a8" : "reasoning_level_c8c14507")}</span>
               </div>
-              <div class="relative mb-2 shrink-0">
-                <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-                <Input ref={(node) => { searchRef = node }} type="text" role="searchbox"
-                  aria-label={text("search_models_93a8734c")} placeholder={text("search_models_8ec7b052")}
-                  value={query()} onInput={(event) => setQuery(event.currentTarget.value)} class="model-effort-search h-8 pl-8 pr-8 text-xs" />
-                <Show when={query()}>
-                  <button type="button" aria-label={text("clear_model_search_ff2b5895")}
-                    onClick={() => { setQuery(""); searchRef?.focus({ preventScroll: true }) }}
-                    class="absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-accent">
-                    <X class="size-3.5" aria-hidden="true" />
-                  </button>
-                </Show>
-              </div>
-              <div ref={(node) => { modelListRef = node }} class="max-h-60 overflow-y-auto overscroll-y-contain"
-                aria-label={text("model_list_ea4bf042")}>
-                <For each={filtered()} keyed={(group: ModelGroup) => group.provider}
-                  fallback={<p role="status" class="px-3 py-6 text-center text-xs text-muted-foreground">{text("no_matching_models_4b5e0ae1")}</p>}>
-                  {(group) => (
-                    <div role="group" aria-label={group().label}>
-                      <div class="truncate px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground" title={group().label} aria-hidden="true">{group().label}</div>
-                      <For each={group().models}>
-                        {(model) => {
-                          const isSelected = () => group().provider === props.modelProvider && model === props.model
-                          return (
-                            <button type="button" data-model-option="" aria-pressed={isSelected() ? "true" : "false"} title={model}
-                              disabled={unavailableModels()} onClick={() => {
-                                if (unavailableModels()) return
-                                props.onModelChange({ provider: group().provider, model })
-                                changeOpen(false)
-                              }}
-                              class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
-                              <span class="min-w-0 flex-1 truncate">{model}</span>
-                              <Check class={cn("size-4 shrink-0 text-primary", !isSelected() && "opacity-0")} aria-hidden="true" />
-                            </button>
-                          )
-                        }}
-                      </For>
-                    </div>
-                  )}
-                </For>
-              </div>
+              <Show when={page() === "models"} fallback={
+                <div ref={node => { listRef = node }} class="max-h-80 overflow-y-auto overscroll-y-contain">
+                  <For each={efforts()}>{level => (
+                    <button type="button" data-effort-option={level} aria-disabled={effortDisabled() ? "true" : undefined}
+                      aria-pressed={!unconfirmed() && selected() === level ? "true" : "false"}
+                      onClick={() => {
+                        if (effortDisabled()) return
+                        commit(efforts().indexOf(level))
+                        setPage("effort")
+                      }}
+                      class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-accent aria-pressed:bg-accent aria-disabled:cursor-not-allowed">
+                      <span class="min-w-0 flex-1">
+                        <span class="block text-sm font-medium">{text(labels[level])}</span>
+                        <span class="block text-xs text-muted-foreground">{text(`effort_hint_${level}`)}</span>
+                      </span>
+                      <Show when={!unconfirmed() && selected() === level}><Check class="size-4 shrink-0" aria-hidden="true" /></Show>
+                    </button>
+                  )}</For>
+                </div>
+              }>
+                <div class="relative mb-2 shrink-0">
+                  <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+                  <Input ref={(node) => { searchRef = node }} type="text" role="searchbox"
+                    aria-label={text("search_models_93a8734c")} placeholder={text("search_models_8ec7b052")}
+                    value={query()} onInput={(event) => setQuery(event.currentTarget.value)} class="model-effort-search h-8 pl-8 pr-8 text-xs" />
+                  <Show when={query()}>
+                    <button type="button" aria-label={text("clear_model_search_ff2b5895")}
+                      onClick={() => { setQuery(""); searchRef?.focus({ preventScroll: true }) }}
+                      class="absolute right-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-accent">
+                      <X class="size-3.5" aria-hidden="true" />
+                    </button>
+                  </Show>
+                </div>
+                <div ref={(node) => { listRef = node }} class="max-h-60 overflow-y-auto overscroll-y-contain"
+                  aria-label={text("model_list_ea4bf042")}>
+                  <For each={filtered()} keyed={(group: ModelGroup) => group.provider}
+                    fallback={<p role="status" class="px-3 py-6 text-center text-xs text-muted-foreground">{text("no_matching_models_4b5e0ae1")}</p>}>
+                    {(group) => (
+                      <div role="group" aria-label={group().label}>
+                        <div class="truncate px-3 pb-1 pt-2 text-xs font-medium text-muted-foreground" title={group().label} aria-hidden="true">{group().label}</div>
+                        <For each={group().models}>
+                          {(model) => {
+                            const isSelected = () => group().provider === props.modelProvider && model === props.model
+                            return (
+                              <button type="button" data-model-option="" aria-pressed={isSelected() ? "true" : "false"} title={model}
+                                disabled={unavailableModels()} onClick={() => {
+                                  if (unavailableModels()) return
+                                  props.onModelChange({ provider: group().provider, model })
+                                  changeOpen(false)
+                                }}
+                                class="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50">
+                                <span class="min-w-0 flex-1 truncate">{model}</span>
+                                <Check class={cn("size-4 shrink-0 text-primary", !isSelected() && "opacity-0")} aria-hidden="true" />
+                              </button>
+                            )
+                          }}
+                        </For>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
             </>
           }>
-            <div class="grid grid-cols-[2rem_1fr_2rem] items-center gap-2">
-              <Show when={selected() === "ultra"} fallback={<span aria-hidden="true" />}>
-                <Sparkles class="mx-auto size-4" style={{ color: accent() }} aria-hidden="true" />
+            <div class="flex min-h-8 items-center gap-2 text-xs leading-4" aria-live="polite">
+              <span class="flex shrink-0 items-center gap-1 font-semibold">
+                <Show when={!unconfirmed() && displayed() === "ultra"}><Sparkles class="size-4" aria-hidden="true" /></Show>
+                {unconfirmed() ? currentLabel() : text(labels[displayed()])}
+              </span>
+              <Show when={!unconfirmed()}>
+                <span class="text-muted-foreground">{text(`effort_hint_${displayed()}`)}</span>
               </Show>
-              <div class="min-w-0 text-center">
-                <p class="truncate text-sm font-semibold" style={{ color: accent() }} aria-live="polite"
-                  title={effortDescription() ?? (unconfirmed() ? currentLabel() : text(labels[displayed()]))}>
-                  {unconfirmed() ? currentLabel() : text(labels[displayed()])}
-                </p>
-                <button ref={(node) => { modelButtonRef = node }} type="button" data-testid="model-picker-model"
-                  disabled={unavailableModels()} title={modelText()}
-                  onClick={() => { if (!unavailableModels()) { setPage("models"); setPreview(null) } }}
-                  class="mx-auto flex min-h-8 max-w-full items-center gap-0.5 rounded-md px-1 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">
-                  <span class="min-w-0">
-                    <span class="block truncate">{modelText()}</span>
-                    <Show when={props.model && providerLabel()}><span class="block truncate text-[10px]">{providerLabel()}</span></Show>
-                  </span>
-                  <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
-                </button>
-              </div>
-              <button type="button" aria-label={text("restore_auto_reasoning")} title={text("restore_auto_reasoning")}
-                disabled={effortDisabled() || selected() === "auto"}
-                onClick={() => { if (!effortDisabled() && selected() !== "auto") props.onChange("auto") }}
-                class="flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
-                <RotateCcw class="size-4" aria-hidden="true" />
-              </button>
             </div>
-            <div class={cn("effort-slider mt-3", displayed() === "ultra" && "effort-slider-ultra", effortDisabled() && "opacity-40")}
+            <div class={cn("effort-slider my-1 shrink-0", displayed() === "ultra" && "effort-slider-ultra", effortDisabled() && "opacity-40")}
               style={{ "--effort-accent": accent(), "--effort-progress": displayIndex() / (efforts().length - 1) }}>
               <div class="effort-slider-fill" aria-hidden="true">
                 <Show when={displayed() === "ultra"}>
@@ -284,6 +319,32 @@ export function ModelEffortPicker(props: {
                   if (keyboardActive && adjustmentKeys.includes(event.key)) commit(Number(event.currentTarget.value))
                 }}
                 onBlur={() => { keyboardActive = false; if (!pointerActive) setPreview(null) }} />
+            </div>
+            <div class="flex items-center gap-1">
+              <button ref={(node) => { modelButtonRef = node }} type="button" data-testid="model-picker-model"
+                disabled={unavailableModels()} title={modelText()} aria-description={text("select_a_model_1afed6a8")}
+                onClick={() => { if (!unavailableModels()) { setPage("models"); setPreview(null) } }}
+                class="flex h-8 min-w-0 flex-1 items-center gap-0.5 rounded-md px-1 py-0.5 text-xs text-muted-foreground outline-none hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50">
+                <span class="min-w-0 text-left">
+                  <span class="block truncate leading-4">{modelText()}</span>
+                  <Show when={props.model && providerLabel()}><span class="block truncate text-[10px] leading-3">{providerLabel()}</span></Show>
+                </span>
+                <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
+              </button>
+              <button type="button" aria-label={text("restore_auto_reasoning")} title={text("restore_auto_reasoning")}
+                disabled={effortDisabled() || selected() === "auto"}
+                onClick={() => {
+                  if (effortDisabled() || selected() === "auto") return
+                  sliderRef?.focus()
+                  props.onChange("auto")
+                }}
+                class="flex h-8 shrink-0 items-center gap-1 rounded-md px-1 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40">
+                <RotateCcw class="size-3.5" aria-hidden="true" />{text(labels.auto)}
+              </button>
+              <button type="button" onClick={() => { setPage("levels"); setPreview(null) }}
+                class="flex h-8 shrink-0 items-center rounded-md px-1 text-xs font-medium hover:bg-accent">
+                {text("effort_levels")}<ChevronRight class="size-3" aria-hidden="true" />
+              </button>
             </div>
           </Show>
         </Show>
