@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createUniqueId, For, Show, untrack } from "solid-js"
+import { ArrowUpRight, Globe } from "@lucide/solid"
 import { Dynamic, type JSX } from "@solidjs/web"
 import type { Element, Root, RootContent } from "hast"
 import { markdownTheme } from "@/lib/markdown/theme"
@@ -13,11 +14,13 @@ import { englishMarkdownText, type MarkdownText } from "./text"
 import { ProviderMarkdown } from "./ProviderMarkdown"
 import "@/lib/markdown/layout.css"
 import "./markdown.css"
+import "../ui/result-tile.css"
 
 export interface AssistantMarkdownProps {
   children: string
   class?: string
   isStreaming?: boolean
+  linkCards?: boolean
   /** The application owns external-link confirmation and navigation. */
   onOpenLink?: (url: string) => void
   onPreviewImage?: (src: string) => void
@@ -36,6 +39,7 @@ type MarkdownActions = {
   text: MarkdownText
   theme: MermaidTheme
   idPrefix: string
+  linkHosts: WeakMap<Element, string>
 }
 
 const DATA_PARTS: Readonly<Record<string, string>> = {
@@ -113,8 +117,29 @@ function MarkdownChildren(props: {
   )
 }
 
+/** Only standalone, named references qualify. Never fetch page metadata or icons. */
+function collectLinkHosts(tree: Root, hosts: WeakMap<Element, string>) {
+  const seen = new Set<string>()
+  for (const block of tree.children) {
+    if (block.type !== "element" || block.tagName !== "p" || block.children.length !== 1) continue
+    const link = block.children[0]
+    if (link.type !== "element" || link.tagName !== "a" || link.children.some(node => node.type !== "text")) continue
+    const href = attribute(link, "href")
+    const label = contentText(link).trim()
+    if (!href || !/^https?:\/\//i.test(href) || !label || /^(?:https?:\/\/|www\.)/i.test(label)) continue
+    try {
+      const url = new URL(href)
+      if (url.username || url.password || seen.has(url.href)) continue
+      seen.add(url.href)
+      hosts.set(link, url.host)
+      if (seen.size === 2) break
+    } catch { /* Leave malformed references inline. */ }
+  }
+}
+
 function MarkdownLink(props: { node: () => Element; actions: MarkdownActions }) {
   const href = () => attribute(props.node(), "href")
+  const host = () => props.actions.linkHosts.get(props.node())
   const fragment = () => {
     const value = href()
     if (!value?.startsWith("#")) return undefined
@@ -133,18 +158,29 @@ function MarkdownLink(props: { node: () => Element; actions: MarkdownActions }) 
         href={fragment()}
         role="link"
         tabindex={!fragment() && props.actions.openLink ? 0 : undefined}
-        title={attribute(props.node(), "title")}
+        title={host() ?? attribute(props.node(), "title")}
+        aria-description={host()}
         id={scopedAttribute(props, "id")}
         aria-describedby={scopedAttribute(props, "ariaDescribedBy")}
         aria-label={attribute(props.node(), "ariaLabel")}
         data-streamdown="link"
-        class="cursor-pointer underline underline-offset-2"
+        data-result={host() ? "link" : undefined}
+        class={host() ? "result-tile" : "cursor-pointer underline underline-offset-2"}
         onClick={(event) => { if (!fragment()) { event.preventDefault(); openLink() } }}
         onKeyDown={(event) => {
           if (event.key === "Enter" && !fragment()) { event.preventDefault(); openLink() }
         }}
       >
-        <MarkdownChildren nodes={props.node().children} actions={props.actions} />
+        <Show when={host()} fallback={<MarkdownChildren nodes={props.node().children} actions={props.actions} />}>
+          {(domain) => <>
+            <span class="result-icon"><Globe aria-hidden="true" /></span>
+            <span class="result-copy">
+              <span class="truncate">{contentText(props.node())}</span>
+              <span class="result-detail" dir="ltr" aria-hidden="true"><span class="truncate"><bdi dir="ltr">{domain()}</bdi></span></span>
+            </span>
+            <ArrowUpRight aria-hidden="true" />
+          </>}
+        </Show>
       </a>
     </Show>
   )
@@ -293,10 +329,12 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
   const reveal = createRevealPlugin(idPrefix)
   const seen = new WeakSet<globalThis.Element>()
   let revealHost!: HTMLDivElement
+  const linkHosts = new WeakMap<Element, string>()
   const nodes = createMemo(() => {
     const tree = parseAssistantMarkdown(props.children, !!props.isStreaming)
     props.decorateProse?.(tree)
     if (props.isStreaming) reveal.plugin()(tree)
+    else if (props.linkCards && props.onOpenLink) collectLinkHosts(tree, linkHosts)
     return tree.children
   })
   createEffect(nodes, () => {
@@ -311,6 +349,7 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
     get theme() { return props.theme ?? "light" },
     text: (key, values) => (props.text ?? englishMarkdownText)(key, values),
     idPrefix,
+    linkHosts,
   }
 
   return (

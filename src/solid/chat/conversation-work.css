@@ -1,6 +1,6 @@
 .conversation-work {
   container-type: inline-size;
-  margin: .75rem .75rem .25rem;
+  margin: .75rem .875rem .25rem;
   padding: .25rem;
   border: 1px solid var(--border);
   border-radius: 1rem;
@@ -31,6 +31,7 @@
   border-top: 1px solid var(--border);
 }
 .conversation-work svg { width: .875rem; height: .875rem; flex: none; }
+.conversation-work .work-state { max-width: 44%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
 .conversation-work .work-label { margin: 0 -.375rem 0 .25rem; }
 .work-track {
   width: 3.25rem;

@@ -35,7 +35,7 @@ import { BackgroundCommandDialog } from "./status/BackgroundCommandDialog"
 type Chat = ReturnType<typeof createChat>
 
 const savedHistoryContentReady = (viewport: HTMLDivElement) =>
-  !viewport.querySelector("[data-virtual-history] [data-assistant-markdown-fallback]")
+  !viewport.querySelector("[data-virtual-history] :is([data-assistant-markdown-fallback],[data-results-fallback])")
 
 export function ChatViewport(props: {
   chat: Chat
@@ -54,6 +54,7 @@ export function ChatViewport(props: {
   onForking?: (active: boolean) => void
   canRetryAnswer?: boolean
   onAnswerRetryFocus?: () => void
+  workspace?: string | null
   workSummary?: JSX.Element
   attachments?: readonly TimelineAttachment[]
   pageVisible?: boolean
@@ -297,7 +298,7 @@ export function ChatViewport(props: {
                   {(time) => <HistoryTimestamp time={time()} now={historyNow()} />}
                 </Show>
                 <div data-history-reading-content="">
-                  <RenderHistoryRow item={message()} disclosure={disclosure} theme={props.theme} revealTurnKey={revealTurnKey()}
+                  <RenderHistoryRow item={message()} resultWorkspace={props.workspace ?? null} disclosure={disclosure} theme={props.theme} revealTurnKey={revealTurnKey()}
                     onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} sideChat={sideChat} messageActions={messageActions} afterProcess={afterProcess}
                     onInspectBackgroundCommand={inspectionScope() ? openCommand : undefined} />
                 </div>

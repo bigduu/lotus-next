@@ -1,7 +1,7 @@
 import { createContext, Show, useContext } from "solid-js"
 import { render, type JSX } from "@solidjs/web"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { SupervisorOverview } from "./SupervisorOverview"
+import { conversationTicket, SupervisorOverview } from "./SupervisorOverview"
 import { ticketSnapshot } from "@services/tickets/testFixtures"
 import { applyTicketSnapshot } from "@services/tickets/state"
 import type { TicketSnapshot } from "@services/tickets/types"
@@ -35,7 +35,34 @@ vi.mock("../../ui/popover", () => {
 let host: HTMLDivElement
 let dispose: () => void
 beforeEach(() => { host = document.body.appendChild(document.createElement("div")) })
-afterEach(() => { dispose(); host.remove() })
+afterEach(() => { dispose?.(); host.remove() })
+
+it("prefers actionable Work and suppresses stale, partial or unconfirmed destinations", () => {
+  const snapshot = ticketSnapshot()
+  const [active, blocked, accepted, archived, goal] = snapshot.views
+  active.ticket.state = "active"
+  active.ticket.updated_seq = 10
+  archived.ticket.archived = true
+  goal.ticket.kind = "goal"
+  accepted.ticket.state = "accepted"
+  accepted.ticket.accepted_submission = "published"
+  accepted.submissions = [{ id: "published", work_id: accepted.ticket.id, contract_revision: 1, generation: 1,
+    stale: false, artifacts: [{ uri: "output", sha256: "hash" }], evidence: [], updated_seq: 7 }]
+  const read = (connected = true, error: string | null = null) =>
+    conversationTicket({ connected, error, state: applyTicketSnapshot(null, snapshot) })?.ticket.id
+  expect(read()).toBe(blocked.ticket.id)
+  expect(read(false)).toBeUndefined()
+  expect(read(true, "offline")).toBeUndefined()
+  snapshot.complete = false
+  expect(read()).toBeUndefined()
+  snapshot.complete = true
+  blocked.ticket.state = "cancelled"
+  expect(read()).toBe(active.ticket.id)
+  active.ticket.state = "draft"
+  expect(read()).toBe(accepted.ticket.id)
+  accepted.submissions[0].stale = true
+  expect(read()).toBeUndefined()
+})
 
 async function open(snapshot: TicketSnapshot, connected = true, running = false) {
   const onSelectWork = vi.fn()
