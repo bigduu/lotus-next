@@ -74,6 +74,7 @@ test("conversation actions share space and restore focus, selection and the draf
     } else {
       await banner.getByRole("button", { name: "More", exact: true }).click()
       await page.getByRole("menuitem", { name: "Focus on conversation" }).click()
+      await expect(page.locator('[data-slot="dropdown-menu-content"]')).toHaveCount(0)
       await expect(exit).toBeFocused()
       await exit.click()
       await expect(node).toHaveAttribute("aria-expanded", "true")

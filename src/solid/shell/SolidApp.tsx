@@ -544,7 +544,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const visit = sessionView()
     const entering = !focused()
     const origin = focusVisit()
-    setFocusVisit(entering ? { session: visit, fromMenu: compactHeader() } : undefined)
+    setFocusVisit(entering ? { session: visit, fromMenu: false } : undefined)
     requestAnimationFrame(() => {
       if (visit !== sessionView() || !chatPageVisible() || entering !== focused()) return
       // The wider reading layout may still show the toolbar button for a
@@ -1929,7 +1929,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 <DropdownMenuTrigger title={text("more_38844b13")} aria-label={text("more_38844b13")} class="rounded-md p-2 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                   <MoreHorizontal class="size-4" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent class="min-w-44">
+                <DropdownMenuContent class="min-w-44" onCloseAutoFocus={(event: Event) => {
+                  // Resizing the chat can refocus a menu item until the menu has
+                  // closed. Hand off then, unless the user already moved on.
+                  if (!focused() || !focusVisit()?.fromMenu || currentSession() !== id || !chatPageVisible()) return
+                  event.preventDefault()
+                  if (document.activeElement === document.body || document.activeElement?.closest('[role="menu"]')) {
+                    shell.querySelector<HTMLElement>("[data-exit-focus]")?.focus({ preventScroll: true })
+                  }
+                }}>
                   <Show when={environment.preference() !== "auto"}>
                     <DropdownMenuItem onSelect={() => { if (currentSession() === id) environment.restoreAutomaticLayout() }}>
                       <Monitor />{text("environment_restore_automatic_layout")}
@@ -1940,7 +1948,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                       <FolderClosed />{text("select_working_directory_18240aa3")}
                     </DropdownMenuItem>
                     <Show when={!projectWork()}>
-                      <DropdownMenuItem onSelect={toggleFocus}><Maximize />{text("conversation_focus")}</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => setFocusVisit({ session: sessionView(), fromMenu: true })}>
+                        <Maximize />{text("conversation_focus")}
+                      </DropdownMenuItem>
                     </Show>
                   </Show>
                   <Show when={taskList().length > 0}>
