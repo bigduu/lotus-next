@@ -98,7 +98,7 @@ function InspectorContent(props: InspectorProps) {
   createEffect(sessionId, (id) => { if (id && props.open) void appStore.getState().loadTaskList(id).catch(() => {}) })
 
   const Actors = (input: { active: boolean }) => <ActorSnapshotPanel rootId={rootId()} active={input.active && props.open}
-    initiallyCollapsed={!isSupervisor() && !props.selectedActorId}
+    initiallyCollapsed={!isSupervisor() && (!props.selectedActorId || props.selectedActorId === rootId())}
     selectedActorId={props.selectedActorId ?? sessionId()} descendantCountHint={descendants()} onSelectActor={(id) => props.onSelectActor?.(id)} />
   const tasks = createMemo(() => taskList()?.items ?? [])
   const [allTasks, setAllTasks] = createSignal(false)

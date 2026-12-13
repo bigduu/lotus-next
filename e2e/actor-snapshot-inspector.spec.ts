@@ -180,6 +180,10 @@ test("129 persistent actors render recursively without expanding the content sub
   await expect(workbench.locator("[data-subagent-transcript-pane]")).toHaveCount(0)
   await expect(workbench.getByText("isolated selected child answer")).toHaveCount(0)
   await workbench.getByRole("tab", { name: "检查器" }).click()
+  // Only a selected child needs its path revealed when returning to the Inspector.
+  const structure = panel.locator(".inspector-label")
+  await expect(structure).toHaveAttribute("aria-expanded", "false")
+  await structure.click()
   await expect(panel.locator(`[data-actor-id="${rootId}"]`)).toHaveAttribute("aria-selected", "true")
   expect(observation.webSocketUrls).toHaveLength(1)
   expect(observation.webSocketUrls[0]).toContain("/v2/stream")
