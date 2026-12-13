@@ -97,7 +97,10 @@ test("home-to-chat follows streaming and late layout, pauses for reading, and re
   const area = page.locator("div.min-h-0.flex-1.overflow-y-auto").last()
   const input = page.getByRole("textbox", { name: "消息", exact: true })
   await expect(input).toBeVisible()
-  await page.getByText("Live reading", { exact: true }).first().waitFor()
+  // A running or unread session also has a shortcut in the collapsed activity list.
+  const sessionButton = page.locator(`[data-sidebar-session="${session.id}"]`)
+    .getByRole("button", { name: session.title, exact: true })
+  await expect(sessionButton).toBeVisible()
   await page.getByRole("button", { name: "新建会话", exact: true }).click()
   await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   // Home has no message elements; submission mounts them later.
@@ -210,7 +213,8 @@ test("home-to-chat follows streaming and late layout, pauses for reading, and re
   await testInfo.attach("live-reading-following", { body: await page.screenshot(), contentType: "image/png" })
   await page.getByRole("button", { name: "新建会话", exact: true }).click()
   await expect(reasoning).toHaveCount(0)
-  await page.getByText("Live reading", { exact: true }).first().click()
+  await sessionButton.click()
+  await expect(sessionButton).toHaveAttribute("aria-current", "page")
   await expect(input).toBeVisible()
   await area.evaluate((el) => { const content = el.firstElementChild!; const block = el.ownerDocument.createElement("div"); block.style.height = "1800px"; content.append(block) })
   await expect.poll(gap).toBeLessThanOrEqual(2)
