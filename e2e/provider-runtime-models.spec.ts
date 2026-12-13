@@ -476,6 +476,12 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
   await expandPurposes()
   await expect(page.getByRole("combobox", { name: "工作审查模型", exact: true })).toHaveValue("work-review")
   await expect(page.getByRole("combobox", { name: "工作审查推理强度", exact: true })).toHaveText("关闭")
+  // Exercise pointer selection below the last row of the disclosure. A clipped
+  // menu can still be present in the accessibility tree and accept key events.
+  const workerModel = page.getByRole("combobox", { name: "子代理 worker 模型", exact: true })
+  await workerModel.fill("")
+  await page.getByRole("option", { name: "worker-model", exact: true }).click()
+  await expect(workerModel).toHaveValue("worker-model")
   await page.getByRole("combobox", { name: "快速推理强度", exact: true }).click()
   await page.getByRole("option", { name: "低", exact: true }).click()
   await page.getByRole("button", { name: "保存偏好", exact: true }).click()

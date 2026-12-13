@@ -363,6 +363,15 @@
 }
 .connection-row > button:hover:not([role="switch"]) { background: var(--muted); }
 .provider-defaults summary svg:last-child { margin-inline-start: auto; }
+/* The last model menu extends beyond the disclosure. Keep it available to
+   pointer users throughout the transition, including on short screens. */
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-vdi-safe="true"]) .provider-defaults details::details-content {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--motion-ease), content-visibility var(--motion-fast) allow-discrete;
+  }
+  body:not([data-vdi-safe="true"]) .provider-defaults details[open]::details-content { opacity: 1; }
+}
 .model-capacities { background: var(--background); border-radius: 1rem; }
 .limit-row { padding: 1rem; scroll-margin-block: 1rem; }
 .limit-row + .limit-row { border-top: 1px solid var(--border); }

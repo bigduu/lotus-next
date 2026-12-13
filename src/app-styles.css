@@ -276,7 +276,7 @@ body[data-vdi-safe="true"] * {
    Engines without intrinsic-size interpolation simply toggle them. */
 @supports (interpolate-size: allow-keywords) {
   @media (prefers-reduced-motion: no-preference) {
-    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .settings-disclosure)::details-content {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)::details-content {
       interpolate-size: allow-keywords;
       overflow: clip;
       block-size: 0;
@@ -284,7 +284,7 @@ body[data-vdi-safe="true"] * {
       transition: block-size var(--motion-normal) var(--motion-ease),
         opacity var(--motion-fast) var(--motion-ease), content-visibility var(--motion-normal) allow-discrete;
     }
-    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .settings-disclosure)[open]::details-content {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)[open]::details-content {
       block-size: auto;
       opacity: 1;
     }
