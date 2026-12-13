@@ -1,3 +1,4 @@
+import { expectManagementLayout, expectTargetInDialog, sidebarAction } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import type { ProjectManifest } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
@@ -23,11 +24,11 @@ const checkout = { repository: source, root: customRoot, name: checkoutName, bra
 const expectedPath = customRoot + "/" + checkoutName
 const browseName = (label: string) => "浏览目录 · " + label
 
-async function install(page: Page, withDefaults: boolean) {
-  await page.addInitScript(() => {
+async function install(page: Page, withDefaults: boolean, locale = "zh-CN", count = 0) {
+  await page.addInitScript((locale) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
-  })
+    localStorage.setItem("lotus_ui_locale_v1", locale)
+  }, locale)
   const observation = await installArtifactRuntime(page, standaloneScenario, [], { sessionFeatures: ["worktree_root_validation"] })
   const projects = new Map<string, ProjectManifest>(["Atlas", "Boreal"].map((name, index) => {
     const id = "project-" + (index + 1)
@@ -105,21 +106,12 @@ async function install(page: Page, withDefaults: boolean) {
       project_id: id,
       default_root: override ?? preferences.default_root,
       default_root_source: override ? "project" : preferences.default_root ? "global" : null,
-      repositories: ["/repo/core", source].map((path) => ({ path, error: null, worktrees: [] })),
+      repositories: ["/repo/core", source, ...Array.from({ length: count }, (_, i) => "/repo/" + "tools/".repeat(40) + i)].map((path) => ({ path, error: null, worktrees: [] })),
     } })
   })
   await page.goto(standaloneScenario.entryUrl)
-  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  await expect(page.getByRole("textbox", { name: locale === "en-US" ? "Messages" : "消息", exact: true })).toBeVisible()
   return { observation, preferenceWrites, creates, bindings, chats, order, validations }
-}
-
-async function openSidebarAction(page: Page, label: string) {
-  const button = page.getByRole("button", { name: label, exact: true })
-  const bounds = await button.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > page.viewportSize()!.width) {
-    await page.getByRole("button", { name: "菜单", exact: true }).click()
-  }
-  await button.click()
 }
 
 async function browse(page: Page, field: string) {
@@ -150,7 +142,7 @@ async function chooseSource(page: Page, label: string) {
 test("uses saved destination scopes and a browsed one-off root in Worktree Manager", async ({ page }) => {
   const state = await install(page, true)
   const label = "本次创建的根目录"
-  await openSidebarAction(page, "Worktree 管理")
+  await sidebarAction(page, "Worktree 管理")
   const manager = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
   const root = manager.getByRole("textbox", { name: label, exact: true })
   const preview = manager.locator("[data-worktree-target]")
@@ -214,7 +206,7 @@ async function closeChatWorktree(page: Page) {
 
 test("labels inherited and Project default destinations in new chat", async ({ page }) => {
   const state = await install(page, true)
-  await openSidebarAction(page, "新建会话")
+  await sidebarAction(page, "新建会话")
   for (const [project, origin, path] of [
     [/Atlas/, "全局默认目录", globalRoot],
     [/Boreal/, "项目默认目录", projectRoot],
@@ -231,7 +223,7 @@ test("labels inherited and Project default destinations in new chat", async ({ p
 
 test("browses a new chat destination without a default and creates only on first send", async ({ page }) => {
   const state = await install(page, false)
-  await openSidebarAction(page, "新建会话")
+  await sidebarAction(page, "新建会话")
   const editor = page.getByRole("textbox", { name: "消息", exact: true })
   await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   await editor.fill("Draft with a selected Worktree destination")
@@ -297,7 +289,7 @@ test("browses a new chat destination without a default and creates only on first
 
 async function prepareCheckout(page: Page) {
   const state = await install(page, true)
-  await openSidebarAction(page, "Worktree 管理")
+  await sidebarAction(page, "Worktree 管理")
   const manager = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
   await manager.getByRole("button", { name: "项目", exact: true }).click()
   await manager.getByRole("option", { name: /Boreal/ }).click()
@@ -370,3 +362,56 @@ for (const nextRoot of ["/data/defaults/new-project", null]) {
     await expectCheckout(nextRoot ?? globalRoot)
   })
 }
+
+test("reflows worktree roots and keeps saved preferences separate from one-off creation", async ({ page }, info) => {
+  await install(page, true, "en-US", 22)
+  await sidebarAction(page, "Worktrees", "Menu")
+  const dialog = page.getByRole("dialog", { name: "Worktrees", exact: true })
+  const root = dialog.locator("#worktree-global-root")
+  const create = dialog.locator("form button[type=submit]")
+  const close = dialog.getByRole("button", { name: "Close", exact: true })
+  await expect(create).toBeVisible()
+  await expectManagementLayout(dialog)
+  if (page.viewportSize()!.width === 1440) await expect(create).toBeInViewport({ ratio: 0.99 })
+  await info.attach("worktree-layout", { body: await dialog.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  const width = Math.min(960, page.viewportSize()!.width)
+  await page.setViewportSize({ width, height: 420 })
+  const long = "/data/" + "long-checkout-name/".repeat(30)
+  await root.press("Tab")
+  const browse = dialog.getByRole("button", { name: "Browse for Default worktree directory" })
+  await expect(browse).toBeFocused()
+  await expectTargetInDialog(dialog, browse)
+  await browse.click()
+  const picker = page.getByRole("dialog", { name: "Browse for Default worktree directory" })
+  const cancel = picker.getByRole("button", { name: "Cancel" })
+  await expectTargetInDialog(picker, cancel)
+  await cancel.click()
+  await root.fill(long)
+  await root.press("Tab")
+  await page.keyboard.press("Tab")
+  const save = dialog.getByRole("button", { name: "Save", exact: true }).first()
+  await expect(save).toBeFocused()
+  await expectTargetInDialog(dialog, save)
+  await expect(root).toHaveValue(long)
+  await page.route("**/api/v1/worktrees/preferences", (route) => route.request().method() === "PUT"
+    ? route.fulfill({ status: 400, json: { error: { type: "api_error", message: "Invalid directory " + long } } })
+    : route.fallback())
+  await save.click()
+  await expect(dialog.getByRole("alert")).toBeInViewport()
+  await expect(close).toBeInViewport({ ratio: 0.99 })
+  await dialog.locator("#worktree-root").fill(long)
+  await dialog.locator("#worktree-name").fill(checkoutName)
+  await dialog.locator("#worktree-branch").fill(branchName)
+  await expectManagementLayout(dialog)
+  await expectTargetInDialog(dialog, create)
+  await expect(create).toBeEnabled()
+  await create.focus()
+  await page.keyboard.press("Tab")
+  await expect(close).toBeFocused()
+  await page.keyboard.press("Shift+Tab")
+  await expect(create).toBeFocused()
+  await expect(create).toBeInViewport({ ratio: 0.99 })
+  await expectTargetInDialog(dialog, close)
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+})
