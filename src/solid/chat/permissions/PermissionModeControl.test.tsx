@@ -65,18 +65,20 @@ const openOptions = () => settleChat(() => {
   selector().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }))
 })
 
+const modeLabels: Record<string, string> = { default: "Use policy", bypass: "Forced only", auto: "Skip prompts" }
+const optionLabel = (option: Element) => document.getElementById(option.getAttribute("aria-labelledby") ?? "")?.textContent
+
 async function choose(mode: string) {
   if (selector().disabled) return
   await openOptions()
   const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-    .find((item) => item.textContent?.toLowerCase() === mode)
+    .find((item) => optionLabel(item) === (modeLabels[mode] ?? mode))
   if (!option) throw new Error(`Permission option ${mode} is missing`)
   await settleChat(() => option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })))
 }
 
 function selectedMode() {
-  const text = selector().textContent?.trim().toLowerCase() ?? ""
-  return ["default", "bypass", "auto"].includes(text) ? text : ""
+  return Object.keys(modeLabels).find(mode => modeLabels[mode] === selector().textContent?.trim()) ?? ""
 }
 
 const click = (name: string) => settleChat(() => button(name).click())
@@ -121,10 +123,10 @@ describe("Solid PermissionModeControl", () => {
     await choose("auto")
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("New execution sessions started by this Supervisor inherit its permission mode.")
     expect(patch).not.toHaveBeenCalled()
-    await click("Enable Auto")
+    await click("Skip prompts")
     await settleChat()
     expect(patch).toHaveBeenCalledExactlyOnceWith("a", "auto", '"7"', true)
-    expect(selector().getAttribute("aria-label")).toBe("Permission mode · Auto")
+    expect(selector().getAttribute("aria-label")).toBe("Permission mode · Skip prompts")
     expect(selectedMode()).toBe("auto")
   })
 
@@ -134,7 +136,7 @@ describe("Solid PermissionModeControl", () => {
     await mount()
     await choose("auto")
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("New execution sessions")
-    await click("Enable Auto")
+    await click("Skip prompts")
     await settleChat()
     expect(patch).not.toHaveBeenCalled()
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("session changed")
@@ -203,6 +205,15 @@ describe("Solid PermissionModeControl", () => {
     expect(selector().querySelector(".lucide-shield-alert")).not.toBeNull()
   })
 
+  it("does not bypass the permission explanations with closed-trigger typeahead", async () => {
+    await mount()
+    await settleChat(() => selector().focus())
+    await settleChat(() => selector().dispatchEvent(new KeyboardEvent("keydown", { key: "f", bubbles: true, cancelable: true })))
+    expect(patch).not.toHaveBeenCalled()
+    expect(selectedMode()).toBe("default")
+    expect(document.querySelector('[role="listbox"]')?.textContent).toContain("Mandatory confirmations")
+  })
+
   it("opens themed options with the keyboard and cancels without changing permissions", async () => {
     await mount("a")
     await settleChat(() => selector().focus())
@@ -211,8 +222,8 @@ describe("Solid PermissionModeControl", () => {
     const surface = list.closest<HTMLElement>('[data-slot="select-content"]')
     expect(surface?.className).toContain("bg-popover")
     expect(surface?.className).toContain("text-popover-foreground")
-    expect([...list.querySelectorAll('[role="option"]')].map((item) => item.textContent)).toEqual(["Default", "Bypass", "Auto"])
-    expect(list.querySelector('[aria-selected="true"]')?.textContent).toBe("Default")
+    expect([...list.querySelectorAll('[role="option"]')].map(optionLabel)).toEqual(["Use policy", "Forced only", "Skip prompts"])
+    expect(optionLabel(list.querySelector('[aria-selected="true"]')!)).toBe("Use policy")
     await settleChat(() => list.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
     await settleChat()
     expect(document.querySelector('[role="listbox"]')).toBeNull()
@@ -320,7 +331,7 @@ describe("Solid PermissionModeControl", () => {
   it("requires a current-session Auto confirmation and puts initial focus on Cancel", async () => {
     await mount(); await choose("auto"); await settleChat()
     const dialog = document.querySelector('[role="dialog"]')
-    expect(dialog?.textContent).toContain("Enable Auto for this session?")
+    expect(dialog?.textContent).toContain("Skip all approval prompts for this session?")
     expect(dialog?.textContent).toContain("Session a")
     expect(dialog?.textContent).toContain("Plan/Guardian")
     await vi.waitFor(() => expect(document.activeElement).toBe(button("Cancel")))
@@ -332,7 +343,7 @@ describe("Solid PermissionModeControl", () => {
 
   it("sends Auto once only after explicit confirmation, without a Boolean write", async () => {
     const pending = deferred<SessionPermissionSnapshot>(); patch.mockReturnValueOnce(pending.promise)
-    await mount(); await choose("auto"); await click("Enable Auto"); await choose("bypass")
+    await mount(); await choose("auto"); await click("Skip prompts"); await choose("bypass")
     await settleChat()
     expect(patch).toHaveBeenCalledExactlyOnceWith("a", "auto", '"7"', false)
     expect(selector().disabled).toBe(true)
@@ -355,7 +366,7 @@ describe("Solid PermissionModeControl", () => {
     await mount()
     read.mockResolvedValueOnce(snapshot("default", '"8"'))
     patch.mockResolvedValueOnce(snapshot("auto", '"9"'))
-    await choose("auto"); await click("Enable Auto"); await settleChat()
+    await choose("auto"); await click("Skip prompts"); await settleChat()
     expect(patch).toHaveBeenCalledExactlyOnceWith("a", "auto", '"8"', false)
     expect(read).toHaveBeenCalledTimes(2)
     expect(selectedMode()).toBe("auto"); expect(selector().disabled).toBe(false)
@@ -365,7 +376,7 @@ describe("Solid PermissionModeControl", () => {
   it("shows a changed preflight mode and asks for re-selection without sending the confirmed Auto intent", async () => {
     await mount()
     read.mockResolvedValueOnce(snapshot("bypass", '"8"'))
-    await choose("auto"); await click("Enable Auto"); await settleChat()
+    await choose("auto"); await click("Skip prompts"); await settleChat()
     expect(patch).not.toHaveBeenCalled()
     expect(selectedMode()).toBe("bypass"); expect(selector().disabled).toBe(false)
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("changed while you were choosing")
@@ -386,7 +397,7 @@ describe("Solid PermissionModeControl", () => {
     await mount()
     patch.mockRejectedValueOnce(new NetworkRequestError())
     read.mockResolvedValueOnce(snapshot()).mockRejectedValueOnce(new NetworkRequestError())
-    await choose("auto"); await click("Enable Auto"); await settleChat()
+    await choose("auto"); await click("Skip prompts"); await settleChat()
     expect(selector().disabled).toBe(true); expect(selectedMode()).toBe("")
     expect(selector().textContent).toBe("Unconfirmed")
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("current permission mode could not be confirmed")
@@ -398,7 +409,7 @@ describe("Solid PermissionModeControl", () => {
 
   it("does not display session A's late mutation in session B", async () => {
     const pending = deferred<SessionPermissionSnapshot>(); patch.mockReturnValueOnce(pending.promise)
-    const { render } = await mount(); await choose("auto"); await click("Enable Auto")
+    const { render } = await mount(); await choose("auto"); await click("Skip prompts")
     await render("b")
     expect(selectedMode()).toBe("default"); expect(selector().disabled).toBe(false)
     await settleChat(async () => { pending.resolve(snapshot("auto", '"8"')); await pending.promise })
