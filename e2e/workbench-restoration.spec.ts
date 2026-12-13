@@ -447,6 +447,14 @@ test("an open Inspector restores the destination session's actor disclosure and 
   await page.goto(standaloneScenario.entryUrl)
   const panel = page.locator("[data-actor-snapshot-panel]")
   const disclosure = panel.locator("button[aria-controls].inspector-label")
+  const title = page.locator("[data-inspector-session] h2")
+  const role = page.locator("[data-organization] h3")
+  await expect(title).toHaveText("Session A")
+  await expect(role).toBeVisible()
+  const header = (await title.boundingBox())!
+  const label = (await role.boundingBox())!
+  expect(Math.abs(header.y - label.y)).toBeLessThanOrEqual(1)
+  expect(header.x + header.width).toBeLessThanOrEqual(label.x + 1)
   const child = panel.locator('[data-actor-id="actor-0"]')
   await expect(disclosure).toHaveAttribute("aria-expanded", "false")
   await page.getByRole("button", { name: "Session B", exact: true }).click()

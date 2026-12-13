@@ -118,16 +118,16 @@ function InspectorContent(props: InspectorProps) {
     </Show>
     <div class="inspector-content min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
       <Show when={chat()}>{(current) => (
-        <header class="min-w-0 px-1 py-1" data-inspector-session>
-          <h2 class="truncate text-sm font-semibold" title={current().title}>{current().title || current().id}</h2>
-          <p class="mt-1 truncate text-xs text-muted-foreground">
-            {[provider(), config()?.model_ref?.model || config()?.model].filter(Boolean).join(" · ")}
-          </p>
-        </header>
-      )}</Show>
-      <Show when={chat()}>{(current) => (
-        <Organization session={current()} managerProjectId={props.managerProjectId} onProjectBoard={props.onProjectBoard}
-          onProjectSession={props.onProjectSession} supervisorTickets={props.supervisorTickets} onSupervisorTicket={props.onSupervisorTicket} />
+        <div class="inspector-identity">
+          <header class="min-w-0 px-1 py-1" data-inspector-session>
+            <h2 class="truncate text-sm font-semibold" title={current().title}>{current().title || current().id}</h2>
+            <p class="mt-1 truncate text-xs text-muted-foreground">
+              {[provider(), config()?.model_ref?.model || config()?.model].filter(Boolean).join(" · ")}
+            </p>
+          </header>
+          <Organization session={current()} managerProjectId={props.managerProjectId} onProjectBoard={props.onProjectBoard}
+            onProjectSession={props.onProjectSession} supervisorTickets={props.supervisorTickets} onSupervisorTicket={props.onSupervisorTicket} />
+        </div>
       )}</Show>
       <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} request={props.usageRequest} />}</Show>
       <Show when={isSupervisor() && sessionId()} keyed>
