@@ -1,5 +1,5 @@
 import { Gauge } from "@lucide/solid"
-import { createMemo, Show } from "solid-js"
+import { createEffect, createMemo, Show } from "solid-js"
 import { formatTokenCount, getUsagePercentage, getPrefixCachePercentage, getPrefixCacheTotalInputTokens, type TokenUsage } from "@shared/types/tokenBudget"
 
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -50,7 +50,17 @@ export function PrefixCacheDetails(props: { usage?: TokenUsage }) {
   </div>
 }
 
-export function ContextUsageDetails(props: { usage: TokenUsage }) {
+export function ContextUsageDetails(props: { usage: TokenUsage; request?: object }) {
+  let host!: HTMLDetailsElement
+  createEffect(() => props.request, request => {
+    if (!request) return
+    const frame = requestAnimationFrame(() => {
+      host.open = true
+      host.querySelector("summary")?.focus({ preventScroll: true })
+      host.scrollIntoView({ block: "nearest" })
+    })
+    return () => cancelAnimationFrame(frame)
+  })
   const text = createUiText()
   const locale = createUiLocale()
   const display = createMemo(() => {
@@ -69,6 +79,7 @@ export function ContextUsageDetails(props: { usage: TokenUsage }) {
       label: text("usage_estimate", { percent: format(percent) + "%" }),
       fill: Math.min(100, percent) + "%",
       warning: percent >= (trigger ?? 100),
+      hint: trigger !== undefined ? text("usage_auto_summary", { percent: format(trigger) }) : undefined,
       trigger: trigger !== undefined && pressure ? text("context_pressure_trigger", {
         percent: format(trigger), tokens: formatTokenCount(pressure.triggerTokens),
       }) : undefined,
@@ -77,7 +88,7 @@ export function ContextUsageDetails(props: { usage: TokenUsage }) {
       }) : undefined,
     }
   })
-  return <details class="inspector-row" data-context-usage-details>
+  return <details ref={element => { host = element }} class="inspector-row" data-context-usage-details>
     <summary>
       <Gauge aria-hidden="true" />
       <span class="min-w-0 flex-1">{text("usage_window")}</span>
@@ -90,19 +101,23 @@ export function ContextUsageDetails(props: { usage: TokenUsage }) {
     </summary>
     <div class="space-y-2 pb-3">
       <p class="text-xs text-muted-foreground">{text("usage_window_hint")}</p>
-      <Show when={display()?.estimate}>{(estimate) => <p class="text-xs">{estimate()}</p>}</Show>
-      <Show when={display()?.trigger}>{(trigger) => <p class="text-xs">{trigger()}</p>}</Show>
-      <div>
-        <div class="mb-1 text-xs text-muted-foreground">{text("context_estimate_11f23d14")}</div>
-        <InspectorRow label={text("estimated_total_58f48562")} value={tokenValue(props.usage.totalTokens)} />
-        <InspectorRow label={text("system_prompt_0894b78b")} value={tokenValue(props.usage.systemTokens)} />
-        <InspectorRow label={text("session_window_7b78e572")} value={tokenValue(props.usage.windowTokens)} />
-        <Show when={props.usage.summaryTokens > 0}><InspectorRow label={text("summary_21c04b2e")} value={tokenValue(props.usage.summaryTokens)} /></Show>
-        <Show when={(props.usage.thinkingTokens ?? 0) > 0}><InspectorRow label={text("reasoning_132411ba")} value={tokenValue(props.usage.thinkingTokens!)} /></Show>
-        <Show when={props.usage.maxContextTokens}>{(limit) => <>
-          <InspectorRow label={text("context_window_bb074b86")} value={tokenValue(limit())} />
-        </>}</Show>
-      </div>
+      <Show when={display()?.hint}>{hint => <p class="text-xs">{hint()}</p>}</Show>
+      <details class="usage-exact">
+        <summary>{text("usage_breakdown_38f4c70c")}</summary>
+        <Show when={display()?.estimate}>{(estimate) => <p class="text-xs">{estimate()}</p>}</Show>
+        <Show when={display()?.trigger}>{(trigger) => <p class="text-xs">{trigger()}</p>}</Show>
+        <div>
+          <div class="mb-1 text-xs text-muted-foreground">{text("context_estimate_11f23d14")}</div>
+          <InspectorRow label={text("estimated_total_58f48562")} value={tokenValue(props.usage.totalTokens)} />
+          <InspectorRow label={text("system_prompt_0894b78b")} value={tokenValue(props.usage.systemTokens)} />
+          <InspectorRow label={text("session_window_7b78e572")} value={tokenValue(props.usage.windowTokens)} />
+          <Show when={props.usage.summaryTokens > 0}><InspectorRow label={text("summary_21c04b2e")} value={tokenValue(props.usage.summaryTokens)} /></Show>
+          <Show when={(props.usage.thinkingTokens ?? 0) > 0}><InspectorRow label={text("reasoning_132411ba")} value={tokenValue(props.usage.thinkingTokens!)} /></Show>
+          <Show when={props.usage.maxContextTokens}>{(limit) => <>
+            <InspectorRow label={text("context_window_bb074b86")} value={tokenValue(limit())} />
+          </>}</Show>
+        </div>
+      </details>
     </div>
   </details>
 }

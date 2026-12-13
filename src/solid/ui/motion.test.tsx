@@ -3,6 +3,7 @@ import { render, type JSX } from "@solidjs/web"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { feedbackMotion, surfaceMotion } from "@shared/theme/motion"
 import { Button } from "./button"
+import { ConfirmActionDialog } from "./confirm-action-dialog"
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./dialog"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub,
@@ -40,6 +41,17 @@ function expectSurfaceMotion(element: Element) {
 }
 
 describe("shared interaction feedback", () => {
+  it.each([false, true])("defaults to cancel and respects an early confirmation choice (focused=%s)", async (focused) => {
+    mount(() => <ConfirmActionDialog open showCloseButton={false} title="Unsaved changes"
+      description="Continue editing?" cancelLabel="Continue" confirmLabel="Discard"
+      onClose={vi.fn()} onConfirm={vi.fn()} />)
+    const [cancel, confirm] = document.querySelectorAll<HTMLButtonElement>('[data-slot="responsive-dialog-content"] button')
+    if (focused) confirm!.focus()
+    // The focus trap sets the default after the portal's first paint.
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    expect(document.activeElement).toBe(focused ? confirm : cancel)
+  })
+
   it("keeps dialog Escape dismissal and trigger focus restoration", async () => {
     const container = mount(() => <Dialog><DialogTrigger>Open</DialogTrigger>
       <DialogContent><DialogTitle>Preferences</DialogTitle><DialogDescription>Adjust preferences</DialogDescription><Button>Save</Button></DialogContent>

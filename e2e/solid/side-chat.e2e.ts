@@ -145,7 +145,7 @@ test("Solid Side Chat keeps its selection, stop, retry and draft scoped to the s
   })
 
   await page.goto(entryUrl)
-  const main = page.locator("[data-composer-editor]")
+  const main = page.locator('[data-composer-editor][contenteditable="true"]')
   const sourceBody = page.locator('[data-message-row="' + rootMessage + '"] [data-message-role]')
   await expect(sourceBody).toContainText(sourceText)
   await expect(page.getByRole("button", { name: "打开侧聊", exact: true })).toBeVisible()

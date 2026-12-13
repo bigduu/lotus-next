@@ -20,7 +20,13 @@ export function ConfirmActionDialog(props: {
   return (
     <ResponsiveDialog open={props.open} onOpenChange={(open) => { if (!open && !props.busy) props.onClose() }}>
       <ResponsiveDialogContent class={cn("gap-0 p-4 sm:max-w-sm", props.class)} closeLabel={props.closeLabel ?? text("close_3fd47edc")}
-        showCloseButton={props.showCloseButton} dismissable={!props.busy} onCloseAutoFocus={props.onCloseAutoFocus}>
+        showCloseButton={props.showCloseButton} dismissable={!props.busy} onCloseAutoFocus={props.onCloseAutoFocus}
+        onOpenAutoFocus={(event: Event) => {
+          // Initial focus runs after paint. Keep a choice made while the panel was opening.
+          const panel = event.currentTarget
+          if (panel instanceof HTMLElement && panel.contains(panel.ownerDocument.activeElement)
+            && panel !== panel.ownerDocument.activeElement) event.preventDefault()
+        }}>
         <ResponsiveDialogTitle>{props.title}</ResponsiveDialogTitle>
         <ResponsiveDialogDescription class="mt-2 leading-relaxed">{props.description}</ResponsiveDialogDescription>
         {props.details}

@@ -25,6 +25,7 @@ type Operation = "send" | "stop"
 type SourceIdentity = { sourceId: string; scope: string }
 export type SideChatPaneProps = SourceIdentity & {
   active: boolean
+  onActivity?: (status: SideChatTurn["status"] | null) => void
   intent?: PendingSideChatIntent
   onConsumeIntent: (token: number) => void
   /** Explicit open requests are the only path allowed to focus the composer. */
@@ -99,6 +100,7 @@ function SourcePane(props: { identity: SourceIdentity; options: SideChatPaneProp
   const generation = () => source()?.source_generation
   const last = () => snapshot()?.turns.at(-1)
   const running = () => last()?.status === "running"
+  createEffect(() => readFailed() ? null : last()?.status ?? null, status => options().onActivity?.(status))
   const previewText = () => {
     const chat = snapshot()
     const turn = last()
@@ -148,6 +150,7 @@ function SourcePane(props: { identity: SourceIdentity; options: SideChatPaneProp
     })
     void refresh()
     return () => {
+      options().onActivity?.(null)
       lifetime.abort()
       readRequest?.abort()
       close()
