@@ -1,3 +1,4 @@
+import { sidebarAction } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import type { ProjectManifest } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
@@ -94,17 +95,8 @@ async function install(page: Page, fixture: FolderFixture, options: {
   return { browses, validations, recents, projects, sends, observation }
 }
 
-async function openSidebarAction(page: Page, label: string) {
-  const button = page.getByRole("button", { name: label, exact: true })
-  const bounds = await button.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > page.viewportSize()!.width) {
-    await page.getByRole("button", { name: "菜单", exact: true }).click()
-  }
-  await button.click()
-}
-
 async function openDraftPicker(page: Page) {
-  await openSidebarAction(page, "新建会话")
+  await sidebarAction(page, "新建会话")
   await revealComposerSettings(page)
   await page.locator('button[title="默认工作目录"]').click()
   return page.getByRole("dialog", { name: "选择工作目录", exact: true })
@@ -222,8 +214,8 @@ test("shows a browse rejection and ignores earlier browse and selection response
 test("keeps a locked session directory when selecting from the session header", async ({ page }) => {
   const locked = child(mac, "previous-session")
   const state = await install(page, mac, { sessionWorkspacePath: locked })
-  await openSidebarAction(page, "新建会话")
-  await openSidebarAction(page, "All-surface acceptance")
+  await sidebarAction(page, "新建会话")
+  await sidebarAction(page, "All-surface acceptance")
   const editor = page.getByRole("textbox", { name: "消息", exact: true })
   await editor.fill("Draft before browsing")
   const header = page.getByRole("banner")
@@ -246,7 +238,7 @@ test("keeps a locked session directory when selecting from the session header", 
   expect(state.sends).toEqual([])
   expect(state.observation.httpRequests.filter(({ method, url }) =>
     method === "PATCH" && url.endsWith("/sessions/all-surface-session"))).toEqual([])
-  await openSidebarAction(page, "新建会话")
+  await sidebarAction(page, "新建会话")
   await revealComposerSettings(page)
   await expect(page.getByRole("button", { name: "alpha", exact: true })).toHaveAttribute("title", child(mac, "alpha"))
 })
@@ -254,8 +246,8 @@ test("keeps a locked session directory when selecting from the session header", 
 test("applies a folder picked from the Inspector after switching sessions", async ({ page }) => {
   test.skip(page.viewportSize()!.width < 1_000, "The desktop case exercises the Inspector entry.")
   const state = await install(page, mac, { sessionWorkspacePath: child(mac, "previous-session") })
-  await openSidebarAction(page, "新建会话")
-  await openSidebarAction(page, "All-surface acceptance")
+  await sidebarAction(page, "新建会话")
+  await sidebarAction(page, "All-surface acceptance")
   await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
   const workbench = page.locator("#right-workbench")
   await workbench.getByRole("button", { name: /检查器.*查看当前会话/ }).click()
@@ -268,7 +260,7 @@ test("applies a folder picked from the Inspector after switching sessions", asyn
 
 test("the project form preserves the draft on cancel and creates with a confirmed Host folder", async ({ page }) => {
   const state = await install(page, linux)
-  await openSidebarAction(page, "管理项目")
+  await sidebarAction(page, "管理项目")
   const manager = page.getByRole("dialog", { name: "管理项目", exact: true })
   const name = manager.getByRole("textbox", { name: "名称", exact: true })
   const path = manager.getByRole("textbox", { name: "主目录（绝对路径）", exact: true })

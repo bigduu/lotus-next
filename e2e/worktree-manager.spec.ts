@@ -1,3 +1,4 @@
+import { sidebarAction } from "./support/managementDialogs.js"
 import { revealComposerSettings } from "./support/composer.js"
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
@@ -81,14 +82,8 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
     await route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
-  const entry = page.getByRole("button", { name: "Worktree 管理", exact: true })
-  const openManager = async () => {
-    const bounds = await entry.boundingBox()
-    if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
-      await page.getByRole("button", { name: "菜单", exact: true }).click()
-    }
-    await entry.click()
-  }
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  const openManager = () => sidebarAction(page, "Worktree 管理")
   let releaseInventory!: () => void
   const held = new Promise<void>((resolve) => { releaseInventory = resolve })
   await page.route("**/api/v1/projects/project-a/worktrees", async (route) => {
