@@ -196,9 +196,12 @@ for (const width of [320, 390, 820, 1440]) {
       expect(geometry.textCenter).toBeCloseTo(geometry.center, 2)
       expect(geometry.left).toBeGreaterThanOrEqual(0)
       expect(geometry.right).toBeLessThanOrEqual(width)
-      expect(geometry.icons.map((icon) => icon.size)).toEqual([16, 12])
-      for (const icon of geometry.icons) {
-        expect(icon.height).toBe(icon.size)
+      // Chromium can report a 16px SVG as 15.999969px during a fractional translation.
+      expect(geometry.icons).toHaveLength(2)
+      for (const [index, icon] of geometry.icons.entries()) {
+        const size = index === 0 ? 16 : 12
+        expect(icon.size).toBeCloseTo(size, 3)
+        expect(icon.height).toBeCloseTo(size, 3)
         expect(icon.center).toBeCloseTo(geometry.center, 2)
       }
       await workspace.click()
