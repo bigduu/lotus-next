@@ -431,3 +431,38 @@ test("a throwing restored workbench closes only for the affected session", async
   await page.getByRole("button", { name: "查看子代理树" }).click()
   await expect(page.getByText("当前会话暂无子代理")).toBeVisible()
 })
+
+test("an open Inspector restores the destination session's actor disclosure and selected child", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Switch between two docked Inspectors")
+  const observation = await installSessions(page)
+  await page.addInitScript(([first, second]) => {
+    const state = { open: true, tab: "inspector", tools: ["inspector"] }
+    localStorage.setItem(first, JSON.stringify({ version: 2, state }))
+    localStorage.setItem(second, JSON.stringify({ version: 2, state: {
+      ...state, subagents: { childId: "actor-0", view: "messages" },
+    } }))
+  }, [storageKey(sessionA), storageKey(sessionB)] as const)
+  await page.route("**/api/v1/actors/" + sessionB + "/snapshot*", route =>
+    route.fulfill({ json: actorSnapshotFixture(sessionB, 1) }))
+  await page.goto(standaloneScenario.entryUrl)
+  const panel = page.locator("[data-actor-snapshot-panel]")
+  const disclosure = panel.locator("button[aria-controls].inspector-label")
+  const title = page.locator("[data-inspector-session] h2")
+  const role = page.locator("[data-organization] h3")
+  await expect(title).toHaveText("Session A")
+  await expect(role).toBeVisible()
+  const header = (await title.boundingBox())!
+  const label = (await role.boundingBox())!
+  expect(Math.abs(header.y - label.y)).toBeLessThanOrEqual(1)
+  expect(header.x + header.width).toBeLessThanOrEqual(label.x + 1)
+  const child = panel.locator('[data-actor-id="actor-0"]')
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await page.getByRole("button", { name: "Session B", exact: true }).click()
+  await expect(disclosure).toHaveAttribute("aria-expanded", "true")
+  await expect(child).toHaveAttribute("aria-selected", "true")
+  await expect(child).toBeVisible()
+  await page.getByRole("button", { name: "Session A", exact: true }).click()
+  await expect(disclosure).toHaveAttribute("aria-expanded", "false")
+  await expect(child).toHaveCount(0)
+  expect(observation.pageErrors).toEqual([])
+})

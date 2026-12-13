@@ -162,12 +162,14 @@ it("omits the browser tab and content when the phone layout disables it", () => 
   expect(host.querySelector('[role="tab"][data-state="active"]')?.textContent).toContain("检查器")
   expect(exposedTabs(host).some((tab) => tab.textContent?.includes("浏览器"))).toBe(false)
   expect(host.textContent).not.toContain("browser content")
+  expect(button(host, "已打开的标签页").hidden).toBe(true)
 })
 
 it("shows a launcher without creating an about:blank tab", () => {
   const onTabChange = vi.fn()
   const { host } = mount({ onTabChange })
   expect(host.textContent).toContain("还没有打开内容")
+  expect(button(host, "已打开的标签页").hidden).toBe(true)
   expect(exposedTabs(host)).toHaveLength(0)
   expect(host.textContent).not.toContain("about:blank")
   const browser = [...host.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent?.includes("输入网址后打开"))!
@@ -374,7 +376,7 @@ it("traps narrow workbench focus, dismisses its menu before the workbench, and r
   const { host } = mount({}, () => <>
     <button aria-controls="right-workbench" onClick={() => setVisible(true)}>Open workbench</button>
     <button data-background>Background action</button>
-    <RightWorkbench visible={visible()} activeTab="inspector" openToolTabs={["inspector"]}
+    <RightWorkbench visible={visible()} activeTab="inspector" openToolTabs={["inspector", "review"]}
       onTabChange={() => {}} onToolClose={() => {}} onClose={() => { onClose(); setVisible(false) }}
       inspector={<button>Panel action</button>} review={null} browser={null} subagents={null} />
   </>)

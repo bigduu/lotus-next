@@ -78,6 +78,7 @@ export function ComposerPanel(props: {
   navigationVersion: () => number
   onOpenWorkspacePicker: () => void
   onOpenGoal: (sessionId: string) => void
+  onOpenUsage: (sessionId: string) => void
   onOpenWorkflowRuns: (sessionId: string) => void
   onOpenSideChat?: (intent?: SideChatIntent) => void
   rootAuthority: ReturnType<typeof createRootModeAuthority>
@@ -723,7 +724,7 @@ export function ComposerPanel(props: {
           <div class="composer-delivery ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
             <ContextUsageRing compact={columnWidth() < (queuedSend() ? 540 : 460)} usage={usage()} onClick={() => {
               const id = props.chat.currentSessionId
-              if (id) props.onOpenGoal(id)
+              if (id) props.onOpenUsage(id)
             }} />
             <Show when={!pickerInQuestion()}>{picker()}</Show>
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactToolbar()} disabled={blocked() || submitting()} /></Show>

@@ -190,6 +190,8 @@ test("asks from a selection, stops only the side turn, and restores the side tra
   await page.getByRole("button", { name: "在侧聊中提问", exact: true }).click()
   const panel = page.getByRole("region", { name: "侧聊", exact: true })
   const question = panel.getByRole("textbox", { name: "在侧聊中提问…" })
+  const sideCard = page.locator(".conversation-work [data-result=side-chat]")
+  await expect(sideCard).toHaveCount(0)
   await expect(panel.getByRole("button", { name: "定位到主会话原文" })).toHaveText("lockfile mismatch")
   await question.fill("为什么会有这个报错？")
   await panel.getByRole("button", { name: "发送到侧聊" }).click()
@@ -197,15 +199,26 @@ test("asks from a selection, stops only the side turn, and restores the side tra
   await expect.poll(() => channel).toBe(sideChannel)
   update({ type: "side_chat_progress", chat_id: state!.id, run_id: state!.turns[0].id, text: "先检查 Cargo.lock…" })
   await expect(panel.getByText("先检查 Cargo.lock…")).toBeVisible()
+  await expect(sideCard).toContainText("正在回答")
+  await expect(sideCard).not.toContainText("Cargo.lock")
   await panel.getByRole("button", { name: "停止侧聊" }).click()
   await expect(panel.getByRole("article")).toContainText("已停止")
+  await expect(sideCard).toContainText("已停止")
   await panel.getByRole("button", { name: "重试", exact: true }).click()
   await expect(panel.getByRole("button", { name: "停止侧聊" })).toBeVisible()
 
+  await page.getByRole("button", { name: "收起工作面板", exact: true }).click()
   const turn = state!.turns[0]
   turn.status = "completed"
   turn.answer = "Cargo.lock 和 Cargo.toml 不一致。"
   update({ type: "side_chat_changed" })
+  await expect(sideCard).toBeVisible()
+  await expect(sideCard).toContainText("已回复")
+  await expect(sideCard).not.toContainText(turn.answer)
+  await expect(sideCard.locator(".activity-pulse")).toHaveCount(0)
+  await expectComposerText(main, "主会话已有草稿")
+  await sideCard.press("Enter")
+  await expect(question).toBeFocused()
   await expect(panel.getByText(turn.answer)).toBeVisible()
   if (testInfo.project.name === "desktop-chromium") {
     const path = testInfo.outputPath("side-chat.png")
@@ -244,6 +257,7 @@ test("asks from a selection, stops only the side turn, and restores the side tra
   // A deferred /side intent survives a source clear while its initial read is
   // pending. Its old source quote and exact send identity cannot move forward.
   await page.getByRole("button", { name: "关闭侧聊标签页", exact: true }).click()
+  await expect(sideCard).toHaveCount(0)
   await page.getByRole("button", { name: "收起工作面板", exact: true }).click()
   await saveDraft({
     text: "清空前草稿", chatId: oldChatId, sourceGeneration: generation, quote: turn.quote,

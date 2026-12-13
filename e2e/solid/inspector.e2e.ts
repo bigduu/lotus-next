@@ -44,7 +44,11 @@ async function prepare(page: Page, baseURL: string | undefined, sourceId: string
     const actor = sessions.find((session) => path === `/api/v1/actors/${session.id}/snapshot`)
     if (actor) { snapshots.push(actor.id); return route.fulfill({ json: actorSnapshotFixture(actor.id, 0) }) }
     if (path === `/api/v1/task/${sourceId}`) return route.fulfill({ json: {
-      session_id: sourceId, title: "Fixture plan", items: [{ id: "fixture-task", status: "completed", description: "Verified fixture task", depends_on: [] }],
+      session_id: sourceId, title: "Fixture plan", items: [
+        { id: "fixture-task", status: "completed", description: "Verified fixture task", depends_on: [] },
+        { id: "step-2", status: "in_progress", description: "Review the layout", depends_on: [] },
+        { id: "step-3", status: "pending", description: "Publish", depends_on: ["fixture-task", "step-2"] },
+      ],
     } })
     if (path === "/api/v1/supervisor/default/sessions") {
       directoryQueries.push(url.search)
@@ -92,8 +96,17 @@ test("Solid Inspector reads the ordinary actor tree on demand and shows task and
   const fixture = await prepare(page, baseURL, ordinary)
   expect(fixture.snapshots).toEqual([])
   const inspector = await openInspector(page)
+  const actors = inspector.locator("[data-actor-snapshot-panel] .inspector-label[aria-expanded=false]")
+  await expect(actors).toBeVisible()
+  expect(fixture.snapshots).toEqual([])
+  await actors.click()
   await expect(inspector.getByRole("tree")).toBeVisible()
+  await expect(inspector.getByText("Verified fixture task")).toBeHidden()
+  await inspector.locator("[data-inspector-tasks]").click()
   await expect(inspector.getByText("Verified fixture task", { exact: true })).toBeVisible()
+  const pending = inspector.getByRole("listitem").filter({ hasText: "Publish" })
+  await expect(pending).toContainText("Review the layout")
+  await expect(pending).not.toContainText(/step-2|Verified fixture task/)
   expect(fixture.snapshots).toContain(ordinary)
   expect(fixture.directoryQueries).toEqual([])
   await inspector.getByText("高级信息", { exact: true }).click()
@@ -187,6 +200,7 @@ test("Supervisor directory chunk recovers in place while the Inspector stays usa
   })
   try {
     const inspector = await openInspector(page)
+    await inspector.locator("[data-inspector-tasks]").click()
     const task = inspector.getByText("Verified fixture task", { exact: true })
     await expect(task).toBeVisible()
     await expect(inspector.getByRole("status")).toBeVisible()

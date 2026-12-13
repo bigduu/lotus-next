@@ -114,6 +114,10 @@ test("chat offers executable Workflow Runs while preserving the user's draft", a
   })
   await page.keyboard.press("Escape")
   await expect(dialog).toHaveCount(0)
+  const activity = page.locator(".conversation-work [data-result=workflow]")
+  await expect(activity).toContainText("已完成")
+  await expect(activity).toContainText("1 / 1")
+  await expect(activity.locator(".activity-pulse")).toHaveCount(0)
   await expectComposerText(composer, "/workflow")
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect(dialog.getByRole("button", { name: "关闭", exact: true })).toBeFocused()
@@ -123,6 +127,7 @@ test("chat offers executable Workflow Runs while preserving the user's draft", a
   if (testInfo.project.name === "desktop-chromium") {
     await page.getByRole("button", { name: otherTitle, exact: true }).click()
     await expectComposerText(composer, "")
+    await expect(activity).toHaveCount(0)
     await composer.fill("/workflow")
     await command.click()
     await choices.click()
@@ -210,4 +215,66 @@ test("keeps unsent Workflow arguments with the selected definition and revision"
   await start.click()
   await expect(dialog.getByText(receipt.run_id, { exact: true })).toBeVisible()
   expect(starts).toEqual([{ workflow_id: "inspect-files", revision: 8, args: { path: "confirmed.md" } }])
+})
+
+test("conversation tracks only the selected workflow and returns to that run", async ({ page }) => {
+  await page.addInitScript(id => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", id)
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  }, sessionId)
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const prefix = "**/api/v1/sessions/" + sessionId + "/workflow-runs"
+  const other = { ...run, run_id: "other-run", workflow_id: "different-workflow" }
+  const selected = { ...run, status: "running", steps: { read: { id: "read", status: "running", attempts: 1 } } }
+  let lists = 0
+  let reads = 0
+  let missing = false
+  await page.route("**/api/v1/bamboo/workflow-catalog?*", route => route.fulfill({ json: { revision: 100, entries: [definition] } }))
+  await page.route(prefix, route => {
+    expect(route.request().method()).toBe("GET")
+    lists++
+    return route.fulfill({ json: missing ? [other] : [other, selected] })
+  })
+  await page.route(prefix + "/other-run", route => route.fulfill({ json: other }))
+  await page.route(prefix + "/" + selected.run_id, route => {
+    reads++
+    return route.fulfill({ json: selected })
+  })
+  await page.route(prefix + "/*/events?*", route => route.fulfill({ json: [] }))
+  await page.goto(standaloneScenario.entryUrl)
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  const card = page.locator(".conversation-work [data-result=workflow]")
+  await composer.fill("/workflow")
+  await expect(card).toHaveCount(0)
+  expect(lists).toBe(0)
+  await page.getByRole("option", { name: /^\/workflow/ }).click()
+  const dialog = page.getByRole("dialog", { name: "编排运行" })
+  await dialog.getByRole("button", { name: /inspect-files/ }).click()
+  await expect(dialog.getByText(selected.run_id, { exact: true })).toBeVisible()
+  await expect.poll(() => reads).toBeGreaterThan(0)
+  await page.keyboard.press("Escape")
+  await expect(card).toContainText("运行中")
+  await expect(card).toContainText("0 / 1")
+  await expect(card.locator(".activity-pulse")).toHaveCount(1)
+  const previous = lists
+  selected.status = "succeeded"
+  selected.steps.read.status = "succeeded"
+  selected.last_sequence++
+  await expect(card).toContainText("已完成", { timeout: 10_000 })
+  await expect(card).toContainText("1 / 1")
+  await expect(card.locator(".activity-pulse")).toHaveCount(0)
+  expect(lists).toBe(previous)
+  await card.press("Enter")
+  await expect(dialog.getByText(selected.run_id, { exact: true })).toBeVisible()
+  await expect(dialog.getByText(other.run_id, { exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expectComposerText(composer, "/workflow")
+  missing = true
+  await card.click()
+  await expect(dialog.getByText("此会话或运行不可用，请刷新列表。")).toBeVisible()
+  await expect(dialog.getByText(other.run_id, { exact: true })).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(card).toHaveCount(0)
+  expect(observation.pageErrors).toEqual([])
 })

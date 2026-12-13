@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { ArrowRight, Copy, FileDiff, Pencil, SlidersHorizontal, FolderGit2, ListChecks, X } from "@lucide/solid"
+import { uiList } from "@shared/i18n/text"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
 import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -25,6 +26,7 @@ export interface InspectorProps extends OrganizationActions {
   sessionId: string | null
   open: boolean
   goalRequest?: object
+  usageRequest?: object
   onClose?: () => void
   workspace?: string | null
   fileChangeGroups?: readonly SessionFileChangeGroup[]
@@ -98,20 +100,13 @@ function InspectorContent(props: InspectorProps) {
   createEffect(sessionId, (id) => { if (id && props.open) void appStore.getState().loadTaskList(id).catch(() => {}) })
 
   const Actors = (input: { active: boolean }) => <ActorSnapshotPanel rootId={rootId()} active={input.active && props.open}
+    initiallyCollapsed={!isSupervisor() && (!props.selectedActorId || props.selectedActorId === rootId())}
     selectedActorId={props.selectedActorId ?? sessionId()} descendantCountHint={descendants()} onSelectActor={(id) => props.onSelectActor?.(id)} />
   const tasks = createMemo(() => taskList()?.items ?? [])
   const [allTasks, setAllTasks] = createSignal(false)
   createEffect(sessionId, () => { setAllTasks(false) })
-  const finished = createMemo(() => new Set(tasks().filter((task) => task.status === "completed").map((task) => task.id)))
+  const tasksById = createMemo(() => new Map(tasks().map(task => [task.id, task])))
   const done = () => tasks().filter((task) => task.status === "completed").length
-  const visibleTasks = createMemo(() => {
-    const items = tasks()
-    if (items.length <= 2 || allTasks()) return items
-    const attention = items.filter((task) => ["blocked", "failed"].includes(task.status))
-    if (attention.length) return attention
-    const next = items.find((task) => task.status === "in_progress") ?? items.find((task) => task.status === "pending")
-    return next ? [next] : []
-  })
   const folder = () => props.workspace?.split(/[\\/]/).filter(Boolean).at(-1) || props.workspace || text("default_directory_4ff28651")
 
   return <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-inspector>
@@ -123,18 +118,18 @@ function InspectorContent(props: InspectorProps) {
     </Show>
     <div class="inspector-content min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
       <Show when={chat()}>{(current) => (
-        <header class="min-w-0 px-1 py-1" data-inspector-session>
-          <h2 class="truncate text-sm font-semibold" title={current().title}>{current().title || current().id}</h2>
-          <p class="mt-1 truncate text-xs text-muted-foreground">
-            {[provider(), config()?.model_ref?.model || config()?.model].filter(Boolean).join(" · ")}
-          </p>
-        </header>
+        <div class="inspector-identity">
+          <header class="min-w-0 px-1 py-1" data-inspector-session>
+            <h2 class="truncate text-sm font-semibold" title={current().title}>{current().title || current().id}</h2>
+            <p class="mt-1 truncate text-xs text-muted-foreground">
+              {[provider(), config()?.model_ref?.model || config()?.model].filter(Boolean).join(" · ")}
+            </p>
+          </header>
+          <Organization session={current()} managerProjectId={props.managerProjectId} onProjectBoard={props.onProjectBoard}
+            onProjectSession={props.onProjectSession} supervisorTickets={props.supervisorTickets} onSupervisorTicket={props.onSupervisorTicket} />
+        </div>
       )}</Show>
-      <Show when={chat()}>{(current) => (
-        <Organization session={current()} managerProjectId={props.managerProjectId} onProjectBoard={props.onProjectBoard}
-          onProjectSession={props.onProjectSession} supervisorTickets={props.supervisorTickets} onSupervisorTicket={props.onSupervisorTicket} />
-      )}</Show>
-      <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} />}</Show>
+      <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} request={props.usageRequest} />}</Show>
       <Show when={isSupervisor() && sessionId()} keyed>
         {(id) => <SupervisorExtras active={props.open && sessionId() === id && Boolean(isSupervisor())} actors={Actors} />}
       </Show>
@@ -158,42 +153,47 @@ function InspectorContent(props: InspectorProps) {
         </Show>
       </section>
       <Show when={sessionId()} keyed>{(id) => <GoalSection request={props.goalRequest} sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
-      <section class="inspector-row">
-        <h3>
-          <button type="button" class="inspector-label" aria-expanded={tasks().length > 2 ? (allTasks() ? "true" : "false") : undefined}
-            disabled={tasks().length <= 2} onClick={() => setAllTasks((open) => !open)}>
-            <ListChecks aria-hidden="true" />{text("task_list_a4ea7d95")}
-            <span class="ml-auto text-xs font-normal tabular-nums text-muted-foreground">
-              {tasks().length ? done() + " / " + tasks().length : "—"}
-            </span>
-          </button>
-        </h3>
-        <Show when={evaluation()?.isEvaluating}>
-          <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="activity-pulse" aria-hidden="true" />{text("evaluating_task_progress_602a2eb0")}</p>
-        </Show>
-        <Show when={visibleTasks().length}>
-          <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={visibleTasks()} keyed={(task) => task.id}>{(task) => {
-            const status = () => taskStatus[task().status] ?? taskStatus.pending
-            const outstanding = () => (task().depends_on ?? []).filter((id) => !finished().has(id))
-            return <li class="flex gap-2 text-sm">
-              <span role="img" aria-label={text(status().label)} title={text(status().label)}
-                class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
-              <span class={cn("leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}
+      <Show when={tasks().length || evaluation()?.isEvaluating || evaluationReason()}>
+        <section class="inspector-row">
+          <h3>
+            <button type="button" class="inspector-label" data-inspector-tasks aria-expanded={tasks().length ? (allTasks() ? "true" : "false") : undefined}
+              disabled={!tasks().length} onClick={() => setAllTasks((open) => !open)}>
+              <ListChecks aria-hidden="true" />{text("task_list_a4ea7d95")}
+              <span class="ml-auto text-xs font-normal tabular-nums text-muted-foreground">
+                {tasks().length ? done() + " / " + tasks().length : "—"}
+              </span>
+            </button>
+          </h3>
+          <Show when={evaluation()?.isEvaluating}>
+            <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="activity-pulse" aria-hidden="true" />{text("evaluating_task_progress_602a2eb0")}</p>
+          </Show>
+          <Show when={allTasks() && tasks().length}>
+            <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={tasks()} keyed={(task) => task.id}>{(task) => {
+              const status = () => taskStatus[task().status] ?? taskStatus.pending
+              const outstanding = createMemo(() => (task().depends_on ?? []).flatMap(id => {
+                const prerequisite = tasksById().get(id)
+                return prerequisite?.status === "completed" ? [] : [prerequisite?.description.trim() || id]
+              }))
+              return <li class="flex gap-2 text-sm">
+                <span role="img" aria-label={text(status().label)} title={text(status().label)}
+                  class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
+                <span class={cn("min-w-0 break-words leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}
                   <Show when={(task().status === "blocked" || task().status === "pending") && outstanding().length}>
-                    <span class="mt-1 block text-xs text-muted-foreground">{text("org_task_dependency", { items: outstanding().join(", ") })}</span>
+                    <span class="mt-1 block text-xs text-muted-foreground">{text("org_task_dependency", { items: uiList(outstanding()) })}</span>
                   </Show>
                 </span>
-            </li>
-          }}</For></ul>
-        </Show>
-        <Show when={evaluationReason()}>{(reasoning) => (
-          <div class="mt-2 rounded bg-muted/60 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            <h3 class="font-medium">{text(evaluationUsesEarlierTaskState()
-              ? "task_evaluation_based_on_earlier_state" : "last_task_evaluation")}</h3>
-            <p>{reasoning()}</p>
-          </div>
-        )}</Show>
-      </section>
+              </li>
+            }}</For></ul>
+          </Show>
+          <Show when={evaluationReason()}>{(reasoning) => (
+            <div class="mt-2 rounded bg-muted/60 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <h3 class="font-medium">{text(evaluationUsesEarlierTaskState()
+                ? "task_evaluation_based_on_earlier_state" : "last_task_evaluation")}</h3>
+              <p>{reasoning()}</p>
+            </div>
+          )}</Show>
+        </section>
+      </Show>
       <Show when={props.historyStatus || groups().length || canReviewSubagents() || props.onIncludeChildren}>
         <section class="inspector-row">
           <div class="flex items-center justify-between gap-2">
@@ -230,7 +230,9 @@ function InspectorContent(props: InspectorProps) {
           </Show>
         </section>
       </Show>
-      <Show when={!isSupervisor()}><Actors active /></Show>
+      <Show when={!isSupervisor() && JSON.stringify([sessionId(), rootId()])} keyed>
+        {(_scope) => <Actors active />}
+      </Show>
       <Show when={sessionId()}>{(id) => (
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
