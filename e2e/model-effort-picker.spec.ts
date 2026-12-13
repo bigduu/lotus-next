@@ -1015,3 +1015,34 @@ test("reasoning levels explain the current selection and show only available cho
   await page.keyboard.press("Escape")
   await expect(panel).toBeHidden()
 })
+
+test("read-only level explanations remain reachable while Ultra confirmation is pending", async ({ page }) => {
+  let release!: () => void
+  const confirmation = new Promise<void>(resolve => { release = resolve })
+  const { operations, patches } = await setup(page, undefined, () => confirmation)
+  const panel = page.locator(".model-effort-panel")
+  await modelEffortPicker(page).press("Enter")
+  try {
+    await panel.getByRole("slider").press("End")
+    await expect.poll(() => operations.length).toBe(1)
+    await expect(panel.getByRole("slider")).toBeDisabled()
+    await panel.getByRole("button", { name: "全部档位" }).press("Enter")
+    const options = panel.locator("[data-effort-option]")
+    await expect(options).toHaveCount(8)
+    for (let i = 1; i < 8; i++) await page.keyboard.press("ArrowDown")
+    await expect(options.last()).toBeFocused()
+    await expect(options.last()).toBeDisabled()
+    await expect(options.last()).toBeInViewport()
+    await page.keyboard.press("ArrowUp")
+    await expect(options.nth(6)).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(options.nth(6)).toBeFocused()
+    expect(operations).toHaveLength(1)
+    expect(patches).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect(panel).toBeHidden()
+  } finally {
+    release()
+  }
+  await expect(modelEffortPicker(page)).toContainText("Ultra")
+})

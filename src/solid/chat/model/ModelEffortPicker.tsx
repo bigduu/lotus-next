@@ -94,7 +94,9 @@ export function ModelEffortPicker(props: {
   const selectionLabel = () => `${modelText()} · ${currentLabel()}`
   const focus = (screen: PickerPage, disabled: boolean) => {
     if (screen === "levels") {
-      const target = listRef?.querySelector<HTMLButtonElement>('[data-effort-option][aria-pressed="true"]:enabled') ?? backRef
+      const target = listRef?.querySelector<HTMLButtonElement>('[data-effort-option][aria-pressed="true"]')
+        ?? listRef?.querySelector<HTMLButtonElement>("[data-effort-option]")
+        ?? backRef
       target?.focus()
       return
     }
@@ -198,14 +200,14 @@ export function ModelEffortPicker(props: {
               <Show when={page() === "models"} fallback={
                 <div ref={node => { listRef = node }} class="max-h-80 overflow-y-auto overscroll-y-contain">
                   <For each={efforts()}>{level => (
-                    <button type="button" data-effort-option={level} disabled={effortDisabled()}
+                    <button type="button" data-effort-option={level} aria-disabled={effortDisabled() ? "true" : undefined}
                       aria-pressed={!unconfirmed() && selected() === level ? "true" : "false"}
                       onClick={() => {
                         if (effortDisabled()) return
                         commit(efforts().indexOf(level))
                         setPage("effort")
                       }}
-                      class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-accent aria-pressed:bg-accent disabled:opacity-60">
+                      class="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-accent aria-pressed:bg-accent aria-disabled:cursor-not-allowed">
                       <span class="min-w-0 flex-1">
                         <span class="block text-sm font-medium">{text(labels[level])}</span>
                         <span class="block text-xs text-muted-foreground">{text(`effort_hint_${level}`)}</span>
