@@ -3,7 +3,7 @@ import { RefreshCw, Search } from "@lucide/solid"
 import { apiClient } from "@services/api"
 import { serviceFactory, type BambooConfig } from "@services/common/ServiceFactory"
 import { skillService } from "@services/skill/SkillService"
-import type { SkillDefinition } from "@shared/types/skill"
+import type { ManagedSkill } from "@services/skill/types"
 import { appStore } from "@shared/store/appStore/state"
 import { bambooConfigStore } from "@shared/store/bambooConfigState"
 import { cn } from "@/lib/utils"
@@ -42,7 +42,7 @@ const rememberConfig = (config: BambooConfig) => bambooConfigStore.setState({
 export function SettingsSkills() {
   const text = createUiText()
   const config = createStoreSelector(bambooConfigStore, (state) => state.config)
-  const [skills, setSkills] = createSignal<SkillDefinition[]>([])
+  const [skills, setSkills] = createSignal<ManagedSkill[]>([])
   const [loading, setLoading] = createSignal(true)
   const [loadError, setLoadError] = createSignal<string | null>(null)
   const [savingId, setSavingId] = createSignal<string | null>(null)
@@ -66,10 +66,10 @@ export function SettingsSkills() {
     setLoading(true)
     setLoadError(null)
     try {
-      const [result, latest] = await Promise.all([skillService.listSkills({ includeDisabled: true }, true), readBambooConfig()])
+      const [result, latest] = await Promise.all([skillService.listManagedSkills(), readBambooConfig()])
       if (!mounted) return
       rememberConfig(latest)
-      setSkills(result.skills)
+      setSkills(result)
     } catch {
       if (mounted) setLoadError(text("failed_to_load_skills_25d4f16d"))
     } finally {
@@ -83,8 +83,8 @@ export function SettingsSkills() {
     return () => { mounted = false }
   })
 
-  const toggle = async (skill: SkillDefinition, enabled: boolean) => {
-    if (savingSkills || reading) return
+  const toggle = async (skill: ManagedSkill, enabled: boolean) => {
+    if (savingSkills || reading || skill.availability === "view_only") return
     savingSkills = true
     setSavingId(skill.id)
     setSaveResult(null)
@@ -147,28 +147,57 @@ export function SettingsSkills() {
           <p class="text-xs text-muted-foreground">
             {text("total_76e547a8")} {skills().length} {text("skills_ac2141d1")} {disabledIds().size > 0 ? text("disabled_7f49fd2e", { v0: disabledIds().size }) : ""}
           </p>
+          <p class="text-xs leading-relaxed text-muted-foreground">{text("skill_quality_help")}</p>
           <ul class="space-y-2">
-            <For each={filtered()} keyed={(skill: SkillDefinition) => skill.id}>
+            <For each={filtered()} keyed={(skill: ManagedSkill) => skill.id}>
               {(skill) => {
                 const disabled = () => disabledIds().has(skill().id)
+                const availability = () => skill().availability
                 const outcome = () => {
                   const result = saveResult()
                   return result?.id === skill().id ? result.outcome : undefined
                 }
                 return (
-                  <li class="rounded-lg border p-3">
+                  <li class="min-w-0 rounded-lg border p-3 [overflow-wrap:anywhere]">
                     <div class="flex items-center gap-2">
                       <span class="min-w-0 flex-1 truncate font-medium">{skill().name}</span>
-                      <Badge variant="outline" class="text-[10px]">
-                        {text(disabled() ? "skill_state_disabled" : "skill_state_enabled")}
+                      <Show when={availability() !== "view_only"}>
+                        <Badge variant="outline" class="text-[10px]">
+                          {text(disabled() ? "skill_state_disabled" : "skill_state_enabled")}
+                        </Badge>
+                        <Switch checked={!disabled()} disabled={loading()} readOnly={savingId() !== null}
+                          class={savingId() !== null ? "opacity-50" : undefined}
+                          aria-label={text("enable_57077dfa", { v0: skill().name })}
+                          onCheckedChange={(enabled) => void toggle(skill(), enabled)} />
+                      </Show>
+                    </div>
+                    <div class="mt-2 flex flex-wrap items-center gap-1">
+                      <Badge variant="secondary">
+                        {text(availability() === "ready" ? "skill_ready" : availability() === "retained" ? "skill_retained" : "skill_view_only")}
                       </Badge>
-                      <Switch checked={!disabled()} disabled={loading()} readOnly={savingId() !== null}
-                        class={savingId() !== null ? "opacity-50" : undefined}
-                        aria-label={text("enable_57077dfa", { v0: skill().name })}
-                        onCheckedChange={(enabled) => void toggle(skill(), enabled)} />
+                      <Badge variant="outline">
+                        {skill().score === null ? text("skill_unrated") : text("skill_quality_score", { v0: skill().score })}
+                      </Badge>
                     </div>
                     <Show when={skill().description}>
                       <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{skill().description}</p>
+                    </Show>
+                    <Show when={skill().suggestions.length > 0}>
+                      <details class="mt-2 text-xs leading-relaxed">
+                        <summary class="w-fit cursor-pointer rounded-sm font-medium">{text("skill_suggestions")}</summary>
+                        <ul class="mt-1 list-disc space-y-1 ps-5 text-muted-foreground">
+                          <For each={skill().suggestions}>
+                            {(suggestion) => (
+                              <li>
+                                <Show when={suggestion.location}>
+                                  <span class="me-1 font-medium">{suggestion.location}</span>
+                                </Show>
+                                {suggestion.message}
+                              </li>
+                            )}
+                          </For>
+                        </ul>
+                      </details>
                     </Show>
                     <Show when={skill().license || skill().compatibility || (skill().tool_refs?.length ?? 0) > 0}>
                       <div class="mt-2 flex flex-wrap items-center gap-1">
