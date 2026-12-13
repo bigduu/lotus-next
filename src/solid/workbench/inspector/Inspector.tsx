@@ -15,12 +15,13 @@ import { Button } from "../../ui/button"
 import { ActorSnapshotPanel } from "./ActorSnapshotPanel"
 import { createManagedNavigation } from "./createManagedNavigation"
 import { GoalSection } from "./GoalSection"
+import { Organization, type OrganizationActions } from "./Organization"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
 import { SessionMetricsDetails } from "./SessionMetricsDetails"
 import "./inspector.css"
 import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDetails"
 
-export interface InspectorProps {
+export interface InspectorProps extends OrganizationActions {
   sessionId: string | null
   open: boolean
   goalRequest?: object
@@ -103,6 +104,7 @@ function InspectorContent(props: InspectorProps) {
   const tasks = createMemo(() => taskList()?.items ?? [])
   const [allTasks, setAllTasks] = createSignal(false)
   createEffect(sessionId, () => { setAllTasks(false) })
+  const finished = createMemo(() => new Set(tasks().filter((task) => task.status === "completed").map((task) => task.id)))
   const done = () => tasks().filter((task) => task.status === "completed").length
   const folder = () => props.workspace?.split(/[\\/]/).filter(Boolean).at(-1) || props.workspace || text("default_directory_4ff28651")
 
@@ -121,6 +123,10 @@ function InspectorContent(props: InspectorProps) {
             {[provider(), config()?.model_ref?.model || config()?.model].filter(Boolean).join(" · ")}
           </p>
         </header>
+      )}</Show>
+      <Show when={chat()}>{(current) => (
+        <Organization session={current()} managerProjectId={props.managerProjectId} onProjectBoard={props.onProjectBoard}
+          onProjectSession={props.onProjectSession} supervisorTickets={props.supervisorTickets} onSupervisorTicket={props.onSupervisorTicket} />
       )}</Show>
       <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} request={props.usageRequest} />}</Show>
       <Show when={isSupervisor() && sessionId()} keyed>
@@ -163,10 +169,15 @@ function InspectorContent(props: InspectorProps) {
           <Show when={allTasks() && tasks().length}>
             <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={tasks()} keyed={(task) => task.id}>{(task) => {
               const status = () => taskStatus[task().status] ?? taskStatus.pending
+              const outstanding = () => (task().depends_on ?? []).filter((id) => !finished().has(id))
               return <li class="flex gap-2 text-sm">
                 <span role="img" aria-label={text(status().label)} title={text(status().label)}
                   class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
-                <span class={cn("leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}</span>
+                <span class={cn("leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}
+                  <Show when={(task().status === "blocked" || task().status === "pending") && outstanding().length}>
+                    <span class="mt-1 block text-xs text-muted-foreground">{text("org_task_dependency", { items: outstanding().join(", ") })}</span>
+                  </Show>
+                </span>
               </li>
             }}</For></ul>
           </Show>

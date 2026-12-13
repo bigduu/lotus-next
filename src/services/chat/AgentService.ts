@@ -947,6 +947,8 @@ export interface SessionSummary {
    * children created before subagent profiles were introduced.
    */
   subagent_type?: string | null;
+  /** Host-recorded creation origin only. Carries no control privileges. */
+  worker_origin?: "supervisor" | "project_manager" | null;
   /**
    * Child lifecycle mirrored from `session.metadata["lifecycle"]`: `"resident"`
    * for a reusable resident agent, else undefined (one-shot child).

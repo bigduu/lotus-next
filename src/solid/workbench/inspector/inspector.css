@@ -5,6 +5,7 @@
   scrollbar-gutter: stable;
 }
 
+.inspector-ticket-status { max-width: 44%; text-align: end; }
 .inspector-content [data-inspector-session] { padding: .375rem 0 1rem; }
 .inspector-row, .inspector-content [data-session-metrics], .inspector-content [data-actor-snapshot-panel] {
   position: relative;
