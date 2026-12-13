@@ -1132,9 +1132,34 @@ export function Sidebar(props: Props) {
           props.collapsed && "md:hidden",
         )}
       >
-        <div class="flex shrink-0 items-center gap-2 px-4 py-3">
+        <div class="sidebar-tools">
           <BrandMark class="size-7" />
-          <span data-slot="sidebar-title" class="flex-1 text-base font-semibold tracking-tight">Bodhi</span>
+          <span data-slot="sidebar-title" class="text-base font-semibold tracking-tight">Bodhi</span>
+          <div class="ml-auto flex items-center">
+            <Button variant="ghost" size="icon" title={text("manage_projects_302f96cf")} aria-label={text("manage_projects_302f96cf")} onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
+              <FolderClosed class="size-4" /><span class="sr-only">{text("manage_projects_302f96cf")}</span>
+            </Button>
+            <Show when={boardProjects().length > 0}>
+              <DropdownMenu>
+                <DropdownMenuTrigger as={Button} ref={(element: HTMLButtonElement) => { boardMenuTrigger = element }}
+                  variant="ghost" size="icon" title={text("project_work_choose_board")} aria-label={text("project_work_choose_board")}>
+                  <Kanban class="size-4" aria-hidden="true" /><span class="sr-only">{text("project_work_choose_board")}</span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent class="min-w-40" onCloseAutoFocus={openBoardAfterProjectChoice}>
+                  <For each={boardProjects()} keyed={(project) => project.id}>{(project) => (
+                    <DropdownMenuItem onSelect={() => { selectedBoardProject = project().id }}>
+                      {project().status === "archived" ? text("archived_01a84e81", { v0: project().name }) : project().name}
+                    </DropdownMenuItem>
+                  )}</For>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </Show>
+            <Show when={props.onOpenWorktrees}>
+              <Button variant="ghost" size="icon" title={text("worktrees_title")} aria-label={text("worktrees_title")} onClick={() => { props.onOpenWorktrees?.(); props.onClose() }}>
+                <GitBranch class="size-4" /><span class="sr-only">{text("worktrees_title")}</span>
+              </Button>
+            </Show>
+          </div>
           <Button size="icon" variant="ghost" class="size-8 text-muted-foreground"
             aria-label={text("collapse_sidebar_bb0b6e36")} title={text("collapse_sidebar_bb0b6e36")} onClick={() => props.mobile ? props.onDismiss() : props.onToggleCollapse()}>
             <Show when={props.mobile} fallback={<PanelLeftClose class="size-4" />}><X class="size-4" /></Show>
@@ -1159,7 +1184,7 @@ export function Sidebar(props: Props) {
               <SquarePen class="size-4" /><span class="truncate">{text("new_session_58e21b87")}</span>
             </Button>
             <Show when={props.discussions}>{navigation => <>
-              <Button type="button" variant="outline" size="icon" class="rounded-xl"
+              <Button type="button" variant="ghost" size="icon" class="rounded-xl"
                 aria-label={text("discussion_create")} title={text("discussion_create")}
                 onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
               <DropdownMenu>
@@ -1190,27 +1215,15 @@ export function Sidebar(props: Props) {
               </DropdownMenu>
             </>}</Show>
           </div>
-          <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
-            <FolderClosed class="size-4" />{text("manage_projects_302f96cf")}
-          </Button>
-          <Show when={boardProjects().length > 0}>
-            <DropdownMenu>
-              <DropdownMenuTrigger as={Button} ref={(element: HTMLButtonElement) => { boardMenuTrigger = element }}
-                variant="ghost" class="w-full justify-start gap-2">
-                <Kanban class="size-4" aria-hidden="true" />{text("project_work_choose_board")}
-              </DropdownMenuTrigger>
-              <DropdownMenuContent class="min-w-40" onCloseAutoFocus={openBoardAfterProjectChoice}>
-                <For each={boardProjects()} keyed={(project) => project.id}>{(project) => (
-                  <DropdownMenuItem onSelect={() => { selectedBoardProject = project().id }}>
-                    {project().status === "archived" ? text("archived_01a84e81", { v0: project().name }) : project().name}
-                  </DropdownMenuItem>
-                )}</For>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </Show>
         </div>
         <Show when={props.quick && !selecting() && props.quick}>{(entry) => (
-          <Loading><QuickTaskEntry entry={entry()} /></Loading>
+          <details class="sidebar-quick">
+            <summary class="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-sidebar-accent">
+              <ListChecks class="size-4" aria-hidden="true" />{text("quick_task")}
+              <ChevronRight class="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
+            </summary>
+            <Loading><QuickTaskEntry entry={entry()} /></Loading>
+          </details>
         )}</Show>
         <div class="px-3 pb-2">
           <div class="relative">
@@ -1328,11 +1341,6 @@ export function Sidebar(props: Props) {
           </Show>
         </div>
         <div class="border-t px-3 py-2">
-          <Show when={props.onOpenWorktrees}>
-            <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenWorktrees?.(); props.onClose() }}>
-              <GitBranch class="size-4" />{text("worktrees_title")}
-            </Button>
-          </Show>
           <div class="flex items-center gap-1">
             <Button variant="ghost" class="min-w-0 flex-1 justify-start gap-2" onClick={(event) => { props.onOpenSettings(event.currentTarget); props.onClose() }}>
               <Cog class="size-4" /><span class="truncate">{text("system_settings_68ea5dd4")}</span>

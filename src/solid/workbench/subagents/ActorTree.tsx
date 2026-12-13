@@ -177,6 +177,7 @@ export interface ActorTreeProps {
   onSelectActor: (actorId: string) => void
   revealSelected?: boolean
   fillHeight?: boolean
+  externalHeading?: boolean
   expansion?: { ids: ReadonlySet<string>; update: (change: UpdateExpansion) => void }
   unreadActorIds?: ReadonlySet<string>
   error?: string | null
@@ -301,12 +302,14 @@ export function ActorTree(props: ActorTreeProps) {
 
   return (
     <div class={cn("@container flex min-h-0 min-w-0 flex-col", props.class)} data-actor-tree="">
-      <div class="flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium">
-        <span>{text("agent_structure_4cf93237")}</span>
-        <Show when={props.topology.needsSnapshot}>
-          <span role="status" class="text-xs font-normal text-muted-foreground">{text("syncing_954ec984")}</span>
-        </Show>
-      </div>
+      <Show when={!props.externalHeading}>
+        <div class="flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium">
+          <span>{text("agent_structure_4cf93237")}</span>
+          <Show when={props.topology.needsSnapshot}>
+            <span role="status" class="text-xs font-normal text-muted-foreground">{text("syncing_954ec984")}</span>
+          </Show>
+        </div>
+      </Show>
       <Show when={props.error}>
         <div role="alert" class="flex items-center gap-2 px-3 py-2 text-xs text-destructive">
           <span class="min-w-0 flex-1 break-words">{props.error}</span>

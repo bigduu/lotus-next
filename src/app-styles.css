@@ -75,6 +75,14 @@
   padding-inline: .25rem;
 }
 
+/* In the inline toolbar only, icons stand for unchanged defaults. Keep
+   selected values, the worktree destination and the More popover explicit. */
+[data-composer-new-actions] > [data-composer-secondary-controls] > button.composer-default-action {
+  width: 2rem;
+  padding-inline: 0;
+  gap: 0;
+}
+[data-composer-new-actions] .composer-default-action > :is(span, svg:last-child) { display: none; }
 [data-composer-surface] {
   transition: background-color var(--motion-fast) var(--motion-ease),
     box-shadow var(--motion-fast) var(--motion-ease);
@@ -265,6 +273,25 @@ body[data-vdi-safe="true"] * {
   -webkit-backdrop-filter: none !important;
 }
 
+/* Native disclosures retain their keyboard and accessibility behavior.
+   Engines without intrinsic-size interpolation simply toggle them. */
+@supports (interpolate-size: allow-keywords) {
+  @media (prefers-reduced-motion: no-preference) {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group)::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      block-size: 0;
+      opacity: 0;
+      transition: block-size var(--motion-normal) var(--motion-ease),
+        opacity var(--motion-fast) var(--motion-ease), content-visibility var(--motion-normal) allow-discrete;
+    }
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group)[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+
 body[data-vdi-safe="true"] :is(.motion-page-enter, .motion-content-enter, .surface-motion) {
   animation: none !important;
 }
@@ -286,6 +313,36 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
        so Mermaid measures their old positions while building its viewBox. */
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
+  }
+}
+
+.sidebar-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: .625rem .625rem .5rem .875rem;
+  container: sidebar-tools / inline-size;
+}
+.sidebar-tools [data-slot="sidebar-title"] { margin-left: .5rem; }
+.sidebar-tools button { color: var(--muted-foreground); width: 2rem; height: 2rem; }
+.sidebar-tools button:is(:hover, :focus-visible) { color: var(--sidebar-foreground); }
+.sidebar-tools > button { margin-left: .375rem; }
+.sidebar-quick { flex: none; margin: -.25rem .75rem .5rem; }
+.sidebar-quick > summary::-webkit-details-marker { display: none; }
+.sidebar-quick > summary svg:last-child { transition: transform var(--motion-fast) var(--motion-ease); }
+.sidebar-quick[open] > summary svg:last-child { transform: rotate(90deg); }
+.sidebar-quick [data-quick-task] { margin: .25rem 0 0; }
+@container sidebar-tools (width < 14rem) {
+  .sidebar-tools [data-slot="sidebar-title"] { display: none; }
+}
+@media (pointer: coarse) {
+  .sidebar-tools button { width: 2.75rem; height: 2.75rem; }
+  .sidebar-quick > summary { min-height: 2.75rem; }
+  @container sidebar-tools (width < 17rem) {
+    .sidebar-tools [data-slot="sidebar-title"] { display: none; }
+  }
+  @container sidebar-tools (width < 13.25rem) {
+    .sidebar-tools > svg { display: none; }
   }
 }
 

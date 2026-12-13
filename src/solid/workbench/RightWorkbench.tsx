@@ -311,7 +311,7 @@ function SortableWorkbenchTab(props: {
       ref={setNode}
       class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
         props.selected ? "bg-background text-foreground shadow-sm" : "hover:bg-accent hover:text-foreground")}
-      style={{ "max-width": "min(100%, 208px)", "border-bottom": props.selected ? "2px solid var(--primary)" : "2px solid transparent", opacity: props.dragging ? 0.6 : 1 }}
+      style={{ "max-width": "min(100%, 208px)", opacity: props.dragging ? 0.6 : 1 }}
     >
       <button
         ref={setHandle}
@@ -558,13 +558,13 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
                   <Tooltip placement="bottom">
                     <TooltipTrigger
                       as={TabsTrigger} value={tab().value} data-slot="tabs-trigger" data-state={active() ? "active" : "inactive"}
-                      aria-label={tab().isBrowser ? text("browser_tab_bc1120de", { v0: tab().browserIndex, v1: tab().title }) : undefined}
+                      aria-label={tab().isBrowser ? text("browser_tab_bc1120de", { v0: tab().browserIndex, v1: tab().title }) : tab().title}
                       style={tab().isBrowser ? triggerStyle : { ...triggerStyle, "max-width": "176px" }}
                       class={triggerClass}
                       {...(virtualTabSelected() ? { tabindex: index() === 0 ? 0 : -1 } : {})}
                     >
                       <Dynamic component={tab().icon} class="size-4" aria-hidden="true" />
-                      <span class="truncate">{tab().title}</span>
+                      <span class={cn("truncate", !tab().isBrowser && !active() && "sr-only")}>{tab().title}</span>
                     </TooltipTrigger>
                     <TooltipContent style={{ "max-width": "min(24rem, calc(100vw - 2rem))", "overflow-wrap": "anywhere" }}>{tab().title}</TooltipContent>
                   </Tooltip>
@@ -673,22 +673,22 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         <TabsContent value="task-dag" class="flex min-h-0 min-w-0 overflow-hidden">{props.taskDag}</TabsContent>
       </Show>
       <Show when={props.activeTab === null}>
-        <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center justify-center overflow-auto p-6">
-          <div class="w-full max-w-md">
-            <h2 class="text-base font-medium">{text("nothing_open_yet_7202c019")}</h2>
-            <p class="mt-1 text-sm text-muted-foreground">{text("choose_a_tool_or_enter_a_url_to_open_a_page_1d14dfed")}</p>
-            <div class="mt-5 flex flex-col gap-2">
+        <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center overflow-auto p-4">
+          <div class="my-auto w-full max-w-sm">
+            <h2 class="sr-only">{text("nothing_open_yet_7202c019")}</h2>
+            <div class="flex flex-col gap-1">
               <For each={enabledEntries()}>{(entry) => {
                 const disabled = () => entry.id === "browser" && browserUnavailable()
                 return (
                   <button
                     type="button" disabled={disabled()}
-                    class="flex min-h-12 w-full items-center gap-3 rounded-lg border bg-muted/50 px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    title={text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}
+                    class="button-interaction flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     onClick={() => openEntry(entry.id)}
                   >
                     <Dynamic component={entry.icon} class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span class="min-w-0 flex-1 text-sm">{nameOf(entry, text)}</span>
-                    <span class="text-xs text-muted-foreground">{text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}</span>
+                    <span class={disabled() ? "text-xs text-muted-foreground" : "sr-only"}>{text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}</span>
                   </button>
                 )
               }}</For>

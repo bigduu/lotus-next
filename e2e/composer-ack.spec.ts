@@ -171,6 +171,7 @@ test("retains a refused new-chat draft, image and template and returns focus for
   const state = await fixture(page, true, true)
   const raw = "  preserve this exact new draft  "
   const editor = input(page)
+  await page.getByTestId("home-dashboard").getByRole("button", { name: "任务模板" }).click()
   await page.getByTestId("home-dashboard").getByRole("button", { name: /^代码评审/ }).click()
   await editor.fill(raw)
   await pickImage(page, "pending.png")

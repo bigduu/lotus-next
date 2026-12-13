@@ -4,21 +4,117 @@
   container: home / inline-size;
 }
 
-.home-welcome {
+[data-home-view="start"] > .home {
   display: flex;
-  align-items: center;
-  gap: 1rem;
-  margin-block: .625rem 1.5rem;
+  min-height: 100%;
+  flex-direction: column;
+}
+
+/* Leave breathing room below an empty editor on tall screens. The space
+   disappears before the editor, notices or phone keyboard need it. */
+@media (min-width: 48rem) and (min-height: 36rem) {
+  [data-chat-body]:has(> [data-home-view="start"])::after {
+    content: "";
+    flex: 0 1 clamp(0px, 50dvh - 10rem, 26rem);
+  }
+  .home > .home-welcome { margin-block-end: 0; }
+
+}
+
+.home-welcome {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .875rem;
+  margin-block: auto;
+  padding-block: 2rem;
 }
 
 .home-mark {
-  display: grid;
-  place-items: center;
-  width: 3.5rem;
-  aspect-ratio: 1;
-  border-radius: 32%;
+  width: 3rem;
+  height: 3rem;
   color: var(--primary);
-  background: color-mix(in oklab, var(--primary) 7%, var(--background));
+}
+
+.home-links, .home-browser-nav, .home-link, .home-icon, .home-suggestion, .home-suggestion-copy {
+  display: flex;
+  align-items: center;
+}
+
+.home-links {
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .375rem;
+}
+
+.home-link, .home-icon, .home-suggestion-pick {
+  cursor: pointer;
+  border-radius: .75rem;
+  transition: background-color var(--motion-fast), color var(--motion-fast);
+}
+
+.home-link, .home-icon {
+  justify-content: center;
+  gap: .5rem;
+  min-height: 2.25rem;
+  color: var(--muted-foreground);
+  font-size: .8125rem;
+  font-weight: 500;
+}
+
+.home-link { padding-inline: .875rem; background: color-mix(in oklab, var(--muted) 62%, transparent); }
+.home-icon { width: 2.25rem; flex: none; }
+.home-link svg, .home-icon svg { flex: none; width: 1rem; height: 1rem; }
+.home-icon:is(:hover,:focus-visible), .home-link:is(:hover,:focus-visible), .home-suggestion-pick:is(:hover,:focus-visible) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.home-suggestion-slot {
+  width: min(100%, 20rem);
+  transition: opacity var(--motion-fast), visibility var(--motion-fast);
+}
+.home-suggestion-slot[inert] { opacity: 0; visibility: hidden; }
+.home-suggestion {
+  margin-block-start: .75rem;
+  padding: .25rem;
+  border-radius: 1.125rem;
+  background: var(--background);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--border) 65%, transparent), 0 3px 8px #00000006, 0 12px 32px #00000009;
+}
+
+.home-suggestion-pick { flex: 1; text-align: start; min-width: 0; }
+.home-suggestion-copy { gap: .625rem; padding: .625rem .75rem; }
+.home-suggestion-kind {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 36%;
+  color: var(--muted-foreground);
+  font-size: .75rem;
+  white-space: nowrap;
+}
+@container home (width < 21rem) { .home-suggestion-kind { display: none; } }
+
+.home-browser { max-width: 50rem; margin-inline: auto; padding-bottom: 1.25rem; }
+.home-browser-nav {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: .5rem;
+  background: var(--background);
+  padding-block: .875rem;
+}
+
+@keyframes home-reveal {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-vdi-safe="true"]) :is(.home-suggestion-copy, .home-browser, .home-welcome) {
+    animation: home-reveal var(--motion-normal) var(--motion-ease);
+  }
 }
 
 .home-history {
@@ -59,11 +155,17 @@
 @container home (width < 40rem) {
   .home-grid, .home-history section { grid-template-columns: minmax(0, 1fr); }
   .home-history h2 { padding-block: .25rem; }
-  .home-welcome { flex-wrap: wrap; margin-top: 0; gap: .75rem; }
-  .home-welcome > div { flex-basis: calc(100% - 4.5rem); }
-  .home-welcome > button { width: 100%; }
+  .home-welcome { gap: .75rem; padding-block: 1rem; }
+  .home-suggestion { margin-block-start: .75rem; }
 }
 
 @media (pointer: coarse) {
-  .home-history button { min-height: 2.75rem; }
+  .home-history button, .home-icon, .home-link { min-height: 2.75rem; }
+  .home-icon { width: 2.75rem; }
+}
+
+@media (max-height: 32rem) {
+  .home-welcome { padding-block: .75rem; gap: .5rem; }
+  .home-mark { display: none; }
+  .home-suggestion { margin-top: 0; }
 }
