@@ -952,6 +952,7 @@ for (const supported of [true, false]) {
   test(`palette distinguishes matching conversation titles with Discussion support ${supported}`, async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-chromium", "Desktop keyboard navigation")
     const group = "pagination-room"
+    const partial = root("longer-session", title + "笔记")
     const chat = root("matching-session", title)
     const binding: DiscussionBinding = {
       group_id: group, title, member: implementer, can_add_members: true, can_manage_members: true,
@@ -969,7 +970,7 @@ for (const supported of [true, false]) {
       if (route.request().method() !== "GET") return route.fallback()
       if (pathname === "/api/v1/projects") return route.fulfill({ json: { projects: [project] } })
       if (pathname === "/api/v1/sessions") {
-        const sessions = searchParams.get("kind") === "child" ? [] : [implementation, chat]
+        const sessions = searchParams.get("kind") === "child" ? [] : [implementation, partial, chat]
         return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: supported ? [feature] : [] } })
       }
       if (pathname.startsWith("/api/v1/discussions")) discussionRequests.push(pathname)
@@ -987,14 +988,20 @@ for (const supported of [true, false]) {
     const palette = page.locator("[data-command-palette]")
     const search = async () => {
       await page.keyboard.press("Control+k")
-      await palette.getByRole("combobox").fill(title)
-      await expect(palette.getByRole("option")).toHaveCount(supported ? 2 : 1)
+      const input = palette.getByRole("combobox")
+      const options = palette.getByRole("option")
+      await input.fill(title.slice(0, -1))
+      await expect(options).toHaveCount(supported ? 3 : 2)
+      await expect(options.first()).toContainText(partial.title)
+      await input.fill(title)
+      await expect(options.first()).not.toContainText(partial.title)
+      await expect(options.first()).toHaveAttribute("aria-selected", "true")
     }
     await search()
     if (supported) {
       await expect(palette.getByRole("option").first()).toContainText("会话")
-      await expect(palette.getByRole("option").last()).toContainText("讨论组")
-      await expect(palette.getByRole("option").last()).toContainText(project.name)
+      await expect(palette.getByRole("option").nth(1)).toContainText("讨论组")
+      await expect(palette.getByRole("option").nth(1)).toContainText(project.name)
       await info.attach("Discussion title results", { body: await palette.screenshot(), contentType: "image/png" })
       await page.keyboard.press("ArrowDown")
       await page.keyboard.press("Enter")

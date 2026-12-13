@@ -110,8 +110,8 @@ export function CommandPalette(props: {
             <Show when={!items().length}>
               <p role="status" class="px-3 py-6 text-center text-sm text-muted-foreground">{text("no_matches_7a54f3fc")}</p>
             </Show>
-            <For each={items()} keyed={(item) => item.key}>{(item) => {
-              return <CommandItem value={item().key} onSelect={() => { item().run(); props.onClose() }}
+            <For each={items()} keyed={(item) => item.key}>{(item, index) => {
+              return <CommandItem position={index()} value={item().key} onSelect={() => { item().run(); props.onClose() }}
                 class="w-full gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-accent/60">
                 <Dynamic component={item().icon} class="size-4 shrink-0 text-muted-foreground" />
                 <span class="truncate">{item().label}</span>

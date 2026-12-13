@@ -141,6 +141,22 @@ describe("CommandPalette session scope", () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
+  it("tracks the displayed order when typing promotes an existing exact result", () => {
+    const onSelect = vi.fn()
+    palette({ chats: [chat("partial", "Report 1"), chat("exact", "Report")], onSelect })
+    search("rep")
+    expect(options()).toEqual(["Report 1", "Report"])
+    search("report")
+    expect(options()).toEqual(["Report", "Report 1"])
+    expect(active()?.textContent).toBe("Report")
+    press("ArrowDown")
+    expect(active()?.textContent).toBe("Report 1")
+    press("ArrowUp")
+    expect(input().getAttribute("aria-activedescendant")).toBe(active()?.id)
+    press("Enter")
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("exact")
+  })
+
   it("uses Command navigation without looping and picks the current live result", () => {
     const onSelect = vi.fn(), onClose = vi.fn()
     const view = palette({ chats: [chat("alpha", "Alpha"), chat("beta", "Beta")], onSelect, onClose })
