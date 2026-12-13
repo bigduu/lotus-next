@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, lazy, Loading, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, lazy, Loading, onSettled, Show } from "solid-js"
 import { ArrowLeft, Plus } from "@lucide/solid"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -15,6 +15,8 @@ const WorkflowAuthoring = lazy(() => import("./WorkflowAuthoring"))
 
 export interface WorkflowRunsContentProps {
   sessionId: string
+  initialRunId?: string
+  onProgress?: (run: WorkflowRunSnapshot | null) => void
   projectId?: string | null
   projectName?: string
 }
@@ -62,15 +64,23 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
   }
 
   const [runs, setRuns] = createSignal<WorkflowRunSnapshot[]>([])
-  const [selectedId, setSelectedId] = createSignal<string | null>(null)
+  let selectedRunId = props.initialRunId ?? null
+  const [selectedId, setSelectedId] = createSignal<string | null>(selectedRunId)
   const [phase, setPhase] = createSignal<WorkflowRunEvent["phase"] | null>(null)
   const [loaded, setLoaded] = createSignal(false)
   const [refreshing, setRefreshing] = createSignal(false)
   const [readError, setReadError] = createSignal<string | null>(null)
+  const [tailUnavailable, setTailUnavailable] = createSignal(false)
+  const warning = () => readError() ?? (tailUnavailable() ? text("workflow_run_unavailable") : null)
   const [actionError, setActionError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal<string | null>(null)
   let runSnapshots: WorkflowRunSnapshot[] = []
-  let selectedRunId: string | null = null
+  let reveal = props.initialRunId
+  const selectedRun = createMemo(() => runs().find(run => run.run_id === selectedId()))
+  createEffect(() => {
+    if (readError()) return null
+    return selectedRun() ?? (loaded() ? null : undefined)
+  }, run => { if (run !== undefined) props.onProgress?.(run) })
   let eventCursor = { runId: "", sequence: 0 }
   const life = { alive: true, epoch: 0, reading: false, mutation: false, controller: new AbortController() }
 
@@ -101,11 +111,11 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
       setLoaded(true)
       setReadError(null)
       const runId = selectedRunId ?? next[0]?.run_id ?? null
-      if (!runId) return
+      if (!runId) { setTailUnavailable(false); return }
       if (!next.some((run) => run.run_id === runId)) {
-        selectedRunId = null
-        setSelectedId(null)
+        // A deep link must never quietly select another run on the next refresh.
         setPhase(null)
+        setReadError(text("workflow_run_not_found"))
         return
       }
       selectedRunId = runId
@@ -125,7 +135,8 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
         if (lastPhase) setPhase(lastPhase.phase!)
         if (events.length) eventCursor = { runId, sequence: events.at(-1)!.sequence }
       }
-      if (snapshot.status === "rejected" || eventTail.status === "rejected") setReadError(text("workflow_run_unavailable"))
+      setTailUnavailable(eventTail.status === "rejected")
+      if (snapshot.status === "rejected") setReadError(text("workflow_run_unavailable"))
     } catch (error) {
       if (current()) { setReadError(workflowRunError(error)); setLoaded(true) }
     } finally {
@@ -145,9 +156,11 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
   })
 
   const chooseRun = (runId: string) => {
+    reveal = undefined
     selectedRunId = runId
     eventCursor = { runId, sequence: 0 }
     setSelectedId(runId)
+    setTailUnavailable(false)
     setPhase(null)
     life.epoch++
     void sync()
@@ -168,6 +181,7 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
       if (!life.alive) return
       life.epoch++
       adopt(snapshot)
+      reveal = undefined
       selectedRunId = snapshot.run_id
       setSelectedId(snapshot.run_id)
       if (eventCursor.runId !== snapshot.run_id) {
@@ -226,15 +240,21 @@ export default function WorkflowRunsContent(props: WorkflowRunsContentProps) {
       </section>
       <section class="mt-5 space-y-3" aria-label={text("workflow_run_history")}>
         <h3 class="text-sm font-medium">{text("workflow_run_history")}</h3>
-        <Show when={readError()}><p role="alert" class="text-xs text-destructive">{readError()}</p></Show>
+        <Show when={warning()}><p role="alert" class="text-xs text-destructive">{warning()}</p></Show>
         <Show when={loaded()} fallback={<p role="status" class="text-xs text-muted-foreground">{text("workflow_run_loading")}</p>}>
           <Show when={!readError() && !runs().length}><p class="text-xs text-muted-foreground">{text("workflow_run_empty")}</p></Show>
         </Show>
         <ul class="space-y-2">
           <For each={runs()} keyed={(run) => run.run_id}>{(run) => {
             const selected = () => run().run_id === selectedId()
+            let row!: HTMLLIElement
+            onSettled(() => {
+              if (!reveal || reveal !== run().run_id) return
+              reveal = undefined
+              row.scrollIntoView({ block: "start" })
+            })
             return (
-              <li class="rounded-lg border">
+              <li ref={element => { row = element }} class="rounded-lg border">
                 <button type="button" class="flex w-full items-center justify-between gap-3 px-3 py-2 text-left hover:bg-accent"
                   aria-expanded={selected() ? "true" : "false"} onClick={() => chooseRun(run().run_id)}>
                   <span class="min-w-0 break-all text-xs font-medium">{run().workflow_id} · r{run().workflow_revision}</span>

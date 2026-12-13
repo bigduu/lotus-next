@@ -177,6 +177,7 @@ test("explicit legacy migration confirms one matching receipt and canonical read
     await summary.click()
     await expect(path).toBeVisible()
     await expect(path).toHaveText(f.session.workspace_path)
+    await workbench.locator("[data-actor-snapshot-panel] .inspector-label[aria-expanded=false]").click()
     await expect(workbench.locator(`[data-actor-id="${sid}"]`)).toHaveAttribute("aria-selected", "true")
     await screenshot(page, info, "session-migration-preserved-workspace")
     expect(f.sessionWrites).toEqual([{ path: endpoint, body: f.posts[0] }])

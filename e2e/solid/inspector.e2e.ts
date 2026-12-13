@@ -92,7 +92,10 @@ test("Solid Inspector reads the ordinary actor tree on demand and shows task and
   const fixture = await prepare(page, baseURL, ordinary)
   expect(fixture.snapshots).toEqual([])
   const inspector = await openInspector(page)
+  await inspector.locator("[data-actor-snapshot-panel] .inspector-label[aria-expanded=false]").click()
   await expect(inspector.getByRole("tree")).toBeVisible()
+  await expect(inspector.getByText("Verified fixture task")).toBeHidden()
+  await inspector.locator("[data-inspector-tasks]").click()
   await expect(inspector.getByText("Verified fixture task", { exact: true })).toBeVisible()
   expect(fixture.snapshots).toContain(ordinary)
   expect(fixture.directoryQueries).toEqual([])
@@ -187,6 +190,7 @@ test("Supervisor directory chunk recovers in place while the Inspector stays usa
   })
   try {
     const inspector = await openInspector(page)
+    await inspector.locator("[data-inspector-tasks]").click()
     const task = inspector.getByText("Verified fixture task", { exact: true })
     await expect(task).toBeVisible()
     await expect(inspector.getByRole("status")).toBeVisible()

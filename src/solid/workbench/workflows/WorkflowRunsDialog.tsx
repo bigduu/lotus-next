@@ -58,7 +58,8 @@ export function WorkflowRunsDialog(props: WorkflowRunsDialogProps) {
             <Loading fallback={
               <p role="status" aria-live="polite" class="px-5 py-4 text-sm text-muted-foreground">{text("workflow_run_loading")}</p>
             }>
-              <RunSession sessionId={sessionId} projectId={props.projectId} projectName={props.projectName} />
+              <RunSession sessionId={sessionId} initialRunId={props.initialRunId} onProgress={props.onProgress}
+                projectId={props.projectId} projectName={props.projectName} />
             </Loading>
           </Errored>
         )}</Show>

@@ -1,5 +1,7 @@
 /* Keep stable hit areas while the pointer moves from the trigger to a control. */
 [data-workbench-tab] [data-workbench-tab-handle] { width: 1.5rem; height: 1.5rem; }
+[data-single] [data-workbench-tab-handle] { display: none; }
+[data-single] [data-workbench-tab] { background: transparent; }
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
   [data-workbench-tab] :is([data-workbench-tab-handle], [data-workbench-tab-close]) {
     width: 1.125rem;
@@ -7,6 +9,7 @@
   }
 
   [data-workbench-tab]:not(:hover, :focus-within, [data-dragging]) [data-workbench-tab-handle],
+  [data-single] [data-workbench-tab]:not(:hover, :focus-within) [data-workbench-tab-close],
   [data-workbench-tab="inactive"]:not(:hover, :focus-within, [data-dragging]) [data-workbench-tab-close] {
     opacity: 0;
   }

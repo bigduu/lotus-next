@@ -24,6 +24,7 @@ export interface InspectorProps {
   sessionId: string | null
   open: boolean
   goalRequest?: object
+  usageRequest?: object
   onClose?: () => void
   workspace?: string | null
   fileChangeGroups?: readonly SessionFileChangeGroup[]
@@ -97,19 +98,12 @@ function InspectorContent(props: InspectorProps) {
   createEffect(sessionId, (id) => { if (id && props.open) void appStore.getState().loadTaskList(id).catch(() => {}) })
 
   const Actors = (input: { active: boolean }) => <ActorSnapshotPanel rootId={rootId()} active={input.active && props.open}
+    initiallyCollapsed={!isSupervisor() && !props.selectedActorId}
     selectedActorId={props.selectedActorId ?? sessionId()} descendantCountHint={descendants()} onSelectActor={(id) => props.onSelectActor?.(id)} />
   const tasks = createMemo(() => taskList()?.items ?? [])
   const [allTasks, setAllTasks] = createSignal(false)
   createEffect(sessionId, () => { setAllTasks(false) })
   const done = () => tasks().filter((task) => task.status === "completed").length
-  const visibleTasks = createMemo(() => {
-    const items = tasks()
-    if (items.length <= 2 || allTasks()) return items
-    const attention = items.filter((task) => ["blocked", "failed"].includes(task.status))
-    if (attention.length) return attention
-    const next = items.find((task) => task.status === "in_progress") ?? items.find((task) => task.status === "pending")
-    return next ? [next] : []
-  })
   const folder = () => props.workspace?.split(/[\\/]/).filter(Boolean).at(-1) || props.workspace || text("default_directory_4ff28651")
 
   return <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-inspector>
@@ -128,7 +122,7 @@ function InspectorContent(props: InspectorProps) {
           </p>
         </header>
       )}</Show>
-      <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} />}</Show>
+      <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} request={props.usageRequest} />}</Show>
       <Show when={isSupervisor() && sessionId()} keyed>
         {(id) => <SupervisorExtras active={props.open && sessionId() === id && Boolean(isSupervisor())} actors={Actors} />}
       </Show>
@@ -152,37 +146,39 @@ function InspectorContent(props: InspectorProps) {
         </Show>
       </section>
       <Show when={sessionId()} keyed>{(id) => <GoalSection request={props.goalRequest} sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
-      <section class="inspector-row">
-        <h3>
-          <button type="button" class="inspector-label" aria-expanded={tasks().length > 2 ? (allTasks() ? "true" : "false") : undefined}
-            disabled={tasks().length <= 2} onClick={() => setAllTasks((open) => !open)}>
-            <ListChecks aria-hidden="true" />{text("task_list_a4ea7d95")}
-            <span class="ml-auto text-xs font-normal tabular-nums text-muted-foreground">
-              {tasks().length ? done() + " / " + tasks().length : "—"}
-            </span>
-          </button>
-        </h3>
-        <Show when={evaluation()?.isEvaluating}>
-          <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="activity-pulse" aria-hidden="true" />{text("evaluating_task_progress_602a2eb0")}</p>
-        </Show>
-        <Show when={visibleTasks().length}>
-          <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={visibleTasks()} keyed={(task) => task.id}>{(task) => {
-            const status = () => taskStatus[task().status] ?? taskStatus.pending
-            return <li class="flex gap-2 text-sm">
-              <span role="img" aria-label={text(status().label)} title={text(status().label)}
-                class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
-              <span class={cn("leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}</span>
-            </li>
-          }}</For></ul>
-        </Show>
-        <Show when={evaluationReason()}>{(reasoning) => (
-          <div class="mt-2 rounded bg-muted/60 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
-            <h3 class="font-medium">{text(evaluationUsesEarlierTaskState()
-              ? "task_evaluation_based_on_earlier_state" : "last_task_evaluation")}</h3>
-            <p>{reasoning()}</p>
-          </div>
-        )}</Show>
-      </section>
+      <Show when={tasks().length || evaluation()?.isEvaluating || evaluationReason()}>
+        <section class="inspector-row">
+          <h3>
+            <button type="button" class="inspector-label" data-inspector-tasks aria-expanded={tasks().length ? (allTasks() ? "true" : "false") : undefined}
+              disabled={!tasks().length} onClick={() => setAllTasks((open) => !open)}>
+              <ListChecks aria-hidden="true" />{text("task_list_a4ea7d95")}
+              <span class="ml-auto text-xs font-normal tabular-nums text-muted-foreground">
+                {tasks().length ? done() + " / " + tasks().length : "—"}
+              </span>
+            </button>
+          </h3>
+          <Show when={evaluation()?.isEvaluating}>
+            <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="activity-pulse" aria-hidden="true" />{text("evaluating_task_progress_602a2eb0")}</p>
+          </Show>
+          <Show when={allTasks() && tasks().length}>
+            <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={tasks()} keyed={(task) => task.id}>{(task) => {
+              const status = () => taskStatus[task().status] ?? taskStatus.pending
+              return <li class="flex gap-2 text-sm">
+                <span role="img" aria-label={text(status().label)} title={text(status().label)}
+                  class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
+                <span class={cn("leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}</span>
+              </li>
+            }}</For></ul>
+          </Show>
+          <Show when={evaluationReason()}>{(reasoning) => (
+            <div class="mt-2 rounded bg-muted/60 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+              <h3 class="font-medium">{text(evaluationUsesEarlierTaskState()
+                ? "task_evaluation_based_on_earlier_state" : "last_task_evaluation")}</h3>
+              <p>{reasoning()}</p>
+            </div>
+          )}</Show>
+        </section>
+      </Show>
       <Show when={props.historyStatus || groups().length || canReviewSubagents() || props.onIncludeChildren}>
         <section class="inspector-row">
           <div class="flex items-center justify-between gap-2">

@@ -69,7 +69,7 @@ function mountComposer(observeResize?: (element: Element, deliver: () => void) =
       workspacePath={null} projectId={null} selectedWorktreePath={null} draftEpoch={0}
       navigationVersion={() => 0} semantic={false} draftRecoveryMode="ordinary" reference={null} canSendIngress={false}
       onSelectProject={() => {}} captureSessionCreated={() => () => {}} onOpenWorkspacePicker={() => {}}
-      onOpenGoal={() => {}} onOpenWorkflowRuns={() => {}} onClearReference={() => {}} onPreviewImage={() => {}} />
+      onOpenGoal={() => {}} onOpenUsage={() => {}} onOpenWorkflowRuns={() => {}} onClearReference={() => {}} onPreviewImage={() => {}} />
   }, host)
   flush()
   return {

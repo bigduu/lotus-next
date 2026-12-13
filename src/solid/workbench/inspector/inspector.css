@@ -69,7 +69,6 @@
 .inspector-body { padding: 0 .25rem .75rem 1.5rem; }
 .inspector-files summary { min-height: 2.25rem; margin-top: -.375rem; padding-left: 1.5rem; font-weight: 400; font-size: .75rem; color: var(--muted-foreground); }
 .inspector-files .inspector-body { padding-inline: 0; }
-.inspector-content [data-actor-snapshot-panel] { margin-block: .625rem; }
 .inspector-content [data-actor-snapshot-panel] > :first-child { padding: 0; }
 .inspector-content [data-actor-tree-scroll] { max-height: min(16rem, 32dvh); }
 .inspector-content [data-actor-id] { border: 0; border-radius: .625rem; }
@@ -101,4 +100,10 @@
 .usage-split { margin-block: .625rem; background: color-mix(in oklab, var(--primary) 30%, var(--background)); }
 .usage-split > span { background: var(--primary); }
 .usage-summary { margin-bottom: .25rem; }
+[data-context-usage-details] .usage-exact > summary {
+  min-height: 2.5rem;
+  font-size: .8125rem;
+  color: var(--muted-foreground);
+}
+[data-context-usage-details] .usage-exact > p { margin-bottom: .5rem; }
 .usage-exact summary:hover { color: var(--foreground); }

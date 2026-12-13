@@ -46,7 +46,10 @@ async function prepare(page: Page, sessionRows = sessions, historyChildId = chil
 async function openInspector(page: Page) {
   await page.getByRole("button", { name: "打开侧边面板" }).click()
   await page.locator("#right-workbench").getByRole("button", { name: /检查器.*查看当前会话/ }).click()
-  return page.locator("[data-actor-snapshot-panel]")
+  const panel = page.locator("[data-actor-snapshot-panel]")
+  await expect(panel.getByRole("tree")).toBeHidden()
+  await panel.locator(".inspector-label[aria-expanded=false]").click()
+  return panel
 }
 
 test("Inspector shows historical actors as unconfirmed beside current actors", async ({ page }, info) => {
@@ -570,6 +573,7 @@ test("budget and transient refresh errors expose distinct actor tree states", as
   await page.screenshot({ path: testInfo.outputPath("actor-snapshot-budget-error.png") })
   errorStatus = null
   await page.reload()
+  await panel.locator(".inspector-label[aria-expanded=false]").click()
   await expect(panel.getByRole("treeitem")).toHaveCount(1)
   await refresh.scrollIntoViewIfNeeded()
   const tree = panel.getByRole("tree")
@@ -616,6 +620,7 @@ test("native stop evidence survives reload and a successor clears only its own d
   // An open Inspector is restored for this session; wait for lazy hydration
   // rather than clicking the now-renamed close-panel toggle during startup.
   await expect(panel).toBeVisible()
+  await panel.locator(".inspector-label[aria-expanded=false]").click()
   await expect(row()).toHaveAttribute("aria-label", /停止未确认/)
 
   current = actorSnapshotV2Fixture("stopped", rootId)

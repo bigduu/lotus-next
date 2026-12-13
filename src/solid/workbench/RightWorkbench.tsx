@@ -380,6 +380,8 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   // reactive JSX getters here, while Solid can own their computations.
   const tabsDisabled = createMemo(() => props.interactionSuspended || !visible() || props.pageVisible === false)
   const hasTabs = () => visibleTabIds().length > 0
+  // Browser titles can be longer than a single tab. Keep the full label menu for them.
+  const canListTabs = () => visibleTabIds().length > 1 || browserTabs().length > 0
   const enabledEntries = createMemo(() => toolEntries.filter((entry) =>
     (browserEnabled() || entry.id !== "browser") &&
     (props.workEnabled || entry.id !== "work") &&
@@ -533,14 +535,14 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
     })
     return () => cancelAnimationFrame(frame)
   })
-  createEffect(hasTabs, (available) => {
+  createEffect(canListTabs, (available) => {
     if (!available) setTabMenuOpen(false)
   })
 
   return (
     <Tabs ref={(element: HTMLElement) => { tabsRoot = element }} value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
       <RegisterTabsContext />
-      <div class="workbench-tools flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border/70 bg-background px-2">
+      <div data-single={visibleTabIds().length === 1 || undefined} class="workbench-tools flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border/70 bg-background px-2">
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>
@@ -607,7 +609,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         <DropdownMenu open={tabMenuOpen()} onOpenChange={setTabMenuOpen} placement="bottom-end">
           <DropdownMenuTrigger
             as={Button} ref={(node: HTMLButtonElement) => { tabMenuTrigger = node }} size="icon" variant="ghost" class="size-8 shrink-0"
-            disabled={!hasTabs()} aria-label={text("workbench_open_tabs")}
+            disabled={!canListTabs()} hidden={!canListTabs()} aria-label={text("workbench_open_tabs")}
           ><ChevronDown class="size-4" /></DropdownMenuTrigger>
           <DropdownMenuContent
             aria-label={text("workbench_open_tabs")} style={{ width: "min(24rem, calc(100vw - 2rem))" }}
@@ -688,19 +690,19 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
       </Show>
       <Show when={props.activeTab === null}>
         <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center overflow-auto p-4">
-          <div class="my-auto w-full max-w-xs">
-            <h2 class="mb-4 px-3 text-sm font-medium text-muted-foreground">{text("nothing_open_yet_7202c019")}</h2>
-            <div class="flex flex-col gap-1">
+          <div class="mt-1 w-full max-w-xs">
+            <h2 class="mb-3 px-1 text-xs font-medium text-muted-foreground">{text("nothing_open_yet_7202c019")}</h2>
+            <div class="grid gap-2" style={{ "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 8rem), 1fr))" }}>
               <For each={enabledEntries()}>{(entry) => {
                 const disabled = () => entry.id === "browser" && browserUnavailable()
                 return (
                   <button
                     type="button" disabled={disabled()}
                     title={text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}
-                    class="button-interaction flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    class="button-interaction flex w-full flex-col items-start gap-2.5 rounded-xl border bg-card p-3.5 text-left break-words outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     onClick={() => openEntry(entry.id)}
                   >
-                    <Dynamic component={entry.icon} class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <Dynamic component={entry.icon} class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span class="min-w-0 flex-1 text-sm">{nameOf(entry, text)}</span>
                     <span class={disabled() ? "text-xs text-muted-foreground" : "sr-only"}>{text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}</span>
                   </button>
