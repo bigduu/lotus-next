@@ -10,7 +10,7 @@ import { SettingsPage } from "./SettingsPage"
 vi.mock("@lucide/solid", () => {
   const Icon = () => null
   return Object.fromEntries([
-    "Search", "X", "Languages", "Keyboard", "Palette", "MessageCircle", "SunMoon",
+    "Search", "X", "ChevronsDownUp", "ChevronsUpDown", "Languages", "Keyboard", "Palette", "MessageCircle", "SunMoon",
     "Bell", "Blocks", "BookOpen", "CalendarClock", "ChartNoAxesCombined", "Cpu", "Database", "FileText",
     "Gauge", "Globe", "Monitor", "Moon", "Network", "Plug", "RotateCw", "Settings2", "Share2", "ShieldCheck", "Sun",
   ].map((name) => [name, Icon]))
@@ -55,7 +55,10 @@ describe("Settings page controls", () => {
         uiText("settings_group_appearance"),
         uiText("settings_group_connections"),
         uiText("settings_group_capabilities"),
+        uiText("settings_group_tasks"),
         uiText("settings_group_safety"),
+        uiText("settings_group_runtime"),
+        uiText("settings_group_data"),
       ])
       expect(nav?.querySelector('[aria-current="page"]')?.textContent).toBe(uiText("general_835b700e"))
 
@@ -63,7 +66,12 @@ describe("Settings page controls", () => {
       expect(onTabChange).toHaveBeenLastCalledWith("mcp")
 
       const category = view.container.querySelector<HTMLSelectElement>("#settings-category")
-      expect(category?.querySelectorAll("optgroup")).toHaveLength(4)
+      expect(category?.querySelectorAll("optgroup")).toHaveLength(7)
+      expect(Array.from(category!.querySelectorAll("optgroup"), (group) =>
+        Array.from(group.querySelectorAll("option"), (option) => option.value))).toEqual([
+        ["general", "notifications"], ["providers", "model-limits", "retry"], ["mcp", "plugins", "skills"],
+        ["prompts", "schedules", "jiandu"], ["permissions", "masking"], ["env", "clusters", "system"], ["config-share", "metrics"],
+      ])
       expect(category?.options).toHaveLength(18)
       expect(category?.querySelector('option[value="workflows"]')).toBeNull()
       expect(category?.querySelector('option[value="config-share"]')?.textContent).toBe(uiText("share_title"))

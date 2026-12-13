@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import { ArrowRight, Copy, FileDiff, FolderGit2, ListChecks, X } from "@lucide/solid"
+import { ArrowRight, Copy, FileDiff, Pencil, FolderGit2, ListChecks, X } from "@lucide/solid"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
 import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -17,6 +17,7 @@ import { createManagedNavigation } from "./createManagedNavigation"
 import { GoalSection } from "./GoalSection"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
 import { SessionMetricsDetails } from "./SessionMetricsDetails"
+import "./inspector.css"
 import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDetails"
 
 export interface InspectorProps {
@@ -96,6 +97,20 @@ function InspectorContent(props: InspectorProps) {
 
   const Actors = (input: { active: boolean }) => <ActorSnapshotPanel rootId={rootId()} active={input.active && props.open}
     selectedActorId={props.selectedActorId ?? sessionId()} descendantCountHint={descendants()} onSelectActor={(id) => props.onSelectActor?.(id)} />
+  const tasks = createMemo(() => taskList()?.items ?? [])
+  const [allTasks, setAllTasks] = createSignal(false)
+  createEffect(sessionId, () => { setAllTasks(false) })
+  const done = () => tasks().filter((task) => task.status === "completed").length
+  const visibleTasks = createMemo(() => {
+    const items = tasks()
+    if (items.length <= 2 || allTasks()) return items
+    const attention = items.filter((task) => ["blocked", "failed"].includes(task.status))
+    if (attention.length) return attention
+    const next = items.find((task) => task.status === "in_progress") ?? items.find((task) => task.status === "pending")
+    return next ? [next] : []
+  })
+  const folder = () => props.workspace?.split(/[\\/]/).filter(Boolean).at(-1) || props.workspace || text("default_directory_4ff28651")
+
   return <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-inspector>
     <Show when={props.onClose}>
       <div class="flex items-center justify-between border-b px-4 py-3">
@@ -103,7 +118,7 @@ function InspectorContent(props: InspectorProps) {
         <Button size="icon" variant="ghost" aria-label={text("close_inspector_ac416b66")} onClick={() => props.onClose?.()}><X /></Button>
       </div>
     </Show>
-    <div class="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-3 [overflow-wrap:anywhere]">
+    <div class="inspector-content min-h-0 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
       <Show when={chat()}>{(current) => (
         <header class="min-w-0 px-1 py-1" data-inspector-session>
           <h2 class="truncate text-sm font-semibold" title={current().title}>{current().title || current().id}</h2>
@@ -115,28 +130,41 @@ function InspectorContent(props: InspectorProps) {
       <Show when={isSupervisor() && sessionId()} keyed>
         {(id) => <SupervisorExtras active={props.open && sessionId() === id && Boolean(isSupervisor())} actors={Actors} />}
       </Show>
-      <section class="rounded-xl border border-border/70 bg-background p-3">
-        <div class="mb-2 flex items-center justify-between">
-          <h3 class="flex items-center gap-2 text-sm font-medium"><FolderGit2 aria-hidden="true" class="size-4 text-muted-foreground" />{text("working_directory_3db7b06b")}</h3>
-          <Show when={props.onEditWorkspace}>
-            <button type="button" onClick={() => props.onEditWorkspace?.()} class="rounded-md px-1.5 py-1 text-xs text-primary hover:bg-accent">
-              {text(sessionId() ? "change_6b01fce4" : "select_c11330b8")}
-            </button>
-          </Show>
-        </div>
-        <div class="flex items-center gap-2">
-          <span class="min-w-0 flex-1 truncate font-mono text-xs" title={props.workspace || undefined}>{props.workspace || text("default_directory_4ff28651")}</span>
-        </div>
-        <Show when={sessionId()}><p class="mt-1.5 text-[11px] text-muted-foreground">{text("set_when_the_session_is_created_changes_apply_to_new_se_33699fd8")}</p></Show>
+      <section class="inspector-row">
+        <details class="inspector-directory">
+          <summary title={props.workspace || text("working_directory_3db7b06b")}>
+            <FolderGit2 aria-hidden="true" />
+            <span class="shrink-0">{text("working_directory_3db7b06b")}</span>
+            <span class="ml-auto truncate text-xs font-normal text-muted-foreground">{folder()}</span>
+          </summary>
+          <div class="inspector-body text-xs text-muted-foreground">
+            <Show when={props.workspace}>{(path) => <code class="block select-text break-all">{path()}</code>}</Show>
+            <Show when={sessionId()}><p class="mt-1">{text("set_when_the_session_is_created_changes_apply_to_new_se_33699fd8")}</p></Show>
+          </div>
+        </details>
+        <Show when={props.onEditWorkspace}>
+          <button type="button" class="inspector-action"
+            title={text(sessionId() ? "change_6b01fce4" : "select_c11330b8")}
+            aria-label={text(sessionId() ? "change_6b01fce4" : "select_c11330b8")}
+            onClick={() => props.onEditWorkspace?.()}><Pencil aria-hidden="true" /></button>
+        </Show>
       </section>
       <Show when={sessionId()} keyed>{(id) => <GoalSection sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
-      <section class="rounded-xl border border-border/70 bg-background p-3">
-        <h3 class="mb-2 flex items-center gap-2 text-sm font-medium"><ListChecks aria-hidden="true" class="size-4 text-muted-foreground" />{text("task_list_a4ea7d95")}</h3>
+      <section class="inspector-row">
+        <h3>
+          <button type="button" class="inspector-label" aria-expanded={tasks().length > 2 ? (allTasks() ? "true" : "false") : undefined}
+            disabled={tasks().length <= 2} onClick={() => setAllTasks((open) => !open)}>
+            <ListChecks aria-hidden="true" />{text("task_list_a4ea7d95")}
+            <span class="ml-auto text-xs font-normal tabular-nums text-muted-foreground">
+              {tasks().length ? done() + " / " + tasks().length : "—"}
+            </span>
+          </button>
+        </h3>
         <Show when={evaluation()?.isEvaluating}>
           <p class="mb-2 flex items-center gap-1.5 text-xs text-primary"><span class="size-1.5 animate-pulse rounded-full bg-primary" />{text("evaluating_task_progress_602a2eb0")}</p>
         </Show>
-        <Show when={taskList()?.items.length} fallback={<p class="text-xs text-muted-foreground">{text("no_tasks_yet_da968898")}</p>}>
-          <ul class="max-h-48 space-y-1.5 overflow-y-auto"><For each={taskList()?.items ?? []} keyed={(task) => task.id}>{(task) => {
+        <Show when={visibleTasks().length}>
+          <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={visibleTasks()} keyed={(task) => task.id}>{(task) => {
             const status = () => taskStatus[task().status] ?? taskStatus.pending
             return <li class="flex gap-2 text-sm">
               <span role="img" aria-label={text(status().label)} title={text(status().label)}
@@ -154,11 +182,11 @@ function InspectorContent(props: InspectorProps) {
         )}</Show>
       </section>
       <Show when={props.historyStatus || groups().length || canReviewSubagents() || props.onIncludeChildren}>
-        <section class="rounded-xl border border-border/70 bg-background p-3">
-          <div class="mb-1.5 flex items-center justify-between gap-2">
-            <h3 class="flex items-center gap-2 text-sm font-medium"><FileDiff aria-hidden="true" class="size-4 text-muted-foreground" />{text("file_changes_4d016b2f")}</h3>
+        <section class="inspector-row">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="inspector-label"><FileDiff aria-hidden="true" />{text("file_changes_4d016b2f")}</h3>
             <Show when={props.onOpenReview}>
-              <button type="button" onClick={() => props.onOpenReview?.()} class="flex items-center gap-0.5 rounded-md px-1.5 py-1 text-xs text-primary hover:bg-accent">Review<ArrowRight class="size-3" /></button>
+              <button type="button" onClick={() => props.onOpenReview?.()} class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-2 text-xs text-primary hover:bg-accent">Review<ArrowRight class="size-3" /></button>
             </Show>
           </div>
           <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>
@@ -168,22 +196,24 @@ function InspectorContent(props: InspectorProps) {
               onClick={() => props.onIncludeChildren?.()}>{text("inspector_include_children")}</button>
           </Show>
           <Show when={groups().length}>
-            <div class="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-              <span>{text("count_files", { count: fileSummary().fileCount })} · {text("count_changes", { count: fileSummary().editCount })}</span>
-              <ChangeCounts added={fileSummary().addedLines} removed={fileSummary().removedLines} />
-            </div>
-            <div class="max-h-40 space-y-0.5 overflow-y-auto"><For each={groups()} keyed={(group) => group.id}>{(group) => {
-              const name = () => displayFileChangePath(group().filePath, "relative", props.workspace ?? undefined)
-              return <button type="button" class="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-xs hover:bg-accent"
-                onClick={() => props.onOpenReview?.(group().id)} title={text("view_in_review_93af0688", { v0: name() })}>
-                <FileDiff class="size-3.5 shrink-0 text-muted-foreground" />
-                <span class="min-w-0 flex-1 truncate font-mono" title={group().filePath}>{name()}</span>
-                <Show when={group().changes.length > 1}>
-                  <span class="shrink-0 text-[10px] text-muted-foreground">{text("count_changes", { count: group().changes.length })}</span>
-                </Show>
-                <ChangeCounts added={group().addedLines} removed={group().removedLines} />
-              </button>
-            }}</For></div>
+            <details class="inspector-files">
+              <summary>
+                <span class="mr-auto">{text("count_files", { count: fileSummary().fileCount })} · {text("count_changes", { count: fileSummary().editCount })}</span>
+                <ChangeCounts added={fileSummary().addedLines} removed={fileSummary().removedLines} />
+              </summary>
+              <div class="inspector-body max-h-40 space-y-0.5 overflow-y-auto"><For each={groups()} keyed={(group) => group.id}>{(group) => {
+                const name = () => displayFileChangePath(group().filePath, "relative", props.workspace ?? undefined)
+                return <button type="button" class="flex w-full items-center gap-1.5 rounded px-1 py-1 text-left text-xs hover:bg-accent"
+                  onClick={() => props.onOpenReview?.(group().id)} title={text("view_in_review_93af0688", { v0: name() })}>
+                  <FileDiff class="size-3.5 shrink-0 text-muted-foreground" />
+                  <span class="min-w-0 flex-1 truncate font-mono" title={group().filePath}>{name()}</span>
+                  <Show when={group().changes.length > 1}>
+                    <span class="shrink-0 text-[10px] text-muted-foreground">{text("count_changes", { count: group().changes.length })}</span>
+                  </Show>
+                  <ChangeCounts added={group().addedLines} removed={group().removedLines} />
+                </button>
+              }}</For></div>
+            </details>
           </Show>
         </section>
       </Show>
@@ -191,7 +221,7 @@ function InspectorContent(props: InspectorProps) {
       <Show when={sessionId()}>{(id) => (
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
-      <details class="rounded-xl border border-border/70 bg-background p-3">
+      <details class="inspector-row">
         <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground">{text("advanced_details_d305be8b")}</summary>
         <div class="mt-3 space-y-3">
           <div>

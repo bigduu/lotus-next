@@ -555,8 +555,10 @@ describe("Sidebar navigation hierarchy", () => {
     render()
     const content = container.textContent ?? ""
     expect(content.indexOf("Bodhi")).toBeLessThan(content.indexOf("新建会话"))
-    expect(content.indexOf("新建会话")).toBeLessThan(content.indexOf("管理项目"))
+    expect(content.indexOf("管理项目")).toBeLessThan(content.indexOf("新建会话"))
     const projectAction = button("管理项目")
+    expect(projectAction.getAttribute("title")).toBe("管理项目")
+    expect(projectAction.closest(".sidebar-tools")).not.toBeNull()
     const searchInput = container.querySelector('input[placeholder="搜索会话"]')
     expect(searchInput).not.toBeNull()
     expect(projectAction.compareDocumentPosition(searchInput!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)

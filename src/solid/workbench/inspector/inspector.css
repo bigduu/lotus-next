@@ -1,0 +1,81 @@
+.inspector-content {
+  --inspector-line: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  padding: .75rem 1rem 1.25rem;
+  background: var(--background);
+  scrollbar-gutter: stable;
+}
+
+.inspector-content [data-inspector-session] { padding: .375rem 0 1rem; }
+.inspector-row, .inspector-content [data-session-metrics], .inspector-content [data-actor-snapshot-panel] {
+  position: relative;
+  border: 0;
+  border-radius: 0;
+  border-top: var(--inspector-line);
+  padding: 0;
+}
+
+.inspector-row summary, .inspector-label, .inspector-content [data-session-metrics] > summary {
+  display: flex;
+  width: 100%;
+  min-height: 3rem;
+  align-items: center;
+  text-align: start;
+  font-size: .875rem;
+  font-weight: 500;
+  gap: .5rem;
+  list-style: none;
+  cursor: pointer;
+  border-radius: .5rem;
+}
+
+.inspector-row summary::-webkit-details-marker, .inspector-content [data-session-metrics] > summary::-webkit-details-marker { display: none; }
+.inspector-row summary > svg, .inspector-label > svg, .inspector-action svg {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.inspector-row summary::after, .inspector-label[aria-expanded]::after, .inspector-content [data-session-metrics] > summary::after {
+  content: "";
+  flex: none;
+  margin-inline: auto .25rem;
+  width: .4rem;
+  height: .4rem;
+  border: solid var(--muted-foreground);
+  border-width: 0 1px 1px 0;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-fast) var(--motion-ease);
+}
+
+.inspector-row :is(.inspector-files, .inspector-directory) summary::after,
+.inspector-label[aria-expanded]::after { margin-left: .25rem; }
+.inspector-content details[open] > summary::after, .inspector-label[aria-expanded=true]::after { transform: rotate(45deg); }
+.inspector-label:not([aria-expanded]) { cursor: default; opacity: 1; }
+.inspector-row summary:is(:focus-visible, :hover), .inspector-label[aria-expanded]:is(:hover,:focus-visible) { color: var(--primary); }
+.inspector-directory > summary, .inspector-goal > summary { width: calc(100% - 3rem); }
+.inspector-action {
+  position: absolute;
+  right: 0;
+  top: .25rem;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: .625rem;
+  cursor: pointer;
+}
+.inspector-action:is(:hover, :focus-visible) { background: var(--accent); }
+.inspector-body { padding: 0 .25rem .75rem 1.5rem; }
+.inspector-files summary { min-height: 2.25rem; margin-top: -.375rem; padding-left: 1.5rem; font-weight: 400; font-size: .75rem; color: var(--muted-foreground); }
+.inspector-files .inspector-body { padding-inline: 0; }
+.inspector-content [data-actor-snapshot-panel] { margin-block: .625rem; }
+.inspector-content [data-actor-snapshot-panel] > :first-child { padding: 0; }
+.inspector-content [data-actor-tree-scroll] { max-height: min(16rem, 32dvh); }
+.inspector-content [data-actor-id] { border: 0; border-radius: .625rem; }
+.inspector-content > details[open] { padding-block-end: .75rem; }
+
+@media (pointer: coarse) {
+  .inspector-action { width: 2.75rem; height: 2.75rem; top: .125rem; }
+  .inspector-files summary { min-height: 2.75rem; }
+}

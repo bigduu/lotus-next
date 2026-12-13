@@ -1,4 +1,4 @@
-import { Bell, Blocks, BookOpen, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
+import { Bell, Blocks, BookOpen, ChevronsDownUp, ChevronsUpDown, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show, useContext } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { ADVANCED_ONLY_SETTINGS_TABS, experienceModeStore } from "@shared/store/experienceModeState"
@@ -37,15 +37,15 @@ const groups = [
   ] },
   { label: "settings_group_connections", tabs: [
     { id: "providers", label: "provider_9e218722", icon: Cpu },
-    { id: "config-share", label: "share_title", icon: Share2 },
     { id: "model-limits", label: "model_limits_05ff605e", icon: Gauge },
     { id: "retry", label: "retry_settings_1a7c4e91", icon: RotateCw },
-    { id: "mcp", label: "MCP", icon: Plug },
-    { id: "clusters", label: "clusters_5318ca46", icon: Network },
   ] },
   { label: "settings_group_capabilities", tabs: [
+    { id: "mcp", label: "MCP", icon: Plug },
     { id: "plugins", label: "plugins_e806fbbe", icon: Blocks },
     { id: "skills", label: "skills_99aea2f9", icon: BookOpen },
+  ] },
+  { label: "settings_group_tasks", tabs: [
     { id: "prompts", label: "prompts_4b47dbae", icon: FileText },
     { id: "schedules", label: "scheduled_tasks_3c39e9bd", icon: CalendarClock },
     { id: "jiandu", label: "jiandu_memory_6567932c", icon: Database },
@@ -53,17 +53,31 @@ const groups = [
   { label: "settings_group_safety", tabs: [
     { id: "permissions", label: "permission_978cbca6", icon: ShieldCheck },
     { id: "masking", label: "keyword_masking_62e701d9", icon: ShieldCheck },
+  ] },
+  { label: "settings_group_runtime", tabs: [
     { id: "env", label: "environment_variables_ae27b474", icon: Globe },
-    { id: "metrics", label: "metrics_b87e67c7", icon: ChartNoAxesCombined },
+    { id: "clusters", label: "clusters_5318ca46", icon: Network },
     { id: "system", label: "system_5b50d7c4", icon: Monitor },
+  ] },
+  { label: "settings_group_data", tabs: [
+    { id: "config-share", label: "share_title", icon: Share2 },
+    { id: "metrics", label: "metrics_b87e67c7", icon: ChartNoAxesCombined },
   ] },
 ] as const
 
 type Tab = (typeof groups)[number]["tabs"][number]
+const foldedKey = "lotus.settings.folded-groups.v1"
+function foldedGroups() {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(foldedKey) ?? "[]")
+    if (Array.isArray(saved)) return new Set(groups.map((group) => group.label).filter((key) => saved.includes(key)))
+  } catch { /* Local preferences are optional. */ }
+  return new Set<(typeof groups)[number]["label"]>()
+}
 const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "")
 
-const renderTab: Record<SettingsTab, (owner: boolean, onModelReady?: () => void) => JSX.Element> = {
-  general: (owner) => <SettingsGeneral ownerAccess={owner} />,
+const renderTab: Record<SettingsTab, (owner: boolean, onModelReady: (() => void) | undefined, choose: (tab: SettingsTab) => void) => JSX.Element> = {
+  general: (owner, _onModelReady, choose) => <SettingsGeneral ownerAccess={owner} onProviders={() => choose("providers")} />,
   providers: (_owner, onModelReady) => <SettingsProviders onModelReady={onModelReady} />,
   "model-limits": () => <SettingsModelLimits />,
   retry: () => <SettingsRetry />,
@@ -103,6 +117,20 @@ export function SettingsPage(props: {
   const visible = createMemo(() => authorized().map((group) => ({
     ...group, tabs: group.tabs.filter((tab) => !gated(tab)),
   })).filter((group) => group.tabs.length))
+  const [folded, setFolded] = createSignal(foldedGroups())
+  const allFolded = () => visible().every((group) => folded().has(group.label))
+  const foldLabel = () => text(allFolded() ? "settings_unfold_groups" : "settings_fold_groups")
+  const saveFolded = (next: ReturnType<typeof foldedGroups>) => {
+    setFolded(next)
+    try { localStorage.setItem(foldedKey, JSON.stringify([...next])) } catch { /* Keep the view state. */ }
+  }
+  const reveal = (id: SettingsTab) => {
+    const group = authorized().find((group) => group.tabs.some((tab) => tab.id === id))
+    if (!group || !folded().has(group.label)) return
+    const next = new Set(folded())
+    next.delete(group.label)
+    saveFolded(next)
+  }
   const tabs = createMemo(() => authorized().flatMap((group) => group.tabs))
   const current = () => tabs().find((entry) => entry.id === props.tab) ?? groups[0].tabs[0]
   const scope = (tab: Tab) => text(`settings_scope_${props.ownerAccess ? settingsScopes[tab.id] : "device"}`)
@@ -119,6 +147,7 @@ export function SettingsPage(props: {
         const names = [label(tab), text(group.label), text(`settings_hint_${tab.id}`), tab.id]
         if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
           text("chat_draft_completion"), text("experience_mode_94057abe"))
+        if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
         return names.some((name) => normalize(name).includes(term))
           || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
       }),
@@ -142,6 +171,7 @@ export function SettingsPage(props: {
   const activate = (next: Tab) => {
     const filtered = Boolean(query()) || gated(next)
     if (gated(next)) experienceModeStore.getState().setMode("advanced")
+    reveal(next.id)
     setQuery("")
     props.onTabChange(next.id)
     if (filtered) requestAnimationFrame(() => {
@@ -151,7 +181,10 @@ export function SettingsPage(props: {
       }
     })
   }
-  createEffect(() => current().id, () => { content.scrollTop = 0 })
+  createEffect(() => current().id, (id) => {
+    content.scrollTop = 0
+    reveal(id)
+  })
 
   return (
     <div class="settings-layout">
@@ -179,7 +212,15 @@ export function SettingsPage(props: {
                 else if (first) choose(first.id)
               }
             }} />
-          <Show when={query()}>
+          <Show when={query()} fallback={
+            <button type="button" class="hidden size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent md:flex"
+              title={foldLabel()} aria-label={foldLabel()}
+              onClick={() => saveFolded(allFolded() ? new Set() : new Set(visible().map((group) => group.label)))}>
+              <Show when={allFolded()} fallback={<ChevronsDownUp aria-hidden="true" class="size-4" />}>
+                <ChevronsUpDown aria-hidden="true" class="size-4" />
+              </Show>
+            </button>
+          }>
             <button type="button" class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent"
               aria-label={text("clear_search_b6f00afa")} onClick={clear}><X class="size-4" aria-hidden="true" /></button>
           </Show>
@@ -195,8 +236,19 @@ export function SettingsPage(props: {
         </div>
         <nav aria-label={text("system_settings_68ea5dd4")} class="settings-nav">
           <Show when={!matches().length}><p role="status" class="p-3 text-sm text-muted-foreground">{text("no_matching_options_e4a57cc0")}</p></Show>
-          <For each={matches()}>{(group) => <div class="settings-nav-group">
-            <h3 class="settings-nav-heading">{text(group.label)}</h3>
+          <For each={matches()}>{(group) => <details open={!!normalized() || !folded().has(group.label)} class="settings-nav-group">
+            <summary onClick={(event) => {
+              if (normalized()) return
+              event.preventDefault()
+              const next = new Set(folded())
+              if (next.has(group.label)) next.delete(group.label)
+              else next.add(group.label)
+              saveFolded(next)
+            }}>
+              <h3 class="settings-nav-heading">
+                <Dynamic component={group.tabs[0]!.icon} class="size-4 shrink-0" aria-hidden="true" />{text(group.label)}
+              </h3>
+            </summary>
             <div class="settings-nav-links">
               <For each={group.tabs}>{(tab) => (
                 <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item"
@@ -209,7 +261,7 @@ export function SettingsPage(props: {
                 </button>
               )}</For>
             </div>
-          </div>}</For>
+          </details>}</For>
         </nav>
       </div>
       <div class="settings-scroll" ref={(node) => { content = node }}>
@@ -223,7 +275,7 @@ export function SettingsPage(props: {
               onClick={() => choose(tab.id)}>{action(tab)}</button>
           }>
             <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
-              {renderTab[tab.id](props.ownerAccess, props.onModelReady)}
+              {renderTab[tab.id](props.ownerAccess, props.onModelReady, choose)}
             </Loading>
           </Show>
         </div>}</Show>

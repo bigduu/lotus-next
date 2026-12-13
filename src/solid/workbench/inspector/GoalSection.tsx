@@ -1,4 +1,4 @@
-import { Target } from "@lucide/solid"
+import { Pencil, Plus, Target } from "@lucide/solid"
 import { createSignal, onSettled } from "solid-js"
 import { agentClient, type GoldConfig, type GoalState } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
@@ -61,9 +61,16 @@ export function GoalSection(props: {
   }
 
   return (
-    <section class="rounded-xl border border-border/70 bg-background p-3">
-      <div class="mb-2 flex items-center justify-between">
-        <h3 class="flex items-center gap-2 text-sm font-medium"><Target aria-hidden="true" class="size-4 text-muted-foreground" />{uiText("target_57060c88")}</h3>
+    <section class="inspector-row">
+      <div>
+        <details class="inspector-goal">
+          <summary><Target aria-hidden="true" />{uiText("target_57060c88")}</summary>
+          <div class="inspector-body text-xs leading-relaxed text-muted-foreground">
+            {!goal() && <p>{uiText("no_goal_set_set_one_for_the_agent_to_pursue_and_check_f_221f6826")}</p>}
+            <p class="mt-1 font-medium">{uiText("chat_commands_a9207e15")}</p>
+            <p class="mt-1 select-text"><code>{uiText("goal_goal_text_4fe4dd06")}</code>{uiText("set_and_pursue_270d1beb")}<code>/goal off</code>{uiText("pause_bfaa6e86")}{supportsRestartRecovery() && <><code>/goal resume</code>{uiText("goal_resume_command_description")}</>}<code>/goal clear</code>{uiText("clear_531ffd78")}</p>
+          </div>
+        </details>
         {!editing() ? (
           <button
             type="button"
@@ -75,9 +82,11 @@ export function GoalSection(props: {
               setSaveError("")
               setEditing(true)
             }}
-            class="rounded-md px-1.5 py-1 text-xs text-primary hover:bg-accent"
+            class="inspector-action"
+            aria-label={goal() ? uiText("edit_05183656") : uiText("goal_set_action")}
+            title={goal() ? uiText("edit_05183656") : uiText("goal_set_action")}
           >
-            {goal() ? uiText("edit_05183656") : uiText("goal_set_action")}
+            {goal() ? <Pencil aria-hidden="true" /> : <Plus aria-hidden="true" />}
           </button>
         ) : null}
       </div>
@@ -109,21 +118,14 @@ export function GoalSection(props: {
           </div>
         </>
       ) : goal() ? (
-        <>
+        <div class="inspector-body">
           <p class="text-sm leading-relaxed">{goal()}</p>
           {visibleGoalState()?.status ? (
             <div class="mt-1.5 text-xs text-muted-foreground">{uiText("status_ed1eb79b")}{uiText(goalStatusLabel(visibleGoalState()!.status))}</div>
           ) : null}
           {stopReason() && <p class="mt-1 text-xs text-muted-foreground">{stopReason()}</p>}
-        </>
-      ) : (
-        <p class="text-xs leading-relaxed text-muted-foreground">
-          {uiText("no_goal_set_set_one_for_the_agent_to_pursue_and_check_f_221f6826")}</p>
-      )}
-      <details class="mt-2 text-xs leading-relaxed text-muted-foreground">
-        <summary class="cursor-pointer rounded">{uiText("chat_commands_a9207e15")}</summary>
-        <p class="mt-1 select-text"><code>{uiText("goal_goal_text_4fe4dd06")}</code>{uiText("set_and_pursue_270d1beb")}<code>/goal off</code>{uiText("pause_bfaa6e86")}{supportsRestartRecovery() && <><code>/goal resume</code>{uiText("goal_resume_command_description")}</>}<code>/goal clear</code>{uiText("clear_531ffd78")}</p>
-      </details>
+        </div>
+      ) : null}
     </section>
   )
 }

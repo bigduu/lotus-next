@@ -21,7 +21,7 @@ vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   return {
     AlertCircle: Icon, ArrowUp: Icon, BookText: Icon, Check: Icon, ChevronDown: Icon, ChevronLeft: Icon,
-    ChevronRight: Icon, Circle: Icon, Ellipsis: Icon, FolderClosed: Icon, FolderGit2: Icon, GitBranch: Icon,
+    ChevronRight: Icon, Circle: Icon, Ellipsis: Icon, FolderClosed: Icon, FolderOpen: Icon, FolderGit2: Icon, GitBranch: Icon,
     History: Icon, Info: Icon, LoaderCircle: Icon, Paperclip: Icon, Play: Icon, RefreshCw: Icon, RotateCcw: Icon, Search: Icon,
     ShieldAlert: Icon, Sparkles: Icon, Square: Icon, X: Icon,
   }
