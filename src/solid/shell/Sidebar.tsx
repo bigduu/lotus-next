@@ -38,6 +38,7 @@ import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDia
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
 import { SidebarProjectTree } from "./project-drag/SidebarProjectTree"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
+import { SessionRunningIndicator } from "./SessionRunningIndicator"
 import { SessionRow, SidebarUnreadDot } from "./SessionRow"
 import { SessionContentSearch } from "./SessionContentSearch"
 import { SupervisorEntry } from "./SupervisorEntry"
@@ -441,13 +442,15 @@ export function Sidebar(props: Props) {
   const priorityChats = createMemo(() => {
     const ids = runningIds()
     const pending = pendingPriority()
-    if (!ids.size && !pending.size) return []
+    if (query() || selecting() || (!ids.size && !pending.size)) return []
     const sessionOrder = order()
     return rootChats().filter((chat) =>
       (ids.has(chat.id) || pending.get(chat.id) === sessionBirth(chat))
-      && !(projectMode() && managerProjects().has(chat.id)) && matchesQuery(chat))
+      && !(projectMode() && managerProjects().has(chat.id)))
       .sort((left, right) => sessionSortTime(right, sessionOrder) - sessionSortTime(left, sessionOrder))
   })
+  const runningCount = createMemo(() => priorityChats().filter((chat) => runningIds().has(chat.id)).length)
+  const pendingCount = () => priorityChats().length - runningCount()
   const groups = createMemo(() => {
     locale()
     if (!projectMode()) return groupChats(rootChats(), new Date(), order())
@@ -499,7 +502,7 @@ export function Sidebar(props: Props) {
       projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
   })
   const emptySearch = () => (
-    <Show when={searchActive() && !shownGroups().length && !priorityChats().length && !shownDiscussions(null).length}>
+    <Show when={searchActive() && !shownGroups().length && !shownDiscussions(null).length}>
       <div class="space-y-2 px-2 py-4">
         <p role="status" class="break-words text-sm text-muted-foreground">
           {text("sidebar_search_no_conversations", { query: searchText() })}
@@ -775,7 +778,7 @@ export function Sidebar(props: Props) {
               chat={entry()}
               priority={bucket.priority}
               mergeState={mergeStateFor(mergeStates(), sessionProjectId(), entry().config?.workspacePath)}
-              active={props.currentSessionId === entry().id}
+              active={!bucket.priority && props.currentSessionId === entry().id}
               unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
               running={running()}
               activityUnconfirmed={props.activityUnconfirmed}
@@ -1291,9 +1294,29 @@ export function Sidebar(props: Props) {
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={priorityChats().length > 0}>
-            <section aria-label={text("sidebar_priority")} class="mb-2">
-              <h2 class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{text("sidebar_priority")}</h2>
-              <SessionBucket chats={priorityChats()} priority />
+            <section aria-label={text("sidebar_priority")} class="mb-1">
+              <details class="sidebar-activity">
+                <summary class="flex cursor-pointer list-none items-center gap-3 rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+                  <Show when={runningCount() > 0}>
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
+                      <span class="truncate">{text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")}</span>
+                      {runningCount()}
+                    </span>
+                  </Show>
+                  <Show when={pendingCount() > 0}>
+                    <span class="flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
+                      <SidebarUnreadDot />
+                      <span class="truncate">{text("unread_messages_519491f4")}</span>
+                      {pendingCount()}
+                    </span>
+                  </Show>
+                  <ChevronRight class="ml-auto size-3.5 shrink-0 feedback-motion" aria-hidden="true" />
+                </summary>
+                <div class="max-h-[32dvh] overflow-y-auto">
+                  <SessionBucket chats={priorityChats()} priority />
+                </div>
+              </details>
             </section>
           </Show>
           <Show when={shownDiscussions(null).length > 0}>

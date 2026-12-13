@@ -65,7 +65,8 @@ export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "childr
   subagents: JSX.Element
   sideChat?: JSX.Element
   sideChatEnabled?: boolean
-  taskDag?: JSX.Element
+  // Checking availability in the tool menu must not instantiate a graph.
+  taskDag?: () => JSX.Element
   work?: JSX.Element
   workEnabled?: boolean
   browserEnabled?: boolean
@@ -82,22 +83,22 @@ const toolEntries = [
   { id: "side-chat", label: "side_chat_title", description: "side_chat_description", icon: MessageSquare },
   { id: "work", label: "supervisor_work_tab", description: "supervisor_work_description", icon: ListChecks },
   { id: "inspector", label: "inspector_fc48a7f2", description: "view_current_session_ea4cbea5", icon: SlidersHorizontal },
-  { id: "review", label: null, description: "view_file_changes_93cce2ed", icon: FileDiff },
+  { id: "review", label: "workbench_review", description: "view_file_changes_93cce2ed", icon: FileDiff },
   { id: "browser", label: "browser_e19c3b9e", description: "enter_a_url_to_open_0d932314", icon: Globe2 },
   { id: "subagents", label: "subagent_workbench_tab", description: "subagent_workbench_description", icon: Bot },
   { id: "task-dag", label: "session_task_dag_title", description: "session_task_dag_description", icon: Workflow },
 ] as const satisfies readonly {
   id: RightWorkbenchTab
-  label: WorkbenchTextKey | null
+  label: WorkbenchTextKey
   description: WorkbenchTextKey
   icon: typeof Bot
 }[]
 
-const nameOf = (entry: typeof toolEntries[number], text: UiText) => entry.label ? text(entry.label) : "Review"
+const nameOf = (entry: typeof toolEntries[number], text: UiText) => text(entry.label)
 const entryFor = (id: RightWorkbenchTab) => toolEntries.find((entry) => entry.id === id)!
 const triggerClass = "h-full min-w-0 flex-1 justify-start gap-1.5 bg-transparent px-1 text-xs feedback-motion"
 const triggerStyle = { "background-color": "transparent", "border-color": "transparent", "box-shadow": "none", "outline-width": "2px" }
-const closeClass = "mr-1 flex size-6 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+const closeClass = "flex size-6 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 
 const WorkbenchScope = createContext<{
   drag: Accessor<DragRef>
@@ -310,6 +311,8 @@ function SortableWorkbenchTab(props: {
   return (
     <div
       ref={setNode}
+      data-workbench-tab={props.selected ? "active" : "inactive"}
+      data-dragging={props.dragging ? "" : undefined}
       class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
         props.selected ? "bg-muted text-foreground" : "hover:bg-accent hover:text-foreground")}
       style={{ "max-width": "min(100%, 208px)", opacity: props.dragging ? 0.6 : 1 }}
@@ -322,7 +325,7 @@ function SortableWorkbenchTab(props: {
         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
         title={props.text("drag_to_reorder_use_alt_left_right_to_move_bb4c333a")}
         class="flex size-5 shrink-0 items-center justify-center rounded-sm opacity-40 outline-none group-hover/row:opacity-100 group-focus-within/row:opacity-100 feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ "margin-left": "4px", "touch-action": "none", cursor: "grab" }}
+        style={{ "touch-action": "none", cursor: "grab" }}
         onFocusIn={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (props.disabled || !event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return
@@ -381,7 +384,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
     (browserEnabled() || entry.id !== "browser") &&
     (props.workEnabled || entry.id !== "work") &&
     (props.sideChatEnabled || entry.id !== "side-chat") &&
-    (props.taskDag != null || entry.id !== "task-dag"),
+    (entry.id !== "task-dag" || props.taskDag != null),
   ))
 
   const reorder = (from: number, to: number) => {
@@ -579,7 +582,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
                     aria-label={tab().isBrowser ? text("close_browser_tab_df26cd49", { v0: tab().browserIndex, v1: tab().title }) : text("close_tab_547d17ad", { v0: tab().title })}
                     title={tab().isBrowser ? text("close_29f8e760", { v0: tab().title }) : text("close_a70f6657", { v0: tab().title })}
                     disabled={tab().isBrowser && props.browserBusy}
-                    class={closeClass}
+                    data-workbench-tab-close="" class={closeClass}
                     onFocusIn={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       const current = tab()
@@ -676,7 +679,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         </TabsContent>
       </Show>
       <Show when={visible() && props.taskDag != null && props.openToolTabs.includes("task-dag")}>
-        <TabsContent value="task-dag" class="flex min-h-0 min-w-0 overflow-hidden">{props.taskDag}</TabsContent>
+        <TabsContent value="task-dag" class="flex min-h-0 min-w-0 overflow-hidden">{props.taskDag?.()}</TabsContent>
       </Show>
       <Show when={props.activeTab === null}>
         <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center overflow-auto p-4">

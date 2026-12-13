@@ -284,6 +284,8 @@ describe("ActorTree", () => {
     expect(status("root").dataset.inheritsRunning).toBe("true")
     expect(status("root").getAttribute("title")).toBe("运行中")
     expect(status("child-a").dataset.actorStatus).toBe("running")
+    expect(status("child-a").querySelector(".activity-pulse")).not.toBeNull()
+    expect(status("child-b").querySelector(".activity-pulse")).toBeNull()
     expect(status("child-a").dataset.inheritsRunning).toBeUndefined()
     expect(status("child-b").dataset.actorStatus).toBe("completed")
     expect(status("child-b").dataset.inheritsRunning).toBeUndefined()

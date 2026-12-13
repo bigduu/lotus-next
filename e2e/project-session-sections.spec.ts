@@ -1224,6 +1224,11 @@ test("running and unread completion shortcuts keep their original section rows",
   const alpha = project(page, alphaId)
   const investigation = section(alpha, alphaInvestigation)
   const priority = sidebar.getByRole("region", { name: "优先", exact: true })
+  const activity = priority.locator("summary")
+  const revealActivity = async () => {
+    await expect(activity).toBeVisible()
+    if (!await priority.locator("details[open]").count()) await activity.click()
+  }
   const shortcut = priority.locator(`button[data-sidebar-session-shortcut="${target.id}"]`)
   const sessionRow = row(investigation, target.id)
   const sessionButton = sessionRow.getByRole("button", { name: target.title, exact: true })
@@ -1247,6 +1252,10 @@ test("running and unread completion shortcuts keep their original section rows",
   await expect(priority).toHaveCount(0)
 
   publishRun(target, true, 1)
+  await expect(activity).toContainText("运行中")
+  await expect(shortcut).toBeHidden()
+  await activity.focus()
+  await activity.press("Enter")
   await expect(shortcut).toHaveAccessibleName(target.title)
   await expect(shortcut).toHaveAccessibleDescription("运行中")
   await expectLeadingSpinner(shortcut)
@@ -1262,7 +1271,9 @@ test("running and unread completion shortcuts keep their original section rows",
   await expect(sessionButton).toHaveAccessibleDescription("运行中")
   await expectLeadingSpinner(sessionButton)
   await expect(row(sidebar, target.id)).toHaveCount(1)
+  await revealActivity()
   await expect(shortcut).toBeVisible()
+  await expect(shortcut).not.toHaveAttribute("aria-current", "page")
 
   const screenshot = testInfo.outputPath("sidebar-priority.png")
   await sidebar.screenshot({ path: screenshot, animations: "disabled" })
@@ -1288,6 +1299,7 @@ test("running and unread completion shortcuts keep their original section rows",
   publishRun(target, true, 4)
   const shortcuts = priority.locator("[data-sidebar-session-shortcut]")
   const shortcutOrder = () => shortcuts.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-sidebar-session-shortcut")))
+  await revealActivity()
   await expect(shortcuts).toHaveCount(2)
   await expect(shortcut).toHaveAccessibleDescription("运行中")
   const runningOrder = await shortcutOrder()
@@ -1310,8 +1322,13 @@ test("running and unread completion shortcuts keep their original section rows",
     await expect(page.locator("[data-message-list-content]").first()).not.toContainText(answer.content)
     if (phone) await openSidebar(page, true)
     await expect(shortcut).toHaveAccessibleDescription("未读消息")
+    // Reload only after the new selection has read its pending question. WebKit
+    // otherwise reports a cancelled fetch while the other history is still held.
+    const pending = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/v1/respond/" + pinned.id + "/pending")
     await pinnedButton.click()
     await expect(page.locator("header").getByText(pinned.title, { exact: true })).toBeVisible()
+    await (await pending).finished()
   } finally {
     holdHistory = undefined
     heldHistory.resolve()
@@ -1321,6 +1338,8 @@ test("running and unread completion shortcuts keep their original section rows",
   await page.reload()
   await openSidebar(page, phone)
   await expect(page.locator("header").getByText(pinned.title, { exact: true })).toBeVisible()
+  await expect(activity).toContainText("未读消息")
+  await revealActivity()
   await expect(shortcut).toHaveAccessibleDescription("未读消息")
   await expect.poll(shortcutOrder).toEqual(runningOrder)
   const unreadScreenshot = testInfo.outputPath("sidebar-priority-unread.png")

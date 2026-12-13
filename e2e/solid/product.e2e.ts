@@ -82,11 +82,11 @@ for (const mode of ["idle", "running", "monitoring"] as const) {
     const workbench = page.locator("#right-workbench");
     await expect(workbench).toBeVisible();
     await workbench.getByRole("button", { name: "打开工作面板标签页" }).click();
-    await workbench.getByRole("menuitem", { name: /Review/ }).click();
-    await expect(workbench.getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
-    const closeReview = workbench.getByRole("button", { name: "关闭Review标签页" });
+    await workbench.getByRole("menuitem", { name: /审阅/ }).click();
+    await expect(workbench.getByRole("tab", { name: "审阅" })).toHaveAttribute("aria-selected", "true");
+    const closeReview = workbench.getByRole("button", { name: "关闭审阅标签页" });
     await closeReview.press("Enter");
-    await expect(workbench.getByRole("tab", { name: "会话任务 DAG", exact: true })).toBeFocused();
+    await expect(workbench.getByRole("tab", { name: "任务图", exact: true })).toBeFocused();
     if (mode === "idle" && info.project.name === "phone-chromium") {
       await info.attach("Phone workbench focus after closing Review", { body: await page.screenshot(), contentType: "image/png" });
     }
@@ -209,13 +209,13 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await more.click();
   await expect(page.getByRole("menuitem", { name: "Select working directory", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Open subagent tree", exact: true })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Open session task DAG", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Open task map", exact: true }).click();
   const workbench = page.locator("#right-workbench");
   const task = workbench.getByRole("button", { name: /Prepare the workspace/ });
   await expect(task).toBeVisible();
   await expect(workbench).toHaveRole("dialog");
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
-  const dag = header.getByRole("button", { name: "Open session task DAG", exact: true });
+  const dag = header.getByRole("button", { name: "Open task map", exact: true });
   await page.setViewportSize({ width: 512, height: 740 });
   await expect(dag).toBeVisible();
   await expect.poll(() => title.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(40);

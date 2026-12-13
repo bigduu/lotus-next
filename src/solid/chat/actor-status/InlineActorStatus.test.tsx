@@ -36,10 +36,10 @@ const click = (button: HTMLButtonElement) => { button.click(); flush() }
 it.each([
   ["completed", "done_c0b3fbff"], ["error", "failed_28384d7a"], ["cancelled", "workflow_run_status_cancelled"],
   ["retired", "exited_899df7e2"], ["unknown", "plugin_connection_unknown"],
-] as const)("renders %s without an active spinner", (status, label) => {
+] as const)("renders %s without a running indicator", (status, label) => {
   const view = mount({ child: { title: "Reviewer", status } })
   expect(view.host.textContent).toContain(uiText(label))
-  expect(view.host.querySelector(".animate-spin")).toBeNull()
+  expect(view.host.querySelector(".activity-pulse, .animate-spin")).toBeNull()
 })
 
 it("opens exactly the selected child from its summary row", () => {
@@ -63,7 +63,9 @@ it("opens exactly the selected child from its summary row", () => {
 it("keeps the opener bound to its original child after a rename, status change and reorder", () => {
   const view = mount({ a: { title: "Reviewer", status: "running" }, b: { status: "running" } })
   const first = view.button("a")
+  expect(view.host.querySelectorAll(".activity-pulse")).toHaveLength(2)
   view.update({ b: { status: "completed" }, a: { title: "Renamed", status: "cancelled", error: "old private error" } })
+  expect(view.host.querySelector(".activity-pulse")).toBeNull()
   expect(view.button("a")).toBe(first)
   expect(first.getAttribute("aria-label")).toBe(uiText("subagent_open_conversation", { title: "Renamed" }))
   expect(first.textContent).toContain(uiText("workflow_run_status_cancelled"))

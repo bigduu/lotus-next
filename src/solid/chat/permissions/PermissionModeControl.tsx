@@ -13,9 +13,15 @@ import { Button } from "../../ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../ui/dialog"
 import { Select } from "../../ui/select"
 
-const options = [
-  { value: "default", label: "Default" }, { value: "bypass", label: "Bypass" }, { value: "auto", label: "Auto" },
-]
+function createPermissionOptions() {
+  const ui = createUiText()
+  return createMemo(() => [
+    { value: "default", label: ui("settings_permission_mode_default") },
+    { value: "bypass", label: ui("settings_permission_mode_bypass") },
+    { value: "auto", label: ui("settings_permission_mode_auto") },
+  ])
+}
+
 const controlClass = cn(composerControlClassName,
   "border-0 bg-transparent shadow-none dark:bg-transparent dark:hover:bg-accent")
 
@@ -26,9 +32,7 @@ function createPermissionText() {
 
 export function NewSessionPermissionControl() {
   const text = createPermissionText()
-  const ui = createUiText()
-  const draftOptions = createMemo(() => options.map((option) => option.value === "default"
-    ? { ...option, label: ui("home_default_permissions") } : option))
+  const draftOptions = createPermissionOptions()
   const mode = createStoreSelector(newSessionPermissionStore, (state) => state.mode)
   onSettled(() => { void newSessionPermissionStore.getState().refresh() })
   return (
@@ -46,6 +50,7 @@ export function NewSessionPermissionControl() {
 
 export function PermissionModeControl(props: { sessionId: string; title: string }) {
   const text = createPermissionText()
+  const options = createPermissionOptions()
   const id = createUniqueId()
   const chat = createStoreSelector(appStore, (state) => state.chats.find((entry) => entry.id === props.sessionId))
   const request = createStoreSelector(appStore, (state) => state.permissionModeRequests[props.sessionId])
@@ -74,7 +79,7 @@ export function PermissionModeControl(props: { sessionId: string; title: string 
   return (
     <section ref={(element) => { control = element }} data-variant="composer" aria-label={text("section")}
       title={[help(), error()].filter(Boolean).join(" ")} class="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-      <Select selectOnly includeValueInLabel options={options} label={text("label")} value={confirmed() ? mode() ?? "" : ""} size="sm" placement="top-start"
+      <Select selectOnly includeValueInLabel options={options()} label={text("label")} value={confirmed() ? mode() ?? "" : ""} size="sm" placement="top-start"
         leadingIcon={<ShieldAlert aria-hidden="true" class={cn("size-4 shrink-0", confirmed() && mode() === "auto" ? "text-amber-500" : "text-muted-foreground")} />}
         placeholder={text(request()?.status === "unsupported" ? "unavailable" : busy() ? "loading" : "unconfirmed")}
         class={cn(controlClass, "disabled:opacity-70", confirmed() && mode() === "auto" && "text-amber-700 dark:text-amber-400")}

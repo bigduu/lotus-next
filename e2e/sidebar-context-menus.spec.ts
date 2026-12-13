@@ -125,6 +125,7 @@ test.beforeEach(async ({ page }, info) => {
     return route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("region", { name: "优先", exact: true }).locator("summary").click()
   await noActivation(page)
 })
 

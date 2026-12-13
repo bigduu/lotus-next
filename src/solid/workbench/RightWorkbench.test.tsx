@@ -70,14 +70,14 @@ it("switches tools in one docked panel and closes without navigation", () => {
     onTabChange, onClose, onBrowserActivate, onBrowserClose, onToolClose,
     browserTabs: browsers, activeBrowserTabId: "tab-a" })
   expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("检查器")
-  dispatch(() => exposedTabs(host).find((tab) => tab.textContent?.includes("Review"))!.click())
+  dispatch(() => exposedTabs(host).find((tab) => tab.textContent?.includes("审阅"))!.click())
   expect(onTabChange).toHaveBeenLastCalledWith("review")
   expect(host.querySelectorAll('[role="tab"][aria-label^="浏览器标签页"]')).toHaveLength(2)
   dispatch(() => button(host, "浏览器标签页 2：Beta").click())
   expect(onBrowserActivate).toHaveBeenLastCalledWith("tab-b")
   dispatch(() => button(host, "关闭浏览器标签页 1：Alpha").click())
   expect(onBrowserClose).toHaveBeenCalledWith("tab-a")
-  dispatch(() => button(host, "关闭Review标签页").click())
+  dispatch(() => button(host, "关闭审阅标签页").click())
   expect(onToolClose).toHaveBeenCalledWith("review")
   expect(button(host, "打开工作面板标签页")).not.toBeNull()
   expect(host.querySelector('[role="tablist"]')?.className).toContain("overflow-x-auto")
@@ -95,6 +95,15 @@ it("uses the supplied docked width without a percentage cap and retains the mobi
   expect(aside.classList.contains("fixed")).toBe(true)
   expect(aside.style.width).not.toBe("1200px")
   expect(button(host, "收起工作面板")).not.toBeNull()
+})
+
+it("only creates the task map for the open tool, never to populate the tool menu", () => {
+  const taskDag = vi.fn(() => <div>Task graph</div>)
+  const { host, update } = mount({ taskDag })
+  expect(taskDag).not.toHaveBeenCalled()
+  update({ activeTab: "task-dag", openToolTabs: ["task-dag"] })
+  expect(host.textContent).toContain("Task graph")
+  expect(taskDag).toHaveBeenCalledTimes(1)
 })
 
 it("keeps the subagent view mounted while another workbench tab is selected", () => {
@@ -283,7 +292,7 @@ it.each([
     }
   }
   const { host, update } = mount({
-    docked: false, activeTab: "task-dag", openToolTabs: ["task-dag"], taskDag: <div>Task graph</div>,
+    docked: false, activeTab: "task-dag", openToolTabs: ["task-dag"], taskDag: () => <div>Task graph</div>,
     onTabChange: (tab) => {
       if (tab === "review") update({ activeTab: "review", openToolTabs: ["task-dag", "review"] })
     },
@@ -295,9 +304,9 @@ it.each([
   await paint()
   await paint()
   const review = [...host.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-    .find((item) => item.textContent === "Review")!
+    .find((item) => item.textContent === "审阅")!
   key(review, "Enter")
-  expect(exposedTabs(host).find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("Review")
+  expect(exposedTabs(host).find((tab) => tab.getAttribute("aria-selected") === "true")?.textContent).toBe("审阅")
   await vi.waitFor(() => {
     flush()
     expect(host.querySelector('[role="menu"][data-state="open"]')).toBeNull()
@@ -305,7 +314,7 @@ it.each([
   // Kobalte restores the menu trigger after two frames. Exercise both orders
   // between that callback and the focus request made by closing the tab.
   if (earlyPaint) await paint()
-  const close = button(host, "关闭Review标签页")
+  const close = button(host, "关闭审阅标签页")
   dispatch(() => close.focus())
   expect(document.activeElement).toBe(close)
   dispatch(() => close.click())

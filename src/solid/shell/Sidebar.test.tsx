@@ -89,6 +89,7 @@ vi.mock("../ui/dialog", () => {
 })
 
 vi.mock("./SessionRow", () => ({
+  SidebarUnreadDot: () => <span data-sidebar-unread-dot="" />,
   SessionRow: (props: ComponentProps<typeof import("./SessionRow").SessionRow>) => {
     const descriptionId = createUniqueId()
     const description = () => props.running ? "运行中" : props.unread ? "未读消息" : undefined
@@ -257,6 +258,8 @@ describe("Sidebar session priority", () => {
     expect(row("old-root")).toBeNull()
 
     run(() => setRunning(["old-root", "running-pinned", "child"]))
+    expect(priority()?.querySelector("details")?.open).toBe(false)
+    expect(priority()?.querySelector("summary")?.textContent).toContain("运行中2")
     expect([...priority()!.querySelectorAll("[data-sidebar-session-shortcut]")].map((entry) => entry.textContent))
       .toEqual(["running-pinned", "old-root"])
     expect(row("running-pinned")).toBe(pinnedRow)
@@ -276,6 +279,7 @@ describe("Sidebar session priority", () => {
     run(() => setRunning([]))
     expect(shortcut("old-root")).toBeNull()
     expect(shortcut("running-pinned")).toBe(pinnedShortcut)
+    expect(priority()?.querySelector("summary")?.textContent).toContain("未读消息1")
     expect(pinnedShortcut.querySelector("[data-session-running]")).toBeNull()
     expect(document.getElementById(pinnedShortcut.getAttribute("aria-describedby")!)?.textContent).toBe("未读消息")
     render({ currentSessionId: "running-pinned", viewingSessionId: "running-pinned" })
@@ -285,13 +289,15 @@ describe("Sidebar session priority", () => {
 
     run(() => setRunning(["old-root", "running-pinned"]))
     search(" OLD-ROOT ")
-    expect(shortcut("old-root")).toBeDefined()
-    expect(row("old-root")).not.toBeNull()
-    expect(shortcut("running-pinned")).toBeNull()
+    expect(priority()).toBeNull()
+    expect(row("old-root")?.querySelector("[data-session-running]")).not.toBeNull()
     expect(row("running-pinned")).toBeNull()
     search("day-0")
     expect(priority()).toBeNull()
     expect(row("day-0")).not.toBeNull()
+    search("")
+    expect(shortcut("old-root")).toBeTruthy()
+    expect(shortcut("running-pinned")).toBeTruthy()
   })
 
   it("keeps Priority through remount and a hidden conversation until it becomes visible", () => {

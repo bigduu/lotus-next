@@ -121,5 +121,5 @@ it("uses unified diff in a narrow disclosure and enables comparison only at a us
 it("shows no file disclosures when the session has no reviewed changes", () => {
   const view = mount([])
   expect(view.disclosures()).toHaveLength(0)
-  expect(view.host.textContent).toContain("当前会话还没有可 Review 的文件变更。")
+  expect(view.host.textContent).toContain("当前会话还没有文件变更。")
 })
