@@ -11,6 +11,7 @@ import { createUiLocale, createUiText } from "../shell/uiText"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
+import { managementBody, managementDialog, managementPane } from "../ui/management-dialog"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../ui/responsive-dialog"
 import { SearchablePicker } from "../ui/searchable-picker"
 import { Skeleton } from "../ui/skeleton"
@@ -211,136 +212,149 @@ export function WorktreeManager(props: WorktreeManagerProps) {
           // The focus trap can schedule autofocus while the Project inventory reloads.
           if (dialogElement?.contains(document.activeElement)) event.preventDefault()
         }}
-        class="gap-3 p-4" style={{ "max-width": "56rem" }} dismissable={!busy()}>
-        <ResponsiveDialogTitle class="flex items-center gap-2"><GitBranch class="size-5" />{text("worktrees_title")}</ResponsiveDialogTitle>
-        <ResponsiveDialogDescription id="worktrees-description">{text("worktrees_description")}</ResponsiveDialogDescription>
-        <Show when={error()}>
-          <p role="alert" class="break-words text-sm text-destructive">{error()}</p>
+        class={managementDialog} dismissable={!busy()}>
+        <header class="shrink-0 space-y-1 border-b py-4 pr-14 pl-4 sm:pl-6">
+          <ResponsiveDialogTitle class="flex items-center gap-2">
+            <GitBranch aria-hidden="true" class="size-5" />{text("worktrees_title")}
+          </ResponsiveDialogTitle>
+          <ResponsiveDialogDescription id="worktrees-description">{text("worktrees_description")}</ResponsiveDialogDescription>
+        </header>
+        <Show when={error() || createdPath()}>
+          <div class="max-h-[18dvh] shrink-0 space-y-1 overflow-y-auto overscroll-contain border-b px-4 py-2 sm:px-6">
+            <Show when={error()}>
+              <p role="alert" class="break-words text-sm text-destructive">{error()}</p>
+            </Show>
+            <Show when={createdPath()}>{(path) => (
+              <p role="status" class="break-all text-sm">{text("worktrees_created", { path: path() })}</p>
+            )}</Show>
+          </div>
         </Show>
-        <Show when={createdPath()}>{(path) => (
-          <p role="status" class="break-all text-sm">{text("worktrees_created", { path: path() })}</p>
-        )}</Show>
-        <div class="min-h-0 space-y-4 overflow-y-auto pr-1"
-          style={{ "max-height": "70dvh", height: showInventory() ? "70dvh" : undefined }}>
-          <section class="space-y-2 rounded-md border p-3">
-            <WorktreeRootField id="worktree-global-root" label={text("worktrees_global_root")} value={globalRoot()}
-              disabled={preferenceDisabled()} onChange={setGlobalRoot} placeholder="/Volumes/External/worktree">
-              <Button variant="outline" disabled={preferenceDisabled()} onClick={() => void saveRoot(false)}>{text("save_a3030bf8")}</Button>
-            </WorktreeRootField>
-            <p class="text-xs text-muted-foreground">{text("worktrees_root_hint")}</p>
-          </section>
-          <section class="space-y-3">
-            <label for="worktree-project" class="text-sm font-medium">{text("worktrees_project")}</label>
-            <SearchablePicker id="worktree-project" label={text("worktrees_project")} searchLabel={text("picker_search_projects")}
-              options={projectOptions()} value={selectedProjectId()} disabled={loading() || busy()}
-              selectedLabel={projectOptions().length ? undefined : text("worktrees_no_projects")}
-              onSelect={(id) => {
-                if (id === selectedProjectId() || loading() || busy() || !activeProjects().some((project) => project.id === id)) return
-                setCreatedPath(null)
-                setProjectId(id)
-              }} />
-            <Show when={selectedProjectId()}>
-              <WorktreeRootField id="worktree-project-root" label={text("worktrees_project_root")} value={projectRoot()}
-                disabled={preferenceDisabled()} onChange={setProjectRoot} placeholder={text("worktrees_use_global")}>
-                <Button variant="outline" disabled={preferenceDisabled()} onClick={() => void saveRoot(true)}>{text("save_a3030bf8")}</Button>
+        <div class={managementBody}>
+          <div class={managementPane}>
+            <section class="space-y-2">
+              <WorktreeRootField id="worktree-global-root" label={text("worktrees_global_root")} value={globalRoot()}
+                disabled={preferenceDisabled()} onChange={setGlobalRoot} placeholder="/Volumes/External/worktree">
+                <Button variant="outline" disabled={preferenceDisabled()} onClick={() => void saveRoot(false)}>{text("save_a3030bf8")}</Button>
               </WorktreeRootField>
-            </Show>
-            <Show when={typeof selectedProject()?.new_chat_worktree === "boolean"}>
-              <div class="flex items-start justify-between gap-3">
-                <div class="space-y-1">
-                  <label for="worktree-new-chat-default" class="text-sm font-medium">{text("worktrees_new_chat_default")}</label>
-                  <p id="worktree-new-chat-default-hint" class="text-xs text-muted-foreground">{text("worktrees_new_chat_default_hint")}</p>
-                </div>
-                <Switch id="worktree-new-chat-default" aria-describedby="worktree-new-chat-default-hint"
-                  checked={selectedProject()?.new_chat_worktree === true} disabled={loading() || busy()}
-                  onCheckedChange={(checked) => void saveNewChatDefault(checked)} />
-              </div>
-            </Show>
-          </section>
-          <Show when={showInventory()}>
-            <div class="flex items-center justify-between">
-              <h3 class="text-sm font-medium">{text("worktrees_repositories")}</h3>
-              <Button variant="ghost" size="sm" disabled={loading() || busy()} onClick={() => void run(refresh)}>
-                <RefreshCw class="size-4" />{text("worktrees_refresh")}
-              </Button>
-            </div>
-          </Show>
-          <Show when={loading()}>
-            <div role="status">
-              <span class="sr-only">{text("loading_4927a53b")}</span>
-              <Show when={selectedProjectId()} fallback={<Skeleton aria-hidden="true" class="bg-muted-foreground/20 h-4 w-1/3" />}>
-                <div aria-hidden="true" class="space-y-4">
-                  <For each={[0, 1, 2]}>{() => (
-                    <div class="space-y-2 rounded-md border p-3">
-                      <Skeleton class="bg-muted-foreground/20 h-4 w-1/3" />
-                      <div class="flex items-center justify-between gap-2 border-t pt-2">
-                        <div class="flex-1 space-y-2">
-                          <Skeleton class="bg-muted-foreground/20 h-4 w-1/2" />
-                          <Skeleton class="bg-muted-foreground/20 h-3 w-3/4" />
-                        </div>
-                        <Skeleton class="bg-muted-foreground/20 h-8 w-24" />
-                      </div>
-                    </div>
-                  )}</For>
+              <p class="text-xs text-muted-foreground">{text("worktrees_root_hint")}</p>
+            </section>
+            <section class="space-y-4 border-t pt-4">
+              <label for="worktree-project" class="block text-sm font-medium">{text("worktrees_project")}</label>
+              <SearchablePicker id="worktree-project" label={text("worktrees_project")} searchLabel={text("picker_search_projects")}
+                options={projectOptions()} value={selectedProjectId()} disabled={loading() || busy()}
+                selectedLabel={projectOptions().length ? undefined : text("worktrees_no_projects")}
+                onSelect={(id) => {
+                  if (id === selectedProjectId() || loading() || busy() || !activeProjects().some((project) => project.id === id)) return
+                  setCreatedPath(null)
+                  setProjectId(id)
+                }} />
+              <Show when={selectedProjectId()}>
+                <WorktreeRootField id="worktree-project-root" label={text("worktrees_project_root")} value={projectRoot()}
+                  disabled={preferenceDisabled()} onChange={setProjectRoot} placeholder={text("worktrees_use_global")}>
+                  <Button variant="outline" disabled={preferenceDisabled()} onClick={() => void saveRoot(true)}>{text("save_a3030bf8")}</Button>
+                </WorktreeRootField>
+              </Show>
+              <Show when={typeof selectedProject()?.new_chat_worktree === "boolean"}>
+                <div class="flex items-start justify-between gap-3">
+                  <div class="space-y-1">
+                    <label for="worktree-new-chat-default" class="text-sm font-medium">{text("worktrees_new_chat_default")}</label>
+                    <p id="worktree-new-chat-default-hint" class="text-xs text-muted-foreground">{text("worktrees_new_chat_default_hint")}</p>
+                  </div>
+                  <Switch id="worktree-new-chat-default" aria-describedby="worktree-new-chat-default-hint"
+                    checked={selectedProject()?.new_chat_worktree === true} disabled={loading() || busy()}
+                    onCheckedChange={(checked) => void saveNewChatDefault(checked)} />
                 </div>
               </Show>
-            </div>
-          </Show>
-          <Show when={listing()}>{(current) => (
-            <>
-              <For each={current().repositories} keyed={(repo) => repo.path} fallback={
-                <p class="text-sm text-muted-foreground">{text("worktrees_no_repositories")}</p>
-              }>{(repo) => (
-                <section class="space-y-2 rounded-md border p-3">
-                  <h4 class="break-all text-xs text-muted-foreground">{repo().path}</h4>
-                  <Show when={repo().error}><p role="alert" class="break-words text-sm text-destructive">{repo().error}</p></Show>
-                  <For each={repo().warnings ?? []}>{(warning) => (
-                    <p role="status" class="break-words text-sm text-muted-foreground">{warning}</p>
-                  )}</For>
-                  <For each={repo().worktrees} keyed={(entry) => entry.path}>{(entry) => (
-                    <article aria-label={entry().path} class="space-y-2 border-t pt-2 text-sm">
-                      <div class="flex items-start justify-between gap-2">
-                        <div class="min-w-0">
-                          <div class="font-medium">{entry().branch ?? text("worktrees_detached")}</div>
-                          <div class="break-all text-xs text-muted-foreground">{entry().path}</div>
+            </section>
+            <section class="space-y-3 border-t pt-4 empty:hidden">
+              <Show when={showInventory()}>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="text-base font-semibold">{text("worktrees_repositories")}</h3>
+                  <Button variant="ghost" size="sm" disabled={loading() || busy()} onClick={() => void run(refresh)}>
+                    <RefreshCw class="size-4" />{text("worktrees_refresh")}
+                  </Button>
+                </div>
+              </Show>
+              <Show when={loading()}>
+                <div role="status">
+                  <span class="sr-only">{text("loading_4927a53b")}</span>
+                  <Show when={selectedProjectId()} fallback={<Skeleton aria-hidden="true" class="bg-muted-foreground/20 h-4 w-1/3" />}>
+                    <div aria-hidden="true" class="space-y-4">
+                      <For each={[0, 1, 2]}>{() => (
+                        <div class="space-y-2 rounded-xl border bg-card p-4">
+                          <Skeleton class="bg-muted-foreground/20 h-4 w-1/3" />
+                          <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+                            <div class="flex-1 space-y-2">
+                              <Skeleton class="bg-muted-foreground/20 h-4 w-1/2" />
+                              <Skeleton class="bg-muted-foreground/20 h-3 w-3/4" />
+                            </div>
+                            <Skeleton class="bg-muted-foreground/20 h-8 w-24" />
+                          </div>
                         </div>
-                        <Button size="sm" variant="outline" disabled={busy() || !canOpen(entry())} onClick={() => void openWorktree(entry())}>
-                          {text("worktrees_open")}
-                        </Button>
-                      </div>
-                      <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                        <span>{entry().dirty === null ? text("worktrees_unknown") : entry().dirty ? text("worktrees_dirty") : text("worktrees_clean")}</span>
-                        <span>{entry().occupied ? text("worktrees_occupied") : text("worktrees_idle")}</span>
-                        <Show when={entry().locked}><span>{text("worktrees_locked")}</span></Show>
-                        <Show when={entry().prunable}><span>{text("worktrees_unavailable")}</span></Show>
-                      </div>
-                      <Show when={entry().error}><p role="alert" class="break-words text-xs text-destructive">{entry().error}</p></Show>
-                      <div class="flex flex-wrap gap-1">
-                        <For each={entry().sessions} keyed={(session) => session.id} fallback={
-                          <span class="text-xs text-muted-foreground">{text("worktrees_no_sessions")}</span>
-                        }>{(session) => {
-                          // The inventory only supplies id, title and activity. Format a literal UTC
-                          // suffix here without claiming the session was created by a schedule.
-                          const run = createMemo(() => sessionRunTitle(session().title, locale()))
-                          return (
-                            <Button variant="ghost" size="sm" class="h-auto min-h-8 max-w-full flex-wrap justify-start py-1"
-                              title={run()?.label || session().title || session().id} disabled={busy()} onClick={() => props.onSession(session().id)}>
-                              <span class="truncate">{run()?.name || session().title || session().id}</span>
-                              <Show when={run()}>{(item) => (
-                                <time datetime={item().datetime} class="whitespace-normal text-xs font-normal tabular-nums text-muted-foreground">{item().full}</time>
-                              )}</Show>
-                              {session().active ? ` · ${text("worktrees_active_session")}` : ""}
-                            </Button>
-                          )
-                        }}</For>
-                      </div>
-                    </article>
-                  )}</For>
-                </section>
-              )}</For>
-              <form class="space-y-3 rounded-md border p-3" onSubmit={(event) => { event.preventDefault(); void createWorktree() }}>
-                <h3 class="text-sm font-medium">{text("worktrees_create")}</h3>
-                <label for="worktree-repository" class="text-xs">{text("worktrees_repository")}</label>
+                      )}</For>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+              <Show when={listing()}>{(current) => (
+                <For each={current().repositories} keyed={(repo) => repo.path} fallback={
+                  <p class="text-sm text-muted-foreground">{text("worktrees_no_repositories")}</p>
+                }>{(repo) => (
+                  <section class="space-y-2 rounded-xl border bg-card p-4">
+                    <h4 class="break-all text-xs text-muted-foreground">{repo().path}</h4>
+                    <Show when={repo().error}><p role="alert" class="break-words text-sm text-destructive">{repo().error}</p></Show>
+                    <For each={repo().warnings ?? []}>{(warning) => (
+                      <p role="status" class="break-words text-sm text-muted-foreground">{warning}</p>
+                    )}</For>
+                    <For each={repo().worktrees} keyed={(entry) => entry.path}>{(entry) => (
+                      <article aria-label={entry().path} class="space-y-2 border-t pt-2 text-sm">
+                        <div class="flex flex-wrap items-start justify-between gap-2">
+                          <div class="min-w-0 flex-1 basis-40">
+                            <div class="font-medium">{entry().branch ?? text("worktrees_detached")}</div>
+                            <div class="break-all text-xs text-muted-foreground">{entry().path}</div>
+                          </div>
+                          <Button size="sm" variant="outline" disabled={busy() || !canOpen(entry())} onClick={() => void openWorktree(entry())}>
+                            {text("worktrees_open")}
+                          </Button>
+                        </div>
+                        <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                          <span>{entry().dirty === null ? text("worktrees_unknown") : entry().dirty ? text("worktrees_dirty") : text("worktrees_clean")}</span>
+                          <span>{entry().occupied ? text("worktrees_occupied") : text("worktrees_idle")}</span>
+                          <Show when={entry().locked}><span>{text("worktrees_locked")}</span></Show>
+                          <Show when={entry().prunable}><span>{text("worktrees_unavailable")}</span></Show>
+                        </div>
+                        <Show when={entry().error}><p role="alert" class="break-words text-xs text-destructive">{entry().error}</p></Show>
+                        <div class="flex flex-wrap gap-1">
+                          <For each={entry().sessions} keyed={(session) => session.id} fallback={
+                            <span class="text-xs text-muted-foreground">{text("worktrees_no_sessions")}</span>
+                          }>{(session) => {
+                            // The inventory only supplies id, title and activity. Format a literal UTC
+                            // suffix here without claiming the session was created by a schedule.
+                            const run = createMemo(() => sessionRunTitle(session().title, locale()))
+                            return (
+                              <Button variant="ghost" size="sm" class="h-auto min-h-8 max-w-full flex-wrap justify-start py-1"
+                                title={run()?.label || session().title || session().id} disabled={busy()} onClick={() => props.onSession(session().id)}>
+                                <span class="truncate">{run()?.name || session().title || session().id}</span>
+                                <Show when={run()}>{(item) => (
+                                  <time datetime={item().datetime} class="whitespace-normal text-xs font-normal tabular-nums text-muted-foreground">{item().full}</time>
+                                )}</Show>
+                                {session().active ? ` · ${text("worktrees_active_session")}` : ""}
+                              </Button>
+                            )
+                          }}</For>
+                        </div>
+                      </article>
+                    )}</For>
+                  </section>
+                )}</For>
+              )}</Show>
+            </section>
+          </div>
+          <div class={managementPane + " border-t bg-muted/30 empty:hidden lg:border-t-0 lg:border-l"}>
+            <Show when={listing()}>
+              <form class="space-y-4" onSubmit={(event) => { event.preventDefault(); void createWorktree() }}>
+                <h3 class="text-base font-semibold">{text("worktrees_create")}</h3>
+                <label for="worktree-repository" class="block text-sm font-medium">{text("worktrees_repository")}</label>
                 <SearchablePicker id="worktree-repository" label={text("worktrees_repository")} searchLabel={text("picker_search_repositories")}
                   options={repositoryOptions()} value={repository()} disabled={loading() || busy()}
                   onSelect={(value) => {
@@ -353,21 +367,21 @@ export function WorktreeManager(props: WorktreeManagerProps) {
                   onChange={setCheckoutRoot} />
                 <div class="grid gap-3 sm:grid-cols-2">
                   <div class="space-y-1">
-                    <label for="worktree-name" class="text-xs">{text("worktrees_folder")}</label>
+                    <label for="worktree-name" class="text-sm font-medium">{text("worktrees_folder")}</label>
                     <Input id="worktree-name" required pattern="[A-Za-z0-9_\-]{1,80}" value={name()} disabled={busy()}
                       onInput={(event) => setName(event.currentTarget.value)} />
                   </div>
                   <div class="space-y-1">
-                    <label for="worktree-branch" class="text-xs">{text("worktrees_branch")}</label>
+                    <label for="worktree-branch" class="text-sm font-medium">{text("worktrees_branch")}</label>
                     <Input id="worktree-branch" required value={branch()} disabled={busy()} onInput={(event) => setBranch(event.currentTarget.value)} />
                   </div>
                 </div>
                 <WorktreeDestination root={root()} name={name().trim()} defaultRoot={defaultRoot()} disabled={loading() || busy()}
                   oneOff={checkoutRoot() !== null} onUseDefault={() => setCheckoutRoot(null)} />
-                <Button type="submit" disabled={busy() || !canCreate()}>{text("worktrees_create")}</Button>
+                <Button type="submit" class="w-full sm:w-auto" disabled={busy() || !canCreate()}>{text("worktrees_create")}</Button>
               </form>
-            </>
-          )}</Show>
+            </Show>
+          </div>
         </div>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
