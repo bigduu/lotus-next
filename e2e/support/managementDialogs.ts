@@ -1,9 +1,13 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 
-export async function sidebarAction(page: Page, label: string, menuLabel = "菜单") {
+export async function revealSidebar(page: Page, menuLabel = "菜单") {
   // A closing drawer can still have in-viewport bounds for several frames.
   const menu = page.getByRole("button", { name: menuLabel, exact: true })
   if (await menu.isVisible() && await menu.getAttribute("aria-expanded") !== "true") await menu.click()
+}
+
+export async function sidebarAction(page: Page, label: string, menuLabel = "菜单") {
+  await revealSidebar(page, menuLabel)
   const button = page.getByRole("button", { name: label, exact: true })
   await button.click()
   return button

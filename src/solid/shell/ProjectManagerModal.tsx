@@ -211,7 +211,7 @@ export function ProjectManagerModal(props: {
                       aria-describedby={pathError() ? "project-path-host project-path-error" : "project-path-host"}
                       onInput={(event) => changePath(event.currentTarget.value)} />
                     <Show when={directory.scope()}>{(scope) =>
-                      <HostFolderBrowseButton scope={scope()} label={text("host_folder_browse")}
+                      <HostFolderBrowseButton projectRecents scope={scope()} label={text("host_folder_browse")}
                         initialPath={!pathError() && isAbsoluteHostFolder(path().trim()) ? path().trim() : undefined}
                         selectLabel={text("host_folder_select")} disabled={creating()} validate={directory.validate}
                         onSelect={changePath} />
@@ -373,7 +373,7 @@ export function ProjectManagerModal(props: {
                                 if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) void submitBinding(project())
                               }} />
                             <Show when={directory.scope()}>{(scope) =>
-                              <HostFolderBrowseButton scope={scope()} label={text("host_folder_browse")}
+                              <HostFolderBrowseButton projectRecents scope={scope()} label={text("host_folder_browse")}
                                 initialPath={isAbsoluteHostFolder(bindingPath().trim()) ? bindingPath().trim() : undefined}
                                 selectLabel={text("host_folder_select")} disabled={!!busyId()} validate={directory.validate}
                                 onSelect={(folder) => { if (bindingFor() === project().id) setBindingPath(folder) }} />

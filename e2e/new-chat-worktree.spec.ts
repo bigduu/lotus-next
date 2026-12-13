@@ -1,3 +1,4 @@
+import { revealSidebar } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText, revealComposerSettings } from "./support/composer.js"
@@ -113,14 +114,6 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
   await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   return { observation, creates, bindings, chats, executes, order, sidebarWrites, preferenceWrites, sourceLookups, releaseCreate, releaseChat }
-}
-
-async function revealSidebar(page: Page) {
-  const entry = page.getByRole("button", { name: "新建会话", exact: true })
-  const bounds = await entry.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
-    await page.getByRole("button", { name: "菜单", exact: true }).click()
-  }
 }
 
 async function newProjectChat(page: Page) {
@@ -327,6 +320,7 @@ test("the saved Project default creates and binds a worktree on first send after
   await page.screenshot({ path: info.outputPath("project-new-chat-worktree-default.png"), animations: "disabled" })
 
   await page.reload()
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await newProjectChat(page)
   await revealComposerSettings(page)
   await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toContainText("新建 worktree")
