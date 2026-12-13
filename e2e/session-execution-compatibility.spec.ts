@@ -170,7 +170,7 @@ test("a compatibility conflict blocks another submission while the existing run 
   const f = await fixture(page, "version-conflict", true)
   await expect(page.locator('[data-session-execution-blocked="true"]')).toBeVisible()
   await f.input.fill("Retain the draft while stopping the old run")
-  await expect(page.getByRole("button", { name: "Add to queue", exact: true })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Interject", exact: true })).toBeDisabled()
   await f.input.press("Enter")
   const stop = page.getByRole("button", { name: "Stop generation", exact: true })
   await expect(stop).toBeEnabled()

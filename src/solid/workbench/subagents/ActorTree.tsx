@@ -3,7 +3,7 @@ import { Dynamic, type JSX } from "@solidjs/web"
 import { defaultRangeExtractor, observeElementRect, type Rect, type VirtualItem, type Virtualizer } from "@tanstack/virtual-core"
 import {
   ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, CircleMinus, CircleOff,
-  CirclePause, CircleSlash, CircleX, Clock3, LoaderCircle, RefreshCw, type LucideIcon,
+  CirclePause, CircleSlash, CircleX, Clock3, RefreshCw, type LucideIcon,
 } from "@lucide/solid"
 
 import { cn } from "@/lib/utils"
@@ -16,7 +16,7 @@ import { Button } from "../../ui/button"
 
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
 
-const ROW_HEIGHT = 64
+const ROW_HEIGHT = 54
 const INITIAL_RECT = { width: 320, height: 320 }
 
 type Text = ReturnType<typeof createUiText>
@@ -45,13 +45,13 @@ const healthKeys: Record<ActorHealth, Key> = {
 }
 
 /** One glanceable per-row status icon family (outlined circles), keyed by lifecycle. */
-const LIFECYCLE_ICON: Record<ActorTreeNode["lifecycle"], { Icon: LucideIcon; cls: string; spin?: boolean }> = {
+const LIFECYCLE_ICON: Record<ActorTreeNode["lifecycle"], { Icon: LucideIcon | null; cls: string }> = {
   active: { Icon: CircleDot, cls: "text-primary" },
   unknown: { Icon: CircleSlash, cls: "text-muted-foreground" },
   unconfirmed: { Icon: CircleSlash, cls: "text-muted-foreground" },
   cold: { Icon: CircleOff, cls: "text-muted-foreground" },
   queued: { Icon: Clock3, cls: "text-amber-500" },
-  running: { Icon: LoaderCircle, cls: "text-primary", spin: true },
+  running: { Icon: null, cls: "text-primary" },
   suspended: { Icon: CirclePause, cls: "text-muted-foreground" },
   completed: { Icon: CircleCheck, cls: "text-emerald-500" },
   failed: { Icon: CircleX, cls: "text-destructive" },
@@ -176,6 +176,8 @@ export interface ActorTreeProps {
   selectedActorId: string | null
   onSelectActor: (actorId: string) => void
   revealSelected?: boolean
+  fillHeight?: boolean
+  externalHeading?: boolean
   expansion?: { ids: ReadonlySet<string>; update: (change: UpdateExpansion) => void }
   unreadActorIds?: ReadonlySet<string>
   error?: string | null
@@ -300,12 +302,14 @@ export function ActorTree(props: ActorTreeProps) {
 
   return (
     <div class={cn("@container flex min-h-0 min-w-0 flex-col", props.class)} data-actor-tree="">
-      <div class="flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium">
-        <span>{text("agent_structure_4cf93237")}</span>
-        <Show when={props.topology.needsSnapshot}>
-          <span role="status" class="text-xs font-normal text-muted-foreground">{text("syncing_954ec984")}</span>
-        </Show>
-      </div>
+      <Show when={!props.externalHeading}>
+        <div class="flex items-center justify-between gap-2 px-3 py-2 text-sm font-medium">
+          <span>{text("agent_structure_4cf93237")}</span>
+          <Show when={props.topology.needsSnapshot}>
+            <span role="status" class="text-xs font-normal text-muted-foreground">{text("syncing_954ec984")}</span>
+          </Show>
+        </div>
+      </Show>
       <Show when={props.error}>
         <div role="alert" class="flex items-center gap-2 px-3 py-2 text-xs text-destructive">
           <span class="min-w-0 flex-1 break-words">{props.error}</span>
@@ -326,7 +330,8 @@ export function ActorTree(props: ActorTreeProps) {
           aria-activedescendant={`${id}-actor-${activeIndex()}`}
           tabindex={0}
           onKeyDown={onTreeKeyDown}
-          class="min-h-0 max-h-80 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class={cn("min-h-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            props.fillHeight ? "flex-1" : "max-h-80")}
           data-actor-tree-scroll=""
         >
           <div class="relative w-full" style={{ height: `${virtualizer.totalSize()}px` }} data-actor-tree-virtual="">
@@ -413,12 +418,14 @@ function ActorRow(props: {
         aria-description={description()}
         data-actor-id={node().actorId}
         class={cn(
-          "absolute left-0 top-0 flex h-16 w-full cursor-pointer items-center gap-2 overflow-hidden border-b px-2 text-left text-sm hover:bg-accent/50",
-          props.selected && "bg-muted/30",
-          !props.selected && props.active && "bg-primary/5",
+          "absolute left-0 top-0 flex w-full cursor-pointer items-center gap-1.5 overflow-hidden border-b px-2 text-left text-sm hover:bg-accent/50",
+          props.selected && "bg-accent text-accent-foreground",
+          !props.selected && props.active && "bg-primary/10",
         )}
         style={{
+          height: `${ROW_HEIGHT}px`,
           transform: `translateY(${props.item().start}px)`,
+          "box-shadow": props.selected ? "inset 2px 0 var(--primary)" : undefined,
           "padding-inline-start": `calc(8px + min(${Math.min(node().depth, 8) * 16}px, ${Math.min(node().depth, 6) * 2.5}cqi))`,
         }}
         onClick={(event) => {
@@ -437,18 +444,24 @@ function ActorRow(props: {
           title={inheritsRunning() ? text("running_1f0eb99b") : lifecycle()}
           class={cn("flex size-3.5 shrink-0 items-center justify-center", statusIcon().cls)}
         >
-          <Dynamic component={statusIcon().Icon} class={cn("size-3.5", statusIcon().spin && "animate-spin")} />
+          <Show when={statusIcon().Icon} fallback={<span class="activity-pulse" />}>
+            {(Icon) => <Dynamic component={Icon()} class="size-3.5" />}
+          </Show>
         </span>
         <span class="min-w-0 flex-1">
           <span class="flex min-w-0 items-center gap-1">
-            <span data-actor-title="" class="line-clamp-2 font-medium leading-tight [overflow-wrap:anywhere]" title={node().title}>
+            <span data-actor-title="" class="truncate font-medium leading-tight" title={node().title}>
               {actorTitle(node(), text)}
             </span>
             <Show when={unread()}><span class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /></Show>
           </span>
-          <span class="block truncate text-xs text-muted-foreground">
-            {node().role || text("agent_5e84ea61")} · {lifecycle()}{stopWarning() ? ` · ${stopWarning()}` : ""} · <span data-actor-placement="" title={description()}>{placement()}</span> · {health()}
+          <span class="block truncate text-xs text-muted-foreground" title={[node().role, lifecycle(), stopWarning(), placement(), health(), ...counts()].filter(Boolean).join(" · ")}>
+            <span class={cn((node().lifecycle === "failed" || node().lifecycle === "lost") && "text-destructive")}>{lifecycle()}</span>
+            <Show when={stopWarning()}> · {stopWarning()}</Show>
             {counts().length ? ` · ${counts().join(" · ")}` : ""}
+            <Show when={node().health !== null}> · {health()}</Show>
+            <span class={node().placement === "unknown" ? "sr-only" : undefined}> · <span data-actor-placement="" title={description()}>{placement()}</span></span>
+            <span class="sr-only">{node().role || text("agent_5e84ea61")}</span>
           </span>
         </span>
       </div>

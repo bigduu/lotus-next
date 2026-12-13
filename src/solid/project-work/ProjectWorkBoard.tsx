@@ -37,6 +37,7 @@ export interface ProjectWorkBoardProps {
   ownerAccess: boolean
   controls?: ProjectWorkBoardControls
   onOpenSession?: OpenWorkSession
+  initialTicketId?: string
   executionSession?: WorkExecutionSession
 }
 
@@ -69,6 +70,7 @@ function commandAtSnapshot(command: WorkCommandContext | null | undefined, row: 
 export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const text = createUiText()
   const locale = createUiLocale()
+  const localTime = createMemo(() => new Intl.DateTimeFormat(locale(), { dateStyle: "medium", timeStyle: "short" }))
   const [mode, setMode] = createSignal<"list" | "board">("board")
   const [cancelled, setCancelled] = createSignal(false)
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
@@ -253,7 +255,10 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const reconcilePlanning = (id: string) => { void workPlanning.reconcile(id) }
   const bindings = () => props.project.workspace_bindings ?? []
   let root: HTMLDivElement | undefined
+  let linkedTicket = props.initialTicketId
+  let requestedOffset = 0
   const openDetails = (id: string) => {
+    linkedTicket = undefined
     setSelectedId(id)
     const attempt = matchingBinding()
     if (attempt?.status === "stale" && page()?.snapshot === attempt.rejectedSnapshot
@@ -266,6 +271,22 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       }
     })
   }
+  // The board can have advanced since Inspector read its snapshot. Follow
+  // its own validated cursor until the requested card is present or the
+  // snapshot ends. A manual choice supersedes a pending link.
+  createEffect(() => board.busy() || board.error() ? null : page(), (loaded) => {
+    const id = linkedTicket
+    if (!id || !loaded || !props.ownerAccess || loaded.data.project_id !== props.project.id) return
+    const row = loaded.data.rows.find((item) => item.ticket.id === id)
+    if (row || !loaded.next_cursor) {
+      linkedTicket = undefined
+      if (row?.ticket.kind === "work" && !row.ticket.archived) openDetails(id)
+    } else if (loaded.next_cursor.offset > requestedOffset) {
+      // Never automatically retry an expired cursor in a refresh loop.
+      requestedOffset = loaded.next_cursor.offset
+      void board.loadMore()
+    }
+  })
   const closeDetails = () => {
     const id = selectedId()
     setSelectedId(null)
@@ -395,7 +416,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           <ProjectWorkQueryFields query={planningQuery()} copy={controlsCopy()}
             defaultOrderLabel={text("project_work_order_default")} onChange={changePlanningQuery} />
           <Show when={planningQuery().asOf}>{(instant) => (
-            <p class="text-xs text-muted-foreground">{text("project_work_deadline_as_of")}: <time datetime={instant()}>{instant()}</time></p>
+            <p class="text-xs text-muted-foreground">{text("project_work_deadline_as_of")} · <time datetime={instant()} title={instant()}>{localTime().format(new Date(instant()))}</time></p>
           )}</Show>
         </div>
       </Show>
@@ -421,7 +442,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       <div hidden={Boolean(detailKey())}>
         <Show when={page()}>
           <Show when={mode() === "board"} fallback={cards(rows)}>
-            <div class="project-work-stages grid gap-2" role="group" aria-label={text("project_work_board")} tabindex={0}>
+            <div class="project-work-stages grid gap-2" data-empty={!rows().length ? "" : undefined} role="group" aria-label={text("project_work_board")} tabindex={0}>
               <For each={stageNames}>{(stage) => {
                 const items = createMemo(() => rows().filter((row) => row.stage === stage))
                 return (
@@ -432,7 +453,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
                       <span class="shrink-0 font-normal text-muted-foreground tabular-nums">{count(stage)}</span>
                     </h3>
                     <Show when={items().length > 0} fallback={
-                      <Show when={count(stage) === 0}>
+                      <Show when={rows().length > 0 && count(stage) === 0}>
                         <p class="px-1.5 py-4 text-center text-xs text-muted-foreground">{text("project_work_empty_stage")}</p>
                       </Show>
                     }>{cards(items)}</Show>
@@ -447,7 +468,15 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               </section>
             </Show>
           </Show>
-          <Show when={!rows().length}><p class="py-4 text-sm text-muted-foreground">{text("project_work_empty")}</p></Show>
+          <Show when={!rows().length && !board.busy() && !page()?.next_cursor}>
+            <div class="mx-auto max-w-sm px-2 py-6 text-center text-sm text-muted-foreground">
+              <Kanban class="mx-auto mb-2 size-6" aria-hidden="true" />
+              <p class="font-medium text-foreground">{text("project_work_empty")}</p>
+              <Show when={count("total") === 0 && !filter() && !planningQuery().priority && planningQuery().deadline === "any"}>
+                <p class="mt-1 leading-relaxed">{text("project_work_empty_hint")}</p>
+              </Show>
+            </div>
+          </Show>
           <Show when={page()?.next_cursor}>
             <Button class="mt-3" variant="outline" disabled={board.busy()} onClick={() => void board.loadMore()}>{text("project_work_more")}</Button>
           </Show>

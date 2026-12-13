@@ -65,7 +65,7 @@ for (const outcome of ["interrupted", "suspended", "suspended-after-complete", "
     await page.goto(standaloneScenario.entryUrl, { waitUntil: "domcontentloaded" })
     const input = page.getByRole("textbox", { name: "消息", exact: true })
     await expect(input).toBeVisible()
-    await expect(page.getByRole("combobox", { name: "权限模式", exact: true })).toBeEnabled()
+    await expect(page.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeEnabled()
     await input.fill("检查工作树状态")
     await page.getByRole("button", { name: "发送消息", exact: true }).click()
     const stop = page.getByRole("button", { name: "停止生成", exact: true })

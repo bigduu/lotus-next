@@ -1,6 +1,42 @@
 import { expect, test, type Locator } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
+test("new chat keeps one toolbar row and exposes workspace choices in More above the compact breakpoint", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "explicit pane widths")
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.route("**/api/v1/sessions?*", (route) => route.fulfill({ json: { sessions: [], total: 0, limit: 200, offset: 0 } }))
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByTestId("home-dashboard")).toBeVisible()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await editor.fill("保留新会话草稿")
+  const column = page.locator("[data-composer-column]")
+  const toolbar = column.locator("[data-composer-toolbar]")
+  const more = toolbar.getByRole("button", { name: "更多", exact: true })
+  const menu = page.getByRole("dialog", { name: "更多", exact: true })
+  const workspace = menu.getByRole("button", { name: /^会话工作区 · .+$/ })
+  const prompt = menu.getByRole("button", { name: /系统提示词.*Bodhi/ })
+  const send = toolbar.getByRole("button", { name: "发送消息", exact: true })
+  for (const width of [616, 668, 1024]) {
+    await column.evaluate((el, size) => { el.style.width = size + "px" }, width)
+    await expect(menu).toHaveCount(0)
+    await more.click()
+    await expect(workspace).toBeVisible()
+    await expect(prompt).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(more).toBeFocused()
+    await expect(send).toBeEnabled()
+    await expect.poll(() => toolbar.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(32)
+    expect(await toolbar.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+    await expect(editor).toHaveText("保留新会话草稿")
+  }
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("narrow composer uses its container and preserves drafts across More and resize", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => {
@@ -16,7 +52,7 @@ test("narrow composer uses its container and preserves drafts across More and re
   // Type into the restored session, not its transient empty draft key.
   await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
   await expect(column.locator('[data-variant="composer"]')
-    .getByRole("combobox", { name: "Permission mode", exact: true })).toBeEnabled()
+    .getByRole("combobox", { name: /^Permission mode · .+$/ })).toBeEnabled()
   await editor.fill("Keep this unsent draft")
   await expect(editor).toHaveText("Keep this unsent draft")
   const originalEditor = await editor.elementHandle()
@@ -24,11 +60,11 @@ test("narrow composer uses its container and preserves drafts across More and re
   await expect(column).toHaveAttribute("data-composer-compact", "true")
   const more = column.getByRole("button", { name: "More", exact: true })
   await expect(more).toBeVisible()
-  await expect(column.getByRole("combobox", { name: "Permission mode", exact: true })).toBeVisible()
+  await expect(column.getByRole("combobox", { name: /^Permission mode · .+$/ })).toBeVisible()
   await expect(column.getByTestId("model-effort-picker")).toBeVisible()
   const surface = column.locator("[data-composer-surface]")
   await expect(surface.getByRole("button", { name: "Send message", exact: true })).toBeEnabled()
-  await expect(surface.getByRole("combobox", { name: "Permission mode", exact: true })).toBeVisible()
+  await expect(surface.getByRole("combobox", { name: /^Permission mode · .+$/ })).toBeVisible()
   await expect(surface.getByTestId("model-effort-picker")).toBeVisible()
   await expect(surface.getByRole("button", { name: "Add images", exact: true })).toHaveCount(0)
   await more.focus()

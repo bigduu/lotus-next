@@ -1,3 +1,4 @@
+import { ChevronRight, MessageSquare, SlidersHorizontal } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
 import type { ReasoningEffort } from "@services/chat/AgentService"
 import { apiClient, getErrorMessage } from "@services/api"
@@ -6,6 +7,7 @@ import { getRuntimeModelIds, type ProviderDefaultModelRefKey, type ProviderInsta
 import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
 import { cn } from "@/lib/utils"
 import { createStoreSelector } from "../state/createStoreSelector"
+import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Select, type SelectOption } from "../ui/select"
@@ -35,8 +37,11 @@ const EFFORTS = [
 ] as const
 
 type Purpose = typeof PRIMARY_ROLES[number] | typeof ADVANCED_ROLES[number]
+const [chatPurpose, ...secondary] = PRIMARY_ROLES
+const taskPurposes = [...secondary, ...ADVANCED_ROLES]
 
 interface ModelFieldsProps {
+  primary?: boolean
   value: DraftRef
   instances: readonly ProviderInstance[]
   models?: readonly ProviderModelDescriptor[]
@@ -73,36 +78,45 @@ function ModelFields(props: ModelFieldsProps) {
   ])
   return (
     <div class="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem]">
-      <Select selectOnly class="w-full"
-        label={props.providerLabel}
-        value={props.value.provider || (props.canUnset ? UNSET : undefined)}
-        disabled={props.disabled}
-        options={providerOptions()}
-        placeholder={text("provider_9e218722")}
-        onValueChange={(value) => {
-          if (value === UNSET) props.update(emptyRef())
-          else props.update({ provider: value, model: value === props.value.provider ? props.value.model : "" })
-        }}
-      />
-      <EditableModelCombobox
-        label={props.modelLabel}
-        hideLabel
-        value={props.value.model}
-        models={props.models}
-        placeholder={text("model_id_8b84338d")}
-        disabled={!props.value.provider || props.disabled}
-        onChange={(model) => props.update({ model })}
-      />
-      <Select selectOnly class="w-full"
-        label={props.effortLabel}
-        options={effortOptions()}
-        disabled={!props.value.provider || props.disabled}
-        value={props.ultra ? "ultra" : props.value.reasoningEffort || AUTO_EFFORT}
-        onValueChange={(effort) => {
-          props.onUltra?.(effort === "ultra")
-          if (effort !== "ultra") props.update({ reasoningEffort: effort === AUTO_EFFORT ? "" : effort as ReasoningEffort })
-        }}
-      />
+      <div class="min-w-0">
+        <Show when={props.primary}><span aria-hidden="true" class="mb-1 block text-xs text-muted-foreground">{text("provider_9e218722")}</span></Show>
+        <Select selectOnly class="w-full"
+          label={props.providerLabel}
+          value={props.value.provider || (props.canUnset ? UNSET : undefined)}
+          disabled={props.disabled}
+          options={providerOptions()}
+          placeholder={text("provider_9e218722")}
+          onValueChange={(value) => {
+            if (value === UNSET) props.update(emptyRef())
+            else props.update({ provider: value, model: value === props.value.provider ? props.value.model : "" })
+          }}
+        />
+      </div>
+      <div class="min-w-0">
+        <Show when={props.primary}><span aria-hidden="true" class="mb-1 block text-xs text-muted-foreground">{text("model_c98e118e")}</span></Show>
+        <EditableModelCombobox
+          label={props.modelLabel}
+          hideLabel
+          value={props.value.model}
+          models={props.models}
+          placeholder={text("model_id_8b84338d")}
+          disabled={!props.value.provider || props.disabled}
+          onChange={(model) => props.update({ model })}
+        />
+      </div>
+      <div class="min-w-0">
+        <Show when={props.primary}><span aria-hidden="true" class="mb-1 block text-xs text-muted-foreground">{text("reasoning_level_c8c14507")}</span></Show>
+        <Select selectOnly class="w-full"
+          label={props.effortLabel}
+          options={effortOptions()}
+          disabled={!props.value.provider || props.disabled}
+          value={props.ultra ? "ultra" : props.value.reasoningEffort || AUTO_EFFORT}
+          onValueChange={(effort) => {
+            props.onUltra?.(effort === "ultra")
+            if (effort !== "ultra") props.update({ reasoningEffort: effort === AUTO_EFFORT ? "" : effort as ReasoningEffort })
+          }}
+        />
+      </div>
     </div>
   )
 }
@@ -129,6 +143,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
   const canManage = () => state().providerStatus === "ready" || state().providerStatus === "degraded"
   const [baseline, setBaseline] = createSignal(draftFromDefaults(undefined, false))
   const [draft, setDraft] = createSignal(draftFromDefaults(undefined, false))
+  let routes!: HTMLDetailsElement
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   const [saved, setSaved] = createSignal(false)
@@ -139,6 +154,9 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
 
   const firstSetup = () => props.verifyFirstModel === true && !snapshot()?.defaults?.chat
   const dirty = createMemo(() => JSON.stringify(draft()) !== JSON.stringify(baseline()))
+  // A first-run suggestion can enable Save without being a user edit.
+  let displayed = untrack(draft)
+  watchProviderDraft(() => dirty() && JSON.stringify(draft()) !== JSON.stringify(displayed))
   const compatibilitySync = createMemo(() => {
     const current = snapshot()
     return !!current?.defaults?.chat.provider &&
@@ -150,12 +168,10 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     setBaseline(next)
     const candidates = setup ? value.instances.filter((instance) => instance.enabled)
       .flatMap((instance) => getRuntimeModelIds(instance).map((model) => ({ provider: instance.id, model }))) : []
-    if (candidates.length === 1) {
-      const [candidate] = candidates
-      setDraft({ ...next, roles: { ...next.roles, chat: { ...candidate, reasoningEffort: "" } } })
-    } else {
-      setDraft(next)
-    }
+    displayed = candidates.length === 1
+      ? { ...next, roles: { ...next.roles, chat: { ...candidates[0], reasoningEffort: "" } } }
+      : next
+    setDraft(displayed)
   })
   createEffect(() => [snapshot(), props.verifyFirstModel] as const, ([current, supportsVerification]) => {
     const revision = ++resolvedRead
@@ -195,7 +211,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     if (!current || saving()) return
     const selected = draft()
     const invalid = validateDefaults(current, selected, state().providerRepairIssues, text)
-    if (invalid) { setError(invalid); return }
+    if (invalid) { routes.open = true; setError(invalid); return }
 
     const previous = baseline()
     const verify = firstSetup()
@@ -217,6 +233,8 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       }
       const { confirmed, remainingIssues } = await saveDefaults(selected, previous, text)
       if (disposed) return
+      // onModelReady may return to chat before the batched signal updates.
+      displayed = selected
       setDraft(confirmed)
       setBaseline(confirmed)
       if (remainingIssues.length) {
@@ -243,12 +261,12 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       return resolvedModels()[RESOLVED_FIELDS[role.key as keyof typeof RESOLVED_FIELDS]]
     }
     return (
-      <div class={cn("rounded-md border p-2.5", invalid() && "border-amber-500/50 bg-amber-500/5")}>
-        <div class="mb-2">
-          <div class="text-xs font-medium text-foreground">{label()}</div>
-          <p class="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{text(role.description)}</p>
-        </div>
-        <ModelFields
+      <div class={cn("rounded-md border border-transparent", !isChat && "py-3", invalid() && "border-amber-500/50 bg-amber-500/5 p-2")}>
+        <Show when={!isChat}>
+          <div class="mb-2 text-sm font-medium">{label()}</div>
+          <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text(role.description)}</p>
+        </Show>
+        <ModelFields primary={isChat}
           value={value()}
           instances={snapshot()?.instances ?? []}
           models={modelsFor(value().provider)}
@@ -270,65 +288,67 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
       </div>
     )
   }
-  const advancedConfigured = () => ADVANCED_ROLES.filter(({ key }) => {
+  const advancedConfigured = () => taskPurposes.filter(({ key }) => {
     const ref = draft().roles[key]
     return !!ref.provider && !!ref.model.trim()
-  }).length
-  const hasAdvancedIssue = () => ADVANCED_ROLES.some(({ key }) => hasRoleIssue(state().providerRepairIssues, key))
+  }).length + Object.keys(draft().subagentModels).length
+  const hasAdvancedIssue = () => taskPurposes.some(({ key }) => hasRoleIssue(state().providerRepairIssues, key))
+    || Object.keys(draft().subagentModels).some((name) => hasSubagentIssue(state().providerRepairIssues, name))
 
   return (
     <Show when={canManage()}>
-      <section class="rounded-lg border p-3">
-        <div class="mb-2 text-xs font-medium text-muted-foreground">{text("default_model_preferences_acdce210")}</div>
-        <p class="mb-2 text-xs text-muted-foreground">{text(firstSetup()
-          ? "model_probe_description" : "four_common_purposes_appear_first_unset_specialist_mode_50869c72")}</p>
-
+      <section class="provider-defaults rounded-2xl bg-background p-4">
+        <h3 class="mb-3 flex items-center gap-2 text-sm font-semibold">
+          <MessageSquare class="size-4 text-muted-foreground" aria-hidden="true" />
+          {text("default_model_preferences_acdce210")}
+        </h3>
+        <Show when={firstSetup()}>
+          <p class="mb-3 text-sm text-muted-foreground">{text("model_probe_description")}</p>
+        </Show>
         <Show when={hasCompatibilityRouteIssue(state().providerRepairIssues) || compatibilitySync()}>
           <p role="alert" class="mb-2 rounded-md border border-amber-500/50 p-2 text-xs text-amber-700 dark:text-amber-300">
             {text("provider_routing_is_not_synchronized_with_chat_preferen_23f833cd")}
           </p>
         </Show>
-        <div role="group" aria-label={text("common_model_purposes_4ad51f49")} class="space-y-2">
-          <For each={firstSetup() ? PRIMARY_ROLES.filter(({ key }) => key === "chat") : PRIMARY_ROLES}>{roleEditor}</For>
+        <div role="group" aria-label={text("common_model_purposes_4ad51f49")}>
+          {roleEditor(chatPurpose)}
         </div>
-        <details class="mt-3 rounded-md border" open={hasAdvancedIssue()}>
-          <summary class="cursor-pointer px-2.5 py-2 text-xs font-medium text-muted-foreground">
-            {text("advanced_model_routing_62a178ed")} <span class="font-normal">
-              {text("usually_unnecessary_f3a49923")}
-              {advancedConfigured() ? text("configured_e17db314", { v0: advancedConfigured() }) : ""}
-            </span>
+        <details ref={(element) => { routes = element }} open={hasAdvancedIssue()} class="settings-disclosure mt-4 border-t">
+          <summary>
+            <SlidersHorizontal aria-hidden="true" />
+            {text("provider_by_task")}
+            <Show when={advancedConfigured()}>{(count) => <span class="text-xs text-muted-foreground">
+              {text("configured_e17db314", { v0: count() })}
+            </span>}</Show>
+            <ChevronRight aria-hidden="true" />
           </summary>
-          <div class="border-t p-2.5">
-            <p class="mb-2 text-[11px] leading-relaxed text-muted-foreground">
-              {text("override_common_models_only_for_the_corresponding_speci_e1d880b7")}
-            </p>
-            <div role="group" aria-label={text("advanced_model_purposes_c23c6a8e")} class="space-y-2">
-              <For each={ADVANCED_ROLES}>{roleEditor}</For>
+          <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text("provider_routes_hint")}</p>
+          <div role="group" aria-label={text("advanced_model_purposes_c23c6a8e")} class="divide-y">
+            <For each={taskPurposes}>{roleEditor}</For>
+          </div>
+          <Show when={Object.keys(draft().subagentModels).length}>
+            <div class="mt-3 space-y-2">
+              <div class="text-xs font-medium text-muted-foreground">{text("subagent_model_mapping_4238aed0")}</div>
+              <For each={Object.keys(draft().subagentModels)}>{(name) => {
+                const value = () => draft().subagentModels[name]
+                return (
+                  <div class={cn("rounded-md", hasSubagentIssue(state().providerRepairIssues, name) && "border border-amber-500/50 bg-amber-500/5 p-1")}>
+                    <span class="mb-1 block truncate text-xs text-muted-foreground" title={name}>{name}</span>
+                    <ModelFields value={value()} instances={snapshot()?.instances ?? []} models={modelsFor(value().provider)}
+                      providerLabel={text("subagent_provider_7c3689a7", { v0: name })}
+                      modelLabel={text("subagent_model_f8fb17fb", { v0: name })}
+                      effortLabel={text("subagent_reasoning_level_f14c2262", { v0: name })}
+                      disabled={saving()} update={(patch) => setSubagent(name, patch)} />
+                  </div>
+                )
+              }}</For>
             </div>
-          </div>
+          </Show>
         </details>
-        <Show when={Object.keys(draft().subagentModels).length}>
-          <div class="mt-3 space-y-2">
-            <div class="text-xs font-medium text-muted-foreground">{text("subagent_model_mapping_4238aed0")}</div>
-            <For each={Object.keys(draft().subagentModels)}>{(name) => {
-              const value = () => draft().subagentModels[name]
-              return (
-                <div class={cn("rounded-md", hasSubagentIssue(state().providerRepairIssues, name) && "border border-amber-500/50 bg-amber-500/5 p-1")}>
-                  <span class="mb-1 block truncate text-xs text-muted-foreground" title={name}>{name}</span>
-                  <ModelFields value={value()} instances={snapshot()?.instances ?? []} models={modelsFor(value().provider)}
-                    providerLabel={text("subagent_provider_7c3689a7", { v0: name })}
-                    modelLabel={text("subagent_model_f8fb17fb", { v0: name })}
-                    effortLabel={text("subagent_reasoning_level_f14c2262", { v0: name })}
-                    disabled={saving()} update={(patch) => setSubagent(name, patch)} />
-                </div>
-              )
-            }}</For>
-          </div>
-        </Show>
         <Show when={error()}>
           <p role="alert" class="mt-2 text-xs text-destructive">{error()}</p>
         </Show>
-        <div class="mt-2.5 flex items-center justify-end gap-2">
+        <div class="mt-2.5 flex items-center justify-end gap-2" hidden={!dirty() && !compatibilitySync() && !saving() && !saved() && !firstSetup()}>
           <Show when={saved()}><span class="text-xs text-emerald-500">{text("saved_1bd91a7d")}</span></Show>
           <Button size="sm" onClick={() => void save()} disabled={saving() || (!dirty() && !compatibilitySync())}>
             {firstSetup() ? text(saving() ? "model_probe_verifying" : "model_probe_and_use")

@@ -221,6 +221,23 @@ it("allows draft review when the same owner scope certifies a replay revision co
   expect(projectBoardClient.setPlanningMetadata).toHaveBeenCalledTimes(3)
 })
 
+it("preserves the snapshot instant and counts without repeating an empty state in each column", async () => {
+  const empty = { ...page(), project_board_planning_v1: true }
+  empty.data.rows = []
+  empty.data.counts = { todo: 0, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total: 0 }
+  vi.mocked(projectBoardClient.page).mockResolvedValue(empty)
+  await render()
+  expect(document.querySelectorAll("[data-stage]")).toHaveLength(4)
+  expect(document.querySelectorAll("[data-stage] p")).toHaveLength(0)
+  expect(document.body.textContent).toContain("No explicitly linked Work")
+  expect(document.body.textContent).toContain("Describe your first task")
+  const instant = document.querySelector<HTMLTimeElement>("time[title]")!
+  expect(instant.title).toBe(instant.dateTime)
+  expect(instant.textContent).toBe(new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium", timeStyle: "short",
+  }).format(new Date(instant.dateTime)))
+})
+
 it("renders server stages, blocked overlay, cancelled separately, without mutable or draggable status controls", async () => {
   await render(); await click("Board")
   expect(document.querySelector('section[aria-label="Doing"]')?.textContent).toContain("Work 1")
@@ -430,4 +447,47 @@ it("retains the last adopted context after an assignment stops without presentin
   expect(adopted?.previousElementSibling?.textContent).toBe("Last adopted context")
   expect(document.querySelector('[data-testid="project-work-context-pending"]')?.textContent).toContain("Project revision 2")
   expect(document.querySelector('[data-testid="project-work-details"]')?.textContent).not.toContain("owner-session")
+})
+
+it("opens a manager's Inspector link on the current Project board and lets the user close it", async () => {
+  await view.update({ ownerAccess: true, project, initialTicketId: "work-2" })
+  await settle()
+  const detail = document.querySelector<HTMLElement>("[data-project-work-task-detail]")
+  expect(detail?.getAttribute("aria-label")).toBe("Work 2")
+  await settle(() => detail?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+  expect(document.querySelector("[data-project-work-task-detail]")).toBeNull()
+})
+
+it("does not substitute a different card when the Inspector selection has disappeared", async () => {
+  await view.update({ ownerAccess: true, project, initialTicketId: "removed" })
+  await settle()
+  expect(document.querySelector("[data-project-work-task-detail]")).toBeNull()
+})
+
+it("follows an Inspector link across the board snapshot until the selected Ticket appears", async () => {
+  const first = page(), second = page(), last = page()
+  first.data.rows.length = 1
+  second.data.rows.length = 2
+  first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "cards" }
+  second.next_cursor = { ...first.next_cursor, offset: 2 }
+  vi.mocked(projectBoardClient.page).mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockResolvedValueOnce(last)
+  await view.update({ ownerAccess: true, project, initialTicketId: "work-2" })
+  await settle()
+  await settle()
+  await settle()
+  expect(vi.mocked(projectBoardClient.page).mock.calls.map((call) => call[2])).toEqual([undefined, first, second])
+  expect(document.querySelector("[data-project-work-task-detail]")?.getAttribute("aria-label")).toBe("Work 2")
+})
+
+it("lets a manual choice supersede a pending Inspector link", async () => {
+  const first = page()
+  first.data.rows.length = 1
+  first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "cards" }
+  let finish!: (value: ProjectBoardPage) => void
+  vi.mocked(projectBoardClient.page).mockResolvedValueOnce(first).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  await view.update({ ownerAccess: true, project, initialTicketId: "work-2" })
+  await settle()
+  await settle(() => document.querySelector<HTMLButtonElement>('[data-testid="project-work-work-0"]')!.click())
+  await settle(() => finish(page()))
+  expect(document.querySelector("[data-project-work-task-detail]")?.getAttribute("aria-label")).toBe("Work 0")
 })

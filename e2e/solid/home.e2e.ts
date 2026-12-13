@@ -1,9 +1,9 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
-import { expectComposerText } from "../support/composer.js"
+import { openHomeTool, expectComposerText } from "../support/composer.js"
 
 const at = "2026-09-03T00:00:00.000Z"
-const reviewPrefill = "Review the relevant code changes in this workspace or repository. Start with the overall scope, then list risks, notable diffs, and the most important fixes."
+const reviewPrefill = "请审查这个工作区或仓库中的相关代码变更。先概述范围，再列出风险点、关键 diff，以及最值得优先修复的问题。"
 const reviewPrompt = "For this session, operate in code review mode."
 const summary = (id: string, title: string) => ({
   id, title, kind: "root" as "root" | "child", parent_session_id: null as string | null, root_session_id: id,
@@ -60,6 +60,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     const card = codeReview(home)
     await expect(home).toBeVisible()
     expect(await page.locator("html").evaluate((element) => element.classList.contains("dark"))).toBe(colorScheme === "dark")
+    await expect(home.locator(".home-template")).toHaveCount(0)
+    await openHomeTool(page, "任务模板")
     const layout = () => card.evaluate((element) => {
       const button = element as HTMLElement
       return { width: button.offsetWidth, height: button.offsetHeight, top: button.offsetTop }
@@ -94,6 +96,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(empty).toHaveCount(0)
 
     await card.press("Enter")
+    await page.getByRole("button", { name: "取消", exact: true }).click()
+    await expectComposerText(input, "保留现有草稿")
+    await card.press("Enter")
+    await page.getByRole("button", { name: "替换草稿", exact: true }).click()
     await expectComposerText(input, reviewPrefill)
     await expect(home).toBeVisible()
     expect(sends).toEqual([])
@@ -126,23 +132,27 @@ test("home shortcuts reset search on return and the picked template reaches only
   await expect(page.getByRole("button", { name: new RegExp(`^${recent.title}`) }).first()).toBeVisible()
   await page.getByRole("button", { name: "新建会话", exact: true }).first().click()
   const home = dashboard(page)
+  await openHomeTool(page, "继续会话")
   await expect(home.getByRole("button", { name: /^运行中的测试会话/ })).toBeVisible()
   await expect(home.getByRole("button", { name: /^置顶的测试会话/ })).toBeVisible()
   await expect(home.getByRole("button", { name: /^子代理测试会话/ })).toHaveCount(0)
   const input = editor(page)
   const homeDraft = "  keep this draft\nexactly  "
   await input.fill(homeDraft)
+  await home.getByRole("button", { name: "任务模板", exact: true }).click()
   await query(home).fill("no-match")
   const describeTask = home.getByRole("button", { name: "直接描述任务", exact: true })
   await describeTask.click()
   await describeTask.press("Enter")
   await expect(input).toBeFocused()
   await expectComposerText(input, homeDraft)
+  await home.getByRole("button", { name: "继续会话", exact: true }).click()
   await home.getByRole("button", { name: /^最近的测试会话/ }).click()
   await expect(page.getByRole("heading", { name: recent.title, exact: true })).toBeVisible()
   await expect(home).toHaveCount(0)
   await input.fill("another session's draft")
   await newChat()
+  await openHomeTool(page, "任务模板")
   await expect(query(home)).toHaveValue("")
   await expectComposerText(input, homeDraft)
   await query(home).fill("no-match")
@@ -152,6 +162,7 @@ test("home shortcuts reset search on return and the picked template reaches only
   await query(home).fill("")
 
   await codeReview(home).click()
+  await page.getByRole("button", { name: "替换草稿", exact: true }).click()
   await expectComposerText(input, reviewPrefill)
   expect(submissions).toEqual([])
   try {

@@ -247,7 +247,8 @@ test("narrow tree and transcript fit the workbench while wide blocks scroll loca
   const transcript = panel.locator("[data-subagent-transcript-pane]")
   await expect(transcript.getByText(/Reading a narrow transcript/)).toBeVisible()
   const code = transcript.locator('[data-streamdown="code-block-body"]')
-  const table = transcript.locator('[data-streamdown="table-wrapper"] > div').last()
+  const table = transcript.locator('[data-streamdown="table-wrapper"]').filter({ has: page.getByRole("table") })
+  await expect(table.getByRole("columnheader")).toHaveCount(12)
   for (const [name, block] of [["code", code], ["table", table]] as const) {
     await expect(block).toBeVisible()
     await expect(block).toHaveCSS("overflow-x", "auto")

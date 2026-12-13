@@ -189,6 +189,12 @@ test("Solid Side Chat keeps its selection, stop, retry and draft scoped to the s
   await page.reload()
   await expect(panel.getByText(turn.answer)).toBeVisible()
   await expect(question).toHaveValue("如何核实？")
+  // Restoring a session keeps the user's navigation intent: a restored pane
+  // must not move focus into its composer without an explicit open.
+  await expect(question).not.toBeFocused()
+  // The narrow pane may hold focus as a dialog itself; no restored input may claim it.
+  await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest(
+    "#right-workbench")?.matches("input, textarea, [contenteditable='true']")))).toBe(false)
   await page.getByRole("button", { name: "收起工作面板", exact: true }).click()
   await main.fill("/side 有什么影响？")
   await main.press("Enter")

@@ -1,4 +1,4 @@
-import { createMemo, useContext } from "solid-js"
+import { createMemo, createUniqueId, onSettled, Show, useContext } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import * as SelectPrimitive from "@kobalte/core/select"
 import { Check, ChevronDown } from "@lucide/solid"
@@ -11,6 +11,7 @@ import { DialogLayerMount } from "./layer-scope"
 export interface SelectOption {
   value: string
   label: string
+  description?: string
   disabled?: boolean
 }
 
@@ -22,12 +23,15 @@ interface SelectProps {
   placeholder?: string
   label: string
   describedBy?: string
+  listDescription?: string
   placement?: "top-start" | "bottom-start"
   name?: string
   disabled?: boolean
   required?: boolean
   size?: "sm" | "default"
   selectOnly?: boolean
+  openOnType?: boolean
+  includeValueInLabel?: boolean
   leadingIcon?: JSX.Element
   class?: string
 }
@@ -44,12 +48,20 @@ function SelectItem(props: SelectItemProps) {
       <span class="absolute right-2 flex size-3.5 items-center justify-center">
         <SelectPrimitive.ItemIndicator><Check class="size-4" /></SelectPrimitive.ItemIndicator>
       </span>
-      <SelectPrimitive.ItemLabel>{props.item.rawValue.label}</SelectPrimitive.ItemLabel>
+      <Show when={props.item.rawValue.description} fallback={
+        <SelectPrimitive.ItemLabel>{props.item.rawValue.label}</SelectPrimitive.ItemLabel>
+      }>
+        <span class="min-w-0 whitespace-normal">
+          <SelectPrimitive.ItemLabel class="block font-medium">{props.item.rawValue.label}</SelectPrimitive.ItemLabel>
+          <SelectPrimitive.ItemDescription class="block text-xs text-muted-foreground">{props.item.rawValue.description}</SelectPrimitive.ItemDescription>
+        </span>
+      </Show>
     </SelectPrimitive.Item>
   )
 }
 
-function SelectContent() {
+function SelectContent(props: { description?: string }) {
+  const descriptionId = createUniqueId()
   const select = SelectPrimitive.useSelectContext()
   const dialogMount = useContext(DialogLayerMount)
 
@@ -61,23 +73,44 @@ function SelectContent() {
         data-state={select.isOpen() ? "open" : "closed"}
         class={cn(
           surfaceMotion,
+          props.description && "w-80 max-w-[calc(100vw-1.5rem)]",
           "bg-popover text-popover-foreground relative z-[140] max-h-(--kb-popper-content-available-height) min-w-[8rem] origin-(--kb-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border shadow-md",
         )}
       >
-        <SelectPrimitive.Listbox data-slot="select-viewport" class="p-1 outline-none" />
+        <Show when={props.description}>
+          <p id={descriptionId} class="border-b px-3 py-2 text-xs text-muted-foreground">{props.description}</p>
+        </Show>
+        <SelectPrimitive.Listbox data-slot="select-viewport" aria-describedby={props.description ? descriptionId : undefined} class="p-1 outline-none" />
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   )
 }
 
-type SelectTriggerProps = Pick<SelectProps, "label" | "size" | "class" | "describedBy" | "placeholder" | "selectOnly" | "leadingIcon">
+type SelectTriggerProps = Pick<SelectProps, "label" | "size" | "class" | "describedBy" | "placeholder" | "selectOnly" | "openOnType" | "leadingIcon" | "includeValueInLabel">
 
 function SelectTrigger(props: SelectTriggerProps) {
   const select = SelectPrimitive.useSelectContext()
+  const valueLabel = () => select.selectedOptions()[0]?.label ?? props.placeholder
+  onSettled(() => {
+    if (!props.openOnType) return
+    const trigger = select.triggerRef()
+    if (!trigger) return
+    // Kobalte otherwise commits a matching option from the closed trigger.
+    const openBeforeSelection = (event: KeyboardEvent) => {
+      if (event.key.length !== 1 || event.key === " " || event.ctrlKey || event.metaKey
+        || trigger.matches(":disabled")) return
+      event.stopImmediatePropagation()
+      if (event.isComposing || event.altKey || event.defaultPrevented) return
+      event.preventDefault()
+      if (!select.isOpen()) select.open("first")
+    }
+    trigger.addEventListener("keydown", openBeforeSelection, true)
+    return () => { trigger.removeEventListener("keydown", openBeforeSelection, true) }
+  })
   return (
     <SelectPrimitive.Trigger
       role={props.selectOnly ? "combobox" : undefined}
-      aria-label={props.label}
+      aria-label={props.includeValueInLabel && valueLabel() ? `${props.label} · ${valueLabel()}` : props.label}
       aria-describedby={props.describedBy}
       data-slot="select-trigger"
       data-size={props.size ?? "default"}
@@ -90,7 +123,7 @@ function SelectTrigger(props: SelectTriggerProps) {
     >
       {props.leadingIcon}
       {props.selectOnly ? (
-        <span data-slot="select-value">{select.selectedOptions()[0]?.label ?? props.placeholder}</span>
+        <span data-slot="select-value">{valueLabel()}</span>
       ) : (
         <SelectPrimitive.Value<SelectOption> data-slot="select-value">
           {(state) => state.selectedOption()?.label ?? props.placeholder}
@@ -105,7 +138,8 @@ export function Select(props: SelectProps) {
   const options = createMemo(() => props.options, {
     equals: (previous, next) => previous.length === next.length && previous.every((option, index) => {
       const candidate = next[index]
-      return option.value === candidate.value && option.label === candidate.label && option.disabled === candidate.disabled
+      return option.value === candidate.value && option.label === candidate.label
+        && option.description === candidate.description && option.disabled === candidate.disabled
     }),
   })
   const selected = createMemo(() => props.value === undefined
@@ -127,14 +161,15 @@ export function Select(props: SelectProps) {
       required={props.required}
       placeholder={props.placeholder}
       placement={props.placement ?? "bottom-start"}
+      sameWidth={!props.listDescription}
       gutter={4}
       itemComponent={SelectItem}
     >
       {/* Keep the hidden form control out of WebKit's scrollable listbox renderer. */}
       <SelectPrimitive.HiddenSelect size={1} />
       <SelectTrigger label={props.label} size={props.size} class={props.class} describedBy={props.describedBy} placeholder={props.placeholder}
-        selectOnly={props.selectOnly} leadingIcon={props.leadingIcon} />
-      <SelectContent />
+        selectOnly={props.selectOnly} openOnType={props.openOnType} includeValueInLabel={props.includeValueInLabel} leadingIcon={props.leadingIcon} />
+      <SelectContent description={props.listDescription} />
     </SelectPrimitive.Root>
   )
 }

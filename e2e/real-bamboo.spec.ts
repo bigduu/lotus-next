@@ -1071,7 +1071,7 @@ test("production UI completes and rehydrates one real Bamboo chat round trip", a
     assertRealProviderSnapshot(first);
 
     await expect(
-      page.getByRole("button", { name: "模型与推理强度", exact: true })
+      page.getByRole("button", { name: /^模型与推理强度 · .+$/ })
         .getByText("gpt-4o-mini", { exact: true }),
     ).toBeVisible();
 
@@ -2208,7 +2208,7 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
           await context.close();
         }
       };
-      const modeControl = page.getByRole("combobox", { name: "权限模式", exact: true });
+      const modeControl = page.getByRole("combobox", { name: /^权限模式 · .+$/ });
       const reloadPermissionPage = async (label: string): Promise<void> => {
         await page.waitForLoadState("networkidle");
         // The existing transport gate requires one socket per document, not
@@ -2232,9 +2232,9 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
           // be reflected in the permission revision before a settled UI edit.
           await page.waitForLoadState("networkidle");
           await expect(modeControl).toBeEnabled();
-          const modeLabel = session.mode === "auto" ? "Auto" : "Bypass";
+          const modeLabel = session.mode === "auto" ? "不再询问" : "仅强制确认";
           if (surface.label === "desktop") {
-            await expect(modeControl).toHaveText("Default");
+            await expect(modeControl).toHaveText("按需确认");
             const detailResponse = await fetch(sessionUrl(session.id), {
               signal: AbortSignal.timeout(5_000),
             });
@@ -2249,11 +2249,11 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
             await modeControl.click();
             await page.getByRole("option", { name: modeLabel, exact: true }).click();
             if (session.mode === "auto") {
-              const confirmation = page.getByRole("dialog", { name: "为当前会话启用 Auto？", exact: true });
+              const confirmation = page.getByRole("dialog", { name: "允许这个会话跳过所有确认？", exact: true });
               await expect(confirmation).toBeVisible();
               expect(await currentMode(session.id)).toBe("default");
               await expect(confirmation.getByRole("button", { name: "取消", exact: true })).toBeFocused();
-              await confirmation.getByRole("button", { name: "启用 Auto", exact: true }).click();
+              await confirmation.getByRole("button", { name: "跳过所有确认", exact: true }).click();
             }
             const patchResponse = await patched;
             expect(patchResponse.ok(), `permission PATCH returned ${patchResponse.status()}`).toBe(true);
@@ -2265,22 +2265,22 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
 
           if (surface.phone && session.mode === "auto") {
             await modeControl.click();
-            await page.getByRole("option", { name: "Default", exact: true }).click();
+            await page.getByRole("option", { name: "按需确认", exact: true }).click();
             await expect.poll(() => currentMode(session.id)).toBe("default");
             await expect(modeControl).toBeEnabled();
             await modeControl.click();
-            await page.getByRole("option", { name: "Auto", exact: true }).click();
-            let confirmation = page.getByRole("dialog", { name: "为当前会话启用 Auto？", exact: true });
+            await page.getByRole("option", { name: "不再询问", exact: true }).click();
+            let confirmation = page.getByRole("dialog", { name: "允许这个会话跳过所有确认？", exact: true });
             await expect(confirmation).toBeVisible();
             await confirmation.getByRole("button", { name: "取消", exact: true }).press("Enter");
             await expect(confirmation).toHaveCount(0);
-            await expect(modeControl).toHaveText("Default");
+            await expect(modeControl).toHaveText("按需确认");
             expect(await currentMode(session.id)).toBe("default");
             await modeControl.click();
-            await page.getByRole("option", { name: "Auto", exact: true }).click();
-            confirmation = page.getByRole("dialog", { name: "为当前会话启用 Auto？", exact: true });
-            await confirmation.getByRole("button", { name: "启用 Auto", exact: true }).click();
-            await expect(modeControl).toHaveText("Auto");
+            await page.getByRole("option", { name: "不再询问", exact: true }).click();
+            confirmation = page.getByRole("dialog", { name: "允许这个会话跳过所有确认？", exact: true });
+            await confirmation.getByRole("button", { name: "跳过所有确认", exact: true }).click();
+            await expect(modeControl).toHaveText("不再询问");
             await expect.poll(() => currentMode(session.id)).toBe("auto");
           }
 
@@ -2358,7 +2358,7 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
             ).toBe(false);
             expect(executedSafeCommand(await historyMessages(session.id))).toBe(false);
             await reloadPermissionPage("after-fixture-denial");
-            await expect(modeControl).toHaveText("Bypass");
+            await expect(modeControl).toHaveText("仅强制确认");
             await expect(page.getByRole("dialog", { name: "需要你确认", exact: true })).toHaveCount(0);
           }
         }
@@ -2368,9 +2368,9 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
         // session restoration itself is a separate contract. Each mode must
         // still match authoritative detail, never browser-persisted mode data.
         await selectRootSession(page, surface.phone, sessions[1]!.title);
-        await expect(modeControl).toHaveText("Auto");
+        await expect(modeControl).toHaveText("不再询问");
         await selectRootSession(page, surface.phone, sessions[0]!.title);
-        await expect(modeControl).toHaveText("Bypass");
+        await expect(modeControl).toHaveText("仅强制确认");
         expect(await currentMode(sessions[0]!.id)).toBe("bypass");
         expect(await currentMode(sessions[1]!.id)).toBe("auto");
         await page.waitForLoadState("networkidle");

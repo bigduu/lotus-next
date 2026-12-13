@@ -2,6 +2,8 @@ import { createSignal, flush } from "solid-js"
 import { render } from "@solidjs/web"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { ProjectManifest } from "@services/project"
+import { apiClient } from "@services/api"
+import { categoryRoot, createCategoryDrag } from "./categoryDrag"
 import { appStore } from "@shared/store/appStore/state"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { SidebarProjectDrag, type SidebarProjectDragProps } from "./SidebarProjectDrag"
@@ -45,10 +47,10 @@ function run(action: () => unknown) {
   flush()
 }
 
-function emit(name: string, canceled?: boolean) {
+function emit(name: string, canceled?: boolean, projectId = "p1") {
   const operation = {
     source: manager.dragOperation.source,
-    target: { data: { projectId: "p1", sectionId: "custom" } },
+    target: { data: { projectId, sectionId: "custom" } },
     position: { current: { x: 0, y: 0 } },
   }
   run(() => {
@@ -93,7 +95,7 @@ beforeEach(() => {
     chats: [{ id: "root", config: { projectId: "p1" } }] as ChatItem[],
     busy: new Set(),
     preferences: { version: 1, projects: { p1: { sections: project.sidebar!.sections, sessionSections: {}, hiddenLegacy: false } } },
-    scopeKey: "session-a", onMoveSession: vi.fn(async () => false), onMoveSection: vi.fn(), children: () => null,
+    scopeKey: "session-a", onMoveSession: vi.fn(async () => false), onMoveSection: vi.fn(), onReady: vi.fn(),
   }
   appStore.setState({ projects: props.projects })
   const [scope, setScope] = createSignal(props)
@@ -142,6 +144,34 @@ it("cancels when Settings makes the source ancestry inert without opening a dial
   expect(props.onMoveSession).not.toHaveBeenCalled()
 })
 
+it("keeps rejected drops readable until timeout, cancellation or the next pickup", () => {
+  vi.useFakeTimers()
+  try {
+    const message = () => host.querySelector('[role="status"]')?.textContent
+    pickup()
+    emit("dragover", false, "p2")
+    const hint = message()
+    expect(hint).toBeTruthy()
+    emit("dragend", false, "p2")
+    run(() => vi.advanceTimersByTime(3900))
+    expect(message()).toBe(hint)
+    run(() => vi.advanceTimersByTime(100))
+    expect(message()).toBe("")
+    pickup()
+    emit("dragend", false, "p2")
+    expect(message()).toBe(hint)
+    pickup()
+    expect(message()).toBe("")
+    emit("dragover", false, "p2")
+    emit("dragend", true, "p2")
+    expect(message()).toBe("")
+    expect(props.onMoveSession).not.toHaveBeenCalled()
+    expect(props.onMoveSection).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it("commits one valid completed gesture and ignores an explicitly cancelled one", () => {
   pickup()
   emit("dragend", false)
@@ -151,4 +181,43 @@ it("commits one valid completed gesture and ignores an explicitly cancelled one"
   pickup()
   emit("dragend", true)
   expect(props.onMoveSession).toHaveBeenCalledTimes(1)
+})
+
+const session = { kind: "session", id: "root", projectId: "p1", revision: 1 } as const
+const root = { id: "root", kind: "root", config: { projectId: "p1" }, category: null, createdAtExact: "2026-01-01T00:00:00Z" } as ChatItem
+
+it("only offers categories to a persisted root of the same Project", () => {
+  const state = { ...props, chats: [root] }
+  expect(categoryRoot(session, state)).toBe(root)
+  expect(categoryRoot({ ...session, kind: "section" }, state)).toBeUndefined()
+  for (const override of [{ kind: "child" }, { parentSessionId: "another" }, { localTextChat: true },
+    { category: undefined }, { createdAtExact: undefined }, { config: { projectId: "p2" } }]) {
+    expect(categoryRoot(session, { ...state, chats: [{ ...root, ...override } as ChatItem] })).toBeUndefined()
+  }
+})
+
+it("invalidates a held category pickup on root replacement, movement, or a newer receipt", () => {
+  const read = vi.spyOn(apiClient, "fetchRaw").mockImplementation(() => new Promise(() => {}))
+  const inventory = vi.spyOn(apiClient, "get").mockResolvedValue({ categories: [] })
+  const gesture = createCategoryDrag()
+  try {
+    const state = { ...props, chats: [root] }
+    const aside = document.createElement("aside")
+    aside.appendChild(sourceElement)
+    gesture.start(session, state, sourceElement, new PointerEvent("pointerdown", { pointerType: "touch" }))
+    expect(read).not.toHaveBeenCalled()
+    gesture.start(session, state, sourceElement, new PointerEvent("pointerdown", { pointerType: "mouse" }))
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(gesture.valid(session, state)).toBe(true)
+    for (const override of [{ category: "*" }, { categoryRevision: 9 }, { createdAtExact: "2026-01-02T00:00:00Z" },
+      { config: { projectId: "p2" } }]) {
+      expect(gesture.valid(session, { ...state, chats: [{ ...root, ...override } as ChatItem] })).toBe(false)
+    }
+    gesture.clear()
+    expect(read.mock.calls[0][1]?.signal?.aborted).toBe(true)
+  } finally {
+    read.mockRestore()
+    inventory.mockRestore()
+    gesture.clear()
+  }
 })

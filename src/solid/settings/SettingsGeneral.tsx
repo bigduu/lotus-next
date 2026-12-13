@@ -1,4 +1,4 @@
-import { Monitor, Moon, Sun } from "@lucide/solid"
+import { ChartNoAxesCombined, Gauge, Keyboard, Languages, MessageCircle, Monitor, Moon, Palette, Sun, SunMoon } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { changeLocale } from "@shared/i18n/runtime"
 import { APP_LOCALE_NATIVE_NAMES, isSupportedAppLocale, SUPPORTED_APP_LOCALES } from "@shared/i18n/types"
@@ -22,7 +22,7 @@ function Stat(props: { label: string; value: number | undefined }) {
   </div>
 }
 
-export function SettingsGeneral(props: { ownerAccess: boolean }) {
+export function SettingsGeneral(props: { ownerAccess: boolean; onProviders: () => void }) {
   const uiText = createUiText()
   const locale = createUiLocale()
   const [languageError, setLanguageError] = createSignal(false)
@@ -62,7 +62,7 @@ export function SettingsGeneral(props: { ownerAccess: boolean }) {
     <div class="settings-general">
       <div class="settings-preferences">
         <section class="settings-row settings-row-responsive">
-          <label for="app-language" class="text-sm font-medium">
+          <label for="app-language" class="settings-label"><Languages aria-hidden="true" />
             {uiText("language_label")}
           </label>
           <div class="settings-language">
@@ -86,14 +86,16 @@ export function SettingsGeneral(props: { ownerAccess: boolean }) {
         </section>
         <section class="settings-row settings-row-responsive">
           <div>
-            <label for={draftCompletionId} class="text-sm font-medium">{uiText("chat_draft_completion")}</label>
+            <label for={draftCompletionId} class="settings-label"><Keyboard aria-hidden="true" />{uiText("chat_draft_completion")}</label>
             <p id={draftCompletionDescriptionId} class="settings-description">{uiText("chat_draft_completion_hint")}</p>
           </div>
           <Switch id={draftCompletionId} aria-describedby={draftCompletionDescriptionId}
             checked={draftCompletionEnabled()} onCheckedChange={setDraftCompletionEnabled} />
         </section>
+      </div>
+      <div class="settings-preferences">
         <section class="settings-row settings-row-responsive">
-          <h3 id={appearanceId} class="text-sm font-medium">{uiText("appearance_86a63f23")}</h3>
+          <h3 id={appearanceId} class="settings-label"><SunMoon aria-hidden="true" />{uiText("appearance_86a63f23")}</h3>
           <div role="group" aria-labelledby={appearanceId} class="settings-choice-group">
             <For each={["light", "dark", "system"] as const}>{(m) => {
               const Icon = m === "light" ? Sun : m === "dark" ? Moon : Monitor
@@ -112,112 +114,124 @@ export function SettingsGeneral(props: { ownerAccess: boolean }) {
             }}</For>
           </div>
         </section>
-        <section class="settings-row">
-          <h3 id={accentColorsId} class="text-sm font-medium">{uiText("accent_color")}</h3>
-          <p id={accentDescriptionId} class="settings-description">{uiText("accent_color_hint")}</p>
-          <div role="group" aria-labelledby={accentColorsId} aria-describedby={accentDescriptionId} class="settings-accent-options">
-            <For each={GLOBAL_ACCENT_PRESETS}>{(preset) => (
+        <section class="settings-row settings-palette">
+          <div class="settings-palette-row">
+            <h3 id={accentColorsId} class="settings-label"><Palette aria-hidden="true" />{uiText("accent_color")}</h3>
+            <div role="group" aria-labelledby={accentColorsId} aria-describedby={accentDescriptionId} class="settings-accent-options">
+              <For each={GLOBAL_ACCENT_PRESETS}>{(preset) => (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="settings-accent-option" title={uiText(`accent_${preset.id}`)}
+                  aria-pressed={theme().globalAccentPreset === preset.id ? "true" : "false"}
+                  onClick={() => themeStore.getState().setGlobalAccentPreset(preset.id)}
+                >
+                  <span class="settings-color-swatch" style={{ "background-color": preset[theme().themeMode].primary }} aria-hidden="true" />
+                  <span class="sr-only">{uiText(`accent_${preset.id}`)}</span>
+                </Button>
+              )}</For>
               <Button
                 variant="outline"
                 size="sm"
-                class="settings-accent-option"
-                aria-pressed={theme().globalAccentPreset === preset.id ? "true" : "false"}
-                onClick={() => themeStore.getState().setGlobalAccentPreset(preset.id)}
+                class="settings-accent-option" title={uiText("accent_custom")}
+                aria-pressed={theme().globalAccentPreset === "custom" ? "true" : "false"}
+                onClick={() => themeStore.getState().setGlobalAccentPreset("custom")}
               >
-                <span class="settings-color-swatch" style={{ "background-color": preset[theme().themeMode].primary }} aria-hidden="true" />
-                {uiText(`accent_${preset.id}`)}
+                <span class="settings-color-swatch settings-custom-swatch" style={{ "background-color": theme().customGlobalAccentColor }} aria-hidden="true" />
+                <span class="sr-only">{uiText("accent_custom")}</span>
               </Button>
-            )}</For>
-            <Button
-              variant="outline"
-              size="sm"
-              class="settings-accent-option"
-              aria-pressed={theme().globalAccentPreset === "custom" ? "true" : "false"}
-              onClick={() => themeStore.getState().setGlobalAccentPreset("custom")}
-            >
-              <span class="settings-color-swatch" style={{ "background-color": theme().customGlobalAccentColor }} aria-hidden="true" />
-              {uiText("accent_custom")}
-            </Button>
-          </div>
-          <div class="settings-accent-custom">
-            <label for={customAccentColorId}>{uiText("accent_custom_color")}</label>
-            <input
-              id={customAccentColorId}
-              type="color"
-              value={theme().customGlobalAccentColor}
-              onInput={(event) => themeStore.getState().setCustomGlobalAccentColor(event.currentTarget.value)}
-              onChange={(event) => themeStore.getState().setCustomGlobalAccentColor(event.currentTarget.value)}
-            />
-            <span>{theme().customGlobalAccentColor.toUpperCase()}</span>
-          </div>
-          <div class="settings-accent-preview">
-            <div class="settings-accent-preview-sample">
-              <Button size="sm" style={{ "background-color": accentColors().primary, color: accentColors().primaryForeground }}>
-                {uiText("accent_preview")}
-              </Button>
-              <span
-                class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                style={{ "background-color": accentColors().accent, color: accentColors().accentForeground }}
-              >
-                Active
-              </span>
-              <span
-                class="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium"
-                style={{ "border-color": accentColors().primary, color: accentColors().primary }}
-              >
-                Focus
-              </span>
             </div>
-            <span class="text-xs text-muted-foreground">{accentColors().primary.toUpperCase()}</span>
           </div>
+          <details class="settings-color-details" open={theme().globalAccentPreset === "custom"}>
+            <summary>{uiText(`accent_${theme().globalAccentPreset}`)}</summary>
+            <p id={accentDescriptionId} class="settings-description">{uiText("accent_color_hint")}</p>
+            <div class="settings-accent-custom">
+              <label for={customAccentColorId}>{uiText("accent_custom_color")}</label>
+              <input
+                id={customAccentColorId}
+                type="color"
+                value={theme().customGlobalAccentColor}
+                onInput={(event) => themeStore.getState().setCustomGlobalAccentColor(event.currentTarget.value)}
+                onChange={(event) => themeStore.getState().setCustomGlobalAccentColor(event.currentTarget.value)}
+              />
+              <span>{theme().customGlobalAccentColor.toUpperCase()}</span>
+            </div>
+            <div class="settings-accent-preview">
+              <div class="settings-accent-preview-sample">
+                <Button size="sm" style={{ "background-color": accentColors().primary, color: accentColors().primaryForeground }}>
+                  {uiText("accent_preview")}
+                </Button>
+                <span
+                  class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                  style={{ "background-color": accentColors().accent, color: accentColors().accentForeground }}
+                >
+                  {uiText("accent_selected_sample")}
+                </span>
+                <span
+                  class="inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-medium"
+                  style={{ "border-color": accentColors().primary, color: accentColors().primary }}
+                >
+                  {uiText("accent_focus_sample")}
+                </span>
+              </div>
+              <span class="text-xs text-muted-foreground">{accentColors().primary.toUpperCase()}</span>
+            </div>
+          </details>
         </section>
-        <section class="settings-row">
-          <h3 id={bubbleColorsId} class="text-sm font-medium">{uiText("bubble_colors")}</h3>
-          <p id={bubbleDescriptionId} class="settings-description">{uiText("bubble_colors_hint")}</p>
-          <div role="group" aria-labelledby={bubbleColorsId} aria-describedby={bubbleDescriptionId} class="settings-bubble-options">
-            <For each={USER_MESSAGE_COLOR_PRESETS}>{(preset) => (
+        <section class="settings-row settings-palette">
+          <div class="settings-palette-row">
+            <h3 id={bubbleColorsId} class="settings-label"><MessageCircle aria-hidden="true" />{uiText("bubble_colors")}</h3>
+            <div role="group" aria-labelledby={bubbleColorsId} aria-describedby={bubbleDescriptionId} class="settings-bubble-options">
+              <For each={USER_MESSAGE_COLOR_PRESETS}>{(preset) => (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="settings-bubble-option" title={uiText(`bubble_${preset.id}`)}
+                  aria-pressed={theme().userMessageColorPreset === preset.id ? "true" : "false"}
+                  onClick={() => themeStore.getState().setUserMessageColorPreset(preset.id)}
+                >
+                  <span class="settings-color-swatch" style={{ "background-color": preset[theme().themeMode] }} aria-hidden="true" />
+                  <span class="sr-only">{uiText(`bubble_${preset.id}`)}</span>
+                </Button>
+              )}</For>
               <Button
                 variant="outline"
                 size="sm"
-                class="settings-bubble-option"
-                aria-pressed={theme().userMessageColorPreset === preset.id ? "true" : "false"}
-                onClick={() => themeStore.getState().setUserMessageColorPreset(preset.id)}
+                class="settings-bubble-option" title={uiText("bubble_custom")}
+                aria-pressed={theme().userMessageColorPreset === "custom" ? "true" : "false"}
+                onClick={() => themeStore.getState().setUserMessageColorPreset("custom")}
               >
-                <span class="settings-color-swatch" style={{ "background-color": preset[theme().themeMode] }} aria-hidden="true" />
-                {uiText(`bubble_${preset.id}`)}
+                <span class="settings-color-swatch settings-custom-swatch" style={{ "background-color": theme().customUserMessageColor }} aria-hidden="true" />
+                <span class="sr-only">{uiText("bubble_custom")}</span>
               </Button>
-            )}</For>
-            <Button
-              variant="outline"
-              size="sm"
-              class="settings-bubble-option"
-              aria-pressed={theme().userMessageColorPreset === "custom" ? "true" : "false"}
-              onClick={() => themeStore.getState().setUserMessageColorPreset("custom")}
-            >
-              <span class="settings-color-swatch" style={{ "background-color": theme().customUserMessageColor }} aria-hidden="true" />
-              {uiText("bubble_custom")}
-            </Button>
+            </div>
           </div>
-          <div class="settings-bubble-custom">
-            <label for={customBubbleColorId}>{uiText("bubble_custom_color")}</label>
-            <input
-              id={customBubbleColorId}
-              type="color"
-              value={theme().customUserMessageColor}
-              onInput={(event) => themeStore.getState().setCustomUserMessageColor(event.currentTarget.value)}
-              onChange={(event) => themeStore.getState().setCustomUserMessageColor(event.currentTarget.value)}
-            />
-            <span>{theme().customUserMessageColor.toUpperCase()}</span>
-          </div>
-          <div class="settings-bubble-preview">
-            <p style={{ "background-color": bubbleColors().background, color: bubbleColors().foreground }}>
-              {uiText("bubble_preview")}
-            </p>
-          </div>
+          <details class="settings-color-details" open={theme().userMessageColorPreset === "custom"}>
+            <summary>{uiText(`bubble_${theme().userMessageColorPreset}`)}</summary>
+            <p id={bubbleDescriptionId} class="settings-description">{uiText("bubble_colors_hint")}</p>
+            <div class="settings-bubble-custom">
+              <label for={customBubbleColorId}>{uiText("bubble_custom_color")}</label>
+              <input
+                id={customBubbleColorId}
+                type="color"
+                value={theme().customUserMessageColor}
+                onInput={(event) => themeStore.getState().setCustomUserMessageColor(event.currentTarget.value)}
+                onChange={(event) => themeStore.getState().setCustomUserMessageColor(event.currentTarget.value)}
+              />
+              <span>{theme().customUserMessageColor.toUpperCase()}</span>
+            </div>
+            <div class="settings-bubble-preview">
+              <p style={{ "background-color": bubbleColors().background, color: bubbleColors().foreground }}>
+                {uiText("bubble_preview")}
+              </p>
+            </div>
+          </details>
         </section>
+      </div>
+      <div class="settings-preferences">
         <section class="settings-row settings-row-responsive">
           <div>
-            <h3 id={experienceId} class="text-sm font-medium">{uiText("experience_mode_94057abe")}</h3>
+            <h3 id={experienceId} class="settings-label"><Gauge aria-hidden="true" />{uiText("experience_mode_94057abe")}</h3>
             <p id={experienceDescriptionId} class="settings-description">
               {uiText("simple_mode_hides_advanced_settings_such_as_skills_envi_23e359c3")}
             </p>
@@ -237,17 +251,17 @@ export function SettingsGeneral(props: { ownerAccess: boolean }) {
           </div>
         </section>
         <Show when={props.ownerAccess}>
-          <section class="settings-row">
-            <h3 class="text-sm font-medium">{uiText("default_model_1e2933c6")}</h3>
-            <p class="settings-description settings-description-wide">
-              {uiText("configure_defaults_under_providers_default_model_prefer_c7136d2f")}
-            </p>
+          <section class="settings-row settings-row-responsive">
+            <h3 class="settings-label"><Monitor aria-hidden="true" />{uiText("default_model_1e2933c6")}</h3>
+            <Button size="sm" variant="ghost" title={uiText("configure_defaults_under_providers_default_model_prefer_c7136d2f")} onClick={() => props.onProviders()}>
+              {uiText("config_148d195e")}<span aria-hidden="true">→</span>
+            </Button>
           </section>
         </Show>
       </div>
 
-      <section>
-        <h3 class="mb-3 text-sm font-medium">{uiText("usage_statistics_3ce933a3")}</h3>
+      <details class="settings-preferences settings-statistics">
+        <summary class="settings-label"><ChartNoAxesCombined aria-hidden="true" />{uiText("usage_statistics_3ce933a3")}</summary>
         {metrics() ? (
           <div class="settings-stat-grid">
             <Stat label={uiText("total_sessions_ef3cbace")} value={metrics()?.total_sessions} />
@@ -260,7 +274,7 @@ export function SettingsGeneral(props: { ownerAccess: boolean }) {
         ) : (
           <p class="text-xs text-muted-foreground">{uiText("loading_4927a53b")}</p>
         )}
-      </section>
+      </details>
 
       <section class="settings-about">
         <h3 class="text-muted-foreground">{uiText("about_52d25a9e")}</h3>

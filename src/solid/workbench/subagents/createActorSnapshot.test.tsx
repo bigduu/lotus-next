@@ -21,7 +21,7 @@ vi.mock("@lucide/solid", () => {
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
   return Object.fromEntries([
     "ChevronDown", "ChevronRight", "CircleAlert", "CircleCheck", "CircleDot", "CircleMinus",
-    "CircleOff", "CirclePause", "CircleSlash", "CircleX", "Clock3", "LoaderCircle", "RefreshCw",
+    "CircleOff", "CirclePause", "CircleSlash", "CircleX", "Clock3", "LoaderCircle", "Network", "RefreshCw",
   ].map((name) => [name, Icon]))
 })
 
@@ -844,7 +844,15 @@ describe("one bounded native observation expiry", () => {
     const child = () => host.querySelector('[data-actor-id="actor-0"]')!
     expect(child().getAttribute("aria-label")).toContain("停止未确认")
     expect(child().getAttribute("aria-label")).not.toContain("运行中")
-    expect(host.querySelectorAll("button")).toHaveLength(1)
+    expect(host.querySelectorAll("button")).toHaveLength(2)
+    const toggle = host.querySelector<HTMLButtonElement>("button[aria-expanded]")!
+    expect(host.querySelector('button[aria-label="刷新代理结构"]')).not.toBeNull()
+    await settle(async () => toggle.click())
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    expect(child().closest("[hidden]")).not.toBeNull()
+    await settle(async () => toggle.click())
+    expect(child().closest("[hidden]")).toBeNull()
+    expect(child().getAttribute("aria-label")).toContain("停止未确认")
     await settle(async () => { await changeLocale("en-US") })
     expect(child().getAttribute("aria-label")).toContain("Stop unconfirmed")
     await settle(async () => setFixture(null))
@@ -855,7 +863,7 @@ describe("one bounded native observation expiry", () => {
     next.nodes[1].activation!.attempt = 2
     next.nodes[1].activation!.activation_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
     vi.mocked(getActorSnapshot).mockResolvedValue(next)
-    await settle(async () => host.querySelector<HTMLButtonElement>("button")!.click())
+    await settle(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Refresh agent structure"]')!.click())
     expect(child().getAttribute("aria-label")).toContain("Running")
     expect(child().getAttribute("aria-label")).not.toContain("Stop unconfirmed")
     expect(selected).not.toHaveBeenCalled()

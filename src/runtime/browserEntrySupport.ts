@@ -47,6 +47,25 @@ export function installAssetRecovery() {
   })
 }
 
+function bootstrapLocale() {
+  try { return window.localStorage.getItem('lotus_ui_locale_v1') || window.navigator.language }
+  catch { return window.navigator.language }
+}
+
+// The translation bundles are part of the module graph that may be stalled.
+export function prepareBootstrapHint() {
+  const hint = document.getElementById("boot-help")
+  if (!hint) return
+  const locale = bootstrapLocale().toLowerCase()
+  if (locale.startsWith("zh")) {
+    hint.textContent = locale.startsWith("zh-tw")
+      ? "啟動時間比平常久，請重新載入視窗再試。"
+      : "启动时间比平时长，请重新加载窗口再试。"
+  } else if (locale.startsWith("fr")) hint.textContent = "Le démarrage prend du temps. Rechargez la fenêtre pour réessayer."
+  else if (locale.startsWith("ja")) hint.textContent = "起動に時間がかかっています。ウィンドウを再読み込みしてください。"
+  else if (locale.startsWith("hi")) hint.textContent = "शुरू होने में अधिक समय लग रहा है। फिर से कोशिश करने के लिए विंडो रीलोड करें।"
+}
+
 export function renderBootstrapFailure(rootElement: HTMLElement, error: unknown) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[runtime] Lotus Next bootstrap failed:', error)
@@ -60,11 +79,7 @@ export function renderBootstrapFailure(rootElement: HTMLElement, error: unknown)
   section.className = 'w-full max-w-xl rounded-2xl border bg-card p-6 shadow-lg'
   const heading = document.createElement('h1')
   heading.className = 'text-xl font-semibold'
-  let failureLocale = window.navigator.language
-  try {
-    failureLocale = window.localStorage.getItem('lotus_ui_locale_v1') || failureLocale
-  } catch { /* Bootstrap failure must work even when storage is blocked. */ }
-  const chinese = failureLocale.toLowerCase().startsWith('zh')
+  const chinese = bootstrapLocale().toLowerCase().startsWith('zh')
   heading.textContent = chinese ? 'Lotus Next 无法启动' : 'Lotus Next could not start'
   const explanation = document.createElement('p')
   explanation.className = 'mt-3 text-sm leading-relaxed text-muted-foreground'

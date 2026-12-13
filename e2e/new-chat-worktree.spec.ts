@@ -1,3 +1,4 @@
+import { revealSidebar } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { expectComposerText, revealComposerSettings } from "./support/composer.js"
@@ -115,26 +116,18 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
   return { observation, creates, bindings, chats, executes, order, sidebarWrites, preferenceWrites, sourceLookups, releaseCreate, releaseChat }
 }
 
-async function revealSidebar(page: Page) {
-  const entry = page.getByRole("button", { name: "新建会话", exact: true })
-  const bounds = await entry.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
-    await page.getByRole("button", { name: "菜单", exact: true }).click()
-  }
-}
-
 async function newProjectChat(page: Page) {
   await revealSidebar(page)
   const groupToggle = page.getByRole("button", { name: "切换为项目视图", exact: true })
   if (await groupToggle.isVisible()) await groupToggle.click()
   await page.getByRole("button", { name: "在 Zenith 中新建会话", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
 }
 
 async function configure(page: Page) {
   await newProjectChat(page)
   await revealComposerSettings(page)
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await page.getByRole("button", { name: "新建 worktree", exact: true }).click()
   await page.getByLabel("目标根目录", { exact: true }).fill(root)
   await page.getByLabel("文件夹名称", { exact: true }).fill(selection.name)
@@ -154,9 +147,9 @@ async function configureInSection(page: Page) {
   const groupToggle = page.getByRole("button", { name: "切换为项目视图", exact: true })
   if (await groupToggle.isVisible()) await groupToggle.click()
   await page.getByRole("button", { name: `在 ${sectionInZenith.name} 中新建会话`, exact: true }).click()
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   await revealComposerSettings(page)
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await page.getByRole("button", { name: "新建 worktree", exact: true }).click()
   await page.getByLabel("目标根目录", { exact: true }).fill(root)
   await page.getByLabel("文件夹名称", { exact: true }).fill(selection.name)
@@ -263,7 +256,7 @@ test("binding conflict preserves the draft and reuses the created directory with
   await dismissErrorNotice(page)
   await revealComposerSettings(page)
   await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("Worktree 准备失败")
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await expect(page.getByLabel("文件夹名称", { exact: true })).toBeDisabled()
   await expect(page.getByRole("button", { name: "当前工作区", exact: true })).toBeDisabled()
   await closeSettings(page)
@@ -284,7 +277,8 @@ test("even HTTP 400 after create locks the intent and never replays or falls bac
   await dismissErrorNotice(page)
   await revealComposerSettings(page)
   await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("Worktree 创建可能已部分完成")
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("checkout failed after branch registration")
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await expect(page.getByLabel("文件夹名称", { exact: true })).toBeDisabled()
   await expect(page.getByRole("button", { name: "当前工作区", exact: true })).toBeDisabled()
   await closeSettings(page)
@@ -302,7 +296,7 @@ test("current workspace remains the default and sends without worktree side effe
   const state = await install(page)
   await newProjectChat(page)
   await revealComposerSettings(page)
-  const workspace = page.getByRole("button", { name: "会话工作区", exact: true })
+  const workspace = page.getByRole("button", { name: /^会话工作区 · .+$/ })
   await expect(workspace).toHaveText("zenith")
   await expect(workspace).toHaveAttribute("title", "/repo/zenith")
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
@@ -326,9 +320,10 @@ test("the saved Project default creates and binds a worktree on first send after
   await page.screenshot({ path: info.outputPath("project-new-chat-worktree-default.png"), animations: "disabled" })
 
   await page.reload()
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await newProjectChat(page)
   await revealComposerSettings(page)
-  await expect(page.getByRole("button", { name: "会话工作区", exact: true })).toContainText("新建 worktree")
+  await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toContainText("新建 worktree")
   expect(state.creates).toEqual([])
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
   await submit(page)
@@ -355,7 +350,7 @@ test("an unresolved Project default preserves the draft and lets the user opt ou
 
   await dismissErrorNotice(page)
   await revealComposerSettings(page)
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await page.getByRole("button", { name: "当前工作区", exact: true }).click()
   await closeSettings(page)
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
@@ -382,7 +377,7 @@ test("leaving while create is in flight stops stale binding and sending", async 
   // not resume merely because currentSessionId becomes null again.
   await newProjectChat(page)
   await revealComposerSettings(page)
-  await expect(page.getByRole("button", { name: "会话工作区", exact: true })).toHaveText("zenith")
+  await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toHaveText("zenith")
   expect(state.creates).toEqual([selection])
   expect(state.bindings).toEqual([])
   expect(state.chats).toEqual([])
@@ -429,10 +424,10 @@ for (const outcome of ["accepted", "unconfirmed"] as const) {
 
     await expect(page.getByRole("button", { name: "发送消息", exact: true })).toBeEnabled()
     expect(state.executes).toEqual([])
-    await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
     await expectComposerText(editor, "Replacement draft")
     await revealComposerSettings(page)
-    await expect(page.getByRole("button", { name: "会话工作区", exact: true })).toHaveText("zenith")
+    await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toHaveText("zenith")
     expect(state.creates).toEqual([selection])
     expect(state.bindings).toEqual([{ body: { path: target }, revision: '"1"' }])
     expect(state.chats).toEqual([expect.objectContaining({ message: "Original prepared request", workspace_path: target })])

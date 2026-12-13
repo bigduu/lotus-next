@@ -83,7 +83,7 @@ test("resumes an interrupted conversation without adding a user message", async 
   await expect(stop).toHaveCount(0)
   await expect(page.locator('[data-message-row="interrupted-user"]')).toBeVisible()
   await expect(page.locator('[data-message-row="partial-answer"]')).toHaveText("The persisted partial answer.")
-  await expect(page.getByRole("combobox", { name: "权限模式", exact: true })).toHaveText("Default")
+  await expect(page.getByRole("combobox", { name: /^权限模式 · .+$/ })).toHaveText("按需确认")
   await info.attach("interrupted-composer-play", { body: await page.screenshot(), contentType: "image/png" })
 
   await input.fill("A new follow-up would be sent as a message.")

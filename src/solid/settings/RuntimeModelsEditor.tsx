@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import { RefreshCw } from "@lucide/solid"
 import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
 import { cn } from "@/lib/utils"
+import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
@@ -28,6 +29,7 @@ export function RuntimeModelsEditor(props: RuntimeModelsEditorProps) {
   const text = createUiText()
   const [query, setQuery] = createSignal("")
   const [custom, setCustom] = createSignal("")
+  watchProviderDraft(() => Boolean(custom().trim()))
   const selected = createMemo(() => new Set(props.value))
   const offered = createMemo(() => {
     const candidates = new Map<string, string>()
@@ -53,8 +55,11 @@ export function RuntimeModelsEditor(props: RuntimeModelsEditorProps) {
   return (
     <fieldset data-testid="runtime-models-editor" class="space-y-2 rounded-md border bg-background p-2.5">
       <legend class="px-1 text-xs font-medium">{text("runtime_models")}</legend>
-      <p class="text-xs text-muted-foreground">{text("runtime_models_hint")}</p>
-      <p class="text-xs text-muted-foreground">{text("model_vision_auto_hint")}</p>
+      <details class="text-xs leading-relaxed text-muted-foreground">
+        <summary class="cursor-pointer">{text("provider_model_help")}</summary>
+        <p>{text("runtime_models_hint")}</p>
+        <p>{text("model_vision_auto_hint")}</p>
+      </details>
       <p role="status" class="text-xs text-muted-foreground">
         {text("runtime_models_selected", { count: props.value.length })}
       </p>

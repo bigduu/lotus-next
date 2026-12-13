@@ -53,6 +53,18 @@ describe("session index transport", () => {
     );
   });
 
+  it.each([
+    [{ category: "*" }, "category=*"],
+    [{ category: "__new__" }, "category=__new__"],
+    [{ category: "R&D / 值班" }, "category=R%26D+%2F+%E5%80%BC%E7%8F%AD"],
+    [{ uncategorized: true as const }, "uncategorized=true"],
+  ] as const)("keeps Project and category scope across Session pages (%j)", async (filter, suffix) => {
+    await agentClient.listSessions({ kind: "root", project_id: "project/a", offset: 50, ...filter });
+    expect(api.get).toHaveBeenCalledExactlyOnceWith(
+      `sessions?offset=50&kind=root&project_id=project%2Fa&${suffix}`,
+    );
+  });
+
   it("keeps the unfiltered route available for explicit compatibility callers", async () => {
     await expect(agentClient.listSessions()).resolves.toEqual(emptyPage());
     expect(api.get).toHaveBeenCalledExactlyOnceWith("sessions");

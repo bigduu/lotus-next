@@ -17,7 +17,7 @@ for (const outcome of ["slow", "failed"] as const) {
     const held = new Promise<void>((resolve) => { release = resolve });
     let requested = 0;
     let navigations = 0;
-    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations += 1 });
+    page.on("request", (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations += 1 });
     await page.route(`**/${settingsAsset.file}`, async (route) => {
       requested += 1;
       await held;
@@ -75,7 +75,7 @@ test("real-lane Settings helpers navigate the built page and responsive categori
   const composer = page.getByRole("textbox", { name: "消息", exact: true });
   await expect(composer).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "模型与推理强度", exact: true })
+    page.getByRole("button", { name: /^模型与推理强度 · .+$/ })
       .getByText("fixture-model", { exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) < 768) {
@@ -416,29 +416,33 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   }
   await page.getByRole("button", { name: "系统设置", exact: true }).click();
   const settings = settingsSurface(page);
-  await selectSettingsCategory(settings, "model-limits", "模型限额");
-  const output = settings.getByRole("combobox", { name: "fixture-model 最大输出" });
-  const expandOutput = settings.getByRole("button", { name: "展开fixture-model 最大输出选项" });
+  await selectSettingsCategory(settings, "model-limits", "对话与回复长度");
+  const output = settings.getByRole("combobox", { name: "fixture-model 单次回复上限" });
+  const expandOutput = settings.getByRole("button", { name: "展开fixture-model 单次回复上限选项" });
   const save = settings.getByRole("button", { name: "保存", exact: true });
-  const observedRow = settings.getByRole("row").filter({ hasText: "observed-model" });
-  const observedContext = observedRow.getByRole("combobox", { name: "observed-model 上下文窗口" });
-  const observedOutput = observedRow.getByRole("combobox", { name: "observed-model 最大输出" });
+  const observedRow = settings.getByRole("listitem").filter({ hasText: "observed-model" });
+  const observedContext = observedRow.getByRole("combobox", { name: "observed-model 对话容量" });
+  const observedOutput = observedRow.getByRole("combobox", { name: "observed-model 单次回复上限" });
 
-  const fallbackLimits = settings.getByText(/兼容回退/);
+  const guide = settings.getByText("这些数值有什么用？")
+  await expect(settings.getByText(/无法获取模型设置时/)).toBeHidden()
+  await guide.click()
+  const fallbackLimits = settings.getByText(/无法获取模型设置时/);
   await expect(fallbackLimits).toContainText("475K");
-  await expect(fallbackLimits).toContainText("最大输出 自动");
-  await expect(settings.getByRole("combobox", { name: "provider-model 上下文窗口" })).toHaveValue("200K");
-  await expect(settings.getByRole("combobox", { name: "reported-475k 上下文窗口" })).toHaveValue("475K");
-  await expect(settings.getByRole("combobox", { name: "unavailable-model 上下文窗口" })).toHaveValue("—");
-  await expect(settings.getByRole("combobox", { name: "fixture-model 上下文窗口" })).toHaveValue("256K");
-  await expect(settings.getByText("生效窗口 192K", { exact: true })).toBeVisible();
+  await expect(fallbackLimits).toContainText("单次回复上限 自动");
+  await guide.click()
+  for (const [model, window] of [["provider-model", "200K"], ["reported-475k", "475K"], ["unavailable-model", "—"]]) {
+    const row = settings.getByRole("listitem").filter({ hasText: model })
+    await expect(row).toContainText(window)
+    await expect(row.getByRole("combobox")).toHaveCount(0)
+  }
+  await expect(settings.getByRole("combobox", { name: "fixture-model 对话容量" })).toHaveValue("256K");
+  await expect(settings.getByText("实际容量 192K", { exact: true })).toBeVisible();
   await expect(output).toHaveValue("32K");
   await expect(observedRow.getByText("跟随默认")).toBeVisible();
-  await expect(observedContext).toBeDisabled();
-  await expect(observedContext).toHaveValue("475K（回退值）");
-  await expect(observedOutput).toBeDisabled();
-  await expect(observedOutput).toHaveValue("");
-  await expect(observedOutput).toHaveAttribute("placeholder", "自动");
+  await expect(observedRow).toContainText("475K（回退值）")
+  await expect(observedRow.getByRole("combobox")).toHaveCount(0)
+  expect(await settings.locator("[data-settings-model-limits]").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   if (testInfo.project.name === "desktop-chromium") {
     await testInfo.attach("Model limits with automatic and fixed rows", {
       body: await page.screenshot(),
@@ -448,8 +452,11 @@ test("model limits show effective windows and preserve automatic and fixed outpu
 
   await observedRow.getByRole("button", { name: "自定义", exact: true }).click();
   await expect(observedContext).toHaveValue("475K");
-  await expect(observedRow.getByText("当前生效窗口 475K（回退值）", { exact: true })).toBeVisible();
+  await expect(observedOutput).toHaveValue("");
+  await expect(observedOutput).toHaveAttribute("placeholder", "自动");
+  await expect(observedRow.getByText("当前容量 475K（回退值）", { exact: true })).toBeVisible();
   await observedContext.fill("128K");
+  await expect(observedContext).toHaveAttribute("aria-expanded", "false");
   await save.click();
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible();
   const automatic = {
@@ -458,19 +465,20 @@ test("model limits show effective windows and preserve automatic and fixed outpu
     max_output_tokens: null,
   };
   expect(modelLimits).toEqual([fixed, automatic]);
-  await expect(observedRow.getByText("生效窗口 128K", { exact: true })).toBeVisible();
+  await expect(observedRow.getByText("实际容量 128K", { exact: true })).toBeVisible();
 
   await expandOutput.click();
   await expect(page.getByRole("option", { name: /^32K/ })).toBeVisible();
   await expect(page.getByRole("option", { name: /^不限/ })).toHaveCount(0);
   await output.press("Escape");
   await output.fill("");
+  await expect(output).toHaveAttribute("aria-expanded", "false");
   await save.click();
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible();
   expect(modelLimits).toEqual([{ ...fixed, max_output_tokens: null }, automatic]);
 
   await selectSettingsCategory(settings, "general", "通用");
-  await selectSettingsCategory(settings, "model-limits", "模型限额");
+  await selectSettingsCategory(settings, "model-limits", "对话与回复长度");
   await expect(output).toHaveValue("");
   await expect(output).toHaveAttribute("placeholder", "自动");
   await expandOutput.click();
@@ -481,3 +489,167 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   expect(observation.errorResponses).toEqual([]);
   expect(observation.pageErrors).toEqual([]);
 });
+
+test("finds settings by name or hint, keeps the active editor and restores the conversation draft", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.goto(standaloneScenario.entryUrl)
+  const draft = page.getByRole("textbox", { name: "消息", exact: true })
+  await draft.fill("保留这段草稿")
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  const menu = page.getByRole("button", { name: "菜单", exact: true })
+  if (await menu.isVisible()) {
+    await menu.click()
+    await sidebar.getByRole("button", { name: "收起侧栏", exact: true }).click()
+    await expect(menu).toBeFocused()
+    await menu.click()
+  }
+  await sidebar.getByRole("button", { name: "系统设置", exact: true }).click()
+  const settings = settingsSurface(page)
+  const search = settings.getByRole("textbox", { name: "搜索设置" })
+  const preview = settings.getByText("已聚焦", { exact: true })
+  await expect(preview).toBeAttached()
+  await expect(preview).toBeHidden()
+  const colorDetails = settings.locator(".settings-color-details summary").first()
+  await colorDetails.press("Enter")
+  await expect(preview).toBeVisible()
+  await colorDetails.press("Enter")
+  await expect(preview).toBeHidden()
+  const fold = settings.getByRole("button", { name: "收起所有分类", exact: true })
+  if (await fold.isVisible()) {
+    await fold.click()
+    await expect(settings.locator(".settings-nav-group[open]")).toHaveCount(0)
+    await expect(settings.locator("#app-language")).toBeVisible()
+    await settings.getByRole("button", { name: "展开所有分类" }).click()
+    await expect(settings.locator(".settings-nav-group[open]")).toHaveCount(7)
+    await settings.locator("summary").filter({ hasText: "模型服务" }).press("Enter")
+    await expect(settings.getByRole("button", { name: "提供方", exact: true })).toBeHidden()
+  }
+  await search.fill("不存在的分类")
+  await expect(settings.locator(".settings-search")).toHaveCSS("box-shadow", /4px/)
+  await expect(settings.getByText("没有匹配的选项")).toBeVisible()
+  await search.press("Escape")
+  await expect(search).toHaveValue("")
+  await search.fill("连接模型服务")
+  await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible()
+  await settings.getByRole("button", { name: "提供方", exact: true }).click()
+  await expect(settings.getByRole("heading", { name: "提供方", exact: true })).toBeFocused()
+  await expect(search).toHaveValue("")
+  if (await fold.isVisible()) await expect(settings.locator('.settings-nav-item[aria-current="page"]')).toBeVisible()
+  await search.fill("消息气泡")
+  await search.press("Enter")
+  await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeVisible()
+  await closeSettings(settings)
+  await expect(draft).toHaveText("保留这段草稿")
+  expect(observation.pageErrors).toEqual([])
+})
+
+for (const english of [true, false]) {
+  test(`section links and bilingual settings search (${english ? "English" : "Chinese"})`, async ({ page }) => {
+    await page.addInitScript((lang) => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", lang)
+    }, english ? "en-US" : "zh-CN")
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const url = standaloneScenario.entryUrl
+    await page.goto(url)
+    const draft = page.getByRole("textbox", { name: english ? "Messages" : "消息", exact: true })
+    await draft.fill("original draft")
+    await page.keyboard.press("Control+k")
+    const palette = page.getByRole("dialog").getByRole("combobox")
+    await palette.fill(english ? "System Settings" : "系统设置")
+    await palette.press("Enter")
+    const settings = page.locator('[data-slot="settings-page"]')
+    const search = settings.locator(".settings-search input")
+    const nav = settings.locator(".settings-nav")
+    const provider = english ? "Provider" : "提供方"
+    for (const term of ["API key", "API密钥", "模型", "供应商", "model", "PROVIDER"]) {
+      await search.fill(term)
+      const first = nav.getByRole("button").first()
+      await expect(first).toHaveAccessibleName(provider)
+      await expect(first).toHaveAccessibleDescription(english ? "Server" : "服务器")
+      await expect(nav).not.toContainText("fixture-model")
+      await expect(page).toHaveURL(url + "#settings/general")
+    }
+    await search.press("Enter")
+    const title = settings.getByRole("heading", { name: provider, exact: true })
+    await expect(title).toBeFocused()
+    await expect(page).toHaveURL(url + "#settings/providers")
+    await search.fill(english ? "通用" : "General")
+    await expect(nav.getByRole("button").first()).toHaveAccessibleDescription(english ? "This device" : "此设备")
+    await search.press("Escape")
+    await expect(search).toHaveValue("")
+    await page.goBack()
+    await expect(draft).toHaveText("original draft")
+    await expect(draft).toBeVisible()
+    await page.goForward()
+    await expect(title).toBeVisible()
+    await page.reload()
+    await expect(title).toBeVisible()
+    await search.press("Escape")
+    await expect(page).toHaveURL(url)
+    await expect(draft).toBeVisible()
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+for (const guest of [true, false]) {
+  test(`section links respect Simple mode and owner access (guest=${guest})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+      localStorage.setItem("lotus_experience_mode_v1", "simple")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+      bootstrapRequestState: guest ? "unauthenticated" : "local_bypass",
+    })
+    const url = standaloneScenario.entryUrl
+    let nodeRequests = 0
+    await page.route("**/api/v1/bamboo/settings/nodes", (route) => {
+      nodeRequests++
+      return route.fulfill({ json: { nodes: [], clusters: [] } })
+    })
+    await page.goto(url + "#settings/clusters")
+    const settings = settingsSurface(page)
+    const search = settings.getByRole("textbox", { name: "搜索设置" })
+    await expect(search).toBeVisible()
+    await expect(settings.locator("#settings-category optgroup option")).toHaveCount(guest ? 3 : 12)
+    const reveal = settings.getByRole("button", { name: /切换到高级模式.*集群/ })
+    if (guest) {
+      await expect(page).toHaveURL(url + "#settings/general")
+      await expect(settings.locator(".settings-navigation")).not.toContainText("集群")
+      await expect(reveal).toHaveCount(0)
+      for (const term of ["clusters", "API key", "模型"]) {
+        await search.fill(term)
+        await expect(settings.getByText("没有匹配的选项")).toBeVisible()
+      }
+    } else {
+      await expect(reveal).toBeVisible()
+      await selectSettingsCategory(settings, "notifications", "通知")
+      await search.fill("Clusters")
+      await search.press("Enter")
+      await expect(reveal).toBeFocused()
+      await expect(settings.getByRole("heading", { name: "通知", exact: true })).toBeVisible()
+    }
+    expect(nodeRequests).toBe(0)
+    expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("simple")
+    if (!guest) {
+      await reveal.press("Enter")
+      await expect(settings.getByRole("heading", { name: "集群", level: 2, exact: true })).toBeFocused()
+      await expect.poll(() => nodeRequests).toBe(1)
+      await expect(settings.locator("#settings-category")).toHaveValue("clusters")
+      await expect(settings.locator("#settings-category option")).toHaveCount(18)
+      await expect(settings.locator("#settings-category optgroup")).toHaveCount(7)
+      await expect(page).toHaveURL(url + "#settings/clusters")
+      expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("advanced")
+    }
+    await closeSettings(settings)
+    await expect(page).toHaveURL(url)
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+    expect(observation.pageErrors).toEqual([])
+  })
+}

@@ -65,3 +65,17 @@ describe("McpService import/list contract", () => {
     expect(post).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("MCP existing server paths", () => {
+  it("encodes the full existing ID in one path segment", async () => {
+    const service = new McpService();
+    post.mockResolvedValue({ server_id: "nova.desktop #1?" });
+    await service.connectServer("nova.desktop #1?");
+    expect(post).toHaveBeenCalledExactlyOnceWith("mcp/servers/nova.desktop%20%231%3F/connect");
+  });
+
+  it.each([".", "..", "", "a/b", "a\\b"])("rejects ambiguous segment %j without a request", async (id) => {
+    await expect(new McpService().connectServer(id)).rejects.toThrow();
+    expect(post).not.toHaveBeenCalled();
+  });
+});

@@ -24,7 +24,8 @@ async function installSessions(page: Page, includeSupervisor = false) {
     id, title, kind: "root", root_session_id: id, parent_session_id: null,
     model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
     created_at: "2026-10-17T00:00:00Z", updated_at: "2026-10-17T00:00:00Z",
-    permission_mode: "default", is_running: false,
+    permission_mode: "default", thinking_mode: "standard", is_running: false,
+    root_orchestration_only: false, root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
   }))
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
@@ -87,27 +88,28 @@ test("workbench restores each session's tools, order, selected tab and collapsed
   const panel = page.locator("#right-workbench")
   const order = () => panel.getByRole("tablist", { name: "工作面板标签页" }).getByRole("tab").allTextContents()
   await openTool(page, "检查器")
-  await openTool(page, "Review")
+  await openTool(page, "审阅")
   await openTool(page, "子代理")
-  await panel.getByRole("button", { name: "调整Review标签页顺序" }).press("Alt+ArrowLeft")
+  await panel.getByRole("button", { name: "调整审阅标签页顺序" }).press("Alt+ArrowLeft")
   await panel.getByRole("tab", { name: "检查器", exact: true }).click()
-  await expect.poll(order).toEqual(["Review", "检查器", "子代理"])
+  await expect.poll(order).toEqual(["审阅", "检查器", "子代理"])
 
   await page.getByRole("button", { name: "Session B", exact: true }).click()
   await expectCollapsedWorkbench(panel)
   await page.getByRole("button", { name: "打开侧边面板" }).click()
   await expect(panel.getByText("还没有打开内容")).toBeVisible()
-  await openTool(page, "Review")
+  await openTool(page, "审阅")
   await panel.getByRole("button", { name: "收起工作面板" }).click()
 
   await page.getByRole("button", { name: "Session A", exact: true }).click()
-  await expect.poll(order).toEqual(["Review", "检查器", "子代理"])
+  await expect.poll(order).toEqual(["审阅", "检查器", "子代理"])
   await expect(panel.getByRole("tab", { name: "检查器", exact: true })).toHaveAttribute("aria-selected", "true")
   await page.reload({ waitUntil: "domcontentloaded" })
-  await expect.poll(order).toEqual(["Review", "检查器", "子代理"])
+  await expect.poll(order).toEqual(["审阅", "检查器", "子代理"])
   await expect(panel.getByRole("tab", { name: "检查器", exact: true })).toHaveAttribute("aria-selected", "true")
   await panel.getByRole("tab", { name: "子代理", exact: true }).click()
   await expect(panel.getByText("当前会话暂无子代理")).toBeVisible()
+  await expect.poll(async () => (await panel.getByRole("tree").boundingBox())?.height ?? 0).toBeGreaterThan(320)
   await expect(panel.getByRole("textbox", { name: "消息", exact: true })).toHaveCount(0)
 
   await page.getByRole("button", { name: "Session B", exact: true }).click()
@@ -116,8 +118,8 @@ test("workbench restores each session's tools, order, selected tab and collapsed
   await expect(page.getByRole("button", { name: "Session B", exact: true })).toBeVisible()
   await expectCollapsedWorkbench(panel)
   await page.getByRole("button", { name: "打开侧边面板" }).click()
-  await expect.poll(order).toEqual(["Review"])
-  await expect(panel.getByRole("tab", { name: "Review", exact: true })).toHaveAttribute("aria-selected", "true")
+  await expect.poll(order).toEqual(["审阅"])
+  await expect(panel.getByRole("tab", { name: "审阅", exact: true })).toHaveAttribute("aria-selected", "true")
   expect(observation.pageErrors).toEqual([])
 })
 
@@ -165,7 +167,18 @@ test("selecting Supervisor restores the Work tab and panel visibility without ch
   await launcher.click()
   await expect(work).toBeVisible()
   await expect(inspector).toHaveAttribute("aria-selected", "true")
-  await panel.getByRole("button", { name: "关闭工作标签页", exact: true }).click()
+  const dismiss = panel.getByRole("button", { name: "关闭工作标签页", exact: true })
+  const handle = panel.getByRole("button", { name: "调整工作标签页顺序", exact: true })
+  await page.mouse.move(0, 0)
+  await expect(dismiss).toHaveCSS("opacity", "0")
+  await handle.focus()
+  await expect(handle).toHaveCSS("opacity", "1")
+  await expect(dismiss).toHaveCSS("opacity", "1")
+  await inspector.focus()
+  await expect(dismiss).toHaveCSS("opacity", "0")
+  await work.hover()
+  await expect(dismiss).toHaveCSS("opacity", "1")
+  await dismiss.click()
   await selectOrdinary()
   await selectSupervisor()
   await expect(inspector).toHaveAttribute("aria-selected", "true")
@@ -263,6 +276,36 @@ test("restored browser descriptors reconcile live tabs without recreating missin
   expect(observation.pageErrors).toEqual([])
 })
 
+test("the active tab keeps its close action on screen as the strip fills and resizes", async ({ page }) => {
+  const observation = await installSessions(page)
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "打开侧边面板" }).click()
+  const panel = page.locator("#right-workbench")
+  for (const label of ["检查器", "审阅", "子代理"]) await openTool(page, label)
+  const tab = panel.getByRole("tab", { name: "子代理", exact: true })
+  const inside = () => tab.evaluate(element => {
+    const item = element.parentElement!.getBoundingClientRect()
+    const list = element.closest('[role="tablist"]')!.getBoundingClientRect()
+    return item.left >= list.left - 1 && item.right <= list.right + 1
+  })
+  await expect.poll(inside).toBe(true)
+  await page.setViewportSize({ width: 320, height: 700 })
+  await expect.poll(inside).toBe(true)
+  await expect(tab).toHaveAttribute("aria-selected", "true")
+  if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) {
+    const close = (name: string) => panel.getByRole("button", { name: "关闭" + name + "标签页", exact: true })
+    await expect(close("子代理")).toBeVisible()
+    await expect(close("审阅")).toBeHidden()
+    await panel.getByRole("tab", { name: "审阅", exact: true }).tap()
+    await expect(panel.getByRole("tab", { name: "审阅", exact: true })).toHaveAttribute("aria-selected", "true")
+    await expect(close("子代理")).toBeHidden()
+    await expect(close("审阅")).toBeInViewport({ ratio: 1 })
+    await close("审阅").tap()
+    await expect(panel.getByRole("tab", { name: "审阅", exact: true })).toHaveCount(0)
+  }
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("desktop workbench grows past 840px and 46vw while preserving chat space and its preferred width", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "Desktop resize acceptance")
   await page.setViewportSize({ width: 2400, height: 1000 })
@@ -302,9 +345,18 @@ test("desktop workbench grows past 840px and 46vw while preserving chat space an
   await page.getByRole("button", { name: "Session B", exact: true }).click()
   await expectCollapsedWorkbench(panel)
   await page.getByRole("button", { name: "打开侧边面板" }).click()
-  await expect.poll(width).toBeCloseTo(520, 0)
+  const automaticWidth = Math.round((2400 - 288) * 0.45)
+  await expect.poll(width).toBeCloseTo(automaticWidth, 0)
+  expect(await savedWidth(sessionB)).toBeNull()
   await divider.press("End")
   await expect.poll(() => savedWidth(sessionB)).toBeCloseTo(360, 0)
+  await divider.press("Enter")
+  await expect.poll(width).toBeCloseTo(automaticWidth, 0)
+  await divider.press("End")
+  await divider.dblclick()
+  await expect.poll(() => savedWidth(sessionB)).toBe("auto")
+  await page.reload({ waitUntil: "domcontentloaded" })
+  await expect.poll(width).toBeCloseTo(automaticWidth, 0)
   await page.getByRole("button", { name: "Session A", exact: true }).click()
   await expect.poll(width).toBeCloseTo(preferredWidth, 0)
   expect(observation.pageErrors).toEqual([])
@@ -327,4 +379,55 @@ test("sidebar drag opens sessions in the main chat while the workbench stays sco
   await expect(panel.getByText("当前会话暂无子代理")).toBeVisible()
   await expect(rowB.getByRole("button", { name: "Session B", exact: true })).toHaveAttribute("aria-current", "page")
   await testInfo.attach("session-drop-main-workbench-scoped", { body: await page.screenshot(), contentType: "image/png" })
+})
+
+test("a header tool opens and restores its selected tab without replacing the session", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop header")
+  const errors: Error[] = []
+  page.on("pageerror", error => errors.push(error))
+  await installSessions(page)
+  await page.goto(standaloneScenario.entryUrl)
+  await page.getByRole("button", { name: "查看子代理树" }).click()
+  const panel = page.locator("#right-workbench")
+  for (const restore of [false, true]) {
+    if (restore) await page.reload()
+    await expect(page.getByRole("heading", { name: "Session A" })).toBeVisible()
+    await expect(panel.getByRole("tab", { name: "子代理", exact: true })).toHaveAttribute("aria-selected", "true")
+    await expect(panel.getByText("当前会话暂无子代理")).toBeVisible()
+  }
+  expect(errors).toEqual([])
+})
+
+test("a throwing restored workbench closes only for the affected session", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop persistence acceptance")
+  await installSessions(page)
+  await page.addInitScript(([first, second]) => {
+    if (localStorage.getItem(first)) return
+    const saved = JSON.stringify({ version: 2, state: { open: true, tab: "subagents", tools: ["subagents"] } })
+    localStorage.setItem(first, saved)
+    localStorage.setItem(second, saved)
+    sessionStorage.setItem(first + ":side-chat-draft", "keep this draft")
+  }, [storageKey(sessionA), storageKey(sessionB)] as const)
+  await page.route("**/RightWorkbench-*.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: 'export function RightWorkbench() { throw new Error("restored tab failed") }',
+  }), { times: 1 })
+  await page.goto(standaloneScenario.entryUrl)
+  const notice = page.getByRole("alert").filter({ hasText: "工作面板无法显示，已关闭。可从会话顶部重新打开。" })
+  await expect(notice).toBeVisible()
+  await info.attach("Workbench recovery", { body: await page.screenshot(), contentType: "image/png" })
+  await expectCollapsedWorkbench(page.locator("#right-workbench"))
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("still usable")
+  await expect(composer).toContainText("still usable")
+  expect(await page.evaluate(([first, second]) => [
+    JSON.parse(localStorage.getItem(first)!).state.open,
+    JSON.parse(localStorage.getItem(second)!).state.open,
+    sessionStorage.getItem(first + ":side-chat-draft"),
+  ], [storageKey(sessionA), storageKey(sessionB)] as const)).toEqual([false, true, "keep this draft"])
+  await page.reload()
+  await expect(composer).toBeVisible()
+  await expectCollapsedWorkbench(page.locator("#right-workbench"))
+  await page.getByRole("button", { name: "查看子代理树" }).click()
+  await expect(page.getByText("当前会话暂无子代理")).toBeVisible()
 })

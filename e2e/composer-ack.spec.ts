@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { expectComposerText } from "./support/composer.js"
+import { openHomeTool, expectComposerText } from "./support/composer.js"
 
 const id = "all-surface-session"
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -171,6 +171,7 @@ test("retains a refused new-chat draft, image and template and returns focus for
   const state = await fixture(page, true, true)
   const raw = "  preserve this exact new draft  "
   const editor = input(page)
+  await openHomeTool(page, "任务模板")
   await page.getByTestId("home-dashboard").getByRole("button", { name: /^代码评审/ }).click()
   await editor.fill(raw)
   await pickImage(page, "pending.png")

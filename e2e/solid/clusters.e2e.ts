@@ -82,14 +82,14 @@ async function installFixture(page: Page, baseURL: string | undefined) {
   return { entryUrl, nodes, requests, observed, refuseMembership: (value: boolean) => { refuseMembership = value } }
 }
 
-async function openClusters(page: Page, entryUrl: string, mobile: boolean) {
+async function openClusters(page: Page, entryUrl: string, mobile: boolean, expectWorker = true) {
   await page.goto(entryUrl)
   if (mobile) await button(page.locator("body"), "Menu").click()
   await button(page.locator("body"), "System Settings").click()
   const settings = settingsRoot(page)
   if (mobile) await settings.getByRole("combobox", { name: "System Settings", exact: true }).selectOption("clusters")
   else await button(settings, "Clusters").click()
-  await expect(nodeRow(page, "Remote fixture")).toBeVisible()
+  if (expectWorker) await expect(nodeRow(page, "Remote fixture")).toBeVisible()
   return settings
 }
 
@@ -293,4 +293,52 @@ test("keeps existing private-key secrets masked and clears unsaved replacement c
   await expect(edit).not.toContainText("synthetic-unsaved-password")
   expect(writes()).toHaveLength(1)
   expect(fixture.observed.pageErrors).toEqual([])
+})
+
+test("empty lists explain nodes and clusters beside a single add action each", async ({ page, baseURL, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1000, height: 720 })
+  const fixture = await installFixture(page, baseURL)
+  fixture.nodes.length = 0
+  const settings = await openClusters(page, fixture.entryUrl, isMobile, false)
+  await expect(nodeSection(page).getByText("No nodes yet", { exact: true })).toBeVisible()
+  await expect(settings.getByText(/^Register local/)).toHaveCount(1)
+  await expect(settings.getByText(/SSH secrets are encrypted/)).toBeVisible()
+  for (const [section, hint, action] of [
+    [nodeSection(page), "A node is a machine that runs an agent worker.", "Add node"],
+    [clusterSection(page), "A cluster groups nodes under one name.", "Add cluster"],
+  ] as const) {
+    await expect(section.getByText(hint, { exact: true })).toBeVisible()
+    await expect(button(section, action)).toHaveCount(1)
+    await button(section, action).click()
+    const dialog = page.getByRole("dialog", { name: action, exact: true })
+    await expect(dialog).toBeVisible()
+    await button(dialog, "Cancel").click()
+    await expect(dialog).toBeHidden()
+  }
+  expect(fixture.requests.every(({ method }) => method === "GET")).toBe(true)
+  expect(fixture.observed.pageErrors).toEqual([])
+})
+
+test("pending and failed inventory reads do not claim the lists are empty", async ({ page, baseURL, isMobile }) => {
+  const fixture = await installFixture(page, baseURL)
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/api/v1/bamboo/settings/nodes", async (route) => {
+    await pending
+    await route.fulfill({ status: 409, json: { message: "Inventory unavailable" } })
+  }, { times: 1 })
+  const settings = await openClusters(page, fixture.entryUrl, isMobile, false)
+  const empty = settings.getByText(/^No (nodes|clusters) yet$/)
+  await expect(nodeSection(page).getByText("Loading…")).toBeVisible()
+  await expect(clusterSection(page).getByText("Loading…")).toBeVisible()
+  await expect(empty).toHaveCount(0)
+  release()
+  const error = settings.getByRole("alert")
+  await expect(error).toBeVisible()
+  await expect(empty).toHaveCount(0)
+  await button(error, "Retry").click()
+  await expect(nodeRow(page, "Remote fixture")).toBeVisible()
+  await expect(clusterSection(page).getByText("No clusters yet")).toBeVisible()
+  await expect(empty).toHaveCount(1)
+  await expect(error).toHaveCount(0)
 })

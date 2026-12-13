@@ -6,7 +6,7 @@ import {
   type SideChatQuote, type SideChatSnapshot, type SideChatSource, type SideChatTurn, type SideChatTurnRequest,
 } from "@services/chat/sideChat"
 import { readLocalImage } from "@shared/services/FileOperationsService"
-import type { PendingSideChatIntent } from "@/lib/sideChatIntent"
+import type { PendingSideChatIntent, SideChatFocusRequest } from "@/lib/sideChatIntent"
 import { AssistantMarkdown } from "../../markdown/AssistantMarkdown"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -27,6 +27,9 @@ export type SideChatPaneProps = SourceIdentity & {
   active: boolean
   intent?: PendingSideChatIntent
   onConsumeIntent: (token: number) => void
+  /** Explicit open requests are the only path allowed to focus the composer. */
+  focusRequest?: SideChatFocusRequest
+  onConsumeFocusRequest: (token: number) => void
   onQuoteToMain: (text: string) => void
   onRevealSource: (id: string) => void
   theme?: "light" | "dark"
@@ -89,6 +92,7 @@ function SourcePane(props: { identity: SourceIdentity; options: SideChatPaneProp
   let transcript: HTMLDivElement | undefined
   let tail = true
   let consumed: number | undefined
+  let focused: number | undefined
 
   const alive = () => !lifetime.signal.aborted
   const snapshot = () => source()?.side_chat
@@ -167,12 +171,15 @@ function SourcePane(props: { identity: SourceIdentity; options: SideChatPaneProp
       onConsumeIntent(intent.token)
     },
   )
+  // Only an explicit open may move focus into the composer: a restored session
+  // or a newly revealed tab must keep the caller's navigation intent.
   createEffect(
-    () => [options().active, options().intent?.token] as const,
-    ([active]) => {
-      if (!active) return
-      const frame = requestAnimationFrame(() => { editor?.focus() })
-      return () => cancelAnimationFrame(frame)
+    () => options().focusRequest,
+    (request) => {
+      if (!request || request.token === focused) return
+      focused = request.token
+      requestAnimationFrame(() => { if (editor?.isConnected && options().active) editor.focus({ preventScroll: true }) })
+      options().onConsumeFocusRequest(request.token)
     },
   )
   createEffect(

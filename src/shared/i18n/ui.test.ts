@@ -22,6 +22,79 @@ describe("English UI localization", () => {
     }
   })
 
+  it.each([
+    ["en-US", "Quick task", "Move to category…", "Uncategorized"],
+    ["zh-CN", "快速任务", "移动到分类…", "未分类"],
+    ["zh-TW", "快速任務", "移至分類…", "未分類"],
+    ["ja-JP", "クイックタスク", "カテゴリーに移動…", "未分類"],
+    ["fr-FR", "Tâche rapide", "Déplacer vers une catégorie…", "Sans catégorie"],
+    ["hi-IN", "त्वरित कार्य", "श्रेणी में ले जाएँ…", "बिना श्रेणी"],
+  ] as const)("localizes quick tasks and session categories in %s", async (locale, task, move, none) => {
+    await changeLocale(locale)
+    expect(uiText("quick_task")).toBe(task)
+    expect(uiText("category_move")).toBe(move)
+    expect(uiText("project_category_none")).toBe(none)
+    const name = "Support & 調査 / __new__"
+    const project = "Zenith *"
+    expect(uiText("quick_classified", { name })).toContain(name)
+    expect(uiText("category_drag_preview", { project, name })).toContain(`${project} / ${name}`)
+    expect(uiText("project_category_count", { total: 205 })).toContain("205")
+    const keys = [
+      "close_3fd47edc", "sidebar_session_drag_hint", "sidebar_cross_project_drop_unavailable", "new_session_c57c30bc",
+      "project_browse_categories", "quick_moved", "quick_open", "quick_task", "quick_start", "quick_project",
+      "quick_category", "quick_auto", "quick_classifying", "quick_creating", "quick_classified", "quick_unclassified",
+      "quick_mode_failed", "quick_check_creation", "quick_creation_failed", "quick_category_invalid", "quick_request_changed",
+      "quick_choose_project", "quick_in_category", "quick_unavailable", "category_drag_current", "category_drag_hint",
+      "category_drag_preview", "category_move", "category_new", "category_name", "category_rules", "category_moved",
+      "category_undo", "category_undone", "category_view", "category_conflict", "category_save_failed", "project_category",
+      "project_category_search", "project_category_all", "project_category_none", "project_category_count",
+      "project_category_loading", "project_category_empty", "project_category_session_gone", "project_category_error",
+      "project_category_unsupported", "project_category_matches", "picker_search_projects", "picker_show_more",
+      "no_matching_options_e4a57cc0", "project_actions_4bc7fa27", "session_actions_e6f6d875", "retry_b8784c8d",
+      "save_a3030bf8", "saving_ff509c9b", "unassigned_52496e5a", "unknown_project_9714067d",
+    ] as const
+    for (const key of keys) {
+      const translated = i18n.getResource(locale, "translation", `ui.${key}`)
+      expect(translated, key).toEqual(expect.any(String))
+      // These two short drag labels use the same characters in both Chinese scripts.
+      if (locale === "zh-TW" && key !== "category_drag_current" && key !== "category_drag_preview") {
+        expect(translated, key).not.toBe(uiZhCn[key])
+      }
+      expect(placeholders(translated), key).toEqual(placeholders(uiEnUs[key]))
+      if (locale !== "en-US") expect(translated, key).not.toBe(uiEnUs[key])
+    }
+  })
+
+  it("keeps guest guidance and local role presets usable in every supported locale", async () => {
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      expect(uiText("discussion_guest_local_hint")).toContain(uiText("discussion_add_local_agent"))
+      const instructions = uiText("discussion_guest_agent_instructions", { v0: "[link]" })
+      expect(instructions).toContain("[link]")
+      expect(instructions).toContain("Accept: text/markdown")
+      const roles = ["implementer", "reviewer", "researcher"] as const
+      const labels = roles.map(role => uiText(`discussion_preset_${role}`))
+      expect(new Set([...labels, uiText("discussion_preset_custom")]).size).toBe(4)
+      for (const role of roles) {
+        const value = uiText(`discussion_preset_${role}_role`)
+        expect(value.trim()).not.toBe("")
+        expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(512)
+        if (locale !== "en-US") expect(value).not.toBe(uiEnUs[`discussion_preset_${role}_role`])
+      }
+    }
+  })
+
+  it("localizes startup recovery in every supported language", async () => {
+    const keys = ["startup_failed", "startup_recovery_hint", "startup_reload", "startup_reset_layout", "startup_reset_failed"] as const
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      for (const key of keys) {
+        expect(uiText(key), locale).toBeTruthy()
+        if (locale !== "en-US") expect(uiText(key), locale).not.toBe(uiEnUs[key])
+      }
+    }
+  })
+
   it("localizes model discovery guidance in every supported locale", async () => {
     const keys = [
       "provider_discovery_authentication",
@@ -130,6 +203,35 @@ describe("English UI localization", () => {
     expect(groupChats([{ id: "date", createdAt: new Date("2026-07-06T12:00:00").getTime() }] as Parameters<typeof groupChats>[0], new Date("2026-07-10T12:00:00"))[0].label).toBe("7月6日")
   })
 
+  it("localizes every editable template at selection time and keeps model instructions stable", async () => {
+    await changeLocale("zh-CN")
+    const simplified = TASK_TEMPLATES.map(({ prefill }) => prefill)
+    await changeLocale("en-US")
+    const english = TASK_TEMPLATES.map(({ title, description, prefill, taskPrompt }) => ({ title, description, prefill, taskPrompt }))
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      const drafts = new Set<string>()
+      for (const [index, template] of TASK_TEMPLATES.entries()) {
+        const source = english[index]!
+        const context = `${locale} / ${template.id}`
+        expect(template.taskPrompt, context).toBe(source.taskPrompt)
+        if (template.id === "blank") {
+          expect(template.prefill, context).toBe("")
+          expect(template.taskPrompt, context).toBeUndefined()
+          continue
+        }
+        if (locale === "zh-TW") expect(template.prefill, context).not.toBe(simplified[index])
+        expect(template.prefill.trim(), context).not.toBe("")
+        expect(drafts.has(template.prefill), context).toBe(false)
+        drafts.add(template.prefill)
+        for (const key of ["prefill", "title", "description"] as const) {
+          expect(template[key], context).not.toMatch(/^ui\./)
+          if (locale !== "en-US") expect(template[key], context).not.toBe(source[key])
+        }
+      }
+    }
+  })
+
   it("updates shared labels without translating model prompts or backend diagnostics", async () => {
     const prompt = TASK_TEMPLATES.find((item) => item.taskPrompt)?.taskPrompt
     const diagnostic = "HTTP 429: 后端原始消息; request_id=abc"
@@ -156,9 +258,9 @@ describe("English UI localization", () => {
   })
 
   it.each([
-    ["en-US", "Default", "Bypass", "Auto"],
-    ["zh-CN", "默认", "跳过审批", "自动"],
-    ["zh-TW", "預設", "略過審批", "自動"],
+    ["en-US", "Use policy", "Forced only", "Skip prompts"],
+    ["zh-CN", "按需确认", "仅强制确认", "不再询问"],
+    ["zh-TW", "按需確認", "僅強制確認", "不再詢問"],
     ["ja-JP", "既定", "通常の承認を省略", "自動"],
     ["fr-FR", "Par défaut", "Ignorer les demandes courantes", "Automatique"],
     ["hi-IN", "डिफ़ॉल्ट", "सामान्य अनुरोध छोड़ें", "स्वचालित"],
@@ -170,6 +272,9 @@ describe("English UI localization", () => {
     for (const key of [
       "settings_hint_permissions",
       "default_permissions_for_new_sessions_5ac6c44c",
+      "permission_scope_next",
+      "permission_scope_session",
+      "permission_scope_supervisor",
       "settings_permission_default_effect",
       "settings_permission_bypass_effect",
       "settings_permission_auto_effect",
@@ -217,7 +322,7 @@ describe("English UI localization", () => {
 
   it.each([
     ["en-US", "Unsaved draft", "Saved, window unverified", "Current effective window 72K", "Safety margin (tokens)"],
-    ["zh-CN", "未保存的草稿", "已保存，窗口待确认", "当前生效窗口 72K", "安全余量（Token）"],
+    ["zh-CN", "未保存的草稿", "已保存，容量待确认", "当前容量 72K", "预留空间（Token）"],
     ["zh-TW", "未儲存的草稿", "已儲存，視窗待確認", "目前生效的視窗 72K", "安全餘量（Token）"],
     ["ja-JP", "未保存の下書き", "保存済み・ウィンドウ未確認", "現在の有効ウィンドウ 72K", "安全マージン（トークン）"],
     ["fr-FR", "Brouillon non enregistré", "Enregistré, fenêtre non vérifiée", "Fenêtre effective actuelle 72K", "Marge de sécurité (jetons)"],

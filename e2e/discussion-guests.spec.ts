@@ -50,7 +50,7 @@ test("opens only the guest room, localizes it, and delegates current permissions
       case "/invites":
         expect(request.headers().authorization).toBe("Bearer " + token)
         expect(request.postDataJSON()).toEqual({ permissions: expectedDelegation })
-        return route.fulfill({ status: 201, json: { code: delegated, expires_at: "2026-12-05T04:30:00Z" } })
+        return route.fulfill({ status: 201, json: { code: delegated, expires_at: new Date(Date.now() + 30 * 60_000).toISOString() } })
       case "/messages": {
         expect(request.headers().authorization).toBe("Bearer " + token)
         if (revoked) return route.fulfill({ status: 401, json: {} })
@@ -122,6 +122,10 @@ test("opens only the guest room, localizes it, and delegates current permissions
   await expect(invite.getByRole("textbox", { name: "邀请链接" })).toHaveValue(
     new URL("/?discussion=guest#room=" + room + "&code=" + delegated, page.url()).href,
   )
+  // Check after the dialog has processed both the disabled submit and the replacement link.
+  await page.evaluate(async () => {
+    for (let frame = 0; frame < 4; frame++) await new Promise(resolve => requestAnimationFrame(resolve))
+  })
   await expect(invite.getByRole("textbox", { name: "邀请链接" })).toBeFocused()
   await page.keyboard.press("Escape")
   await expect(invite).toBeHidden()

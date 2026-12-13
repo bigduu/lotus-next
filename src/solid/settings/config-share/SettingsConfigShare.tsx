@@ -1,22 +1,55 @@
-import { createUniqueId, For, Show } from "solid-js"
+import { createMemo, createUniqueId, For, Show } from "solid-js"
 import { MAX_SHARE_PASSPHRASE_BYTES, MAX_SHARE_STRING_BYTES } from "@shared/types/configShare"
+import { PROVIDER_LABELS } from "@shared/types/providerConfig"
 import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 import { createConfigShare, toggle, type PreviewRow } from "./createConfigShare"
 
 type ConfigShare = ReturnType<typeof createConfigShare>
 
-function Check(props: { label: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
-  return <label class="flex items-center gap-2 text-sm">
+function Check(props: { label: string; title?: string; checked: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
+  return <label title={props.title} class="flex items-center gap-2 text-sm [overflow-wrap:anywhere]">
     <input type="checkbox" checked={props.checked} disabled={props.disabled}
       onChange={(event) => props.onChange(event.currentTarget.checked)} />
     {props.label}
   </label>
 }
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 function ExportSettings(props: { id: string; share: ConfigShare }) {
   const { share, id } = props
   const { text, inventory, selection, locked, includeSecrets, choose } = share
+  // Match SettingsProviders even when the server changes the inventory order.
+  const providers = createMemo(() => [...(inventory()?.providers ?? [])].sort((a, b) => a.id.localeCompare(b.id)))
+  const providerNames = createMemo(() => {
+    const groups = new Map<string, { id: string; providerType: string }[]>()
+    for (const { id, label, type } of providers()) {
+      const providerType = PROVIDER_LABELS[type] ?? type
+      const normalized = label.trim().replace(/\s+/g, " ")
+      const name = normalized && !uuid.test(normalized) ? normalized : providerType
+      const group = groups.get(name) ?? []
+      group.push({ id, providerType })
+      groups.set(name, group)
+    }
+    const names = new Map<string, string>()
+    const reserved = new Set(groups.keys())
+    for (const [name, group] of groups) {
+      group.forEach(({ id, providerType }, index) => {
+        if (group.length === 1) { names.set(id, name); return }
+        const context = text("provider_switch_duplicate_context", { providerType, index: index + 1, count: group.length })
+        const candidate = `${name} (${context})`
+        let display = candidate
+        // A literal provider name can already include the generated suffix.
+        for (let n = 2; reserved.has(display); n++) display = `${candidate} #${n}`
+        reserved.add(display)
+        names.set(id, display)
+      })
+    }
+    return names
+  })
+  const providerName = (id: string) => providerNames().get(id) ?? text("provider_9e218722")
+  const providerTitle = (id: string) => text("share_provider_id", { id })
   return <section class="space-y-3 rounded-lg border p-3" aria-labelledby={`${id}-export`}>
     <h3 id={`${id}-export`} class="font-medium">{text("share_export_title")}</h3>
     <p class="text-xs text-muted-foreground">{text("share_selection_hint")}</p>
@@ -24,8 +57,8 @@ function ExportSettings(props: { id: string; share: ConfigShare }) {
     <Show when={!share.loading()} fallback={<p>{text("share_loading")}</p>}>
       <fieldset disabled={locked() || !inventory()} class="space-y-3">
         <legend class="mb-2 text-sm font-medium">{text("share_providers")}</legend>
-        <For each={inventory()?.providers}>{(provider) => <div class="space-y-2 rounded border p-2">
-          <Check label={`${provider.label} (${provider.id})`} checked={selection().providers.includes(provider.id)}
+        <For each={providers()}>{(provider) => <div class="space-y-2 rounded border p-2">
+          <Check label={providerName(provider.id)} title={providerTitle(provider.id)} checked={selection().providers.includes(provider.id)}
             onChange={(checked) => share.chooseProvider(provider.id, checked)} />
           <div class="ml-5 flex flex-wrap gap-4">
             <Check label={text("share_include_base_url")} checked={selection().provider_base_urls.includes(provider.id)}
@@ -40,14 +73,15 @@ function ExportSettings(props: { id: string; share: ConfigShare }) {
       <fieldset disabled={locked() || !inventory()} class="space-y-2">
         <legend class="mb-2 text-sm font-medium">{text("share_scenarios")}</legend>
         <For each={inventory()?.scenarios}>{(item) =>
-          <Check label={`${item.name}: ${item.provider} / ${item.model}`} checked={selection().scenarios.includes(item.name)}
+          <Check label={`${item.name}: ${providerName(item.provider)} · ${item.model}`} title={providerTitle(item.provider)} checked={selection().scenarios.includes(item.name)}
             onChange={(checked) => choose({
               ...selection(), scenarios: toggle(selection().scenarios, item.name, checked),
               providers: checked ? toggle(selection().providers, item.provider, true) : selection().providers,
             })} />
         }</For>
         <For each={inventory()?.subagent_models}>{(item) =>
-          <Check label={`${text("share_subagent")}: ${item.name} / ${item.model}`} checked={selection().subagent_models.includes(item.name)}
+          <Check label={`${text("share_subagent")}: ${item.name} / ${providerName(item.provider)} · ${item.model}`}
+            title={providerTitle(item.provider)} checked={selection().subagent_models.includes(item.name)}
             onChange={(checked) => choose({
               ...selection(), subagent_models: toggle(selection().subagent_models, item.name, checked),
               providers: checked ? toggle(selection().providers, item.provider, true) : selection().providers,

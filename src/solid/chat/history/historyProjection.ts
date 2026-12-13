@@ -88,7 +88,14 @@ export type TurnCollapseItem = {
   durationMs?: number
   totalTokens?: number
 }
-export type RenderItem = { kind: "msg"; m: Message; streaming?: boolean; totalTokens?: number } | ProcessItem
+export type RenderItem = {
+  kind: "msg"
+  m: Message
+  streaming?: boolean
+  totalTokens?: number
+  /** Only the recorded answer owns shortcuts to its folded activity. */
+  resultSources?: Message[][]
+} | ProcessItem
 export type DisplayItem = RenderItem | TurnCollapseItem
 
 function appendProcessPart(items: RenderItem[], key: string, part: ProcessPart): ProcessItem {
@@ -264,6 +271,9 @@ export function buildDisplayItems(
     })
     if (commands.length) keptNotices.set(first, commands)
     const folded = middle.filter((item) => !commands.includes(item))
+    const resultSources = folded.flatMap(item => item.kind !== "process" ? [] :
+      item.parts.flatMap(part => part.kind === "tools" ? [part.items] : []))
+    if (resultSources.length) replacements.set(summary, { ...conclusion, resultSources })
     const finishedAt = stats?.completedAt ? Date.parse(stats.completedAt)
       : isCompletedAnswerHandoff(message) ? null : itemTimestamp(conclusion)
     replacements.set(first, {

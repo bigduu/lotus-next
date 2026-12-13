@@ -16,6 +16,7 @@ import { MetricOverview } from "./MetricOverview"
 import { MemoryTrend, TokenTrend } from "./MetricTimeline"
 import { SessionsTable } from "./SessionsTable"
 import { SyncMismatchBreakdown } from "./SyncMismatchBreakdown"
+import { ThresholdSweepCard } from "./ThresholdSweepCard"
 import { UsageBreakdown } from "./UsageBreakdown"
 
 const PRESETS = [
@@ -63,7 +64,7 @@ export function SettingsMetrics() {
       days: start ? Math.min(inclusiveDayCount(start, end || todayString()), 365) : 7,
     }
   })
-  const { data, errors, sectionStatus, refreshing, lastUpdated, refresh } = createMetricsDashboard(filters)
+  const { data, sweep, errors, sectionStatus, refreshing, lastUpdated, refresh } = createMetricsDashboard(filters)
   const noData = () => <p class="text-xs text-muted-foreground">{uiText("no_data_yet_497c8569")}</p>
 
   const modelItems = createMemo<BarListItem[]>(() => {
@@ -185,6 +186,8 @@ export function SettingsMetrics() {
         <MetricPanel title={uiText("usage_breakdown_38f4c70c")} status={sectionStatus("usage")} placeholder={<Skeleton class="h-32 rounded-lg" />}>
           <Show when={data().usage} fallback={noData()}>{(usage) => <UsageBreakdown usage={usage()} />}</Show>
         </MetricPanel>
+
+        <ThresholdSweepCard state={sweep()} />
 
         <MetricPanel title={uiText("forward_endpoint_distribution_by_requests_afb001e2")} status={sectionStatus("forwardEndpoints")} placeholder={<Skeleton class="h-24 rounded-lg" />}>
           <ForwardEndpointsList entries={data().forwardEndpoints} />

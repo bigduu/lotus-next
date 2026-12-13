@@ -22,6 +22,7 @@ interface Props {
   unread: boolean
   busy: boolean
   running: boolean
+  activityUnconfirmed?: boolean
   disabled: boolean
   onSelect: () => void
   onRename: (id: string, title: string) => void | Promise<void>
@@ -47,7 +48,8 @@ export function SupervisorEntry(props: Props) {
 
   const title = () => props.chat?.title?.trim() || "Supervisor"
   const failed = () => !!props.chat && !props.running && props.chat.lastRunStatus === "error"
-  const status = () => props.running ? text("running_1f0eb99b") : props.unread ? text("unread_messages_519491f4") : ""
+  const status = () => props.running ? text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")
+    : props.unread ? text("unread_messages_519491f4") : ""
   const focusMenu = () => menuTrigger?.focus({ preventScroll: true })
   const changeMenu = (open: boolean) => {
     setMenuOpen(open)
@@ -115,18 +117,20 @@ export function SupervisorEntry(props: Props) {
     </Dialog>
 
   return <>
-    <div class="mb-2">
+    <div class="mb-1">
       <div class={cn("flex select-none items-center rounded-md", props.active && "bg-sidebar-accent")}
+        style={props.active ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
         onContextMenu={openContext} onKeyDown={(event) => {
           if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openContext(event)
         }}>
         <Button type="button" variant="ghost" aria-current={props.active ? "page" : undefined}
+          title={text("supervisor_entry_description")}
           aria-describedby={`${descriptionId} ${statusId}${failed() ? ` ${failureId}` : ""}`}
           aria-busy={props.busy ? "true" : undefined} disabled={props.disabled}
           class={cn("min-w-0 flex-1 justify-start gap-2", props.unread && "font-semibold")} onClick={props.onSelect}>
           <span class="flex size-4 shrink-0 items-center justify-center">
             <Show when={props.running} fallback={<CircleDot class="size-4" aria-hidden="true" />}>
-              <SessionRunningIndicator />
+              <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             </Show>
           </span>
           <span class="min-w-0 flex-1 truncate text-left" title={title()}>{title()}</span>
@@ -143,11 +147,13 @@ export function SupervisorEntry(props: Props) {
         </Button>
         <span id={statusId} class="sr-only">{status()}</span>
         <Show when={failed()}><span id={failureId} class="sr-only">{text("session_last_run_failed_hint")}</span></Show>
-        <Button type="button" variant="ghost" size="icon" class="mr-1 size-8 shrink-0 text-muted-foreground"
-          aria-label={text("supervisor_rename")} title={text("supervisor_rename")} aria-haspopup="dialog"
-          disabled={!props.chat || props.disabled} onClick={(event) => openRename(event.currentTarget)}>
-          <Pencil class="size-3.5" aria-hidden="true" />
-        </Button>
+        <Show when={props.chat}>
+          <Button type="button" variant="ghost" size="icon" class="mr-1 size-8 shrink-0 text-muted-foreground"
+            aria-label={text("supervisor_rename")} title={text("supervisor_rename")} aria-haspopup="dialog"
+            disabled={props.disabled} onClick={(event) => openRename(event.currentTarget)}>
+            <Pencil class="size-3.5" aria-hidden="true" />
+          </Button>
+        </Show>
         <DropdownMenu modal={false} open={menuOpen()} onOpenChange={changeMenu} placement="bottom-end">
           <DropdownMenuTrigger ref={(node: HTMLButtonElement) => { menuTrigger = node }}
             aria-haspopup="menu" aria-label={text("session_actions_e6f6d875")} disabled={props.disabled}
@@ -173,7 +179,7 @@ export function SupervisorEntry(props: Props) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      <p id={descriptionId} class="px-3 pb-1 text-xs leading-relaxed text-muted-foreground">{text("supervisor_entry_description")}</p>
+      <p id={descriptionId} class={props.active ? "px-3 pb-1 text-xs leading-5 text-muted-foreground" : "sr-only"}>{text("supervisor_entry_description")}</p>
     </div>
     <Dialog open={surface() === "rename"} onOpenChange={(open) => { if (!open && !saving()) setSurface(null) }}>
       <DialogContent dismissable={!saving()} class="pointer-events-auto! z-[60]"

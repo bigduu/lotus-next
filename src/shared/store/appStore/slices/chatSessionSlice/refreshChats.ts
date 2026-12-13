@@ -5,6 +5,7 @@ import {
   type ListSessionsResponse,
   type SessionSummary,
 } from "@services/chat/AgentService";
+import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants";
 import { debugLog } from "@shared/utils/debugFlags";
 import { ChatItem } from "@shared/types/chat";
 import type { AppState } from "../../";
@@ -78,6 +79,13 @@ export async function listAllSessionPages(
         }
         if (query.root_session_id && session.root_session_id !== query.root_session_id) {
           throw new Error("Session list returned a row from another root tree");
+        }
+        if (query.project_id !== undefined && session.project_id !== query.project_id) {
+          throw new Error("Session list returned a row from another Project");
+        }
+        if ((query.category !== undefined && session.category !== query.category)
+          || (query.uncategorized && session.category !== null)) {
+          throw new Error("Session list returned a row outside the selected category");
         }
         if (sessionsById.has(session.id)) {
           snapshotChanged = true;
@@ -311,8 +319,16 @@ function sessionListUpdate(
         } : {}),
       };
 
+      // The index has no metadata revision. A slow page must not undo a
+      // newer category receipt, especially an explicit clear.
+      const sameBirth = prev.createdAtExact === c.createdAtExact;
+      const keepCategory = sameBirth && prev.categoryUpdatedAt &&
+        (!c.categoryUpdatedAt || compareRfc3339Instants(prev.categoryUpdatedAt, c.categoryUpdatedAt) >= 0);
       const mergedChat: ChatItem = {
         ...c,
+        category: keepCategory ? prev.category : c.category,
+        categoryUpdatedAt: keepCategory ? prev.categoryUpdatedAt : c.categoryUpdatedAt,
+        categoryRevision: sameBirth ? prev.categoryRevision : undefined,
         // `title` and `titleVersion` are deliberately omitted here —
         // version-based precedence below (`...titleFields`) is the source of truth
         // for those two fields, overriding the `updatedAt`-based logic.
@@ -545,6 +561,7 @@ export async function executeRefreshChats(set: ChatSliceSet, get: () => AppState
   }
 
   debugLog("[ChatSlice]", "refreshChats.start", {});
+  const pendingActivityRefresh = get().pendingSessionActivityRefresh;
   refreshChatsState.inFlight = (async () => {
     try {
       const sessions = await listAllSessionPages({
@@ -555,7 +572,14 @@ export async function executeRefreshChats(set: ChatSliceSet, get: () => AppState
         count: sessions.length,
         runningCount: sessions.filter((session) => session.is_running).length,
       });
-      applySessionsList(sessions, set, { kind: "roots" });
+      if (get().pendingSessionActivityRefresh !== pendingActivityRefresh) return;
+      const update = sessionListUpdate(sessions, { kind: "roots" });
+      set((state) => {
+        const next = update(state);
+        return pendingActivityRefresh && state.agentAvailability === true
+          ? { ...next, pendingSessionActivityRefresh: null }
+          : next;
+      });
       get().reconcileSessionPermissionModes(sessions);
     } catch (error) {
       console.error("[ChatSlice] Failed to refresh sessions:", error);
@@ -581,7 +605,9 @@ export function executeForcedRefreshChats(set: ChatSliceSet, get: () => AppState
   });
   refreshChatsState.forcedPromise = (async () => {
     if (refreshChatsState.inFlight) {
-      await refreshChatsState.inFlight;
+      // The original caller gets the old failure. A forced refresh still
+      // needs its own read after the old request settles.
+      try { await refreshChatsState.inFlight; } catch { /* Refresh below. */ }
     }
     await executeRefreshChats(set, get);
   })().finally(() => {

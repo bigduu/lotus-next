@@ -11,6 +11,7 @@ import { validateProviderBaseUrl, type ProviderBaseUrlIssue } from "@services/co
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isMaskedSecret } from "@/lib/maskedSettingsValue"
 import { VENDOR_PRESETS } from "@/lib/providerPresets"
+import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
@@ -73,6 +74,15 @@ export function InstanceEditor(props: InstanceEditorProps) {
     return models ? { ...initial, runtimeModels: [...models] } : initial
   })
   const [draft, setDraft] = createSignal(initial)
+  watchProviderDraft(() => {
+    const current = draft()
+    return (Object.keys(current) as (keyof Draft)[]).some((key) => {
+      if (key === "runtimeModels" || key === "modelCapabilities") {
+        return JSON.stringify(initial[key]) !== JSON.stringify(current[key])
+      }
+      return initial[key] !== current[key]
+    })
+  })
   const [advanced, setAdvanced] = createSignal(!!initial.requestOverridesJson || !!initial.responsesOnlyModels ||
     initial.fastModel !== null || initial.visionModel !== null)
   const [saving, setSaving] = createSignal(false)
@@ -190,71 +200,76 @@ export function InstanceEditor(props: InstanceEditorProps) {
   ))
 
   return (
-    <section aria-labelledby={titleId} class="space-y-2.5 rounded-lg border bg-muted/30 p-3">
+    <section aria-labelledby={titleId} class="connection-editor space-y-4 rounded-2xl bg-background p-4">
       <h3 id={titleId} ref={(element) => { heading = element }} tabindex={-1}
         class="w-fit max-w-full break-words rounded-sm text-sm font-semibold">
         {props.instance
           ? text("provider_editor_edit_heading", { name: props.instance.label.trim() || PROVIDER_LABELS[props.instance.type] })
           : text("provider_editor_add_heading")}
       </h3>
-      <fieldset disabled={locked()} aria-busy={saving() ? "true" : undefined} class="min-w-0 space-y-2.5">
-        <div>
-          <span id={presetHintId} class="mb-1 block text-xs text-muted-foreground">
-            {text("vendor_preset_form_hint")}
-          </span>
-          <Select label={text("vendor_preset_65edf224")} class="w-full" value={presetId() || UNSET} disabled={locked()}
-            onValueChange={applyPreset} describedBy={presetHintId}
-            options={[
-              { value: UNSET, label: text("no_preset_64c25942") },
-              ...VENDOR_PRESETS.map((entry) => ({
-                value: entry.id, label: entry.label, disabled: edit() && entry.provider_type !== type(),
-              })),
-            ]} />
-          <Show when={preset()?.note}><span class="mt-1 block text-xs text-muted-foreground">{preset()?.note}</span></Show>
-        </div>
+      <fieldset disabled={locked()} aria-busy={saving() ? "true" : undefined} class="min-w-0 space-y-3">
+        <div class="connection-fields">
+          <div>
+            <span class="mb-1 block text-xs text-muted-foreground" title={text("vendor_preset_form_hint")}>
+              {text("vendor_preset_65edf224")}
+            </span>
+            <span id={presetHintId} class="sr-only">{text("vendor_preset_form_hint")}</span>
+            <Select label={text("vendor_preset_65edf224")} class="w-full" value={presetId() || UNSET} disabled={locked()}
+              onValueChange={applyPreset} describedBy={presetHintId}
+              options={[
+                { value: UNSET, label: text("no_preset_64c25942") },
+                ...VENDOR_PRESETS.map((entry) => ({
+                  value: entry.id, label: entry.label, disabled: edit() && entry.provider_type !== type(),
+                })),
+              ]} />
+            <Show when={preset()?.note}><span class="mt-1 block text-xs text-muted-foreground">{preset()?.note}</span></Show>
+          </div>
 
-        <div>
-          <span class="mb-1 block text-xs text-muted-foreground">
-            {text("type_ba40014f")}{edit() ? text("cannot_be_changed_after_creation_0f2775dc") : ""}
-          </span>
-          <Select selectOnly label={text("provider_type_6c9c029c")} class="w-full" value={type()} disabled={edit() || locked()}
-            options={(edit() ? [type()] : PROVIDER_KINDS).map((value) => ({ value, label: PROVIDER_LABELS[value] ?? value }))}
-            onValueChange={(value) => {
-              if (locked()) return
-              setPresetId("")
-              patch({ type: value as NewProviderKind })
-            }} />
-        </div>
-
-        <Field label={text("name_d44e9b3d")} value={draft().label} onChange={changeName}
-          placeholder={text("e_g_my_c85274e7", { v0: PROVIDER_LABELS[type()] })} />
-        <div class="flex items-center justify-between rounded-md border bg-background px-2.5 py-2">
-          <span class="text-sm">{text("enable_this_instance_271435c3")}</span>
-          <Switch aria-label={text("enable_this_instance_271435c3")} checked={draft().enabled} disabled={locked()}
-            onCheckedChange={(enabled) => patch({ enabled })} />
-        </div>
-        <Field label="API Key" type="password" value={draft().apiKey} onChange={(apiKey) => patch({ apiKey })}
-          placeholder={hasStoredKey() ? text("configured_leave_blank_to_keep_f3805ede") : KEY_PLACEHOLDER[type()]} />
-        <div>
-          <label class="block">
-            <span class="mb-1 block text-xs text-muted-foreground">{text("base_url_optional_0ae73047")}</span>
-            <Input ref={(input) => { baseUrlInput = input }} inputmode="url"
-              value={draft().baseUrl} placeholder={baseUrlPlaceholder()}
-              aria-invalid={baseUrlIssue() ? "true" : undefined}
-              aria-describedby={baseUrlIssue() ? `${baseUrlId}-error` : undefined}
-              onInput={(event) => {
+          <div>
+            <span class="mb-1 block text-xs text-muted-foreground">
+              {text("type_ba40014f")}{edit() ? text("cannot_be_changed_after_creation_0f2775dc") : ""}
+            </span>
+            <Select selectOnly label={text("provider_type_6c9c029c")} class="w-full" value={type()} disabled={edit() || locked()}
+              options={(edit() ? [type()] : PROVIDER_KINDS).map((value) => ({ value, label: PROVIDER_LABELS[value] ?? value }))}
+              onValueChange={(value) => {
                 if (locked()) return
-                setBaseUrlIssue(undefined)
-                patch({ baseUrl: event.currentTarget.value })
+                setPresetId("")
+                patch({ type: value as NewProviderKind })
               }} />
-          </label>
-          <Show when={baseUrlIssue()}>{(issue) => (
-            <p id={`${baseUrlId}-error`} role="alert" class="mt-1 text-xs text-destructive">
-              {text(BASE_URL_ISSUE_MESSAGES[issue()])}
-            </p>
-          )}</Show>
+          </div>
         </div>
-
+        <div class="connection-fields">
+          <Field label={text("name_d44e9b3d")} value={draft().label} onChange={changeName}
+            placeholder={text("e_g_my_c85274e7", { v0: PROVIDER_LABELS[type()] })} />
+          <div class="flex items-center justify-between rounded-md border bg-background px-2.5 py-2">
+            <span class="text-sm">{text("enable_this_instance_271435c3")}</span>
+            <Switch aria-label={text("enable_this_instance_271435c3")} checked={draft().enabled} disabled={locked()}
+              onCheckedChange={(enabled) => patch({ enabled })} />
+          </div>
+        </div>
+        <div class="connection-fields">
+          <Field label="API Key" type="password" value={draft().apiKey} onChange={(apiKey) => patch({ apiKey })}
+            placeholder={hasStoredKey() ? text("configured_leave_blank_to_keep_f3805ede") : KEY_PLACEHOLDER[type()]} />
+          <div>
+            <label class="block">
+              <span class="mb-1 block text-xs text-muted-foreground">{text("base_url_optional_0ae73047")}</span>
+              <Input ref={(input) => { baseUrlInput = input }} inputmode="url"
+                value={draft().baseUrl} placeholder={baseUrlPlaceholder()}
+                aria-invalid={baseUrlIssue() ? "true" : undefined}
+                aria-describedby={baseUrlIssue() ? `${baseUrlId}-error` : undefined}
+                onInput={(event) => {
+                  if (locked()) return
+                  setBaseUrlIssue(undefined)
+                  patch({ baseUrl: event.currentTarget.value })
+                }} />
+            </label>
+            <Show when={baseUrlIssue()}>{(issue) => (
+              <p id={`${baseUrlId}-error`} role="alert" class="mt-1 text-xs text-destructive">
+                {text(BASE_URL_ISSUE_MESSAGES[issue()])}
+              </p>
+            )}</Show>
+          </div>
+        </div>
         <Show when={type() === "bodhi"}>
           <div>
             <span class="mb-1 block text-xs text-muted-foreground">{text("upstream_target_optional_df6cf793")}</span>
@@ -289,15 +304,6 @@ export function InstanceEditor(props: InstanceEditorProps) {
         <EditableModelCombobox label={text("default_model_optional_d2c2a9cc")}
           value={draft().model} onChange={(model) => patch({ model })} models={defaultModelOptions()} disabled={locked()}
           placeholder={preset()?.suggested_models.join(", ") ?? "glm-5.2"} />
-        <div>
-          <span class="mb-1 block text-xs text-muted-foreground">{text("reasoning_level_optional_2191ceaa")}</span>
-          <Select label={text("reasoning_level_optional_2191ceaa")} class="w-full"
-            value={draft().reasoningEffort || UNSET} disabled={locked()}
-            onValueChange={(value) => patch({ reasoningEffort: value === UNSET ? "" : value })}
-            options={[{ value: UNSET, label: text("default_unspecified_1c38331c") },
-              ...REASONING.map(([value, label]) => ({ value, label: text(label) }))]} />
-        </div>
-
         <button type="button" aria-expanded={advanced() ? "true" : "false"}
           onClick={() => setAdvanced((value) => !value)}
           class="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
@@ -306,6 +312,14 @@ export function InstanceEditor(props: InstanceEditorProps) {
         </button>
         <Show when={advanced()}>
           <div class="space-y-2.5">
+            <div>
+              <span class="mb-1 block text-xs text-muted-foreground">{text("reasoning_level_optional_2191ceaa")}</span>
+              <Select label={text("reasoning_level_optional_2191ceaa")} class="w-full"
+                value={draft().reasoningEffort || UNSET} disabled={locked()}
+                onValueChange={(value) => patch({ reasoningEffort: value === UNSET ? "" : value })}
+                options={[{ value: UNSET, label: text("default_unspecified_1c38331c") },
+                  ...REASONING.map(([value, label]) => ({ value, label: text(label) }))]} />
+            </div>
             <Show when={draft().fastModel !== null || draft().visionModel !== null}>
               <fieldset class="space-y-2 rounded-md border p-2.5">
                 <legend class="px-1 text-xs font-medium">{text("runtime_models_legacy_assignments")}</legend>
@@ -334,22 +348,21 @@ export function InstanceEditor(props: InstanceEditorProps) {
                 placeholder='{"common":{"headers":{"X-Custom":"value"}}}'
                 onInput={(event) => patch({ requestOverridesJson: event.currentTarget.value })} />
             </label>
+            <Show when={typeof litellmWireTypes() === "boolean"}>
+              <fieldset class="rounded-md border p-2.5">
+                <legend class="px-1 text-xs font-medium">{text("provider_experiments")}</legend>
+                <div class="flex items-start justify-between gap-3">
+                  <div class="min-w-0 space-y-1">
+                    <label for={litellmId} class="block text-sm font-medium">{text("provider_experiments_litellm")}</label>
+                    <p id={`${litellmId}-hint`} class="text-xs text-muted-foreground">{text("provider_experiments_litellm_hint")}</p>
+                  </div>
+                  <Switch id={litellmId} aria-describedby={`${litellmId}-hint`} disabled={locked()}
+                    checked={draft().litellmWireTypes ?? litellmWireTypes()}
+                    onCheckedChange={(checked) => patch({ litellmWireTypes: checked === litellmWireTypes() ? undefined : checked })} />
+                </div>
+              </fieldset>
+            </Show>
           </div>
-        </Show>
-
-        <Show when={typeof litellmWireTypes() === "boolean"}>
-          <fieldset class="rounded-md border p-2.5">
-            <legend class="px-1 text-xs font-medium">{text("provider_experiments")}</legend>
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0 space-y-1">
-                <label for={litellmId} class="block text-sm font-medium">{text("provider_experiments_litellm")}</label>
-                <p id={`${litellmId}-hint`} class="text-xs text-muted-foreground">{text("provider_experiments_litellm_hint")}</p>
-              </div>
-              <Switch id={litellmId} aria-describedby={`${litellmId}-hint`} disabled={locked()}
-                checked={draft().litellmWireTypes ?? litellmWireTypes()}
-                onCheckedChange={(checked) => patch({ litellmWireTypes: checked === litellmWireTypes() ? undefined : checked })} />
-            </div>
-          </fieldset>
         </Show>
       </fieldset>
       <Show when={error()}><p role="alert" class="text-xs text-destructive">{error()}</p></Show>

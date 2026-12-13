@@ -4,6 +4,7 @@ import type { DiscussionGuest, DiscussionInvite, DiscussionPermissions } from ".
 export const DISCUSSIONS_FEATURE = "agent_discussions_v1"
 export const DISCUSSION_MULTI_MENTIONS_FEATURE = "agent_discussion_multi_mentions_v1"
 export const DISCUSSION_PARTICIPATION_FEATURE = "agent_discussion_participation_v1"
+export const DISCUSSION_MANAGEMENT_FEATURE = "agent_discussion_management_v1"
 export const DISCUSSION_ACTIVITY_FEATURE = "agent_discussion_activity_v1"
 
 export interface DiscussionMember {
@@ -26,7 +27,21 @@ export interface DiscussionSessionLink {
   auto_participate?: boolean
 }
 
+export interface DiscussionPlacement {
+  project_id: string
+  section_id: string | null
+}
+
+export type DiscussionOperation =
+  | { action: "rename"; title: string }
+  | { action: "move"; placement: DiscussionPlacement; project_revision: number }
+  | { action: "archive" | "restore" }
+  | { action: "delete"; confirm_title: string }
+
 export interface DiscussionBinding {
+  revision?: number
+  archived?: boolean
+  placement?: DiscussionPlacement | null
   group_id: string
   title: string
   member: DiscussionMember
@@ -116,6 +131,10 @@ export function discussionServerOrigin(): string {
 }
 
 export const discussionsService = {
+  archived: (signal?: AbortSignal) => apiClient.getOnce<DiscussionBinding[]>("discussions/archived", { signal }),
+  manage: (binding: DiscussionBinding, operation: DiscussionOperation) =>
+    apiClient.postOnce<DiscussionBinding | null>(groupPath(binding.group_id) + "/manage",
+      { revision: binding.revision, operation }),
   inviteGuest: (id: string, permissions: DiscussionPermissions) =>
     apiClient.postOnce<DiscussionInvite>(groupPath(id) + "/guest-invites", { permissions }),
   guests: (id: string, signal: AbortSignal) =>

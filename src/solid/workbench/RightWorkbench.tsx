@@ -1,10 +1,10 @@
 import { useTabsContext, type TabsContextValue } from "@kobalte/core/tabs"
-import { createContext, createEffect, createMemo, createSignal, For, onSettled, Show, useContext, type Accessor } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, For, Loading, onCleanup, onSettled, Show, useContext, type Accessor } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { DragDropManager } from "@dnd-kit/dom"
 import { isSortable, Sortable } from "@dnd-kit/dom/sortable"
 import { hideOthers } from "aria-hidden"
-import { ArrowLeft, Bot, ChevronDown, FileDiff, Globe2, GripVertical, ListChecks, MessageSquare, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
+import { ArrowLeft, Bot, ChevronDown, FileDiff, Globe2, GripVertical, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
 
 import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancellation"
 import { workbenchSensors } from "@/lib/workbench/workbenchSensors"
@@ -19,6 +19,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "../ui/dropdown-menu"
 import { DialogLayerMount } from "../ui/layer-scope"
+import { revealPanel } from "../ui/panelMotion"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip"
 
@@ -41,6 +42,8 @@ interface WorkbenchSurfaceProps {
   getCurrentFocusScope?: () => string | null
   docked?: boolean
   expanded?: boolean
+  onToggleExpanded?: () => void
+  onRestore?: () => void
   visible?: boolean
   pageVisible?: boolean
   interactionSuspended?: boolean
@@ -62,7 +65,8 @@ export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "childr
   subagents: JSX.Element
   sideChat?: JSX.Element
   sideChatEnabled?: boolean
-  taskDag?: JSX.Element
+  // Checking availability in the tool menu must not instantiate a graph.
+  taskDag?: () => JSX.Element
   work?: JSX.Element
   workEnabled?: boolean
   browserEnabled?: boolean
@@ -79,22 +83,22 @@ const toolEntries = [
   { id: "side-chat", label: "side_chat_title", description: "side_chat_description", icon: MessageSquare },
   { id: "work", label: "supervisor_work_tab", description: "supervisor_work_description", icon: ListChecks },
   { id: "inspector", label: "inspector_fc48a7f2", description: "view_current_session_ea4cbea5", icon: SlidersHorizontal },
-  { id: "review", label: null, description: "view_file_changes_93cce2ed", icon: FileDiff },
+  { id: "review", label: "workbench_review", description: "view_file_changes_93cce2ed", icon: FileDiff },
   { id: "browser", label: "browser_e19c3b9e", description: "enter_a_url_to_open_0d932314", icon: Globe2 },
   { id: "subagents", label: "subagent_workbench_tab", description: "subagent_workbench_description", icon: Bot },
   { id: "task-dag", label: "session_task_dag_title", description: "session_task_dag_description", icon: Workflow },
 ] as const satisfies readonly {
   id: RightWorkbenchTab
-  label: WorkbenchTextKey | null
+  label: WorkbenchTextKey
   description: WorkbenchTextKey
   icon: typeof Bot
 }[]
 
-const nameOf = (entry: typeof toolEntries[number], text: UiText) => entry.label ? text(entry.label) : "Review"
+const nameOf = (entry: typeof toolEntries[number], text: UiText) => text(entry.label)
 const entryFor = (id: RightWorkbenchTab) => toolEntries.find((entry) => entry.id === id)!
-const triggerClass = "h-full min-w-0 flex-1 justify-start bg-transparent px-2 feedback-motion"
+const triggerClass = "h-full min-w-0 flex-1 justify-start gap-1.5 bg-transparent px-1 text-xs feedback-motion"
 const triggerStyle = { "background-color": "transparent", "border-color": "transparent", "box-shadow": "none", "outline-width": "2px" }
-const closeClass = "mr-1 flex size-6 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+const closeClass = "flex size-6 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
 
 const WorkbenchScope = createContext<{
   drag: Accessor<DragRef>
@@ -150,6 +154,34 @@ export function RightWorkbenchSurface(props: WorkbenchSurfaceProps) {
     },
   )
 
+  // A non-modal collapse hides the pane while focus is still inside it, so the
+  // browser drops focus to the body. Modal dismissal returns to its own opener
+  // above; the docked pane hands focus back to the launcher that owns it.
+  const returnDockedFocus = (element: HTMLElement | undefined) => {
+    const scope = props.focusScopeKey
+    const currentScope = props.getCurrentFocusScope
+    const frame = requestAnimationFrame(() => {
+      if (!pageVisible() || modal() || (currentScope && currentScope() !== scope)) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== document.body && !element?.contains(active)) return
+      const launcher = document.querySelector<HTMLElement>('[aria-controls="right-workbench"]')
+      if (canRestoreFocus(launcher)) launcher.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }
+  createEffect(() => ({ open: visible(), modal: modal(), element: panel() }), (state, previous) => {
+    if (!previous?.open || state.open || previous.modal) return
+    return returnDockedFocus(state.element)
+  })
+  onCleanup(() => {
+    // The pane can be removed in the same update that hides it, before the
+    // effect above observes the closed state.
+    const element = panel()
+    const orphaned = document.activeElement === document.body || element?.contains(document.activeElement) === true
+    if (!orphaned || !pageVisible()) return
+    returnDockedFocus(element)
+  })
+
   createEffect(
     () => [modal() && !props.interactionSuspended, panel()] as const,
     ([active, element]) => {
@@ -201,7 +233,8 @@ export function RightWorkbenchSurface(props: WorkbenchSurfaceProps) {
       '[aria-expanded="true"]:is([aria-haspopup="listbox"], [data-slot="dropdown-menu-trigger"])',
     )) return
     event.preventDefault()
-    props.onClose()
+    if (props.onRestore) props.onRestore()
+    else props.onClose()
   }
 
   return (
@@ -278,8 +311,11 @@ function SortableWorkbenchTab(props: {
   return (
     <div
       ref={setNode}
-      class={cn("flex h-9 min-w-0 flex-none select-none items-center rounded-md border text-muted-foreground feedback-motion switch-feedback", props.selected ? "border-border bg-background text-foreground shadow-sm" : "border-transparent bg-transparent hover:bg-accent")}
-      style={{ "max-width": "208px", opacity: props.dragging ? 0.6 : 1 }}
+      data-workbench-tab={props.selected ? "active" : "inactive"}
+      data-dragging={props.dragging ? "" : undefined}
+      class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
+        props.selected ? "bg-muted text-foreground" : "hover:bg-accent hover:text-foreground")}
+      style={{ "max-width": "min(100%, 208px)", opacity: props.dragging ? 0.6 : 1 }}
     >
       <button
         ref={setHandle}
@@ -288,8 +324,8 @@ function SortableWorkbenchTab(props: {
         data-workbench-tab-handle={props.id}
         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
         title={props.text("drag_to_reorder_use_alt_left_right_to_move_bb4c333a")}
-        class="flex size-5 shrink-0 items-center justify-center rounded-sm outline-none feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        style={{ "margin-left": "4px", "touch-action": "none", cursor: "grab" }}
+        class="flex size-5 shrink-0 items-center justify-center rounded-sm opacity-40 outline-none group-hover/row:opacity-100 group-focus-within/row:opacity-100 feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        style={{ "touch-action": "none", cursor: "grab" }}
         onFocusIn={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (props.disabled || !event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return
@@ -333,14 +369,22 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   const browserValue = () => !props.browserEntryOpen && props.activeBrowserTabId && browserTabs().some((tab) => tab.tab_id === props.activeBrowserTabId)
     ? `browser:${props.activeBrowserTabId}` : "browser-entry"
   const selectedValue = () => props.activeTab === "browser" ? browserValue() : props.activeTab ?? "launcher"
+  let tabsRoot!: HTMLElement
+  createEffect(() => visible() && props.pageVisible !== false && selectedValue(), (value) => {
+    if (!value) return
+    return revealPanel(tabsRoot?.querySelector<HTMLElement>(':scope > [data-slot="tabs-content"]:not([hidden], .hidden)') ?? null, "fade")
+  })
   const virtualTabSelected = () => selectedValue() === "launcher" || selectedValue() === "browser-entry"
   const visibleTabIds = createMemo(() => visibleWorkbenchTabIds(props.openToolTabs, browserTabs(), props.tabOrder))
+  // Sortable reads its initial disabled state inside an effect callback. Resolve
+  // reactive JSX getters here, while Solid can own their computations.
+  const tabsDisabled = createMemo(() => props.interactionSuspended || !visible() || props.pageVisible === false)
   const hasTabs = () => visibleTabIds().length > 0
   const enabledEntries = createMemo(() => toolEntries.filter((entry) =>
     (browserEnabled() || entry.id !== "browser") &&
     (props.workEnabled || entry.id !== "work") &&
     (props.sideChatEnabled || entry.id !== "side-chat") &&
-    (props.taskDag != null || entry.id !== "task-dag"),
+    (entry.id !== "task-dag" || props.taskDag != null),
   ))
 
   const reorder = (from: number, to: number) => {
@@ -448,8 +492,27 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
     }
   })
 
-  createEffect(() => ({ key: selectedValue(), ids: visibleTabIds(), element: tabList() }), ({ ids, element }) => {
-    element?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "nearest" })
+  // Scroll only the strip, including the tab's handle and close action.
+  const revealTab = (list: HTMLElement | undefined) => {
+    const item = list?.querySelector<HTMLElement>('[role="tab"][data-state="active"]')?.parentElement
+    if (!list || !item || !list.clientWidth) return
+    const strip = list.getBoundingClientRect()
+    const tab = item.getBoundingClientRect()
+    if (tab.left < strip.left) list.scrollLeft += tab.left - strip.left
+    else if (tab.right > strip.right) list.scrollLeft += tab.right - strip.right
+  }
+  createEffect(tabList, (element) => {
+    if (!element) return
+    const observer = new ResizeObserver(() => revealTab(element))
+    observer.observe(element)
+    return () => observer.disconnect()
+  })
+  createEffect(() => ({ key: selectedValue(), ids: visibleTabIds(), element: tabList() }), ({ element }) => {
+    // The trigger may receive focus before its close button is laid out.
+    const frame = requestAnimationFrame(() => revealTab(element))
+    return () => cancelAnimationFrame(frame)
+  })
+  createEffect(visibleTabIds, (ids) => {
     const closing = closingTab
     if (!closing || ids.includes(closing.key)) return
     const frame = requestAnimationFrame(() => {
@@ -475,9 +538,9 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   })
 
   return (
-    <Tabs value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
+    <Tabs ref={(element: HTMLElement) => { tabsRoot = element }} value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
       <RegisterTabsContext />
-      <div class="flex shrink-0 items-center gap-1 border-b bg-muted/50 px-2 pt-1">
+      <div class="workbench-tools flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border/70 bg-background px-2">
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>
@@ -488,7 +551,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
           <TabsList
             ref={setTabList}
             aria-label={text("workbench_tabs_e5ddf68a")}
-            class="min-w-0 flex-1 justify-start overflow-x-auto rounded-none bg-transparent p-0"
+            class="min-w-0 flex-1 justify-start gap-1 overflow-x-auto rounded-none bg-transparent p-0" style={{ "scrollbar-width": "none" }}
             // Kobalte handles Escape even when it cannot clear the tab selection.
             onKeyDown={scope?.escape}
           >
@@ -498,19 +561,19 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
               return (
                 <SortableWorkbenchTab
                   id={key} index={index()} title={tab().title} selected={active()} manager={manager()}
-                  dragging={draggingId() === key} disabled={props.interactionSuspended || !visible() || props.pageVisible === false}
+                  dragging={draggingId() === key} disabled={tabsDisabled()}
                   onMove={moveTab} text={text}
                 >
                   <Tooltip placement="bottom">
                     <TooltipTrigger
                       as={TabsTrigger} value={tab().value} data-slot="tabs-trigger" data-state={active() ? "active" : "inactive"}
-                      aria-label={tab().isBrowser ? text("browser_tab_bc1120de", { v0: tab().browserIndex, v1: tab().title }) : undefined}
+                      aria-label={tab().isBrowser ? text("browser_tab_bc1120de", { v0: tab().browserIndex, v1: tab().title }) : tab().title}
                       style={tab().isBrowser ? triggerStyle : { ...triggerStyle, "max-width": "176px" }}
                       class={triggerClass}
                       {...(virtualTabSelected() ? { tabindex: index() === 0 ? 0 : -1 } : {})}
                     >
                       <Dynamic component={tab().icon} class="size-4" aria-hidden="true" />
-                      <span class="truncate">{tab().title}</span>
+                      <span class={cn("truncate", !tab().isBrowser && !active() && "sr-only")}>{tab().title}</span>
                     </TooltipTrigger>
                     <TooltipContent style={{ "max-width": "min(24rem, calc(100vw - 2rem))", "overflow-wrap": "anywhere" }}>{tab().title}</TooltipContent>
                   </Tooltip>
@@ -519,7 +582,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
                     aria-label={tab().isBrowser ? text("close_browser_tab_df26cd49", { v0: tab().browserIndex, v1: tab().title }) : text("close_tab_547d17ad", { v0: tab().title })}
                     title={tab().isBrowser ? text("close_29f8e760", { v0: tab().title }) : text("close_a70f6657", { v0: tab().title })}
                     disabled={tab().isBrowser && props.browserBusy}
-                    class={closeClass}
+                    data-workbench-tab-close="" class={closeClass}
                     onFocusIn={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       const current = tab()
@@ -584,14 +647,27 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
           </DropdownMenuContent>
         </DropdownMenu>
         {props.environmentAction}
-        <Button size="icon" variant="ghost" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
+        <Show when={props.onToggleExpanded}>
+          <Button size="icon" variant="ghost" class="size-8 shrink-0"
+            title={text(props.expanded ? "workbench_restore" : "workbench_maximize")}
+            aria-label={text(props.expanded ? "workbench_restore" : "workbench_maximize")}
+            onClick={() => props.onToggleExpanded?.()}>
+            <Show when={props.expanded} fallback={<Maximize2 />}><Minimize2 /></Show>
+          </Button>
+        </Show>
+        <Button size="icon" variant="ghost" class="size-8 shrink-0" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
       </div>
 
+      {/* Keep the tab strip and dock mounted while a card's destination loads. */}
       <Show when={visible() && props.openToolTabs.includes("inspector")}>
-        <TabsContent value="inspector" class="flex min-h-0 overflow-hidden">{props.inspector}</TabsContent>
+        <TabsContent value="inspector" class="flex min-h-0 overflow-hidden">
+          <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.inspector}</Loading>
+        </TabsContent>
       </Show>
       <Show when={visible() && props.openToolTabs.includes("review")}>
-        <TabsContent value="review" class="flex min-h-0 overflow-hidden">{props.review}</TabsContent>
+        <TabsContent value="review" class="flex min-h-0 overflow-hidden">
+          <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.review}</Loading>
+        </TabsContent>
       </Show>
       <Show when={props.workEnabled && props.openToolTabs.includes("work")}>
         <TabsContent value="work" forceMount class={cn("min-h-0 overflow-hidden", props.activeTab === "work" ? "flex" : "hidden")}>{props.work}</TabsContent>
@@ -608,25 +684,25 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         </TabsContent>
       </Show>
       <Show when={visible() && props.taskDag != null && props.openToolTabs.includes("task-dag")}>
-        <TabsContent value="task-dag" class="flex min-h-0 min-w-0 overflow-hidden">{props.taskDag}</TabsContent>
+        <TabsContent value="task-dag" class="flex min-h-0 min-w-0 overflow-hidden">{props.taskDag?.()}</TabsContent>
       </Show>
       <Show when={props.activeTab === null}>
-        <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center justify-center overflow-auto p-6">
-          <div class="w-full max-w-md">
-            <h2 class="text-base font-medium">{text("nothing_open_yet_7202c019")}</h2>
-            <p class="mt-1 text-sm text-muted-foreground">{text("choose_a_tool_or_enter_a_url_to_open_a_page_1d14dfed")}</p>
-            <div class="mt-5 flex flex-col gap-2">
+        <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center overflow-auto p-4">
+          <div class="my-auto w-full max-w-xs">
+            <h2 class="mb-4 px-3 text-sm font-medium text-muted-foreground">{text("nothing_open_yet_7202c019")}</h2>
+            <div class="flex flex-col gap-1">
               <For each={enabledEntries()}>{(entry) => {
                 const disabled = () => entry.id === "browser" && browserUnavailable()
                 return (
                   <button
                     type="button" disabled={disabled()}
-                    class="flex min-h-12 w-full items-center gap-3 rounded-lg border bg-muted/50 px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    title={text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}
+                    class="button-interaction flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     onClick={() => openEntry(entry.id)}
                   >
                     <Dynamic component={entry.icon} class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span class="min-w-0 flex-1 text-sm">{nameOf(entry, text)}</span>
-                    <span class="text-xs text-muted-foreground">{text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}</span>
+                    <span class={disabled() ? "text-xs text-muted-foreground" : "sr-only"}>{text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}</span>
                   </button>
                 )
               }}</For>

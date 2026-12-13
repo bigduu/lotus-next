@@ -1,12 +1,13 @@
+import { Gauge } from "@lucide/solid"
 import { createMemo, Show } from "solid-js"
-import { formatTokenCount, getPrefixCachePercentage, getPrefixCacheTotalInputTokens, type TokenUsage } from "@shared/types/tokenBudget"
+import { formatTokenCount, getUsagePercentage, getPrefixCachePercentage, getPrefixCacheTotalInputTokens, type TokenUsage } from "@shared/types/tokenBudget"
 
-import { createUiText } from "../../shell/uiText"
+import { createUiLocale, createUiText } from "../../shell/uiText"
 
 export function InspectorRow(props: { label: string; value: string }) {
   return <div class="flex items-center justify-between gap-3 py-0.5 text-sm">
     <span class="text-muted-foreground">{props.label}</span>
-    <span class="truncate font-medium">{props.value}</span>
+    <span class="text-right font-medium tabular-nums [overflow-wrap:anywhere]">{props.value}</span>
   </div>
 }
 
@@ -51,20 +52,57 @@ export function PrefixCacheDetails(props: { usage?: TokenUsage }) {
 
 export function ContextUsageDetails(props: { usage: TokenUsage }) {
   const text = createUiText()
-  const occupied = () => props.usage.maxContextTokens ? Math.min(100, (props.usage.totalTokens / props.usage.maxContextTokens) * 100) : 0
-  return <div data-context-usage-details>
-    <div class="mb-1 text-xs text-muted-foreground">{text("context_estimate_11f23d14")}</div>
-    <InspectorRow label={text("estimated_total_58f48562")} value={tokenValue(props.usage.totalTokens)} />
-    <InspectorRow label={text("system_prompt_0894b78b")} value={tokenValue(props.usage.systemTokens)} />
-    <InspectorRow label={text("session_window_7b78e572")} value={tokenValue(props.usage.windowTokens)} />
-    <Show when={props.usage.summaryTokens > 0}><InspectorRow label={text("summary_21c04b2e")} value={tokenValue(props.usage.summaryTokens)} /></Show>
-    <Show when={(props.usage.thinkingTokens ?? 0) > 0}><InspectorRow label={text("reasoning_132411ba")} value={tokenValue(props.usage.thinkingTokens!)} /></Show>
-    <Show when={props.usage.maxContextTokens}>{(limit) => <>
-      <InspectorRow label={text("context_window_bb074b86")} value={tokenValue(limit())} />
-      <InspectorRow label={text("context_occupancy_ba08613d")} value={percentage(occupied())} />
-      <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
-        <div class="h-full rounded-full bg-primary" style={{ width: `${Math.round(occupied())}%` }} />
+  const locale = createUiLocale()
+  const display = createMemo(() => {
+    const usage = props.usage
+    const pressure = usage.contextPressure
+    // A legacy budget is not a model window. Keep the detailed estimates even
+    // when we cannot display a meaningful occupancy.
+    const limit = pressure?.windowTokens ?? usage.maxContextTokens
+    const used = pressure?.estimatedInputTokens ?? usage.totalTokens
+    const percent = getUsagePercentage(usage)
+    if (!limit || !Number.isFinite(limit) || limit <= 0 || !Number.isFinite(used) || used < 0 ||
+        !Number.isFinite(percent) || percent < 0) return undefined
+    const format = (value: number) => value.toLocaleString(locale(), { maximumFractionDigits: 1 })
+    const trigger = pressure && pressure.triggerTokens > 0 ? pressure.triggerTokens / limit * 100 : undefined
+    return {
+      label: text("usage_estimate", { percent: format(percent) + "%" }),
+      fill: Math.min(100, percent) + "%",
+      warning: percent >= (trigger ?? 100),
+      trigger: trigger !== undefined && pressure ? text("context_pressure_trigger", {
+        percent: format(trigger), tokens: formatTokenCount(pressure.triggerTokens),
+      }) : undefined,
+      estimate: pressure ? text("context_pressure_estimate", {
+        input: formatTokenCount(used), window: formatTokenCount(limit), usage: format(percent),
+      }) : undefined,
+    }
+  })
+  return <details class="inspector-row" data-context-usage-details>
+    <summary>
+      <Gauge aria-hidden="true" />
+      <span class="min-w-0 flex-1">{text("usage_window")}</span>
+      <span class="text-right text-xs font-normal tabular-nums text-muted-foreground">{display()?.label ?? text("usage_no_window")}</span>
+      <Show when={display()}>{(meter) =>
+        <span class="context-meter" aria-hidden="true">
+          <span class={meter().warning ? "bg-amber-500" : "bg-primary"} style={{ width: meter().fill }} />
+        </span>
+      }</Show>
+    </summary>
+    <div class="space-y-2 pb-3">
+      <p class="text-xs text-muted-foreground">{text("usage_window_hint")}</p>
+      <Show when={display()?.estimate}>{(estimate) => <p class="text-xs">{estimate()}</p>}</Show>
+      <Show when={display()?.trigger}>{(trigger) => <p class="text-xs">{trigger()}</p>}</Show>
+      <div>
+        <div class="mb-1 text-xs text-muted-foreground">{text("context_estimate_11f23d14")}</div>
+        <InspectorRow label={text("estimated_total_58f48562")} value={tokenValue(props.usage.totalTokens)} />
+        <InspectorRow label={text("system_prompt_0894b78b")} value={tokenValue(props.usage.systemTokens)} />
+        <InspectorRow label={text("session_window_7b78e572")} value={tokenValue(props.usage.windowTokens)} />
+        <Show when={props.usage.summaryTokens > 0}><InspectorRow label={text("summary_21c04b2e")} value={tokenValue(props.usage.summaryTokens)} /></Show>
+        <Show when={(props.usage.thinkingTokens ?? 0) > 0}><InspectorRow label={text("reasoning_132411ba")} value={tokenValue(props.usage.thinkingTokens!)} /></Show>
+        <Show when={props.usage.maxContextTokens}>{(limit) => <>
+          <InspectorRow label={text("context_window_bb074b86")} value={tokenValue(limit())} />
+        </>}</Show>
       </div>
-    </>}</Show>
-  </div>
+    </div>
+  </details>
 }

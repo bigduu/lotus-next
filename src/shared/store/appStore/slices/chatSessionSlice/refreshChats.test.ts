@@ -12,7 +12,9 @@ import { createChatSlice } from "../chatSessionSlice";
 import { sessionSummaryToChatItem } from "./messageMapping";
 import {
   applySessionsList,
+  executeForcedRefreshChats,
   executeLoadSubagentSessions,
+  executeRefreshChats,
   listAllSessionPages,
 } from "./refreshChats";
 
@@ -129,6 +131,91 @@ describe("session restoration during provider startup", () => {
   });
 });
 
+describe("session activity after reconnect", () => {
+  it("keeps the cached wait unconfirmed until a read on the new connection succeeds", async () => {
+    const session = summary("root");
+    const waiting = { ...session, activity: "waiting_bash" as const, last_run_status: "suspended" };
+    const store = minimalStore([waiting]);
+    store.setState({ agentAvailability: true, pendingSessionActivityRefresh: null });
+    const oldRead = deferred<ListSessionsResponse>();
+    const newRead = deferred<ListSessionsResponse>();
+    const list = vi.spyOn(agentClient, "listSessions")
+      .mockReturnValueOnce(oldRead.promise)
+      .mockReturnValueOnce(newRead.promise);
+
+    const oldRefresh = executeRefreshChats(store.setState, store.getState);
+    const reconnectToken = {};
+    store.setState({ agentAvailability: true, pendingSessionActivityRefresh: reconnectToken });
+    const reconnect = executeForcedRefreshChats(store.setState, store.getState);
+
+    oldRead.resolve(page([], 0));
+    await oldRefresh;
+    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(store.getState().chats[0].activity).toBe("waiting_bash");
+    expect(store.getState().pendingSessionActivityRefresh).toBe(reconnectToken);
+
+    newRead.resolve(page([{ ...session, activity: "terminal", last_run_status: "completed" }], 0));
+    await reconnect;
+    expect(store.getState().chats[0].activity).toBe("terminal");
+    expect(store.getState().pendingSessionActivityRefresh).toBeNull();
+  });
+
+  it("refreshes after an overlapping request fails and leaves a failed reconnect read unconfirmed", async () => {
+    const session = summary("root");
+    const store = minimalStore([session]);
+    const oldRead = deferred<ListSessionsResponse>();
+    vi.spyOn(agentClient, "listSessions")
+      .mockReturnValueOnce(oldRead.promise)
+      .mockRejectedValueOnce(new Error("status unavailable"))
+      .mockResolvedValueOnce(page([session], 0));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const oldRefresh = executeRefreshChats(store.setState, store.getState);
+    const reconnectToken = {};
+    store.setState({ agentAvailability: true, pendingSessionActivityRefresh: reconnectToken });
+    const reconnect = executeForcedRefreshChats(store.setState, store.getState);
+    const oldFailure = expect(oldRefresh).rejects.toThrow("connection lost");
+    const reconnectFailure = expect(reconnect).rejects.toThrow("status unavailable");
+    oldRead.reject(new Error("connection lost"));
+    await Promise.all([oldFailure, reconnectFailure]);
+
+    expect(store.getState().pendingSessionActivityRefresh).toBe(reconnectToken);
+    await executeForcedRefreshChats(store.setState, store.getState);
+    expect(store.getState().pendingSessionActivityRefresh).toBeNull();
+  });
+});
+
+it("applies a category only to the active root, retaining its child tree, pin and messages", () => {
+  const store = chatStore();
+  const root = sessionSummaryToChatItem({ ...summary("root", { subagentCount: 1 }), category: null, pinned: true });
+  const child = sessionSummaryToChatItem(summary("child", { kind: "child", rootSessionId: "root" }));
+  store.setState({ chats: [root, child], currentSessionId: root.id });
+  for (const chat of [root, child]) {
+    store.getState().applyServerCategory({ type: "session_category_updated", session_id: chat.id,
+      updated_at: "2026-09-16T00:00:00Z", metadata_version: 4, category: "*" });
+  }
+  const state = store.getState();
+  expect(state.currentSessionId).toBe(root.id);
+  expect(state.chats[0]).toMatchObject({ category: "*", pinned: true });
+  expect(state.chats[0].messages).toBe(root.messages);
+  expect(state.chats[1]).toBe(child);
+});
+
+it("keeps an explicit category clear through stale event replay and an older index page", () => {
+  const store = chatStore();
+  const row = { ...summary("current"), project_id: "p", category: "Support" };
+  applySessionsList([row], store.setState, { kind: "roots" });
+  const clear = { type: "session_category_updated" as const, session_id: row.id, project_id: "p",
+    updated_at: "2026-09-16T00:00:00.000123Z", metadata_version: 4, category: null };
+  store.getState().applyServerCategory(clear);
+  store.getState().applyServerCategory({ ...clear, metadata_version: 3, category: "Old" });
+  store.getState().applyServerCategory({ ...clear, metadata_version: 5, project_id: "other", category: "Wrong" });
+  applySessionsList([row], store.setState, { kind: "roots" });
+  expect(store.getState().chats[0]).toMatchObject({ category: null, categoryRevision: 4 });
+  applySessionsList([{ ...row, updated_at: "2026-09-16T00:00:00.000125Z", category: "*" }], store.setState, { kind: "roots" });
+  expect(store.getState().chats[0].category).toBe("*");
+});
+
 describe("session title authority", () => {
   it("keeps a committed title when an older optimistic rename fails", async () => {
     const store = chatStore();
@@ -169,6 +256,25 @@ describe("session title authority", () => {
 });
 
 describe("lazy session index loading", () => {
+  it.each([
+    { project_id: "other", category: "*" },
+    { project_id: "alpha", category: null },
+    { project_id: "alpha", category: "other" },
+  ])("rejects out-of-scope results on a later Project page (%j)", async (foreign) => {
+    const query = { kind: "root", project_id: "alpha", category: "*" } as const;
+    const listSessions = vi.fn()
+      .mockResolvedValueOnce(page([{ ...summary("a"), ...query }], 0, 1, 2))
+      .mockResolvedValueOnce(page([{ ...summary("b"), ...foreign }], 1));
+    await expect(listAllSessionPages(query, { listSessions })).rejects.toThrow("Session list returned");
+    expect(listSessions).toHaveBeenLastCalledWith({ ...query, offset: 1, limit: 1000 });
+  });
+
+  it("requires explicit null for an uncategorized root", async () => {
+    const listSessions = vi.fn().mockResolvedValue(page([{ ...summary("legacy"), project_id: "alpha" }], 0));
+    await expect(listAllSessionPages({ project_id: "alpha", kind: "root", uncategorized: true }, { listSessions }))
+      .rejects.toThrow("outside the selected category");
+  });
+
   it("overlaps full-size root windows while checking ordered membership twice", async () => {
     const all = Array.from({ length: 3001 }, (_, index) => summary(`s-${index}`));
     const firstWindow = deferred<void>();

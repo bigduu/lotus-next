@@ -370,3 +370,52 @@ test("native memory tool keeps Project records isolated through archive", async 
   expect(otherForeign.items).toEqual([]);
   expect(otherForeign.data.matched_count).toBe(0);
 });
+
+test("two real Bamboo clients converge on category edits and nullable Undo", async ({ page, context }, info) => {
+  const base = requiredEnvironment("LOTUS_REAL_BAMBOO_BASE_URL");
+  const sessionId = requiredEnvironment("LOTUS_REAL_BAMBOO_MEMORY_SESSION_ID");
+  const bootstrap = await page.request.get(new URL("/api/v1/bootstrap", base).href);
+  expect(bootstrap.ok()).toBe(true);
+  const { capabilities } = await bootstrap.json();
+  test.skip(!["sessions.manual_categories.v1", "sessions.project_category_list.v1"]
+    .every((feature) => capabilities.includes(feature)), "Host predates category browsing");
+  await context.addInitScript((id) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1");
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project");
+    localStorage.setItem("lotus_next_last_session", id);
+  }, sessionId);
+  const phone = await context.newPage();
+  await phone.setViewportSize({ width: 390, height: 844 });
+  await Promise.all([page.goto(base), phone.goto(base)]);
+  const secondPath = phone.locator("header");
+  await expect(secondPath).toContainText("/ 未分类");
+  const row = page.locator(`[data-sidebar-session="${sessionId}"]`);
+  await row.getByRole("button", { name: "会话操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "移动到分类…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "移动到分类…" });
+  await dialog.getByRole("button", { name: "会话分类", exact: true }).click();
+  await page.getByRole("listbox", { name: "会话分类" }).getByText("新建分类…").click();
+  await dialog.getByLabel("分类名称").fill("  Support  ");
+  await page.screenshot({ path: info.outputPath("category-desktop.png") });
+  await dialog.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(secondPath).toContainText("/ Support");
+  await phone.reload();
+  await expect(secondPath).toContainText("/ Support");
+  await phone.screenshot({ path: info.outputPath("category-narrow.png") });
+  await phone.getByRole("button", { name: "菜单", exact: true }).click();
+  const project = phone.locator("[data-sidebar-project]").filter({ has: phone.locator(`[data-sidebar-session="${sessionId}"]`) });
+  await project.getByRole("button", { name: / 项目操作$/ }).click();
+  await phone.getByRole("menuitem", { name: "按分类浏览会话", exact: true }).click();
+  const categories = phone.getByRole("dialog", { name: /按分类浏览会话/ });
+  await categories.getByRole("button", { name: "会话分类", exact: true }).click();
+  await phone.getByRole("listbox", { name: "会话分类" }).getByText("Support", { exact: true }).click();
+  await expect(categories.getByRole("status")).toHaveText("匹配 1 个会话");
+  const result = categories.getByRole("button", { name: await page.locator("header h1").innerText(), exact: true });
+  await result.focus();
+  await expect(result).toBeFocused();
+  await dialog.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(dialog.getByText("已撤销移动。")).toBeVisible();
+  await expect(categories.getByRole("status")).toHaveText("当前分类下没有会话。");
+  await expect(categories.getByRole("button", { name: "关闭", exact: true })).toBeFocused();
+  await expect(secondPath).toContainText("/ 未分类");
+});

@@ -32,10 +32,10 @@ describe("assistant Markdown production styles", () => {
     root.style.width = "320px"
     root.innerHTML = `
       <a data-streamdown="link">long URL</a>
-      <div data-streamdown="table-wrapper"><div><table data-streamdown="table"><tbody><tr>
+      <div data-streamdown="table-wrapper"><table data-streamdown="table"><tbody><tr>
         <th data-streamdown="table-header-cell">Shared path</th>
         <td data-streamdown="table-cell">/a/very/long/path/without/a/breakpoint</td>
-      </tr></tbody></table></div></div>
+      </tr></tbody></table></div>
       <div data-streamdown="code-block"><div data-streamdown="code-block-body"><pre><code>/a/very/long/path</code></pre></div></div>
       <img data-streamdown="image" />
     `
@@ -43,9 +43,7 @@ describe("assistant Markdown production styles", () => {
 
     const link = root.querySelector<HTMLElement>('[data-streamdown="link"]')
     const table = root.querySelector<HTMLElement>('[data-streamdown="table"]')
-    const tableScroller = root.querySelector<HTMLElement>(
-      '[data-streamdown="table-wrapper"] > div',
-    )
+    const tableScroller = root.querySelector<HTMLElement>('[data-streamdown="table-wrapper"]')
     const header = root.querySelector<HTMLElement>('[data-streamdown="table-header-cell"]')
     const codeBody = root.querySelector<HTMLElement>('[data-streamdown="code-block-body"]')
     const code = codeBody?.querySelector<HTMLElement>("code") ?? null

@@ -2,7 +2,7 @@
 @import "../app-styles.css";
 @source "./";
 
-/* Short windows need room for both the attachment tray and the send controls. */
-[data-composer-surface]:has([data-composer-attachments]) [data-composer-editor] {
+/* Keep room for history and controls above a long draft in short windows. */
+[data-composer-surface] [data-composer-editor] {
   max-height: min(10rem, 25dvh);
 }

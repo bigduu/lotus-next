@@ -251,6 +251,7 @@ export interface ChatItem {
    * legacy children created before subagent profiles were introduced.
    */
   subagentType?: string | null;
+  workerOrigin?: "supervisor" | "project_manager" | null;
   /**
    * Child lifecycle, mirrored from `session.metadata["lifecycle"]`:
    * `"resident"` for a reusable resident agent (one stable agent reused for
@@ -296,6 +297,9 @@ export interface ChatItem {
    * the title state machine (callers of `addChat` need not set this).
    */
   titleVersion?: number;
+  category?: string | null;
+  categoryRevision?: number;
+  categoryUpdatedAt?: string;
   /** Transient visual feedback for a confirmed live title change. */
   titleMotionVersion?: number;
   createdAt: number;

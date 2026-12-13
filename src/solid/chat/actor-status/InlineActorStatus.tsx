@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowRight, Bot, Check, ChevronRight, Container, Loader2, Monitor, Server } from "@lucide/solid"
+import { AlertCircle, ArrowRight, Bot, Check, ChevronRight, Container, Monitor, Server } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js"
 
 import { cn } from "@/lib/utils"
@@ -9,6 +9,7 @@ import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
 import { createUiText } from "../../shell/uiText"
 import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
+import { statusLabel, statusOf } from "./actorStatusLabel"
 import type { createInlineActorStatus } from "./createInlineActorStatus"
 
 export type InlineActorStatus = ReturnType<typeof createInlineActorStatus>
@@ -16,24 +17,6 @@ export type InlineActorStatus = ReturnType<typeof createInlineActorStatus>
 type Status = keyof typeof statusLabel
 const FINISHED_CARDS_PER_PAGE = 20
 const finishedStatuses = new Set<Status>(["done", "error", "cancelled", "retired"])
-const statusLabel = {
-  running: "running_1f0eb99b", done: "done_c0b3fbff", error: "failed_28384d7a",
-  cancelled: "workflow_run_status_cancelled", queued: "workflow_run_status_queued",
-  idle: "idle_dae661d1", retired: "exited_899df7e2", unknown: "plugin_connection_unknown",
-} as const
-
-function statusOf(status?: string): Status {
-  switch (status?.toLowerCase()) {
-    case "running": return "running"
-    case "completed": case "succeeded": case "done": return "done"
-    case "error": case "failed": return "error"
-    case "cancelled": return "cancelled"
-    case "queued": case "reserved": return "queued"
-    case "idle": case "cold": case "created": return "idle"
-    case "retired": return "retired"
-    default: return "unknown"
-  }
-}
 
 function Placement(props: { placement: SessionPlacement }) {
   const text = createUiText()
@@ -69,13 +52,13 @@ function InlineActorCard(props: {
         onClick={() => props.onOpen?.(props.id)}
         class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left enabled:cursor-pointer enabled:hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
         <Switch fallback={<AlertCircle class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}>
-          <Match when={status() === "running"}><Loader2 class="size-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" /></Match>
+          <Match when={status() === "running"}><span class="activity-pulse" aria-hidden="true" /></Match>
           <Match when={status() === "error"}><AlertCircle class="size-3.5 shrink-0 text-destructive" aria-hidden="true" /></Match>
           <Match when={status() === "done"}><Check class="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" /></Match>
         </Switch>
         <Bot class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate text-sm font-medium">{title()}</span>
-        <span id={metadataId} class="flex shrink-0 items-center gap-2">
+        <span title={title()} class="actor-title min-w-0 flex-1 truncate text-sm font-medium">{title()}</span>
+        <span id={metadataId} class="actor-meta flex shrink-0 items-center gap-2">
           <Show when={props.actor.placement?.host ? props.actor.placement : undefined}>
             {(placement) => <Placement placement={placement()} />}
           </Show>

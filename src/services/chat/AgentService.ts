@@ -48,6 +48,7 @@ export type AgentEventType =
   | "sub_agent_completed"
   | "child_approval_requested"
   | "session_title_updated"
+  | "session_category_updated"
   | "session_pinned_updated"
   | "session_created"
   | "session_deleted"
@@ -455,7 +456,8 @@ export interface AgentEvent {
   plan_file_path?: string | null;
   // Notification event (backend-classified, preference-gated, deduped server-side)
   id?: string;
-  category?: string;
+  category?: string | null;
+  metadata_version?: number;
   priority?: string;
   body?: string;
   dedup_key?: string;
@@ -909,6 +911,8 @@ export interface SessionSummary {
   gold_config?: GoldConfig | null;
   /** Authoritative Project identity mirrored from the session index. */
   project_id?: string | null;
+  /** Manual Root category, independent of Project sidebar sections. */
+  category?: string | null;
   /** Session working directory mirrored from the session index. */
   workspace_path?: string | null;
   created_by_schedule_id?: string | null;
@@ -943,6 +947,8 @@ export interface SessionSummary {
    * children created before subagent profiles were introduced.
    */
   subagent_type?: string | null;
+  /** Host-recorded creation origin only. Carries no control privileges. */
+  worker_origin?: "supervisor" | "project_manager" | null;
   /**
    * Child lifecycle mirrored from `session.metadata["lifecycle"]`: `"resident"`
    * for a reusable resident agent, else undefined (one-shot child).
@@ -1013,9 +1019,15 @@ export interface ListSessionsQuery {
   offset?: number;
   kind?: SessionKind;
   root_session_id?: string;
+  project_id?: string;
+  category?: string;
+  uncategorized?: true;
 }
 
 export interface CreateSessionRequest {
+  title_generated?: boolean;
+  category?: string | null;
+  workspace_path?: string;
   title?: string;
   project_id?: string;
   system_prompt?: string;
@@ -1618,7 +1630,7 @@ export class AgentClient {
   /**
    * List backend sessions (V2 index-backed).
    */
-  async listSessions(query: ListSessionsQuery = {}): Promise<ListSessionsResponse> {
+  async listSessions(query: ListSessionsQuery = {}, signal?: AbortSignal): Promise<ListSessionsResponse> {
     const params = new URLSearchParams();
     if (query.limit !== undefined) params.set("limit", String(query.limit));
     if (query.offset !== undefined) params.set("offset", String(query.offset));
@@ -1626,12 +1638,17 @@ export class AgentClient {
     if (query.root_session_id !== undefined) {
       params.set("root_session_id", query.root_session_id);
     }
+    if (query.project_id !== undefined) params.set("project_id", query.project_id);
+    if (query.category !== undefined) params.set("category", query.category);
+    if (query.uncategorized) params.set("uncategorized", "true");
     const suffix = params.size > 0 ? `?${params.toString()}` : "";
     debugLog("[AgentClient]", "sessions.list.request", query);
-    const response = await apiClient.get<ListSessionsResponse>(`sessions${suffix}`);
+    const response = signal
+      ? await apiClient.get<ListSessionsResponse>(`sessions${suffix}`, { signal, cache: "no-store" })
+      : await apiClient.get<ListSessionsResponse>(`sessions${suffix}`);
     // Remember what this backend can serve. A pre-feature server omits the list,
     // so optional endpoints stay unrequested rather than 404-ing on every load.
-    setBackendFeatures(response.features);
+    if (query.project_id === undefined) setBackendFeatures(response.features);
     debugLog("[AgentClient]", "sessions.list.response", summarizeSessionList(response.sessions));
     return response;
   }

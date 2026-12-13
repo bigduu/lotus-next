@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
-import { Plus } from "@lucide/solid"
+import { ChevronRight, CircleHelp, Plus, X } from "@lucide/solid"
 import { apiClient, getErrorMessage } from "@services/api"
 import {
   serviceFactory, type EffectiveModelWindow, type ModelLimitDefault, type ModelLimitTarget,
@@ -178,12 +178,17 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
     setMessage(null)
   }
 
+  let list!: HTMLUListElement
   function add() {
     setRows((current) => [...current, {
       id: nextModelLimitRowId(), model_pattern: "", isCustom: true, customized: true,
       max_context_tokens: contextDefault(), max_output_tokens: null, safety_margin: "",
     }])
     setMessage(null)
+    requestAnimationFrame(() => {
+      if (!list.isConnected) return
+      list.lastElementChild?.scrollIntoView({ block: "nearest" })
+    })
   }
 
   function remove(row: LimitRowDraft) {
@@ -237,24 +242,27 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   }
 
   return <section data-settings-model-limits="" class="space-y-3">
-    <div class="flex items-start justify-between gap-3">
-      <div>
-        <h2 class="text-sm font-semibold">{text("model_limits_05ff605e")}</h2>
-        <p class="mt-1 text-xs leading-relaxed text-muted-foreground">{text("models_confirmed_through_sending_appear_automatically_u_1e3a1de2")}</p>
-      </div>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <details class="settings-disclosure limit-guide min-w-0 flex-1">
+        <summary><CircleHelp aria-hidden="true" />{text("limits_guide")}<ChevronRight aria-hidden="true" /></summary>
+        <div class="space-y-2 pb-2 text-sm leading-relaxed text-muted-foreground">
+          <p>{text("limits_plain")}</p>
+          <p>{text("models_confirmed_through_sending_appear_automatically_u_1e3a1de2")}</p>
+          <p>{text("choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4")}</p>
+          <Show when={fallback()}>{(defaults) =>
+            <div class="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+              {text("model_limits_compatibility_fallback")}
+              {" · "}{text("model_limits_context_limit")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_context_tokens)}</span>
+              {" · "}{text("max_output_d6601037")} <span class="font-medium text-foreground"><Show when={defaults().max_output_tokens} fallback={automatic()}>{(tokens) => formatTokenCount(tokens())}</Show></span>
+              {" · "}{text("safety_margin_40253c60")} <span class="font-medium text-foreground">{formatTokenCount(defaults().safety_margin)}</span>
+            </div>
+          }</Show>
+        </div>
+      </details>
       <Button size="sm" variant="secondary" disabled={busy()} onClick={add}>
         <Plus class="size-4" aria-hidden="true" />{text("add_model_e552c2ac")}
       </Button>
     </div>
-
-    <Show when={fallback()}>{(defaults) =>
-      <div class="rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-        {text("model_limits_compatibility_fallback")}
-        {" · "}{text("context_window_bb074b86")} <span class="font-medium text-foreground">{formatTokenCount(defaults().max_context_tokens)}</span>
-        {" · "}{text("max_output_d6601037")} <span class="font-medium text-foreground"><Show when={defaults().max_output_tokens} fallback={automatic()}>{(tokens) => formatTokenCount(tokens())}</Show></span>
-        {" · "}{text("safety_margin_40253c60")} <span class="font-medium text-foreground">{formatTokenCount(defaults().safety_margin)}</span>
-      </div>
-    }</Show>
 
     <Show when={windowLookupFailed()}>
       <div class="flex items-center gap-2">
@@ -265,124 +273,125 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       </div>
     </Show>
 
-    <p class="text-xs leading-relaxed text-muted-foreground">{text("choose_or_type_a_model_pattern_context_and_output_limit_eb2906c4")}</p>
-    <div class="overflow-x-auto rounded-lg border">
-      <table class="w-full min-w-[730px] text-xs">
-        <thead class="bg-muted/40 text-muted-foreground">
-          <tr class="[&>th]:px-2 [&>th]:py-2 [&>th]:font-medium">
-            <th scope="col" class="w-[220px] text-left">{text("model_c98e118e")}</th>
-            <th scope="col" class="w-[150px] text-left">{text("model_limits_context_limit")}</th>
-            <th scope="col" class="w-[130px] text-left">{text("max_output_d6601037")}</th>
-            <th scope="col" class="w-[130px] text-left">{text("safety_margin_40253c60")}</th>
-            <th scope="col" class="w-[150px] text-right">{text("action_ed31fbb4")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <For each={rows()} keyed={(row) => row.id}>{(row) => {
-            const model = () => row().model_pattern || text("new_model")
-            const disabled = () => busy() || !row().customized
-            const saved = () => savedRowsById().get(row().id)
-            const isDraft = createMemo(() => {
-              const current = row()
-              const previous = saved()
-              return !previous
-                || previous.model_pattern.trim() !== current.model_pattern.trim()
-                || previous.customized !== current.customized
-                || previous.max_context_tokens !== current.max_context_tokens
-                || previous.max_output_tokens !== current.max_output_tokens
-                || previous.safety_margin !== current.safety_margin
-            })
-            const needsModel = () => row().customized && !row().model_pattern.trim()
-            const modelHintId = () => row().id + "-model-required"
-            const effective = () => {
-              const savedPattern = saved()?.model_pattern.trim()
-              return savedPattern === row().model_pattern.trim() ? effectiveWindows().get(savedPattern) : undefined
-            }
-            const effectiveContext = () => {
-              const window = effective()
-              if (!window) return undefined
-              const tokens = formatTokenCount(window.max_context_tokens)
-              return window.uses_context_fallback === true ? text("model_limits_context_fallback", { tokens }) : tokens
-            }
-            const contextValue = () => {
-              if (row().customized) return row().max_context_tokens
-              return isDraft() ? "" : effectiveContext() ?? "—"
-            }
-            const status = () => {
-              if (isDraft()) return { variant: "warning", label: "model_limits_unsaved_draft" } as const
-              if (!row().customized) return { variant: "secondary", label: "follow_defaults_a44f9f9f" } as const
-              if (!effective()) return { variant: "secondary", label: "model_limits_saved_unverified" } as const
-              return { variant: "success", label: "overridden_4ae1bfcb" } as const
-            }
-            return <tr class="border-t align-top [&>td]:px-2 [&>td]:py-2">
-              <td>
-                <Show when={row().isCustom} fallback={
-                  <div class="flex h-8 items-center font-mono font-medium" title={row().model_pattern}>
-                    <span class="truncate">{row().model_pattern}</span>
-                  </div>
-                }>
-                  <EditableValueCombobox label={text("model_pattern_e5fe9bd4")}
-                    value={row().model_pattern} onChange={(value) => update(row().id, { model_pattern: value })}
-                    options={modelOptions()} placeholder={text("e_g_gpt_5_or_glm_5_3_63bebb83")} disabled={busy()}
-                    required describedBy={needsModel() ? modelHintId() : undefined} />
+    <ul ref={(element) => { list = element }} class="model-capacities">
+      <For each={rows()} keyed={(row) => row.id}>{(row) => {
+        const model = () => row().model_pattern || text("new_model")
+        const disabled = () => busy() || !row().customized
+        const saved = () => savedRowsById().get(row().id)
+        const isDraft = createMemo(() => {
+          const current = row()
+          const previous = saved()
+          return !previous
+            || previous.model_pattern.trim() !== current.model_pattern.trim()
+            || previous.customized !== current.customized
+            || previous.max_context_tokens !== current.max_context_tokens
+            || previous.max_output_tokens !== current.max_output_tokens
+            || previous.safety_margin !== current.safety_margin
+        })
+        const needsModel = () => row().customized && !row().model_pattern.trim()
+        const modelHintId = () => row().id + "-model-required"
+        const effective = () => {
+          const savedPattern = saved()?.model_pattern.trim()
+          return savedPattern === row().model_pattern.trim() ? effectiveWindows().get(savedPattern) : undefined
+        }
+        const effectiveContext = () => {
+          const window = effective()
+          if (!window) return undefined
+          const tokens = formatTokenCount(window.max_context_tokens)
+          return window.uses_context_fallback === true ? text("model_limits_context_fallback", { tokens }) : tokens
+        }
+        const status = () => {
+          if (isDraft()) return { variant: "warning", label: "model_limits_unsaved_draft" } as const
+          if (!row().customized) return { variant: "secondary", label: "follow_defaults_a44f9f9f" } as const
+          if (!effective()) return { variant: "secondary", label: "model_limits_saved_unverified" } as const
+          return { variant: "success", label: "overridden_4ae1bfcb" } as const
+        }
+        return <li class="limit-row" data-customized={row().customized ? "" : undefined}>
+          <div class="limit-row-heading">
+            <div class="min-w-0 flex-1">
+              <Show when={row().isCustom} fallback={
+                <div class="flex min-w-0 items-center text-sm font-medium" title={row().model_pattern}>
+                  <span class="truncate">{row().model_pattern}</span>
+                </div>
+              }>
+                <EditableValueCombobox label={text("model_pattern_e5fe9bd4")}
+                  value={row().model_pattern} onChange={(value) => update(row().id, { model_pattern: value })}
+                  options={modelOptions()} placeholder={text("e_g_gpt_5_or_glm_5_3_63bebb83")} disabled={busy()}
+                  required describedBy={needsModel() ? modelHintId() : undefined} />
+              </Show>
+              <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <Show when={row().customized || isDraft()} fallback={<>
+                  <span>{text("follow_defaults_a44f9f9f")}</span>
+                  <span title={effective()?.provider}>{text("model_limits_context_limit")} {effectiveContext() ?? "—"}</span>
+                </>}>
+                  <Badge class="max-w-full whitespace-normal" variant={status().variant}>{text(status().label)}</Badge>
                 </Show>
-                <Badge class="mt-1 max-w-full whitespace-normal" variant={status().variant}>{text(status().label)}</Badge>
-                <Show when={needsModel()}>
-                  <p id={modelHintId()} class="mt-1 text-xs text-muted-foreground">{text("model_pattern_is_required_327363dc")}</p>
+              </div>
+              <Show when={needsModel()}>
+                <p id={modelHintId()} class="mt-1 text-xs text-muted-foreground">{text("model_pattern_is_required_327363dc")}</p>
+              </Show>
+            </div>
+            <div class="flex items-center gap-1">
+              <Show when={!row().customized} fallback={
+                <Show when={!row().isCustom}>
+                  <Button size="sm" variant="ghost" class="h-8 px-2" disabled={busy()} onClick={() => update(row().id, {
+                    customized: false, max_context_tokens: "", max_output_tokens: null, safety_margin: "",
+                  })}>{text("reset_to_default_ba2e93e7")}</Button>
                 </Show>
-              </td>
-              <td title={effective()?.provider}>
+              }>
+                <Button size="sm" variant="ghost" class="h-8 px-2" disabled={busy()} onClick={() => {
+                  const window = effective()
+                  update(row().id, {
+                    customized: true,
+                    max_context_tokens: window ? formatTokenCount(window.max_context_tokens) : contextDefault(),
+                  })
+                }}>{text("customize_4eafa9e9")}</Button>
+              </Show>
+              <Button size="icon" variant="ghost" class="size-8 text-muted-foreground hover:text-destructive"
+                aria-label={text("remove_6135d415") + " · " + model()} title={text("remove_6135d415")}
+                disabled={busy()} onClick={() => remove(row())}><X aria-hidden="true" /></Button>
+            </div>
+          </div>
+          <Show when={row().customized}>
+            <div class="limit-fields">
+              <div title={effective()?.provider}>
+                <p>{text("model_limits_context_limit")}</p>
                 <EditableValueCombobox label={text("context_window_74c09029", { v0: model() })}
-                  value={contextValue()} onChange={(value) => update(row().id, { max_context_tokens: value })}
+                  value={row().max_context_tokens} onChange={(value) => update(row().id, { max_context_tokens: value })}
                   options={CONTEXT_PRESETS} placeholder={text("e_g_258k_or_1m_0a242a0c")} disabled={disabled()} inputMode="decimal" />
-                <Show when={(row().customized || isDraft()) && effectiveContext()}>{(tokens) =>
+                <Show when={effectiveContext()}>{(tokens) =>
                   <p class="mt-1 text-xs text-muted-foreground">{text(
                     isDraft() ? "model_limits_current_context" : "model_limits_effective_context", { tokens: tokens() },
                   )}</p>
                 }</Show>
-              </td>
-              <td>
+              </div>
+              <div>
+                <p>{text("max_output_d6601037")}</p>
                 <EditableValueCombobox label={text("maximum_output_5e8920ca", { v0: model() })}
                   value={row().max_output_tokens ?? ""} onChange={(value) => update(row().id, { max_output_tokens: value })}
                   options={outputPresets()} placeholder={automatic()} disabled={disabled()} inputMode="decimal" />
-              </td>
-              <td>
+              </div>
+              <div>
+                <p>{text("safety_margin_40253c60")}</p>
                 <Input class="h-8 text-xs" aria-label={text("safety_margin_b3945952", { v0: model() })}
+                  aria-describedby={row().id + "-reserve-hint"}
                   inputmode="decimal" placeholder={automatic()} value={row().safety_margin} disabled={disabled()}
                   onInput={(event) => update(row().id, { safety_margin: event.currentTarget.value })} />
-              </td>
-              <td>
-                <div class="flex justify-end gap-1">
-                  <Show when={!row().customized} fallback={
-                    <Show when={!row().isCustom}>
-                      <Button size="sm" variant="ghost" class="h-8 px-2" disabled={busy()} onClick={() => update(row().id, {
-                        customized: false, max_context_tokens: "", max_output_tokens: null, safety_margin: "",
-                      })}>{text("reset_to_default_ba2e93e7")}</Button>
-                    </Show>
-                  }>
-                    <Button size="sm" variant="ghost" class="h-8 px-2" disabled={busy()} onClick={() => {
-                      const window = effective()
-                      update(row().id, {
-                        customized: true,
-                        max_context_tokens: window ? formatTokenCount(window.max_context_tokens) : contextDefault(),
-                      })
-                    }}>{text("customize_4eafa9e9")}</Button>
-                  </Show>
-                  <Button size="sm" variant="ghost" class="h-8 px-2 text-destructive hover:text-destructive" disabled={busy()} onClick={() => remove(row())}>
-                    {text("remove_6135d415")}
-                  </Button>
-                </div>
-              </td>
-            </tr>
-          }}</For>
-        </tbody>
-      </table>
-      <Show when={!rows().length}>
-        <div class="border-t px-3 py-8 text-center text-xs text-muted-foreground">{text("models_you_have_used_appear_here_after_sending_you_can__d8f967ba")}</div>
-      </Show>
-    </div>
+                <p id={row().id + "-reserve-hint"} class="mt-1 text-xs leading-relaxed text-muted-foreground">
+                  {text("limits_reserve_hint")}
+                </p>
+              </div>
+            </div>
+          </Show>
+        </li>
+      }}</For>
+    </ul>
+    <Show when={!rows().length}>
+      <div class="border-t px-3 py-8 text-center text-xs text-muted-foreground">{text("models_you_have_used_appear_here_after_sending_you_can__d8f967ba")}</div>
+    </Show>
 
-    <div class="flex items-center justify-between gap-2">
+
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <Show when={message()}>{(notice) =>
         <p role={notice().kind === "error" ? "alert" : "status"} class={notice().kind === "error" ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>{notice().text}</p>
       }</Show>

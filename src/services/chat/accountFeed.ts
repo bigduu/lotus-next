@@ -98,19 +98,19 @@ const cancelScheduledRefresh = (): void => {
   refreshTimer = null;
 };
 
-const refreshSessionsNowAfterReset = (): void => {
+const resyncSessions = (reason: "reset" | "reconnect"): void => {
   try {
     void appStore
       .getState()
       .refreshChatsNow()
       .catch((error) =>
         console.warn(
-          "[AccountFeed] Failed to resync sessions after reset:",
+          `[AccountFeed] Failed to resync sessions after ${reason}:`,
           error,
         ),
       );
   } catch (error) {
-    console.warn("[AccountFeed] Failed to resync sessions after reset:", error);
+    console.warn(`[AccountFeed] Failed to resync sessions after ${reason}:`, error);
   }
 };
 
@@ -209,6 +209,12 @@ const applyChange = (change: ChangeEvent, delivery?: "live"): void => {
   }
 
   switch (event.type) {
+    case "session_category_updated":
+      if (sessionId && (!event.session_id || event.session_id === sessionId)) {
+        store.applyServerCategory({ ...event, session_id: sessionId });
+      }
+      scheduleRefresh();
+      break;
     case "session_title_updated":
       if (sessionId && typeof event.title === "string") {
         store.applyServerTitle(sessionId, event.title, event.title_version ?? 0,
@@ -268,7 +274,7 @@ export const startAccountFeed = (): void => {
   // open conversation immediately instead of waiting for the terminal frame.
   offReconnected = onReconnected(() => {
     const store = appStore.getState();
-    void store.refreshChatsNow();
+    resyncSessions("reconnect");
     const cur = store.currentSessionId;
     if (cur) store.reconcileOpenSession(cur, "ws_reconnected");
     for (const sessionId of taskListViewers.keys()) refreshTaskSnapshot(sessionId);
@@ -290,7 +296,7 @@ export const startAccountFeed = (): void => {
         // fetch instead of entering the ordinary throttled refresh path.
         clearCursor();
         cancelScheduledRefresh();
-        refreshSessionsNowAfterReset();
+        resyncSessions("reset");
         for (const sessionId of taskListViewers.keys()) refreshTaskSnapshot(sessionId);
       },
       onChange: (change, delivery) => {

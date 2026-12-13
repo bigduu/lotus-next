@@ -1,14 +1,19 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import { NO_PROJECT_GROUP_KEY, type ProjectManifest } from "@services/project"
+import type { QuickEntry } from "../chat/QuickTaskEntry"
+import type { CategoryDrop } from "./project-drag/categoryDrag"
+import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
+import { DiscussionMenu, type DiscussionActions } from "./DiscussionActions"
+import { createDiscussionDrag } from "./project-drag/createDiscussionDrag"
 import type { DiscussionBinding } from "@services/discussions"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
 import { confirmedProjectRevision } from "@shared/store/appStore/slices/projectSlice"
 import { openLocalFolder } from "@shared/utils/openExternalLink"
 import { isCommandComposing } from "@/lib/commandComposition"
+import { discussionProjectId } from "@/lib/discussionProject"
 import { groupChats, groupChatsByProject, type ChatGroup } from "@/lib/groupChats"
 import {
   createProjectSection, getProjectSections, getSessionSection, LEGACY_PROJECT_SECTION_ID, readPinnedProjectIds, readProjectDisclosures,
@@ -31,8 +36,10 @@ import type { createProjectSections } from "./createProjectSections"
 import { ProjectManagerEntry } from "./ProjectManagerEntry"
 import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDialog"
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
+import { SidebarProjectTree } from "./project-drag/SidebarProjectTree"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
-import { SessionRow } from "./SessionRow"
+import { SessionRunningIndicator } from "./SessionRunningIndicator"
+import { SessionRow, SidebarUnreadDot } from "./SessionRow"
 import { SessionContentSearch } from "./SessionContentSearch"
 import { SupervisorEntry } from "./SupervisorEntry"
 import { createUiLocale, createUiText } from "./uiText"
@@ -41,9 +48,15 @@ import type { SessionDeletion } from "./createSessionDeletion"
 const GROUPING_KEY = "lotus.sidebar.grouping-mode.v1"
 const PRIORITY_KEY = "lotus.sidebar.priority.v1"
 const PROJECT_PREVIEW_COUNT = 7
+/** Rows a single preview expand adds, so one click never mounts a whole Project bucket. */
+const PROJECT_PREVIEW_STEP = 50
+/** Older calendar days a single 更早 expand opens. */
+const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
 const DATE_GROUP_ROWS_PER_FRAME = 64
-const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
+const QuickTaskEntry = lazy(() => import("../chat/QuickTaskEntry"), { export: "QuickTaskEntry" })
+const SessionCategoryDialog = lazy(() => import("./SessionCategoryDialog"), { export: "SessionCategoryDialog" })
+const ProjectCategoryBrowser = lazy(() => import("./ProjectCategoryBrowser"), { export: "ProjectCategoryBrowser" })
 type Grouping = "date" | "project"
 
 const StaticDropTarget: SidebarDragParts["Target"] = (props) => <div {...omit(props, "target", "disabled")} />
@@ -55,6 +68,9 @@ type Props = {
   width: number | string
   booted: boolean
   messageSearchEnabled?: boolean
+  categoryBrowsing?: boolean
+  quick?: QuickEntry
+  onCategoryTask?: (projectId: string, category: string | null) => void
   chats: ChatItem[]
   currentSessionId: string | null
   viewingSessionId: string | null
@@ -63,19 +79,22 @@ type Props = {
   ownerAccess: boolean
   suspended?: boolean
   isRunning: (chat: ChatItem) => boolean
+  activityUnconfirmed?: boolean
   onClose: () => void
   onDismiss: () => void
   onToggleCollapse: () => void
-  onSelect: (id: string, messageId?: string) => void | Promise<void>
+  onSelect: (id: string, messageId?: string, categoryProjectId?: string) => void | Promise<void>
   discussions?: {
     bindings: readonly DiscussionBinding[]
     selected: string | null
-    sending: boolean
+    actions?: DiscussionActions
+    onMembers?: (binding: DiscussionBinding) => void
     isUnread?: (binding: DiscussionBinding) => boolean
     onSelect: (binding: DiscussionBinding) => void
     onCreate: () => void
   }
-  onNewChat: (projectId?: string | null, sectionId?: string | null) => void
+  onNewChat: () => void
+  onNewProjectChat: (projectId: string, sectionId?: string | null) => void
   onMoveToSection: (projectId: string, sessionId: string, sectionId: string | null) => void
   onTogglePin: (chat: ChatItem) => void
   onRename: (id: string, title: string) => void | Promise<void>
@@ -91,7 +110,8 @@ type Props = {
   onOpenProjectWork: (projectId: string) => void
   onEditProject?: (projectId: string) => void
   onOpenOnboarding?: () => void
-  onOpenSettings: () => void
+  onOpenSettings: (opener: HTMLButtonElement) => void
+  onOpenPalette?: (opener: HTMLElement) => void
   onOpenWorktrees?: () => void
   onError: (error: unknown) => void
 }
@@ -121,6 +141,8 @@ function Disclosure(props: {
   onToggle: () => void
   label: string
   detail?: string
+  stackedDetail?: boolean
+  dateGroup?: boolean
   disabled?: boolean
   actions?: JSX.Element
   wrapHeader?: (header: JSX.Element) => JSX.Element
@@ -139,8 +161,15 @@ function Disclosure(props: {
           disabled={props.disabled} onClick={props.onToggle}
           class="flex select-none min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground disabled:cursor-default">
           <ChevronRight aria-hidden="true" class={cn("size-3 shrink-0 feedback-motion transition-transform", props.expanded && "rotate-90")} />
-          <span class="truncate">{props.label}</span>
-          <Show when={props.detail}><span class="ml-auto whitespace-nowrap pl-2 font-normal">{props.detail}</span></Show>
+          <Show when={props.stackedDetail} fallback={<>
+            <span class="truncate">{props.label}</span>
+            <Show when={props.detail}><span class={cn("ml-auto whitespace-nowrap pl-2 font-normal", props.dateGroup && props.expanded && "session-count")}>{props.detail}</span></Show>
+          </>}>
+            <span class="flex min-w-0 flex-col">
+              <span class="truncate">{props.label}</span>
+              <span class="font-normal">{props.detail}</span>
+            </span>
+          </Show>
         </button>
         {props.actions}
       </div>
@@ -199,10 +228,23 @@ export function Sidebar(props: Props) {
   const [disclosures, setDisclosures] = createSignal(readProjectDisclosures())
   const [closedDates, setClosedDates] = createSignal(new Set<string>())
   const [olderOpen, setOlderOpen] = createSignal(false)
+  const [olderReveal, setOlderReveal] = createSignal(0)
+  // Rows a Project preview has revealed beyond PROJECT_PREVIEW_COUNT. Kept in
+  // memory on purpose: a reload restores the fold, not a whole mounted bucket.
+  const [previewReveal, setPreviewReveal] = createSignal(new Map<string, number>())
+  const [pendingRowDrops, setPendingRowDrops] = createSignal<string[]>([])
   const [supervisorOpening, setSupervisorOpening] = createSignal(false)
   const [supervisorError, setSupervisorError] = createSignal<string | null>(null)
   let supervisorInFlight = false
   const [pinnedProjects, setPinnedProjects] = createSignal(readPinnedProjectIds())
+  const [categoryProject, setCategoryProject] = createSignal<{ id: string; category?: string | null } | null>(null)
+  const [categoryTarget, setCategoryTarget] = createSignal<{ id: string; projectId: string | null; createdAt: string; title: string; drop?: CategoryDrop } | null>(null)
+  const categoryMembership = createMemo(() => {
+    const id = categoryProject()?.id
+    if (!id) return ""
+    return JSON.stringify(rootChats().filter((chat) => chat.config.projectId === id)
+      .map((chat) => [chat.id, chat.category]).sort(([a], [b]) => (a ?? "").localeCompare(b ?? "")))
+  })
   const [sectionDialog, setSectionDialog] = createSignal<{ id: string; mode: "create" | "manage" } | null>(null)
   const [pendingArchive, setPendingArchive] = createSignal<string | null>(null)
   const [archiveBusy, setArchiveBusy] = createSignal(false)
@@ -297,9 +339,7 @@ export function Sidebar(props: Props) {
     const sessions = new Map(rootChats().map((chat) => [chat.id, chat]))
     const groups = new Map<string | null, DiscussionBinding[]>()
     for (const binding of bindings) {
-      const origin = binding.local_members.find((link) => link.member_id === binding.member.id)
-      const session = origin && sessions.get(origin.session_id)
-      const projectId = session && session.createdAtExact === origin?.session_birth ? session.config?.projectId?.trim() : undefined
+      const projectId = discussionProjectId(binding, (id) => sessions.get(id))
       const key = projectId && props.projects[projectId] ? projectId : null
       const group = groups.get(key)
       if (group) group.push(binding)
@@ -309,6 +349,16 @@ export function Sidebar(props: Props) {
   })
   const shownDiscussions = (projectId: string | null) => (discussionsByProject().get(projectId) ?? [])
     .filter((binding) => binding.title.toLowerCase().includes(query()))
+  // Undefined keeps legacy rooms in their original project-level list.
+  // A removed section falls back to Unsectioned, without changing the room.
+  const discussionSection = (binding: DiscussionBinding, projectId: string) => {
+    const target = binding.placement
+    const sections = props.projects[projectId]?.sidebar?.sections
+    if (!sections?.length || target?.project_id !== projectId) return undefined
+    return sections.some(section => section.id === target.section_id) ? target.section_id : null
+  }
+  const roomsIn = (id: string | null, section?: string | null) => shownDiscussions(id)
+    .filter(binding => !id || discussionSection(binding, id) === section)
   const hasManagerEntry = (project: ProjectManifest | undefined) => props.ownerAccess && project?.status === "active"
   const managerProjects = createMemo(() => {
     const bySession = new Map<string, string>()
@@ -318,6 +368,21 @@ export function Sidebar(props: Props) {
       }
     }
     return bySession
+  })
+  const projectSessionCounts = createMemo(() => {
+    const counts = new Map<string, number>()
+    if (!projectMode()) return counts
+    const managers = managerProjects()
+    // Bound managers already have a row even before their summary is loaded.
+    for (const projectId of managers.values()) counts.set(projectId, 1)
+    // The inventory, not rendered rows, carries Project membership. A pinned
+    // Session still belongs here, and a Manager's summary is not a second row.
+    for (const chat of rootChats()) {
+      if (managers.has(chat.id)) continue
+      const projectId = chat.config?.projectId?.trim()
+      if (projectId) counts.set(projectId, (counts.get(projectId) ?? 0) + 1)
+    }
+    return counts
   })
   const managerChat = (project: ProjectManifest) =>
     project.project_manager_session_id
@@ -377,13 +442,15 @@ export function Sidebar(props: Props) {
   const priorityChats = createMemo(() => {
     const ids = runningIds()
     const pending = pendingPriority()
-    if (!ids.size && !pending.size) return []
+    if (query() || selecting() || (!ids.size && !pending.size)) return []
     const sessionOrder = order()
     return rootChats().filter((chat) =>
       (ids.has(chat.id) || pending.get(chat.id) === sessionBirth(chat))
-      && !(projectMode() && managerProjects().has(chat.id)) && matchesQuery(chat))
+      && !(projectMode() && managerProjects().has(chat.id)))
       .sort((left, right) => sessionSortTime(right, sessionOrder) - sessionSortTime(left, sessionOrder))
   })
+  const runningCount = createMemo(() => priorityChats().filter((chat) => runningIds().has(chat.id)).length)
+  const pendingCount = () => priorityChats().length - runningCount()
   const groups = createMemo(() => {
     locale()
     if (!projectMode()) return groupChats(rootChats(), new Date(), order())
@@ -423,6 +490,9 @@ export function Sidebar(props: Props) {
   const recentGroupCount = () => groups()[0]?.key === "__pinned" ? 6 : 5
   const older = createMemo(() => projectMode() ? [] : groups().slice(recentGroupCount()))
   const olderCount = createMemo(() => older().reduce((count, group) => count + group.chats.length, 0))
+  // 更早 opens a few days at a time; every older day mounts its own rows.
+  const olderShown = createMemo(() => older().slice(0, OLDER_DAY_STEP + olderReveal()))
+  const olderHidden = createMemo(() => older().length - olderShown().length)
   const shownGroups = createMemo(() => {
     if (!query()) return projectMode() ? groups() : groups().slice(0, recentGroupCount())
     return groups().map((group) => ({
@@ -432,7 +502,7 @@ export function Sidebar(props: Props) {
       projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
   })
   const emptySearch = () => (
-    <Show when={!props.mobile && searchActive() && !shownGroups().length && !priorityChats().length && !shownDiscussions(null).length}>
+    <Show when={searchActive() && !shownGroups().length && !shownDiscussions(null).length}>
       <div class="space-y-2 px-2 py-4">
         <p role="status" class="break-words text-sm text-muted-foreground">
           {text("sidebar_search_no_conversations", { query: searchText() })}
@@ -444,6 +514,23 @@ export function Sidebar(props: Props) {
   const projectKey = (id: string) => `project:${id}`
   const sectionKey = (projectId: string, sectionId: string | null) => `section:${JSON.stringify([projectId, sectionId])}`
 
+  // Reveal a confirmed destination even if a different conversation is
+  // selected. Do not rewrite saved folds or expand rooms on initial load.
+  let previousRooms = new Map<string, DiscussionBinding>()
+  createEffect(() => props.discussions?.bindings, bindings => {
+    const next = new Map<string, DiscussionBinding>()
+    for (const room of bindings ?? []) {
+      next.set(room.group_id, room)
+      const previous = previousRooms.get(room.group_id)
+      const target = room.placement
+      if (!previous || !target || (target.project_id === previous.placement?.project_id
+        && target.section_id === previous.placement?.section_id)) continue
+      setDisclosures(state => new Map(state).set(projectKey(target.project_id), true)
+        .set(sectionKey(target.project_id, target.section_id), true))
+    }
+    previousRooms = next
+  })
+
   const activePath = createMemo(() => {
     const group = activeGroup()
     const id = props.currentSessionId
@@ -451,23 +538,34 @@ export function Sidebar(props: Props) {
     const project = group && inProject ? props.projects[group.key] : undefined
     const preferences = props.sections.preferences()
     const manager = !!activeManagerProject()
-    const section = project && id && !manager ? getSessionSection(preferences, project.id, id, project.section) : null
+    const room = project && discussionsByProject().get(project.id)?.find(binding => binding.group_id === props.discussions?.selected)
+    const location = project && room ? discussionSection(room, project.id) : undefined
+    const section = project && id && !manager ? getSessionSection(preferences, project.id, id, project.section) : location ?? null
     const hasSections = !!project && getProjectSections(preferences, project.id, project.section).length > 0
     const bucket = project && hasSections ? group?.chats.filter((chat) =>
       getSessionSection(preferences, project.id, chat.id, project.section) === section) : group?.chats
     const bucketKey = project ? (hasSections ? sectionKey(project.id, section) : projectKey(project.id)) : group?.key
+    const bucketIndex = bucket && id ? bucket.findIndex((chat) => chat.id === id) : -1
+    // A section write can publish the active row at its old recency rank before
+    // the placement is committed. Only reveal the final position.
     const preview = inProject && group?.key !== "__pinned" && bucketKey
-        && (bucket?.findIndex((chat) => chat.id === id) ?? -1) >= PROJECT_PREVIEW_COUNT
+        && bucketIndex >= PROJECT_PREVIEW_COUNT && id && !pendingRowDrops().includes(id)
       ? `preview:${bucketKey}` : null
+    // Rows the preview must reveal so the selected session stays mounted.
+    const previewRows = preview ? bucketIndex + 1 - PROJECT_PREVIEW_COUNT : 0
+    const olderIndex = older().findIndex((item) => item.key === group?.key)
     const selection = props.booted ? JSON.stringify([grouping(), id, props.discussions?.selected]) : null
-    return [group?.key, project?.id, section, older().some((item) => item.key === group?.key), selection, inProject, preview, !!id && !manager] as const
+    return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, (!!id && !manager) || location !== undefined] as const
   }, { equals: (previous, next) => previous?.every((value, index) => value === next[index]) ?? false })
   let previousSelection: string | null = null
   let navigated = false
-  createEffect(activePath, ([group, project, section, activeIsOlder, selection, inProject, preview, openSessionSection]) => {
+  createEffect(activePath, ([group, project, section, olderIndex, selection, inProject, preview, previewRows, openSessionSection]) => {
     if (previousSelection !== null && selection !== null && previousSelection !== selection) navigated = true
     previousSelection = selection
-    if (activeIsOlder) setOlderOpen(true)
+    if (olderIndex >= 0) {
+      setOlderOpen(true)
+      setOlderReveal((current) => Math.max(current, olderIndex + 1 - OLDER_DAY_STEP, 0))
+    }
     if (group && !inProject) {
       setClosedDates((state) => {
         if (!state.has(group)) return state
@@ -488,6 +586,15 @@ export function Sidebar(props: Props) {
         if (preview && (navigated || !next.has(preview))) next.set(preview, true)
         return next
       })
+      if (preview && previewRows > 0) {
+        // Reveal exactly enough for the selected row, never the rest of the bucket.
+        setPreviewReveal((current) => {
+          const key = preview
+          const needed = Math.max(previewRows, PROJECT_PREVIEW_STEP)
+          if ((current.get(key) ?? 0) >= needed) return current
+          return new Map(current).set(key, needed)
+        })
+      }
     }
   })
 
@@ -500,7 +607,7 @@ export function Sidebar(props: Props) {
     setGrouping(next)
     try { localStorage.setItem(GROUPING_KEY, next) } catch { /* The current sidebar still changes. */ }
   }
-  const select = async (...target: [id: string, messageId?: string]) => {
+  const select = async (...target: [id: string, messageId?: string, categoryProjectId?: string]) => {
     const openingMessage = target[1] !== undefined
     if (openingMessage) props.onClose()
     try {
@@ -525,37 +632,62 @@ export function Sidebar(props: Props) {
       setSupervisorOpening(false)
     }
   }
-  const enclosingProject = () => {
-    if (!projectMode()) return null
-    const key = activeGroup()?.key
-    return key && key !== "__pinned" && key !== NO_PROJECT_GROUP_KEY ? key : null
-  }
-  const openNew = (projectId?: string | null, sectionId?: string | null) => {
-    props.onNewChat(projectId, sectionId)
+  const openNewProjectChat = (projectId: string, sectionId?: string | null) => {
+    props.onNewProjectChat(projectId, sectionId)
     props.onClose()
   }
   const sectionUnavailable = (id: string) => props.projects[id]?.status !== "active"
     || props.projects[id]?.sidebar === undefined || props.sections.busy().has(id)
+  let newActionsTrigger!: HTMLButtonElement
+  const activeProjectForSection = () => {
+    const id = activeGroup()?.key
+    return projectMode() && id && !sectionMoveDisabled(id) ? id : undefined
+  }
   const sectionMoveDisabled = (id: string) => selecting() || !props.ownerAccess || !!props.suspended || sectionUnavailable(id)
   const dragDisabled = (id: string) => !!query() || sectionMoveDisabled(id)
   const showDragHandle = (id: string) => !query() && props.projects[id]?.status === "active"
     && props.projects[id]?.sidebar !== undefined
   const moves = createSidebarProjectDragMoves({
     state: () => ({ projects: props.projects, chats: rootChats(), preferences: props.sections.preferences(), busy: props.sections.busy() }),
-    bucketSessionIds: (id, section) => {
+    bucketSessionIds: (id, section, movedId) => {
       const group = groups().find((candidate) => candidate.key === id)
-      return group?.chats.filter((entry) => getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
+      // Include an acknowledged move even if the section refresh has not rendered yet.
+      return group?.chats.filter((entry) => entry.id === movedId
+        || getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
         .map((entry) => entry.id) ?? []
     },
     update: props.sections.update,
-    onMovedSection: (id, section) => {
+    onMovedSection: (id, section, index) => {
       const group = section === null && !getProjectSections(props.sections.preferences(), id, props.projects[id]?.section).length
         ? projectKey(id) : sectionKey(id, section)
       setDisclosure(projectKey(id), true)
       setDisclosure(group, true)
       setDisclosure(`preview:${group}`, true)
+      // Show the row that just landed, without opening the whole destination.
+      // A refresh that has not applied the move yet cannot be located; reveal one
+      // step so the destination still opens instead of staying at the preview.
+      const needed = index >= PROJECT_PREVIEW_COUNT
+        ? Math.max(index + 1 - PROJECT_PREVIEW_COUNT, PROJECT_PREVIEW_STEP)
+        : index === -1 ? PROJECT_PREVIEW_STEP : 0
+      if (needed) {
+        setPreviewReveal((current) => {
+          const key = `preview:${group}`
+          if ((current.get(key) ?? 0) >= needed) return current
+          return new Map(current).set(key, needed)
+        })
+      }
     },
   })
+
+  const moveSession: typeof moves.moveSession = async (source, target, after) => {
+    if (!target.sessionId) return moves.moveSession(source, target, after)
+    setPendingRowDrops((ids) => [...ids, source.id])
+    try {
+      return await moves.moveSession(source, target, after)
+    } finally {
+      setPendingRowDrops((ids) => ids.filter((id) => id !== source.id))
+    }
+  }
 
   const SessionBucket = (bucket: {
     chats: ChatItem[]
@@ -571,7 +703,35 @@ export function Sidebar(props: Props) {
     const expanded = () => disclosures().get(previewKey()) === true
     const hasPreview = () => projectMode() && bucket.disclosureKey !== undefined && bucket.disclosureKey !== "__pinned" && !query()
       && bucket.chats.length > PROJECT_PREVIEW_COUNT
-    const visible = () => hasPreview() && !expanded() ? bucket.chats.slice(0, PROJECT_PREVIEW_COUNT) : bucket.chats
+    // `expanded` is the stored fold; how much of the bucket it has revealed lives
+    // in memory so one action cannot mount every remaining row at once.
+    const revealed = () => expanded() ? (previewReveal().get(previewKey()) ?? PROJECT_PREVIEW_STEP) : 0
+    const windowCount = () => Math.min(bucket.chats.length, PROJECT_PREVIEW_COUNT + revealed())
+    const visible = () => hasPreview() ? bucket.chats.slice(0, windowCount()) : bucket.chats
+    const hiddenCount = () => hasPreview() ? bucket.chats.length - windowCount() : 0
+    let collapseControl: HTMLButtonElement | undefined
+    const revealMore = () => {
+      if (!expanded()) {
+        setDisclosure(previewKey(), true)
+        setPreviewReveal((current) => new Map(current).set(previewKey(), PROJECT_PREVIEW_STEP))
+      } else {
+        setPreviewReveal((current) => new Map(current)
+          .set(previewKey(), (current.get(previewKey()) ?? PROJECT_PREVIEW_STEP) + PROJECT_PREVIEW_STEP))
+      }
+      // The reveal control unmounts once the bucket is fully shown; keep a
+      // keyboard user inside the bucket instead of dropping focus to the page.
+      queueMicrotask(() => { if (hiddenCount() === 0) collapseControl?.focus() })
+    }
+    const foldPreview = () => {
+      const key = previewKey()
+      setDisclosure(key, false)
+      setPreviewReveal((current) => {
+        if (!current.has(key)) return current
+        const next = new Map(current)
+        next.delete(key)
+        return next
+      })
+    }
     const [renderedCount, setRenderedCount] = createSignal(FIRST_DATE_GROUP_ROWS)
     const progressive = () => !projectMode() && !bucket.priority && !query()
     const rows = createMemo(() => {
@@ -617,15 +777,20 @@ export function Sidebar(props: Props) {
             <SessionRow
               chat={entry()}
               priority={bucket.priority}
-              mergeState={mergeStateFor(mergeStates(), entry().config?.workspacePath)}
-              active={props.currentSessionId === entry().id}
+              mergeState={mergeStateFor(mergeStates(), sessionProjectId(), entry().config?.workspacePath)}
+              active={!bucket.priority && props.currentSessionId === entry().id}
               unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
               running={running()}
+              activityUnconfirmed={props.activityUnconfirmed}
               projectId={sessionProjectId()}
               sectionId={sessionSection()}
               sections={sessionSections()}
+              actionsPending={drag?.pending()}
               dragHandle={drag && bucket.projectId && showDragHandle(bucket.projectId) ? <drag.Handle source={{ kind: "session", projectId: bucket.projectId, id: entry().id }} disabled={dragDisabled(bucket.projectId)}
                 label={`${text("sidebar_session_drag_hint")} · ${entry().title || text("new_session_c57c30bc")}`} /> : undefined}
+              onMoveToCategory={props.categoryBrowsing && entry().kind === "root" && !entry().localTextChat && entry().createdAtExact
+                ? () => setCategoryTarget({ id: entry().id, projectId: entry().config.projectId ?? null,
+                  createdAt: entry().createdAtExact!, title: entry().title }) : undefined}
               onMoveToSection={movableProjectId() ? (id) => {
                 const projectId = movableProjectId()
                 if (projectId) props.onMoveToSection(projectId, entry().id, id)
@@ -645,37 +810,73 @@ export function Sidebar(props: Props) {
             />
           )
         }}</For>
-        <Show when={hasPreview()}>
+        <Show when={hasPreview() && hiddenCount() > 0}>
           <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
-            onClick={() => setDisclosure(previewKey(), !expanded())}>
-            <ChevronRight class={cn("size-3 shrink-0", expanded() && "rotate-90")} aria-hidden="true" />
-            {expanded() ? text("collapse_afd4b783") : `${text("expand_00bd3960")} ${text("count_items", { count: bucket.chats.length - PROJECT_PREVIEW_COUNT })}`}
+            onClick={revealMore}>
+            <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
+            {hiddenCount() > PROJECT_PREVIEW_STEP
+              ? text("sidebar_reveal_more", { step: PROJECT_PREVIEW_STEP, remaining: hiddenCount() })
+              : `${text("expand_00bd3960")} ${text("count_items", { count: hiddenCount() })}`}
+          </button>
+        </Show>
+        <Show when={hasPreview() && expanded()}>
+          <button type="button" ref={(element) => { collapseControl = element }}
+            class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+            onClick={foldPreview}>
+            <ChevronRight class="size-3 shrink-0 rotate-90" aria-hidden="true" />
+            {text("collapse_afd4b783")}
           </button>
         </Show>
       </>
     )
   }
 
-  const DiscussionRows = (rowProps: { projectId: string | null }) => (
+  const movableRoom = (binding: DiscussionBinding, projectId: string) =>
+    !props.mobile && !dragDisabled(projectId) && !!props.discussions?.actions?.canMove(binding)
+      && !!discussionsByProject().get(projectId)?.some(entry => entry.group_id === binding.group_id && entry.revision === binding.revision)
+  const roomDrag = createDiscussionDrag({
+    enabled: movableRoom,
+    sections: id => props.projects[id]?.sidebar?.sections ?? [],
+    manage: request => props.discussions?.actions?.manage(request),
+  })
+  const DiscussionRows = (rowProps: { projectId: string | null; sectionId?: string | null; pending?: boolean }) => (
     <Show when={props.discussions}>{(navigation) => (
-      <For each={shownDiscussions(rowProps.projectId)} keyed={(binding) => binding.group_id}>
+      <For each={roomsIn(rowProps.projectId, rowProps.sectionId)} keyed={(binding) => binding.group_id}>
         {binding => {
           const unreadId = createUniqueId()
           const unread = () => navigation().isUnread?.(binding())
-          return <button type="button" data-discussion-row={binding().group_id}
+          const context = createSidebarContextMenu(() => !rowProps.pending && props.ownerAccess && !selecting() && !!navigation().onMembers)
+          const draggable = () => !!rowProps.projectId && movableRoom(binding(), rowProps.projectId)
+          return <div class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
+            onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}>
+            <button type="button" data-discussion-row={binding().group_id} title={binding().title}
+            onPointerDown={event => { if (!rowProps.pending) roomDrag.start(event, binding(), rowProps.projectId) }}
             aria-current={navigation().selected === binding().group_id ? "page" : undefined}
             aria-describedby={unread() ? unreadId : undefined}
-            disabled={navigation().sending} onClick={() => navigation().onSelect(binding())}
-            class={cn("mb-0.5 flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+            onClick={event => { if (!roomDrag.suppress(event)) navigation().onSelect(binding()) }}
+            style={navigation().selected === binding().group_id
+              ? { "background-image": "linear-gradient(to right, var(--sidebar-primary) 3px, transparent 3px)" }
+              : undefined}
+            class={cn("mb-0.5 flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
-            <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
+            <Show when={draggable()}>
+              <GripVertical class={cn("size-3.5 shrink-0 text-muted-foreground", rowProps.pending && "invisible")} aria-hidden="true" />
+            </Show>
+            <span class="relative flex size-3.5 shrink-0 items-center justify-center">
+              <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
+              <Show when={unread()}><SidebarUnreadDot besideIcon /></Show>
+            </span>
             <span class="min-w-0 flex-1 truncate">{binding().title}</span>
             <Show when={unread()}>
-              <span aria-hidden="true" class="size-1.5 shrink-0 rounded-full bg-primary" />
               <span id={unreadId} hidden>{text("unread_messages_519491f4")}</span>
             </Show>
-          </button>
+            </button>
+            <Show when={props.ownerAccess && navigation().onMembers}>{open =>
+              <DiscussionMenu binding={binding()} context={context} disabled={selecting() || rowProps.pending}
+                actions={navigation().actions} onMembers={() => open()(binding())} />
+            }</Show>
+          </div>
         }}
       </For>
     )}</Show>
@@ -687,10 +888,27 @@ export function Sidebar(props: Props) {
       const current = project()
       return current && hasManagerEntry(current) ? managerChat(current) : undefined
     })
-    const count = () => (groups().find((item) => item.key === group().key)?.chats.length ?? group().chats.length)
-      + Number(!!manager()) + (discussionsByProject().get(group().key)?.length ?? 0)
+    const sessionCount = () => {
+      const current = project()
+      return current ? projectSessionCounts().get(current.id) ?? 0
+        : groups().find((item) => item.key === group().key)?.chats.length ?? group().chats.length
+    }
+    const discussionCount = () => project() ? discussionsByProject().get(group().key)?.length ?? 0 : 0
+    const countLabel = () => {
+      const sessions = text("project_sessions", { count: sessionCount() })
+      return discussionCount() ? text("project_sidebar_counts", {
+        v0: sessions, v1: text("project_discussions", { count: discussionCount() }),
+      }) : sessions
+    }
     const DropTarget = drag?.Target ?? StaticDropTarget
-    const context = createSidebarContextMenu(() => Boolean(project()))
+    // A manifest update must not remount the focused Project actions.
+    const hasProject = createMemo(() => Boolean(project()))
+    const wrapProjectHeader = (header: JSX.Element) => (
+      <DropTarget target={{ projectId: group().key, sectionId: null }}
+        disabled={dragDisabled(group().key)} data-project-drop={drag?.pending() ? undefined : group().key} title={drag?.pending() ? undefined : text("sidebar_project_drop_hint")}
+        class="rounded-md feedback-motion switch-feedback">{header}</DropTarget>
+    )
+    const context = createSidebarContextMenu(() => hasProject() && !drag?.pending())
     let openWorkAfterMenu: string | undefined
     const onProjectMenuClosed = () => {
       const id = openWorkAfterMenu
@@ -716,10 +934,8 @@ export function Sidebar(props: Props) {
     return (
       <Disclosure label={group().label} expanded={expanded()} disabled={!!query()} onToggle={toggle}
         projectId={project()?.id} projectBusy={props.sections.busy().has(group().key)} contextMenu={context}
-        detail={text("project_sessions", { count: count() })}
-        wrapHeader={project() ? (header) => <DropTarget target={{ projectId: group().key, sectionId: null }}
-          disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
-          class="rounded-md feedback-motion switch-feedback">{header}</DropTarget> : undefined}
+        detail={countLabel()} dateGroup={!projectMode()} stackedDetail={discussionCount() > 0}
+        wrapHeader={hasProject() ? wrapProjectHeader : undefined}
         actions={<Show when={project()}>{(current) => <>
           <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
             aria-controls={props.activeProjectWorkId === current().id ? "project-work-pane" : undefined}
@@ -732,22 +948,25 @@ export function Sidebar(props: Props) {
             {text("project_work_board")}
           </button>
           <button type="button" aria-label={text("new_session_in_1e893198", { v0: current().name })}
-            disabled={current().status !== "active"} onClick={() => openNew(current().id)}
+            disabled={drag?.pending() || current().status !== "active"} onClick={() => openNewProjectChat(current().id)}
             class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default">
             <SquarePen class="size-3.5" />
           </button>
           <DropdownMenu open={context.open()} onOpenChange={context.setOpen}>
-            <DropdownMenuTrigger ref={context.triggerRef} aria-haspopup="menu"
+            <DropdownMenuTrigger ref={context.triggerRef} disabled={drag?.pending()} aria-haspopup="menu"
               aria-label={text("project_actions_4bc7fa27", { v0: current().name })}
               class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
               <MoreHorizontal class="size-3.5" />
             </DropdownMenuTrigger>
             <DropdownMenuContent class="min-w-40 rounded-xl" onCloseAutoFocus={onProjectMenuClosed}>
-              <DropdownMenuItem disabled={current().status === "archived"} onSelect={() => openNew(current().id)}>
+              <DropdownMenuItem disabled={current().status === "archived"} onSelect={() => openNewProjectChat(current().id)}>
                 <Plus />{text("new_session_58e21b87")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { openWorkAfterMenu = current().id }}>
                 <List />{text("project_work_title")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setCategoryProject({ id: current().id })}>
+                <List />{text("project_browse_categories")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => toggleProjectPin(current().id)}>
                 {pinnedProjects().has(current().id) ? <PinOff /> : <Pin />}
@@ -786,7 +1005,7 @@ export function Sidebar(props: Props) {
             </DropdownMenuContent>
           </DropdownMenu>
         </>}</Show>}>
-        <Show when={project()} fallback={<SessionBucket chats={group().chats} disclosureKey={group().key} />}>
+        <Show when={project()} fallback={<SessionBucket chats={group().chats} disclosureKey={group().key} drag={drag} />}>
           {(current) => {
             const sections = createMemo(() => getProjectSections(props.sections.preferences(), current().id, current().section))
             const managerId = () => current().project_manager_session_id
@@ -799,32 +1018,40 @@ export function Sidebar(props: Props) {
               <Show when={hasManagerEntry(current()) && (!query() || matchesManager(current()))}>
                 <ProjectManagerEntry projectId={current().id} sessionId={managerId()}
                   active={managerActive()} running={runningIds().has(managerId() ?? "")}
+                  activityUnconfirmed={props.activityUnconfirmed}
                   unread={managerUnread()}
-                  disabled={!props.booted || !!props.suspended}
+                  disabled={!props.booted || !!props.suspended || !!drag?.pending()}
                   onOpen={() => props.onOpenProjectManagerChat(current().id)} />
               </Show>
-              <Show when={shownDiscussions(current().id).length > 0}>
-                <div class="ms-3"><DiscussionRows projectId={current().id} /></div>
+              <Show when={roomsIn(current().id).length > 0}>
+                <div class="ms-3"><DiscussionRows pending={drag?.pending()} projectId={current().id} /></div>
               </Show>
               <Show when={sections().length > 0} fallback={<DropTarget target={{ projectId: current().id, sectionId: null }}
-                disabled={dragDisabled(current().id)} data-project-section="" data-section-id="none" data-section-project={current().id}
+                disabled={dragDisabled(current().id)} data-project-section="" data-section-id="none" data-section-project={drag?.pending() ? undefined : current().id}
                 aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                 <SessionBucket chats={group().chats} disclosureKey={projectKey(current().id)}
                   projectId={current().id} sections={sections()} drag={drag} />
               </DropTarget>}>
                 <For each={[...sections(), { id: null, name: text("sidebar_no_section") }]} keyed={(section) => section.id}>
                   {(section) => {
-                    const context = createSidebarContextMenu(() => props.ownerAccess)
+                    const context = createSidebarContextMenu(() => props.ownerAccess && !drag?.pending())
                     const groupId = () => sectionKey(current().id, section().id)
                     const selected = () => group().chats.filter((chat) =>
                       getSessionSection(props.sections.preferences(), current().id, chat.id, current().section) === section().id,
                     )
-                    return <Show when={!query() || selected().length > 0}>
+                    const rooms = () => roomsIn(current().id, section().id)
+                    const detail = () => {
+                      const sessions = text("project_sessions", { count: selected().length })
+                      return rooms().length ? text("project_sidebar_counts", {
+                        v0: sessions, v1: text("project_discussions", { count: rooms().length }),
+                      }) : sessions
+                    }
+                    return <Show when={!query() || selected().length > 0 || rooms().length > 0}>
                       <DropTarget target={{ projectId: current().id, sectionId: section().id }} disabled={dragDisabled(current().id)}
-                        data-project-section={section().name} data-section-id={section().id ?? "none"} data-section-project={current().id}
+                        data-project-section={section().name} data-section-id={section().id ?? "none"} data-section-project={drag?.pending() ? undefined : current().id}
                         aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                         <Disclosure label={section().name} sectionHeader contextMenu={context} disabled={!!query()}
-                          detail={text("project_sessions", { count: selected().length })}
+                          detail={detail()} stackedDetail={rooms().length > 0}
                           expanded={!!query() || (disclosures().get(groupId()) ?? true)}
                           actions={<>
                             <Show when={drag && showDragHandle(current().id) && section().id !== LEGACY_PROJECT_SECTION_ID && section().id}>
@@ -832,21 +1059,21 @@ export function Sidebar(props: Props) {
                                 disabled={dragDisabled(current().id)} label={`${text("sidebar_section_drag_hint")} · ${section().name}`} />}
                             </Show>
                             <Show when={!dragDisabled(current().id)}>
-                              <button type="button" aria-label={text("sidebar_section_new_session", { v0: section().name })}
+                              <button type="button" disabled={drag?.pending()} aria-label={text("sidebar_section_new_session", { v0: section().name })}
                                 class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                                onClick={() => openNew(current().id, section().id)}>
+                                onClick={() => openNewProjectChat(current().id, section().id)}>
                                 <SquarePen class="size-3.5" />
                               </button>
                             </Show>
                             <Show when={props.ownerAccess}>
                               <DropdownMenu open={context.open()} onOpenChange={context.setOpen}>
-                                <DropdownMenuTrigger ref={context.triggerRef} aria-haspopup="menu" aria-label={text("sidebar_manage_sections")}
+                                <DropdownMenuTrigger ref={context.triggerRef} disabled={drag?.pending()} aria-haspopup="menu" aria-label={text("sidebar_manage_sections")}
                                   class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                                   <MoreHorizontal class="size-3.5" />
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent onCloseAutoFocus={context.restoreFocus}>
                                   <Show when={!dragDisabled(current().id)}>
-                                    <DropdownMenuItem onSelect={() => openNew(current().id, section().id)}>
+                                    <DropdownMenuItem onSelect={() => openNewProjectChat(current().id, section().id)}>
                                       <Plus />{text("sidebar_section_new_session", { v0: section().name })}
                                     </DropdownMenuItem>
                                   </Show>
@@ -858,9 +1085,10 @@ export function Sidebar(props: Props) {
                             </Show>
                           </>}
                           onToggle={() => setDisclosure(groupId(), !(disclosures().get(groupId()) ?? true))}>
+                          <DiscussionRows pending={drag?.pending()} projectId={current().id} sectionId={section().id} />
                           <SessionBucket chats={selected()} disclosureKey={groupId()} projectId={current().id}
                             section={section()} sections={sections()} drag={drag} />
-                          <Show when={selected().length === 0}>
+                          <Show when={selected().length === 0 && rooms().length === 0}>
                             <p class="px-2 py-2 text-xs text-muted-foreground">{text("sidebar_section_empty")}</p>
                           </Show>
                         </Disclosure>
@@ -882,6 +1110,15 @@ export function Sidebar(props: Props) {
         <button type="button" class="fixed inset-0 z-40 bg-black/50 md:hidden"
           aria-label={text("close_3fd47edc")} onClick={props.onDismiss} onKeyDown={dismissOnEscape} />
       </Show>
+      <Show when={roomDrag.hint()}>{hint => (
+        <div role="status" data-discussion-drop="" class="pointer-events-none fixed rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md"
+          style={{ left: Math.max(4, Math.min(hint().x + 12, window.innerWidth - 272)) + "px",
+            top: Math.max(4, Math.min(hint().y + 12, window.innerHeight - 100)) + "px",
+            "z-index": 60, "max-width": "16rem", "overflow-wrap": "anywhere" }}>
+          {hint().target === undefined ? text("discussion_manage_reject")
+            : text("discussion_manage_drop", { v0: hint().target ?? text("sidebar_no_section") })}
+        </div>
+      )}</Show>
       <aside
         ref={(element) => { drawer = element }}
         id="sidebar-navigation"
@@ -895,52 +1132,103 @@ export function Sidebar(props: Props) {
           color: "var(--sidebar-foreground)",
         }}
         class={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-[84%] max-w-xs flex-col bg-sidebar transition-transform md:static md:w-[var(--sidebar-w)] md:max-w-none md:translate-x-0",
+          "fixed inset-y-0 left-0 z-50 flex w-[84%] max-w-xs flex-col bg-sidebar sidebar-drawer md:static md:w-[var(--sidebar-w)] md:max-w-none md:translate-x-0",
           props.open ? "translate-x-0" : "-translate-x-full",
           props.activeProjectWorkId && !props.open && "max-md:invisible",
           props.collapsed && "md:hidden",
         )}
       >
-        <div class="flex items-center gap-2 px-4 py-3">
-          <BrandMark class="size-6" />
-          <span class="flex-1 text-sm font-semibold dark:font-medium">Bodhi</span>
-          <Button size="icon" variant="ghost" class="hidden size-8 text-muted-foreground md:inline-flex"
-            aria-label={text("collapse_sidebar_bb0b6e36")} onClick={props.onToggleCollapse}>
-            <PanelLeftClose class="size-4" />
+        <div class="sidebar-tools">
+          <BrandMark class="size-7" />
+          <span data-slot="sidebar-title" class="text-base font-semibold tracking-tight">Bodhi</span>
+          <div class="ml-auto flex items-center">
+            <Button variant="ghost" size="icon" title={text("manage_projects_302f96cf")} aria-label={text("manage_projects_302f96cf")} onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
+              <FolderClosed class="size-4" /><span class="sr-only">{text("manage_projects_302f96cf")}</span>
+            </Button>
+            <Show when={boardProjects().length > 0}>
+              <DropdownMenu>
+                <DropdownMenuTrigger as={Button} ref={(element: HTMLButtonElement) => { boardMenuTrigger = element }}
+                  variant="ghost" size="icon" title={text("project_work_choose_board")} aria-label={text("project_work_choose_board")}>
+                  <Kanban class="size-4" aria-hidden="true" /><span class="sr-only">{text("project_work_choose_board")}</span>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent class="min-w-40" onCloseAutoFocus={openBoardAfterProjectChoice}>
+                  <For each={boardProjects()} keyed={(project) => project.id}>{(project) => (
+                    <DropdownMenuItem onSelect={() => { selectedBoardProject = project().id }}>
+                      {project().status === "archived" ? text("archived_01a84e81", { v0: project().name }) : project().name}
+                    </DropdownMenuItem>
+                  )}</For>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </Show>
+            <Show when={props.onOpenWorktrees}>
+              <Button variant="ghost" size="icon" title={text("worktrees_title")} aria-label={text("worktrees_title")} onClick={() => { props.onOpenWorktrees?.(); props.onClose() }}>
+                <GitBranch class="size-4" /><span class="sr-only">{text("worktrees_title")}</span>
+              </Button>
+            </Show>
+          </div>
+          <Button size="icon" variant="ghost" class="size-8 text-muted-foreground"
+            aria-label={text("collapse_sidebar_bb0b6e36")} title={text("collapse_sidebar_bb0b6e36")} onClick={() => props.mobile ? props.onDismiss() : props.onToggleCollapse()}>
+            <Show when={props.mobile} fallback={<PanelLeftClose class="size-4" />}><X class="size-4" /></Show>
           </Button>
         </div>
-        <div class="px-2 pb-2">
+        <div class="px-3 pb-2">
           <SupervisorEntry chat={supervisor()} active={props.currentSessionId === DEFAULT_SUPERVISOR_SESSION_ID}
             unread={Boolean(supervisor() && isSessionUnread(supervisor()!, readMarkers()))}
             busy={supervisorOpening()} running={Boolean(supervisor() && props.isRunning(supervisor()!))}
+            activityUnconfirmed={props.activityUnconfirmed}
             disabled={!props.booted || supervisorOpening()}
             onSelect={() => { void openSupervisor() }}
             onRename={props.onRename} onClear={props.onClear} />
           <Show when={supervisorError()}>
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
-          <Button id="sidebar-new-session" variant="ghost" class="w-full justify-start gap-2" onClick={() => openNew(enclosingProject())}>
-            <Plus class="size-4" />{text("new_session_58e21b87")}
-          </Button>
-          <Button variant="ghost" class="w-full justify-start gap-2" onClick={(event) => { props.onOpenProjectManager(event.currentTarget); props.onClose() }}>
-            <FolderClosed class="size-4" />{text("manage_projects_302f96cf")}
-          </Button>
-          <Show when={!projectMode()}>
+          <div class="my-1 flex min-w-0 items-center rounded-xl border bg-background shadow-xs">
+            <Button id="sidebar-new-session" variant="ghost" class="min-w-0 flex-1 justify-start rounded-l-xl" onClick={() => {
+              props.onNewChat()
+              props.onClose()
+            }}>
+              <SquarePen class="size-4 text-primary" /><span class="truncate">{text("new_session_58e21b87")}</span>
+            </Button>
+            <span aria-hidden="true" class="h-4 border-l" />
             <DropdownMenu>
-              <DropdownMenuTrigger as={Button} ref={(element: HTMLButtonElement) => { boardMenuTrigger = element }}
-                variant="ghost" class="w-full justify-start gap-2" disabled={boardProjects().length === 0}>
-                <Kanban class="size-4" aria-hidden="true" />{text("project_work_choose_board")}
+              <DropdownMenuTrigger as={Button} type="button" variant="ghost" size="icon" class="rounded-r-xl text-muted-foreground"
+                ref={(element: HTMLButtonElement) => { newActionsTrigger = element }}
+                aria-label={text("discussion_manage_new_actions")} title={text("discussion_manage_new_actions")}>
+                <ChevronDown class="size-4" />
               </DropdownMenuTrigger>
-              <DropdownMenuContent class="min-w-40" onCloseAutoFocus={openBoardAfterProjectChoice}>
-                <For each={boardProjects()} keyed={(project) => project.id}>{(project) => (
-                  <DropdownMenuItem onSelect={() => { selectedBoardProject = project().id }}>
-                    {project().status === "archived" ? text("archived_01a84e81", { v0: project().name }) : project().name}
+              <DropdownMenuContent>
+                <Show when={props.discussions}>{navigation =>
+                  <DropdownMenuItem onSelect={() => navigation().onCreate()}>
+                    <MessageSquarePlus />{text("discussion_create")}
                   </DropdownMenuItem>
-                )}</For>
+                }</Show>
+                <DropdownMenuItem onSelect={() => { props.onOpenProjectManager(newActionsTrigger); props.onClose() }}>
+                  <FolderClosed />{text("new_project_0e1a7040")}
+                </DropdownMenuItem>
+                <Show when={activeProjectForSection()}>{id =>
+                  <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create" })}>
+                    <Plus />{text("sidebar_create_section")}
+                  </DropdownMenuItem>
+                }</Show>
+                <Show when={props.discussions?.actions}>{actions => <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => actions().manage({ action: "archives" })}>
+                    <ArchiveRestore />{text("discussion_manage_archives")}
+                  </DropdownMenuItem>
+                </>}</Show>
               </DropdownMenuContent>
             </DropdownMenu>
-          </Show>
+          </div>
         </div>
+        <Show when={props.quick && !selecting() && props.quick}>{(entry) => (
+          <details class="sidebar-quick">
+            <summary class="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-sidebar-accent">
+              <ListChecks class="size-4" aria-hidden="true" />{text("quick_task")}
+              <ChevronRight class="ml-auto size-3.5 text-muted-foreground" aria-hidden="true" />
+            </summary>
+            <Loading><QuickTaskEntry entry={entry()} /></Loading>
+          </details>
+        )}</Show>
         <div class="px-3 pb-2">
           <div class="relative">
             <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -949,7 +1237,15 @@ export function Sidebar(props: Props) {
               onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
               onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
-              class="border-transparent bg-transparent py-1.5 pl-8 pr-7 shadow-none" />
+              class={cn("border-transparent bg-transparent py-1.5 pl-8 shadow-none hover:bg-sidebar-accent focus:bg-background", !props.mobile && props.onOpenPalette && !search() ? "pr-16" : "pr-8")} />
+            <Show when={!props.mobile && props.onOpenPalette && !search()}>
+              <button type="button" title={text("search_sessions_or_actions_b2a0f9e8")}
+                aria-label={text("search_sessions_or_actions_b2a0f9e8")} aria-keyshortcuts="Meta+k Control+k"
+                onClick={(event) => props.onOpenPalette?.(event.currentTarget)}
+                class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md border px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent">
+                <kbd class="font-sans">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ K" : "Ctrl K"}</kbd>
+              </button>
+            </Show>
             <Show when={search()}>
               <button type="button" onClick={clearSearch} aria-label={text("clear_bce23772")}
                 class="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground">
@@ -958,30 +1254,26 @@ export function Sidebar(props: Props) {
             </Show>
           </div>
         </div>
-        <div class="flex items-center gap-2 px-3">
-          <span class="relative min-w-0 flex-1 text-xs font-medium text-muted-foreground">
-            <span class={props.sections.busy().size ? "invisible" : undefined}>
-              {projectMode() ? text("project_79f326be") : text("recent_997a5e6e")}
-            </span>
-            <Show when={props.sections.busy().size > 0}>
-              <span role="status" class="absolute inset-x-0 top-0 truncate">{text("sidebar_sections_saving")}</span>
-            </Show>
-          </span>
-          <Show when={props.discussions}>{(navigation) => (
-            <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
-              aria-label={text("discussion_create")} title={text("discussion_create")} disabled={navigation().sending}
-              onClick={() => navigation().onCreate()}><MessageSquarePlus class="size-4" /></Button>
-          )}</Show>
+        <div class="flex items-center gap-1 px-3 pb-1">
+          <div class="sidebar-view" data-project={projectMode() ? "" : undefined}>
+            <button type="button" aria-pressed={projectMode() ? "false" : "true"} onClick={() => { if (projectMode()) changeGrouping() }}
+              aria-label={projectMode() ? text("switch_to_recent_view_fce00dbe") : text("recent_997a5e6e")}>
+              <CalendarDays class="size-3.5 shrink-0" aria-hidden="true" />
+              <span class="truncate">{text("recent_997a5e6e")}</span>
+            </button>
+            <button type="button" aria-pressed={projectMode() ? "true" : "false"} onClick={() => { if (!projectMode()) changeGrouping() }}
+              aria-label={projectMode() ? text("project_79f326be") : text("switch_to_project_view_43561b9a")}>
+              <FolderClosed class="size-3.5 shrink-0" aria-hidden="true" />
+              <Show when={props.sections.busy().size > 0} fallback={<span class="truncate">{text("project_79f326be")}</span>}>
+                <span role="status" class="truncate">{text("sidebar_sections_saving")}</span>
+              </Show>
+            </button>
+          </div>
           <Show when={!selecting() && props.booted && rootChats().length > 0 && props.deletion}>{(deletion) => (
             <Button type="button" variant="ghost" size="icon" class="size-7 text-muted-foreground"
               aria-label={text("session_delete_start_selection")} title={text("session_delete_start_selection")}
               onClick={deletion().startSelection}><ListChecks class="size-4" aria-hidden="true" /></Button>
           )}</Show>
-          <Button size="sm" variant="ghost" class="text-muted-foreground" onClick={changeGrouping}
-            aria-label={projectMode() ? text("switch_to_recent_view_fce00dbe") : text("switch_to_project_view_43561b9a")}>
-            {projectMode() ? <CalendarDays class="size-4" /> : <FolderClosed class="size-4" />}
-            {projectMode() ? text("recent_997a5e6e") : text("project_79f326be")}
-          </Button>
         </div>
         <Show when={props.deletion?.selection()}>{(selection) => (
           <div class="flex flex-wrap items-center gap-1 px-3">
@@ -994,15 +1286,35 @@ export function Sidebar(props: Props) {
             </Button>
           </div>
         )}</Show>
-        <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <div class="min-h-28 flex-1 overflow-y-auto px-2 pb-3">
           <Show when={props.messageSearchEnabled && searchActive()} fallback={emptySearch()}>
             <SessionContentSearch query={searchText()} emptySessions={emptySearch()}
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={priorityChats().length > 0}>
-            <section aria-label={text("sidebar_priority")} class="mb-2">
-              <h2 class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{text("sidebar_priority")}</h2>
-              <SessionBucket chats={priorityChats()} priority />
+            <section aria-label={text("sidebar_priority")} class="mb-1">
+              <details class="sidebar-activity">
+                <summary class="flex cursor-pointer list-none items-center gap-3 rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+                  <Show when={runningCount() > 0}>
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
+                      <span class="truncate">{text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")}</span>
+                      {runningCount()}
+                    </span>
+                  </Show>
+                  <Show when={pendingCount() > 0}>
+                    <span class="flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
+                      <SidebarUnreadDot />
+                      <span class="truncate">{text("unread_messages_519491f4")}</span>
+                      {pendingCount()}
+                    </span>
+                  </Show>
+                  <ChevronRight class="ml-auto size-3.5 shrink-0 feedback-motion" aria-hidden="true" />
+                </summary>
+                <div class="max-h-[32dvh] overflow-y-auto">
+                  <SessionBucket chats={priorityChats()} priority />
+                </div>
+              </details>
             </section>
           </Show>
           <Show when={shownDiscussions(null).length > 0}>
@@ -1022,43 +1334,80 @@ export function Sidebar(props: Props) {
               {props.projects[entry()[0]].name} · {text(sectionWriteErrorText[entry()[1]])}
             </p>}
           </For>
-          <Show when={!rootChats().length && (props.mobile || !searchActive())}>
+          <Show when={!rootChats().length && !searchActive()}>
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
           <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
-            <Loading fallback={<div inert aria-busy="true">
-              <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
-            </div>}>
-              <SidebarProjectDrag projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
-                scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, sectionDialog(), pendingArchive()])}
-                onMoveSession={moves.moveSession} onMoveSection={moves.moveSection}>
-                {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
-              </SidebarProjectDrag>
-            </Loading>
+            <SidebarProjectTree projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
+              scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), categoryTarget()?.id, sectionDialog(), pendingArchive()])}
+              onMoveCategory={props.categoryBrowsing && !props.mobile ? (drop) => {
+                if (!categoryTarget()) setCategoryTarget({ id: drop.before.id, createdAt: drop.before.createdAt,
+                  projectId: drop.before.projectId, title: drop.title, drop })
+              } : undefined}
+              onMoveSession={moveSession} onMoveSection={moves.moveSection}>
+              {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
+            </SidebarProjectTree>
           </Show>
           <Show when={!query() && older().length > 0}>
             <Disclosure label={text("earlier_c56a5bb6")} expanded={olderOpen()} onToggle={() => setOlderOpen((value) => !value)}
               detail={`${text("count_days", { count: older().length })} · ${text("project_sessions", { count: olderCount() })}`}>
-              <For each={older()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
+              <For each={olderShown()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
+              <Show when={olderHidden() > 0}>
+                <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+                  onClick={() => setOlderReveal((current) => current + OLDER_DAY_STEP)}>
+                  <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
+                  {olderHidden() > OLDER_DAY_STEP
+                    ? `${text("sidebar_reveal_days", { count: OLDER_DAY_STEP })} · ${text("sidebar_remaining_days", { count: olderHidden() })}`
+                    : text("sidebar_reveal_days", { count: olderHidden() })}
+                </button>
+              </Show>
             </Disclosure>
           </Show>
         </div>
-        <div class="p-2">
-          <Show when={props.onOpenWorktrees}>
-            <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenWorktrees?.(); props.onClose() }}>
-              <GitBranch class="size-4" />{text("worktrees_title")}
+        <div class="border-t px-3 py-2">
+          <div class="flex items-center gap-1">
+            <Button variant="ghost" class="min-w-0 flex-1 justify-start gap-2" onClick={(event) => { props.onOpenSettings(event.currentTarget); props.onClose() }}>
+              <Cog class="size-4" /><span class="truncate">{text("system_settings_68ea5dd4")}</span>
             </Button>
-          </Show>
-          <Show when={props.onOpenOnboarding}>
-            <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => props.onOpenOnboarding?.()}>
-              <CircleHelp aria-hidden="true" class="size-4" />{text("first_conversation_guide")}
-            </Button>
-          </Show>
-          <Button variant="ghost" class="w-full justify-start gap-2" onClick={() => { props.onOpenSettings(); props.onClose() }}>
-            <Cog class="size-4" />{text("system_settings_68ea5dd4")}
-          </Button>
+            <Show when={props.onOpenOnboarding}>
+              <Button variant="ghost" size="icon" aria-label={text("first_conversation_guide")} title={text("first_conversation_guide")}
+                onClick={() => props.onOpenOnboarding?.()}><CircleHelp aria-hidden="true" class="size-4" /></Button>
+            </Show>
+          </div>
         </div>
       </aside>
+      <Show when={props.categoryBrowsing && categoryTarget()} keyed>{(target) => (
+        <Loading>
+          <SessionCategoryDialog target={target} drop={target.drop} sessionTitle={target.title}
+            projectName={target.projectId ? props.projects[target.projectId]?.name ?? text("unknown_project_9714067d") : text("unassigned_52496e5a")}
+            onClose={() => {
+              setCategoryTarget(null)
+              requestAnimationFrame(() => {
+                if (document.activeElement !== document.body || drawerClosed()) return
+                const trigger = drawer?.querySelector<HTMLButtonElement>(`[data-sidebar-session="${CSS.escape(target.id)}"] [data-slot="dropdown-menu-trigger"]`)
+                ;(trigger ?? searchInput)?.focus({ preventScroll: true })
+              })
+            }}
+            onView={(category) => {
+              setCategoryTarget(null)
+              if (target.projectId) setCategoryProject({ id: target.projectId, category })
+            }} />
+        </Loading>
+      )}</Show>
+      <Show when={categoryProject()} keyed>{(scope) => (
+        <Show when={props.projects[scope.id]}>{(project) => (
+          <Loading>
+            <ProjectCategoryBrowser project={project()} supported={!!props.categoryBrowsing}
+              initialCategory={scope.category} membership={categoryMembership()}
+              onNewTask={props.quick && !props.quick.disabled ? (category) => {
+                setCategoryProject(null)
+                props.onCategoryTask?.(scope.id, category)
+              } : undefined}
+              onClose={() => setCategoryProject(null)}
+              onSelect={(sessionId) => { setCategoryProject(null); void select(sessionId, undefined, scope.id) }} />
+          </Loading>
+        )}</Show>
+      )}</Show>
       <Show when={sectionDialog()} keyed>{(scope) => (
         <Show when={props.ownerAccess && props.projects[scope.id]}>{(project) => (
           <ProjectSectionDialog projectName={project().name} mode={scope.mode}

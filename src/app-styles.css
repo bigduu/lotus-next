@@ -5,7 +5,9 @@
 @import "./shared/theme/process-activity.css";
 @import "./shared/theme/disclosure-panel.css";
 @import "./shared/theme/confirmation-icon.css";
-@plugin "@tailwindcss/typography";
+/* Load tab geometry before docking so WebKit can lay out the separator in the same frame. */
+@import "./solid/workbench/workbench-tabs.css";
+/* Reading typography is loaded with AssistantMarkdown. */
 /* Translation prose is not a source of utility classes. */
 @source not "./shared/i18n";
 /* Unit fixtures and assertions are not application class sources. */
@@ -22,6 +24,8 @@
   inherits: true;
   initial-value: 0px;
 }
+
+[data-conversation-focus] .chat-column { max-width: 46rem; }
 
 @utility chat-column {
   margin-inline: auto;
@@ -64,23 +68,43 @@
   box-shadow: var(--focus-shadow);
 }
 
-[data-composer-surface] {
-  transition: background-color var(--motion-fast) var(--motion-ease),
-    box-shadow var(--motion-fast) var(--motion-ease);
+/* Let nested pickers escape the scrolling menu via their floating layer. */
+.composer-tools [data-composer-secondary-controls] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .125rem;
+  max-height: min(60dvh, var(--kb-popper-content-available-height, 60dvh) - 1rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: .25rem;
 }
-
-@supports selector(:has(*)) {
-  [data-composer-surface]:has(.composer-editor:focus-visible) {
-    background: var(--focus-surface);
-    outline: 2px solid transparent;
-    outline-offset: 2px;
-    box-shadow: var(--focus-shadow);
-  }
-
-  [data-composer-surface] .composer-editor:focus-visible {
-    outline: none;
-    box-shadow: none;
-  }
+.composer-tools [data-composer-secondary-controls] > button,
+.composer-tools [data-new-chat-worktree-control] > button {
+  display: flex;
+  width: 100%;
+  min-height: 2rem;
+  align-items: center;
+  text-align: start;
+  justify-content: flex-start;
+  border-radius: .625rem;
+  gap: .625rem;
+  padding-inline: .625rem;
+  font-weight: 400;
+  font-size: .875rem;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.composer-tools [data-composer-secondary-controls] > button:hover { background-color: var(--accent); }
+.composer-tools [data-composer-secondary-controls] > button > svg:first-child,
+.draft-context svg { flex: none; height: 1rem; width: 1rem; color: var(--muted-foreground); }
+.composer-tools button > svg:last-child:not(:first-child) { margin-inline-start: auto; }
+.composer-add[aria-expanded="true"] { background: var(--accent); }
+.composer-add svg { transition: rotate var(--motion-normal) var(--motion-ease); }
+.composer-add[aria-expanded="true"] svg { rotate: 45deg; }
+.draft-context:not(:empty) { padding: .375rem; }
+@media (pointer: coarse) {
+  .composer-tools [data-composer-secondary-controls] > button,
+  .composer-tools [data-new-chat-worktree-control] > button { min-height: 2.75rem; }
 }
 
 /* The installed system/CJK stacks have ordinary weight faces; do not assume
@@ -90,8 +114,7 @@
 }
 
 @media (forced-colors: active) {
-  :focus-visible,
-  [data-composer-surface]:has(.composer-editor:focus-visible) {
+  :focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
@@ -100,7 +123,7 @@
 /* Keep press feedback out of reduced-motion mode entirely. A later, less
    specific :active override cannot beat the enabled-state selector. */
 @media (prefers-reduced-motion: no-preference) {
-  .button-interaction:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
+  body:not([data-vdi-safe="true"]) .button-interaction:active:not(:disabled):not([aria-disabled="true"]):not([data-disabled]) {
     transform: scale(0.98);
   }
   body:not([data-vdi-safe="true"]) .session-title-arrival {
@@ -124,9 +147,9 @@
   .surface-motion {
     animation: enter var(--motion-normal) var(--motion-ease);
     --tw-enter-opacity: 0;
-    --tw-enter-scale: 0.95;
+    --tw-enter-scale: 0.98;
     --tw-exit-opacity: 0;
-    --tw-exit-scale: 0.95;
+    --tw-exit-scale: 0.98;
   }
   .surface-motion[data-state="closed"] {
     animation: surface-exit var(--motion-fast) var(--motion-ease);
@@ -136,13 +159,13 @@
   .surface-responsive {
     --tw-enter-scale: 1;
     --tw-exit-scale: 1;
-    --tw-enter-translate-y: 1rem;
-    --tw-exit-translate-y: 1rem;
+    --tw-enter-translate-y: .625rem;
+    --tw-exit-translate-y: .625rem;
   }
   @media (width >= 40rem) {
     .surface-responsive {
-      --tw-enter-scale: 0.95;
-      --tw-exit-scale: 0.95;
+      --tw-enter-scale: 0.98;
+      --tw-exit-scale: 0.98;
       --tw-enter-translate-y: 0;
       --tw-exit-translate-y: 0;
     }
@@ -253,8 +276,31 @@ body[data-vdi-safe="true"] * {
   -webkit-backdrop-filter: none !important;
 }
 
-body[data-vdi-safe="true"] .motion-page-enter {
-  animation: none;
+/* Native disclosures retain their keyboard and accessibility behavior.
+   Engines without intrinsic-size interpolation simply toggle them. */
+@supports (interpolate-size: allow-keywords) {
+  @media (prefers-reduced-motion: no-preference) {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .sidebar-activity, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      block-size: 0;
+      opacity: 0;
+      transition: block-size var(--motion-normal) var(--motion-ease),
+        opacity var(--motion-fast) var(--motion-ease), content-visibility var(--motion-normal) allow-discrete;
+    }
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .sidebar-activity, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+
+body[data-vdi-safe="true"] .surface-motion {
+  animation: none !important;
+}
+body[data-vdi-safe="true"] .sidebar-view::before,
+body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-motion) {
+  transition: none !important;
 }
 
 
@@ -271,4 +317,167 @@ body[data-vdi-safe="true"] .motion-page-enter {
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
   }
+}
+
+.sidebar-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: .625rem .625rem .5rem .875rem;
+  container: sidebar-tools / inline-size;
+}
+.sidebar-tools [data-slot="sidebar-title"] { margin-left: .5rem; }
+.sidebar-tools button { color: var(--muted-foreground); width: 2rem; height: 2rem; }
+.sidebar-tools button:is(:hover, :focus-visible) { color: var(--sidebar-foreground); }
+.sidebar-tools > button { margin-left: .375rem; }
+.sidebar-quick { flex: none; margin: -.25rem .75rem .5rem; }
+:is(.sidebar-quick, .sidebar-activity) > summary::-webkit-details-marker { display: none; }
+:is(.sidebar-quick, .sidebar-activity) > summary > svg:last-child { transition: transform var(--motion-fast) var(--motion-ease); }
+:is(.sidebar-quick, .sidebar-activity)[open] > summary > svg:last-child { transform: rotate(90deg); }
+.sidebar-quick [data-quick-task] { margin: .25rem 0 0; }
+@container sidebar-tools (width < 14rem) {
+  .sidebar-tools [data-slot="sidebar-title"] { display: none; }
+}
+@media (pointer: coarse) {
+  .sidebar-tools button { width: 2.75rem; height: 2.75rem; }
+  :is(.sidebar-quick, .sidebar-activity) > summary { min-height: 2.75rem; }
+  @container sidebar-tools (width < 17rem) {
+    .sidebar-tools [data-slot="sidebar-title"] { display: none; }
+  }
+  @container sidebar-tools (width < 13.25rem) {
+    .sidebar-tools > svg { display: none; }
+  }
+}
+
+.sidebar-drawer {
+  transition: translate var(--motion-normal) var(--motion-ease);
+}
+@media (max-height: 42rem) {
+  .sidebar-drawer { overflow-y: auto; }
+  .sidebar-drawer > * { flex-shrink: 0; }
+}
+
+.sidebar-view {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 3px;
+  border-radius: .75rem;
+  background: var(--sidebar-accent);
+}
+.sidebar-view::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc(50% - 3px);
+  border-radius: .5625rem;
+  background: var(--background);
+  box-shadow: 0 1px 3px #0002;
+  transition: transform var(--motion-normal) var(--motion-ease);
+}
+.sidebar-view[data-project]::before { transform: translateX(100%); }
+.sidebar-view button {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: .375rem;
+  min-width: 0;
+  height: 1.875rem;
+  padding-inline: .25rem;
+  border-radius: .5625rem;
+  font-size: .75rem;
+  cursor: pointer;
+  color: var(--muted-foreground);
+}
+.sidebar-view button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/* The transcript can be narrow even in a desktop window with a dock. */
+[data-subagent-id] { container: actor / inline-size; }
+@container actor (width < 27rem) {
+  [data-subagent-id] > button { flex-wrap: wrap; row-gap: .25rem; }
+  .actor-title {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .actor-meta {
+    order: 1;
+    flex-wrap: wrap;
+    width: 100%;
+    padding-inline-start: 1.375rem;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (min-width: 48rem) and (hover: hover) and (pointer: fine) {
+  /* Match the user action slots before streaming finishes, including the optional quote. */
+  [data-can-quote] { --reply-actions: 7.375rem; }
+  .reply-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--reply-actions, 5.5rem);
+    align-items: start;
+  }
+  /* Usage is a separate sibling so selections for side chat exclude the totals. */
+  .reply-row > [data-turn-stats] { grid-column: 1 / -1; grid-row: 2; }
+  .reply-row > [data-message-actions] { grid-area: 1 / 2; margin: .5rem 0 0 auto; }
+  @container chat (width < 35rem) {
+    .reply-row { --reply-actions: 3.625rem; }
+    .reply-row > [data-message-actions] {
+      flex-wrap: wrap;
+      justify-content: end;
+      max-width: 100%;
+    }
+  }
+}
+
+@media (pointer: coarse) {
+  /* A square hit area also covers the visually rounded corners. */
+  header[role="banner"] > button:first-child,
+  .composer-touch,
+  [data-message-actions] button { position: relative; min-width: 44px; min-height: 44px; }
+  header[role="banner"] > button:first-child::before,
+  .composer-touch::before,
+  [data-message-actions] button::before { content: ""; position: absolute; inset: 0; }
+  .discussion-column form button { min-width: 44px; min-height: 44px; }
+  /* Separate editing and sending so touch adjustment cannot retarget an edge tap. */
+  [data-composer-toolbar] { margin-top: 8px; }
+  /* Reserve the picker limit, gap and send target so effort changes cannot reflow the row. */
+  [data-composer-compact="true"] .composer-delivery {
+    min-width: min(100%, calc(var(--model-effort-limit) + 48px));
+  }
+  .user-row { grid-template-columns: 44px minmax(0, 1fr); }
+  .user-can-quote { grid-template-columns: 90px minmax(0, 1fr); }
+  @media (min-width: 48rem) {
+    .user-row { grid-template-columns: 136px minmax(0, 1fr); }
+    .user-can-quote { grid-template-columns: 182px minmax(0, 1fr); }
+  }
+  [data-message-actions] { opacity: 1; }
+  [data-message-actions] > div { min-width: 44px; min-height: 44px; }
+}
+
+/* Keep one stroke weight across the shell, without changing diagrams or file previews. */
+:is(#sidebar-panel, [role="banner"], .workbench-tools, .settings-nav, .settings-panel-heading,
+    [data-composer-toolbar], .composer-tools, .inspector-row, .provider-page) svg.lucide {
+  stroke-width: 1.75;
+}
+@media (hover: hover) and (pointer: fine) {
+  .session-count { opacity: 0; transition: opacity var(--motion-fast); }
+  button:is(:hover,:focus-visible) .session-count { opacity: 1; }
+}
+[data-composer-new-actions] ~ .composer-delivery {
+  flex: 1 1 8rem;
+  min-width: min(100%, 8rem);
+}
+[data-composer-new-actions] ~ .composer-delivery > button.composer-touch:disabled {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  opacity: 1;
 }

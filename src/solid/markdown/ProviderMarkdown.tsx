@@ -35,7 +35,7 @@ function ProviderTool(props: AssistantMarkdownProps & {
     </button>
     <Show when={open()}>
       <div class="mt-1.5 overflow-x-auto rounded-lg border bg-card/50 p-2.5 text-xs">
-        <Show when={props.literal} fallback={<Prose {...props} isStreaming={false} />}>
+        <Show when={props.literal} fallback={<Prose {...props} linkCards={false} isStreaming={false} />}>
           <pre class="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">{props.children}</pre>
         </Show>
       </div>

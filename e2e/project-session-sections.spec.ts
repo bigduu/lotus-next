@@ -1,8 +1,10 @@
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test"
 import { closeSettings, selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.ts"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
+import type { ChatRequest } from "../src/services/chat/AgentService.js"
 import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+import { revealComposerSettings } from "./support/composer.js"
 
 const preferenceKey = "lotus.sidebar.project-sections.v1"
 const alphaId = "project-alpha"
@@ -45,7 +47,7 @@ const sessions = [
   ["alpha-search", "Alpha searchable investigation", alphaId],
   ["beta-session", "Beta independent", betaId],
 ].map(([id, title, projectId]) => ({
-  id, title, project_id: projectId, title_version: 1, kind: "root", pinned: false,
+  id, title, project_id: projectId || undefined, title_version: 1, kind: "root", pinned: false,
   root_session_id: id, parent_session_id: null, spawn_depth: 0,
   model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
   created_at: at, updated_at: at, last_activity_at: at, message_count: 0,
@@ -75,6 +77,7 @@ function sectionBackend(initialSidebar: "saved" | "empty" | "uninitialized" = "s
 type SectionBackend = ReturnType<typeof sectionBackend>
 
 async function installSectionFixture(page: Page, options: {
+  bootstrapCapabilities?: string[]; sessionFeatures?: string[]
   backend?: SectionBackend; initialSidebar?: "saved" | "empty" | "uninitialized"; legacyPreferences?: Preferences
 } = {}) {
   const backend = options.backend ?? sectionBackend(options.initialSidebar)
@@ -88,7 +91,7 @@ async function installSectionFixture(page: Page, options: {
       localStorage.setItem("section-fixture-legacy-seeded", "1")
     }
   }, { key: preferenceKey, preferences: options.legacyPreferences ?? null })
-  const observation = await installArtifactRuntime(page, standaloneScenario)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], { bootstrapCapabilities: options.bootstrapCapabilities })
   const projectWrites = backend.writes
   const fixtureSessions = backend.sessions
   await page.route("**/api/v1/**", async (route) => {
@@ -150,7 +153,7 @@ async function installSectionFixture(page: Page, options: {
       const kind = url.searchParams.get("kind")
       const root = url.searchParams.get("root_session_id")
       const selected = fixtureSessions.filter((item) => (!kind || item.kind === kind) && (!root || item.root_session_id === root))
-      return route.fulfill({ json: { sessions: selected, total: selected.length, limit: 200, offset: 0 } })
+      return route.fulfill({ json: { sessions: selected, total: selected.length, limit: 200, offset: 0, features: options.sessionFeatures } })
     }
     const session = fixtureSessions.find((item) => path === `/api/v1/sessions/${item.id}`)
     if (session) return route.fulfill({ json: { session }, headers: { ETag: '"1"' } })
@@ -183,6 +186,125 @@ async function moveByMenu(page: Page, sessionRow: Locator, target: string) {
   const destinations = page.getByRole("menu", { name: "移动到分区…", exact: true })
   await expect(destinations).toBeVisible()
   await destinations.getByRole("menuitem", { name: target, exact: true }).click()
+}
+
+const createdChatTitle = "Created destination chat"
+
+async function recordNewChatRequests(page: Page, fixtureSessions: SectionBackend["sessions"]) {
+  const requests: ChatRequest[] = []
+  await page.route("**/api/v1/chat", (route) => {
+    const request = route.request().postDataJSON() as ChatRequest
+    requests.push(request)
+    const id = "created-destination-chat"
+    const created = {
+      ...fixtureSessions[0]!, id, root_session_id: id, title: createdChatTitle, title_version: 2,
+      project_id: request.project_id, workspace_path: request.workspace_path,
+    }
+    fixtureSessions.push(created)
+    return route.fulfill({ json: { session_id: id, status: "started" } })
+  })
+  return requests
+}
+
+for (const grouping of ["Project", "Recent"]) {
+  for (const entry of ["sidebar", "command palette"]) {
+    test(`global New Chat from the ${entry} uses the open Project in ${grouping}`, async ({ page }, info) => {
+      const { backend, fixtureSessions, projectWrites, observation } = await installSectionFixture(page)
+      Object.assign(fixtureSessions[0]!, { workspace_path: "/worktrees/alpha-source" })
+      const requests = await recordNewChatRequests(page, fixtureSessions)
+      await page.goto(standaloneScenario.entryUrl)
+      const title = page.getByRole("banner").getByRole("heading", { name: "Alpha current", exact: true })
+      await expect(title).toBeVisible()
+      const phone = info.project.name === "phone-chromium"
+      if (phone && (entry === "sidebar" || grouping === "Recent")) {
+        await page.getByRole("button", { name: "菜单", exact: true }).click()
+      }
+      if (grouping === "Recent") {
+        await page.getByRole("button", { name: "切换为最近视图", exact: true }).click()
+        await expect(page.getByRole("button", { name: "切换为项目视图", exact: true })).toBeVisible()
+        if (phone && entry === "command palette") await page.keyboard.press("Escape")
+      }
+      await expect(title).toBeVisible()
+      if (entry === "sidebar") {
+        await page.getByRole("button", { name: "新建会话", exact: true }).click()
+      } else {
+        await page.keyboard.press("Control+k")
+        await page.getByRole("option", { name: "新建对话", exact: true }).click()
+      }
+      await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
+      await revealComposerSettings(page)
+      await expect(page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })).toHaveText("Project Alpha")
+      await expect(page.getByText("项目目录 · /workspace/project-alpha", { exact: true })).toBeVisible()
+      if (info.project.name !== "tablet-chromium") {
+        await info.attach("New Chat destination", {
+          body: await page.screenshot({ animations: "disabled" }),
+          contentType: "image/png",
+        })
+      }
+      if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+      if (grouping === "Project" && entry === "sidebar") {
+        if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
+        await page.getByRole("button", { name: "切换为最近视图", exact: true }).click()
+        if (phone) await page.keyboard.press("Escape")
+        await revealComposerSettings(page)
+        await expect(page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })).toHaveText("Project Alpha")
+        if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+      }
+      expect(requests).toEqual([])
+      const message = "Start a fresh Project task"
+      await page.getByRole("textbox", { name: "消息", exact: true }).fill(message)
+      await page.getByRole("button", { name: "发送消息", exact: true }).click()
+      await expect.poll(() => requests).toEqual([expect.objectContaining({
+        message, project_id: alphaId, workspace_path: backend.projects[alphaId].project_path,
+      })])
+      await expect(page.getByRole("banner")).toContainText(createdChatTitle)
+      expect(requests[0]).not.toHaveProperty("session_id")
+      expect(projectWrites).toEqual([])
+      expect(observation.pageErrors).toEqual([])
+    })
+  }
+}
+
+for (const destination of ["archived", "missing", "unconfigured", "explicitly unassigned"] as const) {
+  test(`global New Chat sends without a Project when the destination is ${destination}`, async ({ page }, info) => {
+    const { backend, fixtureSessions, projectWrites, observation } = await installSectionFixture(page)
+    Object.assign(fixtureSessions[0]!, { workspace_path: "/worktrees/alpha-source" })
+    if (destination === "archived") backend.projects[alphaId].status = "archived"
+    if (destination === "missing") delete backend.projects[alphaId]
+    if (destination === "unconfigured") {
+      backend.projects[alphaId].project_path = null
+      backend.projects[alphaId].project_path_status = "needs_configuration"
+    }
+    const requests = await recordNewChatRequests(page, fixtureSessions)
+    const projectsLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/projects")
+    await page.goto(standaloneScenario.entryUrl)
+    await projectsLoaded
+    await expect(page.getByRole("banner").getByRole("heading", { name: "Alpha current", exact: true })).toBeVisible()
+    if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
+    await page.getByRole("button", { name: "新建会话", exact: true }).click()
+    await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
+    await revealComposerSettings(page)
+    const picker = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
+    if (destination === "explicitly unassigned") {
+      await expect(picker).toHaveText("Project Alpha")
+      await picker.click()
+      await page.getByRole("option", { name: "不指定项目", exact: true }).click()
+    }
+    await expect(picker).toHaveText("选择项目")
+    await expect(page.getByText(/^项目目录 · /)).toHaveCount(0)
+    if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+    expect(requests).toEqual([])
+    const message = "Start an unassigned task"
+    await page.getByRole("textbox", { name: "消息", exact: true }).fill(message)
+    await page.getByRole("button", { name: "发送消息", exact: true }).click()
+    await expect.poll(() => requests).toEqual([expect.objectContaining({ message })])
+    await expect(page.getByRole("banner")).toContainText(createdChatTitle)
+    expect(requests[0]).not.toHaveProperty("project_id")
+    expect(requests[0]).not.toHaveProperty("workspace_path")
+    expect(requests[0]).not.toHaveProperty("session_id")
+    expect(projectWrites).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
 }
 
 test("creating a section leaves existing and newly arrived sessions unsectioned until explicitly moved", async ({ page }, testInfo) => {
@@ -360,6 +482,13 @@ const handle = (scope: Locator, kind: "session" | "section", id: string) => scop
 const targetHeader = (target: Locator) => target.locator("[data-sidebar-section-header]").first()
 async function pointerDrop(page: Page, source: Locator, target: Locator, reject = false) {
   await source.scrollIntoViewIfNeeded()
+  // Dragging near the viewport edge can scroll the list. Measure the target
+  // within its scrollable content so feedback cannot push the rows around.
+  const contentTop = () => target.evaluate(node => {
+    const list = node.closest(".overflow-y-auto")!
+    return node.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+  })
+  const before = reject ? await contentTop() : 0
   const start = (await source.boundingBox())!
   const end = (await target.boundingBox())!
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
@@ -367,8 +496,21 @@ async function pointerDrop(page: Page, source: Locator, target: Locator, reject 
   await page.mouse.move(start.x + start.width / 2 + 8, start.y + start.height / 2 + 8)
   await expect(source).toHaveAttribute("data-sidebar-dragging", "true")
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 12 })
-  if (!reject) await expect(target.locator("xpath=ancestor-or-self::*[@data-sidebar-drop-target][1]")).toHaveAttribute("data-drop-active", "true")
+  const bucket = target.locator("xpath=ancestor-or-self::*[@data-sidebar-drop-target][1]")
+  const explanation = page.locator("aside").getByRole("status").filter({ hasText: "暂不支持跨项目移动" })
+  if (reject) {
+    await expect(explanation).toBeInViewport()
+    await expect(bucket).not.toHaveAttribute("data-drop-active", "true")
+    expect(await contentTop()).toBeCloseTo(before, 0)
+  } else {
+    await expect(bucket).toHaveAttribute("data-drop-active", "true")
+  }
   await page.mouse.up()
+  if (reject) {
+    await expect(source).not.toHaveAttribute("data-sidebar-dragging", "true")
+    await expect(explanation).toBeInViewport()
+    await expect(explanation).toBeHidden()
+  }
 }
 
 async function keyboardPickup(page: Page, source: Locator) {
@@ -410,7 +552,7 @@ async function sidebarGeometryFrames(scope: Locator, sessionId: string, count: n
           source: measure(source),
           label: measure(source.querySelector("button")!),
           peer: measure(projectElement.querySelector('[data-sidebar-session="alpha-search"]')!),
-          header: measure(projectElement.querySelector("[data-project-drop]")!),
+          header: measure(projectElement.firstElementChild!),
         },
         scrollTop: list.scrollTop,
         feedbackElements: sidebar.querySelectorAll("[data-dnd-dragging], [data-dnd-placeholder]").length,
@@ -512,7 +654,10 @@ test("internal pointer drag accepts empty sections and rejects cross-project and
   await expect(row(empty, "alpha-unsectioned")).toBeVisible()
   await expect.poll(() => assignment(backend, alphaId, "alpha-unsectioned")).toBe(alphaEmpty)
   const beforeCrossProject = structuredClone(backend.projects)
-  await pointerDrop(page, handle(beta, "session", "beta-session"), targetHeader(empty), true)
+  const grip = handle(beta, "session", "beta-session")
+  await expect(grip).toHaveAttribute("title", /同一项目/)
+  await expect(grip).toHaveAccessibleName(/同一项目.*Beta independent/)
+  await pointerDrop(page, grip, targetHeader(empty), true)
   await expect(row(section(beta, "none"), "beta-session")).toBeVisible()
   expect(backend.projects).toEqual(beforeCrossProject)
   await empty.evaluate((element, payload) => {
@@ -536,7 +681,7 @@ test("internal pointer drag accepts empty sections and rejects cross-project and
   expect(observation.consoleErrors).toEqual([])
 })
 
-test("loading the project drag chunk exposes readable inert rows before editable ownership is ready", async ({ page }, testInfo) => {
+test("loading the project drag chunk keeps navigation and folding usable without enabling mutations", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "delayed desktop code loading")
   const { observation, projectWrites } = await installSectionFixture(page)
   await page.addInitScript(() => localStorage.setItem("lotus.sidebar.grouping-mode.v1", "date"))
@@ -552,16 +697,45 @@ test("loading the project drag chunk exposes readable inert rows before editable
   const switcher = page.getByRole("button", { name: "切换为项目视图", exact: true })
   await switcher.click()
   await expect.poll(() => requested).toBe(true)
-  const loading = page.locator('aside [inert][aria-busy="true"]')
-  await expect(loading).toContainText("Alpha movable")
-  await loading.locator('[data-sidebar-session="alpha-unsectioned"] button').first().click({ force: true })
-  await expect(page.locator('[data-sidebar-session="all-surface-session"] [aria-current="page"]')).toBeVisible()
-  await loading.locator('[data-sidebar-session="alpha-unsectioned"] button[aria-haspopup="menu"]').click({ force: true })
-  await expect(page.getByRole("menu")).toHaveCount(0)
-  release()
-  await expect(loading).toHaveCount(0)
-  const movable = row(project(page, alphaId), "alpha-unsectioned")
-  await expect(handle(project(page, alphaId), "session", "alpha-unsectioned")).toBeVisible()
+  const alpha = project(page, alphaId)
+  const movable = row(alpha, "alpha-unsectioned")
+  const open = movable.getByRole("button", { name: "Alpha movable", exact: true })
+  const fold = disclosure(alpha)
+  const beta = disclosure(project(page, betaId))
+  const menu = movable.locator('button[aria-haspopup="menu"]')
+  try {
+    await page.getByRole("button", { name: "切换为最近视图", exact: true }).click()
+    await expect(alpha).toHaveCount(0)
+    await switcher.click()
+    await expect(movable).toContainText("Alpha movable")
+    await expect(open).toBeVisible()
+    await open.click()
+    await expect(open).toHaveAttribute("aria-current", "page")
+    await fold.click()
+    await expect(fold).toHaveAttribute("aria-expanded", "false")
+    await expect(movable).toHaveCount(0)
+    await fold.press("Enter")
+    await expect(open).toBeVisible()
+    await beta.click()
+    await expect(beta).toHaveAttribute("aria-expanded", "false")
+    await expect(alpha.locator("[data-sidebar-drag-handle], [data-sidebar-drop-target], [data-project-drop], [data-section-project]")).toHaveCount(0)
+    await expect(movable).toHaveAttribute("draggable", "false")
+    await expect(menu).toBeDisabled()
+    await expect(alpha.locator('button[aria-haspopup="menu"]:enabled')).toHaveCount(0)
+    await open.press("Shift+F10")
+    await expect(page.getByRole("menu")).toHaveCount(0)
+    await open.focus()
+    const original = await open.elementHandle()
+    const [before] = await sidebarGeometryFrames(alpha, "alpha-unsectioned", 1)
+    release()
+    await expect(handle(alpha, "session", "alpha-unsectioned")).toBeEnabled()
+    await expect(open).toBeFocused()
+    expect(await open.evaluate((current, prior) => current === prior, original)).toBe(true)
+    await expect(beta).toHaveAttribute("aria-expanded", "false")
+    expectStableSidebarGeometry(await sidebarGeometryFrames(alpha, "alpha-unsectioned", 3), before)
+  } finally {
+    release()
+  }
   await movable.getByRole("button", { name: "会话操作", exact: true }).click()
   await page.getByRole("menuitem", { name: "重命名", exact: true }).click()
   const draft = project(page, alphaId).locator('input:not([placeholder])')
@@ -572,6 +746,23 @@ test("loading the project drag chunk exposes readable inert rows before editable
   expect(projectWrites).toHaveLength(0)
   expect(observation.pageErrors).toEqual([])
   expect(observation.consoleErrors).toEqual([])
+})
+
+test("a missing project drag chunk leaves navigation and menu actions available", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "failed desktop code loading")
+  const { observation, projectWrites } = await installSectionFixture(page)
+  await page.route("**/assets/SidebarProjectDrag-*.js", (route) => route.abort())
+  await page.goto(standaloneScenario.entryUrl)
+  const alpha = project(page, alphaId)
+  const movable = row(alpha, "alpha-unsectioned")
+  const open = movable.getByRole("button", { name: "Alpha movable", exact: true })
+  await open.click()
+  await expect(open).toHaveAttribute("aria-current", "page")
+  await movable.getByRole("button", { name: "会话操作", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: "重命名", exact: true })).toBeVisible()
+  await expect(alpha.locator("[data-sidebar-drag-handle], [data-sidebar-drop-target]")).toHaveCount(0)
+  expect(projectWrites).toHaveLength(0)
+  expect(observation.pageErrors).toEqual([])
 })
 
 test("keyboard internal moves restore connected focus and section order survives reload", async ({ page }, testInfo) => {
@@ -735,7 +926,10 @@ test("internal moves keep failures and revision conflicts uncommitted until expl
 
 test("touch internal handles move a session without selecting it or changing its Project", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "desktop-chromium", "touch-enabled tablet and phone fixture")
-  const { observation, backend, projectWrites } = await installSectionFixture(page)
+  const { observation, backend, projectWrites } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  Object.assign(backend.sessions[1]!, { category: null })
   await page.goto(standaloneScenario.entryUrl)
   await openSidebar(page, testInfo.project.name === "phone-chromium")
   const alpha = project(page, alphaId)
@@ -748,6 +942,7 @@ test("touch internal handles move a session without selecting it or changing its
   await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: point(start.x + start.width / 2, start.y + start.height / 2) })
   // dnd-kit 0.5 uses a 250ms stationary hold before activating touch drags.
   await expect(source).toHaveAttribute("data-sidebar-dragging", "true")
+  await expect(page.locator("[data-category-destinations]")).toHaveCount(0)
   for (let step = 1; step <= 10; step += 1) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: point(start.x + start.width / 2 + (end.x + end.width / 2 - start.x - start.width / 2) * step / 10, start.y + start.height / 2 + (end.y + end.height / 2 - start.y - start.height / 2) * step / 10) })
   await expect(section(alpha, alphaEmpty)).toHaveAttribute("data-drop-active", "true")
   await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
@@ -1029,6 +1224,11 @@ test("running and unread completion shortcuts keep their original section rows",
   const alpha = project(page, alphaId)
   const investigation = section(alpha, alphaInvestigation)
   const priority = sidebar.getByRole("region", { name: "优先", exact: true })
+  const activity = priority.locator("summary")
+  const revealActivity = async () => {
+    await expect(activity).toBeVisible()
+    if (!await priority.locator("details[open]").count()) await activity.click()
+  }
   const shortcut = priority.locator(`button[data-sidebar-session-shortcut="${target.id}"]`)
   const sessionRow = row(investigation, target.id)
   const sessionButton = sessionRow.getByRole("button", { name: target.title, exact: true })
@@ -1052,6 +1252,10 @@ test("running and unread completion shortcuts keep their original section rows",
   await expect(priority).toHaveCount(0)
 
   publishRun(target, true, 1)
+  await expect(activity).toContainText("运行中")
+  await expect(shortcut).toBeHidden()
+  await activity.focus()
+  await activity.press("Enter")
   await expect(shortcut).toHaveAccessibleName(target.title)
   await expect(shortcut).toHaveAccessibleDescription("运行中")
   await expectLeadingSpinner(shortcut)
@@ -1067,7 +1271,9 @@ test("running and unread completion shortcuts keep their original section rows",
   await expect(sessionButton).toHaveAccessibleDescription("运行中")
   await expectLeadingSpinner(sessionButton)
   await expect(row(sidebar, target.id)).toHaveCount(1)
+  await revealActivity()
   await expect(shortcut).toBeVisible()
+  await expect(shortcut).not.toHaveAttribute("aria-current", "page")
 
   const screenshot = testInfo.outputPath("sidebar-priority.png")
   await sidebar.screenshot({ path: screenshot, animations: "disabled" })
@@ -1093,6 +1299,7 @@ test("running and unread completion shortcuts keep their original section rows",
   publishRun(target, true, 4)
   const shortcuts = priority.locator("[data-sidebar-session-shortcut]")
   const shortcutOrder = () => shortcuts.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-sidebar-session-shortcut")))
+  await revealActivity()
   await expect(shortcuts).toHaveCount(2)
   await expect(shortcut).toHaveAccessibleDescription("运行中")
   const runningOrder = await shortcutOrder()
@@ -1115,8 +1322,13 @@ test("running and unread completion shortcuts keep their original section rows",
     await expect(page.locator("[data-message-list-content]").first()).not.toContainText(answer.content)
     if (phone) await openSidebar(page, true)
     await expect(shortcut).toHaveAccessibleDescription("未读消息")
+    // Reload only after the new selection has read its pending question. WebKit
+    // otherwise reports a cancelled fetch while the other history is still held.
+    const pending = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/v1/respond/" + pinned.id + "/pending")
     await pinnedButton.click()
     await expect(page.locator("header").getByText(pinned.title, { exact: true })).toBeVisible()
+    await (await pending).finished()
   } finally {
     holdHistory = undefined
     heldHistory.resolve()
@@ -1126,6 +1338,8 @@ test("running and unread completion shortcuts keep their original section rows",
   await page.reload()
   await openSidebar(page, phone)
   await expect(page.locator("header").getByText(pinned.title, { exact: true })).toBeVisible()
+  await expect(activity).toContainText("未读消息")
+  await revealActivity()
   await expect(shortcut).toHaveAccessibleDescription("未读消息")
   await expect.poll(shortcutOrder).toEqual(runningOrder)
   const unreadScreenshot = testInfo.outputPath("sidebar-priority-unread.png")
@@ -1143,4 +1357,697 @@ test("running and unread completion shortcuts keep their original section rows",
   expect(projectWrites).toEqual([])
   expect(observation.pageErrors).toEqual([])
   expect(observation.consoleErrors).toEqual([])
+})
+
+async function openCategories(page: Page, phone: boolean) {
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  await openSidebar(page, phone)
+  await project(page, alphaId).getByRole("button", { name: "Project Alpha 项目操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "按分类浏览会话", exact: true }).click()
+  return page.getByRole("dialog", { name: "按分类浏览会话 · Project Alpha", exact: true })
+}
+
+test("Project category browsing requires both Host capabilities before any scoped request", async ({ page }, info) => {
+  await installSectionFixture(page, { bootstrapCapabilities: ["sessions.manual_categories.v1"] })
+  const reads: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.pathname.endsWith("/session-categories") || (url.pathname.endsWith("/sessions") && url.searchParams.has("project_id"))) reads.push(url.pathname)
+  })
+  const dialog = await openCategories(page, info.project.name === "phone-chromium")
+  await expect(dialog.getByRole("status")).toHaveText("当前 Bamboo 版本不支持按分类浏览会话。")
+  expect(reads).toEqual([])
+  await dialog.getByRole("button", { name: "关闭", exact: true }).click()
+  await row(project(page, alphaId), "all-surface-session").getByRole("button", { name: "会话操作", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: "移动到分区…" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "移动到分类…" })).toHaveCount(0)
+})
+
+test("Project category browsing keeps exact names and older roots across Host pages", async ({ page }, info) => {
+  const { observation, fixtureSessions, projectWrites } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  const roots = fixtureSessions.filter((row) => row.project_id === alphaId)
+    .map((row) => ({ ...row, category: row.id === "alpha-unsectioned" ? null : "*" }))
+  const reads: string[] = []
+  let releaseSlow!: () => void
+  const slow = new Promise<void>((resolve) => { releaseSlow = resolve })
+  let fail = true
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({
+    json: { categories: [{ name: "*", session_count: 2 }, { name: "__new__", session_count: 1 }, { name: "Slow", session_count: 1 }] },
+  }))
+  await page.route("**/api/v1/sessions?*", async (route) => {
+    const params = new URL(route.request().url()).searchParams
+    if (!params.has("project_id")) {
+      if (params.get("kind") !== "root") return route.fallback()
+      // A second client created this root after the global index was loaded.
+      const initial = fixtureSessions.filter((row) => row.id !== "alpha-search")
+      return route.fulfill({ json: { sessions: initial, total: initial.length, offset: 0, limit: 200 } })
+    }
+    reads.push(params.toString())
+    if (params.get("category") === "Slow") await slow
+    if (fail) {
+      fail = false
+      return route.fulfill({ status: 400, json: { error: "unavailable" } })
+    }
+    const offset = Number(params.get("offset"))
+    const selected = roots.filter((row) => params.get("uncategorized") === "true" ? row.category === null
+      : !params.has("category") || row.category === params.get("category"))
+    return route.fulfill({ json: {
+      sessions: selected.slice(offset, offset + 1), total: selected.length, limit: 1, offset,
+      next_offset: offset + 1 < selected.length ? offset + 1 : undefined,
+    } })
+  })
+  const dialog = await openCategories(page, info.project.name === "phone-chromium")
+  await expect(dialog.getByRole("alert")).toBeVisible()
+  await dialog.getByRole("button", { name: "重试" }).click()
+  await expect(dialog.getByRole("status")).toHaveText("匹配 3 个会话")
+  await expect(dialog.getByText("Beta independent")).toHaveCount(0)
+  const filter = async (label: string) => {
+    await dialog.getByRole("button", { name: "会话分类", exact: true }).click()
+    const list = page.getByRole("listbox", { name: "会话分类" })
+    await expect(list.getByText("该分类共 2 个会话")).toBeVisible()
+    await list.getByText(label, { exact: true }).click()
+  }
+  await filter("__new__")
+  await expect(dialog.getByRole("status")).toHaveText("当前分类下没有会话。")
+  await filter("Slow")
+  await expect.poll(() => reads.at(-1)).toContain("category=Slow")
+  await expect(dialog.getByRole("status")).toHaveText("正在加载会话…")
+  await filter("未分类")
+  await expect(dialog.getByRole("status")).toHaveText("匹配 1 个会话")
+  releaseSlow()
+  await expect(dialog.getByText("Alpha movable")).toBeVisible()
+  await filter("*")
+  await expect(dialog.getByRole("status")).toHaveText("匹配 2 个会话")
+  await expect(dialog.getByText("Alpha movable")).toHaveCount(0)
+  expect(reads.every((read) => read.includes("kind=root&project_id=project-alpha"))).toBe(true)
+  expect(reads.some((read) => read.includes("offset=1&kind=root&project_id=project-alpha&category=*"))).toBe(true)
+  await page.screenshot({ path: info.outputPath("category-browser.png"), animations: "disabled" })
+  const restored = page.waitForRequest("**/api/v1/sessions/alpha-search", { timeout: 5000 })
+  await dialog.getByRole("button", { name: "Alpha searchable investigation" }).click()
+  await restored
+  await expect(page.locator("header").getByText("Alpha searchable investigation", { exact: true })).toBeVisible()
+  expect(projectWrites).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Project category browsing preserves the current chat if a new result vanished", async ({ page }, info) => {
+  const { fixtureSessions } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.route("**/api/v1/sessions?*project_id=project-alpha*", (route) => route.fulfill({ json: {
+    sessions: [{ ...fixtureSessions[0], id: "vanished", root_session_id: "vanished", title: "Gone", category: null }],
+    total: 1, limit: 1000, offset: 0,
+  } }))
+  await page.route("**/api/v1/sessions/vanished", (route) => route.fulfill({ status: 404, json: { error: "missing" } }))
+  const dialog = await openCategories(page, info.project.name === "phone-chromium")
+  await dialog.getByRole("button", { name: "Gone", exact: true }).click()
+  await expect(page.getByText("此项目中已无法访问该会话。请重新打开分类列表以刷新。")).toBeVisible()
+  await expect(page.locator("header").getByText("Alpha current", { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem("lotus_next_last_session"))).toBe("all-surface-session")
+})
+
+test("Root category editing keeps the draft and uses the exact receipt for Undo", async ({ page }, info) => {
+  const { fixtureSessions, projectWrites, observation } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  const root = Object.assign(fixtureSessions[0]!, { category: null as string | null, subagent_count: 1 })
+  fixtureSessions.push({ ...root, id: "child", title: "Child", kind: "child", parent_session_id: root.id, spawn_depth: 1 })
+  const writes: unknown[] = []
+  let revision = 1
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  let inventoryState: "ready" | "fail" | "retry" = "ready"
+  let releaseInventory!: () => void
+  const slowInventory = new Promise<void>((resolve) => { releaseInventory = resolve })
+  let retryStarted = false
+  await page.route("**/api/v1/projects/project-alpha/session-categories", async (route) => {
+    if (inventoryState === "fail") {
+      inventoryState = "retry"
+      return route.fulfill({ status: 400, json: { error: "inventory unavailable" } })
+    }
+    if (inventoryState === "retry") {
+      retryStarted = true
+      await slowInventory
+      inventoryState = "ready"
+    }
+    return route.fulfill({ json: { categories: ["*", "__new__"].map((name) => ({ name, session_count: 1 })) } })
+  })
+  await page.route("**/api/v1/sessions/all-surface-session", async (route) => {
+    const request = route.request()
+    if (request.method() === "PATCH") {
+      const tag = request.headers()["if-match"]
+      const body = request.postDataJSON()
+      writes.push([tag, body])
+      if (writes.length === 1) return route.fulfill({ status: 503, json: { error: "unavailable" } })
+      if (tag !== `"${revision}"`) return route.fulfill({ status: 412, json: { error: "stale" } })
+      await pending
+      revision++
+      root.category = body.category
+    }
+    return route.fulfill({ json: { session: root }, headers: { ETag: `"${revision}"` } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("Keep this draft")
+  const phone = info.project.name === "phone-chromium"
+  await openSidebar(page, phone)
+  const trigger = row(project(page, alphaId), root.id).getByRole("button", { name: "会话操作", exact: true })
+  const dialog = page.getByRole("dialog", { name: "移动到分类…" })
+  const save = dialog.getByRole("button", { name: "保存", exact: true })
+  const open = async () => {
+    await trigger.click()
+    await page.getByRole("menuitem", { name: "移动到分类…", exact: true }).press("Enter")
+    await expect(dialog.getByText("Project Alpha / 未分类")).toBeVisible()
+    await expect(save).toBeDisabled()
+  }
+  const pick = async (name: string) => {
+    await dialog.getByRole("button", { name: "会话分类", exact: true }).click()
+    await page.getByRole("listbox", { name: "会话分类" }).getByText(name, { exact: true }).click()
+  }
+  const input = dialog.getByLabel("分类名称")
+  await open()
+  await pick("新建分类…")
+  await input.fill("x".repeat(81))
+  await expect(save).toBeDisabled()
+  await input.press("Escape")
+  await expect(trigger).toBeFocused()
+  await open()
+  await pick("新建分类…")
+  await input.fill("  __new__  ")
+  await page.screenshot({ path: info.outputPath("category-editor.png"), animations: "disabled" })
+  await input.press("Enter")
+  await expect(dialog.getByText(/无法确认本次更改/)).toBeVisible()
+  await expect(dialog.getByRole("button", { name: "撤销" })).toHaveCount(0)
+  await pick("新建分类…")
+  await input.fill("  ")
+  await expect(save).toBeDisabled()
+  await pick("*")
+  inventoryState = "fail"
+  await save.click()
+  await expect(save).toBeDisabled()
+  await page.keyboard.press("Enter")
+  await expect.poll(() => writes.length).toBe(2)
+  release()
+  await expect(dialog.getByText("已移至*")).toBeVisible()
+  await dialog.getByRole("button", { name: "重试" }).click()
+  await expect.poll(() => retryStarted).toBe(true)
+  const undo = dialog.getByRole("button", { name: "撤销" })
+  try {
+    await expect(undo).toBeDisabled()
+  } finally {
+    releaseInventory()
+  }
+  await expect(undo).toBeEnabled()
+  root.category = "__new__"
+  revision++
+  await dialog.getByRole("button", { name: "撤销" }).click()
+  await expect(dialog.getByText(/会话已更改/)).toBeVisible()
+  await expect(dialog.getByText("Project Alpha / __new__")).toBeVisible()
+  await pick("未分类")
+  await save.click()
+  await expect(dialog.getByText("已移至未分类")).toBeVisible()
+  await dialog.getByRole("button", { name: "撤销" }).click()
+  await expect(dialog.getByText("已撤销移动。")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(trigger).toBeFocused()
+  await expect(row(project(page, alphaId), root.id).locator('[aria-current="page"]')).toBeVisible()
+  if (phone) await page.keyboard.press("Escape")
+  await expect(composer).toHaveText("Keep this draft")
+  await expect(page.locator("header")).toContainText("Project Alpha / __new__")
+  expect(writes).toEqual([
+    ['"1"', { category: "__new__" }], ['"1"', { category: "*" }], ['"2"', { category: null }],
+    ['"3"', { category: null }], ['"4"', { category: "__new__" }],
+  ])
+  expect(projectWrites).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Category drag uses the picked root and conditional menu Undo without a section or file drop", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "touch uses the category menu")
+  const { fixtureSessions, projectWrites, observation } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  const root = Object.assign(fixtureSessions[0]!, { category: null as string | null, subagent_count: 1, is_running: true })
+  const other = Object.assign(fixtureSessions[1]!, { category: "Support" as string | null })
+  const otherWrites: unknown[] = []
+  await page.route("**/api/v1/sessions/alpha-unsectioned", (route) => {
+    const request = route.request()
+    if (request.method() === "PATCH") {
+      otherWrites.push([request.headers()["if-match"], request.postDataJSON()])
+      other.category = request.postDataJSON().category
+    }
+    return route.fulfill({ json: { session: other }, headers: { ETag: `"${otherWrites.length + 1}"` } })
+  })
+  const writes: unknown[] = []
+  let version = 1
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const longNames = ["A", "B"].map((suffix) => "Support".repeat(11) + suffix)
+  await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({
+    json: { categories: [{ name: "Support", session_count: 205 }, { name: "__new__", session_count: 2 },
+      ...longNames.map((name) => ({ name, session_count: 1 }))] },
+  }))
+  await page.route("**/api/v1/sessions/all-surface-session", async (route) => {
+    const request = route.request()
+    if (request.method() === "PATCH") {
+      const tag = request.headers()["if-match"]
+      const body = request.postDataJSON()
+      writes.push([tag, body])
+      if (tag !== `"${version}"`) return route.fulfill({ status: 412, json: { error: "stale" } })
+      await pending
+      version++
+      root.category = body.category
+    }
+    return route.fulfill({ json: { session: root }, headers: { ETag: `"${version}"` } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const composer = page.getByRole("textbox", { name: "消息", exact: true })
+  await composer.fill("A retained draft")
+  await composer.evaluate((editor) => {
+    const text = editor.querySelector("p")!.firstChild!
+    editor.ownerDocument.getSelection()!.setBaseAndExtent(text, 4, text, 4)
+    editor.ownerDocument.dispatchEvent(new Event("selectionchange"))
+  })
+  await openSidebar(page, false)
+  const alpha = project(page, alphaId)
+  const panel = page.locator("[data-category-destinations]")
+  const target = panel.getByText("Support", { exact: true })
+  const start = async (id = root.id) => {
+    const source = handle(alpha, "session", id)
+    await source.scrollIntoViewIfNeeded()
+    const rect = (await source.boundingBox())!
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(rect.x + rect.width + 12, rect.y + rect.height / 2)
+    await expect(source).toHaveAttribute("data-sidebar-dragging", "true")
+    await expect(target).toBeVisible()
+    await expect(panel).toContainText("该分类共 205 个会话")
+  }
+  const hover = async (element: Locator) => {
+    const rect = (await element.boundingBox())!
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2, { steps: 8 })
+  }
+  await page.screenshot({ path: info.outputPath("category-before.png"), animations: "disabled" })
+  await start()
+  for (const name of longNames) {
+    const label = panel.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+  }
+  await hover(target)
+  await expect(panel.getByRole("status")).toContainText("Project Alpha / Support")
+  await page.keyboard.press("Escape")
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  await start()
+  await hover(panel.getByText("未分类", { exact: true }))
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  await start()
+  await hover(panel.getByRole("status"))
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  await start()
+  await hover(targetHeader(section(project(page, betaId), betaEmpty)))
+  await page.mouse.up()
+  await expect(panel).toHaveCount(0)
+  expect(writes).toEqual([])
+  await start()
+  await hover(target)
+  await expect(panel.locator('[data-drop-active="true"]')).toContainText("Support")
+  await expect(page.getByText(/松开以添加图片|松开以在此处打开会话/)).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("category-drop.png"), animations: "disabled" })
+  await page.mouse.up()
+  const dialog = page.getByRole("dialog", { name: "移动到分类…" })
+  await expect(dialog.getByText("保存中…")).toBeVisible()
+  await expect(dialog.getByText("已移至Support")).toHaveCount(0)
+  await page.keyboard.press("Enter")
+  await expect.poll(() => writes).toEqual([['"1"', { category: "Support" }]])
+  release()
+  await expect(dialog.getByText("已移至Support")).toBeVisible()
+  await page.screenshot({ path: info.outputPath("category-success.png"), animations: "disabled" })
+  await dialog.getByRole("button", { name: "撤销" }).click()
+  await expect(dialog.getByText("已撤销移动。")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(row(alpha, root.id).locator('[aria-current="page"]')).toBeVisible()
+  await expect(composer).toHaveText("A retained draft")
+  await composer.focus()
+  await expect.poll(() => composer.evaluate((editor) => editor.ownerDocument.getSelection()?.anchorOffset)).toBe(4)
+  await start()
+  await hover(target)
+  version++
+  root.category = "__new__"
+  await page.mouse.up()
+  await expect(dialog.getByText(/会话已更改/)).toBeVisible()
+  await expect(dialog.getByText("Project Alpha / __new__")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await start(other.id)
+  await hover(panel.getByText("未分类", { exact: true }))
+  await page.mouse.up()
+  await expect(dialog.getByText("已移至未分类")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(row(alpha, root.id).locator('[aria-current="page"]')).toBeVisible()
+  expect(otherWrites).toEqual([['"1"', { category: null }]])
+  expect(writes).toEqual([['"1"', { category: "Support" }], ['"2"', { category: null }], ['"3"', { category: "Support" }]])
+  expect(projectWrites).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Category drag leaves a narrow sidebar swipe available for normal scrolling", async ({ page }, info) => {
+  test.skip(info.project.name !== "phone-chromium", "phone scroll")
+  const { fixtureSessions, projectWrites } = await installSectionFixture(page, {
+    bootstrapCapabilities: ["sessions.manual_categories.v1", "sessions.project_category_list.v1"],
+  })
+  for (let index = 0; index < 35; index++) {
+    const id = "scroll-" + index
+    fixtureSessions.push({ ...fixtureSessions[1]!, id, title: id, root_session_id: id })
+  }
+  await page.goto(standaloneScenario.entryUrl)
+  await openSidebar(page, true)
+  const alpha = project(page, alphaId)
+  const source = row(alpha, "all-surface-session")
+  await expect(handle(alpha, "session", "all-surface-session")).toBeEnabled()
+  // The handle can be enabled while the drawer is still sliding in. CDP uses viewport coordinates.
+  await expect(source).toBeInViewport({ ratio: 0.99 })
+  const scroll = () => source.evaluate((node) => node.closest(".overflow-y-auto")!.scrollTop)
+  const top = await scroll()
+  const rect = (await source.boundingBox())!
+  const session = await page.context().newCDPSession(page)
+  const touch = (offset: number) => [{ x: rect.x + 65, y: rect.y + rect.height / 2 - offset }]
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: touch(0) })
+  for (const offset of [20, 45, 65, 95]) {
+    await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: touch(offset) })
+  }
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  await expect.poll(scroll).toBeGreaterThan(top)
+  await expect(page.locator("[data-category-destinations]")).toHaveCount(0)
+  expect(projectWrites).toEqual([])
+})
+
+const taskCapabilities = ["sessions.manual_categories.v1", "sessions.project_category_list.v1",
+  "sessions.create_category.v1", "projects.session_category_suggestion.v1"]
+
+for (const outcome of ["selected", "timeout", "fixed", "recovered"]) {
+  test(`Quick task starts with one submission and a bound Project root (${outcome})`, async ({ page }, info) => {
+    test.skip(info.project.name === "tablet-chromium", "desktop and phone")
+    const { fixtureSessions, observation } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+    const suggestions: unknown[] = []
+    const creations: { key?: string; body: Record<string, unknown> }[] = []
+    const sends: ChatRequest[] = []
+    const lookups: string[] = []
+    const task = "Investigate the build\nKeep this suffix"
+    const category = outcome === "fixed" ? "__new__" : outcome === "timeout" ? null : "Support"
+    const id = "new-quick-root"
+    const session = { ...fixtureSessions[0]!, id, category, title: "Build task", root_session_id: id }
+    await page.route("**/api/v1/projects/project-alpha/session-categories", (route) => route.fulfill({
+      json: { categories: [{ name: "Support", session_count: 3 }, { name: "__new__", session_count: 1 }] },
+    }))
+    await page.route("**/api/v1/projects/project-alpha/session-category-suggestion", async (route) => {
+      suggestions.push(route.request().postDataJSON())
+      if (outcome === "timeout") await new Promise((resolve) => setTimeout(resolve, 3500))
+      await route.fulfill({ json: { project_id: alphaId, category: "Support", outcome: "selected" } })
+    })
+    await page.route("**/api/v1/sessions", (route) => {
+      if (route.request().method() !== "POST") return route.fallback()
+      creations.push({ key: route.request().headers()["idempotency-key"], body: route.request().postDataJSON() })
+      fixtureSessions.push(session)
+      return outcome === "recovered" ? route.fulfill({ status: 502, json: {} }) : route.fulfill({ status: 201, json: { session } })
+    })
+    await page.route("**/api/v1/session-create-operations/*", (route) => {
+      lookups.push(route.request().url().split("/").at(-1)!)
+      return route.fulfill({ json: { status: "succeeded", session } })
+    })
+    await page.route("**/api/v1/chat", (route) => {
+      sends.push(route.request().postDataJSON())
+      return route.fulfill({ json: { session_id: id, status: "started" } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.locator("header h1")).toContainText("Alpha current")
+    await openSidebar(page, info.project.name === "phone-chromium")
+    const toggle = page.locator(".sidebar-quick > summary")
+    await expect(page.locator("[data-quick-task]")).toBeHidden()
+    await toggle.click()
+    const field = page.getByRole("textbox", { name: "快速任务", exact: true })
+    await expect(field).toBeVisible()
+    const entry = page.locator("[data-quick-task]")
+    await expect(entry).toContainText("Project Alpha")
+    if (outcome === "fixed") {
+      await entry.getByRole("button", { name: "任务分类" }).click()
+      await page.getByRole("listbox", { name: "任务分类" }).getByText("__new__", { exact: true }).click()
+    }
+    await field.fill("Investigate the build")
+    await field.press("Shift+Enter")
+    await field.pressSequentially("Keep this suffix")
+    await expect(field).toHaveValue(task)
+    await field.dispatchEvent("keydown", { key: "Enter", isComposing: true })
+    await page.screenshot({ path: info.outputPath("quick-entry.png"), animations: "disabled" })
+    expect(creations).toEqual([])
+    expect(suggestions).toEqual([])
+    await field.press("Enter")
+    await expect.poll(() => sends.length).toBe(1)
+    expect(suggestions).toEqual(outcome === "fixed" ? [] : [{ task_text: task }])
+    expect(creations).toHaveLength(1)
+    expect(creations[0].key).toBeTruthy()
+    expect(creations[0].body).toMatchObject({ project_id: alphaId, category, title_generated: false })
+    expect(lookups).toEqual(outcome === "recovered" ? [creations[0].key] : [])
+    expect(sends[0]).toMatchObject({ session_id: id, message: task })
+    expect(sends[0].thinking_mode).toBeUndefined()
+    expect(sends[0].root_orchestration_only).toBeUndefined()
+    await expect(page.locator("header")).toContainText("Project Alpha / " + (category ?? "未分类"))
+    if (outcome !== "fixed") await expect(page.locator("[data-composer-region]")).toContainText(
+      category ? "AI 已选择「Support」" : "未获得分类建议",
+    )
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+test("Quick task keeps draft text, owner and images independent of browsing and resumes a scoped entry", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "desktop parallel sidebar and composer")
+  const { observation } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  await page.route("**/api/v1/projects/*/session-categories", (route) =>
+    route.fulfill({ json: { categories: [{ name: "*", session_count: 1 }] } }))
+  const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+  const attach = (name: string) => page.locator('[data-composer-surface] input[type="file"]')
+    .setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await attach("private.png")
+  await expect(page.getByAltText("private.png")).toBeVisible()
+  await page.locator(".sidebar-quick > summary").click()
+  const entry = page.locator("[data-quick-task]")
+  const field = entry.getByRole("textbox", { name: "快速任务" })
+  await field.fill("Retain this")
+  const toggle = page.locator(".sidebar-quick > summary")
+  await toggle.press("Enter")
+  await expect(field).toBeHidden()
+  await toggle.press("Enter")
+  await expect(field).toHaveValue("Retain this")
+  const pick = async (container: Locator, name: string, value: string) => {
+    await container.getByRole("button", { name, exact: true }).click()
+    await page.getByRole("listbox", { name }).getByText(value, { exact: true }).click()
+  }
+  await project(page, alphaId).getByRole("button", { name: "Project Alpha 项目操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "按分类浏览会话" }).click()
+  const dialog = page.getByRole("dialog", { name: "按分类浏览会话 · Project Alpha" })
+  await pick(dialog, "会话分类", "*")
+  await expect(entry).toContainText("自动分类")
+  await dialog.getByRole("button", { name: /在此分类创建任务/ }).click()
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const path = page.locator("[data-quick-path]")
+  await expect(editor).toHaveText("Retain this")
+  await expect(path).toContainText("*")
+  await expect(page.getByAltText("private.png")).toHaveCount(0)
+  await attach("task.png")
+  await expect(page.getByAltText("task.png")).toBeVisible()
+  await pick(path, "任务分类", "新建分类…")
+  const category = path.getByLabel("分类名称")
+  await category.fill("x".repeat(81))
+  await expect(entry.getByRole("button", { name: "创建并开始" })).toBeDisabled()
+  await pick(path, "任务分类", "*")
+  await pick(path, "任务分类", "新建分类…")
+  await category.press("Escape")
+  await expect(path).toContainText("自动分类")
+  await pick(path, "任务分类", "未分类")
+  await row(project(page, betaId), "beta-session").getByRole("button", { name: "Beta independent", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  await expect(entry).toContainText("Project Alpha")
+  await expect(entry).toContainText("未分类")
+  await expect(field).toHaveValue("Retain this")
+  await expect(page.getByAltText("task.png")).toHaveCount(0)
+  await page.getByRole("button", { name: "新建会话", exact: true }).click()
+  await expect(path).toContainText("Project Alpha")
+  await expect(path).toContainText("未分类")
+  await pick(path, "任务项目", "Project Beta")
+  await expect(entry).toContainText("Project Beta")
+  await expect(path).toContainText("自动分类")
+  await expect(editor).toHaveText("Retain this")
+  await expect(page.getByAltText("task.png")).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Quick task shows missing capabilities and never attempts a fallback create", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "capability contract")
+  await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities.slice(0, 3) })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  const dialog = await openCategories(page, false)
+  await dialog.getByRole("button", { name: "会话分类", exact: true }).click()
+  await page.getByRole("listbox", { name: "会话分类" }).getByText("未分类", { exact: true }).click()
+  await expect(dialog).toContainText("当前服务或账号不支持快速任务")
+  await expect(page.locator("[data-quick-task]")).toHaveCount(0)
+})
+
+test("Quick task preserves a rejected draft, bypasses classification for null and never hijacks later navigation", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "parallel sidebar and composer")
+  const { fixtureSessions, observation } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  const created = { ...fixtureSessions[0]!, id: "late", root_session_id: "late", category: null, title: "Later" }
+  const creations: string[] = []
+  const sends: ChatRequest[] = []
+  let suggestions = 0
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.route("**/api/v1/projects/*/session-category-suggestion", (route) => {
+    suggestions++
+    return route.fulfill({ status: 403, json: {} })
+  })
+  await page.route("**/api/v1/sessions", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    expect(route.request().postDataJSON().category).toBeNull()
+    creations.push(route.request().headers()["idempotency-key"])
+    if (creations.length === 1) return route.fulfill({ status: 422, json: { error: "Invalid project" } })
+    await pending
+    fixtureSessions.push(created)
+    return route.fulfill({ status: 201, json: { session: created } })
+  })
+  await page.route("**/api/v1/chat", (route) => {
+    sends.push(route.request().postDataJSON())
+    return route.fulfill({ json: { session_id: created.id, status: "started" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await page.locator(".sidebar-quick > summary").click()
+  const entry = page.locator("[data-quick-task]")
+  await entry.getByRole("button", { name: "任务分类" }).click()
+  await page.getByRole("listbox", { name: "任务分类" }).getByText("未分类", { exact: true }).click()
+  const field = entry.getByRole("textbox", { name: "快速任务" })
+  await field.fill("submitted")
+  const send = entry.getByRole("button", { name: "创建并开始" })
+  await send.click()
+  await expect(page.locator("[data-composer-region] [role=alert]").first()).toBeVisible()
+  await expect(field).toHaveValue("submitted")
+  await expect(entry).toContainText("未分类")
+  await send.click()
+  await expect.poll(() => creations.length).toBe(2)
+  await expect(field).toBeDisabled()
+  await page.getByRole("textbox", { name: "消息", exact: true }).fill("later edit")
+  await row(project(page, betaId), "beta-session").getByRole("button", { name: "Beta independent", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  release()
+  await expect.poll(() => sends.length).toBe(1)
+  await expect(field).toBeEnabled()
+  await expect(field).toHaveValue("later edit")
+  await expect(entry).toContainText("Project Alpha")
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  expect(sends[0]).toMatchObject({ message: "submitted", session_id: created.id })
+  expect(suggestions).toBe(0)
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("Quick task clears an acknowledged worktree draft without taking back the current chat", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "simultaneous sidebar and composer")
+  const { backend, fixtureSessions } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  const owner = backend.projects[alphaId]
+  owner.new_chat_worktree = true
+  const path = "/prepared/worktree"
+  const created = { ...fixtureSessions[0]!, id: "prepared", root_session_id: "prepared", category: null, workspace_path: path }
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.route("**/api/v1/projects/project-alpha/worktrees*", (route) => route.fulfill({
+    json: route.request().method() === "POST" ? { path, project_owned_at_revision: owner.revision }
+      : { project_id: alphaId, default_root: "/prepared", repositories: [{ path: owner.project_path, error: null, worktrees: [] }] },
+  }))
+  await page.route("**/api/v1/sessions", (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    expect(route.request().postDataJSON()).toMatchObject({ workspace_path: path, project_id: alphaId, category: null })
+    fixtureSessions.push(created)
+    return route.fulfill({ status: 201, json: { session: created } })
+  })
+  const sends: ChatRequest[] = []
+  await page.route("**/api/v1/chat", async (route) => {
+    sends.push(route.request().postDataJSON())
+    await pending
+    await route.fulfill({ json: { session_id: created.id, status: "started" } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await page.locator(".sidebar-quick > summary").click()
+  const entry = page.locator("[data-quick-task]")
+  await entry.getByRole("button", { name: "任务分类" }).click()
+  await page.getByRole("listbox", { name: "任务分类" }).getByText("未分类", { exact: true }).click()
+  const field = entry.getByRole("textbox", { name: "快速任务" })
+  await field.fill("prepared task")
+  await field.press("Enter")
+  await expect.poll(() => sends.length).toBe(1)
+  await row(project(page, betaId), "beta-session").getByRole("button", { name: "Beta independent", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  release()
+  await expect(field).toBeEnabled()
+  await expect(field).toHaveValue("")
+  await expect(entry).toContainText("Project Beta")
+  await expect(page.locator("header h1")).toContainText("Beta independent")
+  expect(sends[0]).toMatchObject({ message: "prepared task", session_id: created.id })
+})
+
+test("Quick task takes the foreground Project when the previous chat is hidden", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "narrow desktop with full-page Work board")
+  await page.setViewportSize({ width: 1024, height: 800 })
+  await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  await page.route("**/api/v1/projects/*/session-categories", (route) => route.fulfill({ json: { categories: [] } }))
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await page.locator(".sidebar-quick > summary").click()
+  const entry = page.locator("[data-quick-task]")
+  await expect(entry).toContainText("Project Alpha")
+  await page.getByRole("button", { name: "Project Beta 看板", exact: true }).click()
+  await expect(page.locator("#project-work-pane")).toBeVisible()
+  await expect(entry).toContainText("Project Beta")
+  await entry.getByRole("textbox", { name: "快速任务" }).fill("Keep Beta")
+  await page.getByRole("button", { name: "Project Beta 看板", exact: true }).click()
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  await expect(entry).toContainText("Project Beta")
+})
+
+test("checkout badges distinguish main and base tip without hover or focus", async ({ page }, info) => {
+  const { fixtureSessions } = await installSectionFixture(page, { sessionFeatures: ["worktree_merge_state"] })
+  const worktrees = [
+    { path: "/tree", state: "primary", reason: "base_tip" },
+    { path: "/repo", state: "primary", reason: "main_checkout" },
+    { path: "/other", state: "unknown", reason: "base_unreadable" },
+  ]
+  worktrees.forEach(({ path }, index) => Object.assign(fixtureSessions[index]!, { workspace_path: path }))
+  const reads: string[] = []
+  await page.route("**/api/v1/projects/*/worktrees/merge-state", (route) => {
+    const id = new URL(route.request().url()).pathname.split("/")[4]!
+    reads.push(id)
+    return route.fulfill({ json: { repositories: id === alphaId ? [{ base_ref: "origin/dev", worktrees }] : [] } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.getByRole("banner").getByRole("heading", { name: "Alpha current" })).toBeVisible()
+  await openSidebar(page, info.project.name === "phone-chromium")
+  const alpha = project(page, alphaId)
+  const badges = alpha.locator("[data-worktree-state]")
+  await expect(badges).toHaveCount(3)
+  await expect.poll(() => badges.evaluateAll((nodes) =>
+    nodes.filter((node) => node.checkVisibility({ checkOpacity: true })).length)).toBe(3)
+  const active = row(alpha, "all-surface-session")
+  await expect(active.getByText("工作树提交与 origin/dev 相同", { exact: true })).toBeVisible()
+  await expect(active.getByRole("button", { name: "Alpha current", exact: true })).toHaveAccessibleDescription(/工作树提交与 origin\/dev 相同/)
+  await expect(row(alpha, "alpha-unsectioned").getByRole("img", { name: "主检出目录" })).toBeVisible()
+  await expect(row(alpha, "alpha-search").getByRole("img", { name: "无法判断合并状态" })).toBeVisible()
+  expect(reads.filter((id) => id === alphaId)).toHaveLength(1)
 })

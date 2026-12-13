@@ -1,8 +1,8 @@
-import { ArrowDown, AtSign, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
-import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js"
+import { ArrowDown, AtSign, CheckCheck, ChevronRight, Hash, PanelLeftOpen, Pencil, Plus, Send, UserRound, UserRoundMinus, UserRoundPlus, UsersRound } from "@lucide/solid"
+import { DiscussionMenu, type DiscussionActions } from "./DiscussionActions"
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onSettled } from "solid-js"
 import { discussionServerOrigin, discussionsService, type DiscussionBinding, type DiscussionMember, type DiscussionMessage, type DiscussionPost, type DiscussionSessionLink } from "@services/discussions"
 import { cn } from "@/lib/utils"
-import { discardDiscussionDrafts } from "@/lib/composer/recoverableDrafts"
 import { getBackendStorageScope, isApiError } from "@services/api"
 import { DiscussionGuestError, discussionInvitationUrl, type DiscussionGuest, type DiscussionPermissions } from "@services/discussionGuests"
 import { DiscussionGuestInvite, DiscussionGuestSettings } from "./DiscussionGuestForms"
@@ -52,18 +52,24 @@ export function DiscussionChannel(props: {
   reading?: {
     tracked: boolean
     unread: boolean
+    hasEarlierGap: boolean
     visible: boolean
     onDisplayed: (visible: readonly number[], own: readonly number[]) => void
-    onMarkRead: () => void
+    onMarkRead: (fetchedTail: number | undefined) => void
   }
-  onOpenSidebar: () => void
+  onOpenSidebar: (button: HTMLButtonElement) => void
   onOpenMemberSession: (link: DiscussionSessionLink) => void
   onAddMember: () => void
   onEditMember: (member: DiscussionMember) => void
+  actions?: DiscussionActions
+  membersRequested?: boolean
+  onMembersOpened?: () => void
   onBindingChange: (binding: DiscussionBinding) => void
-  onSending: (sending: boolean) => void
+  sendSignal: AbortSignal
+  ownsSendScope: () => boolean
 }) {
   const text = createUiText()
+  const earlierGapId = createUniqueId()
   const locale = createUiLocale()
   const [members, setMembers] = createSignal<DiscussionMember[]>([])
   const [messages, setMessages] = createSignal<DiscussionMessage[]>([])
@@ -72,8 +78,12 @@ export function DiscussionChannel(props: {
   const [earlierStatus, setEarlierStatus] = createSignal<"idle" | "loading" | "failed">("idle")
   const [actionError, setActionError] = createSignal("")
   const [accessLost, setAccessLost] = createSignal(false)
-  const [sending, setSending] = createSignal(false)
   const [rosterOpen, setRosterOpen] = createSignal(false)
+  createEffect(() => props.membersRequested, requested => {
+    if (!requested) return
+    const frame = requestAnimationFrame(() => { setRosterOpen(true); props.onMembersOpened?.() })
+    return () => cancelAnimationFrame(frame)
+  })
   const [inviting, setInviting] = createSignal(false)
   const [editingGuest, setEditingGuest] = createSignal<DiscussionGuest>()
   const [removal, setRemoval] = createSignal<DiscussionMember>()
@@ -84,9 +94,12 @@ export function DiscussionChannel(props: {
   const sticky = createStickyHistoryFollow(true)
   const groupId = props.binding.group_id
   const draftOrigin = useComposerDraftOrigin()
-  const composer = createDiscussionDraft(props.drafts, { backend: getBackendStorageScope(), group: groupId, reader: props.readerId },
-    () => draftOrigin() !== null, () => props.multipleMentions)
-  const composerDisabled = () => sending() || accessLost()
+  const backend = getBackendStorageScope()
+  const origin = draftOrigin()
+  const composer = createDiscussionDraft(props.drafts, { backend, group: groupId, reader: props.readerId },
+    () => origin !== null && draftOrigin() === origin && getBackendStorageScope() === backend, () => props.multipleMentions)
+  const sending = () => composer.sendState()?.status === "sending"
+  const sendDisabled = () => sending() || accessLost()
   const dateFormat = createMemo(() => new Intl.DateTimeFormat(locale(), { month: "long", day: "numeric", weekday: "short" }))
   const timeFormat = createMemo(() => new Intl.DateTimeFormat(locale(), { hour: "numeric", minute: "2-digit" }))
   const entries = createMemo<Entry[]>(() => {
@@ -107,7 +120,6 @@ export function DiscussionChannel(props: {
   let latestWindowSize = 0
   let reading = false
   let readingEarlier = false
-  let postInFlight = false
   let rosterRevision = 0
   let editor: HTMLTextAreaElement | undefined
   let captureBeforePrepend: (() => void) | undefined
@@ -149,14 +161,13 @@ export function DiscussionChannel(props: {
   })
   createEffect(() => [messages(), readViewport(), canRecordRead()] as const, recordReading)
 
+  const unavailable = (error: unknown) => props.actions && isApiError(error) && error.status === 404
+  const readFailure = (error: unknown) => unavailable(error)
+    ? text("discussion_manage_unavailable") : error instanceof Error ? error.message : text("discussion_read_failed")
   const checkAccessFailure = (error: unknown) => {
     if (!isApiError(error) || ![401, 403, 404].includes(error.status)) return false
     setAccessLost(true)
-    composer.discard()
-    if (error.status === 401) {
-      props.drafts.clear()
-      discardDiscussionDrafts()
-    }
+    if (!unavailable(error)) composer.discard(error.status === 401)
     return true
   }
 
@@ -199,7 +210,7 @@ export function DiscussionChannel(props: {
     } catch (error) {
       if (!controller.signal.aborted) {
         checkAccessFailure(error)
-        setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+        setReadError(readFailure(error))
       }
     } finally {
       reading = false
@@ -230,7 +241,7 @@ export function DiscussionChannel(props: {
       setMessages(current => [...older, ...current])
     } catch (error) {
       if (controller.signal.aborted) return
-      if (checkAccessFailure(error)) setReadError(error instanceof Error ? error.message : text("discussion_read_failed"))
+      if (checkAccessFailure(error)) setReadError(readFailure(error))
       else status = "failed"
     } finally {
       readingEarlier = false
@@ -247,40 +258,50 @@ export function DiscussionChannel(props: {
       window.clearInterval(interval)
       document.removeEventListener("visibilitychange", recordReading)
       if (readFrame !== undefined) cancelAnimationFrame(readFrame)
-      props.onSending(false)
+    }
+  })
+
+  createEffect(() => composer.sendState(), result => {
+    if (!result) return
+    if (result.status === "sending") setActionError("")
+    if (result.status === "rejected") {
+      if (isApiError(result.error) && [401, 403, 404].includes(result.error.status)) setAccessLost(true)
+      setActionError(unavailable(result.error) ? text("discussion_manage_unavailable")
+        : result.error instanceof Error ? result.error.message : text("discussion_write_failed"))
+    }
+    if (result.status === "confirmed") {
+      if (!props.reading || sticky.following()) sticky.resume()
+      void refresh()
     }
   })
 
   const sendPost = async (post: DiscussionPost, fresh: boolean) => {
-    if (postInFlight || composerDisabled() || !composer.hasPending(post.operation_id)) return
-    postInFlight = true
-    setSending(true)
-    props.onSending(true)
-    setActionError("")
+    const signal = props.sendSignal
+    const inScope = () => !signal.aborted && getBackendStorageScope() === backend && props.ownsSendScope()
+    if (!inScope() || accessLost() || !composer.startSend(post.operation_id)) return
+    const operationId = post.operation_id
+    const unconfirmed = () => composer.finishSend({ operationId, status: "unconfirmed" })
     try {
-      await discussionsService.post(groupId, post, controller.signal)
-      if (controller.signal.aborted || accessLost()) return
-      composer.confirm(post.operation_id)
-      if (!props.reading || sticky.following()) sticky.resume()
-      await refresh()
+      await discussionsService.post(groupId, post, signal)
+      if (inScope()) composer.finishSend({ operationId, status: "confirmed" })
+      else unconfirmed()
     } catch (error) {
-      if (controller.signal.aborted) return
-      if (checkAccessFailure(error) || (fresh && isApiError(error) && [400, 422].includes(error.status))) {
-        composer.reject(post.operation_id)
-        setActionError(error instanceof Error ? error.message : text("discussion_write_failed"))
+      if (!inScope()) {
+        unconfirmed()
+        return
       }
-    } finally {
-      postInFlight = false
-      if (!controller.signal.aborted) {
-        setSending(false)
-        props.onSending(false)
-      }
+      if (isApiError(error) && [401, 403, 404].includes(error.status)) {
+        composer.finishSend({ operationId, status: "rejected", error },
+          unavailable(error) ? undefined : error.status === 401 ? "host" : "room")
+      } else if (fresh && isApiError(error) && [400, 422].includes(error.status)) {
+        composer.finishSend({ operationId, status: "rejected", error })
+      } else unconfirmed()
     }
   }
 
   const send = (event: SubmitEvent) => {
     event.preventDefault()
-    if (postInFlight || composerDisabled()) return
+    if (composer.isSending() || accessLost()) return
     const attempt = composer.prepare()
     if (attempt) void sendPost(attempt.post, attempt.fresh)
   }
@@ -288,7 +309,7 @@ export function DiscussionChannel(props: {
   const createInvite = async (permissions: DiscussionPermissions) => {
     try {
       const invitation = await discussionsService.inviteGuest(groupId, permissions)
-      return discussionInvitationUrl(invitation.origin ?? discussionServerOrigin(), groupId, invitation.code)
+      return { url: discussionInvitationUrl(invitation.origin ?? discussionServerOrigin(), groupId, invitation.code), expiresAt: Date.parse(invitation.expires_at) }
     } catch (error) {
       if (isApiError(error)) throw new DiscussionGuestError(error.status)
       throw error
@@ -329,21 +350,32 @@ export function DiscussionChannel(props: {
   return <main class="discussion-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-background" aria-label={props.binding.title} data-discussion-channel>
     <header role="banner" class="flex min-h-14 min-w-0 shrink-0 items-center gap-2 border-b px-3 py-2">
       <Button type="button" size="icon" variant="ghost" class={props.sidebarCollapsed ? "" : "md:hidden"}
-        aria-label={text("menu_4ce4cafd")} onClick={props.onOpenSidebar}><PanelLeftOpen class="size-4" /></Button>
+        aria-label={text("menu_4ce4cafd")} onClick={(event) => props.onOpenSidebar(event.currentTarget)}><PanelLeftOpen class="size-4" /></Button>
       <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <h1 class="min-w-0 flex-1 truncate text-sm font-semibold">{props.binding.title}</h1>
+      <div class="min-w-0 flex-1">
+        <h1 class="truncate text-base font-semibold" title={props.binding.title}>{props.binding.title}</h1>
+        <Show when={props.reading?.hasEarlierGap && !accessLost()}>
+          <p id={earlierGapId} class="truncate text-xs text-muted-foreground" title={text("discussion_earlier_unread_gap")}>
+            {text("discussion_earlier_unread_gap")}
+          </p>
+        </Show>
+      </div>
       <Show when={props.reading?.unread && !accessLost()}>
-        <Button type="button" size="sm" variant="ghost" onClick={() => props.reading?.onMarkRead()}>
-          {text("discussion_mark_read")}
+        <Button type="button" size="sm" variant="ghost"
+          aria-label={text("discussion_mark_read")} title={text("discussion_mark_read")}
+          aria-describedby={props.reading?.hasEarlierGap ? earlierGapId : undefined}
+          onClick={() => props.reading?.onMarkRead(cursor)}>
+          <CheckCheck class="size-4" /><span class="hidden sm:inline">{text("discussion_mark_read")}</span>
         </Button>
       </Show>
-      <Show when={props.guestAccess}>
-        <Button type="button" size="sm" variant="outline" onClick={() => setInviting(true)}>
-          <UserRoundPlus class="size-4" />{text("discussion_guest_invite")}
+      <Show when={props.guestAccess && !accessLost()}>
+        <Button type="button" size="sm" variant="outline" aria-label={text("discussion_guest_invite")}
+          title={text("discussion_guest_invite")} onClick={() => setInviting(true)}>
+          <UserRoundPlus class="size-4" /><span class="hidden sm:inline">{text("discussion_guest_invite")}</span>
         </Button>
       </Show>
       <Popover open={rosterOpen()} onOpenChange={setRosterOpen} placement="bottom-end">
-        <PopoverTrigger as={Button} type="button" size="sm" variant="ghost" aria-label={text("discussion_members")}>
+        <PopoverTrigger as={Button} type="button" size="sm" variant="ghost" title={text("discussion_members")} aria-label={text("discussion_members")}>
           <UsersRound class="size-4" /> <span class="tabular-nums">{members().length || 1}</span>
         </PopoverTrigger>
         <PopoverContent class="max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" aria-label={text("discussion_members")}>
@@ -401,6 +433,9 @@ export function DiscussionChannel(props: {
           </Show>
         </PopoverContent>
       </Popover>
+      <Show when={props.actions && props.binding.revision !== undefined && !accessLost()}>
+        <DiscussionMenu binding={props.binding} actions={props.actions} onMembers={() => setRosterOpen(true)} />
+      </Show>
     </header>
     <Show when={inviting()}>
       <DiscussionGuestInvite title={props.binding.title} create={createInvite} onClose={() => setInviting(false)} />
@@ -479,7 +514,8 @@ export function DiscussionChannel(props: {
     <div class="discussion-column shrink-0 pb-3 pt-1">
       <Show when={readError()}><p role="status" class="pb-2 text-sm text-destructive">{readError()}</p></Show>
       <Show when={actionError()}><p role="alert" class="pb-2 text-sm text-destructive">{actionError()}</p></Show>
-      <Show when={!composerDisabled() && composer.draft().pending.length}>
+      <Show when={sending()}><p role="status" class="pb-2 text-sm text-muted-foreground">{text("sending_364970d8")}</p></Show>
+      <Show when={!sendDisabled() && composer.draft().pending.length}>
         <div class="pb-2 text-sm">
           <p role="alert" class="text-muted-foreground">{text("discussion_send_unconfirmed")}</p>
           <div class="max-h-44 overflow-y-auto">
@@ -495,18 +531,18 @@ export function DiscussionChannel(props: {
         </div>
       </Show>
       <form class="min-w-0 rounded-2xl border border-input bg-card px-2 pb-2 focus-within:border-ring/50" onSubmit={send}>
-        <DiscussionRecipientChips members={composer.selected()} disabled={composerDisabled()}
+        <DiscussionRecipientChips members={composer.selected()} disabled={accessLost()}
           label={name => text("discussion_clear_mention", { v0: name })} onRemove={composer.removeRecipient} />
-        <DiscussionMentionInput inputRef={element => { editor = element }} class="max-h-44 min-h-13 text-sm" rows={1}
+        <DiscussionMentionInput inputRef={element => { editor = element }} class="max-h-44 min-h-13 text-base leading-7" rows={1}
           label={text("discussion_message")} suggestionLabel={text("discussion_guest_mention")}
           placeholder={text("discussion_write_to", { v0: props.binding.title })} value={composer.draft().text}
           members={members()} selected={composer.selected().map(member => member.id)} onInput={composer.edit}
-          onMention={composer.addRecipient} disabled={composerDisabled()}
+          onMention={composer.addRecipient} disabled={accessLost()}
           onEnter={form => form?.requestSubmit()} />
         <div class="flex items-center justify-between gap-2 px-1">
           <DropdownMenu placement="top-start">
             <DropdownMenuTrigger as={Button} type="button" size="icon" variant="ghost" class="size-8 text-muted-foreground" aria-label={text("discussion_mention")}
-              disabled={composerDisabled() || !members().length}><AtSign class="size-4" /></DropdownMenuTrigger>
+              disabled={accessLost() || !members().length}><AtSign class="size-4" /></DropdownMenuTrigger>
             <DropdownMenuContent class="max-h-56 max-w-72 overflow-y-auto">
               <For each={members()} keyed={member => member.id}>{member => <DropdownMenuItem onSelect={() => {
                 composer.addRecipient(member())
@@ -514,7 +550,7 @@ export function DiscussionChannel(props: {
               }}>@{member().name}</DropdownMenuItem>}</For>
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button type="submit" size="sm" disabled={!composer.draft().text.trim() || composerDisabled()}><Send class="size-4" />{text("send_message_00881483")}</Button>
+          <Button type="submit" size="sm" disabled={!composer.draft().text.trim() || sendDisabled()}><Send class="size-4" />{text("send_message_00881483")}</Button>
         </div>
       </form>
     </div>

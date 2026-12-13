@@ -75,7 +75,7 @@ for (const width of [390, 1440]) {
       await page.goto(standaloneScenario.entryUrl)
       await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
       const editor = page.getByRole("textbox", { name: "消息", exact: true })
-      await expect(page.getByRole("combobox", { name: "权限模式", exact: true })).toBeEnabled()
+      await expect(page.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeEnabled()
       await editor.fill("Synthetic streaming alignment check")
       await page.getByRole("button", { name: "发送消息", exact: true }).click()
       await stream.waitForSubscription()
@@ -140,7 +140,7 @@ test.describe("output rate locale", () => {
       await page.goto(standaloneScenario.entryUrl)
       await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
       expect(await page.evaluate(() => navigator.language)).toBe("fr-FR")
-      const editor = page.locator("[data-composer-editor]")
+      const editor = page.locator("[data-composer-editor][contenteditable=true]")
       await editor.fill("Stream through the real output-rate tracker")
       await editor.press("Enter")
       await stream.waitForSubscription()
@@ -149,7 +149,9 @@ test.describe("output rate locale", () => {
       await page.waitForTimeout(700)
       stream.emit("A".repeat(7_000))
       const format = locale === "en-US" ? /[0-9],[0-9]{3}\.[0-9]/ : /[0-9]\u202f[0-9]{3},[0-9]/
-      await expect(page.locator("[data-output-rate]")).toHaveText(format)
+      const rate = page.locator("[data-output-rate]")
+      await expect(rate).toHaveText(format)
+      expect(await rate.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
     })
   }
 })
@@ -172,7 +174,7 @@ for (const width of [320, 390, 820, 1440]) {
       const draft = "Keep this new-chat draft while inspecting its workspace."
       await editor.fill(draft)
       await revealComposerSettings(page)
-      const workspace = page.getByRole("button", { name: "会话工作区", exact: true })
+      const workspace = page.getByRole("button", { name: /^会话工作区 · .+$/ })
       await expect(workspace).toBeVisible()
       await expect.poll(async () => (await workspace.boundingBox())?.height).toBe(32)
       const geometry = await workspace.evaluate((element) => {
@@ -194,9 +196,12 @@ for (const width of [320, 390, 820, 1440]) {
       expect(geometry.textCenter).toBeCloseTo(geometry.center, 2)
       expect(geometry.left).toBeGreaterThanOrEqual(0)
       expect(geometry.right).toBeLessThanOrEqual(width)
-      expect(geometry.icons.map((icon) => icon.size)).toEqual([16, 12])
-      for (const icon of geometry.icons) {
-        expect(icon.height).toBe(icon.size)
+      // Chromium can report a 16px SVG as 15.999969px during a fractional translation.
+      expect(geometry.icons).toHaveLength(2)
+      for (const [index, icon] of geometry.icons.entries()) {
+        const size = index === 0 ? 16 : 12
+        expect(icon.size).toBeCloseTo(size, 3)
+        expect(icon.height).toBeCloseTo(size, 3)
         expect(icon.center).toBeCloseTo(geometry.center, 2)
       }
       await workspace.click()
@@ -223,7 +228,7 @@ for (const width of [320, 390, 820, 1440]) {
       const observation = await installArtifactRuntime(page, standaloneScenario)
       await page.goto(standaloneScenario.entryUrl)
       await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
-      const permission = page.getByRole("combobox", { name: english ? "Permission mode" : "权限模式", exact: true })
+      const permission = page.getByRole("combobox", { name: english ? /^Permission mode · .+$/ : /^权限模式 · .+$/ })
       await expect(permission).toBeEnabled()
       const editor = page.getByRole("textbox", { name: english ? "Messages" : "消息", exact: true })
       await editor.fill("输入框和工具栏保持一致的对齐。Use the full input width. ".repeat(6))
@@ -235,7 +240,7 @@ for (const width of [320, 390, 820, 1440]) {
       expect(geometry.editor.line).toBe("24px")
       expect(geometry.editor.left).toBe(8)
       expect(geometry.editor.right).toBe(geometry.editor.left)
-      const modelControl = geometry.controls.find((control) => control.label === (english ? "Model and reasoning effort" : "模型与推理强度"))!
+      const modelControl = geometry.controls.find((control) => control.label?.startsWith(english ? "Model and reasoning effort · " : "模型与推理强度 · "))!
       const send = geometry.controls.find((control) => control.label === sendLabel)!
       expect(modelControl).toBeDefined()
       expect(modelControl.center).toBeCloseTo(send.center, 2)
@@ -251,7 +256,7 @@ for (const width of [320, 390, 820, 1440]) {
           expect(icon.center).toBeCloseTo(control.center, 2)
         }
       }
-      const permissionControl = geometry.controls.find((control) => control.label === (english ? "Permission mode" : "权限模式"))!
+      const permissionControl = geometry.controls.find((control) => control.label?.startsWith(english ? "Permission mode · " : "权限模式 · "))!
       expect(permissionControl.icons[0].x).toBeCloseTo(geometry.editor.x + geometry.editor.left, 2)
       if (!geometry.compact) {
         expect(new Set(geometry.controls.map((control) => control.center)).size).toBe(1)

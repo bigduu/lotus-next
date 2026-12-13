@@ -27,7 +27,12 @@ type Inventory = {
 }
 
 /** A draft-only selector. Creating and binding a worktree belongs to first-send preparation. */
-export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { showWorkspaceName?: boolean }) {
+export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
+  showWorkspaceName?: boolean
+  missingRoot?: boolean
+  focusRoot?: boolean
+  onRootFocused?: () => void
+}) {
   const uiText = createUiText()
   const id = createUniqueId()
   const [open, setOpen] = createSignal(false)
@@ -63,6 +68,13 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
     },
   )
 
+  createEffect(() => props.focusRoot, (requested) => {
+    if (requested) setOpen(true)
+  })
+
+  const workspaceLabel = () => props.preparedPath ? uiText("chat_worktree_ready") : newWorktree() ? uiText("chat_worktree_new")
+    : props.showWorkspaceName && props.workspacePath ? environmentPathName(props.workspacePath) : uiText("chat_worktree_current")
+
   const selectWorktree = () => {
     const repository = defaultSource()
     if (locked() || loading() || !props.projectId || !repository || props.value) return
@@ -71,14 +83,26 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
 
   return <div class="min-w-0 max-w-full space-y-1" data-new-chat-worktree-control>
     <Popover open={open()} placement="top-start" onOpenChange={setOpen}>
-      <PopoverTrigger type="button" aria-label={uiText("chat_worktree_control")} title={props.preparedPath || props.value?.repository || props.workspacePath || uiText("chat_worktree_current")}
+      <PopoverTrigger type="button" aria-label={`${uiText("chat_worktree_control")} · ${workspaceLabel()}`}
+          title={props.preparedPath || props.value?.repository || props.workspacePath || uiText("chat_worktree_current")}
           class={cn(composerControlClassName, newWorktree() && "bg-primary/10 text-primary")}>
           {props.error ? <AlertCircle class="size-4 shrink-0" /> : props.preparedPath ? <Check class="size-4 shrink-0" /> : newWorktree() ? <GitBranch class="size-4 shrink-0" /> : <FolderGit2 class="size-4 shrink-0" />}
-          <span class="truncate">{props.preparedPath ? uiText("chat_worktree_ready") : newWorktree() ? uiText("chat_worktree_new")
-            : props.showWorkspaceName && props.workspacePath ? environmentPathName(props.workspacePath) : uiText("chat_worktree_current")}</span>
+          <span class="truncate">{workspaceLabel()}</span>
           <ChevronDown class="size-3 shrink-0 opacity-60" />
       </PopoverTrigger>
       <PopoverContent ref={setLayer} class="rounded-xl p-0" aria-label={uiText("chat_worktree_control")}
+        onOpenAutoFocus={(event) => {
+          if (!props.focusRoot) return
+          event.preventDefault()
+          // A rapid reopen can replace the closing portal in the same render.
+          queueMicrotask(() => {
+            if (!open() || !props.focusRoot) return
+            const root = layer()?.querySelector<HTMLInputElement>(`input[id="${id}-root"]`)
+            if (!root?.isConnected) return
+            root.focus()
+            props.onRootFocused?.()
+          })
+        }}
         style={{ width: "25rem", "max-width": "calc(100vw - 24px)" }}>
         <DialogLayerMount value={layer}><div class="space-y-4 overflow-y-auto p-4" style={{ "max-height": "min(38rem, 75dvh)" }}>
         <div class="space-y-1">
@@ -126,7 +150,8 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
             </div>
             <div class="space-y-1.5">
               <WorktreeRootField id={`${id}-root`} label={uiText("chat_worktree_root")} value={selection().root}
-                disabled={locked()} placeholder="/Volumes/External/worktrees"
+                disabled={locked()} placeholder={uiText("chat_worktree_choose_folder")}
+                error={props.missingRoot ? props.error : null}
                 onChange={(root) => { if (!locked()) props.onChange({ ...selection(), root }) }} />
               <p class="text-xs leading-relaxed text-muted-foreground">{uiText("chat_worktree_root_hint")}</p>
             </div>
@@ -144,7 +169,7 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & { sh
             <p class="text-xs leading-relaxed text-muted-foreground">{uiText("chat_worktree_clean_hint")}</p>
           </div>}</Show>
         </>}
-        {props.error && <p class="break-words text-xs text-destructive">{props.error}</p>}
+        {props.error && !props.missingRoot && <p class="break-words text-xs text-destructive">{props.error}</p>}
         {props.preparedPath && <p role="status" class="break-all rounded-lg bg-primary/10 p-2.5 text-xs">{uiText("chat_worktree_created", { path: props.preparedPath })}</p>}
         {locked() && <p class="text-xs text-muted-foreground">{uiText("chat_worktree_locked")}</p>}
         </div></DialogLayerMount>

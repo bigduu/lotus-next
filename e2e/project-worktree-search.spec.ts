@@ -1,3 +1,4 @@
+import { sidebarAction } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import type { ProjectManifest } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
@@ -51,23 +52,14 @@ async function fixture(page: Page) {
   return { observation, inventoryReads, writes }
 }
 
-async function clickSidebar(page: Page, name: string) {
-  const button = page.getByRole("button", { name, exact: true })
-  const bounds = await button.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
-    await page.getByRole("button", { name: "菜单", exact: true }).click()
-  }
-  await button.click()
-}
-
 test("searches next-chat Projects and source checkouts without changing the draft until selection", async ({ page }) => {
   const { observation, writes, inventoryReads } = await fixture(page)
-  await clickSidebar(page, "新建会话")
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await sidebarAction(page, "新建会话")
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   await editor(page).fill("Keep this project and checkout draft")
   await revealComposerSettings(page)
 
-  const project = page.getByRole("button", { name: "选择项目", exact: true })
+  const project = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
   const projectList = page.getByRole("listbox", { name: "选择项目", exact: true })
   const projectSearch = page.getByRole("combobox", { name: "搜索项目", exact: true })
   await project.press("Enter")
@@ -102,7 +94,7 @@ test("searches next-chat Projects and source checkouts without changing the draf
   await expect(project).toHaveAttribute("title", europeProject)
 
   await revealComposerSettings(page)
-  await page.getByRole("button", { name: "会话工作区", exact: true }).click()
+  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   const workspace = page.getByRole("dialog", { name: "会话工作区", exact: true })
   await workspace.getByRole("button", { name: "新建 worktree", exact: true }).click()
   const source = workspace.getByRole("button", { name: "来源检出目录", exact: true })
@@ -141,7 +133,7 @@ test("finds duplicate Worktree names by path and creates from the exact selected
   const folder = manager.getByRole("textbox", { name: "目录名", exact: true })
   const branch = manager.getByRole("textbox", { name: "从当前 HEAD 创建新分支", exact: true })
   const rootField = manager.getByRole("textbox", { name: "本次创建的根目录", exact: true })
-  await clickSidebar(page, "Worktree 管理")
+  await sidebarAction(page, "Worktree 管理")
   await folder.fill("review")
   await branch.fill("feature/review")
   await project.click()
@@ -180,7 +172,7 @@ test("finds duplicate Worktree names by path and creates from the exact selected
   expect(writes).toEqual([])
   await page.keyboard.press("Escape")
   await expect(manager).toHaveCount(0)
-  await clickSidebar(page, "Worktree 管理")
+  await sidebarAction(page, "Worktree 管理")
   await expect(source).toHaveAttribute("title", europeRepository)
   await expect(folder).toHaveValue("review")
   await expect(branch).toHaveValue("feature/review")

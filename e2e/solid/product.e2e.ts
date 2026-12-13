@@ -82,11 +82,11 @@ for (const mode of ["idle", "running", "monitoring"] as const) {
     const workbench = page.locator("#right-workbench");
     await expect(workbench).toBeVisible();
     await workbench.getByRole("button", { name: "打开工作面板标签页" }).click();
-    await workbench.getByRole("menuitem", { name: /Review/ }).click();
-    await expect(workbench.getByRole("tab", { name: "Review" })).toHaveAttribute("aria-selected", "true");
-    const closeReview = workbench.getByRole("button", { name: "关闭Review标签页" });
+    await workbench.getByRole("menuitem", { name: /审阅/ }).click();
+    await expect(workbench.getByRole("tab", { name: "审阅" })).toHaveAttribute("aria-selected", "true");
+    const closeReview = workbench.getByRole("button", { name: "关闭审阅标签页" });
     await closeReview.press("Enter");
-    await expect(workbench.getByRole("tab", { name: "会话任务 DAG", exact: true })).toBeFocused();
+    await expect(workbench.getByRole("tab", { name: "任务图", exact: true })).toBeFocused();
     if (mode === "idle" && info.project.name === "phone-chromium") {
       await info.attach("Phone workbench focus after closing Review", { body: await page.screenshot(), contentType: "image/png" });
     }
@@ -209,13 +209,13 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await more.click();
   await expect(page.getByRole("menuitem", { name: "Select working directory", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Open subagent tree", exact: true })).toBeVisible();
-  await page.getByRole("menuitem", { name: "Open session task DAG", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Open task map", exact: true }).click();
   const workbench = page.locator("#right-workbench");
   const task = workbench.getByRole("button", { name: /Prepare the workspace/ });
   await expect(task).toBeVisible();
   await expect(workbench).toHaveRole("dialog");
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
-  const dag = header.getByRole("button", { name: "Open session task DAG", exact: true });
+  const dag = page.getByRole("group", { name: "Session progress" }).getByRole("button", { name: "Open task map", exact: true });
   await page.setViewportSize({ width: 512, height: 740 });
   await expect(dag).toBeVisible();
   await expect.poll(() => title.evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(40);
@@ -225,16 +225,24 @@ test("a dense remote header keeps its title and Workbench reachable without scro
   await expect(task).toBeVisible();
   await releaseResize();
   await expect(workbench).toHaveRole("complementary");
-  await expect(dag).toHaveCount(0);
-  await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeFocused();
+  // The conversation shortcut remains in place even as the header compresses.
+  await expect(dag).toHaveAttribute("aria-expanded", "true");
+  await expect(dag).toBeFocused();
+  await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeInViewport();
   const dockedScreenshot = info.outputPath("dense-remote-header-docked-focus.png");
   await page.screenshot({ path: dockedScreenshot, animations: "disabled" });
   await info.attach("Focus after docking the Workbench", { path: dockedScreenshot, contentType: "image/png" });
 
   await workbench.getByRole("button", { name: "Collapse workbench", exact: true }).click();
+  // A docked collapse must hand keyboard focus back to the Workbench toggle
+  // instead of leaving it on the now-hidden panel or dropping it to the body.
+  await expect(launcher).toBeFocused();
+  const dockedCollapseScreenshot = info.outputPath("dense-remote-header-docked-collapse-focus.png");
+  await page.screenshot({ path: dockedCollapseScreenshot, animations: "disabled" });
+  await info.attach("Focus after collapsing the docked Workbench", { path: dockedCollapseScreenshot, contentType: "image/png" });
   await dag.press("Enter");
   await expect(workbench).toHaveRole("complementary");
-  await expect(header.getByRole("button", { name: "Collapse side panel", exact: true })).toBeFocused();
+  await expect(dag).toBeFocused();
   await resizeBeforeDelivery(1120);
   await task.focus();
   await releaseResize();

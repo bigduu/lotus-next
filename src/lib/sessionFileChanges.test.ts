@@ -53,6 +53,8 @@ it("collects only structured file-edit results in transcript order", () => {
   const messages = [
     { id: "plain", role: "assistant", type: "text", content: "done" },
     { id: "not-a-diff", role: "tool", type: "tool_result", result: { result: "ok" } },
+    { id: "failed", role: "tool", type: "tool_result", isError: true, result: { result: fileResult } },
+    { id: "hidden", role: "tool", type: "tool_result", result: { result: fileResult, display_preference: "Hidden" } },
     { id: "edit", role: "tool", type: "tool_result", result: { result: fileResult } },
   ] as unknown as Message[]
 

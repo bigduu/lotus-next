@@ -1,4 +1,4 @@
-import type { ProviderDefaultModelRefKey } from "./providerConfig"
+import type { ProviderDefaultModelRefKey, ProviderInstance } from "./providerConfig"
 
 /** Data only: no local paths, credential references, runtime or permission state. */
 export interface ShareSelection {
@@ -75,7 +75,7 @@ export interface ShareOperation {
   revisions?: ShareRevisions
 }
 export interface ShareInventory {
-  providers: { id: string; label: string; type: string }[]
+  providers: Pick<ProviderInstance, "id" | "label" | "type">[]
   scenarios: { name: ProviderDefaultModelRefKey; provider: string; model: string }[]
   subagent_models: { name: string; provider: string; model: string }[]
   env: { name: string; secret: boolean; has_value: boolean }[]

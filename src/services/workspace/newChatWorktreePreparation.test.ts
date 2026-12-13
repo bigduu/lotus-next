@@ -256,7 +256,7 @@ describe("new-chat worktree preparation", () => {
 
   it.each([
     { name: "../bad" }, { name: "bad/name" }, { name: "a".repeat(81) },
-    { root: "" }, { root: "relative/path" }, { root: "~/trees" }, { root: "C:relative" }, { root: "/bad\0path" },
+    { root: "relative/path" }, { root: "~/trees" }, { root: "C:relative" }, { root: "/bad\0path" },
     { root: "/bad\npath" }, { branch: "HEAD" }, { branch: "-option" },
   ])("rejects obvious invalid config locally (%j) and remains editable", async (invalid) => {
     const context = setup()
@@ -267,6 +267,18 @@ describe("new-chat worktree preparation", () => {
     expect(context.ledger.locked).toBe(false)
     context.ledger.select(selection)
     await expect(context.ledger.prepare(() => true)).resolves.toBe(path)
+  })
+
+  it.each(["", "   "])("identifies a missing draft root before any request (%j)", async (root) => {
+    const context = setup()
+    context.ledger.select({ ...selection, root })
+    await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind: "missing-root" })
+    expect(context.getProject).not.toHaveBeenCalled()
+    expect(context.create).not.toHaveBeenCalled()
+    context.ledger.select(selection)
+    expect(context.ledger.error).toBeNull()
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(path)
+    expect(context.create).toHaveBeenCalledExactlyOnceWith("p1", selection)
   })
 
   it("requires the authoritative selected active Project", async () => {

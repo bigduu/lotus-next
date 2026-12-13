@@ -43,9 +43,10 @@ for (const running of [false, true]) {
     await expect(input).toBeVisible()
     if (running) {
       await expect(page.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()
-      await expect(page.getByRole("button", { name: "加入队列", exact: true })).toBeDisabled()
-      const timing = page.getByRole("combobox", { name: "发送时机", exact: true })
+      await expect(page.getByRole("button", { name: "插话", exact: true })).toBeDisabled()
+      const timing = page.getByRole("combobox", { name: /^发送时机 · .+$/ })
       await expect(timing).toHaveValue("after_round")
+      await expect(timing).toHaveAccessibleName("发送时机 · 插话")
       await expect(timing.locator("option:checked")).toHaveText("插话")
       await expect(timing).toHaveAttribute("title", "当前工具调用完成后、下一次模型调用前发送")
     }

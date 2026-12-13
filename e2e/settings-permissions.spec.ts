@@ -7,11 +7,11 @@ const labels = {
     settings: "System Settings", menu: "Menu", permissions: "Permission",
     summary: "Choose a default for new sessions and manage additional rules for tool approvals.",
     newSessions: "Default permissions for new sessions",
-    modes: ["Default", "Bypass", "Auto"],
+    modes: ["Use policy", "Forced only", "Skip prompts"],
     effects: [
       "Use Bamboo’s approval policy, which can ask before dangerous operations.",
       "Skip ordinary approvals. Mandatory confirmations still apply.",
-      "Run without approval prompts. Hard denials still apply.",
+      "Skip all prompts, including mandatory confirmations. Hard denials still apply.",
     ],
     empty: "No additional approval rules. Each session still follows its permission mode and built-in policies.",
     failed: "Could not save. Please try again.",
@@ -20,11 +20,11 @@ const labels = {
     settings: "系统设置", menu: "菜单", permissions: "权限",
     summary: "设置新会话的默认权限，并管理工具调用的附加审批规则。",
     newSessions: "新会话默认权限",
-    modes: ["默认", "跳过审批", "自动"],
+    modes: ["按需确认", "仅强制确认", "不再询问"],
     effects: [
       "沿用 Bamboo 的审批策略。危险操作可能需要确认。",
       "跳过常规审批。强制确认规则仍然生效。",
-      "不弹出审批提示。硬性拒绝策略仍然生效。",
+      "跳过所有审批提示，包括强制确认。硬性拒绝策略仍然生效。",
     ],
     empty: "暂无附加审批规则。每个会话仍遵循自己的权限模式和内置策略。",
     failed: "保存失败，请重试",
@@ -99,7 +99,7 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     ])
 
     await page.reload()
-    await openPermissions()
+    await expect(page.locator("#settings-category")).toHaveValue("permissions")
     await expect(defaultMode).toHaveAttribute("aria-pressed", "true")
     await expect(bypass).toHaveAttribute("aria-pressed", "false")
     await expect(settings.getByText(text.empty, { exact: true })).toBeVisible()

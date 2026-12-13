@@ -2,6 +2,7 @@ import { AlertCircle, Check, Copy, List, MoreHorizontal, Pencil, Pin, PinOff, Ro
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { ChatItem } from "@shared/types/chatMessages"
+import { sessionRunTitle } from "@/lib/sessionRunTitle"
 import { cn } from "@/lib/utils"
 import type { CheckoutMergeState } from "@/lib/worktreeMergeState"
 import { SIDEBAR_SESSION_DRAG_TYPE, type ProjectSidebarSection } from "@/lib/projectSidebarPreferences"
@@ -17,8 +18,8 @@ import {
 import { createSidebarContextMenu } from "./createSidebarContextMenu"
 import { createSessionTitleMotion } from "./createSessionTitleMotion"
 import { SessionRunningIndicator } from "./SessionRunningIndicator"
-import { createUiText } from "./uiText"
-import { WorktreeStateBadge } from "./WorktreeStateBadge"
+import { createUiLocale, createUiText } from "./uiText"
+import { WorktreeStateBadge, worktreeStateLabel } from "./WorktreeStateBadge"
 
 const actionsButtonClass = [
   "mr-1 shrink-0 rounded p-1 text-muted-foreground outline-none feedback-motion transition-opacity",
@@ -27,17 +28,26 @@ const actionsButtonClass = [
   "md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100",
 ].join(" ")
 
+export function SidebarUnreadDot(props: { besideIcon?: boolean }) {
+  const text = createUiText()
+  return <span aria-hidden="true" title={text("new_messages_ce3b9bb1")} data-sidebar-unread-dot=""
+    class={cn("size-1.5 rounded-full bg-primary", props.besideIcon && "absolute -right-0.5 -top-0.5")} />
+}
+
 export function SessionRow(props: {
   chat: ChatItem
   priority?: boolean
   active: boolean
   unread: boolean
   running?: boolean
+  activityUnconfirmed?: boolean
   projectId?: string
   sectionId?: string | null
   mergeState?: CheckoutMergeState
   dragHandle?: JSX.Element
+  actionsPending?: boolean
   sections?: readonly ProjectSidebarSection[]
+  onMoveToCategory?: () => void
   onMoveToSection?: (sectionId: string | null) => void
   onSelect: () => void
   onRename: (title: string) => void
@@ -53,9 +63,10 @@ export function SessionRow(props: {
   const unreadId = createUniqueId()
   const runningId = createUniqueId()
   const failureId = createUniqueId()
+  const checkoutId = createUniqueId()
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
-  const context = createSidebarContextMenu(() => !props.selection)
+  const context = createSidebarContextMenu(() => !props.selection && !props.actionsPending)
   const [approachedActions, setApproachedActions] = createSignal(false)
   // Keep the real trigger after first use so closing motion and focus restoration can finish.
   const mountActions = createMemo<boolean>((previous) =>
@@ -73,9 +84,12 @@ export function SessionRow(props: {
       if (button.isConnected && (active === previous || active === button.ownerDocument.body)) button.focus({ preventScroll: true })
     })
   }
+  const locale = createUiLocale()
+  const runTitle = createMemo(() => props.chat.createdByScheduleId ? sessionRunTitle(props.chat.title, locale()) : undefined)
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
   let internalPointer = false
+  let categoryAfterMenu = false
   let renameAfterMenu = false
 
   const running = () => props.running ?? props.chat.isRunning === true
@@ -84,7 +98,7 @@ export function SessionRow(props: {
     ? props.chat.lastRunError?.trim() || text("session_last_run_failed_hint")
     : undefined
   const description = createMemo(() =>
-    [props.unread ? unreadId : null, running() ? runningId : null, runFailed() ? failureId : null]
+    [props.unread ? unreadId : null, running() ? runningId : null, runFailed() ? failureId : null, props.mergeState ? checkoutId : null]
       .filter(Boolean).join(" ") || undefined,
   )
 
@@ -94,6 +108,10 @@ export function SessionRow(props: {
   }
   const onMenuCloseAutoFocus = () => {
     context.restoreFocus()
+    if (categoryAfterMenu) {
+      categoryAfterMenu = false
+      queueMicrotask(() => props.onMoveToCategory?.())
+    }
     if (renameAfterMenu) {
       renameAfterMenu = false
       queueMicrotask(rename)
@@ -135,13 +153,13 @@ export function SessionRow(props: {
       <div
         data-sidebar-session={props.priority ? undefined : props.chat.id}
         data-session-project={props.priority ? undefined : props.projectId}
-        draggable={props.priority || props.selection ? "false" : "true"}
+        draggable={props.priority || props.selection || props.actionsPending ? "false" : "true"}
         ref={(row) => row.addEventListener("pointerdown", (event) => {
           dragged = false
           internalPointer = event.target instanceof Element && event.target.closest("[data-sidebar-drag-handle]") !== null
         }, { capture: true })}
         onDragStart={(event) => {
-          if (internalPointer || props.selection) {
+          if (internalPointer || props.selection || props.actionsPending) {
             event.preventDefault()
             return
           }
@@ -153,10 +171,10 @@ export function SessionRow(props: {
           if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove"
         }}
         onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}
-        style={props.active ? { "box-shadow": "inset 0 0 0 1px var(--border)" } : undefined}
+        style={props.active ? { "box-shadow": "inset 2px 0 var(--sidebar-primary)" } : undefined}
         class={cn(
           "group/row relative mb-0.5 flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
-          props.active && "bg-sidebar-accent",
+          props.active && "bg-sidebar-accent text-sidebar-accent-foreground",
         )}
       >
         <button
@@ -166,6 +184,8 @@ export function SessionRow(props: {
           aria-checked={props.selection ? (props.selection.checked ? "true" : "false") : undefined}
           aria-current={!props.selection && props.active ? "page" : undefined}
           aria-describedby={description()}
+          title={runTitle()?.label}
+          aria-label={runTitle()?.label}
           onClick={(event) => {
             if (props.selection) {
               props.selection.toggle()
@@ -191,39 +211,47 @@ export function SessionRow(props: {
           <span title={failureDetail()} data-session-run-failure={runFailed() ? "" : undefined}
             class="relative flex size-3.5 shrink-0 items-center justify-center">
             {running() ? (
-              <SessionRunningIndicator />
+              <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             ) : runFailed() ? (
               <AlertCircle aria-hidden="true" class="size-3.5 text-destructive" />
+            ) : props.chat.pinned ? (
+              <Pin class="size-3.5 text-muted-foreground" aria-hidden="true" />
             ) : null}
             <Show when={props.unread && !runFailed()}>
-              <span aria-hidden="true" title={text("new_messages_ce3b9bb1")}
-                class={cn("size-1.5 rounded-full bg-primary", running() && "absolute -right-0.5 -top-0.5")} />
+              <SidebarUnreadDot besideIcon={running() || props.chat.pinned} />
             </Show>
           </span>
-          <span ref={animateTitle} data-session-title="" class="min-w-0 flex-1 truncate">{props.chat.title || text("new_session_c57c30bc")}</span>
+          <span class="min-w-0 flex-1">
+            <span class="flex items-center gap-1.5">
+              <span ref={animateTitle} data-session-title="" class="flex-1 truncate">{runTitle()?.name || props.chat.title || text("new_session_c57c30bc")}</span>
+              <Show when={runTitle()}>{(run) => (
+                <time datetime={run().datetime} class="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{run().clock}</time>
+              )}</Show>
+            </span>
+            <Show when={props.active && props.mergeState}>{(merge) => (
+              <span aria-hidden="true" class="line-clamp-2 wrap-anywhere text-xs font-normal text-muted-foreground">{worktreeStateLabel(merge(), text)}</span>
+            )}</Show>
+          </span>
         </button>
         <Show when={props.unread}>
           <span id={unreadId} class="sr-only">{text("unread_messages_519491f4")}</span>
         </Show>
         <Show when={running()}>
-          <span id={runningId} class="sr-only">{text("running_1f0eb99b")}</span>
+          <span id={runningId} class="sr-only">{text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")}</span>
         </Show>
         <Show when={runFailed()}>
           <span id={failureId} class="sr-only">{text("session_last_run_failed_hint")}</span>
         </Show>
         <Show when={props.mergeState}>{(merge) => (
-          <span class={merge().state === "merged" || merge().state === "in_progress"
-            ? undefined : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 transition-opacity"}>
-            <WorktreeStateBadge merge={merge()} running={running()} />
-          </span>
+          <WorktreeStateBadge id={checkoutId} merge={merge()} running={running() && !props.activityUnconfirmed} />
         )}</Show>
         <Show when={!props.selection}>{props.dragHandle}</Show>
         <Show when={mountActions()} fallback={
-          <button type="button" data-slot="dropdown-menu-trigger" data-state="closed"
+          <button type="button" disabled={props.actionsPending} data-slot="dropdown-menu-trigger" data-state="closed"
             aria-haspopup="menu" aria-expanded="false" aria-label={text("session_actions_e6f6d875")}
             style={actionsStyle()} class={actionsClass()}
             onPointerOver={(event) => {
-              if (event.pointerType === "mouse") setApproachedActions(true)
+              if (!props.actionsPending && event.pointerType === "mouse") setApproachedActions(true)
             }}
             onFocusIn={(event) => {
               if (!event.currentTarget.matches(":focus-visible")) return
@@ -231,7 +259,7 @@ export function SessionRow(props: {
               setApproachedActions(true)
             }}
             onPointerDown={(event) => {
-              if (event.button === 0 && event.pointerType !== "touch") context.setOpen(true)
+              if (!props.actionsPending && event.button === 0 && event.pointerType !== "touch") context.setOpen(true)
             }}
             onClick={() => context.setOpen(true)}>
             <MoreHorizontal class="size-4" />
@@ -239,7 +267,7 @@ export function SessionRow(props: {
         }>
           <DropdownMenu open={!props.selection && context.open()} onOpenChange={context.setOpen}>
             <DropdownMenuTrigger
-              ref={useTrigger}
+              ref={useTrigger} disabled={props.actionsPending}
               aria-haspopup="menu"
               aria-label={text("session_actions_e6f6d875")}
               style={actionsStyle()} class={actionsClass()}
@@ -247,6 +275,9 @@ export function SessionRow(props: {
               <MoreHorizontal class="size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent class="min-w-32 rounded-xl" onCloseAutoFocus={onMenuCloseAutoFocus}>
+              <Show when={props.onMoveToCategory}>
+                <DropdownMenuItem onSelect={() => { categoryAfterMenu = true }}><List />{text("category_move")}</DropdownMenuItem>
+              </Show>
               <Show when={props.projectId && props.onMoveToSection}>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger><List />{text("sidebar_move_to_section")}</DropdownMenuSubTrigger>

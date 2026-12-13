@@ -27,6 +27,8 @@ export type {
   SessionMetrics,
   SessionStatus,
   SkillUsageItem,
+  ThresholdGroup,
+  ThresholdSweep,
   TokenUsage,
   ToolCallMetrics,
   UnifiedSummary,

@@ -22,3 +22,15 @@ export interface SkillListResponse {
   skills: SkillDefinition[];
   total: number;
 }
+
+export interface SkillSuggestion {
+  message: string;
+  location?: string;
+}
+
+export interface ManagedSkill extends Pick<SkillDefinition, "id" | "name" | "description" | "license" | "compatibility"> {
+  tool_refs?: string[];
+  availability: "ready" | "retained" | "view_only";
+  score: number | null;
+  suggestions: SkillSuggestion[];
+}

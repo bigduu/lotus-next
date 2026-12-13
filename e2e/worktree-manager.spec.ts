@@ -1,3 +1,4 @@
+import { sidebarAction } from "./support/managementDialogs.js"
 import { revealComposerSettings } from "./support/composer.js"
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
@@ -20,7 +21,10 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
     { path: "/repo/zenith", error: null, warnings: ["Repository discovery reached its depth limit"], worktrees: [{
       path: "/repo/zenith", branch: "main", head: "a".repeat(40), dirty: true,
       error: null, locked: false, prunable: false, occupied: true, project_owned: true,
-      sessions: [{ id: "all-surface-session", title: "Existing session", active: true }],
+      sessions: [
+        { id: "all-surface-session", title: "Existing session", active: true },
+        { id: "scheduled", title: "Lotus dev auto-merge 补 update-branch（strict 守卫） (2026-12-12T07:29:59.316602+00:00)", active: false },
+      ],
     }] },
     { path: "/repo/tools", error: null, worktrees: [{
       path: "/repo/tools", branch: "main", head: "c".repeat(40), dirty: false,
@@ -78,17 +82,33 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
     await route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
-  const entry = page.getByRole("button", { name: "Worktree 管理", exact: true })
-  const openManager = async () => {
-    const bounds = await entry.boundingBox()
-    if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
-      await page.getByRole("button", { name: "菜单", exact: true }).click()
-    }
-    await entry.click()
-  }
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  const openManager = () => sidebarAction(page, "Worktree 管理")
+  let releaseInventory!: () => void
+  const held = new Promise<void>((resolve) => { releaseInventory = resolve })
+  await page.route("**/api/v1/projects/project-a/worktrees", async (route) => {
+    await held
+    await route.fallback()
+  }, { times: 1 })
   await openManager()
   const dialog = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+  const height = () => dialog.evaluate((node) => node.clientHeight)
+  await expect(dialog.getByRole("status")).toContainText("加载中")
+  const refresh = dialog.getByRole("button", { name: "刷新", exact: true })
+  await expect(dialog.getByRole("heading", { name: "仓库与 worktree" })).toBeVisible()
+  await expect(refresh).toBeDisabled()
+  await expect(dialog.getByRole("status").locator('[data-slot="skeleton"]').first()).toBeVisible()
+  const pendingHeight = await height()
+  await page.screenshot({ path: info.outputPath("inventory-pending.png"), animations: "disabled" })
+  releaseInventory()
   await expect(dialog.getByRole("article", { name: "/repo/zenith", exact: true })).toContainText("有未提交修改")
+  const run = dialog.getByRole("button", { name: /Lotus dev auto-merge/ })
+  await expect(run).not.toContainText("T07:29:59")
+  await expect(run.locator("time")).toHaveAttribute("datetime", "2026-12-12T07:29:59.316602+00:00")
+  expect(await run.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true)
+  await expect(refresh).toBeEnabled()
+  expect(await height()).toBe(pendingHeight)
+  await expect(dialog.locator('[data-slot="skeleton"]')).toHaveCount(0)
   await expect(dialog.getByText("Repository discovery reached its depth limit", { exact: true })).toBeVisible()
   await dialog.getByRole("article", { name: "/repo/tools", exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath("project-child-repositories.png"), fullPage: true, animations: "disabled" })
@@ -128,13 +148,13 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
   expect(bindings).toEqual([{ path: target }])
   await revealComposerSettings(page)
   await expect(page.getByRole("button", { name: "task", exact: true }).and(page.getByTitle(target, { exact: true }))).toBeVisible()
-  await expect(page.getByRole("button", { name: "会话工作区", exact: true })).toContainText("当前工作区")
+  await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toContainText("当前工作区")
 
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
   await page.keyboard.press("Control+k")
   await page.getByRole("option", { name: "新建对话", exact: true }).click()
   await revealComposerSettings(page)
-  await expect(page.getByRole("button", { name: "会话工作区", exact: true })).toContainText("新建 worktree")
+  await expect(page.getByRole("button", { name: "会话工作区 · 新建 worktree", exact: true })).toContainText("新建 worktree")
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
 
   await openManager()

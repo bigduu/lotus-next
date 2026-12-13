@@ -33,13 +33,12 @@ export function EditableValueCombobox(props: ValueComboboxProps) {
   const [active, setActive] = createSignal(-1)
   const [filtering, setFiltering] = createSignal(false)
   const displayValue = () => props.options.find((option) => option.value === props.value)?.label ?? props.value
+  const matches = (option: Option, query: string) =>
+    [option.label, option.value, option.description].some((value) => value?.toLocaleLowerCase().includes(query))
   const filtered = createMemo(() => {
     const query = filtering() ? props.value.trim().toLocaleLowerCase() : ""
     if (!query) return props.options
-    const matching = props.options.filter((option) =>
-      [option.label, option.value, option.description].some((value) => value?.toLocaleLowerCase().includes(query)),
-    )
-    return matching.length ? matching : props.options
+    return props.options.filter((option) => matches(option, query))
   })
   const visible = () => open() && !props.disabled && filtered().length > 0
   const optionId = (index: number) => listboxId + "-option-" + index
@@ -83,9 +82,18 @@ export function EditableValueCombobox(props: ValueComboboxProps) {
         }}
         onBlur={close}
         onInput={(event) => {
-          props.onChange(event.currentTarget.value)
+          const value = event.currentTarget.value
+          props.onChange(value)
+          // Don't consume the next tap just to dismiss a completed preset or
+          // custom value. The chevron and arrow keys can show all presets again.
+          const query = value.trim().toLocaleLowerCase()
+          if (!query || props.options.some((option) => option.value.toLocaleLowerCase() === query)
+            || !props.options.some((option) => matches(option, query))) {
+            close()
+            return
+          }
           setFiltering(true)
-          setOpen(props.options.length > 0)
+          setOpen(true)
           setActive(-1)
         }}
         onKeyDown={(event) => {

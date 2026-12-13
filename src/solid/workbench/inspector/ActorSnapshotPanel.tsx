@@ -1,5 +1,5 @@
-import { createEffect, createMemo, Show } from "solid-js"
-import { RefreshCw } from "@lucide/solid"
+import { createEffect, createMemo, createSignal, createUniqueId, Show } from "solid-js"
+import { Network, RefreshCw } from "@lucide/solid"
 import { actorSnapshotTree } from "@services/chat/actorSnapshot"
 import type { ActorTreeData } from "@services/chat/actorTreeView"
 
@@ -17,10 +17,13 @@ export function ActorSnapshotPanel(props: {
   onSelectActor: (actorId: string) => void
 }) {
   const text = createUiText()
+  const treeId = createUniqueId()
+  const [collapsed, setCollapsed] = createSignal(false)
   const rootId = createMemo(() => props.rootId)
   const active = createMemo(() => props.active)
   const { state, refresh } = createActorSnapshot(rootId, active,
     () => props.selectedActorId, () => props.descendantCountHint)
+  createEffect(() => state().error, (error) => { if (error) setCollapsed(false) })
   let previousTree: ActorTreeData | undefined
   const tree = createMemo(() => {
     const { snapshot, loading } = state()
@@ -32,7 +35,16 @@ export function ActorSnapshotPanel(props: {
   return (
     <section class="rounded-lg border" data-actor-snapshot-panel aria-busy={state().loading ? "true" : "false"}>
       <div class="flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground">
-        <span>{text("actor_saved_state")}</span>
+        <button type="button" class="inspector-label min-w-0 text-foreground"
+          aria-expanded={collapsed() ? "false" : "true"} aria-controls={treeId} title={text("actor_saved_state")}
+          onClick={() => setCollapsed((value) => !value)}>
+          <Network aria-hidden="true" />{text("agent_structure_4cf93237")}
+          <span class="ml-auto truncate text-xs font-normal text-muted-foreground">
+            <Show when={tree().needsSnapshot} fallback={text("actor_saved_state")}>
+              <span role="status">{text("syncing_954ec984")}</span>
+            </Show>
+          </span>
+        </button>
         <div class="flex shrink-0 items-center gap-1">
           <Show when={rootId()}>
             <ActorSnapshotNotice reason={state().gapReason} actorId={state().gapActorId}
@@ -45,10 +57,12 @@ export function ActorSnapshotPanel(props: {
           </Show>
         </div>
       </div>
-      <Show when={rootId()} keyed fallback={<p class="px-3 py-4 text-sm text-muted-foreground">{text("select_a_root_session_to_load_agent_structure_abe1ec98")}</p>}>
-        {(_root) => <ActorTree topology={tree()} selectedActorId={props.selectedActorId} onSelectActor={props.onSelectActor}
-          error={state().snapshot ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable} />}
-      </Show>
+      <div id={treeId} hidden={collapsed()}>
+        <Show when={rootId()} keyed fallback={<p class="px-3 py-4 text-sm text-muted-foreground">{text("select_a_root_session_to_load_agent_structure_abe1ec98")}</p>}>
+          {(_root) => <ActorTree externalHeading topology={tree()} selectedActorId={props.selectedActorId} onSelectActor={props.onSelectActor}
+            error={state().snapshot ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable} />}
+        </Show>
+      </div>
     </section>
   )
 }

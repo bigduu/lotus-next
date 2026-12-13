@@ -40,7 +40,7 @@ function validEpoch(value: unknown): value is number {
 }
 
 /** A 2xx response is safe only when it proves this exact operation is terminal. */
-function verifiedOutcome(response: RootModeOperationResponse, operation: RootModeOperation): boolean {
+export function verifiedOutcome(response: RootModeOperationResponse, operation: RootModeOperation): boolean {
   if (!response || !validEpoch(response.root_tool_authority_revision)
     || response.operation_id !== operation.operationId
     || response.expected_epoch !== operation.expectedEpoch) return false

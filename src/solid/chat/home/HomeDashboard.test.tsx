@@ -4,18 +4,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { changeLocale } from "@shared/i18n/runtime"
 import { TASK_TEMPLATES, peekPendingTemplatePrompt, setPendingTemplatePrompt } from "@/lib/taskTemplates"
 import type { ChatItem } from "@shared/types/chatMessages"
-import { HomeDashboard } from "./HomeDashboard"
+import { HomeDashboard, type HomeActions } from "./HomeDashboard"
 
 vi.mock("@lucide/solid", () => {
   const icon = () => <svg aria-hidden="true" />
   return {
-    BarChart3: icon, BookOpen: icon, Bug: icon, Clock: icon, Code: icon, FileSearch: icon, FileText: icon,
+    ArrowLeft: icon, History: icon, LayoutGrid: icon, Lightbulb: icon, ChevronRight: icon, BarChart3: icon, BookOpen: icon, Bug: icon, Clock: icon, Code: icon, FileSearch: icon, FileText: icon,
     GitCompare: icon, HelpCircle: icon, Loader2: icon, MessageSquare: icon, Network: icon, Pin: icon,
-    Plus: icon, Search: icon, Wrench: icon,
+    Plus: icon, Search: icon, SquarePen: icon, Wrench: icon, X: icon,
   }
 })
 
 let dispose: (() => void) | undefined
+let actions: HomeActions | undefined
 let host: HTMLDivElement
 const pick = vi.fn()
 const open = vi.fn()
@@ -27,18 +28,24 @@ afterEach(async () => {
   dispose?.()
   dispose = undefined
   host.remove()
+  vi.useRealTimers()
+  localStorage.removeItem("lotus.home.hide-suggestions.v1")
   vi.clearAllMocks()
   setPendingTemplatePrompt(null)
   await changeLocale("zh-CN", { persist: false })
 })
 function render(chats: ChatItem[] = []) {
   dispose?.()
-  dispose = mount(() => <HomeDashboard chats={chats} onOpenSession={open} onPickTemplate={pick} onDescribeTask={describe} />, host)
+  dispose = mount(() => <HomeDashboard registerActions={(value) => { actions = value }} chats={chats} onOpenSession={open} onPickTemplate={pick} onDescribeTask={describe} />, host)
   flush()
 }
 function dispatch(action: () => void) { action(); flush() }
 
+function openTemplates() {
+  if (!host.querySelector("input")) dispatch(() => actions!.open("templates", host))
+}
 function search(query = "no-template-4918") {
+  openTemplates()
   const input = host.querySelector("input")!
   dispatch(() => {
     input.focus()
@@ -54,6 +61,7 @@ function button(label: string) {
 }
 it("clears an empty-result search, restores templates, and returns focus to search", () => {
   render()
+  openTemplates()
   const templateCount = host.querySelectorAll("button").length
   const input = search()
   expect(host.querySelector('[role="status"]')).not.toBeNull()
@@ -92,9 +100,11 @@ it("offers a native non-submit keyboard button that only requests existing compo
 })
 it("keeps session shortcuts usable and resets a stale search when home is remounted", () => {
   render([{ id: "session-1", title: "Existing task" } as ChatItem]); search()
+  dispatch(() => host.querySelector<HTMLButtonElement>('button[aria-label="继续会话"]')!.click())
   dispatch(() => button("Existing task").click())
   expect(open).toHaveBeenCalledWith("session-1")
   render()
+  openTemplates()
   expect(host.querySelector("input")!.value).toBe("")
   expect(host.querySelector('[role="status"]')).toBeNull()
   expect(pick).not.toHaveBeenCalled(); expect(describe).not.toHaveBeenCalled()
@@ -106,9 +116,31 @@ it("localizes accessible search and recovery actions in English", async () => {
   expect(button("Describe your task")).toBeDefined()
 })
 
+it("uses the current language for each pick without replacing a previous draft on a locale change", async () => {
+  await changeLocale("en-US", { persist: false })
+  render()
+  const selectReview = (title: string) => {
+    openTemplates()
+    const card = [...host.querySelectorAll("button")].find((node) => node.textContent?.startsWith(title))
+    expect(card).toBeDefined()
+    dispatch(() => card!.click())
+  }
+  selectReview("Code Review")
+  expect(pick).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^Review the relevant code changes/))
+  const first = peekPendingTemplatePrompt()
+  await changeLocale("ja-JP", { persist: false })
+  flush()
+  expect(pick).toHaveBeenCalledTimes(1)
+  expect(peekPendingTemplatePrompt()).toBe(first)
+  selectReview("コードレビュー")
+  expect(pick).toHaveBeenLastCalledWith(expect.stringMatching(/^このワークスペース/))
+  expect(peekPendingTemplatePrompt()?.prompt).toBe(first?.prompt)
+})
+
 it("uses the shared press and keyboard-focus feedback without changing template selection", () => {
   render()
-  const card = host.querySelector("button")!
+  openTemplates()
+  const card = host.querySelector<HTMLButtonElement>(".home-template")!
   expect(card.classList.contains("button-interaction")).toBe(true)
   expect(card.classList.contains("focus-visible:ring-2")).toBe(true)
   expect(card.querySelector('[aria-hidden="true"]')).not.toBeNull()
@@ -128,4 +160,31 @@ it("announces the empty search once without remounting its entrance on further t
   expect(host.querySelector('[role="status"]')).toBe(empty)
   search("")
   expect(host.querySelector('[role="status"]')).toBeNull()
+})
+
+it("keeps one suggestion, pauses for focus and retains dismissal across visits", () => {
+  vi.useFakeTimers()
+  render([{ id: "1", title: "Not duplicated" } as ChatItem])
+  const tip = () => host.querySelector<HTMLButtonElement>(".home-suggestion-pick")
+  expect(tip()).toBeNull()
+  expect(actions!.showSuggestions()).toBe(true)
+  dispatch(() => actions!.open("suggestions", host))
+  expect(host.querySelectorAll("[data-home-suggestion]")).toHaveLength(1)
+  expect(host.querySelector(".home-template, input, .home-history")).toBeNull()
+  expect(host.textContent).not.toContain("Not duplicated")
+  const first = tip()!.textContent
+  dispatch(() => tip()!.focus())
+  dispatch(() => vi.advanceTimersByTime(13000))
+  expect(tip()!.textContent).toBe(first)
+  dispatch(() => tip()!.blur())
+  dispatch(() => vi.advanceTimersByTime(13000))
+  expect(tip()!.textContent).not.toBe(first)
+  dispatch(() => host.querySelector<HTMLButtonElement>('[aria-label="隐藏任务建议"]')!.click())
+  render()
+  expect(tip()).toBeNull()
+  expect(actions!.showSuggestions()).toBe(true)
+  dispatch(() => actions!.open("suggestions", host))
+  expect(tip()).not.toBeNull()
+  expect(pick).not.toHaveBeenCalled()
+  expect(peekPendingTemplatePrompt()).toBeNull()
 })

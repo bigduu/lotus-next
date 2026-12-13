@@ -9,8 +9,8 @@ import { createUiText } from "../shell/uiText"
 // Reserve the same action rail before and after a user message enters history.
 // The overflow menu and optional quote each take 1.75rem. Desktop adds copy
 // and fork, with a 0.125rem gap between adjacent controls.
-export const userMessageLayout = (canQuote: boolean) => cn("grid min-w-0 items-end gap-1",
-  canQuote ? "grid-cols-[3.625rem_minmax(0,1fr)] md:grid-cols-[7.375rem_minmax(0,1fr)]"
+export const userMessageLayout = (canQuote: boolean) => cn("user-row grid min-w-0 items-end gap-1",
+  canQuote ? "user-can-quote grid-cols-[3.625rem_minmax(0,1fr)] md:grid-cols-[7.375rem_minmax(0,1fr)]"
     : "grid-cols-[1.75rem_minmax(0,1fr)] md:grid-cols-[5.5rem_minmax(0,1fr)]")
 
 function Images(props: { images?: MessageImage[]; onPreview: (src: string) => void }) {
@@ -123,7 +123,7 @@ export function MessageBody(props: {
       }}</Show>
       <Show when={assistantText()}>
         {(content) => (
-          <LazyAssistantMarkdown theme={props.theme} text={text} isStreaming={props.isStreaming} onOpenLink={props.onOpenLink}
+          <LazyAssistantMarkdown linkCards={!props.isStreaming} theme={props.theme} text={text} isStreaming={props.isStreaming} onOpenLink={props.onOpenLink}
             onPreviewImage={props.onPreviewImage} readImage={readLocalImage}>
             {content()}
           </LazyAssistantMarkdown>

@@ -1,0 +1,24 @@
+/* Keep stable hit areas while the pointer moves from the trigger to a control. */
+[data-workbench-tab] [data-workbench-tab-handle] { width: 1.5rem; height: 1.5rem; }
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  [data-workbench-tab] :is([data-workbench-tab-handle], [data-workbench-tab-close]) {
+    width: 1.125rem;
+    transition: opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast);
+  }
+
+  [data-workbench-tab]:not(:hover, :focus-within, [data-dragging]) [data-workbench-tab-handle],
+  [data-workbench-tab="inactive"]:not(:hover, :focus-within, [data-dragging]) [data-workbench-tab-close] {
+    opacity: 0;
+  }
+}
+
+/* On phones the active tool owns the controls. Leave the other tabs as touch targets. */
+@media (max-width: 32rem) and (pointer: coarse) {
+  [data-workbench-tab="inactive"]:not([data-dragging]) :is([data-workbench-tab-handle], [data-workbench-tab-close]) {
+    display: none;
+  }
+  [data-workbench-tab="inactive"] [role="tab"] {
+    min-width: 2rem;
+    justify-content: center;
+  }
+}

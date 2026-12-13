@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onSettled, untrack } from "solid-js"
+import { createThresholdSweep } from "./createThresholdSweep"
 import { metricsService } from "@services/metrics"
 import type {
   ForwardEndpointMetrics,
@@ -116,7 +117,11 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
   let inFlight = false
   let lastAttemptFinishedAt = 0
 
-  async function load(range: MetricsFilters) {
+  const sweep = createThresholdSweep()
+
+  async function load(range: MetricsFilters, automatic = false) {
+    // A disk scan must not delay the other metrics or start a second timer.
+    void sweep.load(range, automatic)
     const request = ++generation
     inFlight = true
     setRefreshing(true)
@@ -152,18 +157,19 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
   }
 
   const refresh = () => load(untrack(filters))
+  const poll = () => load(untrack(filters), true)
   createEffect(filters, (range) => {
     void load(range)
-    return () => { generation += 1 }
+    return () => { generation += 1; sweep.cancel() }
   })
 
   onSettled(() => {
     const timer = window.setInterval(() => {
-      if (!inFlight && document.visibilityState === "visible") void refresh()
+      if (!inFlight && document.visibilityState === "visible") void poll()
     }, POLL_INTERVAL_MS)
     const onVisibility = () => {
       if (document.visibilityState === "visible" && Date.now() - lastAttemptFinishedAt > POLL_INTERVAL_MS) {
-        void refresh()
+        void poll()
       }
     }
     document.addEventListener("visibilitychange", onVisibility)
@@ -174,6 +180,7 @@ export function createMetricsDashboard(filters: () => MetricsFilters) {
   })
 
   return {
+    sweep: sweep.state,
     data: () => snapshot().data,
     errors: () => snapshot().errors,
     sectionStatus: (section: keyof DashboardData): MetricsSectionStatus => snapshot().statuses[section] ?? "loading",

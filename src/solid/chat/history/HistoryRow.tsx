@@ -1,8 +1,7 @@
 import { Brain, ChevronRight, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, omit, onSettled, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, onSettled, Show, Switch } from "solid-js"
 
-import "@/shared/theme/process-activity.css"
 import { cn } from "@/lib/utils"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
@@ -20,7 +19,10 @@ import {
 import { extractProcessBrief } from "./processBrief"
 import { ToolActivity, type HistoryDisclosure } from "./ToolActivity"
 
+const TurnResults = lazy(() => import("./TurnResults"), { export: "TurnResults" })
+
 type RowActions = {
+  resultWorkspace?: string | null
   disclosure: HistoryDisclosure
   theme: "light" | "dark"
   onOpenLink: (url: string) => void
@@ -190,6 +192,9 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferD
         <ChevronRight class="process-activity-icon size-3.5" aria-hidden="true" />
         <Show when={brief() !== label()}><span class="process-activity-label">{label()}</span></Show>
       </Show>
+      <Show when={props.item.active && props.item.thinking}>
+        <span class="thinking-orbit" aria-hidden="true" />
+      </Show>
       <span data-process-brief="" data-process-shimmer={props.item.active && props.item.thinking ? "" : undefined}
         class={cn("process-activity-brief", props.item.active && props.item.thinking && "process-activity-shimmer")}>{brief()}</span>
       <Show when={toolCountLabel() && brief() !== toolCountLabel()}>
@@ -312,12 +317,17 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
   )
 }
 
-function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg" }> }) {
+function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg" }>; live?: boolean }) {
   const text = createUiText()
   const key = () => renderItemKey(props.item)
   const source = () => props.sideChat?.allows(key()) ? props.sideChat : undefined
   const target = () => props.messageActions?.target(key())
   const user = () => props.item.m.role === "user" && !isDeliveredMessage(props.item.m)
+  const rowLayout = () => {
+    if (user() && target()) return userMessageLayout(Boolean(source()))
+    if (props.item.m.role === "assistant" && (props.live || props.messageActions)) return "reply-row min-w-0"
+    return "min-w-0"
+  }
   const editing = () => {
     const draft = props.messageActions?.editing
     return user() && draft?.target.key === key() ? draft : null
@@ -339,7 +349,7 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
   return (
     <div data-message-row={props.item.m.id} data-message-occurrence={key()} tabindex={-1} class="group min-w-0 rounded-lg">
       <Show when={editing()} fallback={
-        <div class={user() && target() ? userMessageLayout(Boolean(source())) : "min-w-0"}>
+        <div class={rowLayout()}>
           <Show when={user()}>{actions()}</Show>
           <div class="min-w-0 flex-1" data-side-chat-source={source() ? props.item.m.id : undefined}
             data-side-chat-occurrence={source() ? key() : undefined}>
@@ -386,6 +396,12 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
           </div>
           <Show when={turnTokenCount(props.item.totalTokens, text)}>
             {(detail) => <div data-turn-stats="" class="mt-1 px-3.5 text-xs text-muted-foreground tabular-nums">{detail()}</div>}
+          </Show>
+          <Show when={props.resultWorkspace !== undefined && props.item.resultSources}>{(sources) =>
+            <Loading fallback={<span data-results-fallback="" />}>
+              <TurnResults sources={sources()} workspace={props.resultWorkspace ?? undefined}
+                disclosure={props.disclosure} rowKey={key()} onPreviewImage={props.onPreviewImage} />
+            </Loading>}
           </Show>
           <Show when={!user()}>{actions()}</Show>
         </div>

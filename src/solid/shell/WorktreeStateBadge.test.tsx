@@ -2,13 +2,14 @@ import { render, type JSX } from "@solidjs/web"
 import { flush } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
 import type { CheckoutMergeState } from "@/lib/worktreeMergeState"
+import { uiText } from "@shared/i18n/text"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { SessionRow } from "./SessionRow"
 
 vi.mock("@lucide/solid", () => {
   const Icon = (props: Pick<JSX.IntrinsicElements["svg"], "class" | "aria-hidden">) =>
     <svg class={props.class} aria-hidden={props["aria-hidden"]} />
-  return { AlertCircle: Icon, Check: Icon, Copy: Icon, List: Icon, LoaderCircle: Icon, MoreHorizontal: Icon, Pencil: Icon,
+  return { CircleHelp: Icon, FolderGit2: Icon, GitCommitHorizontal: Icon, AlertCircle: Icon, Check: Icon, Copy: Icon, List: Icon, LoaderCircle: Icon, MoreHorizontal: Icon, Pencil: Icon,
     Pin: Icon, PinOff: Icon, RotateCcw: Icon, Sparkles: Icon, Trash2: Icon, GitBranch: Icon, GitMerge: Icon }
 })
 
@@ -80,4 +81,11 @@ it("never borrows merged styling for an unknown checkout state", () => {
   expect(badge.className).not.toContain("text-primary")
   expect(badge.className).toContain("text-muted-foreground")
   cleanup()
+})
+
+it("keeps an older primary verdict neutral and never exposes an unresolved base placeholder", () => {
+  const legacy = renderRow({ state: "primary" })
+  expect(legacy.host.querySelector("[data-worktree-state]")?.getAttribute("title")).toBe(uiText("worktree_state_primary"))
+  const merged = renderRow({ state: "merged" })
+  expect(merged.host.querySelector("[data-worktree-state]")?.getAttribute("title")).toContain(uiText("worktree_state_base"))
 })

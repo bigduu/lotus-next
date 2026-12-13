@@ -13,12 +13,13 @@ export function GuidanceTimingControl(props: {
   disabled?: boolean
 }) {
   const text = createUiText()
+  const timing = () => text(props.queue.mode === "after_run" ? "after_run_81638e07" : "after_tool_call_252b019e")
   return (
     <div class="relative h-8 shrink-0" style={{ width: props.compact ? "32px" : "96px" }}>
       <Show when={props.compact}>
         <Clock3 aria-hidden="true" class="pointer-events-none absolute left-2 top-2 size-4 text-muted-foreground" />
       </Show>
-      <select aria-label={text("send_timing_22388dde")} value={props.queue.mode} disabled={props.disabled || props.queue.busy}
+      <select aria-label={`${text("send_timing_22388dde")} · ${timing()}`} value={props.queue.mode} disabled={props.disabled || props.queue.busy}
         onChange={(event) => {
           const mode = event.currentTarget.value
           if (mode === "after_round" || mode === "after_run") props.queue.setMode(mode)

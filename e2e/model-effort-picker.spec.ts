@@ -2,7 +2,7 @@ import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { expect, test, type Page, type TestInfo } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { modelEffortPicker, selectEffort } from "./support/modelEffortPicker.js"
-import { expectComposerText } from "./support/composer.js"
+import { openHomeTool, expectComposerText } from "./support/composer.js"
 
 const mainId = "all-surface-session"
 const sideId = "model-effort-side-root"
@@ -228,7 +228,7 @@ test("saved-session restoration completes before the picker test edits its draft
   let restorationChecks = 0
   const { observation, patches } = await setup(page, async () => {
     restorationChecks += 1
-    await expect(toolbar.getByRole("combobox", { name: "权限模式", exact: true })).toBeVisible()
+    await expect(toolbar.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeVisible()
     await expect(savedPermission).toHaveCount(0)
     await expect(toolbar.getByTestId("model-effort-picker")).toBeVisible()
     await expect(page.getByRole("banner")).not.toContainText(mainTitle)
@@ -236,9 +236,9 @@ test("saved-session restoration completes before the picker test edits its draft
     await expectComposerText(input, "")
   })
   expect(restorationChecks).toBe(1)
-  await expect(savedPermission.getByRole("combobox", { name: "权限模式", exact: true })).toBeVisible()
+  await expect(savedPermission.getByRole("combobox", { name: /^权限模式 · .+$/ })).toBeVisible()
   await expect(toolbar.getByTestId("model-effort-picker")).toBeVisible()
-  await expect(page.getByRole("banner").getByRole("combobox", { name: "权限模式", exact: true })).toHaveCount(0)
+  await expect(page.getByRole("banner").getByRole("combobox", { name: /^权限模式(?: · .+)?$/ })).toHaveCount(0)
   await expect(page.getByRole("banner").getByTestId("model-effort-picker")).toHaveCount(0)
   await input.fill(draft)
   await expectComposerText(input, draft)
@@ -257,7 +257,8 @@ test("short model and effort labels align with the composer toolbar without a sp
     const composer = trigger.closest("[data-composer-surface]")!
     const permission = composer.querySelector('[aria-haspopup="listbox"][data-slot="select-trigger"]')!
     const send = composer.querySelector('button[aria-label="发送消息"]')!
-    const [model, effort] = [...trigger.querySelectorAll("span")]
+    const model = trigger.querySelector("[data-model-name]")!
+    const effort = trigger.querySelector(".effort-trigger-label")!
     const text = trigger.ownerDocument.createRange()
     text.selectNodeContents(model)
     const center = (element: { getBoundingClientRect(): { y: number; height: number } }) => {
@@ -288,6 +289,41 @@ test("short model and effort labels align with the composer toolbar without a sp
   expect(observation.pageErrors).toEqual([])
 })
 
+test("the toolbar keeps the model name readable when the provider prefix cannot fit", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Explicit desktop and phone sizes")
+  const { main, observation } = await setup(page)
+  const model = "auto/deepseek-flash"
+  Object.assign(main, { model, model_ref: { provider, model } })
+  for (const locale of ["en-US", "zh-CN"]) {
+    await page.evaluate(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    await page.reload()
+    const picker = modelEffortPicker(page)
+    await expect(picker).toHaveAccessibleName(/auto\/deepseek-flash/)
+    for (const [width, wideFont] of [[1000, false], [390, false], [390, true]] as const) {
+      await page.setViewportSize({ width, height: 720 })
+      // Exercise wider glyphs even on hosts where the default system font fits.
+      if (wideFont) await picker.evaluate(element => { element.style.fontFamily = "monospace" })
+      const name = picker.locator("[data-model-name]")
+      await expect(name).toHaveText("deepseek-flash")
+      await expect.poll(() => picker.evaluate(control => {
+        const bounds = control.getBoundingClientRect()
+        const element = control.querySelector("[data-model-name]")!
+        const label = control.querySelector(".effort-trigger-label")!
+        const frame = element.parentElement!.getBoundingClientRect()
+        const box = element.getBoundingClientRect()
+        const effort = label.getBoundingClientRect()
+        return {
+          height: bounds.height,
+          nameFits: element.scrollWidth <= element.clientWidth && box.top >= frame.top && box.bottom <= frame.bottom,
+          effortFits: label.scrollWidth <= label.clientWidth && effort.top >= bounds.top && effort.bottom <= bounds.bottom,
+          separate: box.right <= effort.left || box.bottom <= effort.top,
+        }
+      })).toEqual({ height: 32, nameFits: true, effortFits: true, separate: true })
+    }
+  }
+  expect(observation.pageErrors).toEqual([])
+})
+
 for (const width of [390, 820, 1440]) {
   test(`compact picker keeps long model names, modes, context and send usable at ${width}px`, async ({ page }, info) => {
     test.skip(info.project.name !== "desktop-chromium", "explicit responsive viewport and localized geometry")
@@ -315,9 +351,32 @@ for (const width of [390, 820, 1440]) {
     const max = english ? "Max" : "最大"
     const ultra = "Ultra"
     await expect(picker).toHaveAttribute("title", `${alternateModel} · ${max}`)
-    await expect(picker).toHaveAccessibleDescription(`${alternateModel} · Fixture provider ${max}`)
+    await expect(picker).toHaveAccessibleName(`${english ? "Model and reasoning effort" : "模型与推理强度"} · ${alternateModel} · ${max}`)
+    await expect(picker).toHaveAccessibleDescription("Fixture provider")
     await expect(usage).toHaveAttribute("title", /62%/)
     await expect(usage).toHaveAttribute("title", /100%/)
+    if (width === 1440) {
+      // A desktop viewport can have a phone-sized chat column beside the workbench.
+      const column = page.locator("[data-composer-column]").first()
+      await page.setViewportSize({ width, height: 380 })
+      await input.fill("A draft that wraps across several lines. ".repeat(16))
+      for (const size of [416, 360, 320, 280]) {
+        await column.evaluate((element, width) => { element.style.maxWidth = width + "px" }, size)
+        await expect.poll(async () => {
+          const boxes = await Promise.all([usage.boundingBox(), picker.boundingBox(), send.boundingBox(), composer.boundingBox()])
+          const [context, model, submit, outer] = boxes
+          return !!context && !!model && !!submit && !!outer && Math.abs(outer.width - size) < 1
+            && context.y === model.y && model.y === submit.y && context.x >= outer.x
+            && submit.x + submit.width <= outer.x + outer.width && model.width > 80 && submit.width === 32
+        }).toBe(true)
+        await expect(usage).toHaveAttribute("title", /100%/)
+        expect((await input.boundingBox())!.height).toBeLessThanOrEqual(95)
+        await expect(send).toBeInViewport()
+      }
+      await page.setViewportSize({ width, height: 1000 })
+      await column.evaluate(element => { element.style.maxWidth = "" })
+      await expect(usage.locator("[data-prefix-cache]")).toBeVisible()
+    }
     await input.fill("Synthetic compact picker draft")
     await expect(send).toBeEnabled()
     const triggerBefore = await picker.boundingBox()
@@ -360,7 +419,8 @@ for (const width of [390, 820, 1440]) {
     const operationsBeforeUltra = operations.length
     await slider.press("End")
     await expect(picker).toHaveAttribute("title", `${alternateModel} · ${ultra}`)
-    await expect(picker).toHaveAccessibleDescription(`${alternateModel} · Fixture provider ${ultra}`)
+    await expect(picker).toHaveAccessibleName(`${english ? "Model and reasoning effort" : "模型与推理强度"} · ${alternateModel} · ${ultra}`)
+    await expect(picker).toHaveAccessibleDescription("Fixture provider")
     await expect(slider).toHaveAttribute("aria-valuetext", ultra)
     expect(main.reasoning_effort).toBe("max")
     expect(operations).toHaveLength(operationsBeforeUltra + 1)
@@ -516,6 +576,7 @@ test("scrolling the model picker keeps the new-session page in place", async ({ 
 
   const home = page.getByTestId("home-dashboard")
   await expect(home).toBeVisible()
+  await openHomeTool(page, "任务模板")
   await home.hover({ position: { x: 40, y: 160 } })
   await page.mouse.wheel(0, 80)
   await expect.poll(() => home.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
@@ -781,7 +842,7 @@ for (const width of [1024, 390]) {
     const workbench = page.locator("#right-workbench")
     // Keep two sortable targets: one tab alone cannot move with ArrowRight.
     await workbench.getByRole("button", { name: "打开工作面板标签页" }).click()
-    await page.getByRole("menuitem", { name: "Review", exact: true }).click()
+    await page.getByRole("menuitem", { name: "审阅", exact: true }).click()
     const switcher = await openFixtureSubagent(page, workbench)
     await switcher.focus()
     const expectTranscript = () => expect(workbench.getByText("Evidence transcript")).toBeAttached()
@@ -854,3 +915,134 @@ for (const width of [1024, 390]) {
     expect(observation.pageErrors).toEqual([])
   })
 }
+
+test("picker keyboard traversal closes at the boundary", async ({ page }) => {
+  const { patches, operations } = await setup(page)
+  const picker = modelEffortPicker(page)
+  const panel = page.locator(".model-effort-panel")
+  const slider = page.getByRole("slider")
+  const model = page.getByTestId("model-picker-model")
+  const reset = page.getByRole("button", { name: "恢复自动推理" })
+  await picker.press("Enter")
+  await expect(slider).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(model).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(reset).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(panel.getByRole("button", { name: "全部档位" })).toBeFocused()
+  await page.keyboard.press("Tab")
+  await expect(panel).toBeHidden()
+  await expect(picker).toBeFocused()
+  await picker.press("Enter")
+  await expect(slider).toBeFocused()
+  await page.keyboard.press("Shift+Tab")
+  await expect(panel).toBeHidden()
+  await expect(picker).toBeFocused()
+  expect(patches).toEqual([])
+  expect(operations).toEqual([])
+})
+
+test("picker keyboard traversal moves from search to matching results", async ({ page }) => {
+  const { patches, operations } = await setup(page)
+  const picker = modelEffortPicker(page)
+  const panel = page.locator(".model-effort-panel")
+  await picker.press("Enter")
+  await page.getByTestId("model-picker-model").press("Enter")
+  const search = page.getByRole("searchbox")
+  await search.fill("no such model")
+  await search.press("ArrowDown")
+  await expect(search).toBeFocused()
+  await search.fill("model")
+  const results = panel.locator("[data-model-option]")
+  await expect(results).toHaveCount(2)
+  await search.dispatchEvent("keydown", { key: "ArrowDown", isComposing: true })
+  await expect(search).toBeFocused()
+  await search.press("ArrowDown")
+  await expect(results.first()).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(results.last()).toBeFocused()
+  await page.keyboard.press("ArrowUp")
+  await page.keyboard.press("ArrowUp")
+  await expect(search).toBeFocused()
+  await search.fill("LOCAL-ANALYSIS")
+  await search.press("ArrowDown")
+  await expect(results).toHaveCount(1)
+  await expect(results).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(panel).toBeHidden()
+  await expect(picker).toBeFocused()
+  await expect(picker).toContainText(alternateModel)
+  expect(patches.map(patch => patch.body.model)).toEqual([alternateModel])
+  expect(operations).toEqual([])
+})
+
+test("reasoning levels explain the current selection and show only available choices", async ({ page }, info) => {
+  const running = info.project.name === "phone-chromium"
+  if (running) await page.setViewportSize({ width: 390, height: 844 })
+  const { main, patches, operations } = await setup(page, undefined, undefined, running)
+  const picker = modelEffortPicker(page)
+  if (running) {
+    Object.assign(main, { model: alternateModel, model_ref: { provider, model: alternateModel } })
+    await page.reload()
+    await expect(picker).toContainText(alternateModel)
+  }
+  await picker.click()
+  const panel = page.locator(".model-effort-panel")
+  const slider = panel.getByRole("slider")
+  await expect(panel.getByText("兼顾推理深度和响应速度。")).toBeVisible()
+  await expect(panel.getByRole("button", { name: "恢复自动推理" })).toContainText("自动")
+  await expect(slider).toHaveAttribute("max", running ? "6" : "7")
+  await panel.getByRole("button", { name: "全部档位" }).click()
+  const choices = panel.locator("[data-effort-option]")
+  await expect(choices).toHaveCount(running ? 7 : 8)
+  await expect(panel.getByText("Ultra", { exact: true })).toHaveCount(running ? 0 : 1)
+  await expect(choices.nth(3)).toHaveAttribute("aria-pressed", "true")
+  await expect(choices.nth(3)).toBeFocused()
+  await expect(choices.nth(0)).toContainText("默认")
+  await screenshot(page, info, "reasoning-levels")
+  expect(patches).toEqual([])
+  expect(operations).toEqual([])
+  expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+  await panel.getByRole("button", { name: "后退" }).click()
+  await expect(slider).toBeFocused()
+  await panel.getByRole("button", { name: "全部档位" }).click()
+  await choices.nth(4).click()
+  await expect(slider).toHaveAttribute("aria-valuetext", "高")
+  await expect(picker).toContainText("高")
+  expect(patches.map(patch => patch.body)).toEqual([{ reasoning_effort: "high" }])
+  expect(operations).toEqual(running ? [] : [expect.objectContaining({ enabled: false, thinking_mode: "standard" })])
+  await page.keyboard.press("Escape")
+  await expect(panel).toBeHidden()
+})
+
+test("read-only level explanations remain reachable while Ultra confirmation is pending", async ({ page }) => {
+  let release!: () => void
+  const confirmation = new Promise<void>(resolve => { release = resolve })
+  const { operations, patches } = await setup(page, undefined, () => confirmation)
+  const panel = page.locator(".model-effort-panel")
+  await modelEffortPicker(page).press("Enter")
+  try {
+    await panel.getByRole("slider").press("End")
+    await expect.poll(() => operations.length).toBe(1)
+    await expect(panel.getByRole("slider")).toBeDisabled()
+    await panel.getByRole("button", { name: "全部档位" }).press("Enter")
+    const options = panel.locator("[data-effort-option]")
+    await expect(options).toHaveCount(8)
+    for (let i = 1; i < 8; i++) await page.keyboard.press("ArrowDown")
+    await expect(options.last()).toBeFocused()
+    await expect(options.last()).toBeDisabled()
+    await expect(options.last()).toBeInViewport()
+    await page.keyboard.press("ArrowUp")
+    await expect(options.nth(6)).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(options.nth(6)).toBeFocused()
+    expect(operations).toHaveLength(1)
+    expect(patches).toEqual([])
+    await page.keyboard.press("Escape")
+    await expect(panel).toBeHidden()
+  } finally {
+    release()
+  }
+  await expect(modelEffortPicker(page)).toContainText("Ultra")
+})

@@ -1,4 +1,4 @@
-import { createContext, createSignal, createUniqueId, flush, For, omit, Show, useContext } from "solid-js"
+import { createContext, createSignal, createUniqueId, flush, For, onSettled, Show, useContext } from "solid-js"
 import { render as renderSolid, type ComponentProps, type JSX } from "@solidjs/web"
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -19,18 +19,18 @@ const dragHarness = vi.hoisted(() => ({ current: null as SidebarProjectDragProps
 vi.mock("./project-drag/SidebarProjectDrag", () => {
   const Handle: SidebarDragParts["Handle"] = (props) =>
     <button data-sidebar-drag-handle={`${props.source.kind}:${props.source.id}`} aria-label={props.label} disabled={props.disabled} />
-  const Target: SidebarDragParts["Target"] = (props) => <div {...omit(props, "target", "disabled")} />
   return { SidebarProjectDrag: (props: SidebarProjectDragProps) => {
     dragHarness.current = props
-    return <>{props.children({ Handle, Target })}</>
+    onSettled(() => { props.onReady({ Handle, BindTarget: () => null, isOver: () => false, style: style => style }) })
+    return null
   } }
 })
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
-    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronRight", "Circle", "CircleDot", "Cog",
-    "FolderClosed", "FolderOpen", "GitBranch", "Kanban", "List", "LoaderCircle", "MessageSquare", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
+    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronDown", "ChevronRight", "Circle", "CircleDot", "Cog",
+    "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
   return Object.fromEntries(glyphs.map((name) => [name, Icon]))
@@ -89,6 +89,7 @@ vi.mock("../ui/dialog", () => {
 })
 
 vi.mock("./SessionRow", () => ({
+  SidebarUnreadDot: () => <span data-sidebar-unread-dot="" />,
   SessionRow: (props: ComponentProps<typeof import("./SessionRow").SessionRow>) => {
     const descriptionId = createUniqueId()
     const description = () => props.running ? "运行中" : props.unread ? "未读消息" : undefined
@@ -203,7 +204,8 @@ function defaultProps(): Props {
   return {
     open: false, mobile: false, onClose: vi.fn(), onDismiss: vi.fn(), collapsed: false, onToggleCollapse: vi.fn(), width: 288,
     chats: Array.from({ length: 7 }, (_, index) => chat(`day-${index}`, 5 - index)),
-    booted: true, currentSessionId: "day-0", viewingSessionId: "day-0", onNewChat: vi.fn(), onSelect: vi.fn(),
+    booted: true, currentSessionId: "day-0", viewingSessionId: "day-0",
+    onNewChat: vi.fn(), onNewProjectChat: vi.fn(), onSelect: vi.fn(),
     onRename: vi.fn(), onDelete: vi.fn(), onTogglePin: vi.fn(), onCopySessionId: vi.fn(), onOpenSettings: vi.fn(),
     onOpenProjectManager: vi.fn(), onOpenProjectManagerChat: vi.fn(), onOpenProjectWork: vi.fn(), onClear: vi.fn(), onRegenerateTitle: vi.fn(),
     onError: vi.fn(), ownerAccess: true, isRunning: (chat) => chat.isRunning === true,
@@ -256,6 +258,8 @@ describe("Sidebar session priority", () => {
     expect(row("old-root")).toBeNull()
 
     run(() => setRunning(["old-root", "running-pinned", "child"]))
+    expect(priority()?.querySelector("details")?.open).toBe(false)
+    expect(priority()?.querySelector("summary")?.textContent).toContain("运行中2")
     expect([...priority()!.querySelectorAll("[data-sidebar-session-shortcut]")].map((entry) => entry.textContent))
       .toEqual(["running-pinned", "old-root"])
     expect(row("running-pinned")).toBe(pinnedRow)
@@ -275,6 +279,7 @@ describe("Sidebar session priority", () => {
     run(() => setRunning([]))
     expect(shortcut("old-root")).toBeNull()
     expect(shortcut("running-pinned")).toBe(pinnedShortcut)
+    expect(priority()?.querySelector("summary")?.textContent).toContain("未读消息1")
     expect(pinnedShortcut.querySelector("[data-session-running]")).toBeNull()
     expect(document.getElementById(pinnedShortcut.getAttribute("aria-describedby")!)?.textContent).toBe("未读消息")
     render({ currentSessionId: "running-pinned", viewingSessionId: "running-pinned" })
@@ -284,13 +289,15 @@ describe("Sidebar session priority", () => {
 
     run(() => setRunning(["old-root", "running-pinned"]))
     search(" OLD-ROOT ")
-    expect(shortcut("old-root")).toBeDefined()
-    expect(row("old-root")).not.toBeNull()
-    expect(shortcut("running-pinned")).toBeNull()
+    expect(priority()).toBeNull()
+    expect(row("old-root")?.querySelector("[data-session-running]")).not.toBeNull()
     expect(row("running-pinned")).toBeNull()
     search("day-0")
     expect(priority()).toBeNull()
     expect(row("day-0")).not.toBeNull()
+    search("")
+    expect(shortcut("old-root")).toBeTruthy()
+    expect(shortcut("running-pinned")).toBeTruthy()
   })
 
   it("keeps Priority through remount and a hidden conversation until it becomes visible", () => {
@@ -356,6 +363,25 @@ describe("Sidebar date disclosures", () => {
     click("更早")
     expect(row("day-5")).toBeNull()
     expect(props.onDelete).not.toHaveBeenCalled()
+  })
+
+  it("opens older dates one bounded step at a time", () => {
+    render({ chats: Array.from({ length: 25 }, (_, index) => chat(`d-${index}`, 5 - index)), currentSessionId: null })
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(5)
+    click("更早")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(10)
+    expect(container.textContent).toContain("展开 5 天 · 还剩 15 天")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(15)
+    expect(container.textContent).toContain("展开 5 天 · 还剩 10 天")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(20)
+    // The last page states only its own size instead of repeating the remainder.
+    expect(container.textContent).toContain("展开 5 天")
+    expect(container.textContent).not.toContain("还剩")
+    click("展开 5 天")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(25)
+    expect(container.textContent).not.toContain("还剩")
   })
 
   it("omits the older disclosure for exactly five populated dates with gaps", () => {
@@ -535,18 +561,21 @@ describe("Sidebar navigation hierarchy", () => {
     render()
     const content = container.textContent ?? ""
     expect(content.indexOf("Bodhi")).toBeLessThan(content.indexOf("新建会话"))
-    expect(content.indexOf("新建会话")).toBeLessThan(content.indexOf("管理项目"))
+    expect(content.indexOf("管理项目")).toBeLessThan(content.indexOf("新建会话"))
     const projectAction = button("管理项目")
+    expect(projectAction.getAttribute("title")).toBe("管理项目")
+    expect(projectAction.closest(".sidebar-tools")).not.toBeNull()
     const searchInput = container.querySelector('input[placeholder="搜索会话"]')
     expect(searchInput).not.toBeNull()
     expect(projectAction.compareDocumentPosition(searchInput!) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
 
     click("新建会话")
-    expect(props.onNewChat).toHaveBeenCalledWith(null, undefined)
+    expect(props.onNewChat).toHaveBeenCalledExactlyOnceWith()
     click("管理项目")
     expect(props.onOpenProjectManager).toHaveBeenCalledOnce()
-    click("系统设置")
-    expect(props.onOpenSettings).toHaveBeenCalledOnce()
+    const settings = button("系统设置")
+    run(() => settings.click())
+    expect(props.onOpenSettings).toHaveBeenCalledExactlyOnceWith(settings)
     run(() => buttonByLabel("收起侧栏").click())
     expect(props.onToggleCollapse).toHaveBeenCalledOnce()
   })
@@ -581,11 +610,50 @@ describe("Sidebar project grouping", () => {
     expect(container.querySelector(`[data-sidebar-session-shortcut="${manager.id}"]`)).toBeNull()
     expect(row(ordinary.id)).not.toBeNull()
     expect(container.querySelector('[data-sidebar-project-manager="p2"]')).toBeNull()
+    await settle()
+    expect(managerEntry.disabled).toBe(false)
     await settle(() => managerEntry.click())
     expect(props.onOpenProjectManagerChat).toHaveBeenCalledWith("p1")
     search(manager.id)
     expect(container.querySelector('[data-sidebar-project-manager="p1"]')).not.toBeNull()
     expect(row(ordinary.id)).toBeNull()
+  })
+
+  it("counts Project sessions independently of discussions, filters and rendered shortcuts", () => {
+    const birth = "2026-11-07T00:00:00Z"
+    const ordinary = projectChat("ordinary", "p1", { createdAtExact: birth, isRunning: true })
+    const manager = projectChat("manager", "p1", { pinned: true })
+    const pinned = projectChat("pinned", "p1", { pinned: true })
+    const child = projectChat("child", "p1", { parentSessionId: ordinary.id })
+    const room = { group_id: "room", title: "Documentation sync", member: { id: "member", name: "Owner", role: "Lead" },
+      local_members: [{ member_id: "member", session_id: ordinary.id, session_birth: birth }], can_add_members: false }
+    installProjectBackend({
+      p1: { ...project("p1", "Zenith"), project_manager_session_id: manager.id },
+      p2: project("p2", "Empty project"),
+      p3: { ...project("p3", "Manager only"), project_manager_session_id: "cold-manager" },
+    })
+    const discussionNavigation = {
+      bindings: [], selected: null, sending: false, onSelect: vi.fn(), onCreate: vi.fn(),
+    }
+    render({ chats: [ordinary, manager, pinned, child], discussions: discussionNavigation })
+    run(() => buttonByLabel("切换为项目视图").click())
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话")
+    expect(button("Empty project").textContent).toBe("Empty project0 个会话")
+    expect(button("Manager only").textContent).toBe("Manager only1 个会话")
+
+    render({ discussions: { ...discussionNavigation, bindings: [room] } })
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话，1 个讨论组")
+    expect(button("Documentation sync")).toBeDefined()
+    click("Zenith")
+    expect(button("Zenith").getAttribute("aria-expanded")).toBe("false")
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话，1 个讨论组")
+    expect(container.querySelector('[data-discussion-row="room"]')).toBeNull()
+    search("Documentation sync")
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话，1 个讨论组")
+    expect(button("Documentation sync")).toBeDefined()
+    search("")
+    render({ discussions: discussionNavigation })
+    expect(button("Zenith").textContent).toBe("Zenith3 个会话")
   })
 
   it("preserves the group order of a Project whose only conversation is its manager", () => {
@@ -656,18 +724,16 @@ describe("Sidebar project grouping", () => {
     expect(lotusB.querySelector("button")?.getAttribute("aria-expanded")).toBe("true")
   })
 
-  it("preselects the enclosing project for a new chat in project mode", () => {
+  it("uses the same global New Chat action in both sidebar views", () => {
     render({
       currentSessionId: "solo",
       chats: [chat("solo", 5, { config: { systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null, projectId: "p2" } })],
     })
+    click("新建会话")
     run(() => buttonByLabel("切换为项目视图").click())
-    const newChat = [...container.querySelectorAll("button")].find((b) =>
-      b.textContent?.trim().startsWith("新建"),
-    )
-    expect(newChat).toBeDefined()
-    run(() => newChat!.click())
-    expect(props.onNewChat).toHaveBeenCalledWith("p2", undefined)
+    click("新建会话")
+    expect(props.onNewChat).toHaveBeenCalledTimes(2)
+    expect(props.onNewProjectChat).not.toHaveBeenCalled()
   })
 
   it("remembers an expanded or folded project session preview across remounts", () => {
@@ -693,6 +759,54 @@ describe("Sidebar project grouping", () => {
     render()
     expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
     expect(button("展开 3 个")).toBeDefined()
+  })
+
+  it("reveals a large Project bucket one bounded step at a time", async () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-0" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    // The fold still opens at seven rows; the rest waits behind one fixed step.
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
+    expect(container.textContent).toContain("展开 50 个 · 还剩 113 个")
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    expect(container.textContent).toContain("展开 50 个 · 还剩 63 个")
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(107)
+    // The last step never exceeds what is left.
+    expect(container.textContent).toContain("展开 13 个")
+    await settle(async () => button("展开 13 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(120)
+    expect(container.textContent).not.toContain("展开")
+    // The reveal control is gone, so focus moves to the remaining control.
+    expect(document.activeElement).toBe(button("收起"))
+    run(() => button("收起").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
+  })
+
+  it("restores an expanded preview as one bounded step instead of the whole bucket", () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-0" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    run(() => button("展开 50 个").click())
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    unmount()
+    render()
+    // The fold is remembered; how much it had revealed is not.
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(57)
+    expect(container.textContent).toContain("还剩 63 个")
+  })
+
+  it("reveals a selected session beyond one step without opening the rest", () => {
+    const dense = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`p-session-${index}`, "p1", { createdAt: new Date(2026, 8, 5, 12).getTime() - index * 1000 }))
+    render({ chats: dense, currentSessionId: "p-session-80" })
+    run(() => buttonByLabel("切换为项目视图").click())
+    expect(row("p-session-80")?.getAttribute("data-active")).toBe("true")
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(81)
+    expect(container.textContent).toContain("展开 39 个")
   })
 
   it("reveals all matching sessions during search in project mode", () => {
@@ -743,7 +857,7 @@ describe("Sidebar project grouping", () => {
 
     expect(button("Empty project").textContent).toContain("0")
     run(() => buttonByLabel("在 Empty project 中新建会话").click())
-    expect(props.onNewChat).toHaveBeenCalledWith("empty", undefined)
+    expect(props.onNewProjectChat).toHaveBeenCalledWith("empty", undefined)
     expect(props.onClose).toHaveBeenCalledOnce()
   })
 })
@@ -841,6 +955,31 @@ describe("Sidebar server sections", () => {
     expect(section.contains(row("second"))).toBe(true)
   })
 
+  it.each([
+    { age: "newer", offset: 1, target: 56, count: 58 },
+    { age: "older", offset: -150, target: 0, count: 57 },
+    { age: "active older", offset: -150, target: 0, count: 57, active: true },
+  ])("reveals the $age cross-section drop at its final position", async ({ offset, target, count, active }) => {
+    const p1 = project("p1", "Zenith")
+    p1.sidebar!.sections.push({ id: lotusA, name: "lotus" })
+    const at = new Date(2026, 8, 5, 12).getTime()
+    const chats = Array.from({ length: 120 }, (_, index) =>
+      projectChat(`dest-${index}`, "p1", { createdAt: at - index * 1000 }))
+    for (const entry of chats) p1.sidebar!.session_sections[entry.id] = lotusA
+    installProjectBackend({ p1 })
+    render({ chats: [...chats, projectChat("moving", "p1", { createdAt: at + offset * 1000 })], currentSessionId: active ? "moving" : null })
+    run(() => buttonByLabel("切换为项目视图").click())
+    const destination = () => container.querySelector(`[data-section-id="${lotusA}"]`)!
+    await settle(() => click("展开 50 个"))
+    expect(renderedSessions(destination())).toHaveLength(57)
+
+    await dropOnRow("moving", `dest-${target}`, true, lotusA)
+    const visible = renderedSessions(destination())
+    expect(visible).toHaveLength(count)
+    expect(visible.slice(target, target + 2)).toEqual([`dest-${target}`, "moving"])
+    expect(props.onSelect).not.toHaveBeenCalled()
+  })
+
   it("rejects project-header drops for archived projects", async () => {
     const { snapshots, updateProject } = setup()
     snapshots.p1.status = "archived"
@@ -935,7 +1074,7 @@ describe("Sidebar server sections", () => {
     const section = container.querySelector('[data-section-project="p1"][data-project-section="lotus"]')!
     const create = section.querySelector<HTMLButtonElement>(`button[aria-label="${uiText("sidebar_section_new_session", { v0: "lotus" })}"]`)!
     await settle(async () => create.click())
-    expect(props.onNewChat).toHaveBeenCalledExactlyOnceWith("p1", lotusA)
+    expect(props.onNewProjectChat).toHaveBeenCalledExactlyOnceWith("p1", lotusA)
     expect(props.onClose).toHaveBeenCalledOnce()
   })
 

@@ -4,6 +4,8 @@ import type { JSX } from "@solidjs/web"
 import { Loader2 } from "@lucide/solid"
 import i18n, { i18nReady } from "@shared/i18n/runtime"
 import { uiLanguage, uiText } from "@shared/i18n/text"
+import { getBackendStorageScope } from "@services/api"
+import { resetSessionLayouts } from "@/lib/sessionLayoutStorage"
 import { getRuntimeConfig } from "@/runtime/runtimeConfig"
 import { verifyServerPassword } from "@/services/bootstrap/serverBootstrap"
 import {
@@ -30,6 +32,36 @@ const GuestDiscussion = lazy(
   () => i18nReady.then(() => import("../shell/GuestDiscussion")),
   { export: "GuestDiscussion" },
 )
+
+export function StartupFailure() {
+  const [resetFailed, setResetFailed] = createSignal(false)
+  const reload = () => window.location.reload()
+  const reset = () => {
+    try {
+      resetSessionLayouts(getBackendStorageScope())
+    } catch {
+      setResetFailed(true)
+      return
+    }
+    reload()
+  }
+
+  return (
+    <main class="flex h-full overflow-auto bg-background p-6">
+      <section class="m-auto w-full max-w-sm rounded-2xl border bg-card p-6 shadow-lg">
+        <div role="alert">
+          <h1 class="text-xl font-semibold">{uiText("startup_failed")}</h1>
+          <p class="mt-2 text-sm leading-relaxed text-muted-foreground">{uiText("startup_recovery_hint")}</p>
+          {resetFailed() && <p class="mt-2 text-sm text-destructive">{uiText("startup_reset_failed")}</p>}
+        </div>
+        <div class="mt-5 flex flex-wrap gap-2">
+          <Button onClick={reload}>{uiText("startup_reload")}</Button>
+          <Button variant="outline" onClick={reset}>{uiText("startup_reset_layout")}</Button>
+        </div>
+      </section>
+    </main>
+  )
+}
 
 /** Load this root after the canonical runtime is installed by the entry point. */
 export function SolidRoot(props: { renderApp: (ownerAccess: boolean) => JSX.Element }) {

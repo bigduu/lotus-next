@@ -1,4 +1,5 @@
 import { createMemo, createSignal, onSettled, type Accessor } from "solid-js"
+import { getErrorMessage, isApiError } from "@services/api/errors"
 import { appStore } from "@shared/store/appStore/state"
 import { NewChatWorktreePreparation, type WorktreePreparationFailure } from "@services/workspace/newChatWorktreePreparation"
 import { createStoreSelector } from "../state/createStoreSelector"
@@ -84,9 +85,16 @@ export function createNewChatWorktree(input: {
     get locked() { return Boolean(input.existingPath()) || ledger().locked },
     get busy() { return ledger().busy },
     get preparedPath() { return ledger().path },
+    get missingDraftRoot() { return Boolean(ledger().selection && ledger().error?.kind === "missing-root") },
     get error() {
       const failure = ledger().error
-      return failure ? text(errorKeys[failure.kind]) : null
+      if (!failure) return null
+      if (failure.kind === "missing-root" && ledger().selection) return text("chat_worktree_root_required")
+      const message = text(errorKeys[failure.kind])
+      if (failure.kind === "uncertain" && isApiError(failure.cause) && [400, 422].includes(failure.cause.status)) {
+        return message + " " + getErrorMessage(failure.cause)
+      }
+      return message
     },
     select: (value: NewChatWorktreePreparation["selection"]) => preparation().select(value),
   }

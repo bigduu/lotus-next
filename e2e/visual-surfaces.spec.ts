@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { markdownThemeFixture } from "./support/markdownThemeFixture.js"
 import { THEME_COLORS } from "../src/shared/theme/colorTokens.js"
@@ -17,6 +17,17 @@ function luminance(color: string): number {
 function contrast(first: string, second: string): number {
   const [light, dark] = [luminance(first), luminance(second)].sort((a, b) => b - a)
   return (light + 0.05) / (dark + 0.05)
+}
+
+async function tabToNewSession(page: Page) {
+  const manageProjects = page.getByRole("button", { name: "管理项目", exact: true })
+  await manageProjects.focus()
+  await expect(manageProjects).toBeFocused()
+  // Project icons are above the Supervisor and the primary action.
+  for (let i = 0; i < 7; i++) {
+    await page.keyboard.press("Tab")
+    if (await page.locator("#sidebar-new-session:focus").count()) break
+  }
 }
 
 for (const theme of ["light", "dark"] as const) {
@@ -44,6 +55,8 @@ for (const theme of ["light", "dark"] as const) {
         }))
       }, accent)
       await page.reload()
+      // A cold reload can show the new-chat editor before the saved session takes ownership.
+      await expect(page.getByRole("heading", { name: "Markdown 主题检查", exact: true })).toBeVisible()
       const composer = page.getByRole("textbox", { name: "消息", exact: true }).first()
       await expect(composer).toBeVisible()
       await page.keyboard.press("Tab")
@@ -133,10 +146,7 @@ for (const theme of ["light", "dark"] as const) {
       }
 
       const newSession = page.getByRole("button", { name: "新建会话", exact: true })
-      const manageProjects = page.getByRole("button", { name: "管理项目", exact: true })
-      await manageProjects.focus()
-      await expect(manageProjects).toBeFocused()
-      await page.keyboard.press("Shift+Tab")
+      await tabToNewSession(page)
       await expect(newSession).toBeFocused()
       expect(await newSession.evaluate((element) => element.matches(":focus-visible"))).toBe(true)
       await expect(newSession).toHaveCSS("box-shadow", /4px/)
@@ -151,10 +161,7 @@ for (const theme of ["light", "dark"] as const) {
     })
     expect(forcedSurface).toEqual({ outlineStyle: "solid", outlineWidth: 2 })
     const newSession = page.getByRole("button", { name: "新建会话", exact: true })
-    const manageProjects = page.getByRole("button", { name: "管理项目", exact: true })
-    await manageProjects.focus()
-    await expect(manageProjects).toBeFocused()
-    await page.keyboard.press("Shift+Tab")
+    await tabToNewSession(page)
     await expect(newSession).toBeFocused()
     expect(await newSession.evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).outlineStyle)).toBe("solid")
     expect(await newSession.evaluate((element) => parseFloat(element.ownerDocument.defaultView!.getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(2)
@@ -218,6 +225,8 @@ test("neutral defaults and saved jade choices remain selectable across responsiv
   await expect(bubbles.getByRole("button", { name: "中性色", exact: true })).toHaveAttribute("aria-pressed", "true")
   await accents.getByRole("button", { name: "青色", exact: true }).click()
   await bubbles.getByRole("button", { name: "玉石绿", exact: true }).click()
+  await page.getByRole("button", { name: "返回聊天", exact: true }).click()
+  await expect(page).toHaveURL(standaloneScenario.entryUrl)
   await page.reload()
   await expect(page.locator("[data-message-list-content]")).toContainText("Aligned response.")
   await openSettings()
