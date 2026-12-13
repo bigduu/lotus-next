@@ -484,7 +484,8 @@ test("Inspector keeps a saved Task status when an older live update arrives", as
   await capture(f, "inspector-rejected-stale-task-progress")
 
   progress(49)
-  await expect(item).toHaveText(/^◐\s*Verify source evidence$/)
+  await expect(item).toHaveText(task.description)
+  await expect(item.getByRole("img", { name: "In progress", exact: true })).toHaveClass(/activity-pulse/)
   await verifyIsolation(f)
 })
 
@@ -524,7 +525,8 @@ test("Inspector distinguishes an earlier evaluation from live Task progress", as
   await expect(panel.getByText(earlierReason, { exact: true })).toBeVisible()
 
   await updateTask(50, "in_progress")
-  await expect(item).toHaveText(/^◐\s*Verify source evidence$/)
+  await expect(item).toHaveText(task.description)
+  await expect(item.locator(".activity-pulse")).toBeVisible()
   await expect(item.getByRole("img", { name: "In progress", exact: true })).toBeVisible()
   await expect(earlierHeading).toBeVisible()
   await expect(panel.getByText(earlierReason, { exact: true })).toBeVisible()
@@ -584,12 +586,14 @@ test("Inspector recovers a committed Task plan when live progress overtakes the 
     type: "task_list_item_progress", session_id: primary, item_id: read.id,
     status: "in_progress", tool_calls_count: 2, version: 4,
   })
-  await expect(reading).toHaveText(/^◐\s*Read the source$/)
+  await expect(reading).toHaveText(read.description)
+  await expect(reading.getByRole("img", { name: "In progress", exact: true })).toHaveClass(/activity-pulse/)
   await expect(panel.getByText(report.description, { exact: true })).toHaveCount(0)
   release()
 
   await expect(panel.getByText(report.description, { exact: true })).toBeVisible()
   await expect(reading).toHaveText(/^✓\s*Read the source$/)
+  await expect(reading.locator(".activity-pulse")).toHaveCount(0)
   expect(requests).toBe(2)
   await capture(f, "inspector-recovered-missed-committed-plan")
   await verifyIsolation(f)
