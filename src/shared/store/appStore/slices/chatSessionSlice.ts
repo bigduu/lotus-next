@@ -58,6 +58,7 @@ export { mapHistoryMessagesToUi } from "./chatSessionSlice/messageMapping";
 
 import type { ChatSlice, ConversationClearState } from "./chatSessionSlice/types";
 import type { ManagedSessionSelection } from "@services/supervisorScope/managedSessions";
+import { createHistoryRetention } from "./chatSessionSlice/historyRetention";
 import { extendHistoryWithDelta, historyMessageId, isEarlierHistoryPage, prependHistoryPage, readHistoryWindow, RECENT_HISTORY_PAGE, retainConfirmedHistory, type HistoryPage } from "./chatSessionSlice/historyWindow";
 
 const agentClient = AgentClient.getInstance();
@@ -99,6 +100,13 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     baselineTitle: string; title: string; version: number; createdAt: string | number;
   }>();
   const historyPrefixReads = new Map<string, Set<AbortController>>();
+  const retention = createHistoryRetention();
+  const trimHistory = (state: AppState, currentId = state.currentSessionId) => {
+    const handoffs = getCompletedAnswerHandoffs();
+    return retention.trim(state, currentId, (id) => Boolean(historyReads.get(get)?.has(id)
+      || earlierHistoryReads.has(id) || historyPrefixReads.has(id) || replacementRequired.has(id)
+      || handoffs.some((entry) => entry.sessionId === id)));
+  };
   const retireHistoryPrefixReads = (sessionId: string) => {
     const reads = historyPrefixReads.get(sessionId);
     historyPrefixReads.delete(sessionId);
@@ -226,7 +234,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     };
 
     set((state) => {
-      const chats = [newChat, ...state.chats.filter((c) => c.id !== newChat.id)];
+      const chats = [newChat, ...trimHistory(state, newChat.id).filter((c) => c.id !== newChat.id)];
       return {
         ...state,
         chats,
@@ -247,7 +255,8 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       earlierHistoryReads.delete(prev.currentSessionId);
       retireHistoryPrefixReads(prev.currentSessionId);
     }
-    set({ currentSessionId: sessionId, latestActiveSessionId: sessionId });
+    set((state) => ({ currentSessionId: sessionId, latestActiveSessionId: sessionId,
+      chats: trimHistory(state, sessionId) }));
   },
 
   getSessionNavigationRevision: (sessionIds) => {
@@ -1152,6 +1161,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
         await reloadRecent();
         return;
       }
+      if (retention.isHydrated(latest.messages)) retention.remember(joined.messages);
       beforePrepend();
       set((state) => ({
         chats: state.chats.map((item) => item === latest ? {
@@ -1212,6 +1222,8 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     reads.set(sessionId, request);
     const isCurrentRead = () => reads.get(sessionId) === request;
     const tokenRevisionAtStart = tokenBudgetRevision(get, sessionId);
+    const initialChat = get().chats.find((item) => item.id === sessionId);
+    const restore = initialChat && retention.restore(initialChat);
     const mode = options?.mode ?? "replace";
     const retries = Math.max(0, options?.retries ?? 0);
     const retryDelayMs = Math.max(0, options?.retryDelayMs ?? 0);
@@ -1322,6 +1334,14 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
           }
           const retainPrefix = !afterClear && !cachedChat.historyWindow?.invalidated && !options?.resetHistoryWindow && !options?.managedSelection;
           if (paged && retainPrefix && !options?.readHistory) {
+            // Restore the previously loaded range before exposing any rows.
+            // The viewport still owns the exact entry key and pixel offset.
+            while (restore?.start !== undefined && paged.window.startIndex > restore.start) {
+              if (get().currentSessionId !== sessionId && !options?.selectOnApply) return discardRead();
+              const older = await readEarlierPage(paged);
+              if (!older) return discardRead();
+              paged = older;
+            }
             const previous = get().chats.find((item) => item.id === sessionId)?.historyWindow;
             const previousEnd = previous ? previous.startIndex + previous.messageIds.length : 0;
             const previousLastId = previous?.messageIds.at(-1);
@@ -1370,7 +1390,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
           if ((options?.canApply && !options.canApply()) || options?.signal?.aborted || !isCurrentRead()
             || selection && !bindingIsCurrent()) return discardRead();
           const currentChat = get().chats.find((item) => item.id === sessionId) ?? stagedChat;
-          if (!currentChat) return discardRead();
+          if (!currentChat || restore && retention.restore(currentChat) !== restore) return discardRead();
           if (paged) {
             if (currentChat.createdAt !== chat.createdAt || currentChat.createdAtExact !== chat.createdAtExact) return discardRead();
             if (retainPrefix) {
@@ -1381,6 +1401,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
           const historyWindow = paged?.window;
           const historyCount = paged?.total ?? history.messages.length;
           let retainedMessages = false;
+          let retainedLocalContent = false;
 
           if (mode === "monotonic" && !afterClear && !currentChat.historyWindow?.invalidated) {
             const prevMessages = currentChat.messages || [];
@@ -1419,6 +1440,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
               const retainStats = (previous.turnStats?.completedAt !== undefined && next.turnStats?.completedAt === undefined)
                 || (previous.turnStats?.totalTokens !== undefined && next.turnStats?.totalTokens === undefined);
               if (textEnriched || imagesEnriched || statsEnriched) assistantEnriched = true;
+              if (retainText || retainImages || retainStats) retainedLocalContent = true;
               return retainText || retainImages || retainStats ? {
                 ...next,
                 ...(retainText ? { content: previous.content } : {}),
@@ -1559,6 +1581,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
           } else {
             get().updateSession(sessionId, historyUpdate, { skipBackendPatch: true });
           }
+          if (!retainedMessages && !retainedLocalContent) retention.remember(nextMessages);
           reconcileCompletedAnswers(sessionId, nextMessages);
           if (afterClear) { replacementRequired.delete(sessionId); replacementRevisions.delete(sessionId); }
           if (refreshTokenState) {
@@ -1627,7 +1650,15 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
         }
       }
     } finally {
-      if (isCurrentRead()) reads.delete(sessionId);
+      if (isCurrentRead()) {
+        reads.delete(sessionId);
+        if (options?.selectOnApply || get().currentSessionId !== sessionId) {
+          set((state) => {
+            const chats = trimHistory(state);
+            return chats === state.chats ? state : { chats };
+          });
+        }
+      }
     }
   },
 

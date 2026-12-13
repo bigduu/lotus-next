@@ -20,6 +20,7 @@ async function prepareHistory(page: Page, paginated: boolean, options: {
   exportGate?: Promise<void>
   toolPageBoundaries?: boolean
   sparseSentText?: boolean
+  restoreGate?: Promise<void>
 } = {}) {
   const { phone, olderResources, toolPageBoundaries, sparseSentText } = options
   const total = toolPageBoundaries || sparseSentText ? 305 : olderResources ? 105 : paginated ? 2005 : 2
@@ -31,6 +32,13 @@ async function prepareHistory(page: Page, paginated: boolean, options: {
       content: index === 1904 ? archivedContent : `Transcript message ${index}`,
       created_at: at, ...(index === 1904 ? { compressed: true, compressed_by_event_id: "compact-1" } : {}),
     }
+    if (options.restoreGate && index === 1820) return { ...row, role: "assistant", content: "", tool_calls: [
+      { id: "large-tool", type: "function", function: { name: "Read", arguments: "{}" } },
+    ] }
+    if (options.restoreGate && index === 1821) return { ...row, role: "tool", tool_call_id: "large-tool",
+      content: "x".repeat(800_000), content_parts: [
+        { type: "image_url", image_url: { url: "data:image/png;base64," + "A".repeat(500_000) } },
+      ] }
     if (sparseSentText && index >= 40) return { ...row, role: "assistant" }
     if (toolPageBoundaries) {
       const toolId = `page-tool-${Math.floor(index / 100)}`
@@ -59,8 +67,19 @@ async function prepareHistory(page: Page, paginated: boolean, options: {
     }))
   }
   const calls: Array<{ accept?: string; before: string | null; limit: string | null }> = []
+  const sessions = [{ ...session, message_count: messages.length }]
+  if (options.restoreGate) {
+    const other = { ...session, id: "second", title: "Other conversation", root_session_id: "second", message_count: 1 }
+    sessions.push(other)
+    await page.route("**/api/v1/sessions/second", route => route.fulfill({ json: { session: other }, headers: { ETag: '"1"' } }))
+    await page.route("**/api/v1/task/second", route => route.fulfill({ json: { session_id: "second", items: [] } }))
+    await page.route("**/api/v1/respond/second/pending", route => route.fulfill({ json: { has_pending_question: false } }))
+    await page.route("**/api/v1/history/second", route => route.fulfill({ json: { session_id: "second", messages: [
+      { id: "other", role: "user", content: "Other transcript", created_at: at },
+    ] } }))
+  }
   await page.route("**/api/v1/sessions?*", (route) => route.fulfill({
-    json: { sessions: [{ ...session, message_count: messages.length }], total: 1, limit: 200, offset: 0 },
+    json: { sessions, total: sessions.length, limit: 200, offset: 0 },
   }))
   await page.route(`**/api/v1/sessions/${id}`, (route) => route.fulfill({ json: { session }, headers: { ETag: '"1"' } }))
   await page.route(`**/api/v1/task/${id}`, (route) => route.fulfill({ json: { session_id: id, items: [] } }))
@@ -70,6 +89,7 @@ async function prepareHistory(page: Page, paginated: boolean, options: {
     const before = params.get("before_message_id")
     calls.push({ accept: route.request().headers().accept, before, limit: params.get("limit") })
     if (!paginated) return route.fulfill({ json: { session_id: id, messages } })
+    if (before && options.restoreGate && calls.filter(call => call.before !== null).length > 1) await options.restoreGate
     if (before && options.exportGate) await options.exportGate
     if (before && olderResources) await olderResources
     const end = before ? Number(before.split("/")[1]) : messages.length
@@ -253,4 +273,51 @@ test("loads an older edit and attachment on demand for Environment and Review fr
   await expect(page.locator("#right-workbench").getByText("older.ts", { exact: false }).first()).toBeVisible()
   expect(calls.filter((call) => call.before !== null)).toHaveLength(1)
   await expect(page.getByText("Transcript message 0", { exact: true })).toHaveCount(0)
+})
+
+test("cold revisit restores a draft and the earlier page after a large tool result is evicted", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "desktop reading position")
+  let release!: () => void
+  const restoreGate = new Promise<void>(resolve => { release = resolve })
+  const { calls, observation } = await prepareHistory(page, true, { restoreGate })
+  const area = page.locator("[data-chat-body] [data-history-viewport]")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const earlier = page.getByText(archivedContent, { exact: true })
+  await expect(area.getByText("Transcript message 2004", { exact: true })).toBeInViewport()
+  await editor.fill("Still writing")
+  await area.hover()
+  await page.mouse.wheel(0, -100_000)
+  await page.getByRole("button", { name: olderLabel, exact: true }).click()
+  await expect.poll(() => area.evaluate(element => element.scrollTop)).toBeGreaterThan(1000)
+  await area.hover()
+  await page.mouse.wheel(0, -320)
+  await expect(earlier).toBeInViewport()
+  const y = (await earlier.boundingBox())!.y
+  const beforeReturn = calls.length
+  await page.getByRole("button", { name: "Other conversation", exact: true }).click()
+  await expect(area.getByText("Other transcript", { exact: true })).toBeInViewport()
+  try {
+    await page.getByRole("button", { name: session.title, exact: true }).click()
+    await expect.poll(() => calls.slice(beforeReturn).map(call => call.before)).toEqual([null, cursorAt(1905)])
+    await expect(page.getByText("正在加载消息…", { exact: true })).toBeVisible()
+    await expect(area.locator("[data-message-row]")).toHaveCount(0)
+    await expectComposerText(editor, "Still writing")
+  } finally {
+    release()
+  }
+  await expect(earlier).toBeInViewport()
+  await expect.poll(async () => Math.abs(((await earlier.boundingBox())?.y ?? -1000) - y)).toBeLessThan(24)
+  await expectComposerText(editor, "Still writing")
+  await info.attach("Restored reading position", { body: await area.screenshot(), contentType: "image/png" })
+
+  await page.getByRole("button", { name: "滚动到底部" }).click()
+  await expect(area.getByText("Transcript message 2004", { exact: true })).toBeInViewport()
+  await expect(page.getByRole("button", { name: "滚动到底部" })).toBeHidden()
+  const following = calls.length
+  await page.getByRole("button", { name: "Other conversation", exact: true }).click()
+  await expect(area.getByText("Other transcript", { exact: true })).toBeInViewport()
+  await page.getByRole("button", { name: session.title, exact: true }).click()
+  await expect(area.getByText("Transcript message 2004", { exact: true })).toBeInViewport()
+  expect(calls.slice(following).map(call => call.before)).toEqual([null])
+  expect(observation.pageErrors).toEqual([])
 })

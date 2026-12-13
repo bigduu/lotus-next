@@ -110,21 +110,16 @@ export function createManagedNavigation(active: Accessor<boolean>) {
         await appStore.getState().loadChatHistory(id, {
           throwOnError: true,
           ...(stagedSessions ? { stagedSessions } : {}),
-          ...(verify ? {
-            readHistory: readBoundHistory,
-            managedSelection: selection,
-            beforeApply: async () => current() && matchesCached() && Boolean(await verify?.()),
-            canApply: () => current() && matchesCached(),
-            selectOnApply: true,
-          } : {}),
+          ...(verify ? { readHistory: readBoundHistory, managedSelection: selection } : {}),
+          // A large target cannot spend even one update as an inactive cache entry.
+          beforeApply: async () => current() && matchesCached() && (!verify || await verify()),
+          canApply: () => current() && matchesCached(),
+          selectOnApply: true,
         })
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return false
         throw error
       }
-      if (selection) return true
-      if (!current() || !matchesCached()) return false
-      appStore.getState().selectSession(id)
       return true
     } finally { unobserve?.() }
   }
