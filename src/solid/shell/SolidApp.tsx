@@ -66,6 +66,7 @@ import { createTicketWork } from "../workbench/work/createTicketWork"
 import { LazyTicketWorkPanel } from "../workbench/work/LazyTicketWorkPanel"
 import { TicketWorkAvailability } from "../workbench/work/TicketWorkAvailability"
 import { sessionGoal } from "../chat/status/goalStatusLabel"
+import type { SessionFeaturePage, SessionFeatureTools } from "../chat/status/sessionFeatures"
 import { conversationTicket, SupervisorOverview } from "../workbench/work/SupervisorOverview"
 import type { PendingRequest } from "@services/tickets/types"
 import { createRunInteractionTimeline } from "../chat/RunInteractions"
@@ -855,7 +856,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const descendants = () => chat.chats.find((entry) => entry.id === rootId())?.subagentCount ?? null
   const agentCount = () => currentSession() && currentSession() === rootId() ? descendants() ?? 0 : 0
   const goal = createMemo(() => sessionGoal(chat.currentChat?.config?.goldConfig, chat.currentChat?.config?.goalState))
-  type InspectorSection = "goal" | "usage"
+  type InspectorSection = SessionFeaturePage | "usage"
+  const [sessionFeatures, setSessionFeatures] = createSignal<SessionFeatureTools>()
   const [inspectorRequest, setInspectorRequest] = createSignal<{ visit: ReturnType<typeof sessionView>; section: InspectorSection }>()
   const openInspectorSection = (section: InspectorSection) => {
     setInspectorRequest({ visit: sessionView(), section })
@@ -1778,7 +1780,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     .catch(() => reportNotice({ text: text("project_category_session_gone"), error: true }))
                 }}
                 supervisorTickets={supervisorWorkEnabled() && workBinding() ? tickets : undefined} onSupervisorTicket={openTicketWork}
-                goalRequest={sectionRequest("goal")} usageRequest={sectionRequest("usage")}
+                featureTools={sessionFeatures()}
+                goalRequest={sectionRequest("goal") ?? sectionRequest("loop") ?? sectionRequest("guide")}
+                usageRequest={sectionRequest("usage")}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
                 onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
                 onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}
@@ -2235,6 +2239,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !tickets.negotiated ? "unresolved" : "ordinary"}
             reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets.canSendIngress}
             onOpenGoal={(id) => { if (id === currentSession()) openInspectorSection("goal") }}
+            registerFeatures={setSessionFeatures}
+            onOpenFeature={(id, page) => { if (id === currentSession()) openInspectorSection(page) }}
             onOpenUsage={(id) => { if (id === currentSession()) openInspectorSection("usage") }}
             onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession({ id }) }}
             onOpenSideChat={sideChatScope() ? openSideChat : undefined}

@@ -72,7 +72,7 @@
 .inspector-content details[open] > summary::after, .inspector-label[aria-expanded=true]::after { transform: rotate(45deg); }
 .inspector-label:not([aria-expanded]) { cursor: default; opacity: 1; }
 .inspector-row summary:is(:focus-visible, :hover), .inspector-label[aria-expanded]:is(:hover,:focus-visible) { color: var(--primary); }
-.inspector-directory > summary, .inspector-goal > summary { width: calc(100% - 3rem); }
+.inspector-directory > summary { width: calc(100% - 3rem); }
 .inspector-action {
   position: absolute;
   right: 0;

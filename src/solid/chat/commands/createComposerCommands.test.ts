@@ -103,6 +103,43 @@ afterEach(async () => {
 })
 
 describe("Solid slash command ownership", () => {
+  it("keeps a pending goal edit bound to its session without replacing drafts or sending chat", async () => {
+    const receipt = deferred<void>()
+    const patch = vi.spyOn(agentClient, "patchSession").mockReturnValueOnce(receipt.promise)
+    const pane = await mount()
+    const config = { enabled: true, goal: "Check the change" }
+    await pane.write("unsent")
+    const save = pane.commands.saveGoal(mainId, config)
+    await expect(pane.commands.saveGoal(mainId, config)).resolves.toBe(false)
+    await pane.rebind(otherId)
+    await pane.write("another draft")
+    receipt.resolve()
+    await expect(save).resolves.toBe(true)
+    await settleChat()
+    expect(patch).toHaveBeenCalledExactlyOnceWith(mainId, { gold_config: config })
+    const state = appStore.getState()
+    expect(state.chats.find(chat => chat.id === mainId)?.config?.goldConfig).toEqual(config)
+    expect(state.chats.find(chat => chat.id === otherId)?.config?.goldConfig).toBeUndefined()
+    expect(state.getInputState(mainId).content).toBe("unsent")
+    expect(pane.draft().content).toBe("another draft")
+    expect(agentClient.sendMessage).not.toHaveBeenCalled()
+    expect(agentClient.execute).not.toHaveBeenCalled()
+  })
+
+  it("rejects mismatched and child session edits from either settings page", async () => {
+    const patch = vi.spyOn(agentClient, "patchSession")
+    const pane = await mount()
+    const rejectBoth = async (id: string) => {
+      await expect(pane.commands.saveGoal(id, { enabled: true, goal: "Check" })).resolves.toBe(false)
+      await expect(pane.commands.scheduleLoop(id, { action: "start_adaptive", prompt: "Check" })).resolves.toBe(false)
+    }
+    await rejectBoth(otherId)
+    appStore.setState({ chats: [{ ...session(mainId), kind: "child", parentSessionId: otherId }] })
+    await rejectBoth(mainId)
+    expect(patch).not.toHaveBeenCalled()
+    expect(agentClient.applySessionLoop).not.toHaveBeenCalled()
+  })
+
   it("keeps a dismissed slash menu closed for identical text and reopens only for a changed prefix or pane", async () => {
     const pane = await mount()
     await pane.write("/a")

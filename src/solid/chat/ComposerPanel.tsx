@@ -1,4 +1,4 @@
-import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, GitBranch, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Square, X } from "@lucide/solid"
+import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, GitBranch, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -42,6 +42,7 @@ import { ContextUsageRing } from "./compact/ContextUsageRing"
 import { ChatRunStatus } from "./status/ChatRunStatus"
 import { createSessionLoopStatus } from "./status/createSessionLoopStatus"
 import { SessionFeatureStatus } from "./status/SessionFeatureStatus"
+import type { SessionFeaturePage, SessionFeatureTools } from "./status/sessionFeatures"
 import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
@@ -78,6 +79,8 @@ export function ComposerPanel(props: {
   navigationVersion: () => number
   onOpenWorkspacePicker: () => void
   onOpenGoal: (sessionId: string) => void
+  onOpenFeature?: (sessionId: string, page: SessionFeaturePage) => void
+  registerFeatures?: (tools: SessionFeatureTools | undefined) => void
   onOpenUsage: (sessionId: string) => void
   onOpenWorkflowRuns: (sessionId: string) => void
   onOpenSideChat?: (intent?: SideChatIntent) => void
@@ -244,6 +247,7 @@ export function ComposerPanel(props: {
     extraSessionRestricted: () => models.root.child || props.semantic,
     onLoopStatus: (status) => { loopStatus.accept(status) },
     openGoal: props.onOpenGoal,
+    openLoop: props.onOpenFeature ? id => props.onOpenFeature?.(id, "loop") : undefined,
     openWorkflowRuns: props.onOpenWorkflowRuns,
     openSideChat: () => props.onOpenSideChat,
   })
@@ -254,6 +258,11 @@ export function ComposerPanel(props: {
   const featureSessionId = () => props.pageVisible !== false ? commands.ordinarySessionId : null
   const loopStatus = createSessionLoopStatus(featureSessionId, running,
     supportsAutomaticSessionLoopStatus(useBambooVersion()), getBackendStorageScope())
+  onSettled(() => {
+    const register = props.registerFeatures
+    register?.({ get sessionId() { return featureSessionId() }, loop: loopStatus, commands })
+    return () => register?.(undefined)
+  })
   const sideChatCommand = () => commands.isSideChatCommand(value())
   const loopDraft = () => isSessionLoopCommand(value())
   const sendLabels = createMemo(() => queuedSend() && !sideChatCommand() && !loopDraft()
@@ -487,6 +496,17 @@ export function ComposerPanel(props: {
         <Paperclip class="size-4" />
         <Show when={useToolsMenu()}><span>{text("add_images_9f0d4e46")}</span></Show>
       </Button>
+      <Show when={props.onOpenFeature && featureSessionId()}>{id =>
+        <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
+          aria-label={text("plans_title")} title={text("plans_title")} data-session-plans=""
+          onClick={() => {
+            if (moreOpen()) { browsing = true; setMoreOpen(false) }
+            props.onOpenFeature?.(id(), "guide")
+          }}>
+          <Target class="size-4" aria-hidden="true" />
+          <Show when={useToolsMenu()}><span>{text("plans_title")}</span></Show>
+        </Button>}
+      </Show>
       <Show when={props.home}>{(home) => <>
         <button type="button" onClick={() => browse("templates")}><LayoutGrid />{text("home_templates")}</button>
         <Show when={home().showHistory()}>
@@ -609,6 +629,7 @@ export function ComposerPanel(props: {
       <Show when={featureSessionId()} keyed>
         {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
           goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
+          onOpenLoop={() => props.onOpenFeature?.(id, "loop")}
           onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
           onLoopControl={(action) => {
             const requiredState = action === "resume" ? "paused" : "scheduled"
@@ -617,6 +638,10 @@ export function ComposerPanel(props: {
               if (!confirmed && featureSessionId() === id) loopStatus.refresh()
             })
           }} />}
+      </Show>
+      <Show when={props.onOpenFeature && featureSessionId() && /^\/loop\s+$/i.test(value())}>
+        <Button type="button" size="sm" variant="ghost" class="mb-1 text-xs text-muted-foreground"
+          onClick={commands.openLoopSetup}><Repeat2 aria-hidden="true" />{text("plans_loop_setup")}</Button>
       </Show>
       <Show when={!draftKey()}>
         <div class="draft-context flex gap-1.5 overflow-x-auto">

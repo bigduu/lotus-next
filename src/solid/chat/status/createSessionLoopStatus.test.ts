@@ -34,6 +34,28 @@ afterEach(() => {
 })
 
 describe("Loop status observations", () => {
+  it("allows an explicit check and retry without assuming an unsupported server has no loop", async () => {
+    const read = vi.spyOn(agentClient, "applySessionLoop")
+      .mockRejectedValueOnce(new ApiError("Missing endpoint", 404, "Not Found"))
+      .mockResolvedValueOnce({ session_id: "first", loop: null })
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(active)
+    const { view } = mount(false)
+    await settleChat()
+    expect(read).not.toHaveBeenCalled()
+    await settleChat(() => view.inspect())
+    expect(view.readFailed).toBe(true)
+    expect(view.snapshot).toBeNull()
+    await settleChat(() => view.inspect())
+    expect(view.snapshot).toEqual({ session_id: "first", loop: null, stale: false })
+    await settleChat(() => view.refresh())
+    expect(view.readFailed).toBe(true)
+    expect(view.snapshot).toBeNull()
+    await settleChat(() => view.inspect())
+    expect(view.readFailed).toBe(false)
+    expect(view.snapshot).toEqual({ ...active, stale: false })
+  })
+
   it("waits for an explicit command confirmation on an unversioned server", async () => {
     const other = { session_id: "other", loop: null }
     const read = vi.spyOn(agentClient, "applySessionLoop").mockResolvedValue(other)
@@ -183,12 +205,15 @@ describe("Loop status observations", () => {
     const scope = "loop-reload-test"
     const key = `lotus-next.recent-loops.v1.${scope}`
     const refreshed = deferred<SessionLoopStatus>()
-    const firstReceipt = { ...active, loop: { ...active.loop, prompt: "private loop instructions" } }
+    const firstReceipt = { ...active, loop: { ...active.loop, prompt: "private loop instructions",
+      mode: "fixed" as const, interval_seconds: 900, expires_at: "2026-12-07T11:00:00Z" } }
     vi.spyOn(agentClient, "applySessionLoop").mockResolvedValueOnce(firstReceipt).mockReturnValue(refreshed.promise)
     try {
-      mount(true, scope)
+      const live = mount(true, scope)
       await settleChat()
+      expect(live.view.snapshot).toEqual({ ...firstReceipt, stale: false })
       expect(sessionStorage.getItem(key)).not.toContain(firstReceipt.loop.prompt)
+      expect(sessionStorage.getItem(key)).not.toContain("interval_seconds")
       dispose?.()
       await settleChat()
 

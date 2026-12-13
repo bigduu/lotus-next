@@ -14,6 +14,20 @@ function loopView({ session_id, loop }: SessionLoopStatus, stale = false): Sessi
   } : null }
 }
 
+// Only the live session can show the task text. Keep the tab cache limited to its marker.
+function liveView(status: SessionLoopStatus): SessionLoopView {
+  const view = loopView(status)
+  const source = status.loop
+  if (view.loop && source) {
+    if (typeof source.prompt === "string") view.loop.prompt = source.prompt
+    if (source.mode) view.loop.mode = source.mode
+    const seconds = source.interval_seconds
+    if (seconds && Number.isSafeInteger(seconds) && seconds > 0) view.loop.interval_seconds = seconds
+    if (source.expires_at && Number.isFinite(Date.parse(source.expires_at))) view.loop.expires_at = source.expires_at
+  }
+  return view
+}
+
 function restoreRecentLoops(key: string | undefined) {
   const recent = new Map<string, SessionLoopView>()
   if (!key) return recent
@@ -42,10 +56,11 @@ export function createSessionLoopStatus(
   // Chat state can replace the active session record during a turn.
   const activeSessionId = createMemo(sessionId)
   const [snapshot, setSnapshot] = createSignal<SessionLoopView | null>(null)
+  const [readFailed, setReadFailed] = createSignal(false)
   const storageKey = backendScope ? `lotus-next.recent-loops.v1.${encodeURIComponent(backendScope)}` : undefined
   const recentLoops = restoreRecentLoops(automaticReads ? storageKey : undefined)
   let confirmedSupport = automaticReads
-  let refreshCurrent: (() => void) | undefined
+  let refreshCurrent: ((explicit?: boolean) => void) | undefined
   let acceptCurrent: ((status: SessionLoopView) => void) | undefined
 
   const saveRecentLoops = () => {
@@ -57,12 +72,13 @@ export function createSessionLoopStatus(
   }
   const publish = (status: SessionLoopView) => {
     recentLoops.delete(status.session_id)
-    if (status.loop) recentLoops.set(status.session_id, status)
+    if (status.loop) recentLoops.set(status.session_id, loopView(status, status.stale))
     if (recentLoops.size > recentLoopLimit) recentLoops.delete(recentLoops.keys().next().value!)
     saveRecentLoops()
   }
 
   createEffect(activeSessionId, (id) => {
+    setReadFailed(false)
     setSnapshot(id ? recentLoops.get(id) ?? null : null)
     if (!id) return
 
@@ -96,11 +112,13 @@ export function createSessionLoopStatus(
       const ownsRead = () => request === current && !refreshPending && !current.signal.aborted && activeSession()
       void agentClient.applySessionLoop(id, { action: "status" }, current.signal).then((status) => {
         if (!ownsRead()) return
-        const confirmed = loopView(status)
+        const confirmed = liveView(status)
+        setReadFailed(false)
         publish(confirmed)
         setSnapshot(confirmed)
       }).catch((error: unknown) => {
         if (!ownsRead()) return
+        setReadFailed(true)
         const code = isApiError(error) ? error.status : null
         if (code === 401 || code === 403) {
           recentLoops.delete(id)
@@ -115,7 +133,7 @@ export function createSessionLoopStatus(
           const stale = { ...last, stale: true }
           publish(stale)
           setSnapshot(stale)
-        }
+        } else setSnapshot(null)
       }).finally(() => {
         if (request !== current) return
         request = undefined
@@ -134,12 +152,20 @@ export function createSessionLoopStatus(
         clearTimeout(timer)
       }
     }
-    refreshCurrent = refresh
+    refreshCurrent = (explicit) => {
+      if (explicit) {
+        supported = true
+        setReadFailed(false)
+        if (request) return
+      }
+      refresh()
+    }
     acceptCurrent = (status) => {
       if (status.session_id !== id || !activeSession()) return
       // A GET that began before a command acknowledgement cannot replace it.
       cancelRead()
       supported = true
+      setReadFailed(false)
       setSnapshot(status)
       schedule()
     }
@@ -165,11 +191,20 @@ export function createSessionLoopStatus(
       return current?.session_id === id ? current : recentLoops.get(id) ?? null
     },
     accept(status: SessionLoopStatus) {
-      const confirmed = loopView(status)
+      const confirmed = liveView(status)
       confirmedSupport = true
       publish(confirmed)
       acceptCurrent?.(confirmed)
     },
     refresh() { refreshCurrent?.() },
+    recheck(id: string) {
+      // A lost acknowledgement can mean the server already applied the change.
+      if (id !== activeSessionId()) return
+      const last = recentLoops.get(id)
+      setSnapshot(last ? { ...last, stale: true } : null)
+      refreshCurrent?.()
+    },
+    inspect() { refreshCurrent?.(true) },
+    get readFailed() { return readFailed() },
   }
 }
