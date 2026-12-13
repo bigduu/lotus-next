@@ -66,7 +66,8 @@ import type { PendingRequest } from "@services/tickets/types"
 import { createRunInteractionTimeline } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
-import type { SettingsTab } from "../settings/SettingsPage"
+import type { SettingsTab } from "./settingsSections"
+import { createSettingsHistory } from "./createSettingsHistory"
 import { SettingsFrame } from "./SettingsFrame"
 import { createConversationExport } from "./createConversationExport"
 import { ToastCard, Toasts, type ToastNotice } from "./Toasts"
@@ -146,8 +147,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const quickSupported = categoryBrowsing && capabilities.includes("sessions.create_category.v1")
     && capabilities.includes("projects.session_category_suggestion.v1") && props.ownerAccess
   const messageSearchEnabled = capabilities.includes(SESSION_CONTENT_SEARCH_FEATURE)
-  const [settingsOpen, setSettingsOpen] = createSignal(false)
-  const [settingsTab, setSettingsTab] = createSignal<SettingsTab>("general")
+  const settingsHistory = window.top === window && getRuntimeConfig().host.kind !== "bodhi-desktop"
+    ? createSettingsHistory(props.ownerAccess, (tab) => {
+      if (tab) {
+        setSettingsTab(tab)
+        showSettings()
+      } else if (settingsOpen()) hideSettings()
+    }) : null
+  const [settingsOpen, setSettingsOpen] = createSignal(Boolean(settingsHistory?.initial))
+  const [settingsTab, setSettingsTab] = createSignal<SettingsTab>(settingsHistory?.initial ?? "general")
+  const selectSettingsTab = (tab: SettingsTab) => {
+    setSettingsTab(tab)
+    settingsHistory?.select(tab)
+  }
   const [projectManager, setProjectManager] = createSignal<"unopened" | "open" | "closed">("unopened")
   const projectsOpen = () => projectManager() === "open"
   const hasDraftImages = createStoreSelector(appStore, (state) => Boolean(state.inputStates[""]?.attachments.length))
@@ -592,8 +604,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   if (getRuntimeConfig().host.kind !== "bodhi-desktop") {
     createWorkbenchHistory(
       () => ({
-        ready: chat.booted,
-        scope: workbenchAvailable() && !settingsOpen() && !workbenchWidth.canDock() ? workbench.key() : null,
+        ready: chat.booted && !settingsOpen() && !settingsHistory?.active(),
+        scope: workbenchAvailable() && !workbenchWidth.canDock() ? workbench.key() : null,
         open: workbenchState().open,
       }),
       (open) => workbench.capture().setField("open", open),
@@ -803,7 +815,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       if (!paletteOpen() && !settingsOpen() && version === navigationVersion) restoreCommandFocus(returnFocus())
     })
   }
-  const openSettings = (trigger?: HTMLElement) => {
+  const showSettings = (trigger?: HTMLElement) => {
     if (settingsOpen()) return
     const element = trigger ?? document.activeElement
     const opener = element instanceof HTMLElement ? element : null
@@ -815,12 +827,25 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setPaletteOpen(false)
     setSettingsOpen(true)
   }
+  const openSettings = (trigger?: HTMLElement) => {
+    settingsHistory?.select(settingsTab())
+    showSettings(trigger)
+  }
   const openModelSetup = () => {
     openedForModelSetup = true
-    setSettingsTab("providers")
-    openSettings()
+    selectSettingsTab("providers")
+    showSettings()
+  }
+  const dismissSettings = () => {
+    if (settingsOpen()) settingsHistory?.close()
+    openedForModelSetup = false
+    setSettingsOpen(false)
   }
   const closeSettings = () => {
+    settingsHistory?.close()
+    hideSettings()
+  }
+  const hideSettings = () => {
     openedForModelSetup = false
     const returnFocus = settingsReturnFocus
     setSettingsOpen(false)
@@ -2021,7 +2046,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </div>
           )}>
             <Loading fallback={<p role="status" class="px-4 py-3">{text("loading_settings_69ede7ee")}</p>}>
-              <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={setSettingsTab}
+              <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
                 onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
             </Loading>
           </Errored>
@@ -2122,8 +2147,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </DialogContent>
         </Dialog>}>
           <CommandPalette chats={chat.chats} onClose={closePalette}
-            onNewChat={() => { setSettingsOpen(false); dismissSidebar(); newGlobalChat() }}
-            onSelect={(id) => { setSettingsOpen(false); setSidebarOpen(false); void select(id).catch(openError) }}
+            onNewChat={() => { dismissSettings(); dismissSidebar(); newGlobalChat() }}
+            onSelect={(id) => { dismissSettings(); setSidebarOpen(false); void select(id).catch(openError) }}
             onSettings={openSettings}
             onFocusComposer={chatPageVisible() && composerReady() && !(mobileSidebar() && sidebarOpen())
               ? () => { paletteReturnFocus = () => document.getElementById("lotus-message-input") }

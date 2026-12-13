@@ -434,7 +434,7 @@ test("message bubble presets and custom colors preview immediately and survive r
   await expect.poll(() => surface.locator("html").evaluate((element) => (element as unknown as { style: { getPropertyValue(name: string): string } }).style.getPropertyValue("--user-message-foreground"))).toBe("#000000")
   await expect(settings.getByText("这是一条你发送的消息。", { exact: true })).toHaveCSS("background-color", "rgb(119, 119, 119)")
   await page.reload()
-  await openSettings()
+  await expect(page.locator("#settings-category")).toHaveValue("general")
   await expect(bubbleOptions.getByRole("button", { name: "自定义", exact: true })).toHaveAttribute("aria-pressed", "true")
   await expect(color).toHaveValue("#777777")
   await expect(settings.getByText("这是一条你发送的消息。", { exact: true })).toHaveCSS("color", "rgb(0, 0, 0)")
@@ -486,7 +486,7 @@ test("global accent colors survive theme changes and reload independently of mes
   await expect(settings.getByText("这是一条你发送的消息。", { exact: true })).toHaveCSS("background-color", "rgb(41, 59, 74)")
 
   await page.reload()
-  await openSettings()
+  await expect(page.locator("#settings-category")).toHaveValue("general")
   await expect(customAccent).toHaveAttribute("aria-pressed", "true")
   await expect(color).toHaveValue("#7c3aed")
   await expect.poll(primary).toBe("#7c3aed")

@@ -413,7 +413,7 @@ test("the LiteLLM experiment saves per provider and reloads with its effective s
   expect(writes[1]).toMatchObject({ config: { litellm_wire_types: true } })
 
   await page.reload()
-  await openProviders(page)
+  await expect(page.locator("#settings-category")).toHaveValue("providers")
   await editProvider(instance.label).click()
   await expect(toggle).toBeVisible()
   await expect(toggle).toBeChecked()
@@ -478,7 +478,7 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
   } })
   await expect(page.getByText("已保存", { exact: true })).toBeVisible()
   await page.reload()
-  await openProviders(page)
+  await expect(page.locator("#settings-category")).toHaveValue("providers")
   await expandPurposes()
   await expect(page.getByRole("combobox", { name: "工作审查模型", exact: true })).toHaveValue("work-review")
   await expect(page.getByRole("combobox", { name: "快速推理强度", exact: true })).toHaveText("低")

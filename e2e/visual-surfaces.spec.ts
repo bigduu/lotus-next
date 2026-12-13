@@ -220,6 +220,8 @@ test("neutral defaults and saved jade choices remain selectable across responsiv
   await expect(bubbles.getByRole("button", { name: "中性色", exact: true })).toHaveAttribute("aria-pressed", "true")
   await accents.getByRole("button", { name: "青色", exact: true }).click()
   await bubbles.getByRole("button", { name: "玉石绿", exact: true }).click()
+  await page.getByRole("button", { name: "返回聊天", exact: true }).click()
+  await expect(page).toHaveURL(standaloneScenario.entryUrl)
   await page.reload()
   await expect(page.locator("[data-message-list-content]")).toContainText("Aligned response.")
   await openSettings()
