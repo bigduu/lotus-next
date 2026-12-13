@@ -45,6 +45,7 @@ export function SessionRow(props: {
   sectionId?: string | null
   mergeState?: CheckoutMergeState
   dragHandle?: JSX.Element
+  actionsPending?: boolean
   sections?: readonly ProjectSidebarSection[]
   onMoveToCategory?: () => void
   onMoveToSection?: (sectionId: string | null) => void
@@ -65,7 +66,7 @@ export function SessionRow(props: {
   const checkoutId = createUniqueId()
   const [editing, setEditing] = createSignal(false)
   const [draft, setDraft] = createSignal("")
-  const context = createSidebarContextMenu(() => !props.selection)
+  const context = createSidebarContextMenu(() => !props.selection && !props.actionsPending)
   const [approachedActions, setApproachedActions] = createSignal(false)
   // Keep the real trigger after first use so closing motion and focus restoration can finish.
   const mountActions = createMemo<boolean>((previous) =>
@@ -152,13 +153,13 @@ export function SessionRow(props: {
       <div
         data-sidebar-session={props.priority ? undefined : props.chat.id}
         data-session-project={props.priority ? undefined : props.projectId}
-        draggable={props.priority || props.selection ? "false" : "true"}
+        draggable={props.priority || props.selection || props.actionsPending ? "false" : "true"}
         ref={(row) => row.addEventListener("pointerdown", (event) => {
           dragged = false
           internalPointer = event.target instanceof Element && event.target.closest("[data-sidebar-drag-handle]") !== null
         }, { capture: true })}
         onDragStart={(event) => {
-          if (internalPointer || props.selection) {
+          if (internalPointer || props.selection || props.actionsPending) {
             event.preventDefault()
             return
           }
@@ -246,11 +247,11 @@ export function SessionRow(props: {
         )}</Show>
         <Show when={!props.selection}>{props.dragHandle}</Show>
         <Show when={mountActions()} fallback={
-          <button type="button" data-slot="dropdown-menu-trigger" data-state="closed"
+          <button type="button" disabled={props.actionsPending} data-slot="dropdown-menu-trigger" data-state="closed"
             aria-haspopup="menu" aria-expanded="false" aria-label={text("session_actions_e6f6d875")}
             style={actionsStyle()} class={actionsClass()}
             onPointerOver={(event) => {
-              if (event.pointerType === "mouse") setApproachedActions(true)
+              if (!props.actionsPending && event.pointerType === "mouse") setApproachedActions(true)
             }}
             onFocusIn={(event) => {
               if (!event.currentTarget.matches(":focus-visible")) return
@@ -258,7 +259,7 @@ export function SessionRow(props: {
               setApproachedActions(true)
             }}
             onPointerDown={(event) => {
-              if (event.button === 0 && event.pointerType !== "touch") context.setOpen(true)
+              if (!props.actionsPending && event.button === 0 && event.pointerType !== "touch") context.setOpen(true)
             }}
             onClick={() => context.setOpen(true)}>
             <MoreHorizontal class="size-4" />
@@ -266,7 +267,7 @@ export function SessionRow(props: {
         }>
           <DropdownMenu open={!props.selection && context.open()} onOpenChange={context.setOpen}>
             <DropdownMenuTrigger
-              ref={useTrigger}
+              ref={useTrigger} disabled={props.actionsPending}
               aria-haspopup="menu"
               aria-label={text("session_actions_e6f6d875")}
               style={actionsStyle()} class={actionsClass()}

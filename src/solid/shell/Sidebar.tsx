@@ -36,6 +36,7 @@ import type { createProjectSections } from "./createProjectSections"
 import { ProjectManagerEntry } from "./ProjectManagerEntry"
 import { ProjectSectionDialog, sectionWriteErrorText } from "./ProjectSectionDialog"
 import { createSidebarProjectDragMoves } from "./project-drag/createSidebarProjectDragMoves"
+import { SidebarProjectTree } from "./project-drag/SidebarProjectTree"
 import type { SidebarDragParts } from "./project-drag/SidebarProjectDrag"
 import { SessionRow, SidebarUnreadDot } from "./SessionRow"
 import { SessionContentSearch } from "./SessionContentSearch"
@@ -55,7 +56,6 @@ const DATE_GROUP_ROWS_PER_FRAME = 64
 const QuickTaskEntry = lazy(() => import("../chat/QuickTaskEntry"), { export: "QuickTaskEntry" })
 const SessionCategoryDialog = lazy(() => import("./SessionCategoryDialog"), { export: "SessionCategoryDialog" })
 const ProjectCategoryBrowser = lazy(() => import("./ProjectCategoryBrowser"), { export: "ProjectCategoryBrowser" })
-const SidebarProjectDrag = lazy(() => import("./project-drag/SidebarProjectDrag"), { export: "SidebarProjectDrag" })
 type Grouping = "date" | "project"
 
 const StaticDropTarget: SidebarDragParts["Target"] = (props) => <div {...omit(props, "target", "disabled")} />
@@ -781,6 +781,7 @@ export function Sidebar(props: Props) {
               projectId={sessionProjectId()}
               sectionId={sessionSection()}
               sections={sessionSections()}
+              actionsPending={drag?.pending()}
               dragHandle={drag && bucket.projectId && showDragHandle(bucket.projectId) ? <drag.Handle source={{ kind: "session", projectId: bucket.projectId, id: entry().id }} disabled={dragDisabled(bucket.projectId)}
                 label={`${text("sidebar_session_drag_hint")} · ${entry().title || text("new_session_c57c30bc")}`} /> : undefined}
               onMoveToCategory={props.categoryBrowsing && entry().kind === "root" && !entry().localTextChat && entry().createdAtExact
@@ -834,18 +835,18 @@ export function Sidebar(props: Props) {
     sections: id => props.projects[id]?.sidebar?.sections ?? [],
     manage: request => props.discussions?.actions?.manage(request),
   })
-  const DiscussionRows = (rowProps: { projectId: string | null; sectionId?: string | null }) => (
+  const DiscussionRows = (rowProps: { projectId: string | null; sectionId?: string | null; pending?: boolean }) => (
     <Show when={props.discussions}>{(navigation) => (
       <For each={roomsIn(rowProps.projectId, rowProps.sectionId)} keyed={(binding) => binding.group_id}>
         {binding => {
           const unreadId = createUniqueId()
           const unread = () => navigation().isUnread?.(binding())
-          const context = createSidebarContextMenu(() => props.ownerAccess && !selecting() && !!navigation().onMembers)
+          const context = createSidebarContextMenu(() => !rowProps.pending && props.ownerAccess && !selecting() && !!navigation().onMembers)
           const draggable = () => !!rowProps.projectId && movableRoom(binding(), rowProps.projectId)
           return <div class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
             onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}>
             <button type="button" data-discussion-row={binding().group_id} title={binding().title}
-            onPointerDown={event => roomDrag.start(event, binding(), rowProps.projectId)}
+            onPointerDown={event => { if (!rowProps.pending) roomDrag.start(event, binding(), rowProps.projectId) }}
             aria-current={navigation().selected === binding().group_id ? "page" : undefined}
             aria-describedby={unread() ? unreadId : undefined}
             onClick={event => { if (!roomDrag.suppress(event)) navigation().onSelect(binding()) }}
@@ -855,7 +856,9 @@ export function Sidebar(props: Props) {
             class={cn("mb-0.5 flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
               navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
               (navigation().selected === binding().group_id || unread()) && "font-medium")}>
-            <Show when={draggable()}><GripVertical class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /></Show>
+            <Show when={draggable()}>
+              <GripVertical class={cn("size-3.5 shrink-0 text-muted-foreground", rowProps.pending && "invisible")} aria-hidden="true" />
+            </Show>
             <span class="relative flex size-3.5 shrink-0 items-center justify-center">
               <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
               <Show when={unread()}><SidebarUnreadDot besideIcon /></Show>
@@ -866,7 +869,7 @@ export function Sidebar(props: Props) {
             </Show>
             </button>
             <Show when={props.ownerAccess && navigation().onMembers}>{open =>
-              <DiscussionMenu binding={binding()} context={context} disabled={selecting()}
+              <DiscussionMenu binding={binding()} context={context} disabled={selecting() || rowProps.pending}
                 actions={navigation().actions} onMembers={() => open()(binding())} />
             }</Show>
           </div>
@@ -898,10 +901,10 @@ export function Sidebar(props: Props) {
     const hasProject = createMemo(() => Boolean(project()))
     const wrapProjectHeader = (header: JSX.Element) => (
       <DropTarget target={{ projectId: group().key, sectionId: null }}
-        disabled={dragDisabled(group().key)} data-project-drop={group().key} title={text("sidebar_project_drop_hint")}
+        disabled={dragDisabled(group().key)} data-project-drop={drag?.pending() ? undefined : group().key} title={drag?.pending() ? undefined : text("sidebar_project_drop_hint")}
         class="rounded-md feedback-motion switch-feedback">{header}</DropTarget>
     )
-    const context = createSidebarContextMenu(hasProject)
+    const context = createSidebarContextMenu(() => hasProject() && !drag?.pending())
     let openWorkAfterMenu: string | undefined
     const onProjectMenuClosed = () => {
       const id = openWorkAfterMenu
@@ -941,12 +944,12 @@ export function Sidebar(props: Props) {
             {text("project_work_board")}
           </button>
           <button type="button" aria-label={text("new_session_in_1e893198", { v0: current().name })}
-            disabled={current().status !== "active"} onClick={() => openNewProjectChat(current().id)}
+            disabled={drag?.pending() || current().status !== "active"} onClick={() => openNewProjectChat(current().id)}
             class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default">
             <SquarePen class="size-3.5" />
           </button>
           <DropdownMenu open={context.open()} onOpenChange={context.setOpen}>
-            <DropdownMenuTrigger ref={context.triggerRef} aria-haspopup="menu"
+            <DropdownMenuTrigger ref={context.triggerRef} disabled={drag?.pending()} aria-haspopup="menu"
               aria-label={text("project_actions_4bc7fa27", { v0: current().name })}
               class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
               <MoreHorizontal class="size-3.5" />
@@ -998,7 +1001,7 @@ export function Sidebar(props: Props) {
             </DropdownMenuContent>
           </DropdownMenu>
         </>}</Show>}>
-        <Show when={project()} fallback={<SessionBucket chats={group().chats} disclosureKey={group().key} />}>
+        <Show when={project()} fallback={<SessionBucket chats={group().chats} disclosureKey={group().key} drag={drag} />}>
           {(current) => {
             const sections = createMemo(() => getProjectSections(props.sections.preferences(), current().id, current().section))
             const managerId = () => current().project_manager_session_id
@@ -1013,21 +1016,21 @@ export function Sidebar(props: Props) {
                   active={managerActive()} running={runningIds().has(managerId() ?? "")}
                   activityUnconfirmed={props.activityUnconfirmed}
                   unread={managerUnread()}
-                  disabled={!props.booted || !!props.suspended}
+                  disabled={!props.booted || !!props.suspended || !!drag?.pending()}
                   onOpen={() => props.onOpenProjectManagerChat(current().id)} />
               </Show>
               <Show when={roomsIn(current().id).length > 0}>
-                <div class="ms-3"><DiscussionRows projectId={current().id} /></div>
+                <div class="ms-3"><DiscussionRows pending={drag?.pending()} projectId={current().id} /></div>
               </Show>
               <Show when={sections().length > 0} fallback={<DropTarget target={{ projectId: current().id, sectionId: null }}
-                disabled={dragDisabled(current().id)} data-project-section="" data-section-id="none" data-section-project={current().id}
+                disabled={dragDisabled(current().id)} data-project-section="" data-section-id="none" data-section-project={drag?.pending() ? undefined : current().id}
                 aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                 <SessionBucket chats={group().chats} disclosureKey={projectKey(current().id)}
                   projectId={current().id} sections={sections()} drag={drag} />
               </DropTarget>}>
                 <For each={[...sections(), { id: null, name: text("sidebar_no_section") }]} keyed={(section) => section.id}>
                   {(section) => {
-                    const context = createSidebarContextMenu(() => props.ownerAccess)
+                    const context = createSidebarContextMenu(() => props.ownerAccess && !drag?.pending())
                     const groupId = () => sectionKey(current().id, section().id)
                     const selected = () => group().chats.filter((chat) =>
                       getSessionSection(props.sections.preferences(), current().id, chat.id, current().section) === section().id,
@@ -1041,7 +1044,7 @@ export function Sidebar(props: Props) {
                     }
                     return <Show when={!query() || selected().length > 0 || rooms().length > 0}>
                       <DropTarget target={{ projectId: current().id, sectionId: section().id }} disabled={dragDisabled(current().id)}
-                        data-project-section={section().name} data-section-id={section().id ?? "none"} data-section-project={current().id}
+                        data-project-section={section().name} data-section-id={section().id ?? "none"} data-section-project={drag?.pending() ? undefined : current().id}
                         aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                         <Disclosure label={section().name} sectionHeader contextMenu={context} disabled={!!query()}
                           detail={detail()} stackedDetail={rooms().length > 0}
@@ -1052,7 +1055,7 @@ export function Sidebar(props: Props) {
                                 disabled={dragDisabled(current().id)} label={`${text("sidebar_section_drag_hint")} · ${section().name}`} />}
                             </Show>
                             <Show when={!dragDisabled(current().id)}>
-                              <button type="button" aria-label={text("sidebar_section_new_session", { v0: section().name })}
+                              <button type="button" disabled={drag?.pending()} aria-label={text("sidebar_section_new_session", { v0: section().name })}
                                 class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                                 onClick={() => openNewProjectChat(current().id, section().id)}>
                                 <SquarePen class="size-3.5" />
@@ -1060,7 +1063,7 @@ export function Sidebar(props: Props) {
                             </Show>
                             <Show when={props.ownerAccess}>
                               <DropdownMenu open={context.open()} onOpenChange={context.setOpen}>
-                                <DropdownMenuTrigger ref={context.triggerRef} aria-haspopup="menu" aria-label={text("sidebar_manage_sections")}
+                                <DropdownMenuTrigger ref={context.triggerRef} disabled={drag?.pending()} aria-haspopup="menu" aria-label={text("sidebar_manage_sections")}
                                   class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
                                   <MoreHorizontal class="size-3.5" />
                                 </DropdownMenuTrigger>
@@ -1078,7 +1081,7 @@ export function Sidebar(props: Props) {
                             </Show>
                           </>}
                           onToggle={() => setDisclosure(groupId(), !(disclosures().get(groupId()) ?? true))}>
-                          <DiscussionRows projectId={current().id} sectionId={section().id} />
+                          <DiscussionRows pending={drag?.pending()} projectId={current().id} sectionId={section().id} />
                           <SessionBucket chats={selected()} disclosureKey={groupId()} projectId={current().id}
                             section={section()} sections={sections()} drag={drag} />
                           <Show when={selected().length === 0 && rooms().length === 0}>
@@ -1313,19 +1316,15 @@ export function Sidebar(props: Props) {
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
           <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
-            <Loading fallback={<div inert aria-busy="true">
-              <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>
-            </div>}>
-              <SidebarProjectDrag projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
-                scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), categoryTarget()?.id, sectionDialog(), pendingArchive()])}
-                onMoveCategory={props.categoryBrowsing && !props.mobile ? (drop) => {
-                  if (!categoryTarget()) setCategoryTarget({ id: drop.before.id, createdAt: drop.before.createdAt,
-                    projectId: drop.before.projectId, title: drop.title, drop })
-                } : undefined}
-                onMoveSession={moveSession} onMoveSection={moves.moveSection}>
-                {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
-              </SidebarProjectDrag>
-            </Loading>
+            <SidebarProjectTree projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
+              scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), categoryTarget()?.id, sectionDialog(), pendingArchive()])}
+              onMoveCategory={props.categoryBrowsing && !props.mobile ? (drop) => {
+                if (!categoryTarget()) setCategoryTarget({ id: drop.before.id, createdAt: drop.before.createdAt,
+                  projectId: drop.before.projectId, title: drop.title, drop })
+              } : undefined}
+              onMoveSession={moveSession} onMoveSection={moves.moveSection}>
+              {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
+            </SidebarProjectTree>
           </Show>
           <Show when={!query() && older().length > 0}>
             <Disclosure label={text("earlier_c56a5bb6")} expanded={olderOpen()} onToggle={() => setOlderOpen((value) => !value)}
