@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { ArrowRight, Copy, FileDiff, Pencil, SlidersHorizontal, FolderGit2, ListChecks, X } from "@lucide/solid"
+import { uiList } from "@shared/i18n/text"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
 import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -104,7 +105,7 @@ function InspectorContent(props: InspectorProps) {
   const tasks = createMemo(() => taskList()?.items ?? [])
   const [allTasks, setAllTasks] = createSignal(false)
   createEffect(sessionId, () => { setAllTasks(false) })
-  const finished = createMemo(() => new Set(tasks().filter((task) => task.status === "completed").map((task) => task.id)))
+  const tasksById = createMemo(() => new Map(tasks().map(task => [task.id, task])))
   const done = () => tasks().filter((task) => task.status === "completed").length
   const folder = () => props.workspace?.split(/[\\/]/).filter(Boolean).at(-1) || props.workspace || text("default_directory_4ff28651")
 
@@ -169,13 +170,16 @@ function InspectorContent(props: InspectorProps) {
           <Show when={allTasks() && tasks().length}>
             <ul class="inspector-body max-h-48 space-y-1.5 overflow-y-auto"><For each={tasks()} keyed={(task) => task.id}>{(task) => {
               const status = () => taskStatus[task().status] ?? taskStatus.pending
-              const outstanding = () => (task().depends_on ?? []).filter((id) => !finished().has(id))
+              const outstanding = createMemo(() => (task().depends_on ?? []).flatMap(id => {
+                const prerequisite = tasksById().get(id)
+                return prerequisite?.status === "completed" ? [] : [prerequisite?.description.trim() || id]
+              }))
               return <li class="flex gap-2 text-sm">
                 <span role="img" aria-label={text(status().label)} title={text(status().label)}
                   class={cn("mt-0.5 shrink-0", status().class)}>{status().icon}</span>
-                <span class={cn("leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}
+                <span class={cn("min-w-0 break-words leading-relaxed", task().status === "completed" && "text-muted-foreground line-through")}>{task().description}
                   <Show when={(task().status === "blocked" || task().status === "pending") && outstanding().length}>
-                    <span class="mt-1 block text-xs text-muted-foreground">{text("org_task_dependency", { items: outstanding().join(", ") })}</span>
+                    <span class="mt-1 block text-xs text-muted-foreground">{text("org_task_dependency", { items: uiList(outstanding()) })}</span>
                   </Show>
                 </span>
               </li>
