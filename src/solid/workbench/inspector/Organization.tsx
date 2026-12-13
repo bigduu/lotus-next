@@ -72,7 +72,7 @@ function TicketRows(props: {
         <Show when={runtime()}>{(run) => <span class="mt-1 block truncate font-mono text-muted-foreground"
           title={run().session_id + " · " + run().run_id}>{run().session_id} · {run().run_id}</span>}</Show>
       </span>
-      <span class="max-w-[44%] text-end text-muted-foreground">{label()}</span>
+      <span class="inspector-ticket-status text-muted-foreground">{label()}</span>
     </button></li>
   }}</For></ul>
 }
