@@ -1,19 +1,21 @@
 import { createSignal, For, onSettled, Show, untrack } from "solid-js"
-import { Folder } from "@lucide/solid"
+import { Folder, X } from "@lucide/solid"
 
-import { getBackendHost, isApiError } from "@services/api"
+import { getBackendHost, getBackendStorageScope, isApiError } from "@services/api"
 import { getErrorMessage } from "@services/api/errors"
 import { workspaceService } from "@services/workspace"
 import type { BrowseFolderResponse, FolderScope, HostFolder } from "@services/workspace/types"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
+import { projectFolderHistory } from "./projectFolderHistory"
 
-type FolderVisit = { path?: string; trail: readonly HostFolder[] }
+type FolderVisit = { path?: string; recent?: string; trail: readonly HostFolder[] }
 type SelectedFolder = { response: BrowseFolderResponse; path: string; trail: readonly HostFolder[] }
 type FolderOperation = "browse" | "select"
 
 interface HostFolderBrowserProps {
+  projectRecents?: boolean
   scope?: FolderScope
   initialPath?: string
   selectLabel: string
@@ -29,6 +31,9 @@ function folderLabel(path: string) {
 function HostFolderBrowser(props: HostFolderBrowserProps) {
   const text = createUiText()
   const host = getBackendHost()
+  const history = props.projectRecents ? projectFolderHistory(getBackendStorageScope()) : undefined
+  const [recents, setRecents] = createSignal(history?.read() ?? [])
+  const [unavailable, setUnavailable] = createSignal<string[]>([])
   const [folder, setFolder] = createSignal<SelectedFolder>()
   const [pending, setPending] = createSignal<FolderOperation | null>("browse")
   const [error, setError] = createSignal<{ operation: FolderOperation; message: string }>()
@@ -48,6 +53,10 @@ function HostFolderBrowser(props: HostFolderBrowserProps) {
       await action(controller.signal)
     } catch (failure) {
       if (!controller.signal.aborted) {
+        const attempted = lastVisit?.recent ?? (operation === "select" ? folder()?.path : lastVisit?.path)
+        if (attempted && recents().includes(attempted)) {
+          setUnavailable((paths) => [...new Set([...paths, attempted])])
+        }
         const message = isApiError(failure) && failure.status === 403
           ? text("host_folder_denied") : getErrorMessage(failure)
         setError({ operation, message })
@@ -60,9 +69,16 @@ function HostFolderBrowser(props: HostFolderBrowserProps) {
   const open = (visit: FolderVisit) => {
     lastVisit = visit
     void run("browse", async (signal) => {
-      const response = await workspaceService.browseFolder(visit.path, signal, props.scope)
+      // A remembered path is a navigation hint only. Resolve it against
+      // today's Host roots before browsing, then validate again on Select.
+      const path = visit.recent ? await props.validate(visit.recent, signal) : visit.path
+      if (signal.aborted) return
+      const response = await workspaceService.browseFolder(path, signal, props.scope)
       if (signal.aborted) return
       const current = response.current_path
+      if (unavailable().length) {
+        setUnavailable((paths) => paths.filter((entry) => entry !== current && entry !== (visit.recent ?? visit.path)))
+      }
       const trail = response.breadcrumbs?.length
         ? response.breadcrumbs : [...visit.trail, { path: current, name: folderLabel(current) }]
       setFolder({ response, path: props.scope ? current : visit.path ?? current, trail })
@@ -82,6 +98,7 @@ function HostFolderBrowser(props: HostFolderBrowserProps) {
       const path = await props.validate(current.path, signal)
       if (signal.aborted) return
       if (typeof path !== "string" || !path.trim()) throw new Error(text("validation_failed_a096c117"))
+      history?.remember(path)
       props.onSelect(path)
     })
   }
@@ -110,6 +127,34 @@ function HostFolderBrowser(props: HostFolderBrowserProps) {
           {text("worktrees_folder_parent")}
         </Button>
       </div>
+      <Show when={recents().length}>
+        <section class="space-y-1" aria-label={text("host_folder_recents")}>
+          <h4 class="text-xs font-medium text-muted-foreground">{text("host_folder_recents")}</h4>
+          <ul class="max-h-32 space-y-1 overflow-y-auto p-1">
+            <For each={recents()}>{(path) => (
+              <li class="flex items-center gap-1">
+                <button type="button" title={path} disabled={!!pending()}
+                  class="group min-w-0 flex-1 rounded-md px-2 py-1 text-start hover:bg-accent disabled:opacity-50"
+                  onClick={() => open({ recent: path, trail: [] })}>
+                  <span class="block truncate text-sm">{folderLabel(path)}</span>
+                  <span class="line-clamp-2 break-all text-xs text-muted-foreground group-focus-visible:line-clamp-none">{path}</span>
+                  <Show when={unavailable().includes(path)}>
+                    <span class="text-xs text-destructive">{text("host_folder_unavailable")}</span>
+                  </Show>
+                </button>
+                <Button type="button" size="icon" variant="ghost" disabled={!!pending()}
+                  aria-label={text("host_folder_remove_recent", { path })}
+                  onClick={() => {
+                    currentPathLabel?.focus()
+                    if (history) setRecents(history.remove(path))
+                  }}>
+                  <X aria-hidden="true" class="size-4" />
+                </Button>
+              </li>
+            )}</For>
+          </ul>
+        </section>
+      </Show>
       <Show when={folder()}>{(displayed) => <>
         <nav class="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" aria-label={text("host_folder_breadcrumbs")}>
           <For each={displayed().trail} keyed={(item) => item.path}>{(item, index) => <>
@@ -172,7 +217,7 @@ export function HostFolderBrowseButton(props: Omit<HostFolderBrowserProps, "onCa
       class="flex w-80 max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl p-0 shadow-xl"
       style={{ "max-height": "min(21rem, var(--kb-popper-content-available-height, 100dvh))" }}>
       <Show when={open() && !props.disabled}>
-        <HostFolderBrowser scope={props.scope} initialPath={props.initialPath} selectLabel={props.selectLabel}
+        <HostFolderBrowser projectRecents={props.projectRecents} scope={props.scope} initialPath={props.initialPath} selectLabel={props.selectLabel}
           validate={props.validate} onCancel={close} onSelect={(folder) => {
             if (!props.disabled) props.onSelect(folder)
             close()
