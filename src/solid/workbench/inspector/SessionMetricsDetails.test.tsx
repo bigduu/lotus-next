@@ -60,3 +60,26 @@ it("refreshes an open usage disclosure when the run finishes", async () => {
     request.mockRestore()
   }
 })
+
+it.each([true, false])("keeps exact usage and draws a split only when totals agree (%s)", async (consistent) => {
+  const result = metrics(120_000, 30_000)
+  if (!consistent) result.session.total_token_usage!.total_tokens = 151_000
+  const request = vi.spyOn(metricsService, "getSessionDetail").mockResolvedValue(result)
+  const host = document.createElement("div")
+  const dispose = render(() => <SessionMetricsDetails sessionId={sessionId} running={false} />, host)
+  try {
+    flush()
+    const details = host.querySelector("details")!
+    details.open = true
+    details.dispatchEvent(new Event("toggle"))
+    await vi.waitFor(() => {
+      flush()
+      expect(host.querySelector(".usage-summary")?.textContent).toContain(consistent ? "15万" : "15.1万")
+    })
+    expect(host.querySelector(".usage-exact")?.textContent).toContain(consistent ? "150,000" : "151,000")
+    expect(host.querySelector<HTMLElement>(".usage-split span")?.style.width).toBe(consistent ? "80%" : undefined)
+  } finally {
+    dispose()
+    request.mockRestore()
+  }
+})

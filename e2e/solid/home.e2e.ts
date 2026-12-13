@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
-import { expectComposerText } from "../support/composer.js"
+import { openHomeTool, expectComposerText } from "../support/composer.js"
 
 const at = "2026-09-03T00:00:00.000Z"
 const reviewPrefill = "请审查这个工作区或仓库中的相关代码变更。先概述范围，再列出风险点、关键 diff，以及最值得优先修复的问题。"
@@ -61,7 +61,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(home).toBeVisible()
     expect(await page.locator("html").evaluate((element) => element.classList.contains("dark"))).toBe(colorScheme === "dark")
     await expect(home.locator(".home-template")).toHaveCount(0)
-    await home.getByRole("button", { name: "任务模板", exact: true }).click()
+    await openHomeTool(page, "任务模板")
     const layout = () => card.evaluate((element) => {
       const button = element as HTMLElement
       return { width: button.offsetWidth, height: button.offsetHeight, top: button.offsetTop }
@@ -132,7 +132,7 @@ test("home shortcuts reset search on return and the picked template reaches only
   await expect(page.getByRole("button", { name: new RegExp(`^${recent.title}`) }).first()).toBeVisible()
   await page.getByRole("button", { name: "新建会话", exact: true }).first().click()
   const home = dashboard(page)
-  await home.getByRole("button", { name: "继续会话", exact: true }).click()
+  await openHomeTool(page, "继续会话")
   await expect(home.getByRole("button", { name: /^运行中的测试会话/ })).toBeVisible()
   await expect(home.getByRole("button", { name: /^置顶的测试会话/ })).toBeVisible()
   await expect(home.getByRole("button", { name: /^子代理测试会话/ })).toHaveCount(0)
@@ -152,7 +152,7 @@ test("home shortcuts reset search on return and the picked template reaches only
   await expect(home).toHaveCount(0)
   await input.fill("another session's draft")
   await newChat()
-  await home.getByRole("button", { name: "任务模板", exact: true }).click()
+  await openHomeTool(page, "任务模板")
   await expect(query(home)).toHaveValue("")
   await expectComposerText(input, homeDraft)
   await query(home).fill("no-match")

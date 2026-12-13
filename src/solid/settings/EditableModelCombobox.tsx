@@ -92,8 +92,11 @@ export function EditableModelCombobox(props: EditableModelComboboxProps) {
           class={options().length > 0 ? "pr-9" : undefined}
           onFocus={() => setOpen(options().length > 0)}
           onInput={(event) => {
-            props.onChange(event.currentTarget.value)
-            setOpen(options().length > 0)
+            const value = event.currentTarget.value
+            props.onChange(value)
+            // A completed ID should leave the next control reachable. The
+            // chevron and arrow keys can still reopen the catalog.
+            setOpen(options().length > 0 && !options().some((item) => item.reference.model === value))
             setActiveIndex(-1)
           }}
           onKeyDown={(event) => {

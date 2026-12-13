@@ -2,7 +2,6 @@ import { Brain, ChevronRight, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, omit, onSettled, Show, Switch } from "solid-js"
 
-import "@/shared/theme/process-activity.css"
 import { cn } from "@/lib/utils"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
@@ -189,6 +188,9 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferD
       <Show when={props.item.parts.length}>
         <ChevronRight class="process-activity-icon size-3.5" aria-hidden="true" />
         <Show when={brief() !== label()}><span class="process-activity-label">{label()}</span></Show>
+      </Show>
+      <Show when={props.item.active && props.item.thinking}>
+        <span class="thinking-orbit" aria-hidden="true" />
       </Show>
       <span data-process-brief="" data-process-shimmer={props.item.active && props.item.thinking ? "" : undefined}
         class={cn("process-activity-brief", props.item.active && props.item.thinking && "process-activity-shimmer")}>{brief()}</span>

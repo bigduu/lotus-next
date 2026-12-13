@@ -93,7 +93,7 @@ test("keeps a pending submission distinct from a running generation", async ({ p
     if (!bounds || bounds.x < 0) await menu.click()
   }
   await create.click()
-  await expect(page.getByRole("heading", { name: "Start a new task", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "What would you like to do?", exact: true })).toBeVisible()
   await expect(stop).toHaveCount(0)
   await expect(send).toBeVisible()
   expect(operations).toEqual(["submit"])

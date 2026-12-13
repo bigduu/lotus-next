@@ -32,3 +32,21 @@ body[data-vdi-safe="true"] .process-activity-shimmer { color: var(--foreground);
   .process-activity-shimmer { color: var(--foreground); background: none; animation: none; }
 }
 @media (max-width: 479px) { .process-activity-count { display: none; } }
+
+.thinking-orbit {
+  flex: none;
+  width: .875rem;
+  height: .875rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted-foreground);
+  border-inline-start-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"]) .thinking-orbit {
+    border-color: transparent;
+    background: radial-gradient(circle at 38% 28%, #fff, #90cdfb 19%, #5265bc 57%, #ad99ef 82%, #63739a) border-box;
+    box-shadow: inset 0 0 0 1px #5552;
+    animation: thinking-orbit 2.4s linear infinite;
+  }
+}
+@keyframes thinking-orbit { to { rotate: 1turn; } }

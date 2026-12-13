@@ -9,14 +9,13 @@ const suggestions = TASK_TEMPLATES.filter((template) => template.id !== "blank")
 const hiddenKey = "lotus.home.hide-suggestions.v1"
 
 export function createSuggestionPreference() {
-  let hidden = false
-  try { hidden = localStorage.getItem(hiddenKey) === "1" } catch { /* Private browsing. */ }
+  let hidden = true
+  try { hidden = localStorage.getItem(hiddenKey) !== "0" } catch { /* Private browsing. */ }
   const [dismissed, setDismissed] = createSignal(hidden)
   return { dismissed, set(value: boolean) {
     setDismissed(value)
     try {
-      if (value) localStorage.setItem(hiddenKey, "1")
-      else localStorage.removeItem(hiddenKey)
+      localStorage.setItem(hiddenKey, value ? "1" : "0")
     } catch { /* Keep the in-memory choice. */ }
   } }
 }
