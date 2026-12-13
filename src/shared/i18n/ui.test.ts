@@ -258,7 +258,7 @@ describe("English UI localization", () => {
   })
 
   it.each([
-    ["en-US", "Default", "Bypass", "Auto"],
+    ["en-US", "Use policy", "Forced only", "Skip prompts"],
     ["zh-CN", "按需确认", "仅强制确认", "不再询问"],
     ["zh-TW", "按需確認", "僅強制確認", "不再詢問"],
     ["ja-JP", "既定", "通常の承認を省略", "自動"],
@@ -272,6 +272,9 @@ describe("English UI localization", () => {
     for (const key of [
       "settings_hint_permissions",
       "default_permissions_for_new_sessions_5ac6c44c",
+      "permission_scope_next",
+      "permission_scope_session",
+      "permission_scope_supervisor",
       "settings_permission_default_effect",
       "settings_permission_bypass_effect",
       "settings_permission_auto_effect",

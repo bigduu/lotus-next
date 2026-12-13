@@ -3,16 +3,11 @@ import { Check, Plus, Trash2 } from "@lucide/solid"
 import { parseSessionPermissionMode } from "@services/chat/AgentService"
 import { settingsService, type DefaultSessionPermissionMode, type SessionPermissionModeValue } from "@services/config/SettingsService"
 import { isApiError } from "@services/api/errors"
+import { permissionModes } from "@shared/i18n/permissionModes"
 import { cn } from "@/lib/utils"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
-
-const MODE_OPTIONS = [
-  { value: "default", label: "settings_permission_mode_default", hint: "settings_permission_default_effect", danger: false },
-  { value: "bypass", label: "settings_permission_mode_bypass", hint: "settings_permission_bypass_effect", danger: true },
-  { value: "auto", label: "settings_permission_mode_auto", hint: "settings_permission_auto_effect", danger: true },
-] as const
 
 type Policy = Pick<DefaultSessionPermissionMode, "mode" | "revision" | "supervisor_approval_handoff_enabled">
 type PolicyUpdate = { mode: SessionPermissionModeValue } | { handoff: boolean }
@@ -101,7 +96,7 @@ function ApprovalDefaults() {
       <section aria-labelledby={titleId} class="space-y-2 rounded-lg border p-3">
         <div id={titleId} class="text-xs font-medium text-muted-foreground">{text("default_permissions_for_new_sessions_5ac6c44c")}</div>
         <div class="grid gap-2">
-          <For each={MODE_OPTIONS}>{(option) => {
+          <For each={permissionModes}>{(option) => {
             const selected = () => policy()?.mode === option.value
             const labelId = `${titleId}-${option.value}`
             const hintId = `${labelId}-effect`

@@ -82,7 +82,12 @@ test("Supervisor uses one permission mode for its new execution sessions", async
   await expect(mode).toHaveText("按需确认")
   await expect(permission).toHaveAttribute("title", /新建的执行会话会沿用此权限模式/)
   await mode.click()
-  await expect(page.getByRole("option")).toHaveText(["按需确认", "仅强制确认", "不再询问"])
+  await expect(page.getByRole("listbox")).toHaveAccessibleDescription("此 Supervisor 及其新建的执行会话")
+  await expect(page.getByText("此 Supervisor 及其新建的执行会话", { exact: true })).toBeVisible()
+  await expect(page.getByRole("option")).toHaveCount(3)
+  for (const label of ["按需确认", "仅强制确认", "不再询问"]) {
+    await expect(page.getByRole("option", { name: label, exact: true })).toBeVisible()
+  }
   await page.getByRole("option", { name: "不再询问", exact: true }).click()
   const confirmation = page.getByRole("dialog", { name: "允许这个会话跳过所有确认？" })
   await expect(confirmation).toContainText("由此 Supervisor 新建的执行会话会沿用此权限模式")
@@ -101,3 +106,52 @@ test("Supervisor uses one permission mode for its new execution sessions", async
   ])
   expect(observation.pageErrors).toEqual([])
 })
+
+for (const locale of ["en-US", "zh-CN"]) {
+  test(`new chat explains each permission choice before selection in ${locale}`, async ({ page }) => {
+    await page.addInitScript((language) => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", language)
+    }, locale)
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    await page.goto(standaloneScenario.entryUrl)
+    const english = locale === "en-US"
+    await expect(page.getByRole("banner")).toContainText("All-surface acceptance")
+    const create = page.getByRole("button", { name: english ? "New Session" : "新建会话", exact: true })
+    const bounds = await create.boundingBox()
+    if (!bounds || bounds.x < 0) await page.getByRole("button", { name: english ? "Menu" : "菜单", exact: true }).click()
+    await create.click()
+    const mode = page.locator('[data-permission-scope="new-session"]').getByRole("combobox")
+    if (english) {
+      await mode.press("s")
+      await expect(mode).toHaveText("Use policy")
+    } else {
+      await mode.click()
+    }
+    const menu = page.locator('[data-slot="select-content"]')
+    const options = menu.getByRole("option")
+    await expect(options).toHaveCount(3)
+    const hints = english
+      ? [/Bamboo’s approval policy/, /Mandatory confirmations still apply/, /including mandatory confirmations/]
+      : [/Bamboo 的审批策略/, /强制确认规则仍然生效/, /包括强制确认/]
+    for (const [index, hint] of hints.entries()) {
+      const option = options.nth(index)
+      await expect(option.getByText(hint)).toBeVisible()
+      await expect(option).toHaveAccessibleDescription(hint)
+      await expect(option).toBeInViewport({ ratio: 0.99 })
+    }
+    await expect(menu.getByText(english ? "Next session only" : "仅适用于下一个会话")).toBeVisible()
+    expect(await menu.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1)
+    if (english) {
+      await page.keyboard.press("ArrowDown")
+      await expect(options.nth(1)).toBeFocused()
+      await expect(mode).toHaveText("Use policy")
+      await page.keyboard.press("Enter")
+    } else {
+      await options.nth(1).click()
+    }
+    await expect(mode).toHaveText(english ? "Forced only" : "仅强制确认")
+    expect(observation.httpRequests.filter(r => ["PATCH", "PUT"].includes(r.method) && /sessions|default-session-mode/.test(r.url))).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
