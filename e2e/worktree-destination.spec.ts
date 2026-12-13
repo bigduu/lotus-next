@@ -233,7 +233,7 @@ test("browses a new chat destination without a default and creates only on first
   const state = await install(page, false)
   await openSidebarAction(page, "新建会话")
   const editor = page.getByRole("textbox", { name: "消息", exact: true })
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   await editor.fill("Draft with a selected Worktree destination")
   const workspace = await openChatWorktree(page, /Atlas/)
   const root = workspace.getByRole("textbox", { name: "目标根目录", exact: true })

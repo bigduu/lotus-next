@@ -5,7 +5,7 @@ import type { TokenUsage } from "@shared/types/tokenBudget"
 import { Inspector } from "./Inspector"
 import { ContextUsageDetails, PrefixCacheDetails } from "./UsageDetails"
 
-vi.mock("@lucide/solid", () => ({ ArrowRight: () => null, Copy: () => null, FileDiff: () => null, Pencil: () => null, FolderGit2: () => null, ListChecks: () => null, X: () => null }))
+vi.mock("@lucide/solid", () => ({ Network: () => null, SlidersHorizontal: () => null, ChartColumn: () => null, Gauge: () => null, ArrowRight: () => null, Copy: () => null, FileDiff: () => null, Pencil: () => null, FolderGit2: () => null, ListChecks: () => null, X: () => null }))
 vi.mock("./ActorSnapshotPanel", () => ({ ActorSnapshotPanel: () => null }))
 vi.mock("./GoalSection", () => ({ GoalSection: () => null }))
 
@@ -75,6 +75,31 @@ describe("PrefixCacheDetails", () => {
 })
 
 describe("ContextUsageDetails", () => {
+  it("uses the effective window and caps only the visual fill above 100%", () => {
+    const host = document.createElement("div")
+    const dispose = render(() => <ContextUsageDetails usage={{
+      systemTokens: 0, summaryTokens: 0, windowTokens: 12_500, totalTokens: 12_500,
+      maxContextTokens: 100_000, budgetLimit: 7_000,
+      contextPressure: { estimatedInputTokens: 12_500, windowTokens: 10_000, usagePercent: 125, triggerTokens: 8_000 },
+    }} />, host)
+    flush()
+    expect(host.querySelector("summary")?.textContent).toContain("125%")
+    expect(host.querySelector<HTMLElement>(".context-meter span")?.style.width).toBe("100%")
+    expect(host.textContent).toContain("自动压缩阈值 80%")
+    dispose()
+  })
+
+  it("does not interpret a legacy compression budget as the context window", () => {
+    const host = document.createElement("div")
+    const dispose = render(() => <ContextUsageDetails usage={{
+      systemTokens: 0, summaryTokens: 0, windowTokens: 10, totalTokens: 10, budgetLimit: 20,
+    }} />, host)
+    flush()
+    expect(host.querySelector("summary")?.textContent).toContain("容量未知")
+    expect(host.querySelector(".context-meter")).toBeNull()
+    dispose()
+  })
+
   it("renders every token count with the same value-side unit", () => {
     const container = document.createElement("div")
     document.body.appendChild(container)

@@ -175,7 +175,8 @@ it("keeps browser and tool tabs on the same selection surface and DOM nodes", ()
   const selectedStyle = tool.parentElement!.className
   const inactiveStyle = browser.parentElement!.className
   expect(selectedStyle).toContain("feedback-motion")
-  expect(selectedStyle).toContain("shadow-sm")
+  expect(selectedStyle).toContain("bg-muted")
+  expect(selectedStyle).not.toContain("shadow-sm")
   expect(selectedStyle).toContain("select-none")
   expect(inactiveStyle).toContain("hover:bg-accent")
   update({ activeTab: "browser" })

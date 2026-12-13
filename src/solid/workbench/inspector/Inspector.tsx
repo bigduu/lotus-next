@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import { ArrowRight, Copy, FileDiff, Pencil, FolderGit2, ListChecks, X } from "@lucide/solid"
+import { ArrowRight, Copy, FileDiff, Pencil, SlidersHorizontal, FolderGit2, ListChecks, X } from "@lucide/solid"
 import { appStore, selectCurrentChat } from "@shared/store/appStore/state"
 import { isBusyPhase } from "@shared/store/appStore/slices/executionStateSlice"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -127,6 +127,7 @@ function InspectorContent(props: InspectorProps) {
           </p>
         </header>
       )}</Show>
+      <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} />}</Show>
       <Show when={isSupervisor() && sessionId()} keyed>
         {(id) => <SupervisorExtras active={props.open && sessionId() === id && Boolean(isSupervisor())} actors={Actors} />}
       </Show>
@@ -222,7 +223,7 @@ function InspectorContent(props: InspectorProps) {
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
       <details class="inspector-row">
-        <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground">{text("advanced_details_d305be8b")}</summary>
+        <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground"><SlidersHorizontal aria-hidden="true" />{text("advanced_details_d305be8b")}</summary>
         <div class="mt-3 space-y-3">
           <div>
             <div class="mb-1 text-xs text-muted-foreground">{text("config_148d195e")}</div>
@@ -238,7 +239,6 @@ function InspectorContent(props: InspectorProps) {
             <Show when={provider()}>{(label) => <InspectorRow label={text("provider_9e218722")} value={label()} />}</Show>
             <Show when={config()?.reasoningEffort}>{(level) => <InspectorRow label={text("reasoning_level_c8c14507")} value={level()} />}</Show>
           </div>
-          <Show when={usage()}>{(tokens) => <ContextUsageDetails usage={tokens()} />}</Show>
           <PrefixCacheDetails usage={usage()} />
         </div>
       </details>

@@ -23,7 +23,7 @@ async function enterBlankChat(page: Page) {
     if (!bounds || bounds.x < 0) await openSidebar.click()
   }
   await create.click()
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   await revealComposerSettings(page)
 }
 

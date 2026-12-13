@@ -1,4 +1,5 @@
 import { Bell, Blocks, BookOpen, ChevronsDownUp, ChevronsUpDown, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
+import { revealPanel } from "../ui/panelMotion"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show, useContext } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { ADVANCED_ONLY_SETTINGS_TABS, experienceModeStore } from "@shared/store/experienceModeState"
@@ -184,6 +185,7 @@ export function SettingsPage(props: {
   createEffect(() => current().id, (id) => {
     content.scrollTop = 0
     reveal(id)
+    return revealPanel(content.querySelector<HTMLElement>(".settings-panel"), "rise")
   })
 
   return (
@@ -265,7 +267,7 @@ export function SettingsPage(props: {
         </nav>
       </div>
       <div class="settings-scroll" ref={(node) => { content = node }}>
-        <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel motion-content-enter${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
+        <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
           <div class="settings-panel-heading">
             <h2 id={headingId} tabindex={-1} class="settings-title">{label(tab)}</h2>
             <p class="settings-panel-hint">{text(`settings_hint_${tab.id}`)}</p>

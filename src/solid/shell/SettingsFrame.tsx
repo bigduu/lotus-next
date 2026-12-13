@@ -12,7 +12,7 @@ export function SettingsFrame(props: { onClose: () => void; children: JSX.Elemen
   onSettled(() => { title?.focus({ preventScroll: true }) })
 
   return (
-    <main class="motion-page-enter flex h-full min-h-0 w-full flex-1 flex-col bg-background"
+    <main class="flex h-full min-h-0 w-full flex-1 flex-col bg-background"
       data-slot="settings-page" aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || isCommandComposing(event)) return
