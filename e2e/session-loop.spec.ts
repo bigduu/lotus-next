@@ -339,10 +339,20 @@ test("keeps the Loop status on refresh and manages it in a floating panel", asyn
     await expect.poll(() => heldReads).toBeGreaterThan(0)
     await expect(marker).toHaveText("循环 · 已暂停")
     await expect(trigger).toBeVisible()
+    await trigger.click()
+    await expect(resume).toBeDisabled()
+    await panel.getByRole("button", { name: "设置循环任务" }).click()
+    const editor = page.locator(".inspector-goal .plan-editor")
+    await expect(editor).toBeVisible()
+    await expect(editor.getByRole("button", { name: "停止循环" })).toHaveCount(0)
+    await expect(editor.getByRole("button", { name: "恢复循环" })).toHaveCount(0)
+    expect(controls).toEqual([])
   } finally {
     holdReads = false
     finishRead()
   }
+  await expect(page.locator(".inspector-goal").getByRole("button", { name: "恢复循环" })).toBeEnabled()
+  await page.getByRole("button", { name: "收起工作面板", exact: true }).click()
 
   const input = page.getByRole("textbox", { name: "消息", exact: true })
   await input.fill("还有一句没写完")

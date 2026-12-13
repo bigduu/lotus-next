@@ -155,7 +155,7 @@ describe("Loop status observations", () => {
     expect(view.snapshot).toEqual({ ...other, stale: false })
   })
 
-  it("restores a known Loop immediately on return to its session", async () => {
+  it("restores the marker immediately but waits for live settings on return to its session", async () => {
     const refreshed = deferred<SessionLoopStatus>()
     const other = { session_id: "other", loop: null }
     vi.spyOn(agentClient, "applySessionLoop").mockResolvedValueOnce(active)
@@ -166,9 +166,28 @@ describe("Loop status observations", () => {
     expect(view.snapshot).toEqual({ ...other, stale: false })
 
     await settleChat(() => select("first"))
-    expect(view.snapshot).toEqual({ ...active, stale: false })
+    expect(view.snapshot).toEqual({ ...active, stale: true })
     await settleChat(() => refreshed.resolve({ session_id: "first", loop: null }))
     expect(view.snapshot?.loop).toBeNull()
+  })
+
+  it("rechecks a marker on returning to an unversioned host after an explicit read proved support", async () => {
+    const refreshed = deferred<SessionLoopStatus>()
+    const known = { ...active, loop: { ...active.loop, prompt: "Check build", mode: "fixed" as const, interval_seconds: 7200 } }
+    const read = vi.spyOn(agentClient, "applySessionLoop").mockResolvedValueOnce(known)
+      .mockResolvedValueOnce({ session_id: "other", loop: null }).mockReturnValueOnce(refreshed.promise)
+    const { view, select } = mount(false)
+    await settleChat()
+    expect(read).not.toHaveBeenCalled()
+    await settleChat(() => view.inspect())
+    expect(view.snapshot).toEqual({ ...known, stale: false })
+    await settleChat(() => select("other"))
+    await settleChat(() => select("first"))
+    expect(view.snapshot).toEqual({ ...active, stale: true })
+    await settleChat(() => view.inspect())
+    expect(read.mock.calls.map(([id]) => id)).toEqual(["first", "other", "first"])
+    await settleChat(() => refreshed.resolve(known))
+    expect(view.snapshot).toEqual({ ...known, stale: false })
   })
 
   it("keeps the last known state on an unavailable read and refreshes again", async () => {
@@ -198,7 +217,7 @@ describe("Loop status observations", () => {
     await settleChat(() => view.accept(stopped))
     expect(view.snapshot).toEqual({ ...other, stale: false })
     await settleChat(() => select("first"))
-    expect(view.snapshot).toEqual({ ...stopped, stale: false })
+    expect(view.snapshot).toEqual({ ...stopped, stale: true })
   })
 
   it("restores only the current backend's display fields before a new page gets a response", async () => {

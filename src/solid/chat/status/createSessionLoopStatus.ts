@@ -72,7 +72,8 @@ export function createSessionLoopStatus(
   }
   const publish = (status: SessionLoopView) => {
     recentLoops.delete(status.session_id)
-    if (status.loop) recentLoops.set(status.session_id, loopView(status, status.stale))
+    // A restored marker can identify the loop but cannot repopulate its editor.
+    if (status.loop) recentLoops.set(status.session_id, loopView(status, true))
     if (recentLoops.size > recentLoopLimit) recentLoops.delete(recentLoops.keys().next().value!)
     saveRecentLoops()
   }
@@ -113,6 +114,7 @@ export function createSessionLoopStatus(
       void agentClient.applySessionLoop(id, { action: "status" }, current.signal).then((status) => {
         if (!ownsRead()) return
         const confirmed = liveView(status)
+        confirmedSupport = true
         setReadFailed(false)
         publish(confirmed)
         setSnapshot(confirmed)
@@ -129,11 +131,7 @@ export function createSessionLoopStatus(
         }
         const last = recentLoops.get(id)
         if (code === 405 || code === 501 || (code === 404 && !last)) supported = false
-        if (last) {
-          const stale = { ...last, stale: true }
-          publish(stale)
-          setSnapshot(stale)
-        } else setSnapshot(null)
+        setSnapshot(last ?? null)
       }).finally(() => {
         if (request !== current) return
         request = undefined
@@ -200,8 +198,7 @@ export function createSessionLoopStatus(
     recheck(id: string) {
       // A lost acknowledgement can mean the server already applied the change.
       if (id !== activeSessionId()) return
-      const last = recentLoops.get(id)
-      setSnapshot(last ? { ...last, stale: true } : null)
+      setSnapshot(recentLoops.get(id) ?? null)
       refreshCurrent?.()
     },
     inspect() { refreshCurrent?.(true) },

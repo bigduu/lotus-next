@@ -633,9 +633,9 @@ export function ComposerPanel(props: {
           onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
           onLoopControl={(action) => {
             const requiredState = action === "resume" ? "paused" : "scheduled"
-            if (featureSessionId() !== id || loopStatus.snapshot?.loop?.state !== requiredState) return
+            if (featureSessionId() !== id || loopStatus.snapshot?.stale || loopStatus.snapshot?.loop?.state !== requiredState) return
             void commands.controlLoop(id, action).then((confirmed) => {
-              if (!confirmed && featureSessionId() === id) loopStatus.refresh()
+              if (!confirmed) loopStatus.recheck(id)
             })
           }} />}
       </Show>
