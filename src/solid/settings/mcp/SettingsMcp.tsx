@@ -2,7 +2,7 @@ import { createSignal, For, Match, onSettled, Show, Switch as Conditions } from 
 import { ChevronRight, Pencil, Plus, RefreshCw, Trash2, Upload } from "@lucide/solid"
 import { mcpService, ServerStatus, type McpActionResponse, type McpServer, type McpServerConfig, type TransportConfig } from "@services/mcp"
 import { isMcpImportReflected, McpImportFailure, mcpIdsKey, previewMcpImport } from "@services/mcp/importConfig"
-import type { McpImportRequest } from "@services/mcp/types"
+import { MCP_SERVER_ID_PATTERN, type McpImportRequest } from "@services/mcp/types"
 import { cn } from "@/lib/utils"
 import { createUiText } from "../../shell/uiText"
 import { Badge } from "../../ui/badge"
@@ -28,12 +28,58 @@ function transportSummary(transport: TransportConfig): string {
   }
 }
 
-function StatusBadge(props: { server: McpServer }) {
+function canReconnect(server: McpServer) {
+  const status = server.runtime?.status
+  return server.enabled && MCP_SERVER_ID_PATTERN.test(server.id) && (status == null ||
+    status === ServerStatus.Stopped || status === ServerStatus.Error || status === ServerStatus.Degraded)
+}
+
+// The server may serialize its environment map in a different key order.
+function reconnectConfig(config: McpServerConfig) {
+  const transport = config.transport
+  if (transport.type !== "stdio") return JSON.stringify(config)
+  const env = Object.keys(transport.env).sort().map((key) => [key, transport.env[key]])
+  return JSON.stringify({ ...config, transport: { ...transport, env } })
+}
+
+// MCP error payloads may contain credentials or remote response bodies. Map
+// known Bamboo categories to fixed messages. Never render the payload itself.
+function runtimeHint(server: McpServer) {
+  const runtime = server.runtime
+  if (!runtime || (runtime.status !== ServerStatus.Error && runtime.status !== ServerStatus.Degraded &&
+    !(server.enabled && runtime.status === ServerStatus.Stopped))) return
+  const error = runtime.last_error
+  if (!error) return runtime.status === ServerStatus.Error ? "mcp_no_error_detail" : undefined
+  if (error === "Max reconnection attempts reached") return "mcp_retry_limit"
+  if (error.startsWith("Timeout error:")) return "mcp_timeout"
+  if (error.startsWith("Invalid configuration:")) return "mcp_invalid_config"
+  if (error.startsWith("Transport error:") || error.startsWith("Connection error:")) return "mcp_transport_error"
+  return "the_server_is_unhealthy_error_details_are_hidden_to_pro_efc23f19"
+}
+
+function StatusBadge(props: { server: McpServer; connecting: boolean; confirmed: boolean }) {
   const text = createUiText()
   const status = () => props.server.runtime?.status ?? ServerStatus.Stopped
+  // Bamboo also returns stopped with empty history when no runtime is present.
+  const hasHistory = () => {
+    const runtime = props.server.runtime
+    return runtime?.connected_at || runtime?.disconnected_at || runtime?.last_ping_at || runtime?.restart_count || runtime?.last_error
+  }
   const toolCount = () => text("count_tools", { count: props.server.runtime?.tool_count ?? 0 })
   return (
     <Conditions fallback={<Badge variant="outline">{text("stopped_f006455e")}</Badge>}>
+      <Match when={props.connecting}>
+        <Badge variant="warning">{text("connecting_a898478b")}</Badge>
+      </Match>
+      <Match when={!props.confirmed || status() === ServerStatus.Unknown}>
+        <Badge variant="outline">{text("mcp_status_unknown")}</Badge>
+      </Match>
+      <Match when={status() === ServerStatus.Stopped && !props.server.enabled}>
+        <Badge variant="outline">{text("disabled_bc5a87a7")}</Badge>
+      </Match>
+      <Match when={status() === ServerStatus.Stopped && !hasHistory()}>
+        <Badge variant="outline" class="max-w-full whitespace-normal">{text("mcp_enabled_idle")}</Badge>
+      </Match>
       <Match when={status() === ServerStatus.Ready}>
         <Badge variant="success">{text("connected_13bc0e73")} {toolCount()}</Badge>
       </Match>
@@ -44,7 +90,7 @@ function StatusBadge(props: { server: McpServer }) {
         <Badge variant="warning">{text("degraded_ab342d36")} {toolCount()}</Badge>
       </Match>
       <Match when={status() === ServerStatus.Error}>
-        <Badge variant="destructive">{text("error_0bc1fb72")}</Badge>
+        <Badge variant="destructive">{text("mcp_failed")}</Badge>
       </Match>
     </Conditions>
   )
@@ -63,7 +109,8 @@ export function SettingsMcp() {
   const [deleting, setDeleting] = createSignal<McpServer | null>(null)
   const [deleteBusy, setDeleteBusy] = createSignal(false)
   const [deleteError, setDeleteError] = createSignal<string | null>(null)
-  const [rowBusy, setRowBusy] = createSignal<string | null>(null)
+  const [refreshing, setRefreshing] = createSignal<string | null>(null)
+  const [connecting, setConnecting] = createSignal<string | null>(null)
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({})
   const [toolsVersion, setToolsVersion] = createSignal<Record<string, number>>({})
   const [importOpen, setImportOpen] = createSignal(false)
@@ -169,26 +216,46 @@ export function SettingsMcp() {
     }
   }
 
-  const rowMutation = async (server: McpServer, action: "enable" | "disable" | "refresh") => {
-    if (importOpen() || form() || deleting() || !takeMutation()) return
+  const rowMutation = async (server: McpServer, action: "enable" | "disable" | "refresh" | "reconnect") => {
+    if (!inventory().confirmed || importOpen() || form() || deleting() || !takeMutation()) return
     const id = server.id
-    setRowBusy(id)
     let failed = false
+    let sent = false
     try {
+      if (action === "reconnect") {
+        // /connect also enables and force-restarts its target. Recheck before
+        // sending so a stale row cannot silently re-enable a disabled server.
+        const current = (await reload(true))?.find((entry) => entry.id === id)
+        if (!mounted) return
+        if (!current || !canReconnect(current) || reconnectConfig(current.config) !== reconnectConfig(server.config)) {
+          setError(text("mcp_reconnect_unconfirmed"))
+          return
+        }
+      }
+      sent = true
       if (action === "refresh") {
+        setRefreshing(id)
         confirmedMutation(id, await mcpService.refreshTools(id))
         refreshToolVersions([id])
+      } else if (action === "disable") {
+        confirmedMutation(id, await mcpService.disconnectServer(id))
       } else {
-        confirmedMutation(id, await (action === "enable" ? mcpService.connectServer(id) : mcpService.disconnectServer(id)))
+        setConnecting(id)
+        confirmedMutation(id, await mcpService.connectServer(id))
+        refreshToolVersions([id])
       }
     } catch {
       failed = true
     } finally {
-      if (mounted) {
-        await reload(true)
+      if (mounted && sent) {
+        const latest = await reload(true)
         if (mounted) {
-          setRowBusy(null)
-          if (failed) setError(text(action === "refresh" ? "could_not_refresh_server_tools_check_the_server_state_e_9f6d5c48"
+          setRefreshing(null)
+          setConnecting(null)
+          if (action === "reconnect" && (failed || !latest?.some((entry) => entry.id === id && entry.enabled &&
+            (entry.runtime?.status === ServerStatus.Ready || entry.runtime?.status === ServerStatus.Connecting)))) {
+            setError(text("mcp_reconnect_unconfirmed"))
+          } else if (failed) setError(text(action === "refresh" ? "could_not_refresh_server_tools_check_the_server_state_e_9f6d5c48"
             : "could_not_change_the_server_s_enabled_state_check_the_a_e8ee44ca"))
         }
       }
@@ -267,14 +334,12 @@ export function SettingsMcp() {
               {(server) => {
                 const isOpen = () => Boolean(expanded()[server().id])
                 const title = () => transportSummary(server().config.transport)
-                const showLastError = () => {
-                  const runtime = server().runtime
-                  return runtime?.last_error && (runtime.status === ServerStatus.Error || runtime.status === ServerStatus.Degraded)
-                }
+                const pending = () => connecting() === server().id
+                const hint = () => inventory().confirmed && !pending() && runtimeHint(server())
                 const controlsLocked = () => writing() || !inventory().confirmed || importOpen() || Boolean(form() || deleting())
                 return (
                   <li class="rounded-lg border p-3">
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
                       <button type="button" onClick={() => {
                         const id = server().id
                         setExpanded((previous) => ({ ...previous, [id]: !previous[id] }))
@@ -284,10 +349,10 @@ export function SettingsMcp() {
                         class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground">
                         <ChevronRight class={cn("size-4 transition-transform", isOpen() && "rotate-90")} />
                       </button>
-                      <div class="min-w-0 flex-1">
-                        <div class="flex min-w-0 items-center gap-2">
-                          <span class="truncate text-sm font-medium">{server().name || server().id}</span>
-                          <StatusBadge server={server()} />
+                      <div class="min-w-0 flex-1 basis-52">
+                        <div class="flex min-w-0 flex-wrap items-center gap-2">
+                          <span class="truncate text-sm font-medium" title={server().name || server().id}>{server().name || server().id}</span>
+                          <StatusBadge server={server()} connecting={pending()} confirmed={inventory().confirmed} />
                         </div>
                         <div class="truncate text-xs text-muted-foreground" title={title()}>{title()}</div>
                       </div>
@@ -298,7 +363,7 @@ export function SettingsMcp() {
                         disabled={controlsLocked() || !server().enabled} aria-label={text("refresh_tools_6fd87b32")}
                         title={text(server().enabled ? "reload_tools_551274c1" : "enable_the_server_first_d7458d83")}
                         class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40">
-                        <RefreshCw class={cn("size-3.5", rowBusy() === server().id && "animate-spin")} />
+                        <RefreshCw class={cn("size-3.5", refreshing() === server().id && "animate-spin")} />
                       </button>
                       <button type="button" disabled={controlsLocked()}
                         onClick={() => {
@@ -314,8 +379,14 @@ export function SettingsMcp() {
                         <Trash2 class="size-3.5" />
                       </button>
                     </div>
-                    <Show when={showLastError()}>
-                      <p class="mt-1.5 text-xs text-destructive">{text("the_server_is_unhealthy_error_details_are_hidden_to_pro_efc23f19")}</p>
+                    <Show when={canReconnect(server()) || hint()}>
+                      <div class="mt-2 flex flex-wrap items-center gap-2">
+                        <Show when={hint()}>{(key) => <p class="min-w-0 flex-1 basis-48 text-xs text-destructive">{text(key())}</p>}</Show>
+                        <Show when={canReconnect(server())}>
+                          <Button type="button" variant="secondary" size="sm" disabled={controlsLocked()}
+                            onClick={() => void rowMutation(server(), "reconnect")}>{text("mcp_reconnect")}</Button>
+                        </Show>
+                      </div>
                     </Show>
                     <Show when={isOpen()}>
                       <div class="mt-2 border-t pt-2"><McpToolList serverId={server().id} version={toolsVersion()[server().id] ?? 0} /></div>

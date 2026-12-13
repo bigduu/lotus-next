@@ -1,4 +1,5 @@
 export enum ServerStatus {
+  Unknown = "unknown",
   Connecting = "connecting",
   Ready = "ready",
   Degraded = "degraded",

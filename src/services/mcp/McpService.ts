@@ -33,8 +33,9 @@ const parseStatus = (value: unknown): ServerStatus => {
     case ServerStatus.Error:
       return ServerStatus.Error;
     case ServerStatus.Stopped:
-    default:
       return ServerStatus.Stopped;
+    default:
+      return value == null ? ServerStatus.Stopped : ServerStatus.Unknown;
   }
 };
 
