@@ -1,3 +1,4 @@
+import { expectManagementLayout, expectTargetInDialog, sidebarAction } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import type { CreateProjectRequest, ProjectManifest } from "../src/services/project/types.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
@@ -13,23 +14,30 @@ function apiError(message: string) {
   return { error: { type: "api_error", message } }
 }
 
-async function install(page: Page, { legacy = false, createConflict = false, beforeValidate, beforeCreate, bindings = [] }: {
+async function install(page: Page, { legacy = false, createConflict = false, beforeValidate, beforeCreate, bindings = [], locale = "zh-CN", count = 0 }: {
+  locale?: string
+  count?: number
   bindings?: string[]
   legacy?: boolean
   createConflict?: boolean
   beforeValidate?: () => Promise<void>
   beforeCreate?: () => Promise<void>
 } = {}) {
-  await page.addInitScript(() => {
+  await page.addInitScript((locale) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
-  })
+    localStorage.setItem("lotus_ui_locale_v1", locale)
+  }, locale)
   await installArtifactRuntime(page, standaloneScenario, [], {
     sessionFeatures: legacy ? [] : ["workspace_folder_picker"],
   })
   const validates: Array<{ path: string; scope?: string }> = []
   const creates: CreateProjectRequest[] = []
   const sends: unknown[] = []
+  const existing: ProjectManifest[] = Array.from({ length: count }, (_, index) => ({
+    id: "sample-" + index, name: "Project " + index, project_path: "/srv/" + "long/".repeat(60) + index,
+    project_path_status: "configured", status: "active", revision: 1, resource_revision: 1, schema_version: 3,
+    workspace_bindings: [], workspace_count: 1, created_at: time, updated_at: time,
+  }))
   let saved: ProjectManifest | undefined
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request()
@@ -54,7 +62,7 @@ async function install(page: Page, { legacy = false, createConflict = false, bef
         breadcrumbs: [{ name: "projects", path: root }, ...(requested === root ? [] : [{ name: "Field Notes", path: canonicalPath }])],
       } })
     }
-    if (path === "/api/v1/projects" && method === "GET") return route.fulfill({ json: { projects: saved ? [saved] : [] } })
+    if (path === "/api/v1/projects" && method === "GET") return route.fulfill({ json: { projects: saved ? [saved, ...existing] : existing } })
     if (path === "/api/v1/projects" && method === "POST") {
       const body = request.postDataJSON() as CreateProjectRequest
       creates.push(body)
@@ -77,18 +85,8 @@ async function install(page: Page, { legacy = false, createConflict = false, bef
     return route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
-  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  await expect(page.getByRole("textbox", { name: locale === "en-US" ? "Messages" : "消息", exact: true })).toBeVisible()
   return { validates, creates, sends }
-}
-
-async function sidebarAction(page: Page, label: string) {
-  const button = page.getByRole("button", { name: label, exact: true })
-  const box = await button.boundingBox()
-  if (!box || box.x < 0 || box.x + box.width > page.viewportSize()!.width) {
-    await page.getByRole("button", { name: "菜单", exact: true }).click()
-  }
-  await button.click()
-  return button
 }
 
 async function manager(page: Page) {
@@ -278,4 +276,87 @@ test("bound folders are disclosed together, with a labelled Host picker for the 
   await browser.getByRole("button", { name: "选择此文件夹", exact: true }).click()
   await expect(field).toHaveValue(canonicalPath)
   await expect(form.path).toHaveValue("")
+})
+
+test("keeps the new project form anchored across validation, creation and close", async ({ page }, info) => {
+  await install(page)
+  const { dialog, projectName, path, submit, trigger } = await manager(page)
+  await expect(projectName).toBeFocused()
+  await expectManagementLayout(dialog)
+  const anchor = () => dialog.evaluate((node) => [node.getBoundingClientRect().top,
+    node.querySelector("#project-name")!.getBoundingClientRect().top])
+  const start = await anchor()
+  await projectName.fill(name)
+  await path.fill("/missing")
+  await expectTargetInDialog(dialog, submit)
+  await submit.click()
+  await expect(dialog.getByRole("alert")).toBeVisible()
+  expect(await anchor()).toEqual(start)
+  await path.fill(projectPath)
+  await path.press("Tab")
+  const browse = dialog.getByRole("button", { name: "浏览文件夹", exact: true })
+  await expect(browse).toBeFocused()
+  await expectTargetInDialog(dialog, browse)
+  await page.keyboard.press("Shift+Tab")
+  await expect(path).toBeFocused()
+  await submit.click()
+  await expect(dialog.getByRole("status")).toBeVisible()
+  await expectManagementLayout(dialog)
+  expect(await anchor()).toEqual(start)
+  await info.attach("manage-projects", { body: await dialog.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  const close = dialog.getByRole("button", { name: "关闭", exact: true })
+  await expectTargetInDialog(dialog, close)
+  await close.click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.viewportSize()!.width >= 768 ? trigger : page.getByRole("button", { name: "菜单", exact: true })).toBeFocused()
+})
+
+test("keeps long project lists and folder controls reachable in a short window", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await install(page, { locale: "en-US", count: 24 })
+  const label = "Manage projects"
+  await sidebarAction(page, label, "Menu")
+  const dialog = page.getByRole("dialog", { name: label, exact: true })
+  const field = dialog.locator("#project-path")
+  await expect(field).toBeVisible()
+  const width = Math.min(960, page.viewportSize()!.width)
+  await page.setViewportSize({ width, height: 420 })
+  const long = "/srv/" + "very-long-directory/".repeat(30)
+  await field.fill(long)
+  await expect(field).toHaveValue(long)
+  await expectManagementLayout(dialog)
+  const browse = dialog.getByRole("button", { name: "Browse folders" })
+  await expectTargetInDialog(dialog, browse)
+  await browse.click()
+  const picker = page.getByRole("dialog", { name: "Browse folders" })
+  const cancel = picker.getByRole("button", { name: "Cancel" })
+  await expectTargetInDialog(picker, cancel)
+  await cancel.click()
+  await expect(field).toHaveValue(long)
+  const last = dialog.getByRole("listitem").last().getByRole("button").last()
+  await expectTargetInDialog(dialog, last)
+  await last.focus()
+  await page.keyboard.press("Tab")
+  await expect(dialog.getByRole("button", { name: "Close", exact: true })).toBeFocused()
+  await page.keyboard.press("Shift+Tab")
+  await expect(last).toBeFocused()
+  await expect(last).toBeInViewport({ ratio: 0.99 })
+})
+
+test("opening autofocus respects a folder field focused before the first paint", async ({ page }) => {
+  await install(page)
+  await page.evaluate(() => {
+    const opening = new MutationObserver(() => {
+      const path = document.querySelector<HTMLInputElement>("#project-path")
+      if (!path) return
+      opening.disconnect()
+      path.focus()
+    })
+    opening.observe(document.body, { childList: true, subtree: true })
+  })
+  const { dialog, path, projectName } = await manager(page)
+  await expectManagementLayout(dialog)
+  await page.keyboard.insertText(projectPath)
+  await expect(path).toHaveValue(projectPath)
+  await expect(projectName).toHaveValue("")
 })
