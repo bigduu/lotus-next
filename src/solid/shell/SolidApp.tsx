@@ -271,6 +271,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const theme = createStoreSelector(themeStore, (state) => state)
   const openError = (error: unknown) => reportNotice({ text: getErrorMessage(error), error: true })
   const [generatingTitles, setGeneratingTitles] = createSignal(new Set<string>())
+  let sessionHeading!: HTMLHeadingElement
   const animateTitle = createSessionTitleMotion(() => chat.currentChat ?? undefined,
     () => chat.booted && !settingsOpen() && !paletteOpen())
   const regenerateTitle = async (id: string) => {
@@ -536,16 +537,20 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return <aside id="right-workbench" hidden />
   }
   const environmentFromWorkbench = () => environmentHandoff() === sessionView() && workbenchState().open
-  const [focusVisit, setFocusVisit] = createSignal<ReturnType<typeof sessionView>>()
-  const focused = () => focusVisit() === sessionView() && !activeDiscussion() && !projectWork()
+  const [focusVisit, setFocusVisit] = createSignal<{ session: ReturnType<typeof sessionView>; fromMenu: boolean }>()
+  const focused = () => focusVisit()?.session === sessionView() && !activeDiscussion() && !projectWork()
   const toggleFocus = () => {
     const visit = sessionView()
     const entering = !focused()
-    setFocusVisit(entering ? visit : undefined)
+    const origin = focusVisit()
+    setFocusVisit(entering ? { session: visit, fromMenu: compactHeader() } : undefined)
     requestAnimationFrame(() => {
       if (visit !== sessionView() || !chatPageVisible() || entering !== focused()) return
-      const target = shell.querySelector<HTMLElement>(entering ? "[data-exit-focus]" : "[data-enter-focus]")
-      ;(target ?? shell.querySelector<HTMLElement>("[data-session-title]"))?.focus({ preventScroll: true })
+      // The wider reading layout may still show the toolbar button for a
+      // frame after exit. A menu launch always returns to the stable heading.
+      const target = entering ? shell.querySelector<HTMLElement>("[data-exit-focus]")
+        : origin?.fromMenu ? sessionHeading : shell.querySelector<HTMLElement>("[data-enter-focus]")
+      ;(target ?? sessionHeading).focus({ preventScroll: true })
     })
   }
   const workbenchAvailable = () => !activeDiscussion() && !projectWork() && !environmentFromWorkbench() && !focused()
@@ -1814,7 +1819,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               <PanelLeftOpen class="size-4" />
             </Button>
             <div class={compactHeader() ? "flex min-w-0 flex-1 flex-col gap-0.5" : "flex min-w-0 flex-1 items-center gap-2"}>
-              <h1 ref={animateTitle} data-session-title="" tabindex={-1} title={chat.currentChat?.title} class={cn("min-w-0 flex-1 truncate px-1", showHome() ? "text-sm font-medium" : "text-base font-semibold")}>
+              <h1 ref={element => { sessionHeading = element; animateTitle(element) }} data-session-title="" tabindex={-1} title={chat.currentChat?.title} class={cn("min-w-0 flex-1 truncate px-1", showHome() ? "text-sm font-medium" : "text-base font-semibold")}>
                 {chat.currentChat?.title || text("new_session_c57c30bc")}
               </h1>
               <Show when={compactHeader() && currentSession() && displayWorkspace()}>{(path) =>
@@ -2083,7 +2088,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               }}
               onSkip={() => {
                 dismissOnboarding()
-                shell.querySelector<HTMLElement>("[data-session-title]")?.focus({ preventScroll: true })
+                sessionHeading.focus({ preventScroll: true })
               }} />}
           </Show>
           <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
