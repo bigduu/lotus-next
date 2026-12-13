@@ -12,6 +12,7 @@ import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
 import { confirmedProjectRevision } from "@shared/store/appStore/slices/projectSlice"
 import { openLocalFolder } from "@shared/utils/openExternalLink"
+import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { discussionProjectId } from "@/lib/discussionProject"
 import { groupChats, groupChatsByProject, type ChatGroup } from "@/lib/groupChats"
@@ -258,7 +259,7 @@ export function Sidebar(props: Props) {
     return JSON.stringify(rootChats().filter((chat) => chat.config.projectId === id)
       .map((chat) => [chat.id, chat.category]).sort(([a], [b]) => (a ?? "").localeCompare(b ?? "")))
   })
-  const [sectionDialog, setSectionDialog] = createSignal<{ id: string; mode: "create" | "manage" } | null>(null)
+  const [sectionDialog, setSectionDialog] = createSignal<{ id: string; mode: "create" | "manage"; fromNewActions?: boolean } | null>(null)
   const [pendingArchive, setPendingArchive] = createSignal<string | null>(null)
   const [archiveBusy, setArchiveBusy] = createSignal(false)
   const [archiveError, setArchiveError] = createSignal<string | null>(null)
@@ -1259,7 +1260,7 @@ export function Sidebar(props: Props) {
                   <FolderClosed />{text("new_project_0e1a7040")}
                 </DropdownMenuItem>
                 <Show when={activeProjectForSection()}>{id =>
-                  <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create" })}>
+                  <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create", fromNewActions: true })}>
                     <Plus />{text("sidebar_create_section")}
                   </DropdownMenuItem>
                 }</Show>
@@ -1471,7 +1472,13 @@ export function Sidebar(props: Props) {
             unavailable={project().sidebar === undefined} busy={props.sections.busy().has(scope.id)} error={props.sections.failures()[scope.id]}
             onCreate={(name) => props.sections.update(scope.id, (previous) => createProjectSection(previous, scope.id, name, project().section))}
             onRemove={(id) => props.sections.update(scope.id, (previous) => removeProjectSection(previous, scope.id, id, project().section))}
-            onClose={() => setSectionDialog(null)} />
+            onClose={() => {
+              setSectionDialog(null)
+              // The originating menu item unmounts when the dialog opens.
+              if (scope.fromNewActions) requestAnimationFrame(() => {
+                if (!sectionDialog() && !drawerClosed() && !props.suspended) restoreCommandFocus(newActionsTrigger)
+              })
+            }} />
         )}</Show>
       )}</Show>
       <Show when={archiveProject()}>{(project) => (

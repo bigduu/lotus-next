@@ -89,7 +89,14 @@ test("row and keyboard actions preserve the selected room, draft and member sess
   await expect(item(page, "新建项目")).toBeVisible()
   await item(page, "创建分区").click()
   await expect(dialog(page)).toContainText("桌面工作台")
+  // The menu can still own keyboard focus while the dialog portal mounts.
+  await expect(dialog(page).getByRole("textbox", { name: "分区名称", exact: true })).toBeFocused()
   await page.keyboard.press("Escape")
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(more(page)).toBeFocused()
+  await info.attach("Sidebar focus after Escape", {
+    body: await page.locator("#sidebar-navigation").screenshot(), contentType: "image/png",
+  })
   await row(page).click({ button: "right" })
   await expect(item(page, "讨论组成员与角色")).toBeVisible()
   await expect(channel(page)).toHaveCount(0)
