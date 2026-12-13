@@ -266,3 +266,95 @@ it("announces the Enable action for a disabled MCP switch in English", async () 
   expect(toggle.getAttribute("aria-checked")).toBe("false")
   expect(document.querySelector('[role="switch"][aria-label="Enabled"]')).toBeNull()
 })
+
+describe("MCP runtime status and reconnect", () => {
+  const idle = { ...record("worker"), enabled: true }
+  const reconnect = () => button("重新连接")
+  const badge = () => document.querySelector('[data-slot="badge"]')?.textContent
+
+  it.each([
+    [{ ...idle, status: undefined, runtime: undefined }, "已启用 · 未连接", true],
+    [idle, "已启用 · 未连接", true],
+    [{ ...idle, runtime: { status: "stopped", disconnected_at: "2026-12-12T12:00:00Z" } }, "已停止", true],
+    [record("off"), "已禁用", false],
+    [{ ...idle, runtime: { status: "new-status" } }, "状态未知", false],
+    [{ ...idle, runtime: { status: "connecting" } }, "连接中", false],
+    [{ ...idle, runtime: { status: "ready", tool_count: 3 } }, "已连接 · 3 工具", false],
+    [{ ...idle, runtime: { status: "degraded", tool_count: 1 } }, "降级 · 1 工具", true],
+    [{ ...idle, runtime: { status: "error" } }, "连接失败", true],
+  ] as const)("displays the observed connection state for %j", async (server, label, retry) => {
+    get.mockResolvedValue({ servers: [server] })
+    await mount()
+    expect(badge()).toBe(label)
+    expect(Boolean(reconnect())).toBe(retry)
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["Timeout error: SECRET", "连接超时"],
+    ["Transport error: SECRET", "通信失败"],
+    ["Invalid configuration: SECRET", "请检查服务器配置"],
+    ["Max reconnection attempts reached", "自动重连次数上限"],
+    ["SECRET", "详细错误已隐藏"],
+  ])("only renders safe categories for %s", async (last_error, hint) => {
+    get.mockResolvedValue({ servers: [{ ...idle, runtime: { status: "error", last_error } }] })
+    await mount()
+    expect(document.body.textContent).toContain(hint)
+    expect(document.body.innerHTML).not.toContain("SECRET")
+  })
+
+  it.each([
+    [], [record("worker")], [{ ...idle, runtime: { status: "ready" } }],
+    [{ ...idle, runtime: { status: "connecting" } }],
+    [{ ...idle, config: { ...idle.config, transport: { type: "stdio", command: "changed" } } }],
+  ].map((servers) => ({ servers })))("never restarts a changed target %j", async (next) => {
+    get.mockResolvedValueOnce({ servers: [idle] }).mockResolvedValue(next)
+    await mount()
+    await click("重新连接")
+    expect(post).not.toHaveBeenCalled()
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("无法确认重连")
+  })
+
+  it("does not call connect if the fresh read fails", async () => {
+    get.mockResolvedValueOnce({ servers: [idle] }).mockRejectedValue(new Error("SECRET"))
+    await mount()
+    await click("重新连接")
+    expect(post).not.toHaveBeenCalled()
+    expect(badge()).toBe("状态未知")
+    expect(reconnect().disabled).toBe(true)
+    expect(document.body.innerHTML).not.toContain("SECRET")
+  })
+
+  it("does not claim connection from an acknowledgement without a confirmed inventory", async () => {
+    get.mockResolvedValueOnce({ servers: [idle] }).mockResolvedValueOnce({ servers: [idle] })
+      .mockRejectedValueOnce(new Error("SECRET"))
+    post.mockResolvedValueOnce({ server_id: "worker", message: "Connected" })
+    await mount()
+    await click("重新连接")
+    expect(post).toHaveBeenCalledExactlyOnceWith("mcp/servers/worker/connect")
+    expect(badge()).toBe("状态未知")
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("无法确认重连")
+    expect(document.body.innerHTML).not.toContain("SECRET")
+  })
+
+  it("shows connecting through the first enable request and reconciles a rejection", async () => {
+    const pending = deferred<unknown>()
+    post.mockReturnValueOnce(pending.promise)
+    await mount()
+    await settle(() => document.querySelector<HTMLButtonElement>('[role="switch"]')!.click())
+    expect(badge()).toBe("连接中")
+    expect(post).toHaveBeenCalledExactlyOnceWith("mcp/servers/existing/connect")
+    await settle(() => pending.resolve({ server_id: "existing", error: "SECRET" }))
+    expect(badge()).toBe("已禁用")
+    expect(document.body.innerHTML).not.toContain("SECRET")
+  })
+})
+
+it("allows an existing dotted server ID to reconnect without relaxing creation rules", async () => {
+  const existing = { ...record("nova.desktop"), enabled: true }
+  get.mockResolvedValue({ servers: [existing] })
+  post.mockResolvedValueOnce({ server_id: existing.id })
+  await mount()
+  await click("重新连接")
+  expect(post).toHaveBeenCalledExactlyOnceWith("mcp/servers/nova.desktop/connect")
+})

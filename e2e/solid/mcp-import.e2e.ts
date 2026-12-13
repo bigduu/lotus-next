@@ -85,3 +85,53 @@ test("MCP replacement rechecks the inventory and confirms only the reviewed conf
   await expect(settings.getByText("已连接 · 1 工具", { exact: true })).toBeVisible()
   expect(observed.pageErrors).toEqual([])
 })
+
+test("enabled MCP without connection history can reconnect and reports only verified runtime state", async ({ page, baseURL, isMobile }) => {
+  const entryUrl = new URL("/", baseURL).href
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  await installArtifactRuntime(page, {
+    ...standaloneScenario, entryUrl, origin: new URL(entryUrl).origin,
+  }, [], { serveStaticFromLocalServer: true })
+  const idle = { ...server("fixture.desktop"), name: "Desktop automation fixture", enabled: true }
+  const writes: string[] = []
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => { finish = resolve })
+  await page.route("**/api/v1/mcp/servers", (route) => route.fulfill({ json: {
+    servers: [idle, server("off"), { ...server("failed"), enabled: true,
+      runtime: { status: "error", last_error: "Timeout error: SECRET_FIXTURE_VALUE" } }],
+  } }))
+  await page.route("**/api/v1/mcp/servers/fixture.desktop/connect", async (route) => {
+    writes.push(route.request().method())
+    await pending
+    idle.runtime = { status: "ready", tool_count: 1 }
+    await route.fulfill({ json: { server_id: "fixture.desktop", message: "Connected" } })
+  })
+  await page.goto(entryUrl)
+  if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  await page.getByRole("button", { name: "系统设置", exact: true }).click()
+  const settings = settingsSurface(page)
+  await selectSettingsCategory(settings, "mcp", "MCP")
+  const row = (name: string) => settings.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) })
+  const target = row(idle.name)
+  await expect(target.getByRole("switch")).toBeChecked()
+  await expect(target).toContainText("已启用 · 未连接")
+  await expect(row("off")).toContainText("已禁用")
+  await expect(row("off").getByRole("button", { name: "重新连接" })).toHaveCount(0)
+  await expect(row("failed")).toContainText("连接超时")
+  await expect(settings).not.toContainText("SECRET_FIXTURE_VALUE")
+  expect(await target.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+  expect(writes).toEqual([])
+  const reconnect = target.getByRole("button", { name: "重新连接" })
+  await expect(reconnect).toHaveAccessibleDescription(idle.name)
+  await reconnect.click()
+  await expect(target).toContainText("连接中")
+  await expect(target.getByRole("switch")).toBeDisabled()
+  await expect.poll(() => writes).toEqual(["POST"])
+  finish()
+  await expect(target).toContainText("已连接 · 1 工具")
+  await expect(target.getByRole("switch")).toBeEnabled()
+  expect(writes).toEqual(["POST"])
+})
