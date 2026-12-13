@@ -6,6 +6,11 @@ import { createContext, createSignal, onCleanup, useContext } from "solid-js"
 export function createSettingsLeave() {
   const checks = new Set<() => boolean>()
   const [pending, setPending] = createSignal<{ leave: () => void; opener: HTMLElement | null } | null>(null)
+  // Stay restores the original control. After a section change the dialog
+  // is gone and Escape needs a focus target inside the new Settings panel.
+  const restoreFocus = (opener?: HTMLElement | null) => requestAnimationFrame(() => {
+    if (!pending()) restoreCommandFocus(opener?.isConnected ? opener : document.querySelector<HTMLElement>(".settings-title"))
+  })
   return {
     watch(dirty: () => boolean) {
       checks.add(dirty)
@@ -23,14 +28,13 @@ export function createSettingsLeave() {
     stay() {
       const opener = pending()?.opener
       setPending(null)
-      requestAnimationFrame(() => {
-        if (!pending()) restoreCommandFocus(opener?.isConnected ? opener : document.querySelector<HTMLElement>(".settings-title"))
-      })
+      restoreFocus(opener)
     },
     discard() {
       const action = pending()
       setPending(null)
       action?.leave()
+      restoreFocus()
     },
   }
 }

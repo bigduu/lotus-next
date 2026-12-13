@@ -851,3 +851,23 @@ test("unsaved provider checks detach after Cancel and ignore pristine or reverte
   await expect(page).toHaveURL(standaloneScenario.entryUrl)
   expect(observation.pageErrors).toEqual([])
 })
+
+test("direct provider discard focuses the destination so Escape still returns to chat", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.goto(standaloneScenario.entryUrl + "#settings/providers")
+  const settings = settingsSurface(page)
+  await settings.getByRole("button", { name: "新增", exact: true }).click()
+  await settings.getByLabel("名称", { exact: true }).fill("new draft")
+  const categories = settings.locator("#settings-category")
+  if (await categories.isVisible()) await categories.selectOption("general")
+  else await settings.getByRole("button", { name: "通用", exact: true }).press("Enter")
+  await page.getByRole("dialog").getByRole("button", { name: "放弃更改" }).press("Enter")
+  await expect(settings.getByRole("heading", { name: "通用", exact: true })).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+  expect(observation.pageErrors).toEqual([])
+})
