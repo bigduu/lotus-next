@@ -164,3 +164,24 @@ it("recovers a transient delivery read without changing the selected session", a
     expect(document.querySelector("[data-orchestration-retry]")).toBeNull()
   } finally { vi.useRealTimers() }
 })
+
+it("reports a slow child and its release without querying an idle session repeatedly", async () => {
+  vi.useFakeTimers()
+  try {
+    const idle: Snapshot = { ...delivery("reader"), delivery_status: "untracked", delivery: null, next_action: "none" }
+    const pending = (elapsed: number): Snapshot => ({ ...idle, wait: { reason: "children", waited_on: ["design"], elapsed_seconds: elapsed } })
+    const read = vi.mocked(orchestrationClient.read).mockResolvedValueOnce(pending(1)).mockResolvedValueOnce(pending(16)).mockResolvedValueOnce(idle)
+    dispose = render(() => <Organization session={session("reader")} />, mount())
+    await settle()
+    const status = () => document.querySelector("[data-orchestration] [role=status]")?.textContent
+    expect(status()).toContain("Waiting for subagents")
+    await vi.advanceTimersByTimeAsync(15000)
+    await settle()
+    expect(status()).toContain("16 s")
+    await vi.advanceTimersByTimeAsync(15000)
+    await settle()
+    expect(status()).toContain("Wait ended for design")
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(read).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})

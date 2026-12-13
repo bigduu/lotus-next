@@ -2,8 +2,7 @@ import { expect, test } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
-test("manager Inspector separates known Workers from Project membership and opens the exact Ticket", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-chromium", "Desktop Inspector navigation")
+test("manager Inspector separates known Workers from Project membership and opens the exact Ticket", async ({ page }) => {
   const manager = "all-surface-session"
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")

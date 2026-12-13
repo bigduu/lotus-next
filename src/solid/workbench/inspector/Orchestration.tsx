@@ -13,7 +13,7 @@ const steps = { advance_ready: "org_advance", change_strategy: "org_strategy", a
 const blockers = { dependency: "org_dependency", user_input: "org_wait_user", external: "org_external", tool_failure: "org_tool_failed" } as const
 const reasons = { failed: "org_failed", unavailable: "org_unavailable", revision_changed: "org_new_revision", pending: "org_pending" } as const
 
-function Details(props: { data: Snapshot, refresh: () => void }) {
+function Details(props: { data: Snapshot, resumed: string, refresh: () => void }) {
   const text = createUiText()
   const locale = createUiLocale()
   const data = () => props.data
@@ -28,21 +28,28 @@ function Details(props: { data: Snapshot, refresh: () => void }) {
     const date = Date.parse(wait()?.next_deadline ?? "")
     return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : null
   })
-  const visible = () => wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
+  const visible = () => props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
   return <Show when={visible()}>
     <div class="min-w-0 space-y-1.5 border-l-2 border-border pl-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
         <h4 class="font-semibold">{text("org_delivery")}</h4>
         <button type="button" class="rounded px-1 py-1 text-primary hover:underline focus-visible:ring-2" onClick={() => props.refresh()}>{text("refresh_aee88743")}</button>
       </div>
+      <p class="text-muted-foreground">{text("org_responsible", { id: data().session_id })}</p>
       <Show when={status() !== "untracked"}>
         <p class="font-medium">{text(status() === "verified" ? "org_verified" : status() === "completed_with_open_loops" ? "org_open" : "org_missing")}</p>
       </Show>
+      <div role="status">
+      <Show when={props.resumed && !wait()}><p>{text("org_resumed", { ids: props.resumed })}</p></Show>
       <Show when={wait()}>{(pending) => <>
+        <Show when={pending().reason === "children" || pending().reason === "process"}>
+          <p>{text(pending().reason === "children" ? "org_children" : "org_process")}</p>
+        </Show>
         <p>{text("org_elapsed", { count: Math.floor(pending().elapsed_seconds) })}</p>
         <Show when={!pending().until}><p class="font-mono">{pending().waited_on.join(", ")}</p></Show>
         <Show when={deadline()}>{(time) => <p class="text-muted-foreground">{text("org_deadline", { time: time() })}</p>}</Show>
       </>}</Show>
+      </div>
       <Show when={!wait() && data().last_wait?.timed_out}><p>{text("org_expired")}</p></Show>
       <Show when={plan()}>{(request) => <>
         <Show when={request().repository}><p class="font-mono text-muted-foreground">{[request().repository, request().base, request().head?.slice(0, 8)].filter(Boolean).join(" · ")}</p></Show>
@@ -70,16 +77,20 @@ function Details(props: { data: Snapshot, refresh: () => void }) {
 export function Orchestration(props: { session: ChatItem }) {
   const [snapshot, setSnapshot] = createSignal<Snapshot | undefined>()
   const text = createUiText()
+  const [resumed, setResumed] = createSignal("")
+  let recent: { id: string, birth: string, targets: string } | undefined
   const [retry, setRetry] = createSignal(false)
   const [revision, refresh] = createSignal(0)
   const binding = createMemo(() => JSON.stringify([props.session.id, props.session.createdAtExact ?? props.session.createdAt,
-    props.session.activity, props.session.lastRunStatus, props.session.runningChildCount, revision()]))
+    props.session.activity, props.session.isRunning, props.session.lastRunStatus, props.session.runningChildCount, revision()]))
   createEffect(binding, () => {
     const controller = new AbortController()
     const id = props.session.id, birth = props.session.createdAtExact
     let timer: ReturnType<typeof setTimeout> | undefined
     setSnapshot(undefined)
     setRetry(false)
+    setResumed("")
+    if (recent?.id !== id) recent = undefined
     let failures = 0
     const read = async () => {
       let data: Snapshot | undefined
@@ -99,6 +110,13 @@ export function Orchestration(props: { session: ChatItem }) {
         setSnapshot(undefined)
         return
       }
+      if (data.wait) {
+        recent = { id, birth: data.created_at, targets: data.wait.waited_on.join(", ") }
+        setResumed("")
+      } else if (recent?.id === id && recent.birth === data.created_at) {
+        setResumed(recent.targets)
+        recent = undefined
+      }
       setSnapshot(data)
       if (data.wait || props.session.isRunning) timer = setTimeout(read, 15000)
     }
@@ -112,7 +130,7 @@ export function Orchestration(props: { session: ChatItem }) {
       </button>
     </Show>
     <Show when={snapshot()?.session_id === props.session.id && snapshot()}>{(data) =>
-      <Details data={data()} refresh={() => refresh(value => value + 1)} />
+      <Details data={data()} resumed={resumed()} refresh={() => refresh(value => value + 1)} />
     }</Show>
   </>
 }
