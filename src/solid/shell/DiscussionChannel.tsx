@@ -309,7 +309,7 @@ export function DiscussionChannel(props: {
   const createInvite = async (permissions: DiscussionPermissions) => {
     try {
       const invitation = await discussionsService.inviteGuest(groupId, permissions)
-      return discussionInvitationUrl(invitation.origin ?? discussionServerOrigin(), groupId, invitation.code)
+      return { url: discussionInvitationUrl(invitation.origin ?? discussionServerOrigin(), groupId, invitation.code), expiresAt: Date.parse(invitation.expires_at) }
     } catch (error) {
       if (isApiError(error)) throw new DiscussionGuestError(error.status)
       throw error

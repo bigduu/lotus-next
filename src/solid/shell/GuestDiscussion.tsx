@@ -201,7 +201,7 @@ export function GuestDiscussion(props: { address: GuestDiscussionAddress | null 
     const credential = token()
     if (!credential) throw new DiscussionGuestError(401)
     const invitation = await discussionGuestService.invite(group, credential, permissions, controller.signal)
-    return discussionInvitationUrl(window.location.origin, group, invitation.code)
+    return { url: discussionInvitationUrl(window.location.origin, group, invitation.code), expiresAt: Date.parse(invitation.expires_at) }
   }
 
   const LanguageSelect = () => <select
