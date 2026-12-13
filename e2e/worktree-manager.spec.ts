@@ -20,7 +20,10 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
     { path: "/repo/zenith", error: null, warnings: ["Repository discovery reached its depth limit"], worktrees: [{
       path: "/repo/zenith", branch: "main", head: "a".repeat(40), dirty: true,
       error: null, locked: false, prunable: false, occupied: true, project_owned: true,
-      sessions: [{ id: "all-surface-session", title: "Existing session", active: true }],
+      sessions: [
+        { id: "all-surface-session", title: "Existing session", active: true },
+        { id: "scheduled", title: "Lotus dev auto-merge 补 update-branch（strict 守卫） (2026-12-12T07:29:59.316602+00:00)", active: false },
+      ],
     }] },
     { path: "/repo/tools", error: null, worktrees: [{
       path: "/repo/tools", branch: "main", head: "c".repeat(40), dirty: false,
@@ -104,6 +107,10 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
   await page.screenshot({ path: info.outputPath("inventory-pending.png"), animations: "disabled" })
   releaseInventory()
   await expect(dialog.getByRole("article", { name: "/repo/zenith", exact: true })).toContainText("有未提交修改")
+  const run = dialog.getByRole("button", { name: /Lotus dev auto-merge/ })
+  await expect(run).not.toContainText("T07:29:59")
+  await expect(run.locator("time")).toHaveAttribute("datetime", "2026-12-12T07:29:59.316602+00:00")
+  expect(await run.evaluate((button) => button.scrollWidth <= button.clientWidth)).toBe(true)
   await expect(refresh).toBeEnabled()
   expect(await height()).toBe(pendingHeight)
   await expect(dialog.locator('[data-slot="skeleton"]')).toHaveCount(0)

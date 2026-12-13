@@ -322,3 +322,17 @@ it("shows an escaped raw-byte path as unavailable without opening its label", as
   expect(appStore.getState().bindWorkspace).not.toHaveBeenCalled()
   expect(onOpen).not.toHaveBeenCalled()
 })
+
+it("keeps the original session action and activity beside a formatted inventory timestamp", async () => {
+  const inventory = listing()
+  inventory.repositories[0]!.worktrees[0]!.sessions[0]!.title = "Check (2026-12-12T07:29:59.316602+00:00)"
+  mocks.list.mockResolvedValueOnce(inventory)
+  const onSession = vi.fn()
+  await mount(vi.fn(), onSession)
+  const button = document.querySelector("article time")!.closest("button")!
+  expect(button.textContent).toContain("Check")
+  expect(button.textContent).toContain("活跃")
+  expect(button.textContent).not.toContain("316602")
+  button.click()
+  expect(onSession).toHaveBeenCalledWith("session-a")
+})

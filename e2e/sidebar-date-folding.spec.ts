@@ -235,3 +235,39 @@ for (const scenario of [standaloneScenario, embeddedScenario, secureRemoteScenar
     expect(observation.protocolErrors).toEqual([])
   })
 }
+
+test("scheduled runs keep their local times visible beside truncated names", async ({ page }, info) => {
+  if (info.project.name === "desktop-chromium") await page.setViewportSize({ width: 1000, height: 720 })
+  const name = "Lotus dev auto-merge 补 update-branch（strict 守卫）"
+  const rows = Array.from({ length: 15 }, (_, index) => {
+    const id = `scheduled-${index}`
+    const at = new Date(Date.UTC(2026, 11, 12, 7, 29 - 10 * index, 59)).toISOString().replace(".000Z", ".316602+00:00")
+    return { ...sessions[0], id, root_session_id: id, title: `${name} (${at})`, created_by_schedule_id: "merge",
+      created_at: at, updated_at: at, last_activity_at: at }
+  })
+  await installArtifactRuntime(page, standaloneScenario)
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  await page.route("**/api/v1/sessions?**", async (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const matching = [...rows, sessions[0]!].filter((row) => (!params.get("kind") || params.get("kind") === row.kind)
+      && (!params.get("root_session_id") || params.get("root_session_id") === row.root_session_id))
+    await route.fulfill({ json: { sessions: matching, total: matching.length, offset: 0, limit: 200 } })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  if (info.project.name === "phone-chromium") await page.getByRole("button", { name: "菜单", exact: true }).click()
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  const first = sidebar.locator('[data-sidebar-session="scheduled-0"]')
+  await expect(first).toBeVisible()
+  await expect(first).not.toContainText("T07:29:59")
+  const times = sidebar.locator('[data-sidebar-session^="scheduled-"] time')
+  await expect(times).toHaveCount(15)
+  expect(new Set(await times.allTextContents()).size).toBe(15)
+  await expect(first.locator("time")).toHaveText("15:29:59")
+  expect(await times.evaluateAll((nodes) => nodes.every((node) => node.clientWidth > 0 && node.scrollWidth <= node.clientWidth))).toBe(true)
+  await first.getByRole("button", { name: "会话操作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "重命名", exact: true }).click()
+  await expect(sidebar.getByRole("textbox", { name: "重命名", exact: true })).toHaveValue(rows[0]!.title)
+})
