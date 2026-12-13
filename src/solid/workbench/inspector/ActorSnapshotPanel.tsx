@@ -12,15 +12,16 @@ import { createActorSnapshot } from "../subagents/createActorSnapshot"
 export function ActorSnapshotPanel(props: {
   rootId: string | null
   active: boolean
+  initiallyCollapsed?: boolean
   selectedActorId: string | null
   descendantCountHint: number | null
   onSelectActor: (actorId: string) => void
 }) {
   const text = createUiText()
   const treeId = createUniqueId()
-  const [collapsed, setCollapsed] = createSignal(false)
+  const [collapsed, setCollapsed] = createSignal(props.initiallyCollapsed ?? false)
   const rootId = createMemo(() => props.rootId)
-  const active = createMemo(() => props.active)
+  const active = createMemo(() => props.active && !collapsed())
   const { state, refresh } = createActorSnapshot(rootId, active,
     () => props.selectedActorId, () => props.descendantCountHint)
   createEffect(() => state().error, (error) => { if (error) setCollapsed(false) })
@@ -40,12 +41,14 @@ export function ActorSnapshotPanel(props: {
           onClick={() => setCollapsed((value) => !value)}>
           <Network aria-hidden="true" />{text("agent_structure_4cf93237")}
           <span class="ml-auto truncate text-xs font-normal text-muted-foreground">
-            <Show when={tree().needsSnapshot} fallback={text("actor_saved_state")}>
-              <span role="status">{text("syncing_954ec984")}</span>
+            <Show when={!collapsed()} fallback={props.descendantCountHint}>
+              <Show when={tree().needsSnapshot} fallback={text("actor_saved_state")}>
+                <span role="status">{text("syncing_954ec984")}</span>
+              </Show>
             </Show>
           </span>
         </button>
-        <div class="flex shrink-0 items-center gap-1">
+        <Show when={!collapsed()}><div class="flex shrink-0 items-center gap-1">
           <Show when={rootId()}>
             <ActorSnapshotNotice reason={state().gapReason} actorId={state().gapActorId}
               error={state().snapshot ? state().error : null}
@@ -55,7 +58,7 @@ export function ActorSnapshotPanel(props: {
             <Button size="sm" variant="ghost" disabled={state().loading || !active()}
               onClick={() => void refresh()} aria-label={text("refresh_agent_structure_277bb85d")}><RefreshCw /></Button>
           </Show>
-        </div>
+        </div></Show>
       </div>
       <div id={treeId} hidden={collapsed()}>
         <Show when={rootId()} keyed fallback={<p class="px-3 py-4 text-sm text-muted-foreground">{text("select_a_root_session_to_load_agent_structure_abe1ec98")}</p>}>

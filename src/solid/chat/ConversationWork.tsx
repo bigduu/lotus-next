@@ -10,6 +10,7 @@ import type { sessionGoal } from "./status/goalStatusLabel"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import { revealPanel } from "../ui/panelMotion"
 import { agentProgress, progressLabel, taskProgress, type ConversationProgress } from "./conversationProgress"
+import { ConversationActivity, type ConversationActivityProps } from "./ConversationActivity"
 import "./conversation-work.css"
 
 type Destination = "task-dag" | "review" | "subagents" | "inspector"
@@ -72,7 +73,7 @@ function ProgressCard(props: {
   )
 }
 
-export function ConversationWork(props: {
+export function ConversationWork(props: ConversationActivityProps & {
   tasks: readonly TaskItem[]
   changes: SessionFileChangeSummary
   agents: number
@@ -116,6 +117,7 @@ export function ConversationWork(props: {
             open={props.activeTab === "subagents"} onOpen={props.onOpen} />
         </Show>
       </div>
+      <ConversationActivity {...props} />
       <div class="work-context">
         <Show when={props.goal}>{(goal) =>
           <button {...action("inspector")} data-result="goal" title={goal().objective}

@@ -40,6 +40,8 @@ import type { HistoryReadingAnchor } from "../history/VirtualHistory"
 import { createChat } from "../chat/createChat"
 import { createExternalSnapshot } from "../chat/snapshots"
 import { useBambooCapabilities } from "../bootstrap/Root"
+import type { SideChatTurn } from "@services/chat/sideChat"
+import type { WorkflowRunSnapshot } from "@services/workflow/workflowRuns"
 import type { PendingSideChatIntent, SideChatIntent } from "@/lib/sideChatIntent"
 import { FileReviewContext } from "../chat/history/fileReviewContext"
 import { ChatViewport } from "../chat/ChatViewport"
@@ -207,7 +209,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [composerReady, setComposerReady] = createSignal(false)
   const sidebarCollapsed = createStoreSelector(uiLayoutStore, (layout) => layout.sidebar.collapsed)
   const [paletteOpen, setPaletteOpen] = createSignal(false)
-  const [workflowSession, setWorkflowSession] = createSignal<string | null>(null)
+  const [workflowSession, setWorkflowSession] = createSignal<{ id: string; runId?: string } | null>(null)
+  const [observedRun, setObservedRun] = createSignal<WorkflowRunSnapshot | null>(null)
   const [containerWidth, setContainerWidth] = createSignal(window.innerWidth)
   const sidebarWidth = createStoredPanelWidth("lotus_next_sidebar_w", 288, () => ({ min: 220, max: 420 }))
   const mobileSidebar = () => containerWidth() < 768
@@ -330,7 +333,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const openLink = (url: string) => setLink({ url, sessionId: currentSession(), navigation: navigationVersion })
   createEffect(currentSession, (id) => {
-    if (workflowSession() !== id) setWorkflowSession(null)
+    if (workflowSession()?.id !== id) setWorkflowSession(null)
+    if (observedRun()?.session_id !== id) setObservedRun(null)
     if (link()?.sessionId !== id) setLink(null)
   })
   const selectedWorktreePath = () => {
@@ -460,7 +464,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
     && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup() && !discussionRequest()
     && !workspaceOpen() && worktreeManager() !== "open" && !deletion.confirmation() && !link() && !image()
-    && !(workflowSession() && workflowSession() === currentSession())
+    && !(workflowSession() && workflowSession()?.id === currentSession())
   createEffect(supportsDiscussions, (supported) => {
     if (!supported) {
       setDiscussionBindings([])
@@ -500,6 +504,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     equals: (before, after) => before === after || Boolean(before && after && before.sourceId === after.sourceId && before.key === after.key),
   })
   type SideChatScope = NonNullable<ReturnType<typeof sideChatScope>>
+  const [sideActivity, setSideActivity] = createSignal<{ scope: SideChatScope; status: SideChatTurn["status"] }>()
   const [sideChatIntent, setSideChatIntent] = createSignal<(PendingSideChatIntent & { scope: SideChatScope }) | null>(null)
   const [sideChatFocus, setSideChatFocus] = createSignal<{ token: number; scope: SideChatScope } | null>(null)
   const [historyReveal, setHistoryReveal] = createSignal<HistoryRevealRequest & (
@@ -850,14 +855,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const descendants = () => chat.chats.find((entry) => entry.id === rootId())?.subagentCount ?? null
   const agentCount = () => currentSession() && currentSession() === rootId() ? descendants() ?? 0 : 0
   const goal = createMemo(() => sessionGoal(chat.currentChat?.config?.goldConfig, chat.currentChat?.config?.goalState))
-  const [goalRequest, setGoalRequest] = createSignal<{ visit: ReturnType<typeof sessionView> }>()
-  const openGoal = () => {
-    setGoalRequest({ visit: sessionView() })
+  type InspectorSection = "goal" | "usage"
+  const [inspectorRequest, setInspectorRequest] = createSignal<{ visit: ReturnType<typeof sessionView>; section: InspectorSection }>()
+  const openInspectorSection = (section: InspectorSection) => {
+    setInspectorRequest({ visit: sessionView(), section })
     openWorkbenchTab("inspector")
   }
-  createEffect(() => [goalRequest(), inspecting(), settingsOpen(), sessionView()] as const, ([request, open, settings, visit]) => {
+  const sectionRequest = (section: InspectorSection) => {
+    const request = inspectorRequest()
+    return request?.visit === sessionView() && request.section === section ? request : undefined
+  }
+  createEffect(() => [inspectorRequest(), inspecting(), settingsOpen(), sessionView()] as const, ([request, open, settings, visit]) => {
     if (!request) return
-    const cancel = () => setGoalRequest(undefined)
+    const cancel = () => setInspectorRequest(undefined)
     if (!open || settings || visit !== request.visit) { cancel(); return }
     // The inspector can load after the user has already resumed typing.
     document.addEventListener("pointerdown", cancel, true)
@@ -1012,7 +1022,25 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       ? JSON.stringify([binding.scope_id, binding.binding_revision]) : null
   })
   const featuredWork = createMemo(() => supervisorWorkEnabled() && workBinding() ? conversationTicket(tickets) : undefined)
+  const sideStatus = () => {
+    const latest = sideActivity()
+    return latest?.scope === sideChatScope() && visibleWorkbenchTools().includes("side-chat") ? latest.status : null
+  }
+  const workflow = () => {
+    const run = observedRun()
+    return run?.session_id === currentSession() ? run : null
+  }
+  // Only a reported context window and its trigger can justify a reminder.
+  const pressure = createStoreSelector(appStore, state => {
+    const id = currentSession()
+    if (!id || state.pendingSessionActivityRefresh !== null || chat.currentChat?.id !== id) return null
+    const usage = state.tokenUsages[id] ?? chat.currentChat.config?.tokenUsage
+    const p = usage?.contextPressure
+    return p && p.triggerTokens > 0 && p.windowTokens > 0 && Number.isFinite(p.usagePercent)
+      && p.usagePercent >= p.triggerTokens / p.windowTokens * 100 ? p.usagePercent : null
+  })
   const hasWork = () => taskList().length || fileChangeSummary().fileCount || goal() || featuredWork()
+    || sideStatus() || workflow() || pressure() !== null
   const [workSelection, setWorkSelection] = createSignal<{
     session: ReturnType<typeof sessionView>; binding: string; id: string | null; focus: boolean
   } | null>(null)
@@ -1274,7 +1302,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const work = projectWork()
     const workSessionId = work?.managerSessionId ?? work?.executionSession?.id
     if (projectWorkFull() || (workSessionId && workSessionId !== id)) setProjectWork(null)
-    const loaded = chat.select(id)
+    const loaded = chat.select(id, { followingLatest: !readingAnchors.has(id) })
     if (!messageId) return
     const ready = await loaded
     const visit = sessionView()
@@ -1683,6 +1711,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               sideChatEnabled={sideChatScope() !== null}
               sideChat={<Show when={sideChatScope()} keyed>{(scope) =>
                 <SideChatPane sourceId={scope.sourceId} scope={scope.key}
+                  onActivity={status => {
+                    if (sideChatScope() === scope) setSideActivity(status ? { scope, status } : undefined)
+                  }}
                   theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={openImagePreview}
                   active={!settingsOpen() && workbenchVisible() && visibleWorkbenchTab() === "side-chat"}
                   intent={sideChatIntent()?.scope === scope ? sideChatIntent() ?? undefined : undefined}
@@ -1747,7 +1778,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     .catch(() => reportNotice({ text: text("project_category_session_gone"), error: true }))
                 }}
                 supervisorTickets={supervisorWorkEnabled() && workBinding() ? tickets : undefined} onSupervisorTicket={openTicketWork}
-                goalRequest={goalRequest()?.visit === sessionView() ? goalRequest() : undefined}
+                goalRequest={sectionRequest("goal")} usageRequest={sectionRequest("usage")}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
                 onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
                 onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}
@@ -1989,7 +2020,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                     </DropdownMenuItem>
                   </Show>
                   <Show when={!chat.currentChat?.localTextChat}>
-                    <DropdownMenuItem onSelect={() => { if (currentSession() === id) setWorkflowSession(id) }}>
+                    <DropdownMenuItem onSelect={() => { if (currentSession() === id) setWorkflowSession({ id }) }}>
                       <BookText />{text("workflow_run_title")}
                     </DropdownMenuItem>
                   </Show>
@@ -2064,6 +2095,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 <Loading fallback={null}>
                   <ConversationWork tasks={taskList()} changes={fileChangeSummary()} agents={agentCount()}
                     snapshot={actors.progressSnapshot()} agentsUnconfirmed={actors.unconfirmed()}
+                    sideChat={sideStatus()} pressure={pressure()} workflow={workflow()}
+                    watchWorkflow={chatPageVisible() && !workflowSession()}
+                    onWorkflowUpdate={(id, run) => {
+                      if (sessionView() === session && !workflowSession() && workflow()?.run_id === id) setObservedRun(run)
+                    }}
+                    onActivity={(kind, event) => {
+                      if (sessionView() !== session) return
+                      if (event.detail === 0) measureContainerWidth()
+                      if (kind === "side-chat" && sideStatus()) openSideChat()
+                      if (kind === "usage" && pressure() !== null) openInspectorSection("usage")
+                      const run = workflow()
+                      if (kind === "workflow" && run) setWorkflowSession({ id: run.session_id, runId: run.run_id })
+                    }}
                     goal={goal()} work={featuredWork()} selectedWork={currentWorkSelection()?.id}
                     onOpenWork={id => {
                       if (sessionView() === session && featuredWork()?.ticket.id === id) openTicketWork(id)
@@ -2078,7 +2122,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                       else if (tab === "subagents") {
                         if (!id) openSubagentTree()
                         else if (actors.progressSnapshot()?.nodes.some(node => node.role === "child" && node.actor_id === id)) selectWorkbenchActor(id)
-                      } else if (tab === "inspector") openGoal()
+                      } else if (tab === "inspector") openInspectorSection("goal")
                       else if (dagSession() === session.id && (!id || taskList().some(item => item.id === id))) {
                         setTaskRequest({ visit: session, id: id ?? null })
                         openWorkbenchTab(tab)
@@ -2190,8 +2234,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             rootAuthority={rootAuthority} ingress={ingress} semantic={composerUsesSemanticIngress()}
             draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !tickets.negotiated ? "unresolved" : "ordinary"}
             reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets.canSendIngress}
-            onOpenGoal={(id) => { if (id === currentSession()) openGoal() }}
-            onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession(id) }}
+            onOpenGoal={(id) => { if (id === currentSession()) openInspectorSection("goal") }}
+            onOpenUsage={(id) => { if (id === currentSession()) openInspectorSection("usage") }}
+            onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession({ id }) }}
             onOpenSideChat={sideChatScope() ? openSideChat : undefined}
             registerImageDrop={(handler) => { addDroppedImages = handler }}
             onEditorReadyChange={setComposerReady}
@@ -2240,9 +2285,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </Errored>
         </SettingsFrame>
       </Show>
-      <Show when={!settingsOpen() && workflowSession() === currentSession() && workflowSession()} keyed>
-        {(id) => <Loading fallback={null}>
-          <WorkflowRunsDialog sessionId={id} sessionTitle={chat.currentChat?.title ?? id}
+      <Show when={!settingsOpen() && workflowSession()?.id === currentSession() && workflowSession()} keyed>
+        {(intent) => <Loading fallback={null}>
+          <WorkflowRunsDialog sessionId={intent.id} sessionTitle={chat.currentChat?.title ?? intent.id}
+            initialRunId={intent.runId}
+            onProgress={run => {
+              if (workflowSession() !== intent || currentSession() !== intent.id) return
+              const previous = workflow()
+              if (previous && run?.run_id === previous.run_id && run.last_sequence < previous.last_sequence) return
+              setObservedRun(run)
+            }}
             projectId={chat.currentChat?.config?.projectId}
             projectName={projects()[chat.currentChat?.config?.projectId ?? ""]?.name}
             onClose={() => setWorkflowSession(null)} />

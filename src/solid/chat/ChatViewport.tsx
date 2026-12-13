@@ -375,6 +375,20 @@ export function ChatViewport(props: {
       )}</Show>
       <div role="status" aria-live="polite" aria-atomic="true"
         class="chat-column pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+        <Show when={props.chat.selectionHistoryPending && !props.chat.currentChat?.config.syncCursor
+          && !props.chat.messages.length && !props.chat.sending && !locatingMessage()}>
+          <div class="pointer-events-auto flex items-center gap-2 rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm">
+            <Show when={props.chat.selectionHistoryFailed} fallback={<>
+              <LoaderCircle aria-hidden="true" class="size-3.5 shrink-0 motion-safe:animate-spin" />
+              {text("loading_messages_bade7d59")}
+            </>}>
+              <Button size="sm" variant="outline" onClick={() => {
+                const id = props.chat.currentSessionId
+                if (id) void props.chat.select(id)
+              }}>{text("retry_b8784c8d")}</Button>
+            </Show>
+          </div>
+        </Show>
         <Show when={locatingMessage()}>
           <div class="flex items-center gap-2 rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-sm">
             <LoaderCircle aria-hidden="true" class="size-3.5 shrink-0 motion-safe:animate-spin" />

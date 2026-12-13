@@ -2,8 +2,7 @@ import { expect, test } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
-test("manager Inspector separates known Workers from Project membership and opens the exact Ticket", async ({ page }, info) => {
-  test.skip(info.project.name !== "desktop-chromium", "Desktop Inspector navigation")
+test("manager Inspector separates known Workers from Project membership and opens the exact Ticket", async ({ page }) => {
   const manager = "all-surface-session"
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -50,10 +49,21 @@ test("manager Inspector separates known Workers from Project membership and open
   })
   await page.route("**/api/v1/tickets/inspect", route => route.fulfill({ json: { ...envelope,
     data: [{ ticket, assignments: [], requests: [], submissions: [] }] } }))
+  await page.route("**/api/v1/sessions/all-surface-session/orchestration", route => route.fulfill({ json: {
+    session_id: manager, created_at: at, ready: ["index"], blocked: [{ id: "review", reason: "dependency", waiting_on: ["migration"] }],
+    delivery_status: "awaiting_evidence", next_action: "advance_ready",
+    wait: { reason: "conditions", waited_on: ["42"], elapsed_seconds: 90,
+      until: { repository: "example/orchard", base: "dev", head: "a".repeat(40), conditions: [{ kind: "ci_passed", target: "42" }] } },
+  } }))
   await page.goto(standaloneScenario.entryUrl)
   await page.getByRole("button", { name: "Open side panel" }).click()
   await page.locator("#right-workbench").getByRole("button", { name: "Open workbench tab" }).click()
   await page.getByRole("menuitem", { name: "Inspector", exact: true }).click()
+  const orchestration = page.locator("[data-orchestration]")
+  await expect(orchestration).toContainText("Waiting for delivery evidence")
+  await expect(orchestration).toContainText("CI checks")
+  await expect(orchestration).toContainText("migration")
+  expect(await orchestration.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   const panel = page.locator("[data-manager-organization]")
   await expect(panel).toContainText("worker-index")
   await expect(panel).not.toContainText("unrelated")

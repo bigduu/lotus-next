@@ -21,7 +21,23 @@
   background: color-mix(in srgb, var(--card) 48%, var(--background));
 }
 .work-context:not(:has(button)) { display: none; }
-.progress-pair:has(section) + .work-context { margin-top: .5rem; }
+.work-context, .conversation-activity { max-width: 44.5rem; }
+.progress-pair:has(section) ~ .work-context,
+.conversation-activity:has(button) + .work-context,
+.progress-pair:has(section) + .conversation-activity { margin-top: .5rem; }
+.conversation-activity { display: flex; flex-wrap: wrap; gap: .375rem; }
+.conversation-activity:not(:has(button)) { display: none; }
+.conversation-work .conversation-activity button {
+  width: auto;
+  max-width: 100%;
+  font-size: .75rem;
+  padding: .5rem .75rem;
+  gap: .5rem;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.conversation-work[data-quiet] .conversation-activity button { background: transparent; border: none; }
+#chat-panel .conversation-activity button:has(.activity-pulse) ~ button .activity-pulse::after { animation: none; }
 .conversation-work button {
   width: 100%;
   min-width: 0;

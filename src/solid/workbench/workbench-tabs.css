@@ -6,8 +6,7 @@
     transition: opacity var(--motion-fast) var(--motion-ease), background-color var(--motion-fast);
   }
 
-  [data-workbench-tab]:not(:hover, :focus-within, [data-dragging]) [data-workbench-tab-handle],
-  [data-workbench-tab="inactive"]:not(:hover, :focus-within, [data-dragging]) [data-workbench-tab-close] {
+  [data-workbench-tab]:not(:hover, :focus-within, [data-dragging]) :is([data-workbench-tab-handle], [data-workbench-tab-close]) {
     opacity: 0;
   }
 }

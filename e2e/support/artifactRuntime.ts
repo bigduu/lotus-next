@@ -186,6 +186,11 @@ const apiResponse = (
     return actorSnapshotFixture(session.id, 0)
   }
   if (method === "GET" && /^\/api\/v1\/sessions\/[^/]+\/guidance$/.test(pathnameWithSearch)) return { messages: [] }
+  const statusRead = /^\/api\/v1\/sessions\/([^/]+)\/orchestration$/.exec(pathnameWithSearch)
+  if (method === "GET" && statusRead) {
+    return { session_id: decodeURIComponent(statusRead[1]), created_at: session.created_at,
+      delivery_status: "untracked", ready: [], blocked: [], next_action: "none" }
+  }
   const taskRead = /^\/api\/v1\/task\/([^/]+)$/.exec(pathnameWithSearch)
   if (method === "GET" && taskRead) return { session_id: decodeURIComponent(taskRead[1]), title: null, items: [], version: 0 }
   if (method === "GET" && /^\/api\/v1\/bamboo\/workflow-catalog(?:\?.*)?$/.test(pathnameWithSearch)) {

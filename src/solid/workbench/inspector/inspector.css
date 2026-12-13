@@ -6,7 +6,25 @@
 }
 
 .inspector-ticket-status { max-width: 44%; text-align: end; }
-.inspector-content [data-inspector-session] { padding: .375rem 0 1rem; }
+.inspector-identity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.inspector-identity [data-inspector-session] { padding: .375rem 0 1rem; }
+.inspector-identity [data-organization] { grid-column: 1 / -1; padding-block: .875rem; }
+/* A role by itself belongs with the title. Project details and actions need the full width. */
+.inspector-identity [data-organization]:has(> :only-child > h3:only-child) {
+  grid-area: 1 / 2;
+  border: 0;
+  padding: .375rem 0 0 .75rem;
+  max-width: 9rem;
+  color: var(--muted-foreground);
+}
+.inspector-identity [data-organization] > :only-child > h3:only-child {
+  font-size: .75rem;
+  font-weight: 400;
+  line-height: 1.25rem;
+}
 .inspector-row, .inspector-content [data-session-metrics], .inspector-content [data-actor-snapshot-panel] {
   position: relative;
   border: 0;
@@ -70,7 +88,6 @@
 .inspector-body { padding: 0 .25rem .75rem 1.5rem; }
 .inspector-files summary { min-height: 2.25rem; margin-top: -.375rem; padding-left: 1.5rem; font-weight: 400; font-size: .75rem; color: var(--muted-foreground); }
 .inspector-files .inspector-body { padding-inline: 0; }
-.inspector-content [data-actor-snapshot-panel] { margin-block: .625rem; }
 .inspector-content [data-actor-snapshot-panel] > :first-child { padding: 0; }
 .inspector-content [data-actor-tree-scroll] { max-height: min(16rem, 32dvh); }
 .inspector-content [data-actor-id] { border: 0; border-radius: .625rem; }
@@ -102,4 +119,10 @@
 .usage-split { margin-block: .625rem; background: color-mix(in oklab, var(--primary) 30%, var(--background)); }
 .usage-split > span { background: var(--primary); }
 .usage-summary { margin-bottom: .25rem; }
+[data-context-usage-details] .usage-exact > summary {
+  min-height: 2.5rem;
+  font-size: .8125rem;
+  color: var(--muted-foreground);
+}
+[data-context-usage-details] .usage-exact > p { margin-bottom: .5rem; }
 .usage-exact summary:hover { color: var(--foreground); }

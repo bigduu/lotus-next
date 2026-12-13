@@ -1,3 +1,4 @@
+import { Orchestration } from "./Orchestration"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
@@ -156,6 +157,7 @@ export function Organization(props: OrganizationActions & { session: ChatItem })
     <Show when={props.session.runningChildCount}>{(count) =>
       <p class="text-xs text-muted-foreground">{text("org_child_count", { count: count() })}</p>
     }</Show>
+    <Orchestration session={props.session} />
     <Show when={manager() && JSON.stringify([manager(), props.session.id, props.session.createdAtExact ?? props.session.createdAt])} keyed>{(_binding) =>
       <ProjectOrganization id={manager()!} sessionId={props.session.id} onProjectBoard={props.onProjectBoard} onProjectSession={props.onProjectSession} />
     }</Show>

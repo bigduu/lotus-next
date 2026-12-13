@@ -133,6 +133,7 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
     await expect(page.getByRole("button", { name: "打开侧边面板" })).toBeVisible()
     await page.getByRole("button", { name: "打开侧边面板" }).click()
     await workbench.getByRole("button", { name: /检查器.*查看当前会话/ }).click()
+    await inspect.locator(".inspector-label[aria-expanded=false]").click()
     await expect(inspect.getByRole("tree")).toBeVisible()
     await expect.poll(() => snapshots.some((s) => childNode(s)?.activation?.status === "running")).toBe(true)
     const initial = snapshots.find((s) => childNode(s)?.activation?.status === "running")!
@@ -307,6 +308,7 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
     await page.locator(`[data-sidebar-session="${root}"]`).getByRole("button", { name: title, exact: true }).click()
     await page.getByRole("button", { name: "打开侧边面板" }).click()
     if (!await inspect.isVisible()) await workbench.getByRole("tab", { name: "检查器", exact: true }).click()
+    await inspect.locator(".inspector-label[aria-expanded=false]").click()
     await expect(inspect.locator(`[data-actor-id="${child}"]`)).toBeVisible()
     await inspect.locator(`[data-actor-id="${child}"]`).click()
     await expect(transcript.getByText("F2_CHILD_COMPLETED", { exact: true })).toHaveCount(1)
