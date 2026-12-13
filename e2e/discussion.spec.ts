@@ -390,11 +390,27 @@ for (const scenario of [standaloneScenario, embeddedScenario]) {
     ({ page }, testInfo) => exerciseDiscussion(page, testInfo, scenario))
 }
 
-test("creates local Agent sessions with optional Project and Section placement and reuses them on retry", async ({ page }, testInfo) => {
+test("creates local Agent sessions with optional Project and Section placement and reuses them on retry",
+  ({ page }, info) => createLocalAgents(page, info, false))
+
+test("creates local Agent sessions above older submissions on a used desktop profile", ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop profile with a saved submission")
+  return createLocalAgents(page, info, true)
+})
+
+async function createLocalAgents(page: Page, testInfo: TestInfo, ranked: boolean) {
+  const desktop = testInfo.project.name === "desktop-chromium"
   const group = "new-local-agent"
   const participation = "主动参与讨论并汇报进度"
   const section = { id: "section:66cb375e-43a8-4bf0-8087-e6a8de294702", name: "验证" }
-  let sidebar: ProjectSidebar = { ...project.sidebar, sections: [section] }
+  const earlier = { ...root("earlier", "之前的会话"), created_at: "2026-12-03T05:20:00.000Z",
+    updated_at: "2026-12-06T05:20:00.000Z", last_activity_at: "2026-12-06T05:20:00.000Z" }
+  let sidebar: ProjectSidebar = { ...project.sidebar, sections: [section], session_sections: { earlier: section.id } }
+  if (ranked) await page.addInitScript(() => {
+    localStorage.setItem("lotus.sidebar.session-order.v1", JSON.stringify({
+      version: 1, activity: { earlier: Date.parse("2026-12-03T06:20:00.000Z") }, ranks: { earlier: 1, unrelated: 2, moved: 2.5 },
+    }))
+  })
   let revision = project.revision
   let firstCreation = true
   let firstPlacement = true
@@ -437,7 +453,7 @@ test("creates local Agent sessions with optional Project and Section placement a
       }
       return route.fulfill({ status: 201, json: { session } })
     }
-    const allSessions = [implementation, ...created.values()]
+    const allSessions = [implementation, earlier, ...created.values()]
     if (path === "/api/v1/sessions") {
       const sessions = url.searchParams.get("kind") === "child" ? [] : allSessions
       return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0,
@@ -567,7 +583,7 @@ test("creates local Agent sessions with optional Project and Section placement a
   expect(createAttempts).toHaveLength(5)
   expect(createAttempts[2]).toBe(createAttempts[1])
   expect(new Set(createAttempts).size).toBe(4)
-  expect(sidebar.session_sections).toEqual({ [sessions[2]!.id]: section.id })
+  expect(sidebar.session_sections).toEqual({ earlier: section.id, [sessions[2]!.id]: section.id })
   expect(members[1]?.role).toBe("评审改动，指出风险和缺少的测试。")
   expect(binding.local_members.slice(1).map(member => member.auto_participate)).toEqual([true, false, true])
   await rosterButton.click()
@@ -598,8 +614,17 @@ test("creates local Agent sessions with optional Project and Section placement a
   await rosterButton.click()
   await page.getByRole("button", { name: `打开 ${names[2]} 的会话` }).click()
   await expect(page.getByRole("heading", { name: names[2], exact: true })).toBeVisible()
+  expect(lastAgent.session_id).toBe(sessions[2]!.id)
+  if (desktop) {
+    await page.getByRole("button", { name: "切换为项目视图", exact: true }).click()
+    const rows = page.locator(`[data-sidebar-project="${project.id}"] [data-section-id="${section.id}"] [data-sidebar-session]`)
+    const order = () => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-sidebar-session")))
+    await expect.poll(order).toEqual([lastAgent.session_id, earlier.id])
+    await page.reload()
+    await expect.poll(order).toEqual([lastAgent.session_id, earlier.id])
+  }
   expect(observation.pageErrors).toEqual([])
-})
+}
 
 async function sessionPickerFixture(page: Page, eligible: number, theme: "light" | "dark" = "dark", guests = false) {
   const group = guests ? "6d32cd29-e9e8-42aa-807c-c93602fcd019" : "review-room"

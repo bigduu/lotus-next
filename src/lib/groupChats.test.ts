@@ -24,7 +24,7 @@ describe("groupChats", () => {
     ])
   })
 
-  it("keeps pinned separate and sorts populated dates and rows by creation time", () => {
+  it("keeps pinned shortcuts and their date rows and sorts populated dates and rows by creation time", () => {
     const chats = [
       chat("older", "2026-08-01T12:00:00"),
       // Backend activity/updatedAt must not move a session out of its creation day.
@@ -38,6 +38,7 @@ describe("groupChats", () => {
       { key: "__pinned", ids: ["pinned"] },
       { key: "2026-08-02", ids: ["created-later"] },
       { key: "2026-08-01", ids: ["updated", "older"] },
+      { key: "2026-07-01", ids: ["pinned"] },
     ])
     expect(chats.map((c) => c.id)).toEqual(["older", "updated", "created-later", "pinned"])
   })

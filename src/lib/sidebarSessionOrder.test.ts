@@ -36,7 +36,31 @@ describe("session order storage", () => {
     const stored = parseSessionOrder(localStorage.getItem(SESSION_ORDER_STORAGE_KEY))
     expect(stored).toEqual(sessionOrderSnapshot())
     expect(stored.activity.a).toBe(1_000)
-    expect(stored.ranks.a).toBe(1)
+    expect(stored.ranks).toEqual({})
+  })
+
+  it("does not turn old submissions into manual order when another bucket was dragged", () => {
+    const legacy = JSON.stringify({
+      version: 1,
+      ranks: { earlier: 1, dragged: 2.5, anchor: 2, submittedAfter: 3.5 },
+      activity: { earlier: 100, dragged: 200, anchor: 300, submittedAfter: 400 },
+    })
+    const restored = parseSessionOrder(legacy)
+    expect(restored.ranks).toEqual({ dragged: 2.5, anchor: 2 })
+    expect(ordered([chat("submittedAfter", 1), chat("earlier", 2), chat("new", 500)], restored))
+      .toEqual(["new", "submittedAfter", "earlier"])
+  })
+
+  it("discards old submission ranks but retains a drag across reload and new input", () => {
+    const activity = { a: 100, b: 200 }
+    const saved = (ranks: Record<string, number>) => JSON.stringify({ version: 1, activity, ranks })
+    const used = parseSessionOrder(saved({ a: 1, b: 2 }))
+    expect(used.ranks).toEqual({})
+    expect(ordered([chat("a", 1), chat("b", 2), chat("new", 300)], used)).toEqual(["new", "b", "a"])
+    commitSessionOrder(parseSessionOrder(saved({ a: 3.5, b: 3 })))
+    recordSessionUserInput("b", 400)
+    const restored = parseSessionOrder(localStorage.getItem(SESSION_ORDER_STORAGE_KEY))
+    expect(ordered([chat("new", 500), chat("b", 2), chat("a", 1)], restored)).toEqual(["a", "b", "new"])
   })
 })
 
@@ -53,11 +77,12 @@ describe("recency", () => {
     expect(order.activity.a).toBe(2_000)
   })
 
-  it("puts the session the user just wrote into ahead of a newer session", () => {
+  it("compares submissions to the creation time of unsent sessions", () => {
     let order = recordSessionUserInput("written", 7_000)
     const chats = [chat("newer", 9_000), chat("written", 1_000)]
+    expect(ordered(chats, order)).toEqual(["newer", "written"])
+    order = recordSessionUserInput("written", 9_500)
     expect(ordered(chats, order)).toEqual(["written", "newer"])
-    // Every new submission in another session moves that one to the front.
     order = recordSessionUserInput("newer", 10_000)
     expect(ordered(chats, order)).toEqual(["newer", "written"])
   })
@@ -70,8 +95,10 @@ describe("recency", () => {
 
   it("is stable for identical timestamps", () => {
     const chats = [chat("first", 5_000), chat("second", 5_000)]
-    expect(compareSidebarSessions(chats[0]!, chats[1]!, sessionOrderSnapshot())).toBe(0)
-    expect(ordered(chats, sessionOrderSnapshot())).toEqual(["first", "second"])
+    expect(ordered(chats.reverse())).toEqual(["first", "second"])
+    recordSessionUserInput("first", 8_000)
+    recordSessionUserInput("second", 8_000)
+    expect(ordered([chat("first", 1_000), chat("second", 2_000)])).toEqual(["second", "first"])
   })
 })
 
@@ -102,20 +129,18 @@ describe("drag positions", () => {
     let order = recordSessionUserInput("a", 2_000)
     order = recordSessionUserInput("b", 1_000)
     const chats = [chat("a", 0), chat("b", 0), chat("untouched", 10_000)]
-    // Without a position an unranked session sorts after every ranked one, so
-    // only an explicit drop can place it above `a`.
-    expect(ordered(chats, order)).toEqual(["b", "a", "untouched"])
-    order = rankSessionAt(order, ["a", "b", "untouched"], "untouched", "a", false)
     expect(ordered(chats, order)).toEqual(["untouched", "a", "b"])
+    order = rankSessionAt(order, ordered(chats, order), "untouched", "a", true)
+    expect(ordered(chats, order)).toEqual(["a", "untouched", "b"])
   })
 
-  it("keeps a later submission ahead of a manual position", () => {
+  it("preserves explicit drag positions across submissions", () => {
     let order = recordSessionUserInput("a", 1_000)
     order = recordSessionUserInput("b", 2_000)
-    order = rankSessionAt(order, ["b", "a"], "b", "a", true)
+    order = commitSessionOrder(rankSessionAt(order, ["b", "a"], "b", "a", true))
     expect(ordered([chat("a", 0), chat("b", 0)], order)).toEqual(["a", "b"])
     order = recordSessionUserInput("b", 3_000)
-    expect(ordered([chat("a", 0), chat("b", 0)], order)).toEqual(["b", "a"])
+    expect(ordered([chat("a", 0), chat("b", 0)], order)).toEqual(["a", "b"])
   })
 
   it("ignores drops that cannot be positioned", () => {

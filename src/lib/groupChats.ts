@@ -21,7 +21,7 @@ const newestCreation = (group: ChatGroup) =>
   group.chats.reduce((newest, chat) => Math.max(newest, typeof chat.createdAt === "number" ? chat.createdAt : 0), 0)
 
 /**
- * Group sessions for the sidebar: pinned first, then by the session's ordering
+ * Group sessions for the sidebar: pinned shortcuts first, then by the session's ordering
  * date (今天 / 昨天 / M月D日), newest day first and newest row first within a day.
  *
  * A session's ordering date is its creation day until the user submits input to
@@ -33,8 +33,8 @@ const newestCreation = (group: ChatGroup) =>
  * Today just because the user touched it.
  */
 export function groupChats(chats: ChatItem[], now: Date, order: SessionOrder = emptySessionOrder): ChatGroup[] {
-  const pinned = sortChats(chats.filter((c) => c.pinned), order)
-  const rest = sortChats(chats.filter((c) => !c.pinned), order)
+  const ordered = sortChats(chats, order)
+  const pinned = ordered.filter((c) => c.pinned)
 
   const today = dayKey(now)
   const yesterday = dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))
@@ -49,7 +49,7 @@ export function groupChats(chats: ChatItem[], now: Date, order: SessionOrder = e
     return formatter.format(date)
   }
   const byDay = new Map<string, ChatGroup>()
-  for (const c of rest) {
+  for (const c of ordered) {
     const date = new Date(sessionSortTime(c, order))
     const key = dayKey(date)
     const bucket = byDay.get(key)
@@ -65,7 +65,7 @@ export function groupChats(chats: ChatItem[], now: Date, order: SessionOrder = e
 }
 
 /**
- * Group sessions by their authoritative Project: pinned first, then one group
+ * Group sessions by their authoritative Project: pinned shortcuts first, then one group
  * per Project (label resolved from the Project store by the caller), with
  * unassigned sessions falling into a trailing "未分配" group. Within a group,
  * the user's drag position wins, then newest user input first.
@@ -79,11 +79,11 @@ export function groupChatsByProject(
   resolveLabel: (projectId: string | null) => string,
   order: SessionOrder = emptySessionOrder,
 ): ChatGroup[] {
-  const pinned = sortChats(chats.filter((c) => c.pinned), order)
-  const rest = sortChats(chats.filter((c) => !c.pinned), order)
+  const ordered = sortChats(chats, order)
+  const pinned = ordered.filter((c) => c.pinned)
 
   const byProject = new Map<string, ChatGroup>()
-  for (const c of rest) {
+  for (const c of ordered) {
     const raw = c.config?.projectId?.trim()
     const key = raw || NO_PROJECT_GROUP_KEY
     const bucket = byProject.get(key)
