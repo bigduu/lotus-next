@@ -1,4 +1,4 @@
-import { Bell, Blocks, BookOpen, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
+import { Bell, Blocks, BookOpen, ChevronsDownUp, ChevronsUpDown, CalendarClock, ChartNoAxesCombined, Cpu, Database, FileText, Gauge, Globe, Monitor, Network, Plug, RotateCw, Search, Settings2, Share2, ShieldCheck, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { ADVANCED_ONLY_SETTINGS_TABS, experienceModeStore } from "@shared/store/experienceModeState"
@@ -64,6 +64,14 @@ const groups = [
 ] as const
 
 type Tab = (typeof groups)[number]["tabs"][number]
+const foldedKey = "lotus.settings.folded-groups.v1"
+function foldedGroups() {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(foldedKey) ?? "[]")
+    if (Array.isArray(saved)) return new Set(groups.map((group) => group.label).filter((key) => saved.includes(key)))
+  } catch { /* Local preferences are optional. */ }
+  return new Set<(typeof groups)[number]["label"]>()
+}
 const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "")
 
 const renderTab: Record<SettingsTab, (owner: boolean, onModelReady: (() => void) | undefined, choose: (tab: SettingsTab) => void) => JSX.Element> = {
@@ -106,6 +114,20 @@ export function SettingsPage(props: {
   const visible = createMemo(() => authorized().map((group) => ({
     ...group, tabs: group.tabs.filter((tab) => !gated(tab)),
   })).filter((group) => group.tabs.length))
+  const [folded, setFolded] = createSignal(foldedGroups())
+  const allFolded = () => visible().every((group) => folded().has(group.label))
+  const foldLabel = () => text(allFolded() ? "settings_unfold_groups" : "settings_fold_groups")
+  const saveFolded = (next: ReturnType<typeof foldedGroups>) => {
+    setFolded(next)
+    try { localStorage.setItem(foldedKey, JSON.stringify([...next])) } catch { /* Keep the view state. */ }
+  }
+  const reveal = (id: SettingsTab) => {
+    const group = authorized().find((group) => group.tabs.some((tab) => tab.id === id))
+    if (!group || !folded().has(group.label)) return
+    const next = new Set(folded())
+    next.delete(group.label)
+    saveFolded(next)
+  }
   const tabs = createMemo(() => authorized().flatMap((group) => group.tabs))
   const current = () => tabs().find((entry) => entry.id === props.tab) ?? groups[0].tabs[0]
   const scope = (tab: Tab) => text(`settings_scope_${props.ownerAccess ? settingsScopes[tab.id] : "device"}`)
@@ -139,6 +161,7 @@ export function SettingsPage(props: {
     if (!next) return
     const filtered = Boolean(query()) || gated(next)
     if (gated(next)) experienceModeStore.getState().setMode("advanced")
+    reveal(next.id)
     setQuery("")
     props.onTabChange(next.id)
     if (filtered) requestAnimationFrame(() => {
@@ -148,7 +171,10 @@ export function SettingsPage(props: {
       }
     })
   }
-  createEffect(() => current().id, () => { content.scrollTop = 0 })
+  createEffect(() => current().id, (id) => {
+    content.scrollTop = 0
+    reveal(id)
+  })
 
   return (
     <div class="settings-layout">
@@ -170,7 +196,15 @@ export function SettingsPage(props: {
                 else if (first) choose(first.id)
               }
             }} />
-          <Show when={query()}>
+          <Show when={query()} fallback={
+            <button type="button" class="hidden size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent md:flex"
+              title={foldLabel()} aria-label={foldLabel()}
+              onClick={() => saveFolded(allFolded() ? new Set() : new Set(visible().map((group) => group.label)))}>
+              <Show when={allFolded()} fallback={<ChevronsDownUp aria-hidden="true" class="size-4" />}>
+                <ChevronsUpDown aria-hidden="true" class="size-4" />
+              </Show>
+            </button>
+          }>
             <button type="button" class="flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-accent"
               aria-label={text("clear_search_b6f00afa")} onClick={clear}><X class="size-4" aria-hidden="true" /></button>
           </Show>
@@ -186,8 +220,19 @@ export function SettingsPage(props: {
         </div>
         <nav aria-label={text("system_settings_68ea5dd4")} class="settings-nav">
           <Show when={!matches().length}><p role="status" class="p-3 text-sm text-muted-foreground">{text("no_matching_options_e4a57cc0")}</p></Show>
-          <For each={matches()}>{(group) => <details open class="settings-nav-group">
-            <summary><h3 class="settings-nav-heading">{text(group.label)}</h3></summary>
+          <For each={matches()}>{(group) => <details open={!!normalized() || !folded().has(group.label)} class="settings-nav-group">
+            <summary onClick={(event) => {
+              if (normalized()) return
+              event.preventDefault()
+              const next = new Set(folded())
+              if (next.has(group.label)) next.delete(group.label)
+              else next.add(group.label)
+              saveFolded(next)
+            }}>
+              <h3 class="settings-nav-heading">
+                <Dynamic component={group.tabs[0]!.icon} class="size-4 shrink-0" aria-hidden="true" />{text(group.label)}
+              </h3>
+            </summary>
             <div class="settings-nav-links">
               <For each={group.tabs}>{(tab) => (
                 <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item"

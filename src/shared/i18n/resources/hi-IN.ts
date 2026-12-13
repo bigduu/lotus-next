@@ -33,6 +33,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     settings_group_safety: "अनुमतियाँ और गोपनीयता",
     settings_group_runtime: "रनटाइम",
     settings_group_data: "डेटा और उपयोग",
+    settings_fold_groups: "सभी श्रेणियाँ समेटें",
+    settings_unfold_groups: "सभी श्रेणियाँ खोलें",
     home_describe_task: "काम का विवरण लिखें",
     blank_session_b3d1db15: "खाली सत्र",
     start_from_scratch_with_the_default_assistant_and_an_em_6ccce42b: "डिफ़ॉल्ट सहायक और खाली संदेश से शुरुआत करें।",

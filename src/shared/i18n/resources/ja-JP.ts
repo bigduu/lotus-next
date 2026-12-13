@@ -33,6 +33,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     settings_group_safety: "権限とプライバシー",
     settings_group_runtime: "実行環境",
     settings_group_data: "データと使用状況",
+    settings_fold_groups: "すべてのカテゴリを閉じる",
+    settings_unfold_groups: "すべてのカテゴリを開く",
     home_describe_task: "タスクを直接入力",
     blank_session_b3d1db15: "空のセッション",
     start_from_scratch_with_the_default_assistant_and_an_em_6ccce42b: "既定のアシスタントと空の入力欄で始めます。",

@@ -877,6 +877,8 @@ export const uiZhCn = {
   "settings_group_tasks": "任务与记忆",
   "settings_group_runtime": "运行环境",
   "settings_group_data": "数据与统计",
+  "settings_fold_groups": "收起所有分类",
+  "settings_unfold_groups": "展开所有分类",
   "home_describe_task": "直接描述任务",
   "message_action_interject": "插话",
   "message_action_send": "发送消息",

@@ -33,6 +33,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     settings_group_safety: "權限與隱私",
     settings_group_runtime: "執行環境",
     settings_group_data: "資料與統計",
+    settings_fold_groups: "收合所有分類",
+    settings_unfold_groups: "展開所有分類",
     home_describe_task: "直接描述任務",
     blank_session_b3d1db15: "空白工作階段",
     start_from_scratch_with_the_default_assistant_and_an_em_6ccce42b: "使用預設助理，從空白輸入框開始。",

@@ -877,6 +877,8 @@ export const uiEnUs = {
   "settings_group_tasks": "Tasks & memory",
   "settings_group_runtime": "Runtime",
   "settings_group_data": "Data & usage",
+  "settings_fold_groups": "Collapse all categories",
+  "settings_unfold_groups": "Expand all categories",
   "home_describe_task": "Describe your task",
   "message_action_interject": "Interject",
   "message_action_send": "Send message",

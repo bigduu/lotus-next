@@ -1974,7 +1974,17 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               }} />}
           </Show>
           <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
-            <p class="chat-column break-all px-2 text-xs text-muted-foreground">{text("project_creation_directory", { path: path() })}</p>
+            <div class="chat-column px-2 pb-1 text-xs text-muted-foreground">
+              <Show when={path().length > 36} fallback={<p class="break-all">{text("project_creation_directory", { path: path() })}</p>}>
+                <details class="max-w-full">
+                  <summary title={path()} class="flex w-fit max-w-full cursor-pointer items-center gap-1 rounded-md py-1">
+                    <FolderClosed aria-hidden="true" class="size-3.5 shrink-0" />
+                    <span class="truncate">{text("project_creation_directory", { path: "…/" + path().split(/[\\/]/).filter(Boolean).slice(-2).join("/") })}</span>
+                  </summary>
+                  <code class="block max-h-16 select-text overflow-y-auto break-all">{path()}</code>
+                </details>
+              </Show>
+            </div>
           }</Show>
           <Show when={conversationExport.state()} keyed>{(job) => (
             <div data-conversation-export="" class="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-3"

@@ -71,11 +71,8 @@
 .inspector-files .inspector-body { padding-inline: 0; }
 .inspector-content [data-actor-snapshot-panel] { margin-block: .625rem; }
 .inspector-content [data-actor-snapshot-panel] > :first-child { padding: 0; }
-.inspector-content [data-actor-tree] > :first-child { padding: 0; }
-.inspector-content [data-actor-tree] > :first-child > span:first-child { display: none; }
 .inspector-content [data-actor-tree-scroll] { max-height: min(16rem, 32dvh); }
 .inspector-content [data-actor-id] { border: 0; border-radius: .625rem; }
-.inspector-content [data-actor-id]:not(:hover, [aria-selected=true]) { color: var(--foreground); }
 .inspector-content > details[open] { padding-block-end: .75rem; }
 
 @media (pointer: coarse) {

@@ -39,7 +39,11 @@ export function ActorSnapshotPanel(props: {
           aria-expanded={collapsed() ? "false" : "true"} aria-controls={treeId} title={text("actor_saved_state")}
           onClick={() => setCollapsed((value) => !value)}>
           {text("agent_structure_4cf93237")}
-          <span class="ml-auto truncate text-xs font-normal text-muted-foreground">{text("actor_saved_state")}</span>
+          <span class="ml-auto truncate text-xs font-normal text-muted-foreground">
+            <Show when={tree().needsSnapshot} fallback={text("actor_saved_state")}>
+              <span role="status">{text("syncing_954ec984")}</span>
+            </Show>
+          </span>
         </button>
         <div class="flex shrink-0 items-center gap-1">
           <Show when={rootId()}>
@@ -55,7 +59,7 @@ export function ActorSnapshotPanel(props: {
       </div>
       <div id={treeId} hidden={collapsed()}>
         <Show when={rootId()} keyed fallback={<p class="px-3 py-4 text-sm text-muted-foreground">{text("select_a_root_session_to_load_agent_structure_abe1ec98")}</p>}>
-          {(_root) => <ActorTree topology={tree()} selectedActorId={props.selectedActorId} onSelectActor={props.onSelectActor}
+          {(_root) => <ActorTree externalHeading topology={tree()} selectedActorId={props.selectedActorId} onSelectActor={props.onSelectActor}
             error={state().snapshot ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable} />}
         </Show>
       </div>

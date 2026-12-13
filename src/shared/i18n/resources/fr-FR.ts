@@ -33,6 +33,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     settings_group_safety: "Accès et confidentialité",
     settings_group_runtime: "Environnement",
     settings_group_data: "Données et utilisation",
+    settings_fold_groups: "Replier toutes les catégories",
+    settings_unfold_groups: "Déplier toutes les catégories",
     home_describe_task: "Décrire la tâche",
     blank_session_b3d1db15: "Session vierge",
     start_from_scratch_with_the_default_assistant_and_an_em_6ccce42b: "Commencez avec l’assistant par défaut et un champ de saisie vide.",

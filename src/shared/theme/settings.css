@@ -113,9 +113,12 @@ body[data-vdi-safe="true"] .motion-content-enter { animation: none; }
   border-radius: .5rem;
 }
 .settings-layout summary::-webkit-details-marker { display: none; }
-.settings-nav-group > summary { padding: .375rem .75rem; color: var(--muted-foreground); }
+.settings-nav-group > summary { min-height: 2.25rem; padding: .375rem .75rem; color: var(--muted-foreground); }
 .settings-nav-group > summary:hover { color: var(--foreground); }
-.settings-nav-heading { font-size: .75rem; line-height: 1rem; font-weight: 500; }
+.settings-nav-heading { display: flex; align-items: center; gap: .625rem; font-size: .75rem; line-height: 1rem; font-weight: 500; }
+.settings-nav-group[open] .settings-nav-heading svg { display: none; }
+.settings-nav-group:not([open]) .settings-nav-heading { font-size: .875rem; color: var(--foreground); }
+.settings-nav-group:not([open]) > summary:hover { background: var(--accent); }
 .settings-nav-group > summary::after, .settings-statistics > summary::after, .settings-color-details > summary::after {
   content: "";
   flex: none;

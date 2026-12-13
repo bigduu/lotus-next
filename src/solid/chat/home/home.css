@@ -87,6 +87,9 @@
 .home-suggestion-pick { flex: 1; text-align: start; min-width: 0; }
 .home-suggestion-copy { gap: .625rem; padding: .625rem .75rem; }
 .home-suggestion-kind {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 36%;
   color: var(--muted-foreground);
   font-size: .75rem;
   white-space: nowrap;
