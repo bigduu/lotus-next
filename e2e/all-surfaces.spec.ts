@@ -595,6 +595,9 @@ test("embedded base path owns entry, assets, lazy settings, and return navigatio
   ).toBe(true)
 
   await surface.getByRole("button", { name: "返回聊天" }).click()
+  const discard = surface.getByRole("dialog", { name: "放弃未保存的提供方更改？" })
+  await expect(discard.getByRole("button", { name: "继续编辑" })).toBeFocused()
+  await discard.getByRole("button", { name: "放弃更改" }).click()
   await expect(
     surface.getByRole("textbox", { name: "消息", exact: true }),
   ).toBeVisible()

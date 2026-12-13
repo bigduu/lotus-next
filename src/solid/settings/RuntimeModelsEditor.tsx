@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import { RefreshCw } from "@lucide/solid"
 import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
 import { cn } from "@/lib/utils"
+import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
@@ -28,6 +29,7 @@ export function RuntimeModelsEditor(props: RuntimeModelsEditorProps) {
   const text = createUiText()
   const [query, setQuery] = createSignal("")
   const [custom, setCustom] = createSignal("")
+  watchProviderDraft(() => Boolean(custom().trim()))
   const selected = createMemo(() => new Set(props.value))
   const offered = createMemo(() => {
     const candidates = new Map<string, string>()
