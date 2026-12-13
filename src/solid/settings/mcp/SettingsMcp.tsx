@@ -1,4 +1,4 @@
-import { createSignal, For, Match, onSettled, Show, Switch as Conditions } from "solid-js"
+import { createSignal, createUniqueId, For, Match, onSettled, Show, Switch as Conditions } from "solid-js"
 import { ChevronRight, Pencil, Plus, RefreshCw, Trash2, Upload } from "@lucide/solid"
 import { mcpService, ServerStatus, type McpActionResponse, type McpServer, type McpServerConfig, type TransportConfig } from "@services/mcp"
 import { isMcpImportReflected, McpImportFailure, mcpIdsKey, previewMcpImport } from "@services/mcp/importConfig"
@@ -332,6 +332,7 @@ export function SettingsMcp() {
           <ul class="space-y-2">
             <For each={inventory().servers} keyed={(server: McpServer) => server.id}>
               {(server) => {
+                const nameId = createUniqueId()
                 const isOpen = () => Boolean(expanded()[server().id])
                 const title = () => transportSummary(server().config.transport)
                 const pending = () => connecting() === server().id
@@ -351,39 +352,41 @@ export function SettingsMcp() {
                       </button>
                       <div class="min-w-0 flex-1 basis-52">
                         <div class="flex min-w-0 flex-wrap items-center gap-2">
-                          <span class="truncate text-sm font-medium" title={server().name || server().id}>{server().name || server().id}</span>
+                          <span id={nameId} class="truncate text-sm font-medium" title={server().name || server().id}>{server().name || server().id}</span>
                           <StatusBadge server={server()} connecting={pending()} confirmed={inventory().confirmed} />
                         </div>
                         <div class="truncate text-xs text-muted-foreground" title={title()}>{title()}</div>
                       </div>
-                      <Switch checked={server().enabled} disabled={controlsLocked()}
-                        aria-label={text(server().enabled ? "disable_4e6fd0e2" : "enable_action")}
-                        onCheckedChange={(enabled) => { void rowMutation(server(), enabled ? "enable" : "disable") }} />
-                      <button type="button" onClick={() => void rowMutation(server(), "refresh")}
-                        disabled={controlsLocked() || !server().enabled} aria-label={text("refresh_tools_6fd87b32")}
-                        title={text(server().enabled ? "reload_tools_551274c1" : "enable_the_server_first_d7458d83")}
-                        class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40">
-                        <RefreshCw class={cn("size-3.5", refreshing() === server().id && "animate-spin")} />
-                      </button>
-                      <button type="button" disabled={controlsLocked()}
-                        onClick={() => {
-                          const current = server()
-                          setForm({ mode: "edit", initial: { ...current.config, name: current.config.name ?? current.name, enabled: current.enabled } })
-                        }}
-                        aria-label={text("edit_05183656")} class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40">
-                        <Pencil class="size-3.5" />
-                      </button>
-                      <button type="button" disabled={controlsLocked()}
-                        onClick={() => { setDeleteError(null); setDeleting(server()) }}
-                        aria-label={text("delete_2f9daa82")} class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40">
-                        <Trash2 class="size-3.5" />
-                      </button>
+                      <div class="ml-auto flex items-center gap-2">
+                        <Switch checked={server().enabled} disabled={controlsLocked()}
+                          aria-label={text(server().enabled ? "disable_4e6fd0e2" : "enable_action")}
+                          onCheckedChange={(enabled) => { void rowMutation(server(), enabled ? "enable" : "disable") }} />
+                        <button type="button" onClick={() => void rowMutation(server(), "refresh")}
+                          disabled={controlsLocked() || !server().enabled} aria-label={text("refresh_tools_6fd87b32")}
+                          title={text(server().enabled ? "reload_tools_551274c1" : "enable_the_server_first_d7458d83")}
+                          class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40">
+                          <RefreshCw class={cn("size-3.5", refreshing() === server().id && "animate-spin")} />
+                        </button>
+                        <button type="button" disabled={controlsLocked()}
+                          onClick={() => {
+                            const current = server()
+                            setForm({ mode: "edit", initial: { ...current.config, name: current.config.name ?? current.name, enabled: current.enabled } })
+                          }}
+                          aria-label={text("edit_05183656")} class="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40">
+                          <Pencil class="size-3.5" />
+                        </button>
+                        <button type="button" disabled={controlsLocked()}
+                          onClick={() => { setDeleteError(null); setDeleting(server()) }}
+                          aria-label={text("delete_2f9daa82")} class="shrink-0 rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40">
+                          <Trash2 class="size-3.5" />
+                        </button>
+                      </div>
                     </div>
                     <Show when={canReconnect(server()) || hint()}>
-                      <div class="mt-2 flex flex-wrap items-center gap-2">
+                      <div class="mt-2 flex flex-wrap items-center justify-end gap-2">
                         <Show when={hint()}>{(key) => <p class="min-w-0 flex-1 basis-48 text-xs text-destructive">{text(key())}</p>}</Show>
                         <Show when={canReconnect(server())}>
-                          <Button type="button" variant="secondary" size="sm" disabled={controlsLocked()}
+                          <Button type="button" variant="secondary" size="sm" aria-describedby={nameId} disabled={controlsLocked()}
                             onClick={() => void rowMutation(server(), "reconnect")}>{text("mcp_reconnect")}</Button>
                         </Show>
                       </div>
