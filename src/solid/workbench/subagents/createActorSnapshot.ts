@@ -294,5 +294,11 @@ export function createActorSnapshot(
       rootId: id, snapshot: null, loading: active() && id !== null, error: null, retryable: false, gapReason: null, gapActorId: null,
     }
   })
-  return { state: visible, authorizedActor, refresh }
+  // Without a confirmed tree the error alert owns recovery, including
+  // whether a retry is allowed. A stale but usable tree keeps its toolbar.
+  const showRefresh = () => {
+    const { rootId, snapshot, error } = visible()
+    return !!rootId && (!!snapshot || !error)
+  }
+  return { state: visible, authorizedActor, refresh, showRefresh }
 }
