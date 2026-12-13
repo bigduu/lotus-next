@@ -448,3 +448,18 @@ it("retains the last adopted context after an assignment stops without presentin
   expect(document.querySelector('[data-testid="project-work-context-pending"]')?.textContent).toContain("Project revision 2")
   expect(document.querySelector('[data-testid="project-work-details"]')?.textContent).not.toContain("owner-session")
 })
+
+it("opens a manager's Inspector link on the current Project board and lets the user close it", async () => {
+  await view.update({ ownerAccess: true, project, initialTicketId: "work-2" })
+  await settle()
+  const detail = document.querySelector<HTMLElement>("[data-project-work-task-detail]")
+  expect(detail?.getAttribute("aria-label")).toBe("Work 2")
+  await settle(() => detail?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+  expect(document.querySelector("[data-project-work-task-detail]")).toBeNull()
+})
+
+it("does not substitute a different card when the Inspector selection has disappeared", async () => {
+  await view.update({ ownerAccess: true, project, initialTicketId: "removed" })
+  await settle()
+  expect(document.querySelector("[data-project-work-task-detail]")).toBeNull()
+})

@@ -37,6 +37,7 @@ export interface ProjectWorkBoardProps {
   ownerAccess: boolean
   controls?: ProjectWorkBoardControls
   onOpenSession?: OpenWorkSession
+  initialTicketId?: string
   executionSession?: WorkExecutionSession
 }
 
@@ -267,6 +268,16 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       }
     })
   }
+  // A link selects a card only after this Project has loaded its own board.
+  // Refreshing or closing a card must never re-open an earlier selection.
+  let handledInitialTicket = false
+  createEffect(page, (loaded) => {
+    if (!loaded || handledInitialTicket) return
+    handledInitialTicket = true
+    const id = props.initialTicketId
+    if (id && props.ownerAccess && loaded.data.project_id === props.project.id &&
+      loaded.data.rows.some((row) => row.ticket.id === id && row.ticket.kind === "work" && !row.ticket.archived)) openDetails(id)
+  })
   const closeDetails = () => {
     const id = selectedId()
     setSelectedId(null)
