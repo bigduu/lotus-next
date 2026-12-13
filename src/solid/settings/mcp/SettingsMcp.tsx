@@ -2,7 +2,7 @@ import { createSignal, createUniqueId, For, Match, onSettled, Show, Switch as Co
 import { ChevronRight, Pencil, Plus, RefreshCw, Trash2, Upload } from "@lucide/solid"
 import { mcpService, ServerStatus, type McpActionResponse, type McpServer, type McpServerConfig, type TransportConfig } from "@services/mcp"
 import { isMcpImportReflected, McpImportFailure, mcpIdsKey, previewMcpImport } from "@services/mcp/importConfig"
-import { MCP_SERVER_ID_PATTERN, type McpImportRequest } from "@services/mcp/types"
+import { isMcpServerPathId, type McpImportRequest } from "@services/mcp/types"
 import { cn } from "@/lib/utils"
 import { createUiText } from "../../shell/uiText"
 import { Badge } from "../../ui/badge"
@@ -30,7 +30,7 @@ function transportSummary(transport: TransportConfig): string {
 
 function canReconnect(server: McpServer) {
   const status = server.runtime?.status
-  return server.enabled && MCP_SERVER_ID_PATTERN.test(server.id) && (status == null ||
+  return server.enabled && isMcpServerPathId(server.id) && (status == null ||
     status === ServerStatus.Stopped || status === ServerStatus.Error || status === ServerStatus.Degraded)
 }
 

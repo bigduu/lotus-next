@@ -95,7 +95,7 @@ test("enabled MCP without connection history can reconnect and reports only veri
   await installArtifactRuntime(page, {
     ...standaloneScenario, entryUrl, origin: new URL(entryUrl).origin,
   }, [], { serveStaticFromLocalServer: true })
-  const idle = { ...server("fixture"), name: "Desktop automation fixture", enabled: true }
+  const idle = { ...server("fixture.desktop"), name: "Desktop automation fixture", enabled: true }
   const writes: string[] = []
   let finish!: () => void
   const pending = new Promise<void>((resolve) => { finish = resolve })
@@ -103,11 +103,11 @@ test("enabled MCP without connection history can reconnect and reports only veri
     servers: [idle, server("off"), { ...server("failed"), enabled: true,
       runtime: { status: "error", last_error: "Timeout error: SECRET_FIXTURE_VALUE" } }],
   } }))
-  await page.route("**/api/v1/mcp/servers/fixture/connect", async (route) => {
+  await page.route("**/api/v1/mcp/servers/fixture.desktop/connect", async (route) => {
     writes.push(route.request().method())
     await pending
     idle.runtime = { status: "ready", tool_count: 1 }
-    await route.fulfill({ json: { server_id: "fixture", message: "Connected" } })
+    await route.fulfill({ json: { server_id: "fixture.desktop", message: "Connected" } })
   })
   await page.goto(entryUrl)
   if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()

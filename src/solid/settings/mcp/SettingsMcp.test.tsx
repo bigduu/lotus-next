@@ -349,3 +349,12 @@ describe("MCP runtime status and reconnect", () => {
     expect(document.body.innerHTML).not.toContain("SECRET")
   })
 })
+
+it("allows an existing dotted server ID to reconnect without relaxing creation rules", async () => {
+  const existing = { ...record("nova.desktop"), enabled: true }
+  get.mockResolvedValue({ servers: [existing] })
+  post.mockResolvedValueOnce({ server_id: existing.id })
+  await mount()
+  await click("重新连接")
+  expect(post).toHaveBeenCalledExactlyOnceWith("mcp/servers/nova.desktop/connect")
+})

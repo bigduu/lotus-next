@@ -3,6 +3,7 @@ import { isMcpRecord, McpImportFailure, readMcpImportResult } from "./importConf
 import {
   createDefaultMcpServerConfig,
   createDefaultRuntimeInfo,
+  isMcpServerPathId,
   DEFAULT_HEALTHCHECK_INTERVAL_MS,
   DEFAULT_REQUEST_TIMEOUT_MS,
   DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
@@ -20,6 +21,11 @@ import {
   type ToolListResponse,
   type TransportConfig,
 } from "./types";
+
+function serverPath(id: string) {
+  if (!isMcpServerPathId(id)) throw new Error("Invalid MCP server path");
+  return `mcp/servers/${encodeURIComponent(id)}`;
+}
 
 const parseStatus = (value: unknown): ServerStatus => {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -308,27 +314,27 @@ export class McpService {
       ...config,
       id: serverId,
     };
-    return apiClient.put<McpActionResponse>(`mcp/servers/${serverId}`, payload);
+    return apiClient.put<McpActionResponse>(serverPath(serverId), payload);
   }
 
   async deleteServer(serverId: string): Promise<McpActionResponse> {
-    return apiClient.delete<McpActionResponse>(`mcp/servers/${serverId}`);
+    return apiClient.delete<McpActionResponse>(serverPath(serverId));
   }
 
   async connectServer(serverId: string): Promise<McpActionResponse> {
-    return apiClient.post<McpActionResponse>(`mcp/servers/${serverId}/connect`);
+    return apiClient.post<McpActionResponse>(`${serverPath(serverId)}/connect`);
   }
 
   async disconnectServer(serverId: string): Promise<McpActionResponse> {
-    return apiClient.post<McpActionResponse>(`mcp/servers/${serverId}/disconnect`);
+    return apiClient.post<McpActionResponse>(`${serverPath(serverId)}/disconnect`);
   }
 
   async refreshTools(serverId: string): Promise<McpActionResponse> {
-    return apiClient.post<McpActionResponse>(`mcp/servers/${serverId}/refresh`);
+    return apiClient.post<McpActionResponse>(`${serverPath(serverId)}/refresh`);
   }
 
   async getTools(serverId?: string): Promise<McpToolInfo[]> {
-    const path = serverId ? `mcp/servers/${serverId}/tools` : "mcp/tools";
+    const path = serverId === undefined ? "mcp/tools" : `${serverPath(serverId)}/tools`;
     const response = await apiClient.get<ToolListResponse>(path);
     const rawTools = Array.isArray(response.tools) ? response.tools : [];
     return rawTools
