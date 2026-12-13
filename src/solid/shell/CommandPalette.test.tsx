@@ -8,7 +8,7 @@ import { CommandPalette } from "./CommandPalette"
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  return { MessageSquare: Icon, Plus: Icon, Search: Icon, Settings: Icon }
+  return { MessageSquare: Icon, MessagesSquare: Icon, Plus: Icon, Search: Icon, Settings: Icon }
 })
 
 // Browser tests own the real Kobalte portal, backdrop, and focus lifecycle.
@@ -113,6 +113,48 @@ describe("CommandPalette session scope", () => {
     search("唯一")
     expect(options()).toEqual(["唯一 late result"])
     expect(readTail).toHaveBeenCalled()
+  })
+
+  it("reserves both result types for late exact titles and drops rooms when access changes", () => {
+    const onSelect = vi.fn()
+    const member = { id: "reader", name: "Reviewer", role: "review" }
+    const room = (group_id: string, title: string) => ({ group_id, title, member, can_add_members: false,
+      local_members: [{ member_id: member.id, session_id: "origin", session_birth: "old" }] })
+    const origin = { ...chat("origin", "Private"), createdAtExact: "new" }
+    origin.config.projectId = "other"
+    const view = palette({
+      chats: [origin, ...Array.from({ length: 60 }, (_, i) => chat(String(i), `Report ${i}`)), chat("same", "Report")],
+      discussions: {
+        bindings: [...Array.from({ length: 60 }, (_, i) => room(String(i), `Report ${i}`)), room("same", "Report")],
+        onSelect, projectName: () => "Reused origin",
+      },
+    })
+    search("report")
+    expect(options()).toHaveLength(50)
+    expect(options()[0]).toBe("Report" + uiText("session_a6328025"))
+    expect(options()[1]).toBe("Report" + uiText("discussion_title"))
+    press("ArrowDown")
+    expect(active()?.textContent).toBe(options()[1])
+    view.update({ discussions: undefined })
+    expect(options().every(label => !label?.includes(uiText("discussion_title")))).toBe(true)
+    press("Enter")
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it("tracks the displayed order when typing promotes an existing exact result", () => {
+    const onSelect = vi.fn()
+    palette({ chats: [chat("partial", "Report 1"), chat("exact", "Report")], onSelect })
+    search("rep")
+    expect(options()).toEqual(["Report 1", "Report"])
+    search("report")
+    expect(options()).toEqual(["Report", "Report 1"])
+    expect(active()?.textContent).toBe("Report")
+    press("ArrowDown")
+    expect(active()?.textContent).toBe("Report 1")
+    press("ArrowUp")
+    expect(input().getAttribute("aria-activedescendant")).toBe(active()?.id)
+    press("Enter")
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith("exact")
   })
 
   it("uses Command navigation without looping and picks the current live result", () => {

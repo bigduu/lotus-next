@@ -812,6 +812,24 @@ describe("Sidebar project grouping", () => {
     expect(container.textContent).toContain("展开 39 个")
   })
 
+  it("reserves exact titles and IDs in one page across Projects, including after clearing", () => {
+    const chats = Array.from({ length: 70 }, (_, index) => projectChat(`prefix-${index}`, "p1", {
+      title: `Investigation ${index}`, createdAt: 100000 - index,
+    }))
+    render({ chats: [...chats, projectChat("exact", "p2", { title: "Investigation", createdAt: 2 }),
+      projectChat("investigation", "p2", { title: "Other", createdAt: 1 })] })
+    run(() => buttonByLabel("切换为项目视图").click())
+    search(" INVESTIGATION ")
+    expect(renderedSessions(container)).toHaveLength(50)
+    expect(row("exact")).not.toBeNull()
+    expect(row("investigation")).not.toBeNull()
+    click("显示更多结果")
+    expect(renderedSessions(container)).toHaveLength(72)
+    search("")
+    search("investigation")
+    expect(renderedSessions(container)).toHaveLength(50)
+  })
+
   it("reveals all matching sessions during search in project mode", () => {
     render({
       chats: Array.from({ length: 9 }, (_, index) =>

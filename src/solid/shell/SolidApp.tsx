@@ -2393,6 +2393,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </DialogContent>
         </Dialog>}>
           <CommandPalette chats={chat.chats} onClose={closePalette}
+            discussions={supportsDiscussions() ? {
+              bindings: discussionBindings(),
+              projectName: id => projects()[id]?.name,
+              onSelect: id => runChatCommand(() => {
+                const binding = discussionBindings().find(entry => entry.group_id === id)
+                if (binding) openDiscussion(binding)
+              }),
+            } : undefined}
             onNewChat={() => runChatCommand(() => { dismissSidebar(); newGlobalChat() })}
             onSelect={(id) => runChatCommand(() => { setSidebarOpen(false); void select(id).catch(openError) })}
             onSettings={openSettings}

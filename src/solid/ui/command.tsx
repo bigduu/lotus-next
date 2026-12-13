@@ -8,6 +8,7 @@ interface CommandOption {
   id: string
   value: Accessor<string>
   terms: Accessor<readonly string[]>
+  position: Accessor<number | undefined>
   disabled: Accessor<boolean>
   node: Accessor<HTMLDivElement | undefined>
   choose: () => void
@@ -48,6 +49,10 @@ function Command(props: CommandProps) {
       if (!search) return true
       return [option.value(), ...option.terms()].some((text) => text.toLocaleLowerCase().includes(search))
     }).sort((left, right) => {
+      // A keyed list can reorder without registering any new options.
+      const a = left.position()
+      const b = right.position()
+      if (a !== undefined && b !== undefined) return a - b
       const first = left.node()
       const second = right.node()
       if (!first || !second) return 0
@@ -208,6 +213,7 @@ function CommandList(props: CommandListProps) {
 type CommandItemProps = Omit<ComponentProps<"div">, "onSelect"> & {
   value: string
   keywords?: readonly string[]
+  position?: number
   disabled?: boolean
   onSelect?: (value: string) => void
 }
@@ -220,6 +226,7 @@ function CommandItem(props: CommandItemProps) {
     id,
     value: () => props.value,
     terms: () => props.keywords ?? [],
+    position: () => props.position,
     disabled: () => props.disabled ?? false,
     node,
     choose: () => { if (!props.disabled) props.onSelect?.(props.value) },
@@ -238,7 +245,7 @@ function CommandItem(props: CommandItemProps) {
       data-slot="command-item"
       hidden={!command.isVisible(option)}
       class={cn("relative flex cursor-default select-none items-center outline-none data-[selected=true]:bg-accent data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50", props.class)}
-      {...omit(props, "ref", "id", "class", "value", "keywords", "disabled", "onSelect", "onClick", "onPointerMove")}
+      {...omit(props, "ref", "id", "class", "value", "keywords", "position", "disabled", "onSelect", "onClick", "onPointerMove")}
       onClick={(event) => {
         const handler = props.onClick
         if (typeof handler === "function") handler(event)
