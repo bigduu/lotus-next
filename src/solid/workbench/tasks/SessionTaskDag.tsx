@@ -23,7 +23,7 @@ const STATUS_STYLE = {
   blocked: { label: "session_task_dag_blocked", color: "text-destructive" },
 } as const
 
-function TaskStatus(props: { status: TaskItem["status"] }) {
+function TaskStatus(props: { status: TaskItem["status"]; pulse?: boolean }) {
   const text = createUiText()
   const current = () => STATUS_STYLE[props.status] ?? STATUS_STYLE.pending
   let checkmark: SVGSVGElement | undefined
@@ -44,7 +44,7 @@ function TaskStatus(props: { status: TaskItem["status"] }) {
     <span class={cn("inline-flex shrink-0 items-center gap-1.5 text-xs font-medium", current().color)}>
       <span class="inline-flex size-3 shrink-0 items-center justify-center" aria-hidden="true">
         <Show when={props.status === "completed"}
-          fallback={props.status === "in_progress" ? <span class="activity-pulse" /> :
+          fallback={props.status === "in_progress" && props.pulse ? <span class="activity-pulse" /> :
             <span class="size-1.5 rounded-full" style={{ "background-color": "currentColor" }} />}>
           <Check ref={(element) => { checkmark = element }} class="size-3" strokeWidth={2.5} />
         </Show>
@@ -109,6 +109,7 @@ function TaskDagDetails(props: { task: TaskItem; items: readonly TaskItem[]; id:
 function TaskNode(props: {
   task: TaskItem
   selected: boolean
+  pulse: boolean
   hasChildren: boolean
   detailId: string
   style?: JSX.CSSProperties
@@ -125,13 +126,15 @@ function TaskNode(props: {
         <span class="line-clamp-2 min-w-0 flex-1 break-words text-[13px] font-medium leading-4">{props.task.description}</span>
         <Show when={props.hasChildren}><ChevronDown class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /></Show>
       </span>
-      <TaskStatus status={props.task.status} />
+      <TaskStatus status={props.task.status} pulse={props.pulse} />
     </button>
   )
 }
 
 export interface SessionTaskDagProps {
   sessionId: string
+  scopeKey?: string | null
+  selections?: Map<string, { id: string; related: boolean }>
   expanded?: boolean
   onToggleExpanded?: () => void
 }
@@ -165,24 +168,30 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
   const parents = createMemo(() => new Set(items().flatMap((item) =>
     item.parent_id && item.parent_id !== item.id ? [item.parent_id] : [],
   )))
-  // Keep structural lines and arrowheads stationary. Limit simultaneous highlights
-  // in wide plans, and only trace the selected branch while inspecting a task.
+  // One running node owns the halo and incoming highlight. Keep every
+  // structural line and arrowhead stationary while the highlight moves.
+  const lead = createMemo(() => selected()?.status === "in_progress" ? selectedId()
+    : visibleItems().find(item => item.status === "in_progress")?.id)
   const flowEdges = createMemo(() => {
-    const active = new Set(visibleItems().filter((item) => item.status === "in_progress").map((item) => item.id))
-    const selected = selectedId()
-    return active.size ? layout()?.edges.filter((edge) =>
-      edge.kind === "dependency" && active.has(edge.to) &&
-      (!selected || edge.from === selected || edge.to === selected),
-    ).slice(0, 3) : []
+    const id = selectedId()
+    const edge = layout()?.edges.find(edge => edge.kind === "dependency" && edge.to === lead()
+      && (!id || edge.from === id || edge.to === id))
+    return edge ? [edge] : []
   })
   const hasStepLines = createMemo(() => layout()?.edges.some((edge) => edge.kind === "step"))
 
-  createEffect(() => props.sessionId, () => {
+  const selectionKey = () => props.scopeKey ?? props.sessionId
+  const remember = (id: string | null, related: boolean) => {
+    if (id) props.selections?.set(selectionKey(), { id, related })
+    else props.selections?.delete(selectionKey())
+  }
+  createEffect(selectionKey, (key) => {
     selectedButton = undefined
     scrollAfterZoom = null
     drag = null
-    setSelectedId(null)
-    setFocusMode(false)
+    const saved = props.selections?.get(key)
+    setSelectedId(saved?.id ?? null)
+    setFocusMode(saved?.related ?? false)
     setSizing("auto")
     setScale(1)
     if (viewport) {
@@ -192,6 +201,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
   })
   createEffect(() => selectedId() !== null && !selected(), (removed) => {
     if (!removed) return
+    remember(null, false)
     selectedButton = undefined
     setSelectedId(null)
     setFocusMode(false)
@@ -260,11 +270,13 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
   const showRelated = (task: TaskItem) => {
     selectedButton = undefined
     scrollAfterZoom = null
+    remember(task.id, true)
     setSelectedId(task.id)
     setFocusMode(true)
     setSizing("auto")
   }
   const showAll = () => {
+    remember(selectedId(), false)
     scrollAfterZoom = null
     setFocusMode(false)
     setSizing("auto")
@@ -277,6 +289,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
       else showAll()
     }
     selectedButton = opening ? element : undefined
+    remember(opening ? task.id : null, focusMode())
     setSelectedId(opening ? task.id : null)
   }
   const close = () => {
@@ -286,6 +299,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
     const fallback = viewport?.isConnected ? viewport : undefined
     if (focusMode()) showAll()
     ;(restored ?? fallback)?.focus()
+    remember(null, false)
     selectedButton = undefined
     setSelectedId(null)
   }
@@ -358,7 +372,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
             <p class="text-xs text-muted-foreground">{text("session_task_dag_cycle")}</p>
             <div class="grid gap-2 sm:grid-cols-2">
               <For each={visibleItems()} keyed={(task) => task.id}>{(task) => (
-                <TaskNode task={task()} selected={selected()?.id === task().id} hasChildren={parents().has(task().id)}
+                <TaskNode task={task()} pulse={lead() === task().id} selected={selected()?.id === task().id} hasChildren={parents().has(task().id)}
                   detailId={detailId} toggle={(element) => toggle(task(), element)} />
               )}</For>
             </div>
@@ -418,7 +432,7 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
                 <For each={visibleItems()} keyed={(item) => item.id}>{(item) => {
                   const position = () => graph().positions.get(item().id)
                   return (
-                    <TaskNode task={item()} selected={selected()?.id === item().id} hasChildren={parents().has(item().id)}
+                    <TaskNode task={item()} pulse={lead() === item().id} selected={selected()?.id === item().id} hasChildren={parents().has(item().id)}
                       detailId={detailId} toggle={(element) => toggle(item(), element)} style={{
                         left: `${position()?.x ?? 0}px`, top: `${position()?.y ?? 0}px`,
                         width: `${graph().nodeWidth}px`, height: `${taskNodeHeight}px`,

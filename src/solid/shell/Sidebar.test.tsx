@@ -29,7 +29,7 @@ vi.mock("./project-drag/SidebarProjectDrag", () => {
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
-    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronRight", "Circle", "CircleDot", "Cog",
+    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronDown", "ChevronRight", "Circle", "CircleDot", "Cog",
     "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]

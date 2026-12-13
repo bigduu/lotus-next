@@ -1,0 +1,58 @@
+.conversation-work {
+  container-type: inline-size;
+  margin: .75rem .75rem .25rem;
+  padding: .25rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: var(--shadow-xs);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.conversation-work button {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: .75rem;
+  gap: .625rem;
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  border-radius: .75rem;
+  transition: background-color var(--motion-normal) var(--motion-ease);
+}
+.conversation-work button:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--accent); }
+.conversation-work button:focus-visible { outline: 2px solid var(--ring); }
+.conversation-work button + button { margin-top: 1px; position: relative; }
+.conversation-work button + button::before {
+  content: "";
+  position: absolute;
+  inset: -1px .75rem auto;
+  border-top: 1px solid var(--border);
+}
+.conversation-work svg { width: .875rem; height: .875rem; flex: none; }
+.conversation-work .work-label { margin: 0 -.375rem 0 .25rem; }
+.work-track {
+  width: 3.25rem;
+  height: .25rem;
+  border-radius: .25rem;
+  overflow: hidden;
+  background: var(--border);
+}
+.work-track span { display: block; height: 100%; background: color-mix(in srgb, var(--activity-tone), #5295f4 72%); }
+.conversation-work[data-quiet] { display: flex; flex-wrap: wrap; border: 0; box-shadow: none; padding: 0; }
+.conversation-work[data-quiet] button { width: auto; max-width: 100%; padding: .5rem; gap: .375rem; font-size: .75rem; }
+.conversation-work[data-quiet] :is(.work-label, .work-stats, .work-track, svg:last-child),
+.conversation-work[data-quiet] button::before { display: none; }
+@container (max-width: 26rem) {
+  .conversation-work :is(.work-label, .work-track) { display: none; }
+}
+@container (max-width: 18rem) {
+  .conversation-work .work-stats { display: none; }
+}
+#chat-panels:has(.conversation-work .activity-pulse) #sidebar-panel .activity-pulse::after,
+#chat-panel .conversation-work [aria-expanded=true] .activity-pulse::after { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .conversation-work button { transition: none; }
+}
+body[data-vdi-safe=true] .conversation-work button { transition: none; }

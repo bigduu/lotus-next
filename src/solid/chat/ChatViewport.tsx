@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
+import type { JSX } from "@solidjs/web"
 import { ArrowDown, CircleHelp, LoaderCircle } from "@lucide/solid"
 import type { SideChatQuote } from "@services/chat/sideChat"
 import { validBackgroundCommandIdentity, type BackgroundCommandRef } from "@services/chat/backgroundCommand"
@@ -53,6 +54,7 @@ export function ChatViewport(props: {
   onForking?: (active: boolean) => void
   canRetryAnswer?: boolean
   onAnswerRetryFocus?: () => void
+  workSummary?: JSX.Element
   attachments?: readonly TimelineAttachment[]
   pageVisible?: boolean
   onOpenActor?: (id: string) => void
@@ -247,7 +249,7 @@ export function ChatViewport(props: {
           if (item.kind === "process") return disclosure.isOpen(key) ? 96 + item.parts.length * 40 : 36
           return item.m.role === "user" ? 112 : 160
         }}
-        preserveOnPrepend
+        preserveOnPrepend keepVisibleRowPosition
         followingLatest={sticky.following()}
         initialContentReady={emptyTranscript() || props.chat.sending || props.pageVisible === false
           ? undefined : savedHistoryContentReady}
@@ -360,6 +362,7 @@ export function ChatViewport(props: {
             <Show when={!wait().yielded && !props.chat.sending && props.chat.streamPhase !== "streaming" && props.chat.streamStatus}>
               <p class="py-1 text-xs text-muted-foreground" role="status">{props.chat.streamStatus}</p>
             </Show>
+            {props.workSummary}
           </div>
         }
       />

@@ -25,6 +25,8 @@
   initial-value: 0px;
 }
 
+[data-conversation-focus] .chat-column { max-width: 46rem; }
+
 @utility chat-column {
   margin-inline: auto;
   width: min(calc(100% - 1.5rem), max(90%, 52rem));
