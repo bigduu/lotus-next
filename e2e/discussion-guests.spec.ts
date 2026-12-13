@@ -50,7 +50,7 @@ test("opens only the guest room, localizes it, and delegates current permissions
       case "/invites":
         expect(request.headers().authorization).toBe("Bearer " + token)
         expect(request.postDataJSON()).toEqual({ permissions: expectedDelegation })
-        return route.fulfill({ status: 201, json: { code: delegated, expires_at: "2026-12-05T04:30:00Z" } })
+        return route.fulfill({ status: 201, json: { code: delegated, expires_at: new Date(Date.now() + 30 * 60_000).toISOString() } })
       case "/messages": {
         expect(request.headers().authorization).toBe("Bearer " + token)
         if (revoked) return route.fulfill({ status: 401, json: {} })

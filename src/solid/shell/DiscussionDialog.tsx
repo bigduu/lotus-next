@@ -18,6 +18,9 @@ import { discussionSessionChoices, eligibleDiscussionSessions } from "./discussi
 const field = "min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 py-1.5 text-sm"
 const label = "grid min-w-0 gap-1.5 text-sm font-medium"
 
+const presets = ["custom", "implementer", "reviewer", "researcher"] as const
+type Preset = typeof presets[number]
+
 type SessionCreation = {
   operationId: string
   request: CreateSessionRequest
@@ -48,7 +51,15 @@ export function DiscussionDialog(props: {
     ? source() === "existing" ? selected() ?? "" : ""
     : selected() ?? sessions().find(entry => entry.id === props.currentSession)?.id ?? sessions()[0]?.id ?? ""
   const [name, setName] = createSignal("")
-  const [role, setRole] = createSignal(props.member?.role ?? "")
+  const [preset, setPreset] = createSignal<Preset>("custom")
+  // Preserve each draft for the lifetime of this dialog, including freeform edits.
+  const [drafts, setDrafts] = createSignal<Partial<Record<Preset, string>>>({ custom: props.member?.role ?? "" })
+  const role = () => drafts()[preset()] ?? ""
+  const setRole = (key: Preset, value: string) => setDrafts(current => ({ ...current, [key]: value }))
+  const choosePreset = (key: Preset) => {
+    setPreset(key)
+    if (key !== "custom" && drafts()[key] === undefined) setRole(key, text(`discussion_preset_${key}_role`))
+  }
   const [title, setTitle] = createSignal("")
   const [wake, setWake] = createSignal(props.autoParticipation)
   const [memberParticipation, setMemberParticipation] = createSignal<boolean>()
@@ -281,8 +292,23 @@ export function DiscussionDialog(props: {
               <Input required placeholder={text("discussion_display_name_example")} maxlength={96} disabled={!!creation()} value={name()} onInput={event => setName(event.currentTarget.value)} />
             </label>
           </Show>
+          <Show when={adding()}>
+            <fieldset class="grid min-w-0 gap-1.5" disabled={bindingAttempted()}>
+              <legend class="mb-1.5 text-sm font-medium">{text("discussion_preset_label")}</legend>
+              <div class="flex flex-wrap gap-1.5">
+                <For each={presets}>{key => (
+                  <Button type="button" size="sm" variant={preset() === key ? "default" : "outline"}
+                    title={text(key === "custom" ? "discussion_role_example" : `discussion_preset_${key}_role`)}
+                    aria-pressed={preset() === key ? "true" : "false"} onClick={() => choosePreset(key)}>
+                    {text(`discussion_preset_${key}`)}
+                  </Button>
+                )}</For>
+              </div>
+              <p class="text-xs text-muted-foreground">{text("discussion_preset_hint")}</p>
+            </fieldset>
+          </Show>
           <label class={label}>{requiredLabel(text("discussion_role"))}
-            <textarea class={field} required placeholder={text("discussion_role_example")} rows={2} maxlength={512} disabled={bindingAttempted()} value={role()} onInput={event => setRole(event.currentTarget.value)} />
+            <textarea class={field} required placeholder={text("discussion_role_example")} rows={2} maxlength={512} disabled={bindingAttempted()} value={role()} onInput={event => setRole(preset(), event.currentTarget.value)} />
           </label>
           <Show when={props.autoParticipation}>
             <label class="flex items-start gap-2 text-sm">
