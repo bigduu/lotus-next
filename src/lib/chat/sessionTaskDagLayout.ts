@@ -4,7 +4,7 @@ export const taskNodeWidth = 188
 export const taskNodeHeight = 80
 const rowGap = 42
 const rowSpacing = taskNodeHeight + rowGap
-const columnSpacing = taskNodeWidth + 14
+const columnGap = 14
 const laneSpacing = 14
 const padding = 12
 
@@ -36,7 +36,16 @@ function rankTasks(ids: readonly string[], edges: readonly TaskEdge[]) {
   return ready.length === ids.length ? ranks : null
 }
 
-export function layoutSessionTaskDag(items: readonly TaskItem[]) {
+/** Keep only direct relationships, in plan order. Do not infer edges across hidden tasks. */
+export function relatedTasks(items: readonly TaskItem[], task: TaskItem) {
+  const ids = new Set(task.depends_on)
+  ids.add(task.id)
+  if (task.parent_id) ids.add(task.parent_id)
+  return items.filter((item) =>
+    ids.has(item.id) || item.parent_id === task.id || item.depends_on?.includes(task.id))
+}
+
+export function layoutSessionTaskDag(items: readonly TaskItem[], availableWidth = Infinity) {
   const ids = items.map((item) => item.id)
   const prerequisites = new Map(items.map((item) => [item.id, new Set(item.depends_on)]))
   const dependencies: TaskEdge[] = []
@@ -80,6 +89,10 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
     row.push(id)
   }
   const maxColumns = rows.reduce((largest, row) => Math.max(largest, row.length), 1)
+  // Use the panel width before scaling text. The same geometry drives cards and ports.
+  const space = availableWidth - padding * 2 - lanesWidth - (maxColumns - 1) * columnGap
+  const nodeWidth = Math.max(124, Math.min(taskNodeWidth, Math.floor(space / maxColumns)))
+  const columnSpacing = nodeWidth + columnGap
   const positions = new Map<string, { x: number; y: number }>()
   rows.forEach((row, rank) => {
     row.forEach((id, column) => positions.set(id, {
@@ -115,13 +128,14 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
     entries.sort((a, b) => a.target - b.target)
     entries.forEach(({ line, start }, index) => {
       const node = positions.get(start ? line.start : line.end)!
-      const x = node.x + 8 + (taskNodeWidth - 16) * (index + 1) / (entries.length + 1)
+      const x = node.x + 8 + (nodeWidth - 16) * (index + 1) / (entries.length + 1)
       if (start) line.x1 = x
       else line.x2 = x
     })
   }
 
   return {
+    nodeWidth,
     positions,
     edges: lines.map((line) => {
       const { edge, laneX, x1, x2 } = line
@@ -142,7 +156,7 @@ export function layoutSessionTaskDag(items: readonly TaskItem[]) {
       const bend = (y1 + y2) / 2
       return { ...edge, path: `M ${x1} ${y1} C ${x1} ${bend}, ${x2} ${bend}, ${x2} ${y2}` }
     }),
-    width: padding * 2 + lanesWidth + taskNodeWidth + (maxColumns - 1) * columnSpacing,
+    width: padding * 2 + lanesWidth + nodeWidth + (maxColumns - 1) * columnSpacing,
     height: padding * 2 + taskNodeHeight + Math.max(0, rows.length - 1) * rowSpacing,
   }
 }

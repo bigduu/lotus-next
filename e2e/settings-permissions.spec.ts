@@ -20,7 +20,7 @@ const labels = {
     settings: "系统设置", menu: "菜单", permissions: "权限",
     summary: "设置新会话的默认权限，并管理工具调用的附加审批规则。",
     newSessions: "新会话默认权限",
-    modes: ["默认", "跳过审批", "自动"],
+    modes: ["按需确认", "仅强制确认", "不再询问"],
     effects: [
       "沿用 Bamboo 的审批策略。危险操作可能需要确认。",
       "跳过常规审批。强制确认规则仍然生效。",

@@ -599,7 +599,7 @@ test("switches from an empty workbench directly to Environment", async ({ page, 
     : open(page)
   await expect(switchToEnvironment).toBeEnabled()
   if (isMobile) {
-    await workbench.getByRole("button", { name: /^Session task DAG/ }).focus()
+    await workbench.getByRole("button", { name: /^Task map/ }).focus()
     await page.keyboard.press("Tab")
     await expect(workbench.getByRole("button", { name: "Open workbench tab", exact: true })).toBeFocused()
     await page.keyboard.press("Tab")

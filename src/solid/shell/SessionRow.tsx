@@ -171,7 +171,7 @@ export function SessionRow(props: {
           if (event.dataTransfer) event.dataTransfer.effectAllowed = "copyMove"
         }}
         onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}
-        style={props.active ? { "box-shadow": "inset 3px 0 var(--sidebar-primary)" } : undefined}
+        style={props.active ? { "box-shadow": "inset 2px 0 var(--sidebar-primary)" } : undefined}
         class={cn(
           "group/row relative mb-0.5 flex select-none items-center rounded-md feedback-motion switch-feedback hover:bg-sidebar-accent",
           props.active && "bg-sidebar-accent text-sidebar-accent-foreground",

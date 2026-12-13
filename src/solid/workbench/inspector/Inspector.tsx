@@ -187,7 +187,7 @@ function InspectorContent(props: InspectorProps) {
           <div class="flex items-center justify-between gap-2">
             <h3 class="inspector-label"><FileDiff aria-hidden="true" />{text("file_changes_4d016b2f")}</h3>
             <Show when={props.onOpenReview}>
-              <button type="button" onClick={() => props.onOpenReview?.()} class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-2 text-xs text-primary hover:bg-accent">Review<ArrowRight class="size-3" /></button>
+              <button type="button" onClick={() => props.onOpenReview?.()} class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-2 text-xs text-primary hover:bg-accent">{text("workbench_review")}<ArrowRight class="size-3" /></button>
             </Show>
           </div>
           <Show when={props.historyStatus}><p role="status" class="text-xs text-muted-foreground">{props.historyStatus}</p></Show>

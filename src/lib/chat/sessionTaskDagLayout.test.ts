@@ -1,12 +1,34 @@
 import { describe, expect, it } from "vitest"
 import type { TaskItem } from "@services/chat/AgentService"
-import { layoutSessionTaskDag, taskNodeWidth } from "./sessionTaskDagLayout"
+import { layoutSessionTaskDag, relatedTasks, taskNodeWidth } from "./sessionTaskDagLayout"
 
 function task(id: string, depends_on: string[] = []): TaskItem {
   return { id, description: id, status: "pending", depends_on, notes: "" }
 }
 
 describe("session task DAG layout", () => {
+  it("uses the same card width for fitting and connecting narrow branches", () => {
+    const tasks = [task("root"), task("a", ["root"]), task("b", ["root"]), task("c", ["root"])]
+    const graph = layoutSessionTaskDag(tasks, 448)!
+    expect(graph.width).toBeLessThanOrEqual(448)
+    expect(graph.nodeWidth).toBe(132)
+    for (const edge of graph.edges) {
+      const endX = Number(edge.path.split(" ").at(-2))
+      expect(endX).toBe(graph.positions.get(edge.to)!.x + graph.nodeWidth / 2)
+    }
+    expect(layoutSessionTaskDag(tasks, 240)!.nodeWidth).toBeGreaterThanOrEqual(124)
+  })
+
+  it("follows parent, steps and dependencies in both directions without drawing shortcuts", () => {
+    const current = { ...task("current", ["before", "unknown"]), parent_id: "parent" }
+    const tasks = [task("parent"), task("start"), task("before", ["start"]), current,
+      { ...task("step"), parent_id: "current" }, task("next", ["current"]), task("last", ["next"])]
+    const visible = relatedTasks(tasks, current)
+    expect(visible.map(item => item.id)).toEqual(["parent", "before", "current", "step", "next"])
+    expect(layoutSessionTaskDag(visible)!.edges).toHaveLength(4)
+    expect(relatedTasks([current], current)).toEqual([current])
+  })
+
   it("places parallel branches below the prerequisite and above their join", () => {
     const layout = layoutSessionTaskDag([
       task("report", ["bamboo", "lotus"]), task("lotus", ["prepare"]), task("prepare"), task("bamboo", ["prepare"]),
