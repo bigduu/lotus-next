@@ -1,4 +1,4 @@
-import { onCleanup } from "solid-js"
+import { createSignal, onCleanup } from "solid-js"
 import { canOpenSettingsTab, settingsScopes, type SettingsTab } from "./settingsSections"
 
 const prefix = "#settings/"
@@ -38,6 +38,9 @@ export function createSettingsHistory(owner: boolean, navigate: (tab: SettingsTa
     })
   }
 
+  // The frame closes immediately, but a saved workbench may only push its
+  // own overlay entry after the browser has returned to the chat URL.
+  const [active, setActive] = createSignal(Boolean(initial))
   let returning = false
   let reopened: SettingsTab | null = null
   const restore = () => {
@@ -45,15 +48,20 @@ export function createSettingsHistory(owner: boolean, navigate: (tab: SettingsTa
     if (reopened) {
       show(reopened)
       reopened = null
-    } else navigate(read())
+    } else {
+      const tab = read()
+      setActive(Boolean(tab))
+      navigate(tab)
+    }
   }
   window.addEventListener("popstate", restore)
   onCleanup(() => window.removeEventListener("popstate", restore))
 
   return {
     initial,
-    active: () => marked() || location.hash.startsWith(prefix),
+    active,
     select(tab: SettingsTab) {
+      setActive(true)
       if (returning) reopened = tab
       else show(tab)
     },
@@ -68,6 +76,7 @@ export function createSettingsHistory(owner: boolean, navigate: (tab: SettingsTa
           history.replaceState(history.state, "", chatUrl())
         }
       })
+      if (!returning) setActive(false)
     },
   }
 }
