@@ -5,10 +5,10 @@
  *
  * - `activity[sessionId]`: when the user last submitted input to that session.
  *   This is the recency key, so a session the user just typed into moves to the
- *   front (and into today's date group) without waiting for a refresh.
+ *   front of Recent without waiting for a refresh.
  * - `ranks[sessionId]`: the explicit position a user set by dragging a row.
- *   Higher renders first. A session without a rank falls back to recency, so
- *   sessions the user never touched keep their previous order.
+ *   A drag orders the entire displayed bucket. New arrivals follow that
+ *   explicit block in recency order until the next drag.
  *
  * A rank is global per session rather than per bucket, so one gesture works in
  * the date view and the project view without duplicating order state. Ordering
@@ -62,7 +62,21 @@ export function parseSessionOrder(raw: string | null): SessionOrder {
   try {
     const value: unknown = JSON.parse(raw ?? "null")
     if (!isRecord(value) || value.version !== 1) return emptyOrder
-    return { version: 1, ranks: readNumbers(value.ranks), activity: readNumbers(value.activity) }
+    const activity = readNumbers(value.activity)
+    const ranks = readNumbers(value.ranks)
+    // Legacy submissions advanced the highest rank by one, even when that
+    // rank was fractional. Only a drag inserted a half-step next to an anchor.
+    // Keep those pairs and positions without a submission, since other old
+    // positions are indistinguishable from automatic promotions.
+    if (value.manualOnly !== true) {
+      const positions = new Set(Object.values(ranks))
+      for (const [id, rank] of Object.entries(ranks)) {
+        if (Object.hasOwn(activity, id) && !positions.has(rank - 0.5) && !positions.has(rank + 0.5)) {
+          delete ranks[id]
+        }
+      }
+    }
+    return { version: 1, ranks, activity }
   } catch {
     return emptyOrder
   }
@@ -80,7 +94,7 @@ function load(): SessionOrder {
 function save(order: SessionOrder): void {
   try {
     if (typeof localStorage === "undefined") return
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(order))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...order, manualOnly: true }))
   } catch {
     // The in-memory snapshot still orders this session's sidebar.
   }
@@ -118,26 +132,10 @@ function storageChanged(event: StorageEvent) {
 /** Current ordering without subscribing; use inside event handlers. */
 export const sessionOrderSnapshot = (): SessionOrder => snapshot
 
-const nextRank = (order: SessionOrder): number => {
-  let top = 0
-  for (const rank of Object.values(order.ranks)) if (rank > top) top = rank
-  return top + 1
-}
-
-/**
- * Record a user's submission: the session becomes the most recent one, which
- * puts it ahead of everything else in its bucket. A stale or duplicated
- * submission for the same session (an older `at`) never reorders anything.
- */
+/** A confirmed submission updates recency without creating or moving a drag position. */
 export function recordSessionUserInput(sessionId: string, at = Date.now()): SessionOrder {
-  if (!validId(sessionId)) return snapshot
-  const previousActivity = snapshot.activity[sessionId] ?? 0
-  if (at < previousActivity) return snapshot
-  return publish({
-    version: 1,
-    activity: { ...snapshot.activity, [sessionId]: Math.max(at, previousActivity) },
-    ranks: { ...snapshot.ranks, [sessionId]: nextRank(snapshot) },
-  })
+  if (!validId(sessionId) || !finite(at) || at <= (snapshot.activity[sessionId] ?? 0)) return snapshot
+  return publish({ ...snapshot, activity: { ...snapshot.activity, [sessionId]: at } })
 }
 
 /**
@@ -185,23 +183,6 @@ export function commitSessionOrder(order: SessionOrder): SessionOrder {
   return publish(order)
 }
 
-/**
- * Order bare session ids with the row rule (rank first, then last submission).
- *
- * The incoming order is the fallback for ids that carry neither, so callers pass
- * the rows in the order they currently render. `rankSessionAt` rebases whatever
- * it is given, so a bucket captured before an await must be re-sorted through
- * this to reflect a submission that landed in the meantime.
- */
-export function sortSessionIds(order: SessionOrder, ids: readonly string[]): string[] {
-  return [...ids].sort((left, right) => {
-    const leftRank = order.ranks[left] ?? Number.NEGATIVE_INFINITY
-    const rightRank = order.ranks[right] ?? Number.NEGATIVE_INFINITY
-    if (leftRank !== rightRank) return leftRank > rightRank ? -1 : 1
-    return (order.activity[right] ?? 0) - (order.activity[left] ?? 0)
-  })
-}
-
 /** Recency key: later wins. */
 export function sessionSortTime(chat: OrderableChat, order: SessionOrder = emptyOrder): number {
   const created = finite(chat.createdAt) ? chat.createdAt : 0
@@ -214,6 +195,8 @@ export function compareSidebarSessions(left: OrderableChat, right: OrderableChat
   const rightRank = order.ranks[right.id] ?? Number.NEGATIVE_INFINITY
   if (leftRank !== rightRank) return leftRank > rightRank ? -1 : 1
   return sessionSortTime(right, order) - sessionSortTime(left, order)
+    || right.createdAt - left.createdAt
+    || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
 }
 
 /** Test/support hook: forget every remembered position and activity time. */

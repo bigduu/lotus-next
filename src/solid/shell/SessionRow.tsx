@@ -37,6 +37,7 @@ export function SidebarUnreadDot(props: { besideIcon?: boolean }) {
 export function SessionRow(props: {
   chat: ChatItem
   priority?: boolean
+  pinnedShortcut?: boolean
   active: boolean
   unread: boolean
   running?: boolean
@@ -151,9 +152,10 @@ export function SessionRow(props: {
       </div>
     )}>
       <div
-        data-sidebar-session={props.priority ? undefined : props.chat.id}
-        data-session-project={props.priority ? undefined : props.projectId}
-        draggable={props.priority || props.selection || props.actionsPending ? "false" : "true"}
+        data-sidebar-session={props.priority || props.pinnedShortcut ? undefined : props.chat.id}
+        data-sidebar-pinned-session={props.pinnedShortcut ? props.chat.id : undefined}
+        data-session-project={props.priority || props.pinnedShortcut ? undefined : props.projectId}
+        draggable={props.priority || props.pinnedShortcut || props.selection || props.actionsPending ? "false" : "true"}
         ref={(row) => row.addEventListener("pointerdown", (event) => {
           dragged = false
           internalPointer = event.target instanceof Element && event.target.closest("[data-sidebar-drag-handle]") !== null

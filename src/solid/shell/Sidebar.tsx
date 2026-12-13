@@ -208,6 +208,13 @@ export function Sidebar(props: Props) {
   const priorityPrefix = `${PRIORITY_KEY}.${encodeURIComponent(getBackendStorageScope())}:`
   const [search, setSearch] = createSignal("")
   let searchInput: HTMLInputElement | undefined
+  const restoreRowFocus = (id: string) => {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body || drawerClosed() || props.suspended) return
+      const trigger = drawer?.querySelector<HTMLButtonElement>(`[data-sidebar-session="${CSS.escape(id)}"] [data-slot="dropdown-menu-trigger"]`)
+      ;(trigger ?? searchInput)?.focus({ preventScroll: true })
+    })
+  }
   let searchComposing = false
   const clearSearch = () => {
     setSearch("")
@@ -484,7 +491,8 @@ export function Sidebar(props: Props) {
     const discussionProject = discussion && [...discussionsByProject()].find(([, bindings]) =>
       bindings.some((binding) => binding.group_id === discussion))?.[0]
     const project = activeManagerProject() ?? discussionProject
-    return groups().find((group) => group.key === project || group.chats.some((chat) => chat.id === props.currentSessionId))
+    return groups().find((group) => group.key !== "__pinned" &&
+      (group.key === project || group.chats.some((chat) => chat.id === props.currentSessionId)))
   })
   // Pinned sessions, when present, precede the five most recent dates.
   const recentGroupCount = () => groups()[0]?.key === "__pinned" ? 6 : 5
@@ -777,8 +785,9 @@ export function Sidebar(props: Props) {
             <SessionRow
               chat={entry()}
               priority={bucket.priority}
+              pinnedShortcut={bucket.disclosureKey === "__pinned"}
               mergeState={mergeStateFor(mergeStates(), sessionProjectId(), entry().config?.workspacePath)}
-              active={!bucket.priority && props.currentSessionId === entry().id}
+              active={!bucket.priority && bucket.disclosureKey !== "__pinned" && props.currentSessionId === entry().id}
               unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
               running={running()}
               activityUnconfirmed={props.activityUnconfirmed}
@@ -800,7 +809,12 @@ export function Sidebar(props: Props) {
                 try { void Promise.resolve(props.onRename(entry().id, title)).catch(props.onError) }
                 catch (error) { props.onError(error) }
               }}
-              onTogglePin={() => props.onTogglePin(entry())}
+              onTogglePin={() => {
+                const chat = entry()
+                // The shortcut and its menu disappear together on unpin.
+                if (bucket.disclosureKey === "__pinned") restoreRowFocus(chat.id)
+                props.onTogglePin(chat)
+              }}
               onRegenerateTitle={() => props.onRegenerateTitle(entry().id)}
               titleGenerating={props.titleGenerating?.(entry().id)}
               onCopySessionId={() => props.onCopySessionId(entry().id)}
@@ -1382,11 +1396,7 @@ export function Sidebar(props: Props) {
             projectName={target.projectId ? props.projects[target.projectId]?.name ?? text("unknown_project_9714067d") : text("unassigned_52496e5a")}
             onClose={() => {
               setCategoryTarget(null)
-              requestAnimationFrame(() => {
-                if (document.activeElement !== document.body || drawerClosed()) return
-                const trigger = drawer?.querySelector<HTMLButtonElement>(`[data-sidebar-session="${CSS.escape(target.id)}"] [data-slot="dropdown-menu-trigger"]`)
-                ;(trigger ?? searchInput)?.focus({ preventScroll: true })
-              })
+              restoreRowFocus(target.id)
             }}
             onView={(category) => {
               setCategoryTarget(null)

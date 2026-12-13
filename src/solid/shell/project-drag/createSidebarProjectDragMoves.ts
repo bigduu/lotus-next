@@ -1,7 +1,7 @@
 import { appStore } from "@shared/store/appStore/state"
 import { getSessionSection, reorderProjectSection, setSessionSection } from "@/lib/projectSidebarPreferences"
 import type { SectionUpdate } from "@/lib/projectSidebarWrites"
-import { commitSessionOrder, rankSessionAt, sessionOrderSnapshot, sortSessionIds } from "@/lib/sidebarSessionOrderState"
+import { commitSessionOrder, compareSidebarSessions, rankSessionAt, sessionOrderSnapshot } from "@/lib/sidebarSessionOrderState"
 import {
   validSidebarDrop, type SidebarDragPickup, type SidebarDragState, type SidebarDropTarget,
 } from "@/lib/workbench/sidebarDrag"
@@ -46,10 +46,15 @@ export function createSidebarProjectDragMoves(options: Options) {
     let ordered = destination
     if (targetId) {
       const latest = sessionOrderSnapshot()
-      const sorted = sortSessionIds(latest, destination)
-      const committed = commitSessionOrder(rankSessionAt(latest, sorted, source.id, targetId, after))
+      // A submission or creation may have landed during the section write.
+      // Reapply the same comparator the sidebar uses, including creation time.
+      const ids = new Set(destination)
+      const rows = current().chats.filter(chat => ids.has(chat.id))
+      const sortedIds = (order: typeof latest) =>
+        rows.sort((a, b) => compareSidebarSessions(a, b, order)).map(chat => chat.id)
+      const committed = commitSessionOrder(rankSessionAt(latest, sortedIds(latest), source.id, targetId, after))
       // The rendered group can still be in recency order until Solid flushes.
-      if (differentSection) ordered = sortSessionIds(committed, destination)
+      if (differentSection) ordered = sortedIds(committed)
     }
     if (differentSection) options.onMovedSection?.(projectId, sectionId, ordered.indexOf(source.id))
     return true
