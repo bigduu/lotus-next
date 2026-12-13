@@ -79,3 +79,26 @@
   .inspector-action { width: 2.75rem; height: 2.75rem; top: .125rem; }
   .inspector-files summary { min-height: 2.75rem; }
 }
+
+[data-context-usage-details] > summary {
+  position: relative;
+  min-height: 3.5rem;
+  padding-bottom: .625rem;
+}
+.context-meter, .usage-split {
+  display: block;
+  border-radius: .5rem;
+  height: .3125rem;
+  overflow: hidden;
+  background: var(--muted);
+}
+.context-meter { position: absolute; inset: auto 0 .625rem 0; }
+.context-meter > span, .usage-split > span {
+  display: block;
+  height: 100%;
+  transition: width var(--motion-normal) var(--motion-ease);
+}
+.usage-split { margin-block: .625rem; background: color-mix(in oklab, var(--primary) 30%, var(--background)); }
+.usage-split > span { background: var(--primary); }
+.usage-summary { margin-bottom: .25rem; }
+.usage-exact summary:hover { color: var(--foreground); }

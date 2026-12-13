@@ -302,7 +302,7 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
     expect(frames.slice(cleanupFrame).some((f) => f.direction === "sent" && f.value.type === "unsubscribe" && f.value.ch === tree)).toBe(false)
     const leaveChatFrame = frames.length
     await page.getByRole("button", { name: "新建会话", exact: true }).click()
-    await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
     await expect.poll(() => frames.slice(leaveChatFrame).some((f) => f.direction === "sent" && f.value.type === "unsubscribe" && f.value.ch === tree)).toBe(true)
     await page.locator(`[data-sidebar-session="${root}"]`).getByRole("button", { name: title, exact: true }).click()
     await page.getByRole("button", { name: "打开侧边面板" }).click()

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from "solid-js"
-import { RefreshCw } from "@lucide/solid"
+import { Network, RefreshCw } from "@lucide/solid"
 import { actorSnapshotTree } from "@services/chat/actorSnapshot"
 import type { ActorTreeData } from "@services/chat/actorTreeView"
 
@@ -38,7 +38,7 @@ export function ActorSnapshotPanel(props: {
         <button type="button" class="inspector-label min-w-0 text-foreground"
           aria-expanded={collapsed() ? "false" : "true"} aria-controls={treeId} title={text("actor_saved_state")}
           onClick={() => setCollapsed((value) => !value)}>
-          {text("agent_structure_4cf93237")}
+          <Network aria-hidden="true" />{text("agent_structure_4cf93237")}
           <span class="ml-auto truncate text-xs font-normal text-muted-foreground">
             <Show when={tree().needsSnapshot} fallback={text("actor_saved_state")}>
               <span role="status">{text("syncing_954ec984")}</span>

@@ -141,6 +141,7 @@ function Disclosure(props: {
   label: string
   detail?: string
   stackedDetail?: boolean
+  dateGroup?: boolean
   disabled?: boolean
   actions?: JSX.Element
   wrapHeader?: (header: JSX.Element) => JSX.Element
@@ -161,7 +162,7 @@ function Disclosure(props: {
           <ChevronRight aria-hidden="true" class={cn("size-3 shrink-0 feedback-motion transition-transform", props.expanded && "rotate-90")} />
           <Show when={props.stackedDetail} fallback={<>
             <span class="truncate">{props.label}</span>
-            <Show when={props.detail}><span class="ml-auto whitespace-nowrap pl-2 font-normal">{props.detail}</span></Show>
+            <Show when={props.detail}><span class={cn("ml-auto whitespace-nowrap pl-2 font-normal", props.dateGroup && props.expanded && "session-count")}>{props.detail}</span></Show>
           </>}>
             <span class="flex min-w-0 flex-col">
               <span class="truncate">{props.label}</span>
@@ -930,7 +931,7 @@ export function Sidebar(props: Props) {
     return (
       <Disclosure label={group().label} expanded={expanded()} disabled={!!query()} onToggle={toggle}
         projectId={project()?.id} projectBusy={props.sections.busy().has(group().key)} contextMenu={context}
-        detail={countLabel()} stackedDetail={discussionCount() > 0}
+        detail={countLabel()} dateGroup={!projectMode()} stackedDetail={discussionCount() > 0}
         wrapHeader={hasProject() ? wrapProjectHeader : undefined}
         actions={<Show when={project()}>{(current) => <>
           <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
@@ -1179,11 +1180,11 @@ export function Sidebar(props: Props) {
             <p role="alert" class="px-2 pb-2 text-sm text-destructive">{supervisorError()}</p>
           </Show>
           <div class="my-1 flex min-w-0 items-center gap-1">
-            <Button id="sidebar-new-session" class="min-w-0 flex-1 gap-2 rounded-xl" onClick={() => {
+            <Button id="sidebar-new-session" variant="outline" class="min-w-0 flex-1 justify-start gap-2 rounded-xl bg-background shadow-xs" onClick={() => {
               props.onNewChat()
               props.onClose()
             }}>
-              <SquarePen class="size-4" /><span class="truncate">{text("new_session_58e21b87")}</span>
+              <SquarePen class="size-4 text-primary" /><span class="truncate">{text("new_session_58e21b87")}</span>
             </Button>
             <Show when={props.discussions}>{navigation => <>
               <Button type="button" variant="ghost" size="icon" class="rounded-xl"
@@ -1235,7 +1236,7 @@ export function Sidebar(props: Props) {
               onCompositionStart={() => { searchComposing = true }} onCompositionEnd={() => { searchComposing = false }}
               onBlur={() => { searchComposing = false }} aria-label={text("search_sessions_feb95554")}
               placeholder={text("search_sessions_feb95554")}
-              class={cn("border-border bg-background py-1.5 pl-8 shadow-none", !props.mobile && props.onOpenPalette && !search() ? "pr-16" : "pr-8")} />
+              class={cn("border-transparent bg-transparent py-1.5 pl-8 shadow-none hover:bg-sidebar-accent focus:bg-background", !props.mobile && props.onOpenPalette && !search() ? "pr-16" : "pr-8")} />
             <Show when={!props.mobile && props.onOpenPalette && !search()}>
               <button type="button" title={text("search_sessions_or_actions_b2a0f9e8")}
                 aria-label={text("search_sessions_or_actions_b2a0f9e8")} aria-keyshortcuts="Meta+k Control+k"

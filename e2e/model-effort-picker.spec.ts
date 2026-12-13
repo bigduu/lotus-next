@@ -2,7 +2,7 @@ import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { expect, test, type Page, type TestInfo } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { modelEffortPicker, selectEffort } from "./support/modelEffortPicker.js"
-import { expectComposerText } from "./support/composer.js"
+import { openHomeTool, expectComposerText } from "./support/composer.js"
 
 const mainId = "all-surface-session"
 const sideId = "model-effort-side-root"
@@ -576,7 +576,7 @@ test("scrolling the model picker keeps the new-session page in place", async ({ 
 
   const home = page.getByTestId("home-dashboard")
   await expect(home).toBeVisible()
-  await home.getByRole("button", { name: "任务模板", exact: true }).click()
+  await openHomeTool(page, "任务模板")
   await home.hover({ position: { x: 40, y: 160 } })
   await page.mouse.wheel(0, 80)
   await expect.poll(() => home.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)

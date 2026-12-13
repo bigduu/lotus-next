@@ -140,7 +140,7 @@ test("129 persistent actors render recursively without expanding the content sub
   await panel.locator('[data-actor-id="actor-0"] [data-actor-toggle]').click()
   await panel.locator('[data-actor-id="actor-8"] [data-actor-toggle]').click()
   await expect(panel.locator(`[data-actor-id="${childId}"]`)).toHaveAttribute("aria-level", "4")
-  await expect(panel.locator("[data-actor-tree-virtual]")).toHaveJSProperty("offsetHeight", 129 * 64)
+  await expect(panel.locator("[data-actor-tree-virtual]")).toHaveJSProperty("offsetHeight", 129 * 54)
   expect(await panel.getByRole("treeitem").count()).toBeLessThan(30)
   expect(reads).toBe(2) // Inline status and Inspector each authorize one read.
   expect(observation.clientFrames.some((value) => frame(value).type === "subscribe" && String(frame(value).ch).startsWith("actor.actor-"))).toBe(false)

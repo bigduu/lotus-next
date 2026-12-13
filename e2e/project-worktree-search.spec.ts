@@ -63,7 +63,7 @@ async function clickSidebar(page: Page, name: string) {
 test("searches next-chat Projects and source checkouts without changing the draft until selection", async ({ page }) => {
   const { observation, writes, inventoryReads } = await fixture(page)
   await clickSidebar(page, "新建会话")
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   await editor(page).fill("Keep this project and checkout draft")
   await revealComposerSettings(page)
 

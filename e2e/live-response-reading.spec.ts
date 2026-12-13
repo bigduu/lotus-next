@@ -99,7 +99,7 @@ test("home-to-chat follows streaming and late layout, pauses for reading, and re
   await expect(input).toBeVisible()
   await page.getByText("Live reading", { exact: true }).first().waitFor()
   await page.getByRole("button", { name: "新建会话", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "开始新任务", exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
   // Home has no message elements; submission mounts them later.
   await expect(page.getByText("开始一段新对话", { exact: true })).toHaveCount(0)
   await input.fill("Please give a long response")

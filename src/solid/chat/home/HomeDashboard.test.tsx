@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { changeLocale } from "@shared/i18n/runtime"
 import { TASK_TEMPLATES, peekPendingTemplatePrompt, setPendingTemplatePrompt } from "@/lib/taskTemplates"
 import type { ChatItem } from "@shared/types/chatMessages"
-import { HomeDashboard } from "./HomeDashboard"
+import { HomeDashboard, type HomeActions } from "./HomeDashboard"
 
 vi.mock("@lucide/solid", () => {
   const icon = () => <svg aria-hidden="true" />
@@ -16,6 +16,7 @@ vi.mock("@lucide/solid", () => {
 })
 
 let dispose: (() => void) | undefined
+let actions: HomeActions | undefined
 let host: HTMLDivElement
 const pick = vi.fn()
 const open = vi.fn()
@@ -35,14 +36,13 @@ afterEach(async () => {
 })
 function render(chats: ChatItem[] = []) {
   dispose?.()
-  dispose = mount(() => <HomeDashboard chats={chats} onOpenSession={open} onPickTemplate={pick} onDescribeTask={describe} />, host)
+  dispose = mount(() => <HomeDashboard registerActions={(value) => { actions = value }} chats={chats} onOpenSession={open} onPickTemplate={pick} onDescribeTask={describe} />, host)
   flush()
 }
 function dispatch(action: () => void) { action(); flush() }
 
 function openTemplates() {
-  const trigger = host.querySelector<HTMLButtonElement>('[data-home-open="templates"]')
-  if (trigger) dispatch(() => trigger.click())
+  if (!host.querySelector("input")) dispatch(() => actions!.open("templates", host))
 }
 function search(query = "no-template-4918") {
   openTemplates()
@@ -166,6 +166,9 @@ it("keeps one suggestion, pauses for focus and retains dismissal across visits",
   vi.useFakeTimers()
   render([{ id: "1", title: "Not duplicated" } as ChatItem])
   const tip = () => host.querySelector<HTMLButtonElement>(".home-suggestion-pick")
+  expect(tip()).toBeNull()
+  expect(actions!.showSuggestions()).toBe(true)
+  dispatch(() => actions!.open("suggestions", host))
   expect(host.querySelectorAll("[data-home-suggestion]")).toHaveLength(1)
   expect(host.querySelector(".home-template, input, .home-history")).toBeNull()
   expect(host.textContent).not.toContain("Not duplicated")
@@ -179,7 +182,8 @@ it("keeps one suggestion, pauses for focus and retains dismissal across visits",
   dispatch(() => host.querySelector<HTMLButtonElement>('[aria-label="隐藏任务建议"]')!.click())
   render()
   expect(tip()).toBeNull()
-  dispatch(() => host.querySelector<HTMLButtonElement>("[data-show-tips]")!.click())
+  expect(actions!.showSuggestions()).toBe(true)
+  dispatch(() => actions!.open("suggestions", host))
   expect(tip()).not.toBeNull()
   expect(pick).not.toHaveBeenCalled()
   expect(peekPendingTemplatePrompt()).toBeNull()

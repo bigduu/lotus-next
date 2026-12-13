@@ -416,29 +416,33 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   }
   await page.getByRole("button", { name: "系统设置", exact: true }).click();
   const settings = settingsSurface(page);
-  await selectSettingsCategory(settings, "model-limits", "模型限额");
+  await selectSettingsCategory(settings, "model-limits", "对话与回复长度");
   const output = settings.getByRole("combobox", { name: "fixture-model 最大输出" });
   const expandOutput = settings.getByRole("button", { name: "展开fixture-model 最大输出选项" });
   const save = settings.getByRole("button", { name: "保存", exact: true });
-  const observedRow = settings.getByRole("row").filter({ hasText: "observed-model" });
+  const observedRow = settings.getByRole("listitem").filter({ hasText: "observed-model" });
   const observedContext = observedRow.getByRole("combobox", { name: "observed-model 上下文窗口" });
   const observedOutput = observedRow.getByRole("combobox", { name: "observed-model 最大输出" });
 
+  const guide = settings.getByText("这些数值有什么用？")
+  await expect(settings.getByText(/兼容回退/)).toBeHidden()
+  await guide.click()
   const fallbackLimits = settings.getByText(/兼容回退/);
   await expect(fallbackLimits).toContainText("475K");
   await expect(fallbackLimits).toContainText("最大输出 自动");
-  await expect(settings.getByRole("combobox", { name: "provider-model 上下文窗口" })).toHaveValue("200K");
-  await expect(settings.getByRole("combobox", { name: "reported-475k 上下文窗口" })).toHaveValue("475K");
-  await expect(settings.getByRole("combobox", { name: "unavailable-model 上下文窗口" })).toHaveValue("—");
+  await guide.click()
+  for (const [model, window] of [["provider-model", "200K"], ["reported-475k", "475K"], ["unavailable-model", "—"]]) {
+    const row = settings.getByRole("listitem").filter({ hasText: model })
+    await expect(row).toContainText(window)
+    await expect(row.getByRole("combobox")).toHaveCount(0)
+  }
   await expect(settings.getByRole("combobox", { name: "fixture-model 上下文窗口" })).toHaveValue("256K");
   await expect(settings.getByText("生效窗口 192K", { exact: true })).toBeVisible();
   await expect(output).toHaveValue("32K");
   await expect(observedRow.getByText("跟随默认")).toBeVisible();
-  await expect(observedContext).toBeDisabled();
-  await expect(observedContext).toHaveValue("475K（回退值）");
-  await expect(observedOutput).toBeDisabled();
-  await expect(observedOutput).toHaveValue("");
-  await expect(observedOutput).toHaveAttribute("placeholder", "自动");
+  await expect(observedRow).toContainText("475K（回退值）")
+  await expect(observedRow.getByRole("combobox")).toHaveCount(0)
+  expect(await settings.locator("[data-settings-model-limits]").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   if (testInfo.project.name === "desktop-chromium") {
     await testInfo.attach("Model limits with automatic and fixed rows", {
       body: await page.screenshot(),
@@ -448,8 +452,11 @@ test("model limits show effective windows and preserve automatic and fixed outpu
 
   await observedRow.getByRole("button", { name: "自定义", exact: true }).click();
   await expect(observedContext).toHaveValue("475K");
+  await expect(observedOutput).toHaveValue("");
+  await expect(observedOutput).toHaveAttribute("placeholder", "自动");
   await expect(observedRow.getByText("当前生效窗口 475K（回退值）", { exact: true })).toBeVisible();
   await observedContext.fill("128K");
+  await expect(observedContext).toHaveAttribute("aria-expanded", "false");
   await save.click();
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible();
   const automatic = {
@@ -465,12 +472,13 @@ test("model limits show effective windows and preserve automatic and fixed outpu
   await expect(page.getByRole("option", { name: /^不限/ })).toHaveCount(0);
   await output.press("Escape");
   await output.fill("");
+  await expect(output).toHaveAttribute("aria-expanded", "false");
   await save.click();
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible();
   expect(modelLimits).toEqual([{ ...fixed, max_output_tokens: null }, automatic]);
 
   await selectSettingsCategory(settings, "general", "通用");
-  await selectSettingsCategory(settings, "model-limits", "模型限额");
+  await selectSettingsCategory(settings, "model-limits", "对话与回复长度");
   await expect(output).toHaveValue("");
   await expect(output).toHaveAttribute("placeholder", "自动");
   await expandOutput.click();

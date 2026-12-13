@@ -19,6 +19,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "../ui/dropdown-menu"
 import { DialogLayerMount } from "../ui/layer-scope"
+import { revealPanel } from "../ui/panelMotion"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip"
 
@@ -310,7 +311,7 @@ function SortableWorkbenchTab(props: {
     <div
       ref={setNode}
       class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
-        props.selected ? "bg-background text-foreground shadow-sm" : "hover:bg-accent hover:text-foreground")}
+        props.selected ? "bg-muted text-foreground" : "hover:bg-accent hover:text-foreground")}
       style={{ "max-width": "min(100%, 208px)", opacity: props.dragging ? 0.6 : 1 }}
     >
       <button
@@ -320,7 +321,7 @@ function SortableWorkbenchTab(props: {
         data-workbench-tab-handle={props.id}
         aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
         title={props.text("drag_to_reorder_use_alt_left_right_to_move_bb4c333a")}
-        class="flex size-5 shrink-0 items-center justify-center rounded-sm opacity-50 outline-none group-hover/row:opacity-100 group-focus-within/row:opacity-100 feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        class="flex size-5 shrink-0 items-center justify-center rounded-sm opacity-40 outline-none group-hover/row:opacity-100 group-focus-within/row:opacity-100 feedback-motion transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         style={{ "margin-left": "4px", "touch-action": "none", cursor: "grab" }}
         onFocusIn={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
@@ -365,6 +366,11 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   const browserValue = () => !props.browserEntryOpen && props.activeBrowserTabId && browserTabs().some((tab) => tab.tab_id === props.activeBrowserTabId)
     ? `browser:${props.activeBrowserTabId}` : "browser-entry"
   const selectedValue = () => props.activeTab === "browser" ? browserValue() : props.activeTab ?? "launcher"
+  let tabsRoot!: HTMLElement
+  createEffect(() => visible() && props.pageVisible !== false && selectedValue(), (value) => {
+    if (!value) return
+    return revealPanel(tabsRoot?.querySelector<HTMLElement>(':scope > [data-slot="tabs-content"]:not([hidden], .hidden)') ?? null, "fade")
+  })
   const virtualTabSelected = () => selectedValue() === "launcher" || selectedValue() === "browser-entry"
   const visibleTabIds = createMemo(() => visibleWorkbenchTabIds(props.openToolTabs, browserTabs(), props.tabOrder))
   // Sortable reads its initial disabled state inside an effect callback. Resolve
@@ -529,9 +535,9 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   })
 
   return (
-    <Tabs value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
+    <Tabs ref={(element: HTMLElement) => { tabsRoot = element }} value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
       <RegisterTabsContext />
-      <div class="flex shrink-0 items-center gap-0.5 border-b bg-muted/40 px-1.5 py-1">
+      <div class="workbench-tools flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border/70 bg-background px-2">
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>
@@ -674,8 +680,8 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
       </Show>
       <Show when={props.activeTab === null}>
         <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center overflow-auto p-4">
-          <div class="my-auto w-full max-w-sm">
-            <h2 class="sr-only">{text("nothing_open_yet_7202c019")}</h2>
+          <div class="my-auto w-full max-w-xs">
+            <h2 class="mb-4 px-3 text-sm font-medium text-muted-foreground">{text("nothing_open_yet_7202c019")}</h2>
             <div class="flex flex-col gap-1">
               <For each={enabledEntries()}>{(entry) => {
                 const disabled = () => entry.id === "browser" && browserUnavailable()
@@ -683,7 +689,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
                   <button
                     type="button" disabled={disabled()}
                     title={text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}
-                    class="button-interaction flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                    class="button-interaction flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     onClick={() => openEntry(entry.id)}
                   >
                     <Dynamic component={entry.icon} class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

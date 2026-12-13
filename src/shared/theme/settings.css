@@ -1,12 +1,4 @@
 /* Loaded with the Settings feature so ordinary chat carries no layout styles. */
-@keyframes content-enter {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.motion-content-enter { animation: content-enter var(--motion-normal) var(--motion-ease); }
-body[data-vdi-safe="true"] .motion-content-enter { animation: none; }
-
 .settings-layout {
   display: flex;
   flex: 1;
@@ -339,3 +331,76 @@ body[data-vdi-safe="true"] .motion-content-enter { animation: none; }
 @media (min-width: 1024px) {
   .settings-scroll { padding: 2.5rem; }
 }
+
+/* Group related fields on a single surface, sized from the settings pane. */
+.settings-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  min-height: 2.75rem;
+  font-size: .875rem;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  list-style: none;
+}
+.settings-disclosure > summary::-webkit-details-marker { display: none; }
+.settings-disclosure > summary:hover { color: var(--foreground); }
+.settings-disclosure > summary svg { width: 1rem; height: 1rem; flex: none; }
+.settings-disclosure > summary svg:last-child { transition: rotate var(--motion-fast) var(--motion-ease); }
+.settings-disclosure[open] > summary svg:last-child { rotate: 90deg; }
+.provider-page, [data-settings-model-limits] { container-type: inline-size; }
+.provider-page > div:first-child { padding-inline-start: 1rem; }
+.provider-defaults, .provider-connection, .model-capacities:not(:empty), .provider-page > .connection-editor {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--border) 65%, transparent), 0 2px 4px #00000005;
+}
+.provider-connection:has(.connection-editor) { padding: 0; }
+.connection-row > button:not([role="switch"]) {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: .625rem;
+}
+.connection-row > button:hover:not([role="switch"]) { background: var(--muted); }
+.provider-defaults summary svg:last-child { margin-inline-start: auto; }
+/* The last model menu extends beyond the disclosure. Keep it available to
+   pointer users throughout the transition, including on short screens. */
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-vdi-safe="true"]) .provider-defaults details::details-content {
+    opacity: 0;
+    transition: opacity var(--motion-fast) var(--motion-ease), content-visibility var(--motion-fast) allow-discrete;
+  }
+  body:not([data-vdi-safe="true"]) .provider-defaults details[open]::details-content { opacity: 1; }
+}
+.model-capacities { background: var(--background); border-radius: 1rem; }
+.limit-row { padding: 1rem; scroll-margin-block: 1rem; }
+.limit-row + .limit-row { border-top: 1px solid var(--border); }
+.limit-row-heading { display: flex; gap: .5rem; align-items: center; }
+.limit-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: .75rem;
+  margin-top: .875rem;
+}
+.limit-fields > div { min-width: 0; font-size: .75rem; color: var(--muted-foreground); }
+.limit-fields > div > p:first-child { margin-bottom: .375rem; }
+.limit-fields input { color: var(--foreground); }
+@container (width < 30rem) {
+  .limit-row-heading { flex-wrap: wrap; }
+  .limit-row-heading > div:first-child { flex-basis: 100%; }
+  .limit-row-heading > div:last-child { margin-inline-start: auto; }
+  .connection-row { flex-wrap: wrap; }
+  .connection-row > div:first-child { flex-basis: 100%; margin-block-end: .25rem; }
+  .connection-row > button[role="switch"] { margin-inline-end: auto; }
+}
+@media (pointer: coarse) {
+  .connection-row > button:not([role="switch"]), .limit-row-heading button[data-slot="button"] { min-width: 2.75rem; min-height: 2.75rem; }
+}
+.connection-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .875rem;
+}
+.connection-fields > * { min-width: 0; }
+.connection-fields > div:has([role="switch"]) { align-self: end; }
+.settings-panel:has(.provider-page, [data-settings-model-limits]) { max-width: 46rem; }

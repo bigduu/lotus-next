@@ -1,5 +1,5 @@
 import { ShieldAlert } from "@lucide/solid"
-import { createEffect, createSignal, createUniqueId, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, onSettled, Show } from "solid-js"
 import type { TOptions } from "i18next"
 import i18n from "@shared/i18n/runtime"
 import { appStore } from "@shared/store/appStore/state"
@@ -7,7 +7,7 @@ import { newSessionPermissionStore } from "@shared/store/newSessionPermissionSta
 import { parseSessionPermissionMode, sessionPermissionRevision } from "@services/chat/AgentService"
 import { composerControlClassName } from "@/lib/composer/composerStyles"
 import { cn } from "@/lib/utils"
-import { createUiLocale } from "../../shell/uiText"
+import { createUiLocale, createUiText } from "../../shell/uiText"
 import { createStoreSelector } from "../../state/createStoreSelector"
 import { Button } from "../../ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../../ui/dialog"
@@ -26,11 +26,14 @@ function createPermissionText() {
 
 export function NewSessionPermissionControl() {
   const text = createPermissionText()
+  const ui = createUiText()
+  const draftOptions = createMemo(() => options.map((option) => option.value === "default"
+    ? { ...option, label: ui("home_default_permissions") } : option))
   const mode = createStoreSelector(newSessionPermissionStore, (state) => state.mode)
   onSettled(() => { void newSessionPermissionStore.getState().refresh() })
   return (
     <div class="flex min-w-0 items-center" data-permission-scope="new-session" title={text(`help.${mode()}`)}>
-      <Select selectOnly includeValueInLabel options={options} label={text("label")} value={mode()} size="sm" placement="top-start"
+      <Select selectOnly includeValueInLabel options={draftOptions()} label={text("label")} value={mode()} size="sm" placement="top-start"
         leadingIcon={<ShieldAlert aria-hidden="true" class={cn("size-4 shrink-0", mode() === "auto" ? "text-amber-500" : "text-muted-foreground")} />}
         class={cn(controlClass, mode() === "auto" && "text-amber-700 dark:text-amber-400")}
         onValueChange={(value) => {
