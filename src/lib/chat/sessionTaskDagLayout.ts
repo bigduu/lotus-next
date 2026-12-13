@@ -2,7 +2,11 @@ import type { TaskItem } from "@services/chat/AgentService"
 
 export const taskNodeWidth = 188
 export const taskNodeHeight = 80
-const rowGap = 42
+// A marker starts at the shaft endpoint, independent of the selected stroke width.
+export const taskArrowLength = 8
+const arrowGap = 2
+const straight = 6
+const rowGap = 54
 const rowSpacing = taskNodeHeight + rowGap
 const columnGap = 14
 const laneSpacing = 14
@@ -146,15 +150,28 @@ export function layoutSessionTaskDag(items: readonly TaskItem[], availableWidth 
         return { ...edge, path: `M ${x1} ${start.y} V ${gutter} H ${x2} V ${end.y}` }
       }
       const y1 = start.y + taskNodeHeight
-      const y2 = end.y - (edge.kind === "dependency" ? 2 : 0)
+      const y2 = end.y - (edge.kind === "dependency" ? taskArrowLength + arrowGap : 0)
+      // Approach the base of the arrow from directly above, even after a wide bend.
+      const shaft = `L ${x2} ${y2}`
       if (laneX !== undefined) {
-        // Keep departure and arrival segments in opposite halves of the gap.
-        // A lane is never shared by two lines touching the same rank.
-        const offset = 10 + (rowGap / 2 - 10) * edgeLanes.get(edge)! / laneEnds.length
-        return { ...edge, path: `M ${x1} ${y1} V ${y1 + offset} H ${laneX} V ${end.y - offset} H ${x2} V ${y2}` }
+        // Round the four corners without taking space from the terminal shaft.
+        // Departures and arrivals occupy separate channels in the gap between rows.
+        const r = 6
+        const inset = straight + r
+        const offset = inset + (rowGap / 2 - inset - (taskArrowLength + arrowGap) / 2) * edgeLanes.get(edge)! / laneEnds.length
+        const out = y1 + offset
+        const into = y2 - offset
+        const path = [
+          `M ${x1} ${y1} V ${out - r} Q ${x1} ${out} ${x1 - r} ${out}`,
+          `H ${laneX + r} Q ${laneX} ${out} ${laneX} ${out + r}`,
+          `V ${into - r} Q ${laneX} ${into} ${laneX + r} ${into}`,
+          `H ${x2 - r} Q ${x2} ${into} ${x2} ${into + r}`, shaft,
+        ].join(" ")
+        return { ...edge, path }
       }
-      const bend = (y1 + y2) / 2
-      return { ...edge, path: `M ${x1} ${y1} C ${x1} ${bend}, ${x2} ${bend}, ${x2} ${y2}` }
+      const bend = (y2 - y1 - straight * 2) * 0.72
+      const path = `M ${x1} ${y1} V ${y1 + straight} C ${x1} ${y1 + straight + bend}, ${x2} ${y2 - straight - bend}, ${x2} ${y2 - straight} ${shaft}`
+      return { ...edge, path }
     }),
     width: padding * 2 + lanesWidth + nodeWidth + (maxColumns - 1) * columnSpacing,
     height: padding * 2 + taskNodeHeight + Math.max(0, rows.length - 1) * rowSpacing,

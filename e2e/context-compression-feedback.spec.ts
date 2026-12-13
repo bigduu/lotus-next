@@ -208,7 +208,24 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
   await expect(card.getByText(f.phone ? "已完成 3 / 12" : "3 of 12 complete", { exact: true })).toBeVisible()
   const graph = card.getByRole("region", { name: f.copy("session_task_dag_dependencies"), exact: true })
   await expect(graph.locator("path[marker-end]")).toHaveCount(11)
-  await expect(graph.locator("path[stroke-dasharray]")).toHaveCount(1)
+  await expect(graph.locator("path[data-edge-from][stroke-dasharray]")).toHaveCount(1)
+  const pulse = graph.locator(".activity-pulse")
+  const halo = () => pulse.evaluate(element => getComputedStyle(element, "::after").animationName)
+  const flow = graph.locator("path.task-flow")
+  await expect.poll(halo).toBe("activity-breathe")
+  await expect(flow).toHaveCSS("animation-name", "task-flow")
+  await expect(flow).toHaveAttribute("d", (await graph.locator("[data-edge-to=lotus]").getAttribute("d"))!)
+  await expect(flow).toHaveAttribute("pathLength", "100")
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect.poll(halo).toBe("none")
+  await expect(flow).toBeHidden()
+  await page.evaluate(() => { document.body.dataset.vdiSafe = "true" })
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await expect.poll(halo).toBe("none")
+  await expect(flow).toBeHidden()
+  await page.evaluate(() => { delete document.body.dataset.vdiSafe })
+  await expect.poll(halo).toBe("activity-breathe")
+  await expect(flow).toBeVisible()
   const prepareNode = graph.getByRole("button", { name: /Prepare the evidence/ })
   const reviewNode = graph.getByRole("button", { name: /Review each component/ })
   const savedCheck = prepareNode.locator("svg.lucide-check")
@@ -233,9 +250,21 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
       const target = nodes.get(path.dataset.edgeTo)!
       const matrix = path.getScreenCTM()!
       const start = path.getPointAtLength(0).matrixTransform(matrix)
-      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix)
+      const length = path.getTotalLength()
+      const end = path.getPointAtLength(length)
+      const marker = path.getAttribute("marker-end")
+      if (marker) {
+        const head = document.getElementById(marker.slice(5, -1)) as SVGMarkerElement | null
+        if (head?.getAttribute("markerUnits") !== "userSpaceOnUse" || head.refX.baseVal.value !== 0 ||
+          head.refY.baseVal.value !== head.viewBox.baseVal.height / 2) return false
+        // The last five graph units must approach the arrow base vertically.
+        const shaft = path.getPointAtLength(length - 5)
+        if (Math.abs(shaft.x - end.x) > 0.05 || end.y - shaft.y < 4.9) return false
+        end.y += head.markerWidth.baseVal.value
+      }
+      const tip = end.matrixTransform(matrix)
       return start.x >= source.left && start.x <= source.right && Math.abs(start.y - source.bottom) < 1 &&
-        end.x >= target.left && end.x <= target.right && Math.abs(end.y - target.top) < 4
+        tip.x >= target.left && tip.x <= target.right && Math.abs(tip.y - target.top) < 4
     })
   })
   await expect.poll(connected).toBe(true)
@@ -281,6 +310,7 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
   await expect.poll(connected).toBe(true)
   await reviewNode.click()
   await expect(graph.locator('[data-edge-from="review"][opacity="1"]')).toHaveCount(4)
+  await expect.poll(connected).toBe(true)
   await expect(graph.locator('[data-edge-to="report"][opacity="0.28"]')).toHaveCount(2)
   const steps = card.getByRole("list", { name: f.copy("session_task_dag_steps"), exact: true })
   await expect(steps.getByRole("listitem")).toHaveCount(4)
@@ -290,6 +320,8 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
     status: "completed", tool_calls_count: 1, version: 4 }
   f.emit(completion)
   await expect(lotus).toContainText(f.copy("completed_f28461bb"))
+  await expect(pulse).toHaveCount(0)
+  await expect(flow).toHaveCount(0)
   const check = graph.getByRole("button", { name: /Check Lotus source/ }).locator("svg.lucide-check")
   await expect(check).toHaveAttribute("data-e2e-check-plays", "1")
   await f.emitChange(completion)
@@ -357,9 +389,11 @@ test("Session DAG keeps task states current on the idle feed and after reconnect
   const reviewCheck = review.locator("svg.lucide-check")
   await f.emitChange({ ...progress, status: "in_progress", version: 6 })
   await expect(review).toContainText(f.copy("ticket_in_progress_5026a63b"))
+  expect(await review.locator(".activity-pulse").evaluate(dot => getComputedStyle(dot, "::after").animationName)).toBe("none")
   await f.emitChange({ ...progress, status: "blocked", version: 7 })
   await f.emitChange({ ...progress, status: "completed", version: 6 })
   await expect(review).toContainText(f.copy("session_task_dag_blocked"))
+  await expect(review.locator(".activity-pulse")).toHaveCount(0)
   await expect(reviewCheck).toHaveCount(0)
   await f.emitChange({ ...progress, status: "completed", version: 8 })
   await expect(review).toContainText(f.copy("completed_f28461bb"))

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { TaskItem } from "@services/chat/AgentService"
-import { layoutSessionTaskDag, relatedTasks, taskNodeWidth } from "./sessionTaskDagLayout"
+import { layoutSessionTaskDag, relatedTasks, taskArrowLength, taskNodeWidth } from "./sessionTaskDagLayout"
 
 function task(id: string, depends_on: string[] = []): TaskItem {
   return { id, description: id, status: "pending", depends_on, notes: "" }
@@ -73,9 +73,24 @@ describe("session task DAG layout", () => {
       .map(edge => edge.path.match(/[\d.]+/g)!.map(Number))
     expect(routes).toHaveLength(2)
     const [a, b] = routes
-    for (const index of [0, 2, 3]) expect(a![index]).toBeLessThan(b![index]!)
-    expect(a![4]).toBeGreaterThan(b![4]!)
-    expect(b![3]).toBeLessThan(layout.positions.get("middle")!.x)
+    // Source port, departure height and outside lane increase together.
+    for (const index of [0, 2, 8]) expect(a![index]).toBeLessThan(b![index]!)
+    expect(a![12]).toBeGreaterThan(b![12]!)
+    expect(b![8]).toBeLessThan(layout.positions.get("middle")!.x)
+  })
+
+  it.each([320, 448, 1280])("joins wide curves and outside routes to the arrow base at %ipx", (width) => {
+    const forks = ["a", "b", "c", "d", "e"]
+    const graph = layoutSessionTaskDag([
+      task("start"), ...forks.map(id => task(id, ["start"])), task("join", ["start", ...forks]),
+    ], width)!
+    expect(graph.edges).toHaveLength(11)
+    for (const edge of graph.edges) {
+      const [x, y, baseX, baseY] = edge.path.match(/[\d.]+/g)!.slice(-4).map(Number)
+      expect(x).toBe(baseX)
+      expect(baseY! - y!).toBeGreaterThanOrEqual(6)
+      expect(baseY! + taskArrowLength).toBe(graph.positions.get(edge.to)!.y - 2)
+    }
   })
 
   it("draws one edge per known dependency and keeps a step with a missing predecessor", () => {
@@ -87,7 +102,7 @@ describe("session task DAG layout", () => {
   it("routes a dependency that skips rows beside the intermediate node", () => {
     const layout = layoutSessionTaskDag([task("start"), task("read", ["start"]), task("report", ["start", "read"])])!
     const direct = layout.edges.find(({ from, to }) => from === "start" && to === "report")!
-    const lane = direct.path.match(/ H (\d+) V /)
+    const lane = direct.path.match(/ H [\d.]+ Q (\d+) /)
     expect(lane).not.toBeNull()
     expect(Number(lane![1])).toBeLessThan(layout.positions.get("read")!.x)
   })

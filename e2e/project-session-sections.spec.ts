@@ -1322,8 +1322,13 @@ test("running and unread completion shortcuts keep their original section rows",
     await expect(page.locator("[data-message-list-content]").first()).not.toContainText(answer.content)
     if (phone) await openSidebar(page, true)
     await expect(shortcut).toHaveAccessibleDescription("未读消息")
+    // Reload only after the new selection has read its pending question. WebKit
+    // otherwise reports a cancelled fetch while the other history is still held.
+    const pending = page.waitForResponse(response =>
+      new URL(response.url()).pathname === "/api/v1/respond/" + pinned.id + "/pending")
     await pinnedButton.click()
     await expect(page.locator("header").getByText(pinned.title, { exact: true })).toBeVisible()
+    await (await pending).finished()
   } finally {
     holdHistory = undefined
     heldHistory.resolve()

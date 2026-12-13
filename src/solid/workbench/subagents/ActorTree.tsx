@@ -3,7 +3,7 @@ import { Dynamic, type JSX } from "@solidjs/web"
 import { defaultRangeExtractor, observeElementRect, type Rect, type VirtualItem, type Virtualizer } from "@tanstack/virtual-core"
 import {
   ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDot, CircleMinus, CircleOff,
-  CirclePause, CircleSlash, CircleX, Clock3, LoaderCircle, RefreshCw, type LucideIcon,
+  CirclePause, CircleSlash, CircleX, Clock3, RefreshCw, type LucideIcon,
 } from "@lucide/solid"
 
 import { cn } from "@/lib/utils"
@@ -45,13 +45,13 @@ const healthKeys: Record<ActorHealth, Key> = {
 }
 
 /** One glanceable per-row status icon family (outlined circles), keyed by lifecycle. */
-const LIFECYCLE_ICON: Record<ActorTreeNode["lifecycle"], { Icon: LucideIcon; cls: string; spin?: boolean }> = {
+const LIFECYCLE_ICON: Record<ActorTreeNode["lifecycle"], { Icon: LucideIcon | null; cls: string }> = {
   active: { Icon: CircleDot, cls: "text-primary" },
   unknown: { Icon: CircleSlash, cls: "text-muted-foreground" },
   unconfirmed: { Icon: CircleSlash, cls: "text-muted-foreground" },
   cold: { Icon: CircleOff, cls: "text-muted-foreground" },
   queued: { Icon: Clock3, cls: "text-amber-500" },
-  running: { Icon: LoaderCircle, cls: "text-primary", spin: true },
+  running: { Icon: null, cls: "text-primary" },
   suspended: { Icon: CirclePause, cls: "text-muted-foreground" },
   completed: { Icon: CircleCheck, cls: "text-emerald-500" },
   failed: { Icon: CircleX, cls: "text-destructive" },
@@ -444,7 +444,9 @@ function ActorRow(props: {
           title={inheritsRunning() ? text("running_1f0eb99b") : lifecycle()}
           class={cn("flex size-3.5 shrink-0 items-center justify-center", statusIcon().cls)}
         >
-          <Dynamic component={statusIcon().Icon} class={cn("size-3.5", statusIcon().spin && "animate-spin")} />
+          <Show when={statusIcon().Icon} fallback={<span class="activity-pulse" />}>
+            {(Icon) => <Dynamic component={Icon()} class="size-3.5" />}
+          </Show>
         </span>
         <span class="min-w-0 flex-1">
           <span class="flex min-w-0 items-center gap-1">

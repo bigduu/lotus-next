@@ -3,7 +3,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, Show } fro
 import type { JSX } from "@solidjs/web"
 import { uiList } from "@shared/i18n/text"
 import type { TaskItem } from "@services/chat/AgentService"
-import { layoutSessionTaskDag, relatedTasks, taskNodeHeight } from "@/lib/chat/sessionTaskDagLayout"
+import { layoutSessionTaskDag, relatedTasks, taskArrowLength, taskNodeHeight } from "@/lib/chat/sessionTaskDagLayout"
 import { cn } from "@/lib/utils"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -44,7 +44,8 @@ function TaskStatus(props: { status: TaskItem["status"] }) {
     <span class={cn("inline-flex shrink-0 items-center gap-1.5 text-xs font-medium", current().color)}>
       <span class="inline-flex size-3 shrink-0 items-center justify-center" aria-hidden="true">
         <Show when={props.status === "completed"}
-          fallback={<span class="size-1.5 rounded-full" style={{ "background-color": "currentColor" }} />}>
+          fallback={props.status === "in_progress" ? <span class="activity-pulse" /> :
+            <span class="size-1.5 rounded-full" style={{ "background-color": "currentColor" }} />}>
           <Check ref={(element) => { checkmark = element }} class="size-3" strokeWidth={2.5} />
         </Show>
       </span>
@@ -164,6 +165,16 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
   const parents = createMemo(() => new Set(items().flatMap((item) =>
     item.parent_id && item.parent_id !== item.id ? [item.parent_id] : [],
   )))
+  // Keep structural lines and arrowheads stationary. Limit simultaneous highlights
+  // in wide plans, and only trace the selected branch while inspecting a task.
+  const flowEdges = createMemo(() => {
+    const active = new Set(visibleItems().filter((item) => item.status === "in_progress").map((item) => item.id))
+    const selected = selectedId()
+    return active.size ? layout()?.edges.filter((edge) =>
+      edge.kind === "dependency" && active.has(edge.to) &&
+      (!selected || edge.from === selected || edge.to === selected),
+    ).slice(0, 3) : []
+  })
   const hasStepLines = createMemo(() => layout()?.edges.some((edge) => edge.kind === "step"))
 
   createEffect(() => props.sessionId, () => {
@@ -382,7 +393,8 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
                   class="pointer-events-none absolute inset-0 text-muted-foreground">
                   <defs>
                     <For each={[arrowId, selectedArrowId]}>{(id) => (
-                      <marker id={id} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"
+                      <marker id={id} viewBox="0 0 8 8" refX="0" refY="4" markerUnits="userSpaceOnUse"
+                        markerWidth={taskArrowLength} markerHeight={taskArrowLength} orient="auto"
                         class={id === selectedArrowId ? "text-primary" : undefined}>
                         <path d="M 0 0 L 8 4 L 0 8 Z" fill="currentColor" />
                       </marker>
@@ -393,11 +405,15 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
                     return (
                       <path d={edge().path} data-edge-from={edge().from} data-edge-to={edge().to}
                         opacity={selected() && !highlighted() ? 0.28 : 1} class={highlighted() ? "text-primary" : undefined}
-                        fill="none" stroke="currentColor" stroke-width={highlighted() ? 2 : 1.5} stroke-linejoin="round"
+                        fill="none" stroke="currentColor" stroke-width={highlighted() ? 2 : 1.5} stroke-linejoin="round" stroke-linecap="round"
                         stroke-dasharray={edge().kind === "step" ? "4 3" : undefined}
                         marker-end={edge().kind === "dependency" ? `url(#${highlighted() ? selectedArrowId : arrowId})` : undefined} />
                     )
                   }}</For>
+                  <For each={flowEdges()} keyed={(edge) => JSON.stringify([edge.from, edge.to])}>{(edge) => (
+                    <path class="task-flow" d={edge().path} pathLength="100" fill="none"
+                      stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="14 100" />
+                  )}</For>
                 </svg>
                 <For each={visibleItems()} keyed={(item) => item.id}>{(item) => {
                   const position = () => graph().positions.get(item().id)

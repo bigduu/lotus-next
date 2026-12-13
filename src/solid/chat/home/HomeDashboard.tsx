@@ -1,6 +1,6 @@
 import {
   ArrowLeft, BarChart3, BookOpen, Bug, Clock, Code, FileSearch, FileText, GitCompare, HelpCircle,
-  History, LayoutGrid, Loader2, MessageSquare, Network, Pin, Plus, Search, SquarePen, Wrench, X,
+  History, LayoutGrid, MessageSquare, Network, Pin, Plus, Search, SquarePen, Wrench, X,
 } from "@lucide/solid"
 import { createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js"
 import { Dynamic } from "@solidjs/web"
@@ -45,7 +45,7 @@ function SessionShortcut(props: {
   return <button type="button" title={props.chat.title} onClick={props.onOpen}
     class={cn(cardInteraction, "flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent")}>
     <Switch fallback={<MessageSquare class="size-3.5 shrink-0 text-muted-foreground" />}>
-      <Match when={props.chat.isRunning}><Loader2 class="size-3.5 shrink-0 animate-spin text-primary" /></Match>
+      <Match when={props.chat.isRunning}><span class="activity-pulse" aria-hidden="true" /></Match>
       <Match when={props.chat.pinned}><Pin class="size-3.5 shrink-0 text-muted-foreground" /></Match>
     </Switch>
     <span class="min-w-0 flex-1 truncate">{props.chat.title || props.text("new_session_c57c30bc")}</span>
