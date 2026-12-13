@@ -802,6 +802,8 @@ test("context ring and pressure card reveal capacity without opening goal settin
   await expect(capacity).toHaveAttribute("open")
   await expect(capacity.locator(":scope > summary")).toBeFocused()
   await expect(page.locator(".inspector-goal[open]")).toHaveCount(0)
+  await expect(page.locator("[data-workbench-tab-handle]")).toBeHidden()
+  await expect(page.getByRole("button", { name: f.copy("workbench_open_tabs") })).toHaveCount(0)
   await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
   pressure(91)
   await f.barrier()

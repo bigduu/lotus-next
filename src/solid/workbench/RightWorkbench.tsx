@@ -278,6 +278,7 @@ function SortableWorkbenchTab(props: {
   selected: boolean
   manager?: DragDropManager
   dragging: boolean
+  single: boolean
   disabled: boolean
   onMove: (id: string, direction: -1 | 1) => void
   text: UiText
@@ -314,11 +315,13 @@ function SortableWorkbenchTab(props: {
       data-workbench-tab={props.selected ? "active" : "inactive"}
       data-dragging={props.dragging ? "" : undefined}
       class={cn("group/row flex h-9 min-w-0 flex-none select-none items-center rounded-md text-muted-foreground feedback-motion switch-feedback",
-        props.selected ? "bg-muted text-foreground" : "hover:bg-accent hover:text-foreground")}
+        props.selected ? "text-foreground" : "hover:bg-accent hover:text-foreground",
+        props.selected && !props.single && "bg-muted")}
       style={{ "max-width": "min(100%, 208px)", opacity: props.dragging ? 0.6 : 1 }}
     >
       <button
         ref={setHandle}
+        hidden={props.single}
         type="button"
         aria-label={props.text("reorder_tab_82ab6e1e", { v0: props.title })}
         data-workbench-tab-handle={props.id}
@@ -542,7 +545,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   return (
     <Tabs ref={(element: HTMLElement) => { tabsRoot = element }} value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
       <RegisterTabsContext />
-      <div data-single={visibleTabIds().length === 1 || undefined} class="workbench-tools flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border/70 bg-background px-2">
+      <div class="workbench-tools flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border/70 bg-background px-2">
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>
@@ -563,7 +566,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
               return (
                 <SortableWorkbenchTab
                   id={key} index={index()} title={tab().title} selected={active()} manager={manager()}
-                  dragging={draggingId() === key} disabled={tabsDisabled()}
+                  dragging={draggingId() === key} single={visibleTabIds().length === 1} disabled={tabsDisabled()}
                   onMove={moveTab} text={text}
                 >
                   <Tooltip placement="bottom">
@@ -702,7 +705,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
                     class="button-interaction flex w-full flex-col items-start gap-2.5 rounded-xl border bg-card p-3.5 text-left break-words outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                     onClick={() => openEntry(entry.id)}
                   >
-                    <Dynamic component={entry.icon} class="size-4.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <Dynamic component={entry.icon} class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                     <span class="min-w-0 flex-1 text-sm">{nameOf(entry, text)}</span>
                     <span class={disabled() ? "text-xs text-muted-foreground" : "sr-only"}>{text(disabled() ? "open_a_session_first_fc83ec3a" : entry.description)}</span>
                   </button>
