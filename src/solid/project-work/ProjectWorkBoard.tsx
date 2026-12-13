@@ -37,6 +37,7 @@ export interface ProjectWorkBoardProps {
   ownerAccess: boolean
   controls?: ProjectWorkBoardControls
   onOpenSession?: OpenWorkSession
+  initialTicketId?: string
   executionSession?: WorkExecutionSession
 }
 
@@ -254,7 +255,10 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
   const reconcilePlanning = (id: string) => { void workPlanning.reconcile(id) }
   const bindings = () => props.project.workspace_bindings ?? []
   let root: HTMLDivElement | undefined
+  let linkedTicket = props.initialTicketId
+  let requestedOffset = 0
   const openDetails = (id: string) => {
+    linkedTicket = undefined
     setSelectedId(id)
     const attempt = matchingBinding()
     if (attempt?.status === "stale" && page()?.snapshot === attempt.rejectedSnapshot
@@ -267,6 +271,22 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
       }
     })
   }
+  // The board can have advanced since Inspector read its snapshot. Follow
+  // its own validated cursor until the requested card is present or the
+  // snapshot ends. A manual choice supersedes a pending link.
+  createEffect(() => board.busy() || board.error() ? null : page(), (loaded) => {
+    const id = linkedTicket
+    if (!id || !loaded || !props.ownerAccess || loaded.data.project_id !== props.project.id) return
+    const row = loaded.data.rows.find((item) => item.ticket.id === id)
+    if (row || !loaded.next_cursor) {
+      linkedTicket = undefined
+      if (row?.ticket.kind === "work" && !row.ticket.archived) openDetails(id)
+    } else if (loaded.next_cursor.offset > requestedOffset) {
+      // Never automatically retry an expired cursor in a refresh loop.
+      requestedOffset = loaded.next_cursor.offset
+      void board.loadMore()
+    }
+  })
   const closeDetails = () => {
     const id = selectedId()
     setSelectedId(null)

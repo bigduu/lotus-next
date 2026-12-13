@@ -251,6 +251,7 @@ export interface ChatItem {
    * legacy children created before subagent profiles were introduced.
    */
   subagentType?: string | null;
+  workerOrigin?: "supervisor" | "project_manager" | null;
   /**
    * Child lifecycle, mirrored from `session.metadata["lifecycle"]`:
    * `"resident"` for a reusable resident agent (one stable agent reused for

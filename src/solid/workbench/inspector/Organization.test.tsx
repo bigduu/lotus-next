@@ -1,0 +1,111 @@
+import { render } from "@solidjs/web"
+import { createSignal, flush } from "solid-js"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { appStore } from "@shared/store/appStore/state"
+import type { ChatItem } from "@shared/types/chatMessages"
+import { changeLocale } from "@shared/i18n/runtime"
+import type { ProjectManifest } from "@services/project"
+import { projectBoardClient, type ProjectBoardPage } from "@services/tickets/projectBoard"
+import { ticketSnapshot } from "@services/tickets/testFixtures"
+import { applyTicketSnapshot } from "@services/tickets/state"
+import { Organization } from "./Organization"
+
+const original = appStore.getState()
+const project = { id: "p", project_manager_session_id: "manager", name: "Lotus", status: "active" } as ProjectManifest
+const session = (id: string, projectId = "p"): ChatItem => ({
+  id, kind: "root", title: id, createdAt: 1, messages: [],
+  config: { projectId, systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null },
+})
+const page = (): ProjectBoardPage => ({
+  ...ticketSnapshot().scope.overview,
+  data: {
+    project_id: "p", counts: { total: 1, blocked: 1, doing: 0, todo: 0, done: 0, testing: 0, cancelled: 0 },
+    rows: [{ ticket: { ...ticketSnapshot().views[0].ticket, scope_id: "scope", depends_on: [] },
+      context: null, adopted_context: null, stage: null }],
+  },
+})
+const settle = async () => {
+  for (let i = 0; i < 5; i++) { await Promise.resolve(); flush() }
+}
+let dispose: () => void
+beforeEach(async () => {
+  await changeLocale("en-US")
+  appStore.setState({ projects: { p: project }, chats: [
+    session("manager"), session("unassigned"), { ...session("design"), workerOrigin: "project_manager", activity: "waiting_user" },
+    { ...session("other", "q"), workerOrigin: "project_manager" },
+    { ...session("unrelated"), workerOrigin: "supervisor" },
+  ] })
+})
+afterEach(() => { dispose?.(); appStore.setState(original, true); vi.restoreAllMocks(); document.body.replaceChildren() })
+const mount = () => document.body.appendChild(document.createElement("div"))
+
+it("opens only the bound Project's board, distinguishes Worker origin and links the selected card", async () => {
+  const load = vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
+  const board = vi.fn(), select = vi.fn()
+  const [chat, setChat] = createSignal(session("manager"))
+  dispose = render(() => <Organization session={chat()} managerProjectId="p" onProjectBoard={board} onProjectSession={select} />, mount())
+  await settle()
+  expect(load).toHaveBeenCalledWith("p", false, undefined, expect.any(AbortSignal))
+  expect(document.body.textContent).toContain("等待用户")
+  expect(document.body.textContent).toContain("Needs a response")
+  expect(document.body.textContent).not.toMatch(/unassigned|unrelated|other/)
+  const press = (label: string) => Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes(label))!.click()
+  press("报告A")
+  expect(board).toHaveBeenCalledWith(expect.any(HTMLElement), "A")
+  press("design")
+  expect(select).toHaveBeenCalledWith("design", "p")
+  setChat({ ...session("design"), workerOrigin: "project_manager" })
+  await settle()
+  expect(document.querySelector("[data-manager-organization]")).toBeNull()
+  expect(document.body.textContent).toContain("Worker created by Project Manager")
+  expect(load).toHaveBeenCalledTimes(1)
+})
+
+it("discards a late page after a binding change and never grants scope from a title", async () => {
+  let finish!: (p: ProjectBoardPage) => void
+  const load = vi.spyOn(projectBoardClient, "page").mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+  dispose = render(() => <Organization session={{ ...session("manager"), title: "Supervisor" }} managerProjectId="p" />, mount())
+  await settle()
+  appStore.setState({ projects: { p: { ...project, project_manager_session_id: "new" } } })
+  await settle()
+  expect(load.mock.calls[0][3]?.aborted).toBe(true)
+  finish(page())
+  await settle()
+  expect(document.body.textContent).not.toContain("报告A")
+  expect(document.body.textContent).toContain("Root session")
+})
+
+it("retries an unavailable snapshot without implying that the board is empty", async () => {
+  const load = vi.spyOn(projectBoardClient, "page").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(page())
+  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" />, mount())
+  await settle()
+  expect(document.body.textContent).not.toContain("No tickets")
+  document.querySelector<HTMLButtonElement>('[role="status"] button')!.click()
+  await settle()
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(document.body.textContent).toContain("报告A")
+})
+
+it("shows the exact current assignment in the Supervisor snapshot and rejects a stale generation", async () => {
+  const load = vi.spyOn(projectBoardClient, "page")
+  const snapshot = ticketSnapshot()
+  snapshot.scope.binding.supervisor_session_id = "bamboo-default-supervisor"
+  const view = snapshot.views[0]
+  view.sections = ["assignments"]
+  view.assignments = [{ id: "assignment-A", work_id: "A", generation: 1, contract_revision: 1,
+    state: "running", runtime: { session_id: "worker-1", run_id: "attempt-1" } }]
+  const [state, setState] = createSignal(applyTicketSnapshot(null, snapshot))
+  const select = vi.fn()
+  dispose = render(() => <Organization session={session("bamboo-default-supervisor", "")}
+    onSupervisorTicket={select} supervisorTickets={{ state: state(), connected: true, error: null }} />, mount())
+  await settle()
+  expect(document.body.textContent).toContain("worker-1 · attempt-1")
+  document.querySelector<HTMLButtonElement>("li button")!.click()
+  expect(select).toHaveBeenCalledWith("A")
+  const changed = structuredClone(snapshot)
+  changed.views[0].ticket.generation++
+  setState(applyTicketSnapshot(null, changed))
+  await settle()
+  expect(document.body.textContent).not.toContain("attempt-1")
+  expect(load).not.toHaveBeenCalled()
+})

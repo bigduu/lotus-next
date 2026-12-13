@@ -86,7 +86,7 @@ export function ProjectWorkPane(props: ProjectWorkPaneProps) {
           <Show when={loadAttempt()} keyed>{(_attempt) => (
             <Errored fallback={loadError}>
               <Dynamic component={Board()} project={props.project!} ownerAccess={props.ownerAccess}
-                controls={props.controls} onOpenSession={props.onOpenSession} executionSession={props.executionSession} />
+                controls={props.controls} initialTicketId={props.initialTicketId} onOpenSession={props.onOpenSession} executionSession={props.executionSession} />
             </Errored>
           )}</Show>
         )}</Show>

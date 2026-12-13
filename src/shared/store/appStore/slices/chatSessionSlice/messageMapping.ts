@@ -127,6 +127,7 @@ export const sessionSummaryToChatItem = (s: SessionSummary): ChatItem => {
     lastRunError: s.last_run_error,
     planMode: s.plan_mode ?? null,
     subagentType: s.subagent_type ?? null,
+    workerOrigin: s.worker_origin ?? null,
     lifecycle: s.lifecycle ?? null,
     residentName: s.resident_name ?? null,
     subagentCount: s.subagent_count ?? 0,
