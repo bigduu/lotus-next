@@ -1,5 +1,5 @@
 import { Clipboard, Link2 } from "@lucide/solid"
-import { For, Show, createSignal } from "solid-js"
+import { For, Show, createEffect, createSignal } from "solid-js"
 import { cn } from "@/lib/utils"
 import { copyText } from "@shared/utils/clipboard"
 import { DiscussionGuestError, type DiscussionGuest, type DiscussionPermissions } from "@services/discussionGuests"
@@ -20,6 +20,7 @@ function PermissionFields(props: {
   update: (value: DiscussionPermissions) => void
   available: DiscussionPermissions
   delegated?: boolean
+  disabled?: boolean
 }) {
   const text = createUiText()
   const rows = () => [
@@ -27,7 +28,7 @@ function PermissionFields(props: {
     { key: "post", title: text("discussion_guest_post"), hint: "" },
     ...(props.delegated ? [] : [{ key: "invite" as const, title: text("discussion_guest_share"), hint: text("discussion_guest_share_hint") }]),
   ] as const
-  return <fieldset class="grid gap-3 rounded-lg border p-3.5">
+  return <fieldset disabled={props.disabled} class="grid min-w-0 gap-3 rounded-lg border p-3.5">
     <legend class="px-1.5 text-sm font-medium">{text("discussion_guest_permissions")}</legend>
     <For each={rows()}>{row =>
       <label class={cn("flex items-start gap-2.5", !props.available[row.key] && "text-muted-foreground")}>
@@ -43,35 +44,52 @@ function PermissionFields(props: {
   </fieldset>
 }
 
+type Invitation = { url: string; expiresAt: number }
+
 export function DiscussionGuestInvite(props: {
   title: string
   delegation?: DiscussionPermissions
-  create: (permissions: DiscussionPermissions) => Promise<string>
+  create: (permissions: DiscussionPermissions) => Promise<Invitation>
   onClose: () => void
 }) {
   const text = createUiText()
   const [permissions, setPermissions] = createSignal<DiscussionPermissions>(props.delegation
     ? { read: props.delegation.read, post: !props.delegation.read && props.delegation.post, invite: false }
     : ownerDefaults)
-  const [invite, setInvite] = createSignal("")
+  const [invite, setInvite] = createSignal<Invitation & { granted: DiscussionPermissions }>()
+  const [agent, setAgent] = createSignal(false)
   const [copied, setCopied] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal<"transport" | "request" | "copy" | null>(null)
+  const [error, setError] = createSignal<"transport" | "request" | "copy" | "expired" | null>(null)
   const available = () => props.delegation ?? ownerGrants
   const effective = (): DiscussionPermissions => ({
     read: permissions().read && available().read,
     post: permissions().post && available().post,
     invite: !props.delegation && permissions().invite,
   })
-
+  const instructions = () => text("discussion_guest_agent_instructions", {
+    v0: invite()?.url ?? "[" + text("discussion_guest_link") + "]",
+  })
+  const expire = () => {
+    setInvite(undefined)
+    setCopied(false)
+    setError("expired")
+  }
+  createEffect(invite, current => {
+    if (!current) return
+    const timer = setTimeout(expire, Math.max(0, current.expiresAt - Date.now()))
+    return () => clearTimeout(timer)
+  })
   const submit = async (event: SubmitEvent) => {
     event.preventDefault()
     const requested = effective()
-    if (busy() || !canParticipate(requested)) return
+    if (busy() || invite() || !canParticipate(requested)) return
     setBusy(true)
     setError(null)
     try {
-      setInvite(await props.create(requested))
+      const result = await props.create(requested)
+      if (!Number.isFinite(result.expiresAt) || result.expiresAt <= Date.now()) expire()
+      else setInvite({ ...result, granted: requested })
     } catch (failure) {
       setError(!props.delegation && failure instanceof DiscussionGuestError && failure.status === 403 ? "transport" : "request")
     } finally {
@@ -79,45 +97,81 @@ export function DiscussionGuestInvite(props: {
     }
   }
 
-  const copy = async (agent: boolean) => {
+  const copy = async () => {
+    const current = invite()
+    if (!current) return
+    if (current.expiresAt <= Date.now()) return expire()
+    const forAgent = agent()
+    setCopied(false)
     try {
-      await copyText(agent ? text("discussion_guest_agent_instructions", { v0: invite() }) : invite())
+      await copyText(forAgent ? instructions() : current.url)
+      if (invite() !== current || agent() !== forAgent) return
       setCopied(true)
       setError(null)
     } catch {
-      setError("copy")
+      if (invite() === current && agent() === forAgent) setError("copy")
     }
   }
 
   return <ResponsiveDialog open onOpenChange={open => { if (!open && !busy()) props.onClose() }}>
-    <ResponsiveDialogContent class="gap-4 overflow-y-auto p-5 pb-5 sm:pb-5" closeLabel={text("discussion_guest_close")} dismissable={!busy()}>
+    <ResponsiveDialogContent class="max-h-[92dvh] gap-4 overflow-y-auto p-5 pb-5 sm:pb-5" closeLabel={text("discussion_guest_close")} dismissable={!busy()}
+      onOpenAutoFocus={(event: Event) => {
+        // Disabling the submit button can queue a focus reset that runs after the link has taken focus.
+        if (invite() && event.currentTarget instanceof HTMLElement && event.currentTarget.contains(document.activeElement)) {
+          event.preventDefault()
+        }
+      }}>
       <ResponsiveDialogTitle>{text(props.delegation ? "discussion_guest_share" : "discussion_guest_invite")}</ResponsiveDialogTitle>
       <ResponsiveDialogDescription>
         {text("discussion_guest_invite_hint", { v0: props.title })}
       </ResponsiveDialogDescription>
+      <div class="grid min-w-0 gap-2">
+        <div class="flex flex-wrap gap-2" role="group" aria-label={text("discussion_guest_recipient")}>
+          <For each={[false, true]}>{external => (
+            <Button type="button" size="sm" variant={agent() === external ? "default" : "outline"}
+              aria-pressed={agent() === external ? "true" : "false"} onClick={() => {
+                setAgent(external)
+                setCopied(false)
+                if (error() === "copy") setError(null)
+              }}>
+              {text(external ? "discussion_guest_external_agent" : "discussion_guest_person")}
+            </Button>
+          )}</For>
+        </div>
+        <p class="text-sm">{text(agent() ? "discussion_guest_agent_hint" : "discussion_guest_person_hint")}</p>
+        <Show when={agent()}>
+          <label class="grid min-w-0 gap-1 text-sm font-medium">
+            {text("discussion_guest_instructions")}
+            <textarea readonly rows={4} class="w-full min-w-0 rounded-md border bg-muted/30 p-2 text-xs font-normal"
+              value={instructions()} onFocus={event => event.currentTarget.select()} />
+          </label>
+        </Show>
+        <p class="text-xs leading-relaxed text-muted-foreground">{text("discussion_guest_reachability")}</p>
+        <p class="text-xs text-muted-foreground">{text(props.delegation ? "discussion_guest_no_delegation" : "discussion_guest_local_hint")}</p>
+      </div>
+      <PermissionFields value={invite()?.granted ?? effective()} update={setPermissions}
+        available={invite() ? ownerGrants : available()} delegated={Boolean(props.delegation)} disabled={busy() || !!invite()} />
       <Show when={error()}>{issue => <p role="alert" class="text-sm text-destructive">
-        {text(issue() === "transport" ? "discussion_guest_transport" : issue() === "copy" ? "discussion_guest_copy_failed" : "discussion_guest_error")}
+        {text(issue() === "transport" ? "discussion_guest_transport" : issue() === "copy" ? "discussion_guest_copy_failed"
+          : issue() === "expired" ? "discussion_guest_expired" : "discussion_guest_error")}
       </p>}</Show>
       <Show when={invite()} fallback={
-        <form class="grid gap-4" onSubmit={submit}>
-          <PermissionFields value={effective()} update={setPermissions}
-            available={available()} delegated={Boolean(props.delegation)} />
-          <Button type="submit" class="justify-self-end" disabled={busy() || !canParticipate(effective())}>
+        <form class="grid" onSubmit={submit}>
+          <Button type="submit" class="h-auto max-w-full justify-self-end whitespace-normal" disabled={busy() || !canParticipate(effective())}>
             <Link2 class="size-4" />{text("discussion_guest_create_link")}
           </Button>
         </form>
-      }>{link => <div class="grid gap-3">
-        <label class="grid gap-1.5 text-sm font-medium">
+      }>{link => <div class="grid min-w-0 gap-3">
+        <label class="grid min-w-0 gap-1.5 text-sm font-medium">
           {text("discussion_guest_link")}
-          <Input class="font-mono text-xs" readonly value={link()}
+          <Input class="font-mono text-xs" readonly value={link().url}
             ref={node => queueMicrotask(() => { if (node.isConnected) node.focus() })}
             onFocus={event => event.currentTarget.select()} />
         </label>
         <div class="flex flex-wrap gap-2">
-          <Button type="button" onClick={() => { void copy(false) }}>
-            <Clipboard class="size-4" />{text("discussion_guest_copy")}
+          <Button type="button" class="h-auto max-w-full whitespace-normal" onClick={() => { void copy() }}>
+            <Clipboard class="size-4" />{text(agent() ? "discussion_guest_copy_agent" : "discussion_guest_copy")}
           </Button>
-          <Button type="button" variant="outline" onClick={() => { void copy(true) }}>{text("discussion_guest_copy_agent")}</Button>
           <Show when={copied()}><span role="status" class="self-center text-sm text-muted-foreground">{text("discussion_guest_copied")}</span></Show>
         </div>
       </div>}</Show>

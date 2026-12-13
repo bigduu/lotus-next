@@ -65,6 +65,25 @@ describe("English UI localization", () => {
     }
   })
 
+  it("keeps guest guidance and local role presets usable in every supported locale", async () => {
+    for (const locale of SUPPORTED_APP_LOCALES) {
+      await changeLocale(locale)
+      expect(uiText("discussion_guest_local_hint")).toContain(uiText("discussion_add_local_agent"))
+      const instructions = uiText("discussion_guest_agent_instructions", { v0: "[link]" })
+      expect(instructions).toContain("[link]")
+      expect(instructions).toContain("Accept: text/markdown")
+      const roles = ["implementer", "reviewer", "researcher"] as const
+      const labels = roles.map(role => uiText(`discussion_preset_${role}`))
+      expect(new Set([...labels, uiText("discussion_preset_custom")]).size).toBe(4)
+      for (const role of roles) {
+        const value = uiText(`discussion_preset_${role}_role`)
+        expect(value.trim()).not.toBe("")
+        expect(new TextEncoder().encode(value).length).toBeLessThanOrEqual(512)
+        if (locale !== "en-US") expect(value).not.toBe(uiEnUs[`discussion_preset_${role}_role`])
+      }
+    }
+  })
+
   it("localizes startup recovery in every supported language", async () => {
     const keys = ["startup_failed", "startup_recovery_hint", "startup_reload", "startup_reset_layout", "startup_reset_failed"] as const
     for (const locale of SUPPORTED_APP_LOCALES) {
