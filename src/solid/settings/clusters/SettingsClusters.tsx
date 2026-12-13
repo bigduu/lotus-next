@@ -1,4 +1,4 @@
-import { AlertCircle, Loader2, Monitor, Pencil, Plus, RefreshCw, Server, Trash2, X } from "@lucide/solid"
+import { AlertCircle, Loader2, Monitor, Network, Pencil, Plus, RefreshCw, Server, Trash2, X } from "@lucide/solid"
 import { For, Show } from "solid-js"
 import type { FabricCluster, FabricNode, NodeStatus } from "@services/config/SettingsService"
 import { uiList } from "@shared/i18n/text"
@@ -125,11 +125,55 @@ function ClusterRow(props: { fabric: ClusterFabric; cluster: FabricCluster }) {
   </li>
 }
 
+function FabricSection(props: { kind: "node" | "cluster"; fabric: ClusterFabric }) {
+  const c = props.fabric
+  const text = c.text
+  const isNode = props.kind === "node"
+  const title = () => text(isNode ? "nodes_2410d860" : "clusters_5318ca46")
+  const count = () => isNode ? c.nodes().length : c.clusters().length
+  const empty = () => !count() && !c.loading() && !c.loadError()
+
+  return <section class="space-y-2 rounded-lg border p-3" aria-label={title()}>
+    <div class="flex flex-wrap items-center gap-2">
+      <h3 class="flex-1 text-xs font-medium text-muted-foreground">{title()}</h3>
+      <Show when={isNode}>
+        <Button type="button" size="sm" variant="ghost" class="h-7 px-2" aria-label={text("refresh_aee88743")}
+          disabled={!!c.operation()} onClick={() => void c.refresh()}>
+          <RefreshCw aria-hidden="true" class={cn("size-3.5", c.loading() && "animate-spin")} />
+        </Button>
+      </Show>
+      <Show when={empty()}>
+        <div class="flex basis-full flex-col items-center gap-1 text-center">
+          <Show when={isNode} fallback={<Network aria-hidden="true" class="size-5 text-muted-foreground" />}>
+            <Server aria-hidden="true" class="size-5 text-muted-foreground" />
+          </Show>
+          <p class="text-sm font-medium">{text(isNode ? "no_nodes_yet_281309d3" : "no_clusters_yet_25b2d086")}</p>
+          <p class="text-xs text-muted-foreground">{text(isNode ? "cluster_empty_nodes_hint" : "cluster_empty_clusters_hint")}</p>
+        </div>
+      </Show>
+      <Button type="button" size="sm" variant="secondary" class={cn("h-7 px-2 text-xs", empty() && "mx-auto mb-1")}
+        disabled={!!c.operation()} onClick={() => isNode ? c.openNode() : c.openCluster()}>
+        <Plus aria-hidden="true" class="size-3.5" />{text(isNode ? "add_node_09da9abd" : "add_cluster_0a87eec0")}
+      </Button>
+    </div>
+    <Show when={!count() && c.loading()}><p class="text-xs text-muted-foreground">{text("loading_4927a53b")}</p></Show>
+    <Show when={count()}>
+      <ul class="space-y-2">
+        <Show when={isNode} fallback={
+          <For each={c.clusters()} keyed={(cluster) => cluster.name}>{(cluster) => <ClusterRow cluster={cluster()} fabric={c} />}</For>
+        }>
+          <For each={c.nodes()} keyed={(node) => node.id}>{(node) => <NodeRow node={node()} fabric={c} />}</For>
+        </Show>
+      </ul>
+    </Show>
+  </section>
+}
+
 export function SettingsClusters() {
   const c = createClusterFabric()
-  const { text, notice, loadError, loading, nodes, clusters, operation } = c
+  const { text, notice, loadError } = c
   return <div class="space-y-3">
-    <p class="text-xs text-muted-foreground">{text("register_local_or_remote_ssh_machines_to_deploy_worker__bf3f5b75")}</p>
+    <p class="text-xs text-muted-foreground">{text("cluster_ssh_secrets_hint")}</p>
     <Show when={notice()}>{(entry) =>
       <div role={entry().kind === "err" ? "alert" : "status"} class={cn("flex items-start gap-2 rounded-md border px-3 py-2 text-xs",
         entry().kind === "err" ? "border-destructive/30 bg-destructive/10 text-destructive" : "border-primary/30 bg-primary/10 text-primary")}>
@@ -146,38 +190,8 @@ export function SettingsClusters() {
           onClick={() => void c.refresh()}>{text("retry_b8784c8d")}</Button>
       </div>
     </Show>
-    <section class="rounded-lg border p-3" aria-label={text("nodes_2410d860")}>
-      <div class="mb-2 flex items-center justify-between">
-        <div class="text-xs font-medium text-muted-foreground">{text("nodes_2410d860")}</div>
-        <div class="flex items-center gap-1.5">
-          <Button type="button" size="sm" variant="ghost" class="h-7 px-2" aria-label={text("refresh_aee88743")}
-            disabled={!!operation()} onClick={() => void c.refresh()}>
-            <RefreshCw class={cn("size-3.5", loading() && "animate-spin")} />
-          </Button>
-          <Button type="button" size="sm" variant="secondary" class="h-7 px-2 text-xs" disabled={!!operation()}
-            onClick={() => c.openNode()}><Plus class="size-3.5" />{text("add_node_09da9abd")}</Button>
-        </div>
-      </div>
-      <Show when={nodes().length} fallback={<p class="text-xs text-muted-foreground">
-        {text(loading() ? "loading_4927a53b" : "no_nodes_yet_281309d3")}
-      </p>}>
-        <ul class="space-y-2">
-          <For each={nodes()} keyed={(node) => node.id}>{(node) => <NodeRow node={node()} fabric={c} />}</For>
-        </ul>
-      </Show>
-    </section>
-    <section class="rounded-lg border p-3" aria-label={text("clusters_5318ca46")}>
-      <div class="mb-2 flex items-center justify-between">
-        <div class="text-xs font-medium text-muted-foreground">{text("clusters_5318ca46")}</div>
-        <Button type="button" size="sm" variant="secondary" class="h-7 px-2 text-xs" disabled={!!operation()}
-          onClick={() => c.openCluster()}><Plus class="size-3.5" />{text("add_cluster_0a87eec0")}</Button>
-      </div>
-      <Show when={clusters().length} fallback={<p class="text-xs text-muted-foreground">{text("no_clusters_yet_25b2d086")}</p>}>
-        <ul class="space-y-2">
-          <For each={clusters()} keyed={(cluster) => cluster.name}>{(cluster) => <ClusterRow cluster={cluster()} fabric={c} />}</For>
-        </ul>
-      </Show>
-    </section>
+    <FabricSection kind="node" fabric={c} />
+    <FabricSection kind="cluster" fabric={c} />
     <NodeDialog fabric={c} />
     <ClusterDialog fabric={c} />
     <NodeLogsDialog fabric={c} />
