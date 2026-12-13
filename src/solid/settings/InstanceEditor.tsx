@@ -11,6 +11,7 @@ import { validateProviderBaseUrl, type ProviderBaseUrlIssue } from "@services/co
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isMaskedSecret } from "@/lib/maskedSettingsValue"
 import { VENDOR_PRESETS } from "@/lib/providerPresets"
+import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Input } from "../ui/input"
@@ -73,6 +74,15 @@ export function InstanceEditor(props: InstanceEditorProps) {
     return models ? { ...initial, runtimeModels: [...models] } : initial
   })
   const [draft, setDraft] = createSignal(initial)
+  watchProviderDraft(() => {
+    const current = draft()
+    return (Object.keys(current) as (keyof Draft)[]).some((key) => {
+      if (key === "runtimeModels" || key === "modelCapabilities") {
+        return JSON.stringify(initial[key]) !== JSON.stringify(current[key])
+      }
+      return initial[key] !== current[key]
+    })
+  })
   const [advanced, setAdvanced] = createSignal(!!initial.requestOverridesJson || !!initial.responsesOnlyModels ||
     initial.fastModel !== null || initial.visionModel !== null)
   const [saving, setSaving] = createSignal(false)

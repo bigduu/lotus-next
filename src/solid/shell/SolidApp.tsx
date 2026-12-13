@@ -67,6 +67,7 @@ import { createRunInteractionTimeline } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "./settingsSections"
+import { createSettingsLeave, SettingsLeaveContext } from "./settingsLeave"
 import { createSettingsHistory } from "./createSettingsHistory"
 import { SettingsFrame } from "./SettingsFrame"
 import { createConversationExport } from "./createConversationExport"
@@ -147,8 +148,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const quickSupported = categoryBrowsing && capabilities.includes("sessions.create_category.v1")
     && capabilities.includes("projects.session_category_suggestion.v1") && props.ownerAccess
   const messageSearchEnabled = capabilities.includes(SESSION_CONTENT_SEARCH_FEATURE)
+  const settingsLeave = createSettingsLeave()
   const settingsHistory = window.top === window && getRuntimeConfig().host.kind !== "bodhi-desktop"
     ? createSettingsHistory(props.ownerAccess, (tab) => {
+      // Back has already traversed. Restore this section while the user
+      // decides, then perform the requested navigation only on discard.
+      if (settingsOpen() && tab !== settingsTab() &&
+          settingsLeave.defer(() => tab ? selectSettingsTab(tab) : leaveSettings())) {
+        settingsHistory?.select(settingsTab())
+        return
+      }
       if (tab) {
         setSettingsTab(tab)
         showSettings()
@@ -836,12 +845,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     selectSettingsTab("providers")
     showSettings()
   }
-  const dismissSettings = () => {
-    if (settingsOpen()) settingsHistory?.close()
-    openedForModelSetup = false
-    setSettingsOpen(false)
+  const runChatCommand = (command: () => void) => {
+    const run = () => {
+      if (settingsOpen()) settingsHistory?.close()
+      openedForModelSetup = false
+      setSettingsOpen(false)
+      command()
+    }
+    if (!settingsLeave.defer(run)) run()
   }
   const closeSettings = () => {
+    if (!settingsLeave.defer(leaveSettings)) leaveSettings()
+  }
+  const leaveSettings = () => {
     settingsHistory?.close()
     hideSettings()
   }
@@ -871,6 +887,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       }
       if ((!event.metaKey && !event.ctrlKey) || event.key.toLowerCase() !== "k" || isCommandComposing(event)) return
       event.preventDefault()
+      if (settingsLeave.pending()) return
       if (paletteOpen()) closePalette()
       else openPalette(document.activeElement instanceof HTMLElement ? document.activeElement : null)
     }
@@ -2058,8 +2075,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </div>
           )}>
             <Loading fallback={<p role="status" class="px-4 py-3">{text("loading_settings_69ede7ee")}</p>}>
-              <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
-                onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+              <SettingsLeaveContext value={settingsLeave}>
+                <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
+                  onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+              </SettingsLeaveContext>
             </Loading>
           </Errored>
         </SettingsFrame>
@@ -2159,8 +2178,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           </DialogContent>
         </Dialog>}>
           <CommandPalette chats={chat.chats} onClose={closePalette}
-            onNewChat={() => { dismissSettings(); dismissSidebar(); newGlobalChat() }}
-            onSelect={(id) => { dismissSettings(); setSidebarOpen(false); void select(id).catch(openError) }}
+            onNewChat={() => runChatCommand(() => { dismissSidebar(); newGlobalChat() })}
+            onSelect={(id) => runChatCommand(() => { setSidebarOpen(false); void select(id).catch(openError) })}
             onSettings={openSettings}
             onFocusComposer={chatPageVisible() && composerReady() && !(mobileSidebar() && sidebarOpen())
               ? () => { paletteReturnFocus = () => document.getElementById("lotus-message-input") }
