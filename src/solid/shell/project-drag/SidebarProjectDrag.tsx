@@ -94,9 +94,13 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   let focusVersion = 0
   const [dragging, setDragging] = createSignal<string | null>(null)
   const [over, setOver] = createSignal<{ id: string | null; crossProject: boolean }>({ id: null, crossProject: false })
+  const [rejected, setRejected] = createSignal(false)
+  let rejectionTimer: ReturnType<typeof setTimeout> | undefined
   const [returnFocus, setReturnFocus] = createSignal<FocusReturn | null>(null)
 
   const clear = () => {
+    clearTimeout(rejectionTimer)
+    setRejected(false)
     categories.clear()
     pickup = null
     focusVersion += 1
@@ -238,7 +242,13 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
           if (category && validSidebarSource(source, currentState(), source.revision)) props.onMoveCategory?.(category)
           return
         }
-        if (!zone || !validSidebarDrop(source, zone, currentState())) return
+        if (!zone) return
+        if (zone.projectId !== source.projectId) {
+          setRejected(true)
+          rejectionTimer = setTimeout(() => setRejected(false), 4000)
+          return
+        }
+        if (!validSidebarDrop(source, zone, currentState())) return
         if (source.kind === "section") {
           const element = operation.target?.element
           const header = element?.querySelector("[data-sidebar-section-header]") ?? element
@@ -296,7 +306,14 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   })
 
   return <>
-    {over().crossProject ? <p role="status" class="px-3 py-2 text-xs text-muted-foreground">{text("sidebar_cross_project_drop_unavailable")}</p> : null}
+    <div role="status" aria-atomic="true" class="pointer-events-none fixed bottom-3 left-2 z-50"
+      style={{ width: "min(18rem, 78vw, calc(var(--sidebar-w) - 1rem))" }}>
+      {over().crossProject || rejected() ? (
+        <p class="rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md">
+          {text("sidebar_cross_project_drop_unavailable")}
+        </p>
+      ) : null}
+    </div>
     <categories.Targets />
   </>
 }

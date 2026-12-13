@@ -47,10 +47,10 @@ function run(action: () => unknown) {
   flush()
 }
 
-function emit(name: string, canceled?: boolean) {
+function emit(name: string, canceled?: boolean, projectId = "p1") {
   const operation = {
     source: manager.dragOperation.source,
-    target: { data: { projectId: "p1", sectionId: "custom" } },
+    target: { data: { projectId, sectionId: "custom" } },
     position: { current: { x: 0, y: 0 } },
   }
   run(() => {
@@ -142,6 +142,34 @@ it("cancels when Settings makes the source ancestry inert without opening a dial
   sourceElement.parentElement!.removeAttribute("inert")
   emit("dragend", false)
   expect(props.onMoveSession).not.toHaveBeenCalled()
+})
+
+it("keeps rejected drops readable until timeout, cancellation or the next pickup", () => {
+  vi.useFakeTimers()
+  try {
+    const message = () => host.querySelector('[role="status"]')?.textContent
+    pickup()
+    emit("dragover", false, "p2")
+    const hint = message()
+    expect(hint).toBeTruthy()
+    emit("dragend", false, "p2")
+    run(() => vi.advanceTimersByTime(3900))
+    expect(message()).toBe(hint)
+    run(() => vi.advanceTimersByTime(100))
+    expect(message()).toBe("")
+    pickup()
+    emit("dragend", false, "p2")
+    expect(message()).toBe(hint)
+    pickup()
+    expect(message()).toBe("")
+    emit("dragover", false, "p2")
+    emit("dragend", true, "p2")
+    expect(message()).toBe("")
+    expect(props.onMoveSession).not.toHaveBeenCalled()
+    expect(props.onMoveSection).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it("commits one valid completed gesture and ignores an explicitly cancelled one", () => {

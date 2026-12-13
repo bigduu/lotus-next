@@ -88,7 +88,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     workbench_reset_width: "ダブルクリックまたは Enter で幅を自動調整",
     workbench_closed_after_error: "ワークベンチを読み込めなかったため閉じました。チャット上部から開き直せます。",
     close_3fd47edc: "閉じる",
-    sidebar_session_drag_hint: "ドラッグして会話を並べ替えるか、別のセクションに移動します",
+    sidebar_session_drag_hint: "ドラッグして会話を並べ替えるか、同じプロジェクト内の別のセクションに移動します",
     sidebar_cross_project_drop_unavailable: "別のプロジェクトには移動できません。会話が属するプロジェクト内にドロップしてください。",
     new_session_c57c30bc: "新しい会話",
     project_browse_categories: "カテゴリー別に会話を表示",

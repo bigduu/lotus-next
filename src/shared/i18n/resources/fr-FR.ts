@@ -88,7 +88,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     workbench_reset_width: "Double-cliquez ou appuyez sur Entrée pour rétablir la largeur automatique",
     workbench_closed_after_error: "Le panneau de travail n’a pas pu se charger et s’est fermé. Vous pouvez le rouvrir en haut de la conversation.",
     close_3fd47edc: "Fermer",
-    sidebar_session_drag_hint: "Faites glisser la conversation pour la réordonner ou la déplacer vers une autre section",
+    sidebar_session_drag_hint: "Faites glisser la conversation pour la réordonner ou la déplacer vers une autre section du même projet",
     sidebar_cross_project_drop_unavailable: "Impossible de changer de projet. Déposez la conversation dans son projet actuel.",
     new_session_c57c30bc: "Nouvelle conversation",
     project_browse_categories: "Parcourir les conversations par catégorie",

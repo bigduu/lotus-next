@@ -482,6 +482,13 @@ const handle = (scope: Locator, kind: "session" | "section", id: string) => scop
 const targetHeader = (target: Locator) => target.locator("[data-sidebar-section-header]").first()
 async function pointerDrop(page: Page, source: Locator, target: Locator, reject = false) {
   await source.scrollIntoViewIfNeeded()
+  // Dragging near the viewport edge can scroll the list. Measure the target
+  // within its scrollable content so feedback cannot push the rows around.
+  const contentTop = () => target.evaluate(node => {
+    const list = node.closest(".overflow-y-auto")!
+    return node.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+  })
+  const before = reject ? await contentTop() : 0
   const start = (await source.boundingBox())!
   const end = (await target.boundingBox())!
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
@@ -489,8 +496,21 @@ async function pointerDrop(page: Page, source: Locator, target: Locator, reject 
   await page.mouse.move(start.x + start.width / 2 + 8, start.y + start.height / 2 + 8)
   await expect(source).toHaveAttribute("data-sidebar-dragging", "true")
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 12 })
-  if (!reject) await expect(target.locator("xpath=ancestor-or-self::*[@data-sidebar-drop-target][1]")).toHaveAttribute("data-drop-active", "true")
+  const bucket = target.locator("xpath=ancestor-or-self::*[@data-sidebar-drop-target][1]")
+  const explanation = page.locator("aside").getByRole("status").filter({ hasText: "暂不支持跨项目移动" })
+  if (reject) {
+    await expect(explanation).toBeInViewport()
+    await expect(bucket).not.toHaveAttribute("data-drop-active", "true")
+    expect(await contentTop()).toBeCloseTo(before, 0)
+  } else {
+    await expect(bucket).toHaveAttribute("data-drop-active", "true")
+  }
   await page.mouse.up()
+  if (reject) {
+    await expect(source).not.toHaveAttribute("data-sidebar-dragging", "true")
+    await expect(explanation).toBeInViewport()
+    await expect(explanation).toBeHidden()
+  }
 }
 
 async function keyboardPickup(page: Page, source: Locator) {
@@ -634,7 +654,10 @@ test("internal pointer drag accepts empty sections and rejects cross-project and
   await expect(row(empty, "alpha-unsectioned")).toBeVisible()
   await expect.poll(() => assignment(backend, alphaId, "alpha-unsectioned")).toBe(alphaEmpty)
   const beforeCrossProject = structuredClone(backend.projects)
-  await pointerDrop(page, handle(beta, "session", "beta-session"), targetHeader(empty), true)
+  const grip = handle(beta, "session", "beta-session")
+  await expect(grip).toHaveAttribute("title", /同一项目/)
+  await expect(grip).toHaveAccessibleName(/同一项目.*Beta independent/)
+  await pointerDrop(page, grip, targetHeader(empty), true)
   await expect(row(section(beta, "none"), "beta-session")).toBeVisible()
   expect(backend.projects).toEqual(beforeCrossProject)
   await empty.evaluate((element, payload) => {

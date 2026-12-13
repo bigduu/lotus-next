@@ -88,7 +88,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     workbench_reset_width: "按兩下或按 Enter 恢復自動寬度",
     workbench_closed_after_error: "工作面板無法顯示，已關閉。可從對話頂端重新開啟。",
     close_3fd47edc: "關閉",
-    sidebar_session_drag_hint: "拖曳以調整會話順序，或移至其他區段",
+    sidebar_session_drag_hint: "拖曳以調整會話順序，或移至同一專案的其他區段",
     sidebar_cross_project_drop_unavailable: "不支援跨專案移動。請拖曳到會話所屬的專案內。",
     new_session_c57c30bc: "新會話",
     project_browse_categories: "依分類瀏覽會話",
