@@ -64,6 +64,7 @@ const gate = () => {
 }
 
 async function prepare(page: Page, options: {
+  otherMessages?: FixtureMessage[]
   waitingForCommand?: boolean
   commandStop?: "cancelled" | "unavailable"
   commandOutput?: "test" | "script" | "legacy" | "unconfirmed"
@@ -81,7 +82,7 @@ async function prepare(page: Page, options: {
   const commandReadBirths: (string | undefined)[] = []
   const histories: Record<string, FixtureMessage[]> = {
     [primary]: waitingForCommand ? [item("wait-user", "user", prompts[0]), ...toolHistory(1)] : [],
-    [other]: otherHistory,
+    [other]: options.otherMessages ?? otherHistory,
   }
   if (options.commandStop || options.commandOutput) {
     histories[primary].push({
@@ -281,6 +282,42 @@ async function expectAnswers(page: Page, expected: readonly string[]) {
     await expect(transcript.getByText(answer, { exact: true })).toHaveCount(0)
   }
 }
+
+test("returning from a long session mounts the start of a cached transcript that fits", async ({ page }, info) => {
+  // Enough rows to exceed overscan but short enough to clamp the initial
+  // bottom write to zero on a tall display.
+  await page.setViewportSize({ width: page.viewportSize()!.width, height: 1600 })
+  const otherMessages = Array.from({ length: 96 }, (_, index) =>
+    item("long-" + index, index % 2 ? "assistant" : "user", "Long transcript " + index))
+  const f = await prepare(page, { otherMessages })
+  f.persistResponse(...Array.from({ length: 8 }, (_, index) =>
+    item("fits-" + index, index % 2 ? "assistant" : "user", "Short transcript " + index)))
+  f.notifyCanonical("fits-7")
+  const area = page.locator("[data-chat-body] [data-history-viewport]")
+  const first = area.locator('[data-message-row="fits-0"]')
+  const last = area.locator('[data-message-row="fits-7"]')
+  await expect(last).toBeInViewport()
+  await revealSidebar(page)
+  await page.locator(`[data-sidebar-session="${other}"]`).getByRole("button", { name: "Synthetic lifecycle B", exact: true }).click()
+  await expect(area.locator('[data-message-row="long-95"]')).toBeInViewport()
+  await area.hover()
+  await page.mouse.wheel(0, -900)
+  await expect(page.getByRole("button", { name: "滚动到底部" })).toBeVisible()
+  f.holdNextHistory()
+  try {
+    await revealSidebar(page)
+    await page.locator(`[data-sidebar-session="${primary}"]`).getByRole("button", { name: "Synthetic lifecycle A", exact: true }).click()
+    await expect.poll(() => f.delayedHistoryRequests).toBe(1)
+    await expect(last).toBeInViewport()
+    expect(await area.evaluate((element) => element.scrollTop)).toBe(0)
+    await expect(first).toBeInViewport()
+    await info.attach("Cached transcript before refresh", { body: await area.screenshot(), contentType: "image/png" })
+  } finally {
+    f.releaseHistory()
+  }
+  await expect.poll(() => f.releasedHistoryResponses).toBe(1)
+  await expect(first).toBeInViewport()
+})
 
 for (const detached of [false, true]) {
   test(`returning to cached long history restores the first visible frame (${detached ? "reading earlier" : "following latest"})`, async ({ page }, info) => {
