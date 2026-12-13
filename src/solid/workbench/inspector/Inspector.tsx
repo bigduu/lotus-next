@@ -230,7 +230,9 @@ function InspectorContent(props: InspectorProps) {
           </Show>
         </section>
       </Show>
-      <Show when={!isSupervisor()}><Actors active /></Show>
+      <Show when={!isSupervisor() && JSON.stringify([sessionId(), rootId()])} keyed>
+        {(_scope) => <Actors active />}
+      </Show>
       <Show when={sessionId()}>{(id) => (
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
