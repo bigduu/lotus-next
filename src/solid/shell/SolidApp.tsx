@@ -1302,7 +1302,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const work = projectWork()
     const workSessionId = work?.managerSessionId ?? work?.executionSession?.id
     if (projectWorkFull() || (workSessionId && workSessionId !== id)) setProjectWork(null)
-    const loaded = chat.select(id)
+    const loaded = chat.select(id, { followingLatest: !readingAnchors.has(id) })
     if (!messageId) return
     const ready = await loaded
     const visit = sessionView()
