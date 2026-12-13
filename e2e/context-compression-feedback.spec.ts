@@ -348,6 +348,16 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
   await expect(graph.locator("[data-task-id=lotus]")).toHaveAttribute("aria-expanded", "true")
   await expect(graph.locator("[data-edge-from=review][data-edge-to=lotus]")).toHaveCount(1)
   await expect(graph.locator("[data-edge-from=lotus][data-edge-to=report]")).toHaveCount(1)
+  // A refreshed conversation record must keep the same task and view selected.
+  const branchScale = () => reviewNode.evaluate(node => node.getBoundingClientRect().width / (node as HTMLElement).offsetWidth)
+  await zoom("session_task_dag_zoom_in")
+  await expect.poll(branchScale).toBeGreaterThan(1)
+  const title = "Updated evidence review"
+  await f.emitChange({ type: "session_title_updated", session_id: primary, title, title_version: 2 })
+  await expect(page.locator("h1[data-session-title]")).toHaveText(title)
+  expect(await branchScale()).toBeGreaterThan(1)
+  await expect(graph.locator("[data-task-id=lotus]")).toHaveAttribute("aria-expanded", "true")
+  await expect(graph.locator("[data-task-id]")).toHaveCount(3)
   const back = card.getByRole("button", { name: f.copy("task_map_all") })
   await back.click()
   await expect.poll(connected).toBe(true)

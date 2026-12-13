@@ -97,6 +97,15 @@ it("uses the supplied docked width without a percentage cap and retains the mobi
   expect(button(host, "收起工作面板")).not.toBeNull()
 })
 
+it("only creates the task map for the open tool, never to populate the tool menu", () => {
+  const taskDag = vi.fn(() => <div>Task graph</div>)
+  const { host, update } = mount({ taskDag })
+  expect(taskDag).not.toHaveBeenCalled()
+  update({ activeTab: "task-dag", openToolTabs: ["task-dag"] })
+  expect(host.textContent).toContain("Task graph")
+  expect(taskDag).toHaveBeenCalledTimes(1)
+})
+
 it("keeps the subagent view mounted while another workbench tab is selected", () => {
   const onMount = vi.fn(), onUnmount = vi.fn()
   function RunningSession() {
@@ -283,7 +292,7 @@ it.each([
     }
   }
   const { host, update } = mount({
-    docked: false, activeTab: "task-dag", openToolTabs: ["task-dag"], taskDag: <div>Task graph</div>,
+    docked: false, activeTab: "task-dag", openToolTabs: ["task-dag"], taskDag: () => <div>Task graph</div>,
     onTabChange: (tab) => {
       if (tab === "review") update({ activeTab: "review", openToolTabs: ["task-dag", "review"] })
     },

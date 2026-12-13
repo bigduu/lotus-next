@@ -65,7 +65,8 @@ export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "childr
   subagents: JSX.Element
   sideChat?: JSX.Element
   sideChatEnabled?: boolean
-  taskDag?: JSX.Element
+  // Checking availability in the tool menu must not instantiate a graph.
+  taskDag?: () => JSX.Element
   work?: JSX.Element
   workEnabled?: boolean
   browserEnabled?: boolean
@@ -383,7 +384,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
     (browserEnabled() || entry.id !== "browser") &&
     (props.workEnabled || entry.id !== "work") &&
     (props.sideChatEnabled || entry.id !== "side-chat") &&
-    (props.taskDag != null || entry.id !== "task-dag"),
+    (entry.id !== "task-dag" || props.taskDag != null),
   ))
 
   const reorder = (from: number, to: number) => {
@@ -678,7 +679,7 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         </TabsContent>
       </Show>
       <Show when={visible() && props.taskDag != null && props.openToolTabs.includes("task-dag")}>
-        <TabsContent value="task-dag" class="flex min-h-0 min-w-0 overflow-hidden">{props.taskDag}</TabsContent>
+        <TabsContent value="task-dag" class="flex min-h-0 min-w-0 overflow-hidden">{props.taskDag?.()}</TabsContent>
       </Show>
       <Show when={props.activeTab === null}>
         <TabsContent value="launcher" forceMount aria-labelledby={undefined} aria-label={text("workbench_c2730bc7")} class="flex min-h-0 flex-col items-center overflow-auto p-4">

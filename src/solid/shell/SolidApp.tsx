@@ -593,11 +593,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const workbenchWidth = createWorkbenchWidth(containerWidth, () => desktopSidebar() ? sidebarWidth.width() : 0,
     () => workbenchState().dockWidth, (width) => workbench.capture().setField("dockWidth", width))
-  const dagSession = () => {
+  // Session metadata can refresh frequently. Only a change of identity should reset the map.
+  const dagSession = createMemo(() => {
     const session = chat.currentChat
     return !settingsOpen() && session && session.id === currentSession() && session.kind !== "child" && !session.parentSessionId
       ? session.id : null
-  }
+  })
   const taskList = createSessionTaskDag(dagSession, () => chat.currentChat?.isRunning === true || (chat.sending && chat.streaming !== null))
   // Only persist the docked layout. Maximize belongs to this visit and tool.
   const expansionScope = () => {
@@ -1671,7 +1672,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   const after = update(before)
                   return before === after ? state : { ...state, subagents: { ...state.subagents, expandedActorIds: [...after] } }
                 })} />}
-              taskDag={dagSession() ? <SessionTaskDag sessionId={dagSession()!} expanded={expanded()}
+              taskDag={dagSession() ? () => <SessionTaskDag sessionId={dagSession()!} expanded={expanded()}
                 onToggleExpanded={expansionScope() ? toggleExpanded : undefined} /> : undefined} />
           </Loading></Errored>
         </Show>}>
