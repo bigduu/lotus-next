@@ -1,3 +1,4 @@
+import { orchestrationClient, type Orchestration as Snapshot } from "@services/chat/orchestration"
 import { render } from "@solidjs/web"
 import { createSignal, flush } from "solid-js"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -29,6 +30,7 @@ const settle = async () => {
 }
 let dispose: () => void
 beforeEach(async () => {
+  vi.spyOn(orchestrationClient, "read").mockResolvedValue(undefined)
   await changeLocale("en-US")
   appStore.setState({ projects: { p: project }, chats: [
     session("manager"), session("unassigned"), { ...session("design"), workerOrigin: "project_manager", activity: "waiting_user" },
@@ -108,4 +110,43 @@ it("shows the exact current assignment in the Supervisor snapshot and rejects a 
   await settle()
   expect(document.body.textContent).not.toContain("attempt-1")
   expect(load).not.toHaveBeenCalled()
+})
+
+const delivery = (id: string): Snapshot => ({
+  session_id: id, created_at: "2026-11-23T12:00:00Z", next_action: "verify_evidence", ready: [], blocked: [],
+  delivery_status: "completed_with_open_loops",
+  delivery: { request: { repository: "example/lotus", head: "a".repeat(40), base: "dev", conditions: [
+    { kind: "ci_passed", target: "17" }, { kind: "pr_merged", target: "17" },
+  ] }, observations: ["satisfied", "revision_changed"], timed_out: false, satisfied: false },
+})
+
+it("shows outstanding delivery evidence in both languages and refreshes to verified", async () => {
+  const item = delivery("reader")
+  vi.mocked(orchestrationClient.read).mockResolvedValueOnce(item).mockResolvedValueOnce({ ...item, delivery_status: "verified",
+    next_action: "none", delivery: { ...item.delivery!, satisfied: true, observations: ["satisfied", "satisfied"] } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  expect(document.body.textContent).toContain("Run ended with requirements still open")
+  expect(document.body.textContent).toContain("Revision changed")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(document.body.textContent).toContain("版本已变化")
+  document.querySelector<HTMLButtonElement>("[data-orchestration] button")!.click()
+  await settle()
+  expect(document.body.textContent).toContain("交付已验证")
+  expect(document.body.textContent).not.toContain("版本已变化")
+})
+
+it("never displays late delivery details for another session or an older Host", async () => {
+  let finish!: (data: Snapshot) => void
+  const client = vi.mocked(orchestrationClient.read).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const [current, change] = createSignal(session("one"))
+  dispose = render(() => <Organization session={current()} />, mount())
+  await settle()
+  change(session("two"))
+  await settle()
+  expect(client.mock.calls[0][1].aborted).toBe(true)
+  finish(delivery("one"))
+  await settle()
+  expect(document.querySelector("[data-orchestration]")).toBeNull()
 })
