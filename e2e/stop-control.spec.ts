@@ -57,6 +57,12 @@ test("Stop is a primary realtime control and never enters the message queue", as
   const interject = page.getByRole("button", { name: "插话", exact: true })
   await expect(interject).toBeVisible()
 
+  // Filling the editor enables Interject. Compare final colors, not an intermediate transition frame.
+  await Promise.all([stop, interject].map(button => expect.poll(() => button.evaluate(element =>
+    element.getAnimations().some(animation => animation instanceof CSSTransition &&
+      (animation.transitionProperty === "background-color" || animation.transitionProperty === "color")),
+  )).toBe(false)))
+
   const [stopBackground, interjectBackground, stopForeground, squareFill] = await Promise.all([
     stop.evaluate(
       (element) => element.ownerDocument.defaultView!.getComputedStyle(element).backgroundColor,
