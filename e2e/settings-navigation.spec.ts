@@ -17,7 +17,7 @@ for (const outcome of ["slow", "failed"] as const) {
     const held = new Promise<void>((resolve) => { release = resolve });
     let requested = 0;
     let navigations = 0;
-    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations += 1 });
+    page.on("request", (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations += 1 });
     await page.route(`**/${settingsAsset.file}`, async (route) => {
       requested += 1;
       await held;
@@ -521,3 +521,109 @@ test("finds settings by name or hint, keeps the active editor and restores the c
   await expect(draft).toHaveText("保留这段草稿")
   expect(observation.pageErrors).toEqual([])
 })
+
+for (const english of [true, false]) {
+  test(`section links and bilingual settings search (${english ? "English" : "Chinese"})`, async ({ page }) => {
+    await page.addInitScript((lang) => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", lang)
+    }, english ? "en-US" : "zh-CN")
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const url = standaloneScenario.entryUrl
+    await page.goto(url)
+    const draft = page.getByRole("textbox", { name: english ? "Messages" : "消息", exact: true })
+    await draft.fill("original draft")
+    await page.keyboard.press("Control+k")
+    const palette = page.getByRole("dialog").getByRole("combobox")
+    await palette.fill(english ? "System Settings" : "系统设置")
+    await palette.press("Enter")
+    const settings = page.locator('[data-slot="settings-page"]')
+    const search = settings.locator(".settings-search input")
+    const nav = settings.locator(".settings-nav")
+    const provider = english ? "Provider" : "提供方"
+    for (const term of ["API key", "API密钥", "模型", "供应商", "model", "PROVIDER"]) {
+      await search.fill(term)
+      const first = nav.getByRole("button").first()
+      await expect(first).toHaveAccessibleName(provider)
+      await expect(first).toHaveAccessibleDescription(english ? "Server" : "服务器")
+      await expect(nav).not.toContainText("fixture-model")
+      await expect(page).toHaveURL(url + "#settings/general")
+    }
+    await search.press("Enter")
+    const title = settings.getByRole("heading", { name: provider, exact: true })
+    await expect(title).toBeFocused()
+    await expect(page).toHaveURL(url + "#settings/providers")
+    await search.fill(english ? "通用" : "General")
+    await expect(nav.getByRole("button").first()).toHaveAccessibleDescription(english ? "This device" : "此设备")
+    await search.press("Escape")
+    await expect(search).toHaveValue("")
+    await page.goBack()
+    await expect(draft).toHaveText("original draft")
+    await expect(draft).toBeVisible()
+    await page.goForward()
+    await expect(title).toBeVisible()
+    await page.reload()
+    await expect(title).toBeVisible()
+    await search.press("Escape")
+    await expect(page).toHaveURL(url)
+    await expect(draft).toBeVisible()
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+for (const guest of [true, false]) {
+  test(`section links respect Simple mode and owner access (guest=${guest})`, async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+      localStorage.setItem("lotus_experience_mode_v1", "simple")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+      bootstrapRequestState: guest ? "unauthenticated" : "local_bypass",
+    })
+    const url = standaloneScenario.entryUrl
+    let nodeRequests = 0
+    await page.route("**/api/v1/bamboo/settings/nodes", (route) => {
+      nodeRequests++
+      return route.fulfill({ json: { nodes: [], clusters: [] } })
+    })
+    await page.goto(url + "#settings/clusters")
+    const settings = settingsSurface(page)
+    const search = settings.getByRole("textbox", { name: "搜索设置" })
+    await expect(search).toBeVisible()
+    await expect(settings.locator("#settings-category optgroup option")).toHaveCount(guest ? 3 : 12)
+    const reveal = settings.getByRole("button", { name: /切换到高级模式.*集群/ })
+    if (guest) {
+      await expect(page).toHaveURL(url + "#settings/general")
+      await expect(settings.locator(".settings-navigation")).not.toContainText("集群")
+      await expect(reveal).toHaveCount(0)
+      for (const term of ["clusters", "API key", "模型"]) {
+        await search.fill(term)
+        await expect(settings.getByText("没有匹配的选项")).toBeVisible()
+      }
+    } else {
+      await expect(reveal).toBeVisible()
+      await selectSettingsCategory(settings, "notifications", "通知")
+      await search.fill("Clusters")
+      await search.press("Enter")
+      await expect(reveal).toBeFocused()
+      await expect(settings.getByRole("heading", { name: "通知", exact: true })).toBeVisible()
+    }
+    expect(nodeRequests).toBe(0)
+    expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("simple")
+    if (!guest) {
+      await reveal.press("Enter")
+      await expect(settings.getByRole("heading", { name: "集群", level: 2, exact: true })).toBeFocused()
+      await expect.poll(() => nodeRequests).toBe(1)
+      await expect(settings.locator("#settings-category")).toHaveValue("clusters")
+      await expect(settings.locator("#settings-category option")).toHaveCount(18)
+      await expect(settings.locator("#settings-category optgroup")).toHaveCount(4)
+      await expect(page).toHaveURL(url + "#settings/clusters")
+      expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("advanced")
+    }
+    await closeSettings(settings)
+    await expect(page).toHaveURL(url)
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+    expect(observation.pageErrors).toEqual([])
+  })
+}

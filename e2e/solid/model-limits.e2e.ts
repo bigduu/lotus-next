@@ -141,7 +141,7 @@ for (const locale of ["en-US", "zh-CN"] as const) {
 
     verifyNewWindow = true
     await page.reload()
-    await openLimits()
+    await expect(page.locator("#settings-category")).toHaveValue("model-limits")
     await expect(draft.getByText(labels.overridden, { exact: true })).toBeVisible()
     const effective = draft.getByText(labels.effective + " 112K", { exact: true })
     await expect(effective).toBeVisible()

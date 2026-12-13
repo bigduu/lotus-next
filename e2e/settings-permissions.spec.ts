@@ -99,7 +99,7 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     ])
 
     await page.reload()
-    await openPermissions()
+    await expect(page.locator("#settings-category")).toHaveValue("permissions")
     await expect(defaultMode).toHaveAttribute("aria-pressed", "true")
     await expect(bypass).toHaveAttribute("aria-pressed", "false")
     await expect(settings.getByText(text.empty, { exact: true })).toBeVisible()

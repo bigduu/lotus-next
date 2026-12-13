@@ -2,6 +2,8 @@ import { Bell, Blocks, BookOpen, CalendarClock, ChartNoAxesCombined, Cpu, Databa
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Show } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { ADVANCED_ONLY_SETTINGS_TABS, experienceModeStore } from "@shared/store/experienceModeState"
+import { settingsSearchTerms } from "@shared/i18n/settingsSearch"
+import { canOpenSettingsTab, settingsScopes, type SettingsTab } from "../shell/settingsSections"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { createUiText } from "../shell/uiText"
@@ -28,35 +30,35 @@ const SettingsClusters = lazy(() => import("./clusters/SettingsClusters"), { exp
 
 const groups = [
   { label: "settings_group_appearance", tabs: [
-    { id: "general", label: "general_835b700e", icon: Settings2, owner: false },
-    { id: "notifications", label: "notifications_4b6ded8a", icon: Bell, owner: false },
+    { id: "general", label: "general_835b700e", icon: Settings2 },
+    { id: "notifications", label: "notifications_4b6ded8a", icon: Bell },
   ] },
   { label: "settings_group_connections", tabs: [
-    { id: "providers", label: "provider_9e218722", icon: Cpu, owner: true },
-    { id: "config-share", label: "share_title", icon: Share2, owner: true },
-    { id: "model-limits", label: "model_limits_05ff605e", icon: Gauge, owner: true },
-    { id: "retry", label: "retry_settings_1a7c4e91", icon: RotateCw, owner: true },
-    { id: "mcp", label: "MCP", icon: Plug, owner: true },
-    { id: "clusters", label: "clusters_5318ca46", icon: Network, owner: true },
+    { id: "providers", label: "provider_9e218722", icon: Cpu },
+    { id: "config-share", label: "share_title", icon: Share2 },
+    { id: "model-limits", label: "model_limits_05ff605e", icon: Gauge },
+    { id: "retry", label: "retry_settings_1a7c4e91", icon: RotateCw },
+    { id: "mcp", label: "MCP", icon: Plug },
+    { id: "clusters", label: "clusters_5318ca46", icon: Network },
   ] },
   { label: "settings_group_capabilities", tabs: [
-    { id: "plugins", label: "plugins_e806fbbe", icon: Blocks, owner: true },
-    { id: "skills", label: "skills_99aea2f9", icon: BookOpen, owner: true },
-    { id: "prompts", label: "prompts_4b47dbae", icon: FileText, owner: true },
-    { id: "schedules", label: "scheduled_tasks_3c39e9bd", icon: CalendarClock, owner: true },
-    { id: "jiandu", label: "jiandu_memory_6567932c", icon: Database, owner: true },
+    { id: "plugins", label: "plugins_e806fbbe", icon: Blocks },
+    { id: "skills", label: "skills_99aea2f9", icon: BookOpen },
+    { id: "prompts", label: "prompts_4b47dbae", icon: FileText },
+    { id: "schedules", label: "scheduled_tasks_3c39e9bd", icon: CalendarClock },
+    { id: "jiandu", label: "jiandu_memory_6567932c", icon: Database },
   ] },
   { label: "settings_group_safety", tabs: [
-    { id: "permissions", label: "permission_978cbca6", icon: ShieldCheck, owner: true },
-    { id: "masking", label: "keyword_masking_62e701d9", icon: ShieldCheck, owner: true },
-    { id: "env", label: "environment_variables_ae27b474", icon: Globe, owner: true },
-    { id: "metrics", label: "metrics_b87e67c7", icon: ChartNoAxesCombined, owner: true },
-    { id: "system", label: "system_5b50d7c4", icon: Monitor, owner: false },
+    { id: "permissions", label: "permission_978cbca6", icon: ShieldCheck },
+    { id: "masking", label: "keyword_masking_62e701d9", icon: ShieldCheck },
+    { id: "env", label: "environment_variables_ae27b474", icon: Globe },
+    { id: "metrics", label: "metrics_b87e67c7", icon: ChartNoAxesCombined },
+    { id: "system", label: "system_5b50d7c4", icon: Monitor },
   ] },
 ] as const
 
 type Tab = (typeof groups)[number]["tabs"][number]
-export type SettingsTab = Tab["id"]
+const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "")
 
 const renderTab: Record<SettingsTab, (owner: boolean, onModelReady?: () => void) => JSX.Element> = {
   general: (owner) => <SettingsGeneral ownerAccess={owner} />,
@@ -90,27 +92,32 @@ export function SettingsPage(props: {
   const headingId = createUniqueId()
   const advanced = createStoreSelector(experienceModeStore, (state) => state.isAdvanced)
   const label = (tab: Tab) => tab.label === "MCP" ? tab.label : text(tab.label)
-  const visible = createMemo(() => groups.map((group) => ({
+  const gated = (tab: Tab) => !advanced() && ADVANCED_ONLY_SETTINGS_TABS.has(tab.id)
+  const authorized = createMemo(() => groups.map((group) => ({
     label: group.label,
-    tabs: Array.from<Tab>(group.tabs).filter((tab) =>
-      (!tab.owner || props.ownerAccess) && (advanced() || !ADVANCED_ONLY_SETTINGS_TABS.has(tab.id)),
-    ),
+    tabs: Array.from<Tab>(group.tabs).filter((tab) => canOpenSettingsTab(tab.id, props.ownerAccess)),
   })).filter((group) => group.tabs.length > 0))
-  const tabs = createMemo(() => visible().flatMap((group) => group.tabs))
+  const visible = createMemo(() => authorized().map((group) => ({
+    ...group, tabs: group.tabs.filter((tab) => !gated(tab)),
+  })).filter((group) => group.tabs.length))
+  const tabs = createMemo(() => authorized().flatMap((group) => group.tabs))
   const current = () => tabs().find((entry) => entry.id === props.tab) ?? groups[0].tabs[0]
+  const scope = (tab: Tab) => text(`settings_scope_${props.ownerAccess ? settingsScopes[tab.id] : "device"}`)
+  const action = (tab: Tab) => gated(tab) ? text("settings_reveal_advanced", { section: label(tab) }) : label(tab)
   // Filtering changes only the navigation. Keep the active editor and any unsaved form mounted.
   const [query, setQuery] = createSignal("")
-  const normalized = () => query().trim().toLowerCase()
+  const normalized = () => normalize(query())
   const matches = createMemo(() => {
     const term = normalized()
     if (!term) return visible()
-    return visible().map((group) => ({
+    return authorized().map((group) => ({
       ...group,
       tabs: group.tabs.filter((tab) => {
-        const names = [label(tab), text(group.label), text(`settings_hint_${tab.id}`)]
+        const names = [label(tab), text(group.label), text(`settings_hint_${tab.id}`), tab.id]
         if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
           text("chat_draft_completion"), text("experience_mode_94057abe"))
-        return names.some((name) => name.toLowerCase().includes(term))
+        return names.some((name) => normalize(name).includes(term))
+          || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
       }),
     })).filter((group) => group.tabs.length)
   })
@@ -123,7 +130,8 @@ export function SettingsPage(props: {
   const choose = (value: string) => {
     const next = tabs().find((tab) => tab.id === value)
     if (!next) return
-    const filtered = Boolean(query())
+    const filtered = Boolean(query()) || gated(next)
+    if (gated(next)) experienceModeStore.getState().setMode("advanced")
     setQuery("")
     props.onTabChange(next.id)
     if (filtered) requestAnimationFrame(() => {
@@ -149,8 +157,10 @@ export function SettingsPage(props: {
                 event.stopPropagation()
                 clear()
               } else if (event.key === "Enter" && normalized()) {
+                event.preventDefault()
                 const first = matches()[0]?.tabs[0]
-                if (first) choose(first.id)
+                if (first && gated(first)) search.closest(".settings-navigation")?.querySelector<HTMLButtonElement>(".settings-nav-item")?.focus()
+                else if (first) choose(first.id)
               }
             }} />
           <Show when={query()}>
@@ -161,6 +171,7 @@ export function SettingsPage(props: {
         <div class="settings-mobile-nav">
           <label for={categoryId} class="sr-only">{text("system_settings_68ea5dd4")}</label>
           <select id={categoryId} value={current().id} onChange={(event) => choose(event.currentTarget.value)} class="settings-select">
+            <Show when={gated(current())}><option value={current().id} disabled hidden>{label(current())}</option></Show>
             <For each={visible()}>{(group) => <optgroup label={text(group.label)}>
               <For each={group.tabs}>{(tab) => <option value={tab.id}>{label(tab)}</option>}</For>
             </optgroup>}</For>
@@ -172,8 +183,13 @@ export function SettingsPage(props: {
             <h3 class="settings-nav-heading">{text(group.label)}</h3>
             <div class="settings-nav-links">
               <For each={group.tabs}>{(tab) => (
-                <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item" onClick={() => choose(tab.id)}>
-                  <Dynamic component={tab.icon} class="size-4 shrink-0" aria-hidden="true" />{label(tab)}
+                <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item"
+                  aria-label={action(tab)} aria-describedby={normalized() ? headingId + "-" + tab.id : undefined}
+                  onClick={() => choose(tab.id)}>
+                  <Dynamic component={tab.icon} class="size-4 shrink-0" aria-hidden="true" />
+                  <span class="min-w-0 [overflow-wrap:anywhere]">{action(tab)}
+                    <Show when={normalized()}><span class="block text-xs text-muted-foreground" id={headingId + "-" + tab.id}>{scope(tab)}</span></Show>
+                  </span>
                 </button>
               )}</For>
             </div>
@@ -186,9 +202,14 @@ export function SettingsPage(props: {
             <h2 id={headingId} tabindex={-1} class="settings-title">{label(tab)}</h2>
             <p class="settings-panel-hint">{text(`settings_hint_${tab.id}`)}</p>
           </div>
-          <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
-            {renderTab[tab.id](props.ownerAccess, props.onModelReady)}
-          </Loading>
+          <Show when={!gated(tab)} fallback={
+            <button type="button" class="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground"
+              onClick={() => choose(tab.id)}>{action(tab)}</button>
+          }>
+            <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+              {renderTab[tab.id](props.ownerAccess, props.onModelReady)}
+            </Loading>
+          </Show>
         </div>}</Show>
       </div>
     </div>
