@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web"
 import { createEffect, createSignal, For, onSettled, untrack, type Accessor } from "solid-js"
-import { measureElement, observeElementRect, type VirtualItem } from "@tanstack/virtual-core"
+import { measureElement, observeElementOffset, observeElementRect, type VirtualItem } from "@tanstack/virtual-core"
 import { cn } from "../../lib/utils"
 import { createElementVirtualizer } from "./createElementVirtualizer"
 
@@ -93,6 +93,20 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       gap: HISTORY_ROW_GAP,
       overscan: 6,
       initialRect: INITIAL_RECT,
+      observeElementOffset: (instance, update) => {
+        const element = instance.scrollElement
+        const stop = observeElementOffset(instance, update)
+        // TanStack writes the initial offset just after subscribing. A
+        // clamped write can leave scrollTop unchanged and emit no event.
+        // Reconcile after that write, before paint, without losing a valid
+        // cached reading position or touching a detached viewport.
+        queueMicrotask(() => {
+          if (element && instance.scrollElement === element && instance.scrollOffset !== element.scrollTop) {
+            update(element.scrollTop, false)
+          }
+        })
+        return stop
+      },
       observeElementRect: (instance, update) => observeElementRect(instance, (rect) => {
         update({ width: rect.width || INITIAL_RECT.width, height: rect.height || INITIAL_RECT.height })
       }),
