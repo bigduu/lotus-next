@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const root = "all-surface-session"
@@ -23,7 +23,7 @@ const messages = [
   { id: "plain", role: "assistant", content: "Any time.", created_at, phase: "final_answer" },
 ]
 
-test("reply cards keep their own destinations, original activity and chat draft", async ({ page }, info) => {
+async function prepare(page: Page) {
   await page.addInitScript(id => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "en-US")
@@ -33,6 +33,11 @@ test("reply cards keep their own destinations, original activity and chat draft"
   await page.route("**/api/v1/history/" + root, route => route.fulfill({ json: {
     session_id: root, messages, gold_config: { enabled: true, goal: "Keep the layout usable" },
   } }))
+  return observation
+}
+
+test("reply cards keep their own destinations, original activity and chat draft", async ({ page }, info) => {
+  const observation = await prepare(page)
   const requests: string[] = []
   page.on("request", request => { if (request.url().includes("example.test")) requests.push(request.url()) })
   await page.goto(standaloneScenario.entryUrl)
@@ -56,6 +61,7 @@ test("reply cards keep their own destinations, original activity and chat draft"
   const dialog = page.locator('[data-streamdown="link-safety-modal"]')
   await expect(dialog).toContainText("https://example.test/guide")
   await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
   await expect(link).toBeFocused()
   expect(requests).toEqual([])
   await image.press("Enter")
@@ -75,15 +81,24 @@ test("reply cards keep their own destinations, original activity and chat draft"
   await expect(panel.locator("details[open] summary")).toContainText("b/app.tsx")
   await expect(panel.locator("[data-review-scroll]")).toContainText("new-line-2")
   await close.click()
+  await expect(panel).toBeHidden()
   await results.getByRole("button", { name: "Collapse" }).click()
   await expect(files).toHaveCount(1)
+  if (info.project.name === "phone-chromium") {
+    // Reading an earlier card on a short screen requires leaving the live bottom pin.
+    await page.locator("[data-history-viewport]").press("Home")
+    await files.first().evaluate(element => element.scrollIntoView({ block: "center" }))
+  }
+  await expect(files.first()).toBeInViewport()
   await files.first().click()
   await expect(panel.locator("details[open] summary")).toContainText("a/app.tsx")
   await close.click()
+  await expect(panel).toBeHidden()
   await page.locator('[data-result="goal"]').click()
   await expect(panel.locator(".inspector-goal summary")).toBeFocused()
   await expect(panel.locator("[data-inspector]")).toContainText("Keep the layout usable")
   await close.click()
+  await expect(panel).toBeHidden()
   await expect(editor).toContainText("Draft pinned to this chat")
   await page.locator("[data-turn-toggle]").click()
   await expect(page.locator("[data-process-toggle]").first()).toBeVisible()
@@ -95,5 +110,40 @@ test("reply cards keep their own destinations, original activity and chat draft"
     await expect(files).toHaveCount(1)
     await expect(editor).toContainText("Draft pinned to this chat")
   }
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("a pending goal card keeps the dock available and respects resumed typing", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "typing alongside a docked inspector")
+  const observation = await prepare(page)
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  let requested = false
+  await page.route("**/assets/Inspector-*.js", async route => {
+    requested = true
+    await pending
+    await route.fallback()
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const panel = page.locator("#right-workbench")
+  const editor = page.locator("#lotus-message-input")
+  const goal = page.locator('[data-result="goal"]')
+  const heading = panel.locator(".inspector-goal summary")
+  try {
+    await goal.click()
+    await expect.poll(() => requested).toBe(true)
+    await expect(panel.getByRole("button", { name: "Collapse workbench" })).toBeVisible()
+    await expect(heading).toHaveCount(0)
+    await editor.click()
+    await page.keyboard.type("Keep writing")
+  } finally {
+    release()
+  }
+  await expect(heading).toBeVisible()
+  await page.keyboard.type(" here")
+  await expect(editor).toBeFocused()
+  await expect(editor).toContainText("Keep writing here")
+  await goal.click()
+  await expect(heading).toBeFocused()
   expect(observation.pageErrors).toEqual([])
 })

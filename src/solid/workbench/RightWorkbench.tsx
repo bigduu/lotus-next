@@ -1,5 +1,5 @@
 import { useTabsContext, type TabsContextValue } from "@kobalte/core/tabs"
-import { createContext, createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, useContext, type Accessor } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, For, Loading, onCleanup, onSettled, Show, useContext, type Accessor } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
 import { DragDropManager } from "@dnd-kit/dom"
 import { isSortable, Sortable } from "@dnd-kit/dom/sortable"
@@ -658,11 +658,16 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
         <Button size="icon" variant="ghost" class="size-8 shrink-0" aria-label={text("collapse_workbench_739b282d")} onClick={props.onClose}><X /></Button>
       </div>
 
+      {/* Keep the tab strip and dock mounted while a card's destination loads. */}
       <Show when={visible() && props.openToolTabs.includes("inspector")}>
-        <TabsContent value="inspector" class="flex min-h-0 overflow-hidden">{props.inspector}</TabsContent>
+        <TabsContent value="inspector" class="flex min-h-0 overflow-hidden">
+          <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.inspector}</Loading>
+        </TabsContent>
       </Show>
       <Show when={visible() && props.openToolTabs.includes("review")}>
-        <TabsContent value="review" class="flex min-h-0 overflow-hidden">{props.review}</TabsContent>
+        <TabsContent value="review" class="flex min-h-0 overflow-hidden">
+          <Loading fallback={<span role="status" class="sr-only">{text("loading_4927a53b")}</span>}>{props.review}</Loading>
+        </TabsContent>
       </Show>
       <Show when={props.workEnabled && props.openToolTabs.includes("work")}>
         <TabsContent value="work" forceMount class={cn("min-h-0 overflow-hidden", props.activeTab === "work" ? "flex" : "hidden")}>{props.work}</TabsContent>
