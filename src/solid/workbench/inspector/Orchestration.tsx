@@ -30,7 +30,7 @@ function Details(props: { data: Snapshot, refresh: () => void }) {
   })
   const visible = () => wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
   return <Show when={visible()}>
-    <div class="min-w-0 space-y-1.5 border-l-2 border-primary/35 pl-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
+    <div class="min-w-0 space-y-1.5 border-l-2 border-border pl-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
         <h4 class="font-semibold">{text("org_delivery")}</h4>
         <button type="button" class="rounded px-1 py-1 text-primary hover:underline focus-visible:ring-2" onClick={() => props.refresh()}>{text("refresh_aee88743")}</button>
@@ -69,6 +69,8 @@ function Details(props: { data: Snapshot, refresh: () => void }) {
 
 export function Orchestration(props: { session: ChatItem }) {
   const [snapshot, setSnapshot] = createSignal<Snapshot | undefined>()
+  const text = createUiText()
+  const [retry, setRetry] = createSignal(false)
   const [revision, refresh] = createSignal(0)
   const binding = createMemo(() => JSON.stringify([props.session.id, props.session.createdAtExact ?? props.session.createdAt,
     props.session.activity, props.session.lastRunStatus, props.session.runningChildCount, revision()]))
@@ -77,9 +79,22 @@ export function Orchestration(props: { session: ChatItem }) {
     const id = props.session.id, birth = props.session.createdAtExact
     let timer: ReturnType<typeof setTimeout> | undefined
     setSnapshot(undefined)
+    setRetry(false)
+    let failures = 0
     const read = async () => {
-      const data = await orchestrationClient.read(id, controller.signal).catch(() => undefined)
+      let data: Snapshot | undefined
+      try {
+        data = await orchestrationClient.read(id, controller.signal)
+      } catch {
+        if (controller.signal.aborted) return
+        setSnapshot(undefined)
+        setRetry(true)
+        if (++failures <= 3) timer = setTimeout(read, 5000 * 2 ** (failures - 1))
+        return
+      }
       if (controller.signal.aborted) return
+      failures = 0
+      setRetry(false)
       if (!data || data.session_id !== id || (birth && Date.parse(birth) !== Date.parse(data.created_at))) {
         setSnapshot(undefined)
         return
@@ -90,7 +105,14 @@ export function Orchestration(props: { session: ChatItem }) {
     void read()
     return () => { controller.abort(); clearTimeout(timer) }
   })
-  return <Show when={snapshot()?.session_id === props.session.id && snapshot()}>{(data) =>
-    <Details data={data()} refresh={() => refresh(value => value + 1)} />
-  }</Show>
+  return <>
+    <Show when={retry()}>
+      <button data-orchestration-retry type="button" class="text-xs text-primary hover:underline" onClick={() => refresh(value => value + 1)}>
+        {text("org_delivery")} · {text("retry_b8784c8d")}
+      </button>
+    </Show>
+    <Show when={snapshot()?.session_id === props.session.id && snapshot()}>{(data) =>
+      <Details data={data()} refresh={() => refresh(value => value + 1)} />
+    }</Show>
+  </>
 }

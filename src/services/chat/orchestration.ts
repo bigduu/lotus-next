@@ -1,3 +1,4 @@
+import { isApiError } from "@services/api/errors"
 import { apiClient } from "@services/api"
 
 export type Observation = { kind: string, target: string }
@@ -23,7 +24,10 @@ const valid = (plan?: Until | null) => !plan || (Array.isArray(plan.conditions) 
 
 export const orchestrationClient = {
   async read(id: string, signal: AbortSignal): Promise<Orchestration | undefined> {
-    const row = await apiClient.getOnce<Orchestration>("sessions/" + encodeURIComponent(id) + "/orchestration", { signal, cache: "no-store" })
+    const row = await apiClient.getOnce<Orchestration>("sessions/" + encodeURIComponent(id) + "/orchestration", { signal, cache: "no-store" }).catch((error: unknown) => {
+      if (isApiError(error) && [401, 403, 404, 405, 410, 501].includes(error.status)) return undefined
+      throw error
+    })
     if (row?.session_id !== id || typeof row.created_at !== "string" ||
         !strings(row.ready) || !Array.isArray(row.blocked) ||
         !row.blocked.every(b => typeof b?.id === "string" && typeof b.reason === "string" && strings(b.waiting_on)) ||

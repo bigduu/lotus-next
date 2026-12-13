@@ -150,3 +150,17 @@ it("never displays late delivery details for another session or an older Host", 
   await settle()
   expect(document.querySelector("[data-orchestration]")).toBeNull()
 })
+
+it("recovers a transient delivery read without changing the selected session", async () => {
+  vi.useFakeTimers()
+  try {
+    vi.mocked(orchestrationClient.read).mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(delivery("reader"))
+    dispose = render(() => <Organization session={session("reader")} />, mount())
+    await settle()
+    expect(document.querySelector("[data-orchestration-retry]")).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(5000)
+    await settle()
+    expect(document.body.textContent).toContain("Revision changed")
+    expect(document.querySelector("[data-orchestration-retry]")).toBeNull()
+  } finally { vi.useRealTimers() }
+})
