@@ -23,6 +23,7 @@ import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDe
 export interface InspectorProps {
   sessionId: string | null
   open: boolean
+  goalRequest?: object
   onClose?: () => void
   workspace?: string | null
   fileChangeGroups?: readonly SessionFileChangeGroup[]
@@ -150,7 +151,7 @@ function InspectorContent(props: InspectorProps) {
             onClick={() => props.onEditWorkspace?.()}><Pencil aria-hidden="true" /></button>
         </Show>
       </section>
-      <Show when={sessionId()} keyed>{(id) => <GoalSection sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
+      <Show when={sessionId()} keyed>{(id) => <GoalSection request={props.goalRequest} sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
       <section class="inspector-row">
         <h3>
           <button type="button" class="inspector-label" aria-expanded={tasks().length > 2 ? (allTasks() ? "true" : "false") : undefined}

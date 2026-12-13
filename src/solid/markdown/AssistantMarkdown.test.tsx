@@ -48,12 +48,12 @@ async function settle() {
   flush()
 }
 
-async function mountMarkdown(source = "", streaming = false, onOpenLink?: (url: string) => void) {
+async function mountMarkdown(source = "", streaming = false, onOpenLink?: (url: string) => void, linkCards = false) {
   const container = document.createElement("div")
   document.body.append(container)
   const [snapshot, set] = createSignal({ source, streaming })
   const dispose = render(() => (
-    <AssistantMarkdown isStreaming={snapshot().streaming} onOpenLink={onOpenLink}>{snapshot().source}</AssistantMarkdown>
+    <AssistantMarkdown isStreaming={snapshot().streaming} onOpenLink={onOpenLink} linkCards={linkCards}>{snapshot().source}</AssistantMarkdown>
   ), container)
   mounted.push(() => { dispose(); container.remove() })
   await settle()
@@ -81,6 +81,27 @@ describe("AssistantMarkdown streaming behavior", () => {
   afterEach(() => {
     if (originalAnimate) Object.defineProperty(Element.prototype, "animate", originalAnimate)
     else Reflect.deleteProperty(Element.prototype, "animate")
+  })
+
+  it("promotes at most two distinct standalone names after streaming without changing link activation", async () => {
+    const open = vi.fn()
+    const source = [
+      "See [inline](https://inline.test).", "- [list](https://list.test)", "> [quote](https://quote.test)",
+      "https://bare.test", "[local](#heading)", "[user](https://me:password@site.test)",
+      "[Guide](https://docs.test/intro?lang=en)", "[Again](https://docs.test/intro?lang=en)",
+      "[Other](http://example.test:8000)", "[Third](https://third.test)",
+    ].join("\n\n")
+    const view = await mountMarkdown(source, true, open, true)
+    const cards = () => Array.from(view.container.querySelectorAll<HTMLElement>('[data-result="link"]'))
+    expect(cards()).toHaveLength(0)
+    await view.render(source, false)
+    expect(cards().map(node => node.getAttribute("aria-description"))).toEqual(["docs.test", "example.test:8000"])
+    expect(view.container.querySelector("img")).toBeNull()
+    expect(open).not.toHaveBeenCalled()
+    cards()[0].click()
+    expect(open).toHaveBeenCalledExactlyOnceWith("https://docs.test/intro?lang=en")
+    await view.render("No links", false)
+    expect(cards()).toHaveLength(0)
   })
 
   it("does not load highlighting for prose or inline code", async () => {

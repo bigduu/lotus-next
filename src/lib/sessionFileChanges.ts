@@ -54,8 +54,10 @@ export function collectSessionFileChanges(messages: readonly Message[]): Session
     if ((message as { type?: string }).type !== "tool_result") continue
     const toolResult = message as {
       toolCallId?: string
-      result?: { result?: unknown }
+      isError?: boolean
+      result?: { result?: unknown; display_preference?: string }
     }
+    if (toolResult.isError || toolResult.result?.display_preference === "Hidden") continue
     const content = toolResult.result?.result
     if (typeof content !== "string") continue
     const payload = parseFileChangeResultPayload(content)

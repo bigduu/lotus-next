@@ -123,7 +123,7 @@ export function MessageBody(props: {
       }}</Show>
       <Show when={assistantText()}>
         {(content) => (
-          <LazyAssistantMarkdown theme={props.theme} text={text} isStreaming={props.isStreaming} onOpenLink={props.onOpenLink}
+          <LazyAssistantMarkdown linkCards={!props.isStreaming} theme={props.theme} text={text} isStreaming={props.isStreaming} onOpenLink={props.onOpenLink}
             onPreviewImage={props.onPreviewImage} readImage={readLocalImage}>
             {content()}
           </LazyAssistantMarkdown>

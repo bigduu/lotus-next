@@ -1,0 +1,99 @@
+import { expect, test } from "@playwright/test"
+import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+
+const root = "all-surface-session"
+const created_at = "2026-12-01T00:00:00Z"
+const preview = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1K0AAAAASUVORK5CYII="
+const edits = ["/work/a/app.tsx", "/work/b/app.tsx", "b/app.tsx", "/work/failed.tsx"]
+const messages = [
+  { id: "request", role: "user", content: "Show both edits and a preview", created_at },
+  { id: "run", role: "assistant", content: "", created_at, tool_calls: [
+    ...edits.map((path, i) => ({ id: "c" + i, type: "function", function: {
+      name: "Edit", arguments: JSON.stringify({ file_path: path }),
+    } })),
+    { id: "preview", type: "function", function: { name: "view_image", arguments: '{"path":"/work/preview.png"}' } },
+  ] },
+  ...edits.map((file_path, i) => ({ id: "r" + i, role: "tool", tool_call_id: "c" + i, tool_success: i !== 3, created_at,
+    content: JSON.stringify({ file_path, operation: "Edit", diff: { unified: "@@ -1 +1 @@\n-old\n+new-line-" + i } }) })),
+  { id: "image", role: "tool", tool_call_id: "preview", content: "Opened", created_at,
+    content_parts: [{ type: "image_url", image_url: { url: preview } }] },
+  { id: "answer", role: "assistant", content: "See [notes](https://example.test/info).\n\n[Design guide](https://example.test/guide)",
+    created_at, phase: "final_answer" },
+  { id: "next", role: "user", content: "Thanks", created_at },
+  { id: "plain", role: "assistant", content: "Any time.", created_at, phase: "final_answer" },
+]
+
+test("reply cards keep their own destinations, original activity and chat draft", async ({ page }, info) => {
+  await page.addInitScript(id => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_next_last_session", id)
+  }, root)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], { sessionWorkspacePath: "/work" })
+  await page.route("**/api/v1/history/" + root, route => route.fulfill({ json: {
+    session_id: root, messages, gold_config: { enabled: true, goal: "Keep the layout usable" },
+  } }))
+  const requests: string[] = []
+  page.on("request", request => { if (request.url().includes("example.test")) requests.push(request.url()) })
+  await page.goto(standaloneScenario.entryUrl)
+  const reply = page.locator('[data-message-row="answer"]')
+  const results = reply.locator(".turn-results")
+  const files = results.locator('[data-result="file"]')
+  const image = results.locator('[data-result="image"]')
+  const more = results.getByRole("button", { name: /More/ })
+  const panel = page.locator("#right-workbench")
+  const close = panel.getByRole("button", { name: "Collapse workbench" })
+  const editor = page.locator("#lotus-message-input")
+  await expect(files).toHaveCount(1)
+  await expect(image).toContainText("preview.png")
+  await expect(page.locator('[data-message-row="plain"] [data-result]')).toHaveCount(0)
+  await expect(page.locator("[data-turn-toggle]")).toHaveAttribute("aria-expanded", "false")
+  await expect(reply.getByRole("link", { name: "notes" })).not.toHaveAttribute("data-result")
+  const link = reply.getByRole("link", { name: "Design guide", exact: true })
+  await expect(link).toContainText("example.test")
+  await editor.fill("Draft pinned to this chat")
+  await link.press("Enter")
+  const dialog = page.locator('[data-streamdown="link-safety-modal"]')
+  await expect(dialog).toContainText("https://example.test/guide")
+  await page.keyboard.press("Escape")
+  await expect(link).toBeFocused()
+  expect(requests).toEqual([])
+  await image.press("Enter")
+  await expect(page.getByRole("dialog").locator("img")).toHaveAttribute("src", preview)
+  await expect(page.getByRole("dialog").getByRole("region")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(image).toBeFocused()
+  await more.click()
+  await expect(files).toHaveCount(2)
+  await expect(files.last()).toContainText("+2")
+  await expect(results).not.toContainText("failed.tsx")
+  await expect(page.locator(".conversation-work")).toContainText("2 files")
+  expect(await results.evaluate(el => [el, ...el.querySelectorAll(".turn-tiles")]
+    .every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
+  await files.last().press("Enter")
+  await expect(panel.locator("details[open] summary")).toContainText("b/app.tsx")
+  await expect(panel.locator("[data-review-scroll]")).toContainText("new-line-2")
+  await close.click()
+  await results.getByRole("button", { name: "Collapse" }).click()
+  await expect(files).toHaveCount(1)
+  await files.first().click()
+  await expect(panel.locator("details[open] summary")).toContainText("a/app.tsx")
+  await close.click()
+  await page.locator('[data-result="goal"]').click()
+  await expect(panel.locator(".inspector-goal summary")).toBeFocused()
+  await expect(panel.locator("[data-inspector]")).toContainText("Keep the layout usable")
+  await close.click()
+  await expect(editor).toContainText("Draft pinned to this chat")
+  await page.locator("[data-turn-toggle]").click()
+  await expect(page.locator("[data-process-toggle]").first()).toBeVisible()
+  await expect(page.locator(".turn-results")).toHaveCount(1)
+  if (info.project.name === "desktop-chromium") {
+    await page.locator("#sidebar-new-session").click()
+    await expect(page.locator("#chat-panel [data-result]")).toHaveCount(0)
+    await page.getByRole("button", { name: "All-surface acceptance", exact: true }).click()
+    await expect(files).toHaveCount(1)
+    await expect(editor).toContainText("Draft pinned to this chat")
+  }
+  expect(observation.pageErrors).toEqual([])
+})

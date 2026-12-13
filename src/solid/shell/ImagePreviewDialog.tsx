@@ -27,6 +27,12 @@ const distance = (first: Point, second: Point) => Math.hypot(first.x - second.x,
 export function ImagePreviewDialog(props: { src: string | null; onClose: () => void; onRestoreFocus: () => void }) {
   const text = createUiText()
   const [viewport, setViewport] = createSignal<HTMLDivElement>()
+  const focusPreview = () => {
+    const surface = viewport()
+    if (!props.src || !surface?.isConnected) return
+    const panel = surface.closest('[role="dialog"]')
+    if (!panel?.contains(surface.ownerDocument.activeElement)) surface.focus({ preventScroll: true })
+  }
   const [bounds, setBounds] = createSignal<Size>()
   const [naturalSize, setNaturalSize] = createSignal<Size>()
   const [view, setView] = createSignal<View>(fitView)
@@ -141,11 +147,8 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
       <ResponsiveDialogContent class="gap-0 overflow-hidden sm:max-w-5xl" style={{ height: "85dvh" }}
         closeLabel={text("close_preview_1eb05d31")} onKeyDown={keyZoom}
         onOpenAutoFocus={(event: Event) => {
-          const surface = viewport()
-          if (surface) {
-            event.preventDefault()
-            surface.focus({ preventScroll: true })
-          }
+          event.preventDefault()
+          focusPreview()
         }}
         onCloseAutoFocus={(event: Event) => { event.preventDefault(); props.onRestoreFocus() }}>
         <ResponsiveDialogTitle class="sr-only">{text("close_preview_1eb05d31")}</ResponsiveDialogTitle>
@@ -169,7 +172,11 @@ export function ImagePreviewDialog(props: { src: string | null; onClose: () => v
             </span>
           )}</Show>
         </div>
-        <div ref={setViewport} role="region" aria-label={text("image_preview_viewport")} tabindex={0}
+        <div ref={element => {
+          setViewport(element)
+          // Handle an immediate Escape while the mobile sheet is still entering.
+          queueMicrotask(focusPreview)
+        }} role="region" aria-label={text("image_preview_viewport")} tabindex={0}
           class={[
             "grid min-h-0 flex-1 touch-none place-items-center overflow-hidden overscroll-contain ring-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
             canPan() && "cursor-grab active:cursor-grabbing",

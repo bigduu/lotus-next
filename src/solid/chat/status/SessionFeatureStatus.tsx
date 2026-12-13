@@ -6,7 +6,7 @@ import { createUiLocale, createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/popover"
 import type { LoopControlAction } from "../commands/createComposerCommands"
-import { goalStatusLabel } from "./goalStatusLabel"
+import { sessionGoal } from "./goalStatusLabel"
 import type { SessionLoopView } from "./createSessionLoopStatus"
 
 type TextKey = Parameters<ReturnType<typeof createUiText>>[0]
@@ -29,16 +29,7 @@ export function SessionFeatureStatus(props: {
   const text = createUiText()
   const locale = createUiLocale()
   const [open, setOpen] = createSignal(false)
-  const goal = createMemo(() => {
-    const config = props.goldConfig
-    const objective = (config?.goal ?? config?.evaluation_prompt)?.trim()
-    if (!config || !objective) return null
-    if (!config.enabled) return "session_feature_status_paused"
-    const state = props.goalState
-    return state?.objective === objective
-      ? goalStatusLabel(state.status)
-      : "session_goal_status_enabled"
-  })
+  const goal = createMemo(() => sessionGoal(props.goldConfig, props.goalState)?.status)
   const goalLabel = () => {
     const status = goal()
     return status ? text("session_goal_indicator", { status: text(status) }) : null
