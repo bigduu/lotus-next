@@ -62,6 +62,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     plans_unit: "時間單位",
     plans_minutes: "分鐘",
     plans_hours: "小時",
+    seconds_9dcdc2b2: "秒",
     plans_range: "請輸入整數，間隔為 1 分鐘到 24 小時。",
     plans_fixed_help: "首次在 {{interval}}後執行，之後按相同間隔重複，最多 7 天。",
     plans_adaptive_help: "先執行一次，再由助理依進度安排下一次，最多 7 天。",

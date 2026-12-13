@@ -62,6 +62,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     plans_unit: "時間単位",
     plans_minutes: "分",
     plans_hours: "時間",
+    seconds_9dcdc2b2: "秒",
     plans_range: "1 分から 24 時間の範囲で整数を入力してください。",
     plans_fixed_help: "初回は{{interval}}後。同じ間隔で最長 7 日間繰り返します。",
     plans_adaptive_help: "すぐに実行し、その後は進捗に応じて最長 7 日間調整します。",

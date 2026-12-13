@@ -146,6 +146,37 @@ test("guided fixed and adaptive loops share the chat controls without sending th
   expect(observation.pageErrors).toEqual([])
 })
 
+test("editing a second-based slash loop preserves its exact cadence", async ({ page }) => {
+  const { main, open, panel, button, actions, sent, observation } = await prepare(page)
+  await page.goto(standaloneScenario.entryUrl)
+  await main.fill("/loop 90s " + task)
+  await main.press("Enter")
+  await expect(page.locator("[data-session-loop-status]")).toHaveText("循环 · 已安排")
+  await expectComposerText(main, "")
+  await open()
+  await panel.getByRole("button", { name: /循环任务/ }).click()
+  await expect(panel.getByText(/每 90\s*秒/)).toBeVisible()
+  await button("停止循环").click()
+  await expect(panel.getByRole("textbox")).toHaveValue(task)
+  await expect(panel.getByRole("spinbutton")).toHaveValue("90")
+  await expect(panel.getByRole("combobox")).toHaveValue("1")
+  await panel.getByRole("textbox").fill(task + "。")
+  await button("开始循环").click()
+  await expect(panel.locator(".plan-task")).toHaveText(task + "。")
+  expect(actions).toEqual([
+    { action: "start", interval_seconds: 90, prompt: task },
+    { action: "stop" },
+    { action: "start", interval_seconds: 90, prompt: task + "。" },
+  ])
+  await button("停止循环").click()
+  await panel.getByRole("spinbutton").fill("59")
+  await expect(button("开始循环")).toBeDisabled()
+  await panel.getByRole("spinbutton").fill("86401")
+  await expect(button("开始循环")).toBeDisabled()
+  expect(sent).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("failed reads and writes preserve edits and never repeat a schedule request", async ({ page }) => {
   const { main, open, panel, button, actions, sent, observation, back, close } = await prepare(page)
   let offline = true

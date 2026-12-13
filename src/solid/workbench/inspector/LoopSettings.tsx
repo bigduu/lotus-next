@@ -8,6 +8,10 @@ import { Button } from "../../ui/button"
 
 type Schedule = Extract<SessionLoopCommand, { prompt: string }>
 
+function intervalUnit(seconds: number) {
+  return seconds % 3600 === 0 ? 3600 : seconds % 60 === 0 ? 60 : 1
+}
+
 export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTools }) {
   const text = createUiText()
   const locale = createUiLocale()
@@ -29,7 +33,7 @@ export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTo
     month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   }).format(new Date(value))
   const repeat = (interval: number) => {
-    const divisor = interval % 3600 === 0 ? 3600 : interval % 60 === 0 ? 60 : 1
+    const divisor = intervalUnit(interval)
     return new Intl.NumberFormat(locale(), { style: "unit", unitDisplay: "long",
       unit: divisor === 3600 ? "hour" : divisor === 60 ? "minute" : "second" }).format(interval / divisor)
   }
@@ -42,8 +46,8 @@ export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTo
     setDraft(previous.prompt ?? "")
     setAdaptive(previous.mode === "adaptive")
     const interval = previous.interval_seconds
-    if (interval && interval % 60 === 0 && previous.mode !== "adaptive") {
-      const divisor = interval % 3600 === 0 ? 3600 : 60
+    if (interval && previous.mode !== "adaptive") {
+      const divisor = intervalUnit(interval)
       setUnit(divisor)
       setAmount(String(interval / divisor))
     }
@@ -91,12 +95,13 @@ export function LoopSettings(props: { sessionId: string; tools: SessionFeatureTo
         <Show when={!adaptive()}>
           <div class="plan-interval">
             <label>{text("plans_every")}
-              <input type="number" min="1" step="1" max={86400 / unit()} inputmode="numeric" aria-label={text("plans_interval")}
+              <input type="number" min={unit() === 1 ? 60 : 1} step="1" max={86400 / unit()} inputmode="numeric" aria-label={text("plans_interval")}
                 value={amount()} disabled={pending()} aria-invalid={valid() ? "false" : "true"} onInput={e => setAmount(e.currentTarget.value)} />
             </label>
             <select aria-label={text("plans_unit")} value={String(unit())} onChange={e => setUnit(Number(e.currentTarget.value))} disabled={pending()}>
               <option value="60">{text("plans_minutes")}</option>
               <option value="3600">{text("plans_hours")}</option>
+              <option value="1">{text("seconds_9dcdc2b2")}</option>
             </select>
           </div>
         </Show>

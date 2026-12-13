@@ -62,6 +62,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     plans_unit: "Unité de temps",
     plans_minutes: "Minutes",
     plans_hours: "Heures",
+    seconds_9dcdc2b2: "Secondes",
     plans_range: "Entrez un nombre entier pour un délai de 1 minute à 24 heures.",
     plans_fixed_help: "Première exécution dans {{interval}}, puis au même rythme pendant 7 jours maximum.",
     plans_adaptive_help: "Démarre maintenant. L’assistant choisit les prochains horaires pendant 7 jours maximum.",

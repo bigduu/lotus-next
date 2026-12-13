@@ -62,6 +62,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     plans_unit: "समय इकाई",
     plans_minutes: "मिनट",
     plans_hours: "घंटे",
+    seconds_9dcdc2b2: "सेकंड",
     plans_range: "1 मिनट से 24 घंटे के बीच पूर्ण संख्या डालें।",
     plans_fixed_help: "पहली बार {{interval}} बाद चलेगा। फिर इसी अंतराल पर अधिकतम 7 दिन तक चलेगा।",
     plans_adaptive_help: "अभी शुरू होगा। सहायक अगला समय तय करेगा, अधिकतम 7 दिनों तक।",
