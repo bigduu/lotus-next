@@ -1,18 +1,25 @@
-import { Bot, Check, ChevronRight, CircleHelp, Files, Workflow } from "@lucide/solid"
+import { Bot, Check, ChevronRight, CircleDot, CircleHelp, Files, Target, Workflow } from "@lucide/solid"
 import { createMemo, onSettled, Show } from "solid-js"
 import type { TaskItem } from "@services/chat/AgentService"
 import type { SessionFileChangeSummary } from "@/lib/sessionFileChanges"
 import type { RightWorkbenchTab } from "@/lib/workbenchTabTypes"
-import { createUiText } from "../shell/uiText"
+import { ticketWorkStatusLabel } from "@services/tickets/ticketWorkLabels"
+import type { WorkView } from "@services/tickets/types"
+import type { sessionGoal } from "./status/goalStatusLabel"
+import { createUiLocale, createUiText } from "../shell/uiText"
 import { revealPanel } from "../ui/panelMotion"
 import "./conversation-work.css"
 
-type Destination = "task-dag" | "review" | "subagents"
+type Destination = "task-dag" | "review" | "subagents" | "inspector"
 
 export function ConversationWork(props: {
   tasks: readonly TaskItem[]
   changes: SessionFileChangeSummary
   agents: number
+  goal: ReturnType<typeof sessionGoal>
+  work?: WorkView
+  selectedWork?: string | null
+  onOpenWork: (id: string) => void
   partial: boolean
   focused: boolean
   unconfirmed: boolean
@@ -20,6 +27,11 @@ export function ConversationWork(props: {
   onOpen: (tab: Destination, event: MouseEvent) => void
 }) {
   const text = createUiText()
+  const locale = createUiLocale()
+  const status = (view: WorkView) => {
+    locale()
+    return ticketWorkStatusLabel(view)
+  }
   const active = createMemo(() => props.tasks.find(task => task.status === "in_progress"))
   const done = createMemo(() => props.tasks.filter(task => task.status === "completed").length)
   const complete = () => done() === props.tasks.length
@@ -35,6 +47,27 @@ export function ConversationWork(props: {
   return (
     <div ref={element => { root = element }} class="conversation-work" role="group"
       aria-label={text("conversation_work")} data-quiet={props.focused || undefined}>
+      <Show when={props.goal}>{(goal) =>
+        <button {...action("inspector")} data-result="goal" title={goal().objective}
+          aria-description={text("session_goal_settings_label")}>
+          <Target aria-hidden="true" />
+          <span class="truncate text-foreground">{goal().objective}</span>
+          <span class="flex-1" />
+          <span class="work-state">{text(goal().status)}</span>
+          <ChevronRight />
+        </button>}
+      </Show>
+      <Show when={props.work}>{(view) =>
+        <button type="button" data-result="work" title={view().ticket.contract.title}
+          aria-expanded={props.activeTab === "work" && props.selectedWork === view().ticket.id ? "true" : "false"}
+          onClick={() => props.onOpenWork(view().ticket.id)}>
+          <CircleDot aria-hidden="true" />
+          <span class="truncate text-foreground">{view().ticket.contract.title}</span>
+          <span class="flex-1" />
+          <span class="work-state">{status(view())}</span>
+          <ChevronRight />
+        </button>}
+      </Show>
       <Show when={props.tasks.length}>
         <button {...action("task-dag")} aria-label={text("session_task_dag_open")}
           aria-description={description() + " · " + text("session_task_dag_progress", { completed: done(), total: props.tasks.length })}

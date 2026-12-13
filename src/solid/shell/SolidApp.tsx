@@ -63,7 +63,8 @@ import { createTicketIngress } from "../chat/createTicketIngress"
 import { createTicketWork } from "../workbench/work/createTicketWork"
 import { LazyTicketWorkPanel } from "../workbench/work/LazyTicketWorkPanel"
 import { TicketWorkAvailability } from "../workbench/work/TicketWorkAvailability"
-import { SupervisorOverview } from "../workbench/work/SupervisorOverview"
+import { sessionGoal } from "../chat/status/goalStatusLabel"
+import { conversationTicket, SupervisorOverview } from "../workbench/work/SupervisorOverview"
 import type { PendingRequest } from "@services/tickets/types"
 import { createRunInteractionTimeline } from "../chat/RunInteractions"
 import { SessionVersionMigrationGate } from "../chat/status/version-migration/SessionVersionMigrationAction"
@@ -844,7 +845,24 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const rootId = () => chat.currentChat?.kind === "root" ? chat.currentChat.id : chat.currentChat?.rootSessionId ?? null
   const descendants = () => chat.chats.find((entry) => entry.id === rootId())?.subagentCount ?? null
   const agentCount = () => currentSession() && currentSession() === rootId() ? descendants() ?? 0 : 0
-  const hasWork = () => taskList().length || agentCount() || fileChangeSummary().fileCount
+  const goal = createMemo(() => sessionGoal(chat.currentChat?.config?.goldConfig, chat.currentChat?.config?.goalState))
+  const [goalRequest, setGoalRequest] = createSignal<{ visit: ReturnType<typeof sessionView> }>()
+  const openGoal = () => {
+    setGoalRequest({ visit: sessionView() })
+    openWorkbenchTab("inspector")
+  }
+  createEffect(() => [goalRequest(), inspecting(), settingsOpen(), sessionView()] as const, ([request, open, settings, visit]) => {
+    if (!request) return
+    const cancel = () => setGoalRequest(undefined)
+    if (!open || settings || visit !== request.visit) { cancel(); return }
+    // The inspector can load after the user has already resumed typing.
+    document.addEventListener("pointerdown", cancel, true)
+    document.addEventListener("keydown", cancel, true)
+    return () => {
+      document.removeEventListener("pointerdown", cancel, true)
+      document.removeEventListener("keydown", cancel, true)
+    }
+  })
   const childReadingAnchors = new Map<string | null, Map<string, HistoryReadingAnchor>>()
   const childAnchors = createMemo(() => {
     const scope = workbench.key()
@@ -989,6 +1007,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return binding && binding.supervisor_session_id === currentSession()
       ? JSON.stringify([binding.scope_id, binding.binding_revision]) : null
   })
+  const featuredWork = createMemo(() => supervisorWorkEnabled() && workBinding() ? conversationTicket(tickets) : undefined)
+  const hasWork = () => taskList().length || agentCount() || fileChangeSummary().fileCount || goal() || featuredWork()
   const [workSelection, setWorkSelection] = createSignal<{
     session: ReturnType<typeof sessionView>; binding: string; id: string | null; focus: boolean
   } | null>(null)
@@ -1717,6 +1737,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   onNewTabOpened={() => resetBrowserEntry(false)} />
               </Show>}
               inspector={<Inspector open={!settingsOpen() && inspecting()} sessionId={currentSession()}
+                goalRequest={goalRequest()?.visit === sessionView() ? goalRequest() : undefined}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
                 onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
                 onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}
@@ -2015,10 +2036,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             <FileReviewContext value={(payload) => {
               if (session.id && sessionView() === session) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
             }}>
-            <ChatViewport chat={chat} guidanceQueue={guidanceQueue}
+            <ChatViewport chat={chat} guidanceQueue={guidanceQueue} workspace={displayWorkspace()}
               workSummary={<Show when={session.id && chat.currentChat?.id === session.id && hasWork()}>
                 <Loading fallback={null}>
                   <ConversationWork tasks={taskList()} changes={fileChangeSummary()} agents={agentCount()}
+                    goal={goal()} work={featuredWork()} selectedWork={currentWorkSelection()?.id}
+                    onOpenWork={id => {
+                      if (sessionView() === session && featuredWork()?.ticket.id === id) openTicketWork(id)
+                    }}
                     partial={fileChanges().some(group => group.truncated) || prefix().hasUnreadEarlier || subagentChanges().deferred || subagentChanges().loading ||
                       subagentChanges().unavailable || subagentChanges().truncated}
                     focused={focused()} activeTab={workbenchVisible() ? visibleWorkbenchTab() : null}
@@ -2027,6 +2052,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                       if (event.detail === 0) measureContainerWidth()
                       if (tab === "review") openReview()
                       else if (tab === "subagents") openSubagentTree()
+                      else if (tab === "inspector") openGoal()
                       else openWorkbenchTab(tab)
                     }} />
                 </Loading>
@@ -2135,7 +2161,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             rootAuthority={rootAuthority} ingress={ingress} semantic={composerUsesSemanticIngress()}
             draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !tickets.negotiated ? "unresolved" : "ordinary"}
             reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets.canSendIngress}
-            onOpenGoal={(id) => { if (id === currentSession()) openWorkbenchTab("inspector") }}
+            onOpenGoal={(id) => { if (id === currentSession()) openGoal() }}
             onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession(id) }}
             onOpenSideChat={sideChatScope() ? openSideChat : undefined}
             registerImageDrop={(handler) => { addDroppedImages = handler }}

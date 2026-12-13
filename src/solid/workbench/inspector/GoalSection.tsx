@@ -1,5 +1,5 @@
 import { Pencil, Plus, Target } from "@lucide/solid"
-import { createSignal, onSettled } from "solid-js"
+import { createEffect, createSignal, onSettled } from "solid-js"
 import { agentClient, type GoldConfig, type GoalState } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
 import { goalStatusLabel } from "../../chat/status/goalStatusLabel"
@@ -7,11 +7,21 @@ import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 
 export function GoalSection(props: {
+  request?: object
   sessionId: string
   goldConfig?: GoldConfig | null
   goalState?: GoalState | null
 }) {
   const uiText = createUiText()
+  let heading!: HTMLElement
+  createEffect(() => props.request, request => {
+    if (!request) return
+    const frame = requestAnimationFrame(() => {
+      heading.focus({ preventScroll: true })
+      heading.scrollIntoView({ block: "nearest" })
+    })
+    return () => cancelAnimationFrame(frame)
+  })
   let mounted = true
   onSettled(() => () => { mounted = false })
   const [editing, setEditing] = createSignal(false)
@@ -64,7 +74,7 @@ export function GoalSection(props: {
     <section class="inspector-row">
       <div>
         <details class="inspector-goal">
-          <summary><Target aria-hidden="true" />{uiText("target_57060c88")}</summary>
+          <summary ref={element => { heading = element }}><Target aria-hidden="true" />{uiText("target_57060c88")}</summary>
           <div class="inspector-body text-xs leading-relaxed text-muted-foreground">
             {!goal() && <p>{uiText("no_goal_set_set_one_for_the_agent_to_pursue_and_check_f_221f6826")}</p>}
             <p class="mt-1 font-medium">{uiText("chat_commands_a9207e15")}</p>

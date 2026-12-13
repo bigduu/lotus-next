@@ -1,6 +1,6 @@
 import { Brain, ChevronRight, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, omit, onSettled, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, onSettled, Show, Switch } from "solid-js"
 
 import { cn } from "@/lib/utils"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
@@ -19,7 +19,10 @@ import {
 import { extractProcessBrief } from "./processBrief"
 import { ToolActivity, type HistoryDisclosure } from "./ToolActivity"
 
+const TurnResults = lazy(() => import("./TurnResults"), { export: "TurnResults" })
+
 type RowActions = {
+  resultWorkspace?: string | null
   disclosure: HistoryDisclosure
   theme: "light" | "dark"
   onOpenLink: (url: string) => void
@@ -393,6 +396,12 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
           </div>
           <Show when={turnTokenCount(props.item.totalTokens, text)}>
             {(detail) => <div data-turn-stats="" class="mt-1 px-3.5 text-xs text-muted-foreground tabular-nums">{detail()}</div>}
+          </Show>
+          <Show when={props.resultWorkspace !== undefined && props.item.resultSources}>{(sources) =>
+            <Loading fallback={<span data-results-fallback="" />}>
+              <TurnResults sources={sources()} workspace={props.resultWorkspace ?? undefined}
+                disclosure={props.disclosure} rowKey={key()} onPreviewImage={props.onPreviewImage} />
+            </Loading>}
           </Show>
           <Show when={!user()}>{actions()}</Show>
         </div>
