@@ -385,3 +385,117 @@ it("reads older bound history through the currently selected Supervisor authorit
   expect(reader).toHaveBeenNthCalledWith(2, selection, { page: { limit: 100, before_message_id: cursorAt(1) }, signal: expect.any(AbortSignal) });
   expect(generic).not.toHaveBeenCalled();
 });
+
+const largePage = (sessionId = id) => ({
+  ...page(["tail"], 2, 1, sessionId),
+  messages: [{ ...message("tail"), content: "x".repeat(1_100_000) }],
+});
+
+it("drops an oversized inactive transcript but reloads earlier reading depth only through fresh cursors", async () => {
+  const { actions, chat, loadEarlier } = harness();
+  const history = vi.spyOn(agentClient, "getHistory")
+    .mockResolvedValueOnce(largePage())
+    .mockResolvedValueOnce(page(["first"], 2, 0))
+    .mockResolvedValueOnce({ ...page(["tail"], 2, 1), next_before_message_id: "new-page" })
+    .mockResolvedValueOnce(page(["first"], 2, 0));
+  await actions.loadChatHistory(id);
+  await loadEarlier();
+  expect(chat().messages).toHaveLength(2);
+  actions.selectSession("other");
+  expect(chat().messages.length).toBe(0);
+  expect(chat().title).toBe(id);
+  expect(chat().messageCount).toBe(2);
+  expect(chat().historyWindow).toBeUndefined();
+  expect(chat().config.syncCursor).toBeUndefined();
+  actions.selectSession(id);
+  await actions.loadChatHistory(id);
+  expect(history.mock.calls.slice(2)).toEqual([
+    [id, undefined, undefined, { limit: 100 }],
+    [id, undefined, undefined, { limit: 100, before_message_id: "new-page" }],
+  ]);
+  expect(chat().messages.map((row) => row.id)).toEqual(["first", "tail"]);
+  expect(chat().config.syncCursor?.lastMessageId).toBe("tail");
+});
+
+it("keeps the hot transcript and budgets all older bodies together, including unpaged history", async () => {
+  const { actions, store, chat } = harness();
+  store.setState({ chats: [...store.getState().chats, sessionSummaryToChatItem(summary("third"))] });
+  vi.spyOn(agentClient, "getHistory").mockImplementation(async (sessionId) => ({
+    session_id: sessionId, messages: [{ ...message(sessionId), content: "x".repeat(600_000) }],
+  }));
+  await actions.loadChatHistory(id);
+  actions.selectSession("other");
+  await actions.loadChatHistory("other");
+  const hot = chat().messages;
+  actions.selectSession(id);
+  expect(chat().messages === hot).toBe(true);
+  actions.selectSession("third");
+  expect(chat().messages === hot).toBe(true);
+  expect(store.getState().chats[1].messages.length).toBe(0);
+});
+
+it("does not let an outstanding cold restore replace new local messages", async () => {
+  const { actions, chat } = harness();
+  const pending = deferredHistory();
+  vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(largePage()).mockReturnValueOnce(pending.promise);
+  await actions.loadChatHistory(id);
+  actions.selectSession("other");
+  expect(chat().messages.length).toBe(0);
+  actions.selectSession(id);
+  const restore = actions.loadChatHistory(id);
+  actions.updateSession(id, { messages: [{ role: "user", id: "pending", content: "New", createdAt: at }] });
+  pending.resolve(page(["stale"], 1, 0));
+  await restore;
+  expect(chat().messages.map((row) => row.id)).toEqual(["pending"]);
+});
+
+it.each([
+  { isRunning: true }, { activity: "waiting_children" as const }, { lastRunStatus: "suspended" },
+])("protects live history while inactive %o", async (status) => {
+  const { actions, chat } = harness();
+  vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(largePage());
+  await actions.loadChatHistory(id);
+  actions.updateSession(id, status);
+  actions.selectSession("other");
+  expect(chat().messages.length).toBe(1);
+});
+
+it("preserves the visible child and its root, and excludes pending local edits", async () => {
+  const { actions, store, chat } = harness();
+  vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(largePage()).mockResolvedValueOnce(largePage("other"));
+  await actions.loadChatHistory(id);
+  actions.updateSession("other", { kind: "child", parentSessionId: id, rootSessionId: id });
+  actions.selectSession("other");
+  await actions.loadChatHistory("other");
+  expect(store.getState().chats.map((item) => item.messages.length)).toEqual([1, 1]);
+  const local = [...chat().messages, { role: "user" as const, id: "draft", content: "Pending", createdAt: at }];
+  actions.updateSession(id, { messages: local });
+  actions.selectSession(null);
+  expect(chat().messages === local).toBe(true);
+  expect(store.getState().chats[1].messages.length).toBe(0);
+});
+
+it("keeps recovering history through a pending read and trims it when the read settles offscreen", async () => {
+  const { actions, chat } = harness();
+  const pending = deferredHistory();
+  vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(largePage()).mockReturnValueOnce(pending.promise);
+  await actions.loadChatHistory(id);
+  const read = actions.loadChatHistory(id, { mode: "monotonic" });
+  actions.selectSession("other");
+  expect(chat().messages.length).toBe(1);
+  pending.resolve(largePage());
+  await read;
+  expect(chat().messages.length).toBe(0);
+});
+
+it("does not evict a completed answer that has not reconciled with the server", async () => {
+  const { actions, chat } = harness();
+  vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(largePage());
+  await actions.loadChatHistory(id);
+  retainCompletedAnswer(acquireCompletedAnswerLease(id), {
+    sessionId: id, operationId: 2, handoffId: "pending", text: "Local result",
+    acknowledgedMessageId: "tail", baselineMessageId: null, baselineMessageIds: new Set(), anchorSeen: false,
+  });
+  actions.selectSession("other");
+  expect(chat().messages.length).toBe(1);
+});
