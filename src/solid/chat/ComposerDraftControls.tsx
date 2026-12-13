@@ -25,7 +25,8 @@ export function NewChatProjectControl(props: { projectId: string | null; onSelec
     <SearchablePicker includeValueInLabel label={text("select_project_682279bf")} searchLabel={text("picker_search_projects")}
       options={options()} value={props.projectId ?? ""} onSelect={(value) => props.onSelect(value || null)}
       selectedLabel={selected()?.name ?? text("select_project_682279bf")}
-      title={selected()?.project_path ?? undefined} placement="top-start" triggerClass={composerControlClassName}
+      title={selected()?.project_path ?? text("select_project_682279bf")} placement="top-start"
+      triggerClass={composerControlClassName + (props.projectId ? "" : " composer-default-action")}
       leadingIcon={<FolderClosed aria-hidden="true" class="size-4 shrink-0" />} />
   </Show>
 }
@@ -39,7 +40,7 @@ export function NewChatPromptControl() {
 
   return <Show when={active()}>{(prompt) =>
     <DropdownMenu placement="top-start">
-      <DropdownMenuTrigger type="button" class={composerControlClassName}
+      <DropdownMenuTrigger type="button" class={composerControlClassName + (prompt().isDefault ? " composer-default-action" : "")}
         aria-label={text("system_prompt_b9068145", { v0: prompt().name })}
         title={text("system_prompt_b9068145", { v0: prompt().name })}>
         <BookText class="size-4 shrink-0" />

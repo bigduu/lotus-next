@@ -576,6 +576,7 @@ test("scrolling the model picker keeps the new-session page in place", async ({ 
 
   const home = page.getByTestId("home-dashboard")
   await expect(home).toBeVisible()
+  await home.getByRole("button", { name: "任务模板", exact: true }).click()
   await home.hover({ position: { x: 40, y: 160 } })
   await page.mouse.wheel(0, 80)
   await expect.poll(() => home.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)

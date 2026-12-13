@@ -11,6 +11,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     const home = page.getByTestId("home-dashboard")
     await expect(home).toBeVisible()
     expect(await page.locator("html").evaluate((element) => element.classList.contains("dark"))).toBe(colorScheme === "dark")
+    await expect(home.locator(".home-template, .home-history, input")).toHaveCount(0)
+    await expect(home.locator("[data-home-suggestion]")).toHaveCount(1)
+    await home.getByRole("button", { name: "任务模板", exact: true }).click()
     const card = home.getByRole("button", { name: /代码评审/ })
     const layout = () => card.evaluate((element) => {
       const button = element as HTMLElement

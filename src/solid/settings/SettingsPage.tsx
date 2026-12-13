@@ -35,15 +35,15 @@ const groups = [
   ] },
   { label: "settings_group_connections", tabs: [
     { id: "providers", label: "provider_9e218722", icon: Cpu },
-    { id: "config-share", label: "share_title", icon: Share2 },
     { id: "model-limits", label: "model_limits_05ff605e", icon: Gauge },
     { id: "retry", label: "retry_settings_1a7c4e91", icon: RotateCw },
-    { id: "mcp", label: "MCP", icon: Plug },
-    { id: "clusters", label: "clusters_5318ca46", icon: Network },
   ] },
   { label: "settings_group_capabilities", tabs: [
+    { id: "mcp", label: "MCP", icon: Plug },
     { id: "plugins", label: "plugins_e806fbbe", icon: Blocks },
     { id: "skills", label: "skills_99aea2f9", icon: BookOpen },
+  ] },
+  { label: "settings_group_tasks", tabs: [
     { id: "prompts", label: "prompts_4b47dbae", icon: FileText },
     { id: "schedules", label: "scheduled_tasks_3c39e9bd", icon: CalendarClock },
     { id: "jiandu", label: "jiandu_memory_6567932c", icon: Database },
@@ -51,17 +51,23 @@ const groups = [
   { label: "settings_group_safety", tabs: [
     { id: "permissions", label: "permission_978cbca6", icon: ShieldCheck },
     { id: "masking", label: "keyword_masking_62e701d9", icon: ShieldCheck },
+  ] },
+  { label: "settings_group_runtime", tabs: [
     { id: "env", label: "environment_variables_ae27b474", icon: Globe },
-    { id: "metrics", label: "metrics_b87e67c7", icon: ChartNoAxesCombined },
+    { id: "clusters", label: "clusters_5318ca46", icon: Network },
     { id: "system", label: "system_5b50d7c4", icon: Monitor },
+  ] },
+  { label: "settings_group_data", tabs: [
+    { id: "config-share", label: "share_title", icon: Share2 },
+    { id: "metrics", label: "metrics_b87e67c7", icon: ChartNoAxesCombined },
   ] },
 ] as const
 
 type Tab = (typeof groups)[number]["tabs"][number]
 const normalize = (value: string) => value.toLowerCase().replace(/[\s_-]+/g, "")
 
-const renderTab: Record<SettingsTab, (owner: boolean, onModelReady?: () => void) => JSX.Element> = {
-  general: (owner) => <SettingsGeneral ownerAccess={owner} />,
+const renderTab: Record<SettingsTab, (owner: boolean, onModelReady: (() => void) | undefined, choose: (tab: SettingsTab) => void) => JSX.Element> = {
+  general: (owner, _onModelReady, choose) => <SettingsGeneral ownerAccess={owner} onProviders={() => choose("providers")} />,
   providers: (_owner, onModelReady) => <SettingsProviders onModelReady={onModelReady} />,
   "model-limits": () => <SettingsModelLimits />,
   retry: () => <SettingsRetry />,
@@ -116,6 +122,7 @@ export function SettingsPage(props: {
         const names = [label(tab), text(group.label), text(`settings_hint_${tab.id}`), tab.id]
         if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
           text("chat_draft_completion"), text("experience_mode_94057abe"))
+        if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
         return names.some((name) => normalize(name).includes(term))
           || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
       }),
@@ -179,8 +186,8 @@ export function SettingsPage(props: {
         </div>
         <nav aria-label={text("system_settings_68ea5dd4")} class="settings-nav">
           <Show when={!matches().length}><p role="status" class="p-3 text-sm text-muted-foreground">{text("no_matching_options_e4a57cc0")}</p></Show>
-          <For each={matches()}>{(group) => <div class="settings-nav-group">
-            <h3 class="settings-nav-heading">{text(group.label)}</h3>
+          <For each={matches()}>{(group) => <details open class="settings-nav-group">
+            <summary><h3 class="settings-nav-heading">{text(group.label)}</h3></summary>
             <div class="settings-nav-links">
               <For each={group.tabs}>{(tab) => (
                 <button type="button" aria-current={current().id === tab.id ? "page" : undefined} class="settings-nav-item"
@@ -193,7 +200,7 @@ export function SettingsPage(props: {
                 </button>
               )}</For>
             </div>
-          </div>}</For>
+          </details>}</For>
         </nav>
       </div>
       <div class="settings-scroll" ref={(node) => { content = node }}>
@@ -207,7 +214,7 @@ export function SettingsPage(props: {
               onClick={() => choose(tab.id)}>{action(tab)}</button>
           }>
             <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
-              {renderTab[tab.id](props.ownerAccess, props.onModelReady)}
+              {renderTab[tab.id](props.ownerAccess, props.onModelReady, choose)}
             </Loading>
           </Show>
         </div>}</Show>

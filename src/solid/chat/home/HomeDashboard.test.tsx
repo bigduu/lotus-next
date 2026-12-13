@@ -9,7 +9,7 @@ import { HomeDashboard } from "./HomeDashboard"
 vi.mock("@lucide/solid", () => {
   const icon = () => <svg aria-hidden="true" />
   return {
-    BarChart3: icon, BookOpen: icon, Bug: icon, Clock: icon, Code: icon, FileSearch: icon, FileText: icon,
+    ArrowLeft: icon, History: icon, LayoutGrid: icon, Lightbulb: icon, ChevronRight: icon, BarChart3: icon, BookOpen: icon, Bug: icon, Clock: icon, Code: icon, FileSearch: icon, FileText: icon,
     GitCompare: icon, HelpCircle: icon, Loader2: icon, MessageSquare: icon, Network: icon, Pin: icon,
     Plus: icon, Search: icon, SquarePen: icon, Wrench: icon, X: icon,
   }
@@ -27,6 +27,8 @@ afterEach(async () => {
   dispose?.()
   dispose = undefined
   host.remove()
+  vi.useRealTimers()
+  localStorage.removeItem("lotus.home.hide-suggestions.v1")
   vi.clearAllMocks()
   setPendingTemplatePrompt(null)
   await changeLocale("zh-CN", { persist: false })
@@ -38,7 +40,12 @@ function render(chats: ChatItem[] = []) {
 }
 function dispatch(action: () => void) { action(); flush() }
 
+function openTemplates() {
+  const trigger = host.querySelector<HTMLButtonElement>('[data-home-open="templates"]')
+  if (trigger) dispatch(() => trigger.click())
+}
 function search(query = "no-template-4918") {
+  openTemplates()
   const input = host.querySelector("input")!
   dispatch(() => {
     input.focus()
@@ -54,6 +61,7 @@ function button(label: string) {
 }
 it("clears an empty-result search, restores templates, and returns focus to search", () => {
   render()
+  openTemplates()
   const templateCount = host.querySelectorAll("button").length
   const input = search()
   expect(host.querySelector('[role="status"]')).not.toBeNull()
@@ -92,9 +100,11 @@ it("offers a native non-submit keyboard button that only requests existing compo
 })
 it("keeps session shortcuts usable and resets a stale search when home is remounted", () => {
   render([{ id: "session-1", title: "Existing task" } as ChatItem]); search()
+  dispatch(() => host.querySelector<HTMLButtonElement>('button[aria-label="继续会话"]')!.click())
   dispatch(() => button("Existing task").click())
   expect(open).toHaveBeenCalledWith("session-1")
   render()
+  openTemplates()
   expect(host.querySelector("input")!.value).toBe("")
   expect(host.querySelector('[role="status"]')).toBeNull()
   expect(pick).not.toHaveBeenCalled(); expect(describe).not.toHaveBeenCalled()
@@ -110,6 +120,7 @@ it("uses the current language for each pick without replacing a previous draft o
   await changeLocale("en-US", { persist: false })
   render()
   const selectReview = (title: string) => {
+    openTemplates()
     const card = [...host.querySelectorAll("button")].find((node) => node.textContent?.startsWith(title))
     expect(card).toBeDefined()
     dispatch(() => card!.click())
@@ -128,6 +139,7 @@ it("uses the current language for each pick without replacing a previous draft o
 
 it("uses the shared press and keyboard-focus feedback without changing template selection", () => {
   render()
+  openTemplates()
   const card = host.querySelector<HTMLButtonElement>(".home-template")!
   expect(card.classList.contains("button-interaction")).toBe(true)
   expect(card.classList.contains("focus-visible:ring-2")).toBe(true)
@@ -148,4 +160,27 @@ it("announces the empty search once without remounting its entrance on further t
   expect(host.querySelector('[role="status"]')).toBe(empty)
   search("")
   expect(host.querySelector('[role="status"]')).toBeNull()
+})
+
+it("keeps one suggestion, pauses for focus and retains dismissal across visits", () => {
+  vi.useFakeTimers()
+  render([{ id: "1", title: "Not duplicated" } as ChatItem])
+  const tip = () => host.querySelector<HTMLButtonElement>(".home-suggestion-pick")
+  expect(host.querySelectorAll("[data-home-suggestion]")).toHaveLength(1)
+  expect(host.querySelector(".home-template, input, .home-history")).toBeNull()
+  expect(host.textContent).not.toContain("Not duplicated")
+  const first = tip()!.textContent
+  dispatch(() => tip()!.focus())
+  dispatch(() => vi.advanceTimersByTime(13000))
+  expect(tip()!.textContent).toBe(first)
+  dispatch(() => tip()!.blur())
+  dispatch(() => vi.advanceTimersByTime(13000))
+  expect(tip()!.textContent).not.toBe(first)
+  dispatch(() => host.querySelector<HTMLButtonElement>('[aria-label="隐藏任务建议"]')!.click())
+  render()
+  expect(tip()).toBeNull()
+  dispatch(() => host.querySelector<HTMLButtonElement>("[data-show-tips]")!.click())
+  expect(tip()).not.toBeNull()
+  expect(pick).not.toHaveBeenCalled()
+  expect(peekPendingTemplatePrompt()).toBeNull()
 })

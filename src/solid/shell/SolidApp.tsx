@@ -1901,7 +1901,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           <Show when={!showHome()} fallback={
             <Show when={chat.booted}>
               <Loading fallback={null}>
-                <HomeDashboard chats={chat.chats} onOpenSession={(id) => { void select(id).catch(openError) }}
+                <HomeDashboard chats={chat.chats} hasDraft={hasNewChatText()}
+                  pauseSuggestions={!chatPageVisible() || sidebarOpen() || paletteOpen() || projectsOpen() || !!visibleOnboardingStep() || hasDraftImages()}
+                  onOpenSession={(id) => { void select(id).catch(openError) }}
                   onPickTemplate={(prefill) => { appStore.getState().setInputContent("", prefill); focusComposer() }} onDescribeTask={focusComposer} />
               </Loading>
             </Show>

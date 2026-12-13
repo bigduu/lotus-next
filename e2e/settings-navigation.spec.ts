@@ -617,7 +617,7 @@ for (const guest of [true, false]) {
       await expect.poll(() => nodeRequests).toBe(1)
       await expect(settings.locator("#settings-category")).toHaveValue("clusters")
       await expect(settings.locator("#settings-category option")).toHaveCount(18)
-      await expect(settings.locator("#settings-category optgroup")).toHaveCount(4)
+      await expect(settings.locator("#settings-category optgroup")).toHaveCount(7)
       await expect(page).toHaveURL(url + "#settings/clusters")
       expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("advanced")
     }

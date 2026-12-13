@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown, Ellipsis, FolderGit2, LoaderCircle, Paperclip, Play, Square, X } from "@lucide/solid"
+import { ArrowUp, ChevronDown, Ellipsis, FolderOpen, LoaderCircle, Paperclip, Play, Square, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -482,10 +482,10 @@ export function ComposerPanel(props: {
           onRootFocused={() => setFocusWorktreeRoot(false)}
           preparedPath={worktree.preparedPath} error={worktree.error} />
         <Show when={!props.projectId || props.selectedWorktreePath || worktree.preparedPath}>
-          <button type="button" class={composerControlClassName}
-            title={mentionWorkspace() || text("default_working_directory_3d80c40d")}
+          <button type="button" class={cn(composerControlClassName, !mentionWorkspace() && "composer-default-action")}
+            aria-label={workspaceLabel()} title={mentionWorkspace() || text("default_working_directory_3d80c40d")}
             onClick={() => { setMoreOpen(false); props.onOpenWorkspacePicker() }}>
-            <FolderGit2 class="size-4 shrink-0" />
+            <FolderOpen class="size-4 shrink-0" />
             <span class="truncate">{workspaceLabel()}</span>
             <ChevronDown class="size-3 shrink-0 opacity-60" />
           </button>
