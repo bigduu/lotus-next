@@ -1,4 +1,3 @@
-import "./workbench-tabs.css"
 import { useTabsContext, type TabsContextValue } from "@kobalte/core/tabs"
 import { createContext, createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show, useContext, type Accessor } from "solid-js"
 import { Dynamic, type JSX } from "@solidjs/web"
