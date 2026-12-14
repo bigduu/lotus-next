@@ -3129,10 +3129,14 @@ export function createChat(
         await appStore.getState().refreshChatsNow().catch(() => {})
       }
       try {
+        // Local JSONL saves a cancelled outcome without an assistant checkpoint.
         if (dispatched === "exact" && keepPartialAnswer) {
-          // The Stop receipt precedes the cancelled runner's last checkpoint.
+          const localCancelled = appStore.getState().chats.some((session) => session.id === targetSessionId
+            && session.localTextChat && !session.isRunning && session.lastRunStatus === "cancelled")
+          // The Actor Stop receipt precedes the cancelled runner's last checkpoint.
           const loadStoppedHistory = () => appStore.getState().loadChatHistory(targetSessionId, {
-            mode: "monotonic", waitForAssistant: true, retries: 8, retryDelayMs: 150, throwOnError: true,
+            mode: "monotonic", throwOnError: true,
+            ...(!localCancelled && { waitForAssistant: true, retries: 8, retryDelayMs: 150 }),
           })
           try {
             await loadStoppedHistory()

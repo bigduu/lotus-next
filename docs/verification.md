@@ -120,7 +120,8 @@ LOTUS_REAL_CHAT_BINARY=/absolute/path/to/bamboo \
   npm run test:e2e:chat-pair
 ```
 
-The binary-backed pair also checks reading position through local JSONL completion.
+The binary-backed pair also checks reading position through local JSONL completion,
+Stop across reload, and manual recovery from a provider rejection at 390 and 1440 px.
 With the same binary and revision exported, compare paced Markdown and plain text
 in a 390 × 844 viewport with 4× CPU slowdown. Run this after the regular checks.
 

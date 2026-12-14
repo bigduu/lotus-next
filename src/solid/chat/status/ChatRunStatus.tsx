@@ -29,6 +29,8 @@ export function ChatRunStatus(props: {
   rootUnsafe?: boolean
   retryDisabled?: boolean
   onContinueEditing: () => void
+  localDraftBusy?: boolean
+  onEditLocal: (sessionId: string, content: string) => void
 }) {
   const text = createUiText()
   const locale = createUiLocale()
@@ -61,6 +63,25 @@ export function ChatRunStatus(props: {
   const persistedError = createMemo(() => !visibleFailure() && !waitingForHuman() && !currentlyRunning() && active()?.lastRunStatus === "error"
     ? active()?.lastRunError?.trim() || text("generation_failed_the_server_provided_no_error_details_d70c7744") : null)
   const generationFailed = () => visibleFailure()?.kind === "generation-failed" || persistedError() !== null
+  const localIdle = () => active()?.localTextChat && active()?.id === currentId()
+    && !currentlyRunning() && !chat.sending && !chat.submissionPending && !waitingForHuman()
+  const localStopped = () => localIdle() && active()?.lastRunStatus === "cancelled" && !visibleFailure()
+    && chat.upstreamRetryStatus !== "stopping" && chat.upstreamRetryStatus !== "stop_unconfirmed"
+  const localPrompt = createMemo(() => {
+    const session = active()
+    if (!session || !localIdle() || session.lastRunStatus !== "error" || !generationFailed()
+        || chat.selectionHistoryPending || chat.selectionHistoryFailed || session.historyWindow?.invalidated
+        || managedHistoryStale() || props.rootUnsafe) return null
+    // Only the hydrated tail can identify the failed turn. Never search back
+    // through a stale page or a newer answer for an earlier user prompt.
+    const cursor = session.config.syncCursor
+    const last = session.messages.at(-1)
+    if (!cursor || cursor.messageCount !== session.messageCount || !last || last.id !== cursor.lastMessageId
+        || last.role !== "user" || !("content" in last) || last.delivery || last.isError
+        || last.images?.length || !last.content.trim()) return null
+    return { id: session.id, content: last.content }
+  })
+  const localEditDisabled = () => props.localDraftBusy || props.retryDisabled || chat.executionCompatibility.blocked
   const errorDetail = createMemo(() => visibleFailure()?.message?.trim()
     || (generationFailed() && active()?.lastRunStatus === "error" ? active()?.lastRunError?.trim() || persistedError() : null))
   const canonicalRevision = createMemo(() => JSON.stringify([active()?.createdAtExact ?? active()?.createdAt, active()?.updatedAt]))
@@ -110,6 +131,9 @@ export function ChatRunStatus(props: {
     <Show when={managedHistoryStale()}>
       <div role="alert" class="mx-4 mb-2 text-xs text-destructive">{text("supervisor_managed_history_stale")}</div>
     </Show>
+    <Show when={localStopped()}>
+      <p role="status" class="mx-4 mb-2 text-xs text-muted-foreground">{text("local_chat_stopped")}</p>
+    </Show>
     <Show when={visibleFailure() || persistedError()}>
       <div role="alert" aria-live="assertive"
         class="mx-auto mb-1 flex w-[calc(100%-1.5rem)] max-w-full shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
@@ -132,6 +156,14 @@ export function ChatRunStatus(props: {
           <Show when={generationFailed()} fallback={
             <Button type="button" size="sm" variant="secondary" onClick={props.onContinueEditing}>{text("continue_editing_fd4b9e3b")}</Button>
           }>
+            <Show when={localPrompt()} keyed>{(prompt) =>
+              <div class="flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" variant="secondary" disabled={localEditDisabled()} onClick={() => {
+                  if (prompt === localPrompt() && !localEditDisabled()) props.onEditLocal(prompt.id, prompt.content)
+                }}>{text("edit_and_resend_f857c444")}</Button>
+                <span class="text-xs">{text("local_chat_new_turn")}</span>
+              </div>
+            }</Show>
             <Show when={!chat.currentChat?.localTextChat}>
               <Button type="button" size="sm" variant="secondary"
                 disabled={chat.sending || props.retryDisabled || chat.executionCompatibility.blocked} onClick={retry}>
@@ -145,8 +177,10 @@ export function ChatRunStatus(props: {
     <Show when={chat.upstreamRetryNotice}>{(notice) =>
       <p role="status" class="mx-4 mb-2 text-xs text-muted-foreground">{notice()}</p>
     }</Show>
-    <Show when={chat.upstreamRetryStatus}>{(status) =>
-      <p role="status" class="mx-4 mb-2 text-xs text-muted-foreground">{text(upstreamStatus[status()])}</p>
+    <Show when={!localStopped() && chat.upstreamRetryStatus}>{(status) =>
+      <p role="status" class="mx-4 mb-2 text-xs text-muted-foreground">
+        {text(active()?.localTextChat && status() === "stopping" ? "local_chat_stopping" : upstreamStatus[status()])}
+      </p>
     }</Show>
     <Show when={chat.backgroundCommandStopStatus === "stopping"}>
       <p role="status" class="mx-4 mb-2 text-xs text-muted-foreground">{text("background_command_stopping")}</p>

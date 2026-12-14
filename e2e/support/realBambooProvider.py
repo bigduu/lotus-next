@@ -394,6 +394,9 @@ class ProviderHandler(BaseHTTPRequestHandler):
             ),
             {},
         ) if isinstance(messages, list) else {}
+        if contains_marker(last_user.get("content"), f"{self.user_marker}:reject-local"):
+            self._send_json(400, {"error": {"type": "invalid_request_error", "message": "Fixture rejected this request"}})
+            return
         permission_scenario = contains_marker(
             last_user.get("content"), f"{self.user_marker}:permission"
         )
@@ -562,8 +565,13 @@ class ProviderHandler(BaseHTTPRequestHandler):
         self.end_headers()
         for frame in frames:
             encoded = json.dumps(frame, separators=(",", ":"))
-            self.wfile.write(f"data: {encoded}\n\n".encode("utf-8"))
-            self.wfile.flush()
+            try:
+                self.wfile.write(f"data: {encoded}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                if reading:  # Stop closes the paced stream before its final frame.
+                    return
+                raise
             if reading and frame["choices"] and frame["choices"][0]["finish_reason"] is None:
                 time.sleep(0.095)
         self.wfile.write(b"data: [DONE]\n\n")

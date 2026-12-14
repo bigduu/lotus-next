@@ -903,6 +903,35 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(hook.chat.liveSegments).toEqual([])
   })
 
+  it("hydrates confirmed local cancellation without waiting for an assistant checkpoint", async () => {
+    allow()
+    const id = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
+    const target = `local-chat-${id}`
+    seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
+    updateChat(target, { localTextChat: true })
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "local_started", message_id: id })
+    mocks.stopGeneration.mockResolvedValue(undefined)
+    mocks.subscribeToEvents.mockImplementation(abortableSubscription)
+    const hook = await mountPane(target)
+    await settleChat(async () => { await hook.chat.send("Start a local turn") })
+    await settleChat()
+    const handlers = mocks.subscribeToEvents.mock.lastCall![1] as SubscriptionHandlers
+    vi.mocked(appStore.getState().loadChatHistory).mockClear()
+    vi.mocked(appStore.getState().refreshChatsNow).mockImplementationOnce(async () => {
+      updateChat(target, { isRunning: false, lastRunStatus: "cancelled" })
+    })
+    await settleChat(() => {
+      handlers.onToken("Temporary reply")
+      hook.chat.stop()
+    })
+    await settleChat()
+    expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(target, id)
+    expect(appStore.getState().loadChatHistory).toHaveBeenCalledExactlyOnceWith(target, {
+      mode: "monotonic", throwOnError: true,
+    })
+    expect(hook.chat.liveSegments).toEqual([])
+  })
+
   it("does not let an unowned observer borrow a later run's Stop identity", async () => {
     allow()
     const target = "unowned-observer"
