@@ -1,13 +1,17 @@
-import { createEffect, createMemo, createSignal, onCleanup, onSettled } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } from "solid-js"
 
 import type { WorkAcceptanceConfirmation, WorkCommandContext, WorkOwnerIntent, WorkRequestStatus } from "@/lib/project-work/projectWorkControls"
 import { getErrorMessage, isApiError } from "@services/api"
 import { projectBoardClient, type ProjectBoardTicket, type WorkAcceptanceRead } from "@services/tickets/projectBoard"
+import { updateTicket } from "@services/tickets/projectRun"
 import type { SnapshotRef } from "@services/tickets/types"
 
 import { createUiText } from "../shell/uiText"
+import { Button } from "../ui/button"
 import { ProjectWorkOwnerControls } from "./ProjectWorkControls"
 import { projectWorkControlsCopy } from "./projectWorkControlsCopy"
+
+type Rework = { kind: "reject"; submissionId: string; generation: number; contractRevision: number; reason: string }
 
 const unavailable = { available: false } as const
 
@@ -15,15 +19,19 @@ export function ProjectWorkAcceptance(props: {
   ticket: ProjectBoardTicket
   snapshot: SnapshotRef
   boardBusy: boolean
+  canReject?: boolean
+  canAccept?: boolean
   onRefresh: () => Promise<void>
 }) {
   const text = createUiText()
+  const [returned, setReturned] = createSignal(false)
   const copy = createMemo(() => ({
     ...projectWorkControlsCopy(text),
-    acknowledged: text("project_work_acceptance_recorded"),
+    acknowledged: text(returned() ? "project_work_rejected" : "project_work_acceptance_recorded"),
   }))
   const [online, setOnline] = createSignal(navigator.onLine)
   const [reloads, reload] = createSignal(0)
+  const [reason, setReason] = createSignal("")
   const [confirmation, setConfirmation] = createSignal<WorkAcceptanceConfirmation | null>(null)
   const [request, setRequest] = createSignal<WorkRequestStatus>({ phase: "idle" })
   const [sending, setSending] = createSignal(false)
@@ -44,6 +52,7 @@ export function ProjectWorkAcceptance(props: {
   const [read, setRead] = createSignal<{ target: ReturnType<typeof target>; value: WorkAcceptanceRead } | null>(null)
   createEffect(target, (captured) => {
     setRead(null)
+    setReason("")
     setConfirmation(null)
     if (!captured.online || captured.ticket.state !== "submitted") return
     const controller = new AbortController()
@@ -93,13 +102,15 @@ export function ProjectWorkAcceptance(props: {
       reload((number) => number + 1)
     }
   }
-  const accept = async (intent: WorkOwnerIntent, context: WorkCommandContext) => {
+  const decide = async (intent: WorkOwnerIntent | Rework, context: WorkCommandContext) => {
     const selected = target(), evidence = acceptance()
-    if (!available() || context !== command() || intent.kind !== "accept" || !evidence
+    if (!available() || context !== command() || (intent.kind !== "accept" && intent.kind !== "reject") || !evidence
       || intent.submissionId !== evidence.submissionId || intent.generation !== evidence.generation
       || intent.contractRevision !== evidence.contractRevision) throw new Error(copy().unavailableContext)
-    const { operationId } = context
-    const { ticket, snapshot } = selected
+    const operationId = intent.kind === "reject" ? crypto.randomUUID() : context.operationId
+    if (intent.kind === "accept" && props.canAccept === false) throw new Error(copy().unavailableContext)
+    const { ticket, snapshot } = selected, refreshBoard = props.onRefresh
+    let sent = false
     setSending(true)
     try {
       // Recheck the live binding after the user confirms. The update also uses
@@ -110,8 +121,20 @@ export function ProjectWorkAcceptance(props: {
         if (alive) setRequest({ phase: "conflict", operationId })
         throw new Error(copy().conflict)
       }
+      if (intent.kind === "reject") {
+        if (!props.canReject) throw new Error(copy().unavailableContext)
+        sent = true
+        await updateTicket(ticket, binding, snapshot, { kind: "reject", submissionId: intent.submissionId, reason: intent.reason }, operationId)
+        if (alive) {
+          setReturned(true)
+          setRequest({ phase: "acknowledged", operationId })
+        }
+        return { operationId }
+      }
+      sent = true
       const receipt = await projectBoardClient.acceptSubmission(ticket.id, intent.submissionId, operationId, binding, snapshot)
       if (alive) {
+        setReturned(false)
         setAcknowledged({ submissionId: intent.submissionId, generation: intent.generation,
           contractRevision: intent.contractRevision, authorityEpoch: snapshot.authority_epoch })
         setRequest({ phase: "acknowledged", operationId })
@@ -126,22 +149,39 @@ export function ProjectWorkAcceptance(props: {
       }
       throw failure
     } finally {
-      if (alive) {
-        setSending(false)
-        void props.onRefresh()
-      }
+      if (alive) setSending(false)
+      if (alive || sent) void refreshBoard()
     }
   }
 
-  return <ProjectWorkOwnerControls acceptanceOnly owner
+  const reject = () => {
+    const evidence = acceptance(), context = command(), feedback = reason().trim()
+    if (!props.canReject || !context || !evidence || !feedback || request().phase !== "idle") return
+    void decide({ kind: "reject", reason: feedback, submissionId: evidence.submissionId, generation: evidence.generation,
+      contractRevision: evidence.contractRevision }, context).catch(() => { /* request state carries the failure */ })
+  }
+  return <><ProjectWorkOwnerControls acceptanceOnly owner
     work={{
       id: props.ticket.id, state: props.ticket.state, generation: props.ticket.generation,
       recordRevision: props.ticket.record_revision, contractRevision: props.ticket.contract_revision,
       currentSubmissionId: props.ticket.current_submission, paused: props.ticket.paused ?? null,
     }}
-    capabilities={{ pause: unavailable, resume: unavailable, cancel: unavailable, accept: { available: available() } }}
+    capabilities={{ pause: unavailable, resume: unavailable, cancel: unavailable, accept: { available: available() && props.canAccept !== false } }}
     commands={command() ? { accept: command()! } : {}}
     request={props.ticket.state === "accepted" ? { phase: "idle" } : request()}
     acceptance={acceptance()} acceptanceConfirmation={confirmation()} acceptedByUser={acceptedByUser()}
-    copy={copy()} onAcceptanceConfirmationChange={setConfirmation} onRequestAction={accept} onReload={() => void refresh()} />
+    copy={copy()} onAcceptanceConfirmationChange={setConfirmation} onRequestAction={decide} onReload={() => void refresh()} />
+    <Show when={props.canReject && command() && request().phase === "idle"}>
+      <details class="mt-2 text-sm">
+        <summary class="cursor-pointer">{text("project_work_reject")}</summary>
+        <label class="my-2 grid gap-1">{text("project_work_reject_reason")}
+          <textarea class="min-w-0 rounded border p-2" maxlength={512} value={reason()} disabled={!available()}
+            onInput={(e) => setReason(e.currentTarget.value)} />
+        </label>
+        <Button type="button" variant="outline" disabled={!available() || !reason().trim()} onClick={reject}>
+          {text("project_work_reject_confirm")}
+        </Button>
+      </details>
+    </Show>
+  </>
 }
