@@ -660,7 +660,7 @@ test("internal pointer drag accepts empty sections and rejects cross-project and
   const empty = section(alpha, alphaEmpty)
   await expect(empty).toContainText("拖动会话到这里")
   const movable = row(alpha, "alpha-unsectioned")
-  await expect(movable).toHaveAttribute("draggable", "true")
+  await expect(movable).toHaveAttribute("draggable", "false")
   await pointerDrop(page, handle(alpha, "session", "alpha-unsectioned"), targetHeader(empty))
   await expect(row(empty, "alpha-unsectioned")).toBeVisible()
   await expect.poll(() => assignment(backend, alphaId, "alpha-unsectioned")).toBe(alphaEmpty)
@@ -1276,7 +1276,7 @@ test("running and unread completion shortcuts keep their original section rows",
   const sidebar = page.locator('[data-slot="sidebar"]')
   const alpha = project(page, alphaId)
   const investigation = section(alpha, alphaInvestigation)
-  const priority = sidebar.getByRole("region", { name: "优先", exact: true })
+  const priority = sidebar.getByRole("region", { name: phone ? "优先" : "当前", exact: true })
   const activity = priority.locator("summary")
   const revealActivity = async () => {
     await expect(activity).toBeVisible()
@@ -1310,7 +1310,7 @@ test("running and unread completion shortcuts keep their original section rows",
   await activity.focus()
   await activity.press("Enter")
   await expect(shortcut).toHaveAccessibleName(target.title)
-  await expect(shortcut).toHaveAccessibleDescription("运行中")
+  await expect(shortcut).toHaveAccessibleDescription(phone ? "运行中" : "Project Alpha 运行中")
   await expectLeadingSpinner(shortcut)
   await expect(disclosure(alpha)).toHaveAttribute("aria-expanded", "false")
   await expect(sessionRow).toHaveCount(0)
@@ -1354,16 +1354,16 @@ test("running and unread completion shortcuts keep their original section rows",
   const shortcutOrder = () => shortcuts.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("data-sidebar-session-shortcut")))
   await revealActivity()
   await expect(shortcuts).toHaveCount(2)
-  await expect(shortcut).toHaveAccessibleDescription("运行中")
+  await expect(shortcut).toHaveAccessibleDescription(phone ? "运行中" : "Project Alpha 运行中")
   const runningOrder = await shortcutOrder()
 
   // History has the answer before the list summary reports the new count.
   answerSaved = true
   publishRun(target, false, 5)
   await expect(shortcut).toHaveAccessibleName(target.title)
-  await expect(shortcut).toHaveAccessibleDescription("未读消息")
+  await expect(shortcut).toHaveAccessibleDescription(phone ? "未读消息" : "Project Alpha 未读消息")
   await expect(runningIcon(shortcut)).toHaveCount(0)
-  await expect.poll(shortcutOrder).toEqual(runningOrder)
+  await expect.poll(shortcutOrder).toEqual(phone ? runningOrder : [pinned.id, target.id])
 
   const heldHistory = Promise.withResolvers<void>()
   holdHistory = heldHistory.promise
@@ -1374,7 +1374,7 @@ test("running and unread completion shortcuts keep their original section rows",
     await expect(page.locator("header").getByText(target.title, { exact: true })).toBeVisible()
     await expect(page.locator("[data-message-list-content]").first()).not.toContainText(answer.content)
     if (phone) await openSidebar(page, true)
-    await expect(shortcut).toHaveAccessibleDescription("未读消息")
+    await expect(shortcut).toHaveAccessibleDescription(phone ? "未读消息" : "Project Alpha 未读消息")
     // Reload only after the new selection has read its pending question. WebKit
     // otherwise reports a cancelled fetch while the other history is still held.
     const pending = page.waitForResponse(response =>
@@ -1393,8 +1393,8 @@ test("running and unread completion shortcuts keep their original section rows",
   await expect(page.locator("header").getByText(pinned.title, { exact: true })).toBeVisible()
   await expect(activity).toContainText("未读消息")
   await revealActivity()
-  await expect(shortcut).toHaveAccessibleDescription("未读消息")
-  await expect.poll(shortcutOrder).toEqual(runningOrder)
+  await expect(shortcut).toHaveAccessibleDescription(phone ? "未读消息" : "Project Alpha 未读消息")
+  await expect.poll(shortcutOrder).toEqual(phone ? runningOrder : [pinned.id, target.id])
   const unreadScreenshot = testInfo.outputPath("sidebar-priority-unread.png")
   await sidebar.screenshot({ path: unreadScreenshot, animations: "disabled" })
   await testInfo.attach("Unread completion stays in Priority", { path: unreadScreenshot, contentType: "image/png" })
@@ -1695,7 +1695,8 @@ test("Category drag uses the picked root and conditional menu Undo without a sec
     const rect = (await source.boundingBox())!
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2)
     await page.mouse.down()
-    await page.mouse.move(rect.x + rect.width + 12, rect.y + rect.height / 2)
+    // Send real motion across the threshold even when Chromium coalesces the first event on editor blur.
+    await page.mouse.move(rect.x + rect.width + 12, rect.y + rect.height / 2, { steps: 4 })
     await expect(source).toHaveAttribute("data-sidebar-dragging", "true")
     await expect(target).toBeVisible()
     await expect(panel).toContainText("该分类共 205 个会话")
@@ -2104,3 +2105,175 @@ test("checkout badges distinguish main and base tip without hover or focus", asy
   await expect(row(alpha, "alpha-search").getByRole("img", { name: "无法判断合并状态" })).toBeVisible()
   expect(reads.filter((id) => id === alphaId)).toHaveLength(1)
 })
+
+for (const locale of ["en-US", "zh-CN"]) for (const theme of ["light", "dark"] as const) {
+  test(`desktop Now and Project destinations at 220px in ${locale} ${theme}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium")
+    const zh = locale === "zh-CN"
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" })
+    const supervisor = "bamboo-default-supervisor"
+    await page.addInitScript(({ locale, theme, supervisor }) => {
+      localStorage.setItem("lotus_ui_locale_v1", locale)
+      localStorage.setItem("copilot_ui_theme_v1", theme)
+      localStorage.setItem("lotus_next_sidebar_w", "220")
+      localStorage.setItem("lotus_next_last_session", supervisor)
+    }, { locale, theme, supervisor })
+    const { backend, fixtureSessions: roots, projectWrites, observation } = await installSectionFixture(page, { fresh: true })
+    const [current, movable, owner, live] = roots
+    Object.assign(owner, { title: "Review", supervisor_managed: true, has_pending_question: true, last_run_status: "suspended" })
+    Object.assign(live, { title: "Review", pinned: true, is_running: true, last_run_status: "running" })
+    current.message_count = 40
+    for (let i = 0; i < 16; i++) {
+      const id = "ordinary-" + i
+      const project_id = i < 7 ? alphaId : betaId
+      roots.push({ ...movable, id, root_session_id: id, title: "Notes " + i, project_id, has_pending_question: i === 2 })
+      backend.projects[project_id].sidebar!.session_sections[id] = i === 0 ? null : i < 7 ? alphaInvestigation : betaEmpty
+    }
+    expect(roots).toHaveLength(20)
+    roots.push({ ...movable, id: supervisor, title: "Bodhi", project_id: undefined, root_session_id: supervisor })
+    const pending = {
+      has_pending_question: true, interaction_kind: "permission", question: "Approve the operation?",
+      options: [], allow_custom: false, tool_call_id: "request", tool_arguments: { cmd: "git status", workdir: "/workspace" },
+      permission_request: {
+        session_id: owner.id, request_id: "request", request_generation: "generation-1", policy_revision: 7,
+        tool_name: "exec_command", permission_type: "execute_command", resource: "git status",
+        operation_summary: "Inspect workspace changes", allowed_decisions: ["allow_once", "deny_once"],
+        suggested_matchers: [{ id: "exact_resource", kind: "exact_resource" }],
+      },
+    }
+    await page.route("**/api/v1/supervisor/default", route => route.fulfill({ json: {
+      session_id: supervisor, incarnation_id: "550e8400-e29b-41d4-a716-446655440000", created: false,
+    } }))
+    await page.route("**/api/v1/supervisor/default/approvals", route => route.fulfill({ json: { approvals: [{
+      session_id: owner.id, created_at: at, title: owner.title, supervisor_handoff_at: null, pending,
+    }] } }))
+    await page.route("**/api/v1/respond/" + owner.id + "/pending", route => route.fulfill({ json: pending }))
+    await page.route("**/api/v1/history/" + current.id, route => route.fulfill({ json: {
+      session_id: current.id, messages: Array.from({ length: 40 }, (_, i) => ({
+        id: "msg-" + i, role: i % 2 ? "assistant" : "user", content: "History entry " + i, created_at: at,
+      })),
+    } }))
+    await page.goto(standaloneScenario.entryUrl)
+    const sidebar = page.locator("#sidebar-panel")
+    await expect.poll(() => sidebar.evaluate(node => node.clientWidth)).toBe(220)
+    expect(await page.locator("html").evaluate(node => node.classList.contains("dark"))).toBe(theme === "dark")
+    const now = sidebar.getByRole("region", { name: zh ? "当前" : "Now", exact: true })
+    const links = now.locator("[data-sidebar-session-shortcut]")
+    await expect(links).toHaveCount(2)
+    // Restore a completed, unseen shortcut from this Host's running-session namespace.
+    await page.evaluate(({ id, birth }) => {
+      const key = Object.keys(localStorage).find(k => k.startsWith("lotus.sidebar.priority.v1.") && k.endsWith(":beta-session"))!
+      const finished = key.slice(0, key.lastIndexOf(":") + 1) + id
+      localStorage.setItem(finished, birth)
+      window.dispatchEvent(new StorageEvent("storage", { key: finished, newValue: birth, storageArea: localStorage }))
+    }, { id: "ordinary-1", birth: at })
+    await expect(links).toHaveCount(3)
+    await expect(links.nth(0)).toBeVisible()
+    await expect(links.nth(0)).toHaveAccessibleName("Review")
+    await expect(links.nth(1)).toHaveAccessibleName("Review")
+    await expect(links.nth(0)).toHaveAccessibleDescription(zh ? "Project Alpha 等待审批" : "Project Alpha Waiting for approval")
+    await expect(links.nth(1)).toHaveAccessibleDescription(zh ? "Project Beta 运行中" : "Project Beta Running")
+    await expect(links.nth(2).locator("[data-sidebar-unread-dot]")).toBeVisible()
+    const capture = async (name: string) => info.attach(name, { body: await page.screenshot(), contentType: "image/png" })
+    const alpha = project(page, alphaId)
+    const beta = project(page, betaId)
+    for (const label of [disclosure(alpha), disclosure(beta), links.first(), links.nth(1)]) {
+      const projectName = label.getByText(/^Project (Alpha|Beta)$/, { exact: true })
+      await expect(projectName).toBeVisible()
+      expect(await projectName.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+    }
+    await capture("Now at rest")
+    await disclosure(beta).click()
+    await disclosure(section(beta, "none")).click()
+    await expect(row(beta, live.id).locator("[data-session-running]")).toHaveCount(1)
+    await expect(sidebar.locator('[data-sidebar-pinned-session="beta-session"]')).toHaveCount(1)
+    await expect(links).toHaveCount(3)
+    await links.first().click()
+    await expect(row(alpha, owner.id).locator('[aria-current="page"]')).toHaveCount(1)
+    await expect(page.locator("[data-approval-presentation]").filter({ hasText: "git status" })).toBeVisible()
+    await expect(row(sidebar, owner.id)).toHaveCount(1)
+    expect(projectWrites).toHaveLength(0)
+
+    await disclosure(section(alpha, "legacy")).click()
+    await row(alpha, current.id).locator("[data-sidebar-session-open]").press("Enter")
+    await expect(row(alpha, current.id).locator('[aria-current="page"]')).toBeVisible()
+    await disclosure(section(alpha, alphaInvestigation)).click()
+    await disclosure(section(alpha, "none")).click()
+    await disclosure(beta).click()
+    const composer = page.locator("[data-composer-editor][contenteditable=true]").first()
+    await composer.fill("Draft stays here")
+    const viewport = page.locator("[data-chat-body] [data-history-viewport]").first()
+    await expect(viewport).toContainText("History entry 39")
+    await viewport.hover()
+    const bottom = await viewport.evaluate(node => node.scrollTop)
+    await page.mouse.wheel(0, -650)
+    await expect.poll(() => viewport.evaluate(node => node.scrollTop)).toBeLessThan(bottom - 600)
+    const reading = await viewport.evaluate(node => node.scrollTop)
+    const source = row(alpha, movable.id)
+    const grip = handle(alpha, "session", movable.id)
+    const destination = section(alpha, alphaEmpty)
+    const hint = sidebar.getByRole("status").filter({ hasText: /Empty target/ })
+    await expect(disclosure(destination)).toHaveAttribute("aria-expanded", "false")
+    await expect(source.locator("[data-sidebar-session-open]")).toHaveAccessibleDescription("")
+    const begin = async (target: Locator, blank = false) => {
+      await source.scrollIntoViewIfNeeded()
+      const title = source.locator("[data-session-title]")
+      const start = (await (blank ? source.locator("[data-sidebar-session-open]") : title).boundingBox())!
+      const end = (await target.boundingBox())!
+      const x = start.x + (blank ? 3 : start.width / 2)
+      const y = start.y + start.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 8, y)
+      await expect(grip).toHaveAttribute("data-sidebar-dragging", "true")
+      await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 12 })
+    }
+    // Holding a title still must not start a drag. Move off the button only
+    // after checking the old long-press interval, then cancel the gesture.
+    await source.locator("[data-session-title]").hover()
+    await page.mouse.down()
+    await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 300)))
+    await expect(grip).not.toHaveAttribute("data-sidebar-dragging", "true")
+    await page.mouse.move(10, 10, { steps: 6 })
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await begin(row(alpha, "ordinary-0"), true)
+    await expect(sidebar.locator("[data-sidebar-insertion]")).toBeVisible()
+    await expect(sidebar.getByRole("status").filter({ hasText: "Notes 0" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await page.mouse.up()
+    await expect(sidebar.getByText(zh ? /已取消移动/ : /Move cancelled/)).toBeVisible()
+    await begin(beta.locator("[data-project-drop]"))
+    const rejected = sidebar.getByText(zh ? /暂不支持跨项目移动/ : /Cross-project moves/)
+    await expect(rejected).toBeInViewport()
+    await page.mouse.up()
+    await expect(rejected).toBeInViewport()
+    await capture("Cross-project rejection")
+    expect(projectWrites).toHaveLength(0)
+    await begin(targetHeader(destination))
+    await expect(hint).toBeInViewport()
+    await expect(sidebar.locator("[data-sidebar-insertion]")).toHaveCount(0)
+    await expect(destination).toHaveAttribute("data-drop-active", "true")
+    await expect(disclosure(destination)).toHaveAttribute("aria-expanded", "false")
+    await capture("Named section before release")
+    await page.mouse.up()
+    await expect(row(destination, movable.id)).toBeVisible()
+    expect(projectWrites).toHaveLength(1)
+    expect(assignment(backend, alphaId, movable.id)).toBe(alphaEmpty)
+    await disclosure(destination).click()
+    const second = row(alpha, "ordinary-0")
+    await second.locator("[data-sidebar-session-open]").press("Shift+F10")
+    await page.getByRole("menuitem", { name: zh ? "移动到分区…" : "Move to section…" }).press("ArrowRight")
+    await page.getByRole("menuitem", { name: "Empty target", exact: true }).press("Enter")
+    await expect(row(destination, "ordinary-0").locator('[data-slot="dropdown-menu-trigger"]')).toBeFocused()
+    expect(projectWrites).toHaveLength(2)
+    expect(assignment(backend, alphaId, "ordinary-0")).toBe(alphaEmpty)
+    await expect(row(alpha, current.id).locator('[aria-current="page"]')).toBeVisible()
+    await expect(composer).toContainText("Draft stays here")
+    await expect.poll(() => viewport.evaluate(node => node.scrollTop)).toBe(reading)
+    await expect(now.locator('[data-sidebar-session-shortcut="beta-session"] [data-session-running]')).toHaveCount(1)
+    expect(observation.pageErrors).toEqual([])
+    expect(observation.consoleErrors).toEqual([])
+  })
+}

@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, X } from "@lucide/solid"
+import { Archive, ArchiveRestore, CalendarDays, ChevronDown, ChevronRight, CircleHelp, Cog, FolderClosed, FolderOpen, GitBranch, GripVertical, Hash, Kanban, List, ListChecks, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, ShieldQuestionMark, SquarePen, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, omit, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { QuickEntry } from "../chat/QuickTaskEntry"
@@ -68,6 +68,7 @@ type Props = {
   mobile: boolean
   collapsed: boolean
   width: number | string
+  compactHeaders?: boolean
   booted: boolean
   messageSearchEnabled?: boolean
   categoryBrowsing?: boolean
@@ -82,6 +83,7 @@ type Props = {
   suspended?: boolean
   isRunning: (chat: ChatItem) => boolean
   activityUnconfirmed?: boolean
+  approvalBirths?: ReadonlyMap<string, string>
   onClose: () => void
   onDismiss: () => void
   onToggleCollapse: () => void
@@ -144,6 +146,7 @@ function Disclosure(props: {
   label: string
   detail?: string
   stackedDetail?: boolean
+  compact?: boolean
   dateGroup?: boolean
   disabled?: boolean
   actions?: JSX.Element
@@ -164,11 +167,11 @@ function Disclosure(props: {
           class="flex select-none min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground disabled:cursor-default">
           <ChevronRight aria-hidden="true" class={cn("size-3 shrink-0 feedback-motion transition-transform", props.expanded && "rotate-90")} />
           <Show when={props.stackedDetail} fallback={<>
-            <span class="truncate">{props.label}</span>
-            <Show when={props.detail}><span class={cn("ml-auto whitespace-nowrap pl-2 font-normal", props.dateGroup && props.expanded && "session-count")}>{props.detail}</span></Show>
+            <span title={props.label} class="truncate">{props.label}</span>
+            <Show when={props.detail}><span class={cn(props.compact ? "sr-only" : "ml-auto whitespace-nowrap pl-2 font-normal", props.dateGroup && props.expanded && "session-count")}>{props.detail}</span></Show>
           </>}>
             <span class="flex min-w-0 flex-col">
-              <span class="truncate">{props.label}</span>
+              <span title={props.label} class="truncate">{props.label}</span>
               <span class="font-normal">{props.detail}</span>
             </span>
           </Show>
@@ -221,7 +224,8 @@ export function Sidebar(props: Props) {
       const row = Array.from(drawer?.querySelectorAll<HTMLElement>("[data-sidebar-session]") ?? [])
         .find(node => node.dataset.sidebarSession === id)
       const trigger = row?.querySelector<HTMLButtonElement>('[data-slot="dropdown-menu-trigger"]')
-      ;(trigger ?? searchInput)?.focus({ preventScroll: true })
+      if (trigger) trigger.focus()
+      else searchInput?.focus({ preventScroll: true })
     })
   }
   let searchComposing = false
@@ -455,18 +459,22 @@ export function Sidebar(props: Props) {
       if (changed) setPendingPriority(next)
     },
   )
+  const needsApproval = (chat: ChatItem) => !props.mobile && props.ownerAccess && !props.activityUnconfirmed
+    && !!chat.createdAtExact && props.approvalBirths?.get(chat.id) === chat.createdAtExact
   const priorityChats = createMemo(() => {
     const ids = runningIds()
     const pending = pendingPriority()
-    if (query() || selecting() || (!ids.size && !pending.size)) return []
+    if (query() || selecting() || (!ids.size && !pending.size && !props.approvalBirths?.size)) return []
     const sessionOrder = order()
+    const rank = (chat: ChatItem) => props.mobile ? 0 : needsApproval(chat) ? 0 : ids.has(chat.id) ? 1 : 2
     return rootChats().filter((chat) =>
-      (ids.has(chat.id) || pending.get(chat.id) === sessionBirth(chat))
+      (needsApproval(chat) || ids.has(chat.id) || pending.get(chat.id) === sessionBirth(chat))
       && !(projectMode() && managerProjects().has(chat.id)))
-      .sort((left, right) => sessionSortTime(right, sessionOrder) - sessionSortTime(left, sessionOrder))
+      .sort((left, right) => rank(left) - rank(right) || sessionSortTime(right, sessionOrder) - sessionSortTime(left, sessionOrder))
   })
-  const runningCount = createMemo(() => priorityChats().filter((chat) => runningIds().has(chat.id)).length)
-  const pendingCount = () => priorityChats().length - runningCount()
+  const approvalCount = createMemo(() => priorityChats().filter(needsApproval).length)
+  const runningCount = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && runningIds().has(chat.id)).length)
+  const pendingCount = () => priorityChats().length - runningCount() - approvalCount()
   const groups = createMemo(() => {
     locale()
     if (!projectMode()) return groupChats(rootChats(), new Date(), order())
@@ -699,7 +707,7 @@ export function Sidebar(props: Props) {
   const dragDisabled = (id: string) => !!query() || sectionMoveDisabled(id)
   const showDragHandle = (id: string) => !query() && props.projects[id]?.status === "active"
     && props.projects[id]?.sidebar !== undefined
-  const bucketSessionIds = (id: string, section: string | null, movedId: string) => {
+  const bucketSessionIds = (id: string, section: string | null, movedId?: string) => {
     const group = groups().find((candidate) => candidate.key === id)
     // Include an acknowledged move even if the section refresh has not rendered yet.
     return group?.chats.filter((entry) => entry.id === movedId
@@ -834,13 +842,16 @@ export function Sidebar(props: Props) {
               pinnedShortcut={bucket.disclosureKey === "__pinned"}
               mergeState={mergeStateFor(mergeStates(), sessionProjectId(), entry().config?.workspacePath)}
               active={!bucket.priority && bucket.disclosureKey !== "__pinned" && props.currentSessionId === entry().id}
-              unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
-              running={running()}
+              shortcutProject={bucket.priority && !props.mobile ? sessionProject()?.name || text("no_project_4fdaa950") : undefined}
+              approval={needsApproval(entry())}
+              unread={!needsApproval(entry()) && (bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers()))}
+              running={running() && !needsApproval(entry())}
               activityUnconfirmed={props.activityUnconfirmed}
               projectId={sessionProjectId()}
               sectionId={sessionSection()}
               sections={sessionSections()}
               actionsPending={drag?.pending()}
+              projectDragBound={drag?.bound() && !!bucket.projectId && showDragHandle(bucket.projectId)}
               dragHandle={drag && bucket.projectId && showDragHandle(bucket.projectId) ? <drag.Handle source={{ kind: "session", projectId: bucket.projectId, id: entry().id }} disabled={dragDisabled(bucket.projectId)}
                 label={`${text("sidebar_session_drag_hint")} · ${entry().title || text("new_session_c57c30bc")}`} /> : undefined}
               onMoveToCategory={props.categoryBrowsing && entry().kind === "root" && !entry().localTextChat && entry().createdAtExact
@@ -917,7 +928,7 @@ export function Sidebar(props: Props) {
           const unread = () => navigation().isUnread?.(binding())
           const context = createSidebarContextMenu(() => !rowProps.pending && props.ownerAccess && !selecting() && !!navigation().onMembers)
           const draggable = () => !!rowProps.projectId && movableRoom(binding(), rowProps.projectId)
-          return <div class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
+          return <div role="group" aria-label={text("discussion_title")} class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
             onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}>
             <button type="button" data-discussion-row={binding().group_id} title={binding().title}
             onPointerDown={event => { if (!rowProps.pending) roomDrag.start(event, binding(), rowProps.projectId) }}
@@ -1004,7 +1015,7 @@ export function Sidebar(props: Props) {
     return (
       <Disclosure label={group().label} expanded={expanded()} disabled={!!query()} onToggle={toggle}
         projectId={project()?.id} projectBusy={props.sections.busy().has(group().key)} contextMenu={context}
-        detail={countLabel()} dateGroup={!projectMode()} stackedDetail={discussionCount() > 0}
+        compact={hasProject() && props.compactHeaders} detail={countLabel()} dateGroup={!projectMode()} stackedDetail={discussionCount() > 0}
         wrapHeader={hasProject() ? wrapProjectHeader : undefined}
         actions={<Show when={project()}>{(current) => <>
           <button type="button" aria-expanded={props.activeProjectWorkId === current().id ? "true" : "false"}
@@ -1123,7 +1134,7 @@ export function Sidebar(props: Props) {
                         data-project-section={section().name} data-section-id={section().id ?? "none"} data-section-project={drag?.pending() ? undefined : current().id}
                         aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                         <Disclosure label={section().name} sectionHeader contextMenu={context} disabled={!!query()}
-                          detail={detail()} stackedDetail={rooms().length > 0}
+                          compact={props.compactHeaders} detail={detail()} stackedDetail={rooms().length > 0}
                           expanded={!!query() || sectionOpen()}
                           actions={<>
                             <Show when={drag && showDragHandle(current().id) && section().id !== LEGACY_PROJECT_SECTION_ID && section().id}>
@@ -1364,20 +1375,27 @@ export function Sidebar(props: Props) {
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
           </Show>
           <Show when={priorityChats().length > 0}>
-            <section aria-label={text("sidebar_priority")} class="mb-1">
-              <details class="sidebar-activity">
+            <section aria-label={text(props.mobile ? "sidebar_priority" : "sidebar_now")} class="mb-1">
+              <details class="sidebar-activity" open={approvalCount() > 0 || undefined}>
                 <summary class="flex cursor-pointer list-none items-center gap-3 rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
+                  <Show when={!props.mobile}><span class="font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
+                  <Show when={approvalCount() > 0}>
+                    <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("sidebar_approval")}>
+                      <ShieldQuestionMark class="size-3.5" aria-hidden="true" />
+                      <span class="sr-only">{text("sidebar_approval")}</span>{approvalCount()}
+                    </span>
+                  </Show>
                   <Show when={runningCount() > 0}>
                     <span class="flex min-w-0 items-center gap-1.5">
                       <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
-                      <span class="truncate">{text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")}</span>
+                      <span class={approvalCount() ? "sr-only" : "truncate"}>{text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")}</span>
                       {runningCount()}
                     </span>
                   </Show>
                   <Show when={pendingCount() > 0}>
                     <span class="flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
                       <SidebarUnreadDot />
-                      <span class="truncate">{text("unread_messages_519491f4")}</span>
+                      <span class={approvalCount() ? "sr-only" : "truncate"}>{text("unread_messages_519491f4")}</span>
                       {pendingCount()}
                     </span>
                   </Show>
@@ -1419,7 +1437,7 @@ export function Sidebar(props: Props) {
                 if (!categoryTarget()) setCategoryTarget({ id: drop.before.id, createdAt: drop.before.createdAt,
                   projectId: drop.before.projectId, title: drop.title, drop })
               } : undefined}
-              onMoveSession={moveSession} onMoveSection={moves.moveSection}>
+              onOpenSession={id => { void select(id) }} onMoveSession={moveSession} onMoveSection={moves.moveSection}>
               {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
             </SidebarProjectTree>
           </Show>

@@ -29,7 +29,7 @@ vi.mock("./project-drag/SidebarProjectDrag", () => {
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
-    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronDown", "ChevronRight", "Circle", "CircleDot", "Cog",
+    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Cog",
     "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
@@ -242,6 +242,24 @@ afterEach(() => {
 })
 
 describe("Sidebar session priority", () => {
+  it("shows only current owner approvals for the exact birth and keeps the same home", () => {
+    const birth = "2026-12-14T00:00:00.000000001Z"
+    const chats = [chat("recent", 5, { isRunning: true }), chat("earlier", 4, { createdAtExact: birth })]
+    const shortcuts = () => Array.from(container.querySelectorAll("[data-sidebar-session-shortcut]"), node => node.textContent)
+    render({ chats, approvalBirths: new Map([["earlier", birth]]) })
+    expect(shortcuts()).toEqual(["earlier", "recent"])
+    expect(container.querySelector("details.sidebar-activity")?.hasAttribute("open")).toBe(true)
+    const home = row("earlier")
+    expect(home).not.toBeNull()
+    render({ activityUnconfirmed: true })
+    expect(shortcuts()).toEqual(["recent"])
+    render({ activityUnconfirmed: false, ownerAccess: false })
+    expect(shortcuts()).toEqual(["recent"])
+    render({ ownerAccess: true, approvalBirths: new Map([["earlier", "2026-12-14T00:00:00.000000002Z"]]) })
+    expect(shortcuts()).toEqual(["recent"])
+    expect(row("earlier")).toBe(home)
+  })
+
   it("adds live root shortcuts while keeping pinned and older sessions in place", async () => {
     const [running, setRunning] = createSignal<string[]>([])
     render({
@@ -251,7 +269,7 @@ describe("Sidebar session priority", () => {
         chat("old-root", -10), chat("child", 5, { parentSessionId: "day-0" }),
       ],
     })
-    const priority = () => container.querySelector('section[aria-label="优先"]')
+    const priority = () => container.querySelector('section[aria-label="当前"]')
     const shortcut = (id: string) => priority()?.querySelector<HTMLButtonElement>(`[data-sidebar-session-shortcut="${id}"]`)
     const pinnedRow = row("running-pinned")
     expect(pinnedRow).not.toBeNull()
@@ -338,7 +356,7 @@ describe("Sidebar session priority", () => {
       chats: Array.from({ length: 9 }, (_, index) => chat(`running-${index}`, index, { isRunning: true })),
       currentSessionId: null,
     })
-    expect(container.querySelectorAll('section[aria-label="优先"] [data-sidebar-session-shortcut]')).toHaveLength(9)
+    expect(container.querySelectorAll('section[aria-label="当前"] [data-sidebar-session-shortcut]')).toHaveLength(9)
     expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
     expect(row("running-0")).toBeNull()
   })

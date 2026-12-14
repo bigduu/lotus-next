@@ -41,7 +41,7 @@ function sidebarItems(page: Page) {
   const projectGroup = sidebar.locator(`[data-sidebar-project="${projectId}"]`)
   const section = projectGroup.locator(`[data-section-id="${sectionId}"]`)
   const row = section.locator(`[data-sidebar-session="${sessionId}"]`)
-  const shortcut = sidebar.getByRole("region", { name: "优先", exact: true })
+  const shortcut = sidebar.getByRole("region", { name: "当前", exact: true })
     .locator(`[data-sidebar-session-shortcut="${sessionId}"]`)
   const supervisor = sidebar.getByRole("button", { name: "Supervisor", exact: true })
   return {
@@ -129,7 +129,7 @@ test.beforeEach(async ({ page }, info) => {
     return route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
-  await page.getByRole("region", { name: "优先", exact: true }).locator("summary").click()
+  await page.getByRole("region", { name: "当前", exact: true }).locator("summary").click()
   await noActivation(page)
 })
 
@@ -229,7 +229,7 @@ test("Priority actions pin, unpin and rename the same session without opening it
 
   await openContext(priority.origin)
   await menu.getByRole("menuitem", { name: labels.renameSession, exact: true }).click()
-  const input = page.getByRole("region", { name: "优先", exact: true })
+  const input = page.getByRole("region", { name: "当前", exact: true })
     .getByRole("textbox", { name: labels.renameSession, exact: true })
   await expect(input).toBeFocused()
   const title = "Renamed from Priority"

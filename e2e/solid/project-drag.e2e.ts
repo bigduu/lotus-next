@@ -167,7 +167,7 @@ test("Solid sidebar drag writes project membership and persists explicit row ran
   await openSidebar(page, isMobile)
   const grip = handle(page, "session", movable)
   const bucket = section(page, destination)
-  await expect(row(section(page, sourceSection), movable)).toHaveAttribute("draggable", "true")
+  await expect(row(section(page, sourceSection), movable)).toHaveAttribute("draggable", "false")
   await gestureDrop(page, grip, header(bucket), bucket, isMobile)
   await expect(row(bucket, movable)).toBeVisible()
   expect(projects[alphaId].sidebar?.session_sections[movable]).toBe(destination)
