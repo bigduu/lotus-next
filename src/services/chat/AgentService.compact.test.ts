@@ -57,9 +57,23 @@ it("reads live progress and the distinct durable result without retry or cache",
 it.each([
   { ...observation, session_id: "other" },
   { ...observation, active: { ...observation.active, part: 5 } },
+  { ...observation, active: { ...observation.active, background: "false" } },
+  { ...observation, active: { ...observation.active, cancellable: 1 } },
   { ...observation, active: { ...observation.active, phase: "provider detail" } },
   { ...observation, applied: { ...observation.applied, strategy: "unconfirmed" } },
 ])("rejects malformed compaction observations %#", async (status) => {
   mock.getOnce.mockResolvedValue(status)
   await expect(agentClient.getSessionCompactionStatus(sessionId)).rejects.toThrow(/compaction/)
+})
+
+it("encodes the exact attempt when cancelling and never retries the POST", async () => {
+  mock.postOnce.mockResolvedValue({ status: "cancelling" })
+  await agentClient.cancelSessionCompaction(sessionId, "attempt/old")
+  expect(mock.postOnce).toHaveBeenCalledOnce()
+  expect(mock.postOnce.mock.calls[0][0]).toBe("sessions/fixture%2Fsession/compact/attempt%2Fold/cancel")
+})
+
+it("discards unknown diagnostics while preserving valid progress", async () => {
+  mock.getOnce.mockResolvedValue({ ...observation, last_attempt: { id: "unknown", outcome: "backend detail" } })
+  await expect(agentClient.getSessionCompactionStatus(sessionId)).resolves.toEqual(observation)
 })

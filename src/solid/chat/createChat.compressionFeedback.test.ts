@@ -81,15 +81,16 @@ describe("Solid context compression feedback", () => {
     const { pane, stream } = await mountCompressionRun()
     await settleChat(() => { stream.handlers.onContextCompressionStatus("preflight", "started") })
     expect(pane.chat.contextCompression).toEqual({ status: "running" })
-    for (const progress of [
-      "map:1/3 input=180000 output=4000 safe=200000 model_limit=320000",
-      "reduce:1/1 input=12000 output=4000 safe=200000 model_limit=320000",
-    ]) {
+    for (const [progress, phase, total] of [
+      ["map:1/3 input=180000 output=4000 safe=200000 model_limit=320000", "summarizing", 3],
+      ["reduce:1/1 input=12000 output=4000 safe=200000 model_limit=320000", "merging", 1],
+    ] as const) {
       await settleChat(() => {
         stream.handlers.onContextCompressionStatus("preflight", progress)
         stream.handlers.onToken("more ordinary text")
       })
-      expect(pane.chat.contextCompression).toEqual({ status: "running" })
+      expect(pane.chat.contextCompression).toEqual({ status: "running", progress: { phase, part: 1, total } })
+      expect(pane.chat.streamStatus).toBeNull()
     }
     expect(appStore.getState().updateTokenUsage).not.toHaveBeenCalled()
   })

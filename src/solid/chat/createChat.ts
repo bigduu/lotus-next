@@ -2013,13 +2013,11 @@ export function createChat(
             updateCompression(compressionBudgetReceived)
           },
           onContextCompressionStatus: (phase, status) => {
-            const result = updateCompression((previous) => compressionFeedbackFromStatus(previous, status), phase)
-            if (result?.next?.status === "running") setStreamStatus(uiText("compressing_context_57b37811"))
-            else if (result?.previous?.status === "running") setStreamStatus(null)
+            // The composer owns progress, including the live part counter.
+            updateCompression((previous) => compressionFeedbackFromStatus(previous, status), phase)
           },
           onContextSummarized: () => {
-            const result = updateCompression(summaryFeedback)
-            if (result?.previous?.status === "running") setStreamStatus(null)
+            updateCompression(summaryFeedback)
           },
           onSubAgentStarted: (parentSid, childId, title) => {
             if (parentSid === runSid && ownsRunEvent()) observedOutput = true

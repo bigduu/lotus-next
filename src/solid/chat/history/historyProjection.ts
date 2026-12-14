@@ -150,6 +150,7 @@ export function buildLiveItems(
   status: string | null,
   text: Text,
   queued?: ReadonlyMap<string, UserMessage>,
+  compacting = false,
 ): RenderItem[] {
   const out: RenderItem[] = []
   let bodyIndex = 0
@@ -173,6 +174,9 @@ export function buildLiveItems(
   appendText(answer ?? "", reasoning, active)
   if (active && (!answer?.trim() || status)) {
     const last = out.at(-1)
+    // Foreground compaction has its own accessible status in the composer.
+    // Keep real activity and streamed text, but do not invent a thinking row.
+    if (compacting && !status && last?.kind !== "process") return out
     // Admission displays Thinking without an empty disclosure; real records
     // turn this same stable row into an inspectable process.
     const process: ProcessItem = last?.kind === "process" ? last : {
@@ -181,7 +185,7 @@ export function buildLiveItems(
     if (process !== last) out.push(process)
     process.active = true
     const running = process.parts.some((part) => part.kind === "tools" && part.runningCallIds?.size)
-    process.thinking = !answer?.trim() && !running && !status?.trim()
+    process.thinking = !compacting && !answer?.trim() && !running && !status?.trim()
     process.status = status
   }
   return out

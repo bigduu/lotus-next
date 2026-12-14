@@ -27,7 +27,7 @@ beforeEach(() => {
   const [props, set] = createSignal<Props>({})
   setProps = set
   dispose = mount(() => <ContextCompressionNotice feedback={props().feedback} sessionId={props().sessionId}
-    runActive={props().runActive} manualPending={props().manualPending} />, host)
+    runActive={props().runActive} manualPending={props().manualPending} onActivity={props().onActivity} />, host)
 })
 
 afterEach(() => {
@@ -48,6 +48,7 @@ const cases: { feedback: ContextCompressionFeedback; key: Parameters<typeof uiTe
   { feedback: { status: "failed", reason: "candidate_plan" }, key: "context_compression_notice_failed_candidate" },
   { feedback: { status: "failed", reason: "empty_summary" }, key: "context_compression_notice_empty_summary" },
   { feedback: { status: "failed", reason: "postcondition" }, key: "context_compression_notice_failed_postcondition" },
+  { feedback: { status: "failed", reason: "reasoning" }, key: "compact_reasoning_unsupported" },
   { feedback: { status: "failed", reason: "other" }, key: "context_compression_notice_failed" },
   { feedback: { status: "deferred", reason: "tool_protocol" }, key: "context_compression_notice_deferred_tool" },
   { feedback: { status: "deferred", reason: "other" }, key: "context_compression_notice_deferred" },
@@ -309,4 +310,41 @@ it("automatically clears a completed notice without hiding running or failed fee
   await settleChat(() => vi.advanceTimersByTimeAsync(10_000))
   expect(host.textContent).toBe(uiText("context_compression_notice_failed"))
   expect(host.querySelector("button")).toBeNull()
+})
+
+it("shows the newer failed checkpoint instead of a prior successful strategy after reload", async () => {
+  setBackendFeatures(["session_compaction_status"])
+  vi.spyOn(agentClient, "getSessionCompactionStatus").mockResolvedValue({
+    session_id: "chat", configured_strategy: "summary", active: null,
+    last_attempt: { id: "failed", outcome: "failed_checkpoint" },
+    applied: { id: "previous", strategy: "summary" },
+  })
+  await render(undefined, "chat")
+  expect(host.textContent).toBe(uiText("compact_save_failed"))
+  expect(host.querySelector('[class*="animate-spin"]')).toBeNull()
+})
+
+it("releases a recovered busy state during a sustained outage and keeps checking for a receipt", async () => {
+  vi.useFakeTimers()
+  setBackendFeatures(["session_compaction_status"])
+  const read = vi.spyOn(agentClient, "getSessionCompactionStatus").mockResolvedValue({
+    session_id: "chat", configured_strategy: "summary", applied: null,
+    active: { id: "active", strategy: "summary", phase: "preparing", elapsed_ms: 10 },
+  })
+  const onActivity = vi.fn()
+  await render(undefined, "chat")
+  await settleChat(() => setProps({ sessionId: "chat", onActivity }))
+  read.mockRejectedValue(new Error("offline"))
+  await settleChat(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(host.textContent).toContain(uiText("compact_status_checking"))
+  await settleChat(() => vi.advanceTimersByTimeAsync(4_000))
+  expect(onActivity).toHaveBeenLastCalledWith(null)
+  expect(host.textContent).toBe(uiText("context_compression_notice_unconfirmed"))
+  expect(host.querySelector('[class*="animate-spin"]')).toBeNull()
+  read.mockResolvedValue({
+    session_id: "chat", configured_strategy: "summary", active: null, applied: null,
+    last_attempt: { id: "active", outcome: "timed_out" },
+  })
+  await settleChat(() => vi.advanceTimersByTimeAsync(10_000))
+  expect(host.textContent).toBe(uiText("compact_timeout"))
 })
