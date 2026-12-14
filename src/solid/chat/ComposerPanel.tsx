@@ -47,7 +47,7 @@ import { transcriptWorkWait } from "./status/transcriptWorkWait"
 import { createLiveBootstrapRetry } from "./status/live-retry/createLiveBootstrapRetry"
 import { useComposerDraftOrigin } from "../bootstrap/composerDraftOrigin"
 import { useBambooVersion } from "../bootstrap/Root"
-import { createComposerDraftRecovery, type ComposerDraftMode } from "./createComposerDraftRecovery"
+import { createComposerDraftRecovery, protectTransientDrafts, type ComposerDraftMode } from "./createComposerDraftRecovery"
 import { LiveBootstrapRetryNotice } from "./status/live-retry/LiveBootstrapRetryNotice"
 
 const composerLabels = {
@@ -212,6 +212,8 @@ export function ComposerPanel(props: {
     ...item, url: 'data:' + item.type + ';base64,' + item.base64,
   })))
   const hasDraft = () => Boolean(value().trim() || attachments().length)
+  const transientDraft = createMemo(() => (!draftKey() || localText()) && hasDraft() ? draftKey() : null)
+  protectTransientDrafts(transientDraft, inputs)
   const showResume = () => !hasDraft() && !props.semantic && !queuedSend() && props.chat.canResumeInterrupted
   createEffect(attachments, (current) => { props.onAttachmentsChange?.(current) })
   const [commandNotice, setCommandNotice] = createSignal<{ key: string; message: string } | null>(null)
@@ -634,6 +636,9 @@ export function ComposerPanel(props: {
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
         {commandNotice()?.message}
       </p></Show>
+      <Show when={transientDraft() !== null}>
+        <p role="status" class="mx-2 mb-1 text-xs text-muted-foreground">{text("draft_lost_on_reload")}</p>
+      </Show>
       <div data-composer-status="">
         <Show when={props.registerProgress}>
           <div ref={element => { progressMount = element }} data-progress-mount="" />

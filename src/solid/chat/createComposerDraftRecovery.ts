@@ -6,6 +6,33 @@ const writeDelayMs = 300
 
 export type ComposerDraftMode = "ordinary" | "unresolved" | "work"
 
+// New and local chats have no Actor birth token. Keep the text in memory
+// and protect each dirty input until it is cleared, even after switching away.
+export function protectTransientDrafts(
+  active: Accessor<string | null>,
+  inputs: Accessor<ReturnType<typeof appStore.getState>["inputStates"]>,
+) {
+  const guarded = new Set<string>()
+  const confirm = (event: BeforeUnloadEvent) => {
+    event.preventDefault()
+    event.returnValue = true
+  }
+  createEffect(() => [active(), inputs()] as const, ([key, drafts], previous) => {
+    const listening = guarded.size > 0
+    if (key !== null) guarded.add(key)
+    // A late acknowledgement can clear an inactive draft. Check changed
+    // inputs only, without scanning the session list on each keystroke.
+    for (const id of guarded) {
+      const draft = drafts[id]
+      if (id === key || draft === previous?.[1][id]) continue
+      if (!draft?.content.trim() && !draft?.attachments.length) guarded.delete(id)
+    }
+    if (!listening && guarded.size) window.addEventListener("beforeunload", confirm)
+    if (listening && !guarded.size) window.removeEventListener("beforeunload", confirm)
+  })
+  onSettled(() => () => window.removeEventListener("beforeunload", confirm))
+}
+
 export function createComposerDraftRecovery(
   origin: Accessor<string | null | undefined>,
   session: Accessor<string | null>,

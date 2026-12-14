@@ -14,7 +14,7 @@ type ChatRequest = { session_id?: string; message: string; images?: Array<{ base
 async function openComposer(
   page: Page,
   history: readonly unknown[] = [],
-  options?: { selectRoot?: boolean; otherHistory?: readonly unknown[]; scheduled?: boolean; createdAt?: string },
+  options?: { selectRoot?: boolean; otherHistory?: readonly unknown[]; scheduled?: boolean; createdAt?: string; local?: boolean },
 ) {
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -31,8 +31,9 @@ async function openComposer(
     updated_at: at, last_activity_at: at, message_count: 0,
     workspace_path: workspace, permission_mode: "default", bypass_permissions: false,
     is_running: false, last_run_status: "completed", subagent_count: 0,
-    root_orchestration_only: false, thinking_mode: "standard", root_mode_transition_epoch: 0,
-    root_mode_birth_token: "a".repeat(64),
+    root_orchestration_only: false, thinking_mode: "standard",
+    ...(options?.local && id === mainId ? { chat_transport: "local-jsonl", live_model_selection: false }
+      : { root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64) }),
   }))
   const chats: ChatRequest[] = []
   const workspaceReads: unknown[] = []
@@ -814,3 +815,54 @@ test("recalls only this session's text after copying earlier conversation histor
   await expectComposerText(editor, "Follow-up sent here")
   expect(chats).toHaveLength(0)
 })
+
+for (const home of [true, false]) {
+  test(`protects the unsaved ${home ? "New Session" : "local Standard Chat"} draft on reload without storing it`, async ({ page }) => {
+    await installBodhiComposerHost(page)
+    const { editor, chats, observation } = await openComposer(page, [], { local: true, selectRoot: true })
+    const owner = home ? "New Session" : "Composer editor acceptance"
+    if (home) await selectSession(page, owner)
+    const warning = page.getByText("Reloading or closing this page will discard this draft.", { exact: true })
+    const draft = "  private draft for " + owner + "  "
+    const dialogs: string[] = []
+    page.on("dialog", async dialog => {
+      dialogs.push(dialog.type())
+      await dialog.dismiss()
+    })
+    const cancelReload = async () => {
+      const before = dialogs.length
+      // A cancelled reload never emits the load event that page.reload awaits.
+      await page.evaluate(() => location.reload())
+      await expect.poll(() => dialogs.slice(before)).toEqual(["beforeunload"])
+    }
+    await editor.click()
+    await editor.fill(draft)
+    await expect(warning).toBeVisible()
+    await cancelReload()
+    await expectComposerText(editor, draft)
+    await selectSession(page, "Other composer draft")
+    await expect(warning).toHaveCount(0)
+    await expectComposerText(editor, "")
+    await cancelReload()
+    await selectSession(page, owner)
+    await expectComposerText(editor, draft)
+    expect(chats).toEqual([])
+    expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(draft.trim())
+
+    await editor.fill("")
+    await expect(warning).toHaveCount(0)
+    await page.reload()
+    await selectSession(page, owner)
+    await expectComposerText(editor, "")
+    await editor.fill("Send once")
+    await editor.press("Enter")
+    await expect.poll(() => chats.map(chat => chat.message)).toEqual(["Send once"])
+    await expectComposerText(editor, "")
+    await page.reload()
+    await selectSession(page, owner)
+    await expectComposerText(editor, "")
+    expect(dialogs).toEqual(["beforeunload", "beforeunload"])
+    expect(chats).toHaveLength(1)
+    expect(observation.pageErrors).toEqual([])
+  })
+}

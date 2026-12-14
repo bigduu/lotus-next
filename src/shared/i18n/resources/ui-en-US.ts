@@ -987,6 +987,7 @@ export const uiEnUs = {
   "template_session_review_prefill": "Help me review my recent session history. Summarize key decisions, outcomes, and areas that need follow-up.",
   "home_templates": "Templates",
   "home_history": "Resume chat",
+  "draft_lost_on_reload": "Reloading or closing this page will discard this draft.",
   "home_draft_hint": "Describe a task or paste something…",
   "task_map_find": "Find a task",
   "conversation_focus": "Focus on conversation",
