@@ -351,3 +351,26 @@ it("rechecks only a Host-issued requirement reference and preserves the evidence
   expect(area.querySelector('[role="alert"]')).toBeTruthy()
   expect(area.textContent).toContain("Revision changed")
 })
+
+
+it("shows the historical deployment job and leaves an unproven digest open in both languages", async () => {
+  const item = delivery("reader")
+  const request = { ...item.delivery!.request, base: undefined, delivery: true, delivery_task: "release",
+    delivery_v3: { id: "deploy", revision: 1, source: { provider: "gitlab" as const, instance: "gitlab.com",
+      project_id: 72, environment_id: 81, artifact_sha256: "a".repeat(64) } },
+    conditions: [{ kind: "deployment_succeeded", target: "38" }] }
+  const receipt = { ...item.delivery!, request, satisfied: false, observations: ["unavailable"],
+    evidence: { "0": { detail: "artifact_digest_unproven", deployment: { jobId: 25, finishedAt: "2026-12-12T10:00:00Z" } } } }
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: receipt, delivery_targets: [receipt] })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.textContent).toContain("Environment #81")
+  expect(area.textContent).toContain("Job #25")
+  expect(area.textContent).toContain("Finished")
+  expect(area.textContent).toContain("No artifact digest tied to this deployment")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(area.textContent).toContain("指定部署曾成功")
+  expect(area.textContent).toContain("无法核实该部署使用的制品摘要")
+})

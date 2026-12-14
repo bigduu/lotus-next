@@ -7,13 +7,13 @@ interface Requirement {
   id: string
   revision: number
   background?: boolean
-  source: { provider: "github" } | { provider: "gitlab", instance: string, project_id: number, environment_id?: number } |
+  source: { provider: "github" } | { provider: "gitlab", instance: string, project_id: number, environment_id?: number, artifact_sha256?: string, fork?: { project_id: number, repository: string } } |
     { provider: "ticket", submission: string, sha256?: string }
 }
 export interface Until { delivery_v3?: Requirement, checkout?: string, conditions: Observation[], head?: string, repository?: string, base?: string, delivery?: boolean, delivery_task?: string }
 export interface Receipt {
   observed_at?: string
-  evidence?: Record<string, { detail?: string }>
+  evidence?: Record<string, { detail?: string, deployment?: { jobId?: number, finishedAt?: string } }>
   request: Until, observations: string[], timed_out: boolean, satisfied: boolean }
 export interface WaitRoute extends Observation { session_id?: string, ticket_id?: string }
 export interface Orchestration {
@@ -47,9 +47,17 @@ function requirementValid(plan: Until) {
     all(["artifact_verified", "report_passed", "ticket_accepted"])
   const gitlab = source.provider === "gitlab" && typeof source.instance === "string" && !!source.instance &&
     Number.isSafeInteger(source.project_id) && source.project_id > 0
+  if (source.provider === "gitlab") {
+    if (all(["deployment_succeeded"])) {
+      return gitlab && !!plan.repository && !!plan.head && !plan.base && !source.fork &&
+        Number.isSafeInteger(source.environment_id) && (source.environment_id ?? 0) > 0 &&
+        (source.artifact_sha256 === undefined || /^[0-9a-f]{64}$/.test(source.artifact_sha256))
+    }
+    if (source.environment_id !== undefined || source.artifact_sha256 !== undefined) return false
+  }
   return !!plan.repository && (source.provider === "github" || gitlab) &&
     (all(["pr_created", "pr_merged", "ci_passed", "review_passed", "change_created", "change_merged", "checks_passed"]) ||
-      all(["issue_closed"]) || (gitlab && all(["deployment_succeeded"])))
+      all(["issue_closed"]))
 }
 
 export function sameDelivery(a: Until, b: Until) {
@@ -58,9 +66,14 @@ export function sameDelivery(a: Until, b: Until) {
     a.delivery_v3?.id === b.delivery_v3?.id && a.delivery_v3?.revision === b.delivery_v3?.revision &&
     a.delivery_v3?.source.provider === b.delivery_v3?.source.provider &&
     (a.delivery_v3?.source.provider !== "gitlab" || (b.delivery_v3?.source.provider === "gitlab" &&
-      a.delivery_v3.source.instance === b.delivery_v3.source.instance && a.delivery_v3.source.project_id === b.delivery_v3.source.project_id)) &&
+      a.delivery_v3.source.instance === b.delivery_v3.source.instance && a.delivery_v3.source.project_id === b.delivery_v3.source.project_id &&
+      a.delivery_v3.source.fork?.project_id === b.delivery_v3.source.fork?.project_id &&
+      a.delivery_v3.source.fork?.repository === b.delivery_v3.source.fork?.repository &&
+      a.delivery_v3.source.environment_id === b.delivery_v3.source.environment_id &&
+      a.delivery_v3.source.artifact_sha256 === b.delivery_v3.source.artifact_sha256)) &&
     (a.delivery_v3?.source.provider !== "ticket" || (b.delivery_v3?.source.provider === "ticket" &&
-      a.delivery_v3.source.submission === b.delivery_v3.source.submission)) &&
+      a.delivery_v3.source.submission === b.delivery_v3.source.submission &&
+      a.delivery_v3.source.sha256 === b.delivery_v3.source.sha256)) &&
     a.conditions.length === b.conditions.length && a.conditions.every((c, i) =>
       c.kind === b.conditions[i].kind && c.target === b.conditions[i].target)
 }

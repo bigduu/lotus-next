@@ -20,6 +20,7 @@ const conditions = {
   review_passed: "org_review_passed", pr_merged: "org_pr_merged", issue_closed: "org_issue_closed",
 } as const
 const details = {
+  artifact_digest_unproven: "org_deployment_digest_unproven",
   pipeline_missing: "org_pipeline_missing", pipeline_revision_unproven: "org_pipeline_unproven",
   approval_revision_unproven: "org_review_unproven", access_unavailable: "org_no_access",
   rate_limited: "org_rate_limited", merge_unproven: "org_merge_unproven", environment_mismatch: "org_environment_mismatch",
@@ -221,14 +222,27 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
           }
           return text(Object.hasOwn(conditions, kind) ? conditions[kind as keyof typeof conditions] : "org_condition")
         }
-        const checked = () => {
-          const date = Date.parse(group().receipt?.observed_at ?? "")
+        const dateText = (time?: string) => {
+          const date = Date.parse(time ?? "")
           return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : ""
         }
+        const checked = () => dateText(group().receipt?.observed_at)
+        const environment = () => {
+          const source = request().delivery_v3?.source
+          return source?.provider === "gitlab" ? source.environment_id : undefined
+        }
+        const deployment = () => group().receipt?.evidence?.[0]?.deployment
         return <>
         <Show when={request().repository || request().delivery_v3}>
           <p class="mt-2 font-mono font-medium" data-delivery-target={request().delivery_v3?.id}>{requirementTitle(request())}</p>
         </Show>
+        <Show when={environment()}>{env =>
+          <p class="text-muted-foreground">
+            {text("org_deployment_environment", { id: String(env()) })}
+            <Show when={deployment()?.jobId}>{job => " · " + text("org_deployment_job", { id: String(job()) })}</Show>
+            <Show when={dateText(deployment()?.finishedAt)}>{time => " · " + text("org_deployment_finished", { time: time() })}</Show>
+          </p>
+        }</Show>
         <Show when={tokenFor(request())}>{token =>
           <button type="button" disabled={!!refreshing()} class="py-1 text-primary hover:underline focus-visible:ring-2"
             onClick={() => void recheck(request())}>{text(refreshing() === token() ? "org_checking" : "org_recheck")}</button>
