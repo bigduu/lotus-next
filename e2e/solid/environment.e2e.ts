@@ -25,13 +25,13 @@ const floating = (page: Page) => page.locator("[data-environment-floating]")
 const open = (page: Page) => page.getByRole("button", { name: "Open Environment", exact: true })
 const close = (page: Page) => page.getByRole("button", { name: "Collapse Environment", exact: true })
 
-async function installFixture(page: Page, baseURL: string | undefined, older?: Promise<void>, running = false) {
+async function installFixture(page: Page, baseURL: string | undefined, older?: Promise<void>, running = false, locale = "en-US") {
   const entryUrl = new URL("/", baseURL).href
-  await page.addInitScript((id) => {
+  await page.addInitScript(({ id, locale }) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_ui_locale_v1", locale)
     localStorage.setItem("lotus_next_last_session", id)
-  }, root)
+  }, { id: root, locale })
   const observed = await installArtifactRuntime(page, {
     ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
   }, [], { serveStaticFromLocalServer: true })
@@ -102,6 +102,44 @@ async function selectSession(page: Page, title: string, mobile: boolean) {
 
 const inset = (page: Page) => page.locator("[data-chat-layout] > [data-chat-body]").evaluate((element) =>
   parseFloat(getComputedStyle(element).paddingInlineEnd))
+
+for (const labels of [
+  {
+    locale: "zh-CN", environment: "环境", open: "打开环境", collapse: "收起环境",
+    local: "本机", changes: "文件变更", sources: "来源", review: "审阅", empty: "当前会话还没有文件变更。",
+    inspector: "检查器", addTab: "打开工作面板标签页", reorder: "调整审阅标签页顺序", closeTab: "关闭审阅标签页",
+  },
+  {
+    locale: "en-US", environment: "Environment", open: "Open Environment", collapse: "Collapse Environment",
+    local: "Local", changes: "Changes", sources: "Sources", review: "Review", empty: "This session has no file changes to review yet.",
+    inspector: "Inspector", addTab: "Open workbench tab", reorder: "Reorder Review tab", closeTab: "Close Review tab",
+  },
+]) {
+  test(`Environment and Review share localized controls in ${labels.locale}`, async ({ page, baseURL, isMobile }) => {
+    if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
+    await installFixture(page, baseURL, undefined, false, labels.locale)
+    const launcher = page.getByRole("button", { name: labels.open, exact: true })
+    await expect(launcher).toHaveAttribute("title", labels.open)
+    await launcher.click()
+    await expect(page.getByRole("button", { name: labels.collapse, exact: true })).toBeVisible()
+    const region = page.getByRole("region", { name: labels.environment, exact: true })
+    for (const label of [labels.environment, labels.local, "fixture", "/fixture/main", labels.sources]) {
+      await expect(region.getByText(label, { exact: true })).toBeVisible()
+    }
+    await region.getByText(labels.changes, { exact: true }).click()
+    const panel = page.locator("#right-workbench")
+    await expect(panel).toHaveAttribute("role", isMobile ? "dialog" : "complementary")
+    await expect(panel.getByRole("tab", { name: labels.review, exact: true })).toHaveAttribute("aria-selected", "true")
+    await expect(panel.getByRole("tabpanel", { name: labels.review, exact: true })).toContainText(labels.empty)
+    await expect(panel.getByRole("button", { name: labels.closeTab, exact: true })).toBeVisible()
+    if (isMobile) await expect(panel.getByRole("button", { name: labels.open, exact: true })).toHaveAttribute("title", labels.open)
+    await panel.getByRole("button", { name: labels.addTab, exact: true }).click()
+    await expect(page.getByRole("menuitem", { name: labels.review, exact: true })).toBeVisible()
+    await page.getByRole("menuitem", { name: labels.inspector, exact: true }).click()
+    await panel.getByRole("tab", { name: labels.review, exact: true }).click()
+    await expect(panel.getByRole("button", { name: labels.reorder, exact: true })).toBeVisible()
+  })
+}
 
 test("Environment follows the actual pane width, session visit and workbench visibility", async ({ page, baseURL, isMobile }) => {
   if (!isMobile) await page.setViewportSize({ width: 1900, height: 900 })

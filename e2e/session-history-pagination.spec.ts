@@ -251,15 +251,15 @@ test("loads an older edit and attachment on demand for Environment and Review fr
   const held = new Promise<void>((resolve) => { release = resolve })
   const { calls } = await prepareHistory(page, true, { olderResources: held })
   await expect(page.getByText("Transcript message 104", { exact: true })).toBeVisible()
-  const environment = page.getByRole("region", { name: "Environment" })
+  const environment = page.getByRole("region", { name: "环境" })
   const loadSources = environment.getByRole("button", { name: "加载更早的来源", exact: true })
   await expect(loadSources).toBeVisible()
   expect(calls.every((call) => call.before === null)).toBe(true)
-  const changes = environment.getByRole("button", { name: /Changes/ })
+  const changes = environment.getByRole("button", { name: /^文件变更/ })
   try {
     await loadSources.click()
     await expect(environment.getByRole("status")).toContainText("正在加载更早的对话历史")
-    await expect(changes).toHaveText("Changes")
+    await expect(changes).toHaveText("文件变更")
     await expect.poll(() => calls.filter((call) => call.before !== null)).toHaveLength(1)
   } finally {
     release()

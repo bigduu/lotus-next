@@ -25,16 +25,17 @@ function mount(content: (environment: EnvironmentController) => JSX.Element, bac
 }
 
 it("exposes Environment independently from the side pane", () => {
-  const host = mount((environment) => <EnvironmentLauncher environment={environment} />)
+  const host = mount((environment) => <EnvironmentLauncher environment={environment} labeled />)
   const launcher = host.querySelector<HTMLButtonElement>("button")!
 
-  expect(launcher.getAttribute("aria-label")).toBe("收起 Environment")
+  expect(launcher.textContent).toBe("环境")
+  expect(launcher.getAttribute("aria-label")).toBe("收起环境")
   expect(launcher.getAttribute("aria-expanded")).toBe("true")
   expect(launcher.getAttribute("aria-controls")).toBeTruthy()
   launcher.click()
   flush()
   expect(launcher.getAttribute("aria-expanded")).toBe("false")
-  expect(launcher.getAttribute("aria-label")).toBe("打开 Environment")
+  expect(launcher.getAttribute("aria-label")).toBe("打开环境")
 })
 
 it("renders truthful Environment details without a popup portal", () => {
@@ -66,18 +67,20 @@ it("renders truthful Environment details without a popup portal", () => {
 
   const card = host.querySelector<HTMLElement>("[data-environment-card]")
   expect(card?.closest("[data-layout-slot]")).toBe(host.firstElementChild)
-  expect(card?.textContent).toContain("Environment")
+  expect(card?.getAttribute("aria-label")).toBe("环境")
+  expect(card?.textContent).toContain("环境")
   const text = card?.textContent ?? ""
-  expect(text.indexOf("Project")).toBeLessThan(text.indexOf("Sources"))
-  expect(card?.textContent).toContain("Changes")
-  expect(card?.textContent).toContain("Local")
+  expect(text).toContain("Zenith项目")
+  expect(text.indexOf("项目")).toBeLessThan(text.indexOf("来源"))
+  expect(card?.textContent).toContain("文件变更")
+  expect(card?.textContent).toContain("本机")
   expect(card?.textContent).toContain("zenith")
   expect(card?.textContent).toContain("Zenith")
   expect(card?.textContent).toContain("reference.png")
   expect(card?.textContent).not.toContain("Create pull request")
 
   const changes = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(
-    (button) => button.textContent?.includes("Changes"),
+    (button) => button.textContent?.includes("文件变更"),
   )
   changes?.click()
   expect(openReview).toHaveBeenCalledTimes(1)
@@ -97,7 +100,7 @@ it("keeps workspace paths separate from an unreported execution location", () =>
     onOpenReview={vi.fn()} onPreviewImage={vi.fn()} />)
   expect(host.textContent).toContain("/Users/example/project")
   expect(host.textContent).toContain("运行位置未确认")
-  expect(host.textContent).not.toContain("Local")
+  expect(host.textContent).not.toContain("本机")
 })
 
 it("restores the same session's manual layout only on the matching Host", () => {

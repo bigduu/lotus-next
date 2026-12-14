@@ -216,10 +216,10 @@ test("Environment reserves shared pane space for the transcript, composer, and r
   await expect.poll(inset).toBe(332)
   await expectComposerAlignment(main)
   // Keep the manual preference stable during the following resizes.
-  await page.getByRole("button", { name: "收起 Environment", exact: true }).click()
+  await page.getByRole("button", { name: "收起环境", exact: true }).click()
   for (const width of [1900, 1440]) {
     await page.setViewportSize({ width, height: 900 })
-    await page.getByRole("button", { name: "打开 Environment", exact: true }).click()
+    await page.getByRole("button", { name: "打开环境", exact: true }).click()
     await expect(floating).toHaveAttribute("data-state", "open")
     const expectedInset = await main.evaluate((element) => element.getBoundingClientRect().width >= 1484 ? 332 : 0)
     await expect.poll(inset).toBe(expectedInset)
@@ -227,7 +227,7 @@ test("Environment reserves shared pane space for the transcript, composer, and r
     await expect(transcriptViewport).toHaveCSS("transform", "none")
     const reservedCenter = await expectComposerAlignment(main)
     await expectDisclosureAlignment(main)
-    await page.getByRole("button", { name: "收起 Environment", exact: true }).click()
+    await page.getByRole("button", { name: "收起环境", exact: true }).click()
     await expect(floating).toHaveAttribute("data-state", "closed")
     await expect.poll(inset).toBe(0)
     await expect.poll(() => composerColumnShift(main)).toBe(0)
@@ -248,7 +248,7 @@ test("Environment reserves shared pane space for the transcript, composer, and r
   await page.mouse.wheel(0, -240)
   const jump = main.getByRole("button", { name: "滚动到底部", exact: true })
   await expect(jump).toBeVisible()
-  await page.getByRole("button", { name: "打开 Environment", exact: true }).click()
+  await page.getByRole("button", { name: "打开环境", exact: true }).click()
   await expect.poll(async () => {
     const control = (await jump.boundingBox())!
     const input = (await main.locator("[data-composer-surface]").boundingBox())!
