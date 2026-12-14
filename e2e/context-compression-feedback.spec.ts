@@ -26,7 +26,8 @@ function session(id: string, title: string, running: boolean) {
   }
 }
 
-async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks }: {
+async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks, compactionStatus }: {
+  compactionStatus?: () => Promise<object>
   multipleSessions?: boolean
   running?: boolean
   tasks?: ReadonlyMap<string, TaskList>
@@ -86,9 +87,15 @@ async function prepare(page: Page, info: TestInfo, { multipleSessions = false, r
       await route.fulfill({ status: 501, json: { error: "Unexpected write in synthetic compression fixture" } })
       return
     }
+    if (compactionStatus && path === `/api/v1/sessions/${primary}/compact`) {
+      return route.fulfill({ json: await compactionStatus() })
+    }
     if (path === "/api/v1/sessions") {
       const selected = url.searchParams.get("kind") === "child" ? [] : sessions
-      return route.fulfill({ json: { sessions: selected, total: selected.length, limit: 200, offset: 0 } })
+      return route.fulfill({ json: {
+        sessions: selected, total: selected.length, limit: 200, offset: 0,
+        features: compactionStatus ? ["session_compaction_status"] : undefined,
+      } })
     }
     const selected = sessions.find(({ id }) => path === `/api/v1/sessions/${id}`)
     if (selected) return route.fulfill({ json: { session: selected }, headers: { ETag: '"1"' } })
@@ -682,7 +689,8 @@ test("started progress and completion wait for actual whole-prompt budget", asyn
   await expect(spinner).toHaveCSS("animation-name", "spin")
   f.status(`map:1/3 ${privateDetail}`)
   f.emit({ type: "token", content: "Ordinary text does not finish compression." })
-  await expect(f.notice).toHaveText(f.copy("context_compression_notice_running"))
+  await expect(f.notice).toHaveText(f.copy("compact_status_summarizing").replace("{{part}}", "1").replace("{{total}}", "3"))
+  await expect(f.notice).not.toContainText(privateDetail)
   await capture(f, "started-progress")
   f.status("completed")
   f.summary()
@@ -826,4 +834,51 @@ test("context ring and pressure card reveal capacity without opening goal settin
   await expect(card).toHaveCount(0)
   await expect(capacity.locator(":scope > summary")).toContainText("30%")
   expect(f.observation.pageErrors).toEqual([])
+})
+
+test("terminal failure while the HTTP status endpoint is slow", async ({ page }, info) => {
+  const active = {
+    id: "current",
+    strategy: "message_summary",
+    phase: "summarizing",
+    part: 1,
+    total: 4,
+    elapsed_ms: 38000,
+  }
+  let current: typeof active | null = null,
+    reads = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let slow = false
+  const f = await prepare(page, info, {
+    compactionStatus: async () => {
+      ++reads
+      if (slow) await gate
+      return { session_id: primary, configured_strategy: "message_summary", active: current, applied: null }
+    },
+  })
+  await expect.poll(() => reads).toBeGreaterThan(0)
+  current = active
+  f.status("started")
+  await expect(f.notice).toContainText("38")
+  await expect(page.getByText(f.copy("compressing_context_57b37811"), { exact: true })).toHaveCount(0)
+  f.status("map:3/4 input=2048 output=4096 safe=8192 model_limit=16384")
+  await f.barrier()
+  await expect(f.notice).toContainText(
+    f.copy("compact_status_summarizing").replace("{{part}}", "3").replace("{{total}}", "4"),
+  )
+  current = null
+  slow = true
+  const previous = reads
+  f.status("failed_empty_summary")
+  await f.barrier()
+  await expect.poll(() => reads).toBeGreaterThan(previous)
+  await expect(f.notice).toContainText(f.copy("context_compression_notice_empty_summary"))
+  await expect(f.notice.locator(".lucide-loader-circle")).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("terminal-slow-get.png") })
+  release()
+  await expect(f.notice).toHaveText(f.copy("context_compression_notice_empty_summary"))
+  await expect(f.notice.locator(".lucide-loader-circle")).toHaveCount(0)
 })

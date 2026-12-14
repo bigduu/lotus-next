@@ -142,6 +142,7 @@ export function ChatViewport(props: {
       props.chat.transcriptLiveSegments, props.chat.streaming, props.chat.streamingReasoning,
       !showCommandWait() && (generating || wait().yielded),
       wait().delegationHint ? text("process_waiting_for_subagents") : props.chat.streamStatus, text, queuedMessages(),
+      props.chat.contextCompression?.status === "running",
     )
   })
   const actorStatus = createInlineActorStatus({

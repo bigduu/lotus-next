@@ -184,7 +184,7 @@ test("Solid system settings preserve current model limits and require explicit s
   await expect(context.getByRole("alert")).toBeVisible()
   await expect(strategy).toBeChecked()
   await save.click()
-  await expect(context.getByRole("status")).toHaveText("策略已保存，将在下次压缩时使用。")
+  await expect(context.getByRole("status")).toHaveText("策略已保存，正在进行的压缩保持原策略。")
   const expected = {
     context_management: { strategy: "retrieval_window", retrieval_window: { history_tool_required: true, fallback_strategy: "none" } },
     model_limits: currentLimits,

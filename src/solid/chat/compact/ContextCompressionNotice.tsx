@@ -32,7 +32,13 @@ const strategyLabels = {
 
 function compressionMessage(text: typeof uiText, feedback?: ContextCompressionFeedback | null): string | undefined {
   switch (feedback?.status) {
-    case "running": return text("context_compression_notice_running")
+    case "running": {
+      const step = feedback.progress
+      if (!step) return text("context_compression_notice_running")
+      return text(step.phase === "summarizing" ? "compact_status_summarizing" : "compact_status_merging",
+        { part: step.part, total: step.total })
+    }
+    case "background": return text("compact_background")
     case "completed":
       if (feedback.awaitingUsage === true) return text("context_compression_notice_completed_waiting")
       if (feedback.awaitingUsage === false) return text("context_compression_notice_completed")
@@ -42,6 +48,9 @@ function compressionMessage(text: typeof uiText, feedback?: ContextCompressionFe
         case "candidate_plan": return text("context_compression_notice_failed_candidate")
         case "empty_summary": return text("context_compression_notice_empty_summary")
         case "postcondition": return text("context_compression_notice_failed_postcondition")
+        case "background": return text("compact_background_failed")
+        case "reasoning": return text("compact_reasoning_unsupported")
+        case "deadline": return text("compact_timeout")
         case "other": return text("context_compression_notice_failed")
         default: return undefined
       }
@@ -77,6 +86,9 @@ export function ContextCompressionNotice(props: {
   feedback?: ContextCompressionFeedback | null
   sessionId?: string | null
   manualPending?: boolean
+  onActivity?: (id: string | null) => void
+  onRestart?: (id: string) => void
+  restartReady?: boolean
   runActive?: boolean
 }) {
   const locale = createUiLocale()
@@ -90,7 +102,7 @@ export function ContextCompressionNotice(props: {
     status: SessionCompactionStatus
     attemptId?: string
   }>()
-  const [uncertainty, setUncertainty] = createSignal<ReturnType<typeof visit>>()
+  const [uncertainty, setUncertainty] = createSignal<{ visit: ReturnType<typeof visit>; failures: number }>()
   const currentObservation = () => {
     const read = observation()
     return read?.visit === visit() ? read : undefined
@@ -98,10 +110,12 @@ export function ContextCompressionNotice(props: {
   const status = () => currentObservation()?.status
   const confirmed = () => {
     const read = currentObservation()
-    return read?.attemptId !== undefined && read.status.active === null
+    return read?.attemptId !== undefined && read.status.active === null && !read.status.last_attempt
       && read.status.applied?.id === read.attemptId
   }
-  const streamRunning = () => props.feedback?.status === "running"
+  const streamRunning = () => props.feedback?.status === "running" || props.feedback?.status === "background"
+  const [cancelState, setCancelState] = createSignal<{ id: string; failed: boolean }>()
+  const [stopped, setStopped] = createSignal<string>()
   const readScope = createMemo(() => ({
     visit: visit(),
     awaitingAttempt: props.manualPending === true || (props.runActive === true && streamRunning()),
@@ -118,6 +132,11 @@ export function ContextCompressionNotice(props: {
   createEffect(readScope,
     ({ visit: origin, awaitingAttempt }, previousScope) => {
       if (!origin.id) return
+      const feedback = untrack(() => props.feedback?.status)
+      const ended = feedback === "failed" || feedback === "cancelled" || feedback === "skipped" || feedback === "deferred" || feedback === "completed"
+      if (ended && !untrack(() => props.manualPending)) {
+        setStopped(untrack(currentObservation)?.status.active?.id)
+      } else if (awaitingAttempt || previousScope?.visit !== origin) setStopped(undefined)
       if (awaitingAttempt && !previousScope?.awaitingAttempt) {
         const read = untrack(currentObservation)
         if (read?.attemptId && !read.status.active) setObservation({ ...read, attemptId: undefined })
@@ -127,7 +146,7 @@ export function ContextCompressionNotice(props: {
       let timer: number | undefined
       let reading = false
       let consecutiveFailures = 0
-      let shouldPoll = awaitingAttempt
+      let shouldPoll = awaitingAttempt || Boolean(untrack(currentObservation)?.status.active)
       const current = () => !controller.signal.aborted && untrack(visit) === origin
 
       async function refresh() {
@@ -140,7 +159,7 @@ export function ContextCompressionNotice(props: {
           const prior = untrack(currentObservation)
           const savedId = value.applied?.id
           const savedDuringAttempt = awaitingAttempt && prior && savedId !== prior.status.applied?.id
-          const attemptId = value.active?.id ?? (savedDuringAttempt ? savedId : prior?.attemptId)
+          const attemptId = value.active?.id ?? value.last_attempt?.id ?? (savedDuringAttempt ? savedId : prior?.attemptId)
           shouldPoll = awaitingAttempt || value.active !== null
           consecutiveFailures = 0
           setObservation({ visit: origin, status: value, attemptId })
@@ -148,12 +167,14 @@ export function ContextCompressionNotice(props: {
         } catch {
           if (current()) {
             consecutiveFailures += 1
-            setUncertainty(origin)
+            setUncertainty({ visit: origin, failures: consecutiveFailures })
           }
         } finally {
           reading = false
           const retryDiscovery = consecutiveFailures > 0 && consecutiveFailures <= 2
-          if (current() && (shouldPoll || retryDiscovery)) timer = window.setTimeout(refresh, 2_000)
+          if (current() && (shouldPoll || retryDiscovery)) {
+            timer = window.setTimeout(refresh, consecutiveFailures >= 3 ? 10_000 : 2_000)
+          }
         }
       }
 
@@ -166,24 +187,93 @@ export function ContextCompressionNotice(props: {
       }
     })
 
-  const uncertain = () => visit().id && uncertainty() === visit()
-    && (props.manualPending || status()?.active
-      || (!confirmed() && (streamRunning() || props.feedback?.status === "completed")))
-  const active = () => uncertain() ? null : status()?.active
+  const streamEnded = () => {
+    const status = props.feedback?.status
+    return !props.manualPending && (status === "failed" || status === "cancelled" ||
+      status === "skipped" || status === "deferred" || status === "completed")
+  }
+  // An old GET must not lock the composer indefinitely during an outage.
+  // Keep polling in the background. A local POST owns its own busy state.
+  const stale = () => !props.manualPending && !streamEnded() && status()?.active
+    && uncertainty()?.visit === visit() && (uncertainty()?.failures ?? 0) >= 3
+  const active = () => {
+    const latest = status()?.active
+    if (!latest || stale() || (streamEnded() && latest.id === stopped())) return null
+    return latest
+  }
+  // Send the same foreground observation to the editor without feeding it
+  // back as a local POST. A recovered attempt must release on its next idle GET.
+  createEffect(() => active() && !active()?.background ? visit().id : null,
+    id => { props.onActivity?.(id ?? null) })
+  const uncertain = () => visit().id && uncertainty()?.visit === visit() && !confirmed()
+    && (props.manualPending || active() || (!streamEnded() && streamRunning()))
   const observedFeedback = () => visit().id && (props.feedback?.status === "completed" || (streamRunning() && status())
     || (props.feedback?.status === "unconfirmed" && confirmed()))
     ? null : props.feedback
-  const spinning = () => !uncertain() && (active() || props.manualPending || observedFeedback()?.status === "running")
+  const spinning = () => !confirmed() && (active() || props.manualPending || observedFeedback()?.status === "running")
+  const cancelling = () => cancelState()?.id === active()?.id ? cancelState() : undefined
+  const [restart, setRestart] = createSignal<{ visit: ReturnType<typeof visit>; id: string; until: number }>()
+  // The cancellation POST acknowledges intent. Only the matching idle
+  // readback may start one replacement, using the latest server settings.
+  createEffect(() => {
+    const next = restart()
+    if (!next || next.visit !== visit() || !props.restartReady || props.manualPending || uncertainty()?.visit === visit()) return
+    const observed = status()
+    if (observed?.active || observed?.last_attempt?.id !== next.id || observed.last_attempt.outcome !== "cancelled") return
+    return next
+  }, next => {
+    if (!next) return
+    setRestart(undefined)
+    if (next.visit.id && next.until > Date.now()) props.onRestart?.(next.visit.id)
+  })
+  const cancel = async (useLatest = false) => {
+    const attempt = active()
+    const origin = visit()
+    const sessionId = origin.id
+    if (!sessionId || !attempt?.cancellable || (cancelling() && !cancelling()?.failed)) return
+    setCancelState({ id: attempt.id, failed: false })
+    try {
+      await agentClient.cancelSessionCompaction(sessionId, attempt.id)
+      if (useLatest && visit() === origin) {
+        setRestart({ visit: origin, id: attempt.id, until: Date.now() + 30_000 })
+      }
+    } catch {
+      if (active()?.id === attempt.id) setCancelState({ id: attempt.id, failed: true })
+    }
+  }
   const message = () => {
-    if (uncertain()) return text("context_compression_notice_unconfirmed")
+    if (props.manualPending && confirmed()) return text("compact_status_saved_pending")
+    if (stale()) return text("context_compression_notice_unconfirmed")
+    if (uncertain()) return text("compact_status_checking")
     const current = active()
-    if (current) return progressMessage(text, current)
+    if (current) {
+      if (cancelling()) return text(cancelling()?.failed ? "compact_cancel_unconfirmed" : "compact_status_cancelling")
+      const feedback = props.feedback
+      const live = feedback?.status === "running" && !props.manualPending ? feedback.progress : undefined
+      if (live && (current.phase === "preparing" || (current.phase === "summarizing" &&
+        (live.phase === "merging" || (current.total === live.total && current.part < live.part))) ||
+        (current.phase === "merging" && live.phase === "merging" && current.total === live.total && current.part < live.part))) {
+        return progressMessage(text, { ...current, ...live })
+      }
+      return progressMessage(text, current)
+    }
     if (props.manualPending) return text(visit().id ? "compact_status_preparing" : "compact_in_progress")
-    return compressionMessage(text, observedFeedback())
+    const streamMessage = compressionMessage(text, observedFeedback())
+    if (streamMessage || confirmed() || (streamRunning() && !status()?.last_attempt)) return streamMessage
+    switch (status()?.last_attempt?.outcome) {
+      case "failed": return text("context_compression_notice_failed")
+      case "failed_checkpoint": return text("compact_save_failed")
+      case "reasoning_unsupported": return text("compact_reasoning_unsupported")
+      case "timed_out": return text("compact_timeout")
+      case "cancelled": return text("context_compression_notice_cancelled")
+      case "skipped": return text("context_compression_notice_skipped")
+      case "background_failed": return text("compact_background_failed")
+      default: return undefined
+    }
   }
   const previous = () => message() || (readScope().awaitingAttempt && !confirmed()) ? undefined : status()?.applied
   const pendingStrategy = () => {
-    const known = previous()?.strategy
+    const known = active()?.strategy ?? previous()?.strategy
     const configured = status()?.configured_strategy
     return known && configured && configured !== known ? configured : undefined
   }
@@ -194,8 +284,10 @@ export function ContextCompressionNotice(props: {
       ? { sessionId: props.sessionId ?? null } : null
   }, { equals: (previous, next) => previous === next || Boolean(previous && next && previous.sessionId === next.sessionId) })
   const completedResult = createMemo<CompletedResult | null>(() => {
+    const ended = status()?.last_attempt
+    if (ended && !active() && !props.manualPending && !props.feedback) return JSON.stringify([visit().id, ended.id])
     const feedback = observedFeedback()
-    if (uncertain() || spinning() || (feedback && feedback.status !== "completed")) return null
+    if (stale() || uncertain() || spinning() || (feedback && feedback.status !== "completed")) return null
     const saved = previous()
     return saved ? JSON.stringify([visit().id, saved.id]) : streamCompletion()
   })
@@ -235,11 +327,26 @@ export function ContextCompressionNotice(props: {
               })}</span>}
             </Show></div>
           </Show>
+          <Show when={active()?.background}><div>{text("compact_background")}</div></Show>
           <Show when={active()?.strategy}>{(strategy) => <div>{text("compact_status_attempt_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
           <Show when={previous()}>{(applied) => <div>{text("compact_status_applied", { strategy: text(strategyLabels[applied().strategy]) })}</div>}</Show>
-          <Show when={pendingStrategy()}>{(strategy) => <div>{text("compact_status_pending_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
+          <Show when={pendingStrategy()}>{(strategy) => <div>
+            {text("compact_status_pending_strategy", { strategy: text(strategyLabels[strategy()]) })}
+            <Show when={props.onRestart && active()?.cancellable === true && active()?.phase !== "saving"}>
+              <button type="button" class="ml-1 font-medium underline underline-offset-2"
+                disabled={Boolean(cancelling() && !cancelling()?.failed)} onClick={() => void cancel(true)}>
+                {text("compact_switch_retry")}
+              </button>
+            </Show>
+          </div>}</Show>
         </div>
       </div>
+      <Show when={active()?.cancellable === true && active()?.phase !== "saving"}>
+        <Button type="button" variant="ghost" size="sm" class="-my-1 h-6 shrink-0 px-2 text-xs"
+          disabled={Boolean(cancelling() && !cancelling()?.failed)} onClick={() => void cancel()}>
+          {text("compact_status_cancel")}
+        </Button>
+      </Show>
       <Show when={dismissibleResult()}>{(result) =>
         <Button type="button" variant="ghost" size="icon" class="-my-1 -mr-1 size-6"
           aria-label={text("context_compression_notice_dismiss")} title={text("context_compression_notice_dismiss")}
