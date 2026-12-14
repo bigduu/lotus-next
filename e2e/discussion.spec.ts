@@ -1034,8 +1034,11 @@ for (const supported of [true, false]) {
   })
 }
 
-for (const legacy of [false, true]) {
-  test(`Discussion recency survives ${legacy ? "a delayed legacy list" : "activity and reload"}`, async ({ page }, info) => {
+for (const scenario of ["a delayed legacy list", "activity and reload", "list before confirmation", "confirmation before list"]) {
+  test(`Discussion recency survives ${scenario}`, async ({ page }, info) => {
+    const legacy = scenario === "a delayed legacy list"
+    const activity = scenario === "activity and reload"
+    const race = !legacy && !activity
     test.skip(info.project.name !== "desktop-chromium", "Desktop Project and Recent views")
     await page.addInitScript(() => {
       localStorage.setItem("bodhi_onboarded_v1", "1")
@@ -1044,7 +1047,7 @@ for (const legacy of [false, true]) {
       localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
     })
     await installArtifactRuntime(page, standaloneScenario)
-    const features = legacy ? [feature] : [feature, "agent_discussion_activity_v1"]
+    const features = activity ? [feature, "agent_discussion_activity_v1"] : [feature]
     const room = (id: string, name: string, created: string, session: string): DiscussionBinding => ({
       group_id: id, title: name, member: implementer, can_add_members: true,
       local_members: [{ member_id: implementer.id, session_id: session, session_birth: birth }],
@@ -1054,8 +1057,13 @@ for (const legacy of [false, true]) {
     const earlier = room("earlier", "旧讨论组", birth, review.id)
     const rooms = [earlier]
     const reads: string[] = []
-    let releaseList!: () => void
-    const delayed = new Promise<void>(resolve => { releaseList = resolve })
+    const list = Promise.withResolvers<void>()
+    const confirmation = Promise.withResolvers<void>()
+    let incoming = 0
+    if (race) {
+      earlier.last_sequence = 1
+      earlier.last_message_at = "2026-12-07T12:00:00Z"
+    }
     let requested = false
     await page.route("**/api/v1/**", async route => {
       const request = route.request()
@@ -1069,17 +1077,26 @@ for (const legacy of [false, true]) {
         if (request.method() === "GET") {
           const snapshot = rooms.slice()
           requested = true
-          if (legacy) await delayed
-          return route.fulfill({ json: snapshot })
+          if (!activity) await list.promise
+          return route.fulfill({ json: race ? rooms : snapshot })
         }
         const create = request.postDataJSON()
         const created = room(create.operation_id, create.title, "2026-12-06T12:00:00Z", create.settings.session_id)
-        rooms.push(created)
+        if (race) {
+          created.revision = 0
+          rooms.push({ ...created, last_sequence: 3, last_message_at: "2026-12-08T12:00:00Z" })
+          if (scenario === "list before confirmation") {
+            list.resolve()
+            await confirmation.promise
+          }
+        } else rooms.push(created)
         return route.fulfill({ json: created })
       }
       if (pathname === "/api/v1/discussions/activity") {
+        if (!activity) reads.push("activity")
         return route.fulfill({ json: rooms.map(({ group_id, member, created_at, last_sequence, last_message_at }) => ({
-          group_id, member_id: member.id, created_at, last_sequence, last_message_at, last_incoming_sequence: 0,
+          group_id, member_id: member.id, created_at, last_sequence, last_message_at,
+          last_incoming_sequence: group_id === earlier.group_id ? incoming : 0,
         })) })
       }
       if (pathname.startsWith("/api/v1/discussions/")) {
@@ -1092,7 +1109,7 @@ for (const legacy of [false, true]) {
     await page.goto(standaloneScenario.entryUrl)
     const projectRows = page.locator(`[data-sidebar-project="${project.id}"] [data-discussion-row]`)
     await expect.poll(() => requested).toBe(true)
-    if (!legacy) await expect(projectRows).toHaveText([earlier.title])
+    if (activity) await expect(projectRows).toHaveText([earlier.title])
     await page.getByRole("button", { name: "更多新建选项", exact: true }).click()
     await page.getByRole("menuitem", { name: "创建讨论组", exact: true }).click()
     const dialog = page.getByRole("dialog", { name: "创建讨论组" })
@@ -1103,25 +1120,38 @@ for (const legacy of [false, true]) {
     await dialog.getByLabel("成员显示名").fill(implementer.name)
     await dialog.getByLabel("Agent 角色与职责").fill(implementer.role)
     await dialog.getByRole("button", { name: "创建讨论组", exact: true }).click()
+    if (scenario === "list before confirmation") {
+      await expect(projectRows).toHaveText([title, earlier.title])
+      confirmation.resolve()
+    }
     await expect(page.getByRole("main", { name: title })).toBeVisible()
-    releaseList()
+    list.resolve()
     await expect(projectRows).toHaveText([title, earlier.title])
     await expect(projectRows.first()).toHaveAttribute("aria-current", "page")
+    expect(reads).not.toContain(earlier.group_id)
+    expect(reads).not.toContain("activity")
     if (legacy) return
 
     await info.attach("Discussion order after creation", {
       body: await page.locator(`[data-sidebar-project="${project.id}"]`).screenshot(), contentType: "image/png",
     })
+    if (!activity) return
     earlier.last_sequence = 1
     earlier.last_message_at = "2026-12-07T12:00:00Z"
     await page.evaluate(() => window.dispatchEvent(new Event("online")))
     await expect(projectRows).toHaveText([earlier.title, title], { timeout: 10000 })
     await expect(projectRows.last()).toHaveAttribute("aria-current", "page")
+    await expect(projectRows.first()).not.toHaveAccessibleDescription("未读消息")
     await page.getByRole("button", { name: "切换为最近视图" }).click()
     await expect(page.locator("[data-discussion-row]")).toHaveText([earlier.title, title])
     rooms.reverse()
     await page.reload()
     await expect(page.locator("[data-discussion-row]")).toHaveText([earlier.title, title])
+    earlier.last_sequence = 2
+    incoming = earlier.last_sequence
+    earlier.last_message_at = "2026-12-08T12:00:00Z"
+    await page.evaluate(() => window.dispatchEvent(new Event("online")))
+    await expect(page.locator(`[data-discussion-row="${earlier.group_id}"]`)).toHaveAccessibleDescription("未读消息", { timeout: 10000 })
     expect(reads).not.toContain(earlier.group_id)
   })
 }
