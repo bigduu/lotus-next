@@ -125,10 +125,13 @@ for (const scenario of [standaloneScenario, embeddedScenario, secureRemoteScenar
     await expect(surface.getByText("未能撤回，消息可能已经开始应用。", { exact: true })).toHaveCount(0)
     await surface.getByRole("button", { name: "打开侧边面板", exact: true }).click()
     await workbenchPanel(surface).getByRole("button", { name: /检查器.*查看当前会话/ }).click()
-    const goal = surface.locator("section").filter({ has: surface.getByText("目标", { exact: true }) })
+    const goal = surface.locator(".inspector-goal")
+    await goal.locator("summary").first().click()
+    await goal.getByRole("button", { name: /对话目标/ }).click()
     await goal.getByRole("button", { name: "编辑", exact: true }).click()
+    await goal.getByText("中断与恢复", { exact: true }).click()
     await goal.getByRole("checkbox", { name: "无输出超时后尝试恢复" }).check()
-    await goal.getByRole("button", { name: "保存", exact: true }).click()
+    await goal.getByRole("button", { name: "保存目标", exact: true }).click()
     await expect.poll(() => goalPatch).toMatchObject({ gold_config: { recovery: scenario.name === "secure-remote"
       ? { max_attempts: 2, max_elapsed_seconds: 120 }
       : { max_attempts: 3, max_elapsed_seconds: 900 } } })

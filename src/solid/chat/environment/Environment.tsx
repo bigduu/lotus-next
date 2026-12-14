@@ -49,7 +49,7 @@ export function EnvironmentLauncher(props: {
     aria-expanded={environment.visible() ? "true" : "false"} aria-controls={environment.controlsId}
     disabled={environment.disabled() && !props.onSwitch} onClick={() => (props.onSwitch ?? environment.toggle)()}>
     <ListFilter aria-hidden="true" />
-    <Show when={props.labeled}>Environment</Show>
+    <Show when={props.labeled}>{text("environment_title")}</Show>
   </Button>
 }
 
@@ -95,7 +95,7 @@ export function EnvironmentCard(props: {
   const countsIncomplete = () => Boolean(props.historyStatus || props.hasUnreadEarlier)
   const workspaceLabel = () => props.workspace ? environmentPathName(props.workspace) : text("no_workspace_set_ed50070e")
   const placementLabel = () => props.placement
-    ? props.placement.kind === "local" ? "Local" : props.placement.kind
+    ? props.placement.kind === "local" ? text("local_8a94c4a1") : props.placement.kind
     : text("execution_location_unconfirmed_64b94db6")
   const transition = () => {
     const motion = environment.floating()
@@ -167,10 +167,10 @@ export function EnvironmentCard(props: {
       "pointer-events": environment.visible() ? "auto" : "none",
       transition: transition(),
     }}>
-    <section id={environment.controlsId} aria-label="Environment" data-environment-card="" tabindex={-1}
+    <section id={environment.controlsId} aria-label={text("environment_title")} data-environment-card="" tabindex={-1}
       class="w-full rounded-2xl border bg-popover p-2 text-popover-foreground shadow-lg">
-      <div class="px-3 pb-2 pt-1 text-sm font-semibold">Environment</div>
-      <EnvironmentRow icon={<FileDiff class="size-4" />} label="Changes"
+      <div class="px-3 pb-2 pt-1 text-sm font-semibold">{text("environment_title")}</div>
+      <EnvironmentRow icon={<FileDiff class="size-4" />} label={text("environment_changes")}
         detail={countsIncomplete() ? undefined : text("changed_files_b757f839", { v0: props.changes.fileCount, count: props.changes.fileCount })}
         trailing={<Show when={!countsIncomplete()}>
           <span class="flex shrink-0 items-center gap-1 text-xs tabular-nums">
@@ -186,11 +186,11 @@ export function EnvironmentCard(props: {
       <EnvironmentRow icon={<Monitor class="size-4" />} label={placementLabel()} detail={props.placement?.host} />
       <EnvironmentRow icon={<FolderGit2 class="size-4" />} label={workspaceLabel()} detail={props.workspace} />
       <Show when={props.projectName}>{(name) =>
-        <EnvironmentRow icon={<FolderKanban class="size-4" />} label={name()} detail="Project" />
+        <EnvironmentRow icon={<FolderKanban class="size-4" />} label={name()} detail={text("project_79f326be")} />
       }</Show>
       <div class="mx-2 my-2 border-t" />
       <div class="flex items-center justify-between px-3 pb-1 text-sm text-muted-foreground">
-        <span>Sources</span>
+        <span>{text("environment_sources")}</span>
         <Show when={!countsIncomplete()}><span class="text-xs tabular-nums">{props.sources.length}</span></Show>
       </div>
       <Show when={props.historyStatus}>

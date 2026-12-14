@@ -41,7 +41,8 @@ describe("groupChatsByProject", () => {
     expect(groups[0].key).toBe("__pinned")
     expect(groups[0].chats.map((c) => c.id)).toEqual(["pinned"])
     expect(groups[1].key).toBe("p1")
-    expect(groups[1].chats.map((c) => c.id)).toEqual(["a"])
+    expect(groups[1].chats.map((c) => c.id)).toEqual(["a", "pinned"])
+    expect(groups[0].chats[0]).toBe(groups[1].chats[1])
   })
 
   it("treats blank project ids as unassigned", () => {

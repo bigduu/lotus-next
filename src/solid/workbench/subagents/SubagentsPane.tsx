@@ -96,7 +96,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
   const locale = createUiLocale()
   const interestedActor = () => props.selection.view === "messages" && props.selection.childId !== props.rootId
     ? props.selection.childId : null
-  const { state, authorizedActor, refresh } = createActorSnapshot(
+  const { state, authorizedActor, refresh, showRefresh } = createActorSnapshot(
     () => props.rootId, () => props.active, interestedActor, () => props.descendantCount,
   )
   const snapshot = createMemo(() => state().snapshot)
@@ -186,17 +186,23 @@ export function SubagentsPane(props: SubagentsPaneProps) {
           </div>
         )}</Show>
         <div hidden={reading()} class={cn("min-h-0 min-w-0 flex-1 flex-col", reading() ? "hidden" : "flex")}>
-          <div class="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2">
-            <p class="text-sm text-muted-foreground">{snapshot()?.nodes.length === 1
-              ? text("no_subagents_in_session") : text("select_a_subagent_to_load_its_message_history_d73b4879")}</p>
-            <div class="flex shrink-0 items-center gap-1">
-              <Show when={!reading()}>{notice()}</Show>
-              <Button size="icon" variant="ghost" disabled={loading()} onClick={() => void refresh()}
-                aria-label={text("refresh_agent_structure_277bb85d")}>
-                <RefreshCw />
-              </Button>
+          <Show when={showRefresh() || state().gapReason}>
+            <div class="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+              <Show when={snapshot()}>{confirmed => (
+                <p class="text-sm text-muted-foreground">{confirmed().nodes.length === 1
+                  ? text("no_subagents_in_session") : text("select_a_subagent_to_load_its_message_history_d73b4879")}</p>
+              )}</Show>
+              <div class="ml-auto flex shrink-0 items-center gap-1">
+                <Show when={!reading()}>{notice()}</Show>
+                <Show when={showRefresh()}>
+                  <Button size="icon" variant="ghost" disabled={loading() || !props.active} onClick={() => void refresh()}
+                    aria-label={text("refresh_agent_structure_277bb85d")}>
+                    <RefreshCw />
+                  </Button>
+                </Show>
+              </div>
             </div>
-          </div>
+          </Show>
           <ActorTree topology={topology()} selectedActorId={child()?.actorId ?? props.rootId}
             fillHeight revealSelected={!reading()}
             expansion={{ ids: expandedIds(), update: props.onExpandedChange }}

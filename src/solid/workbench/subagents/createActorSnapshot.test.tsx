@@ -579,6 +579,7 @@ describe("snapshot-only ActorTree panel", () => {
     [new RequestTimeoutError(), "读取代理结构超时", true],
     [new ApiError("unavailable", 503, "Service Unavailable"), "Bamboo 服务暂时不可用", true],
     [new ApiError("unsupported", 501, "Not Implemented"), "当前 Bamboo 暂不提供此代理结构", false],
+    [new ApiError("budget_exceeded", 413, "Content Too Large"), "超过当前读取上限", false],
   ])("distinguishes %s and only offers retry for transient failures", async (failure, text, retryable) => {
     vi.mocked(getActorSnapshot).mockRejectedValueOnce(failure)
     await settle(async () => usePanel("root", "root", vi.fn()))

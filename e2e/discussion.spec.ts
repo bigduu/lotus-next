@@ -390,11 +390,27 @@ for (const scenario of [standaloneScenario, embeddedScenario]) {
     ({ page }, testInfo) => exerciseDiscussion(page, testInfo, scenario))
 }
 
-test("creates local Agent sessions with optional Project and Section placement and reuses them on retry", async ({ page }, testInfo) => {
+test("creates local Agent sessions with optional Project and Section placement and reuses them on retry",
+  ({ page }, info) => createLocalAgents(page, info, false))
+
+test("creates local Agent sessions above older submissions on a used desktop profile", ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop profile with a saved submission")
+  return createLocalAgents(page, info, true)
+})
+
+async function createLocalAgents(page: Page, testInfo: TestInfo, ranked: boolean) {
+  const desktop = testInfo.project.name === "desktop-chromium"
   const group = "new-local-agent"
   const participation = "主动参与讨论并汇报进度"
   const section = { id: "section:66cb375e-43a8-4bf0-8087-e6a8de294702", name: "验证" }
-  let sidebar: ProjectSidebar = { ...project.sidebar, sections: [section] }
+  const earlier = { ...root("earlier", "之前的会话"), created_at: "2026-12-03T05:20:00.000Z",
+    updated_at: "2026-12-06T05:20:00.000Z", last_activity_at: "2026-12-06T05:20:00.000Z" }
+  let sidebar: ProjectSidebar = { ...project.sidebar, sections: [section], session_sections: { earlier: section.id } }
+  if (ranked) await page.addInitScript(() => {
+    localStorage.setItem("lotus.sidebar.session-order.v1", JSON.stringify({
+      version: 1, activity: { earlier: Date.parse("2026-12-03T06:20:00.000Z") }, ranks: { earlier: 1, unrelated: 2, moved: 2.5 },
+    }))
+  })
   let revision = project.revision
   let firstCreation = true
   let firstPlacement = true
@@ -437,7 +453,7 @@ test("creates local Agent sessions with optional Project and Section placement a
       }
       return route.fulfill({ status: 201, json: { session } })
     }
-    const allSessions = [implementation, ...created.values()]
+    const allSessions = [implementation, earlier, ...created.values()]
     if (path === "/api/v1/sessions") {
       const sessions = url.searchParams.get("kind") === "child" ? [] : allSessions
       return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0,
@@ -567,7 +583,7 @@ test("creates local Agent sessions with optional Project and Section placement a
   expect(createAttempts).toHaveLength(5)
   expect(createAttempts[2]).toBe(createAttempts[1])
   expect(new Set(createAttempts).size).toBe(4)
-  expect(sidebar.session_sections).toEqual({ [sessions[2]!.id]: section.id })
+  expect(sidebar.session_sections).toEqual({ earlier: section.id, [sessions[2]!.id]: section.id })
   expect(members[1]?.role).toBe("评审改动，指出风险和缺少的测试。")
   expect(binding.local_members.slice(1).map(member => member.auto_participate)).toEqual([true, false, true])
   await rosterButton.click()
@@ -598,8 +614,17 @@ test("creates local Agent sessions with optional Project and Section placement a
   await rosterButton.click()
   await page.getByRole("button", { name: `打开 ${names[2]} 的会话` }).click()
   await expect(page.getByRole("heading", { name: names[2], exact: true })).toBeVisible()
+  expect(lastAgent.session_id).toBe(sessions[2]!.id)
+  if (desktop) {
+    await page.getByRole("button", { name: "切换为项目视图", exact: true }).click()
+    const rows = page.locator(`[data-sidebar-project="${project.id}"] [data-section-id="${section.id}"] [data-sidebar-session]`)
+    const order = () => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-sidebar-session")))
+    await expect.poll(order).toEqual([lastAgent.session_id, earlier.id])
+    await page.reload()
+    await expect.poll(order).toEqual([lastAgent.session_id, earlier.id])
+  }
   expect(observation.pageErrors).toEqual([])
-})
+}
 
 async function sessionPickerFixture(page: Page, eligible: number, theme: "light" | "dark" = "dark", guests = false) {
   const group = guests ? "6d32cd29-e9e8-42aa-807c-c93602fcd019" : "review-room"
@@ -922,3 +947,70 @@ test("an expired invitation removes the link and restores the preview without ge
   await expect(generate).toBeEnabled()
   expect(created).toBe(1)
 })
+
+for (const supported of [true, false]) {
+  test(`palette distinguishes matching conversation titles with Discussion support ${supported}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "Desktop keyboard navigation")
+    const group = "pagination-room"
+    const partial = root("longer-session", title + "笔记")
+    const chat = root("matching-session", title)
+    const binding: DiscussionBinding = {
+      group_id: group, title, member: implementer, can_add_members: true, can_manage_members: true,
+      local_members: [{ member_id: implementer.id, session_id: implementation.id, session_birth: birth }],
+    }
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+      localStorage.setItem("lotus_next_last_session", "all-surface-session")
+    })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const discussionRequests: string[] = []
+    await page.route("**/api/v1/**", async route => {
+      const { pathname, searchParams } = new URL(route.request().url())
+      if (route.request().method() !== "GET") return route.fallback()
+      if (pathname === "/api/v1/projects") return route.fulfill({ json: { projects: [project] } })
+      if (pathname === "/api/v1/sessions") {
+        const sessions = searchParams.get("kind") === "child" ? [] : [implementation, partial, chat]
+        return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: supported ? [feature] : [] } })
+      }
+      if (pathname.startsWith("/api/v1/discussions")) discussionRequests.push(pathname)
+      if (pathname === "/api/v1/discussions") return route.fulfill({ json: [binding] })
+      if (pathname === "/api/v1/discussions/" + group) {
+        return route.fulfill({ json: { group_id: group, title, last_sequence: 0, members: [implementer], messages: [] } })
+      }
+      if (pathname === "/api/v1/sessions/" + chat.id) return route.fulfill({ json: { session: chat }, headers: { ETag: '"1"' } })
+      if (pathname === "/api/v1/history/" + chat.id) return route.fulfill({ json: { session_id: chat.id, messages: [] } })
+      return route.fallback()
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.getByRole("heading", { name: implementation.title })).toBeVisible()
+    if (supported) await expect(page.getByRole("button", { name: title, exact: true })).toHaveCount(2)
+    const palette = page.locator("[data-command-palette]")
+    const search = async () => {
+      await page.keyboard.press("Control+k")
+      const input = palette.getByRole("combobox")
+      const options = palette.getByRole("option")
+      await input.fill(title.slice(0, -1))
+      await expect(options).toHaveCount(supported ? 3 : 2)
+      await expect(options.first()).toContainText(partial.title)
+      await input.fill(title)
+      await expect(options.first()).not.toContainText(partial.title)
+      await expect(options.first()).toHaveAttribute("aria-selected", "true")
+    }
+    await search()
+    if (supported) {
+      await expect(palette.getByRole("option").first()).toContainText("会话")
+      await expect(palette.getByRole("option").nth(1)).toContainText("讨论组")
+      await expect(palette.getByRole("option").nth(1)).toContainText(project.name)
+      await info.attach("Discussion title results", { body: await palette.screenshot(), contentType: "image/png" })
+      await page.keyboard.press("ArrowDown")
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("main", { name: title })).toBeVisible()
+      await search()
+    }
+    await page.keyboard.press("Enter")
+    await expect(page.getByRole("main").getByRole("heading", { name: title, exact: true })).toBeVisible()
+    if (!supported) expect(discussionRequests).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
+}

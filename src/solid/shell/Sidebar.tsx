@@ -12,6 +12,7 @@ import type { ChatItem } from "@shared/types/chatMessages"
 import { appStore } from "@shared/store/appStore/state"
 import { confirmedProjectRevision } from "@shared/store/appStore/slices/projectSlice"
 import { openLocalFolder } from "@shared/utils/openExternalLink"
+import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { discussionProjectId } from "@/lib/discussionProject"
 import { groupChats, groupChatsByProject, type ChatGroup } from "@/lib/groupChats"
@@ -50,6 +51,7 @@ const PRIORITY_KEY = "lotus.sidebar.priority.v1"
 const PROJECT_PREVIEW_COUNT = 7
 /** Rows a single preview expand adds, so one click never mounts a whole Project bucket. */
 const PROJECT_PREVIEW_STEP = 50
+const TITLE_SEARCH_STEP = 50
 /** Older calendar days a single 更早 expand opens. */
 const OLDER_DAY_STEP = 5
 const FIRST_DATE_GROUP_ROWS = 32
@@ -206,8 +208,20 @@ export function Sidebar(props: Props) {
     })
   })
   const priorityPrefix = `${PRIORITY_KEY}.${encodeURIComponent(getBackendStorageScope())}:`
-  const [search, setSearch] = createSignal("")
+  const [search, setSearchText] = createSignal("")
+  const [searchLimit, setSearchLimit] = createSignal(TITLE_SEARCH_STEP)
+  const setSearch = (value: string) => {
+    setSearchLimit(TITLE_SEARCH_STEP)
+    setSearchText(value)
+  }
   let searchInput: HTMLInputElement | undefined
+  const restoreRowFocus = (id: string) => {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body || drawerClosed() || props.suspended) return
+      const trigger = drawer?.querySelector<HTMLButtonElement>(`[data-sidebar-session="${CSS.escape(id)}"] [data-slot="dropdown-menu-trigger"]`)
+      ;(trigger ?? searchInput)?.focus({ preventScroll: true })
+    })
+  }
   let searchComposing = false
   const clearSearch = () => {
     setSearch("")
@@ -245,7 +259,7 @@ export function Sidebar(props: Props) {
     return JSON.stringify(rootChats().filter((chat) => chat.config.projectId === id)
       .map((chat) => [chat.id, chat.category]).sort(([a], [b]) => (a ?? "").localeCompare(b ?? "")))
   })
-  const [sectionDialog, setSectionDialog] = createSignal<{ id: string; mode: "create" | "manage" } | null>(null)
+  const [sectionDialog, setSectionDialog] = createSignal<{ id: string; mode: "create" | "manage"; fromNewActions?: boolean } | null>(null)
   const [pendingArchive, setPendingArchive] = createSignal<string | null>(null)
   const [archiveBusy, setArchiveBusy] = createSignal(false)
   const [archiveError, setArchiveError] = createSignal<string | null>(null)
@@ -484,7 +498,8 @@ export function Sidebar(props: Props) {
     const discussionProject = discussion && [...discussionsByProject()].find(([, bindings]) =>
       bindings.some((binding) => binding.group_id === discussion))?.[0]
     const project = activeManagerProject() ?? discussionProject
-    return groups().find((group) => group.key === project || group.chats.some((chat) => chat.id === props.currentSessionId))
+    return groups().find((group) => group.key !== "__pinned" &&
+      (group.key === project || group.chats.some((chat) => chat.id === props.currentSessionId)))
   })
   // Pinned sessions, when present, precede the five most recent dates.
   const recentGroupCount = () => groups()[0]?.key === "__pinned" ? 6 : 5
@@ -493,14 +508,47 @@ export function Sidebar(props: Props) {
   // 更早 opens a few days at a time; every older day mounts its own rows.
   const olderShown = createMemo(() => older().slice(0, OLDER_DAY_STEP + olderReveal()))
   const olderHidden = createMemo(() => older().length - olderShown().length)
-  const shownGroups = createMemo(() => {
-    if (!query()) return projectMode() ? groups() : groups().slice(0, recentGroupCount())
-    return groups().map((group) => ({
+  // Reserve space for exact matches anywhere in the index. Use one budget
+  // across dates, Projects and pinned shortcuts, preserving their display order.
+  const searchResults = createMemo(() => {
+    const value = query()
+    if (!value) return
+    const exact = (chat: ChatItem) => chat.title.toLowerCase() === value || chat.id.toLowerCase() === value
+    let exactCount = 0
+    for (const group of groups()) {
+      for (const chat of group.chats) if (exact(chat)) exactCount++
+    }
+    const limit = searchLimit()
+    const remaining = { exact: Math.min(limit, exactCount), partial: Math.max(0, limit - exactCount) }
+    let hasMore = false
+    const visible = groups().map(group => ({
       ...group,
-      chats: group.chats.filter(matchesQuery),
-    })).filter((group) => group.chats.length > 0 ||
+      chats: group.chats.filter(chat => {
+        if (hasMore && !remaining.exact && !remaining.partial) return false
+        if (!matchesQuery(chat)) return false
+        const kind = exact(chat) ? "exact" : "partial"
+        if (!remaining[kind]) {
+          hasMore = true
+          return false
+        }
+        remaining[kind]--
+        return true
+      }),
+    })).filter(group => group.chats.length > 0 ||
       projectMode() && (matchesManager(props.projects[group.key]) || shownDiscussions(group.key).length > 0))
+    return { visible, hasMore }
   })
+  const shownGroups = createMemo(() => searchResults()?.visible ?? (projectMode() ? groups() : groups().slice(0, recentGroupCount())))
+  const revealSearchResults = () => {
+    const selector = "[data-sidebar-session], [data-sidebar-pinned-session]"
+    const previous = new Set(drawer?.querySelectorAll(selector))
+    setSearchLimit(limit => limit + TITLE_SEARCH_STEP)
+    queueMicrotask(() => {
+      const next = Array.from(drawer?.querySelectorAll(selector) ?? []).find(row => !previous.has(row))
+      const target = next?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+      ;(target ?? searchInput)?.focus()
+    })
+  }
   const emptySearch = () => (
     <Show when={searchActive() && !shownGroups().length && !shownDiscussions(null).length}>
       <div class="space-y-2 px-2 py-4">
@@ -777,8 +825,9 @@ export function Sidebar(props: Props) {
             <SessionRow
               chat={entry()}
               priority={bucket.priority}
+              pinnedShortcut={bucket.disclosureKey === "__pinned"}
               mergeState={mergeStateFor(mergeStates(), sessionProjectId(), entry().config?.workspacePath)}
-              active={!bucket.priority && props.currentSessionId === entry().id}
+              active={!bucket.priority && bucket.disclosureKey !== "__pinned" && props.currentSessionId === entry().id}
               unread={bucket.priority ? !running() : props.currentSessionId !== entry().id && isSessionUnread(entry(), readMarkers())}
               running={running()}
               activityUnconfirmed={props.activityUnconfirmed}
@@ -800,7 +849,12 @@ export function Sidebar(props: Props) {
                 try { void Promise.resolve(props.onRename(entry().id, title)).catch(props.onError) }
                 catch (error) { props.onError(error) }
               }}
-              onTogglePin={() => props.onTogglePin(entry())}
+              onTogglePin={() => {
+                const chat = entry()
+                // The shortcut and its menu disappear together on unpin.
+                if (bucket.disclosureKey === "__pinned") restoreRowFocus(chat.id)
+                props.onTogglePin(chat)
+              }}
               onRegenerateTitle={() => props.onRegenerateTitle(entry().id)}
               titleGenerating={props.titleGenerating?.(entry().id)}
               onCopySessionId={() => props.onCopySessionId(entry().id)}
@@ -1206,7 +1260,7 @@ export function Sidebar(props: Props) {
                   <FolderClosed />{text("new_project_0e1a7040")}
                 </DropdownMenuItem>
                 <Show when={activeProjectForSection()}>{id =>
-                  <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create" })}>
+                  <DropdownMenuItem onSelect={() => setSectionDialog({ id: id(), mode: "create", fromNewActions: true })}>
                     <Plus />{text("sidebar_create_section")}
                   </DropdownMenuItem>
                 }</Show>
@@ -1348,6 +1402,13 @@ export function Sidebar(props: Props) {
               {(drag) => <For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group, drag)}</For>}
             </SidebarProjectTree>
           </Show>
+          <Show when={searchResults()?.hasMore}>
+            <button type="button" class="flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent"
+              onClick={revealSearchResults}>
+              <ChevronRight class="size-3 shrink-0" aria-hidden="true" />
+              {text("picker_show_more")}
+            </button>
+          </Show>
           <Show when={!query() && older().length > 0}>
             <Disclosure label={text("earlier_c56a5bb6")} expanded={olderOpen()} onToggle={() => setOlderOpen((value) => !value)}
               detail={`${text("count_days", { count: older().length })} · ${text("project_sessions", { count: olderCount() })}`}>
@@ -1382,11 +1443,7 @@ export function Sidebar(props: Props) {
             projectName={target.projectId ? props.projects[target.projectId]?.name ?? text("unknown_project_9714067d") : text("unassigned_52496e5a")}
             onClose={() => {
               setCategoryTarget(null)
-              requestAnimationFrame(() => {
-                if (document.activeElement !== document.body || drawerClosed()) return
-                const trigger = drawer?.querySelector<HTMLButtonElement>(`[data-sidebar-session="${CSS.escape(target.id)}"] [data-slot="dropdown-menu-trigger"]`)
-                ;(trigger ?? searchInput)?.focus({ preventScroll: true })
-              })
+              restoreRowFocus(target.id)
             }}
             onView={(category) => {
               setCategoryTarget(null)
@@ -1415,7 +1472,13 @@ export function Sidebar(props: Props) {
             unavailable={project().sidebar === undefined} busy={props.sections.busy().has(scope.id)} error={props.sections.failures()[scope.id]}
             onCreate={(name) => props.sections.update(scope.id, (previous) => createProjectSection(previous, scope.id, name, project().section))}
             onRemove={(id) => props.sections.update(scope.id, (previous) => removeProjectSection(previous, scope.id, id, project().section))}
-            onClose={() => setSectionDialog(null)} />
+            onClose={() => {
+              setSectionDialog(null)
+              // The originating menu item unmounts when the dialog opens.
+              if (scope.fromNewActions) requestAnimationFrame(() => {
+                if (!sectionDialog() && !drawerClosed() && !props.suspended) restoreCommandFocus(newActionsTrigger)
+              })
+            }} />
         )}</Show>
       )}</Show>
       <Show when={archiveProject()}>{(project) => (

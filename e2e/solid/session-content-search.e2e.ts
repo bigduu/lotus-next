@@ -286,3 +286,79 @@ test("sidebar search keeps title filtering immediate and focuses a message in ea
     earlierPage.resolve()
   }
 })
+
+test("broad title search bounds mounted rows across dates and resets on input", async ({ page, baseURL }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "Desktop Recent with 5,000 indexed roots")
+  const entryUrl = new URL("/", baseURL).href
+  await page.addInitScript((initial) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_next_last_session", initial)
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "recent")
+  }, recentId)
+  const observed = await installArtifactRuntime(page, {
+    ...standaloneScenario, entryUrl, origin: new URL(entryUrl).origin,
+  }, [], { sessionId: recentId, bootstrapCapabilities: ["sessions.content_search.v1"], serveStaticFromLocalServer: true })
+
+  const broad = "Synthetic session"
+  const narrow = `${broad} 4997`
+  const roots = [session(recentId, "Operations log", 0), session(targetId, "Planning", 0),
+    ...Array.from({ length: 4998 }, (_, index) => {
+      const date = new Date(Date.parse(createdAt) - (index + 1) * 3_600_000).toISOString()
+      return { ...session(`s-${index}`, `${broad} ${index}`, 0), created_at: date, updated_at: date }
+    })]
+  await page.route("**/api/v1/sessions?*", async route => {
+    const params = new URL(route.request().url()).searchParams
+    const offset = Number(params.get("offset"))
+    const limit = Math.min(1000, Number(params.get("limit") || 1000))
+    const list = params.get("kind") === "root" ? roots : []
+    return route.fulfill({ json: { sessions: list.slice(offset, offset + limit), offset, limit, total: list.length,
+      next_offset: offset + limit < list.length ? offset + limit : null } })
+  })
+  await page.route(`**${searchPath}`, route => route.fulfill({ json: {
+    matches: route.request().postDataJSON().query === "Synthetic" ? [{
+      session_id: recentId, message_id: messageId, session_title: "Operations log", content_preview: "Synthetic note",
+    }] : [],
+    limit: 20,
+  } }))
+  await page.goto(entryUrl)
+  const input = page.getByPlaceholder("Search sessions")
+  const rows = page.locator("#sidebar-navigation [data-sidebar-session]")
+  await input.fill(narrow)
+  await expect(rows.filter({ hasText: narrow })).toBeVisible({ timeout: 30_000 })
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 })
+  const samples = await input.evaluate(async (el: HTMLInputElement, queries) => {
+    const results = []
+    for (const query of queries) {
+      el.value = query
+      const start = performance.now()
+      el.dispatchEvent(new Event("input", { bubbles: true }))
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      const ms = Math.round(performance.now() - start)
+      const mounted = document.querySelectorAll("#sidebar-navigation [data-sidebar-session]")
+      results.push({ query, ms, count: mounted.length, first: mounted[0]?.textContent })
+    }
+    return results
+  }, [broad, narrow, broad])
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 })
+  await testInfo.attach("Recent title search at 4x CPU slowdown", {
+    body: Buffer.from(JSON.stringify(samples)), contentType: "application/json",
+  })
+  expect(samples.map(sample => sample.count)).toEqual([50, 1, 50])
+  for (const sample of samples) expect(sample.first).toContain(sample.query)
+  await expect(input).toBeFocused()
+  const more = page.getByRole("button", { name: "Show more results" })
+  await more.press("Enter")
+  await expect(rows).toHaveCount(100)
+  await expect(rows.nth(50).locator("button").first()).toBeFocused()
+  await input.fill(narrow)
+  await expect(rows).toHaveCount(1)
+  await expect(more).toHaveCount(0)
+  await input.fill(broad)
+  await expect(rows).toHaveCount(50)
+  await input.fill("Synthetic")
+  await expect(page.getByRole("region", { name: "Message matches" })).toContainText("Synthetic note")
+  await expect(rows).toHaveCount(50)
+  expect(observed.pageErrors).toEqual([])
+})

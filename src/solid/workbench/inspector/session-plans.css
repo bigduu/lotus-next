@@ -1,0 +1,137 @@
+.session-plans {
+  container-type: inline-size;
+  padding-bottom: .875rem;
+  font-size: .8125rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.session-plans :is(svg, input[type=checkbox]) { flex: none; width: 1rem; height: 1rem; }
+.session-plans button:not(:disabled) { cursor: pointer; }
+.session-plans button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.session-plans .plan-choice {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  padding: .75rem;
+  border: var(--inspector-line);
+  border-radius: .875rem;
+  background-color: var(--card);
+  text-align: start;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.plan-choice + .plan-choice { margin-top: .5rem; }
+.plan-choice > svg:first-child {
+  width: 2rem;
+  height: 2rem;
+  padding: .45rem;
+  background-color: var(--muted);
+  border-radius: .625rem;
+}
+.plan-choice span { min-width: 0; flex: 1; }
+.plan-choice strong, .plan-field { font-weight: 500; font-size: .875rem; }
+.plan-choice small, .plan-choice em, .plan-caption, .plan-note {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: .75rem;
+  font-weight: 400;
+  font-style: normal;
+}
+.plan-choice small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.plan-choice em { max-width: 26%; }
+.plan-choice svg:last-child { color: var(--muted-foreground); transition: transform var(--motion-fast) var(--motion-ease); }
+.plan-note { margin-top: .625rem; }
+.plan-back {
+  display: flex;
+  min-height: 2rem;
+  align-items: center;
+  gap: .375rem;
+  color: var(--muted-foreground);
+  padding-inline: .375rem;
+  border-radius: .5rem;
+  margin-bottom: .5rem;
+}
+.plan-editor { display: grid; grid-template-columns: minmax(0,1fr); gap: .625rem; }
+.plan-editor .plan-note { margin: 0; }
+.plan-task {
+  background-color: var(--muted);
+  padding: .625rem .75rem;
+  border-radius: .75rem;
+  white-space: pre-wrap;
+  max-height: 25dvh;
+  overflow: auto;
+  user-select: text;
+}
+.plan-time { display: flex; align-items: center; gap: .5rem; font-variant-numeric: tabular-nums; }
+.plan-time svg { color: var(--muted-foreground); }
+.plan-editor [role=alert] { font-size: .8125rem; color: var(--destructive); }
+.plan-editor :is(textarea, input[type=number], select) {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--input);
+  border-radius: .625rem;
+  background-color: var(--background);
+  padding: .5rem .625rem;
+  font-size: .875rem;
+  font-weight: 400;
+  color: var(--foreground);
+  transition: border-color var(--motion-fast) var(--motion-ease);
+}
+.plan-editor :is(textarea, input[type=number], select):focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 18%, transparent);
+}
+.plan-editor textarea { margin-top: .4rem; min-height: 5rem; max-height: 28dvh; resize: vertical; }
+.plan-setting, .plan-interval, .plan-interval label, .plan-actions, .plan-options label {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+}
+.plan-setting { justify-content: space-between; font-weight: 500; }
+.plan-setting + .plan-caption { margin-top: -.4rem; }
+.inspector-goal .plan-options > summary { font-size: .8125rem; min-height: 2.25rem; color: var(--muted-foreground); }
+.plan-options { border-block: var(--inspector-line); }
+.plan-options label { cursor: pointer; margin: .4rem 0 .65rem; }
+.plan-options .plan-caption { margin: 0 0 .65rem 1.5rem; }
+.plan-actions { justify-content: flex-end; flex-wrap: wrap; }
+.plan-actions button { height: auto; min-height: 2rem; max-width: 100%; white-space: normal; }
+.plan-modes { display: flex; border-radius: .7rem; background: var(--muted); padding: .1875rem; gap: .25rem; }
+.plan-modes button {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  justify-content: center;
+  align-items: center;
+  padding: .4rem;
+  gap: .375rem;
+  color: var(--muted-foreground);
+  border-radius: .55rem;
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+.plan-modes [aria-pressed=true] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 3px #0002; }
+.plan-interval label { min-width: 0; flex: 1; }
+.plan-interval input { flex: 1; font-variant-numeric: tabular-nums; }
+.plan-editor .plan-interval select { flex: 0 1 44%; }
+@container (width < 18rem) {
+  .plan-choice > svg:last-child, .plan-modes svg { display: none; }
+  .session-plans .plan-choice { padding: .625rem; gap: .5rem; }
+}
+@media (hover: hover) {
+  .session-plans :is(.plan-choice, .plan-back):hover { background-color: var(--accent); }
+  .plan-choice:hover svg:last-child { transform: translateX(2px); }
+}
+@media (pointer: coarse) {
+  .plan-editor :is(textarea, input[type=number], select) { font-size: 1rem; }
+  .plan-back, .plan-modes button, .plan-actions button, .inspector-goal .plan-options > summary { min-height: 2.625rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-plans :is(.plan-choice, .plan-choice svg, .plan-modes button) { transition: none; }
+  .plan-choice:hover svg:last-child { transform: none; }
+}

@@ -189,7 +189,7 @@ for (const { label, projectId, sectionId, recent, older, queued } of [
   { label: "Project", projectId: betaId, sectionId: "none", recent: betaRecent, older: betaOlder, queued: true },
   { label: "Section", projectId: alphaId, sectionId: destination, recent: leader, older: follower, queued: true },
 ]) {
-  test(`Solid sidebar promotes ${label} rows after acknowledged ${queued ? "queued" : "ordinary"} user input`, async ({ page, baseURL, isMobile }, info) => {
+  test(`Solid sidebar keeps manual order for ${label} rows after acknowledged ${queued ? "queued" : "ordinary"} user input`, async ({ page, baseURL, isMobile }, info) => {
     if (!isMobile) await page.setViewportSize({ width: 1280, height: 960 })
     const { entryUrl, observed, sessions, writes } = await fixture(page, baseURL, queued ? recent : undefined)
     const session = sessions.find(({ id }) => id === recent)!
@@ -249,9 +249,15 @@ for (const { label, projectId, sectionId, recent, older, queued } of [
       if (isMobile) await page.getByRole("button", { name: "Menu", exact: true }).click()
       await expect.poll(ordered).toEqual([older, recent])
 
+      const activity = () => page.evaluate(id => {
+        const saved = JSON.parse(localStorage.getItem("lotus.sidebar.session-order.v1") ?? "{}")
+        return saved.activity?.[id]
+      }, recent)
+      expect(await activity()).toBeUndefined()
       acknowledged.resolve()
       await expect(composer).not.toHaveText(message)
-      await expect.poll(ordered).toEqual([recent, older])
+      await expect.poll(activity).toBeGreaterThan(0)
+      await expect.poll(ordered).toEqual([older, recent])
       expect(writes).toHaveLength(0)
       expect(observed.pageErrors).toEqual([])
       if (queued && !isMobile) {

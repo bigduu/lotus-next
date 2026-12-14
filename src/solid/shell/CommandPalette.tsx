@@ -1,6 +1,8 @@
-import { MessageSquare, Plus, Search, Settings, SquarePen } from "@lucide/solid"
+import { MessageSquare, MessagesSquare, Plus, Search, Settings, SquarePen } from "@lucide/solid"
 import { createMemo, createSignal, For, Show } from "solid-js"
 import { Dynamic } from "@solidjs/web"
+import type { DiscussionBinding } from "@services/discussions"
+import { discussionProjectId } from "@/lib/discussionProject"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
@@ -8,10 +10,30 @@ import { Dialog, DialogContent, DialogTitle } from "../ui/dialog"
 import { Command, CommandInput, CommandItem, CommandList } from "../ui/command"
 import { createUiText } from "./uiText"
 
-type Item = { key: string; label: string; icon: typeof Plus; run: () => void }
+type Item = { key: string; label: string; detail?: string; icon: typeof Plus; run: () => void }
+const conversationLimit = 50
+
+function titleMatches<T extends { title?: string }>(entries: T[], value: string, eligible?: (entry: T) => boolean) {
+  const exact: T[] = []
+  const partial: T[] = []
+  for (const entry of entries) {
+    if (eligible && !eligible(entry)) continue
+    const title = entry.title?.toLowerCase() ?? ""
+    if (!title.includes(value)) continue
+    if (!value || title === value) exact.push(entry)
+    else if (partial.length < conversationLimit) partial.push(entry)
+    if (exact.length === conversationLimit) break
+  }
+  return exact.concat(partial).slice(0, conversationLimit)
+}
 
 export function CommandPalette(props: {
   chats: ChatItem[]
+  discussions?: {
+    bindings: DiscussionBinding[]
+    onSelect: (id: string) => void
+    projectName: (id: string) => string | undefined
+  }
   onClose: () => void
   onSelect: (id: string) => void
   onNewChat: () => void
@@ -21,6 +43,7 @@ export function CommandPalette(props: {
 }) {
   const text = createUiText()
   const [query, setQuery] = createSignal("")
+  const sessionsById = createMemo(() => new Map(props.chats.map(chat => [chat.id, chat])))
   const items = createMemo<Item[]>(() => {
     const value = query().trim().toLowerCase()
     const actions: Item[] = [
@@ -30,17 +53,38 @@ export function CommandPalette(props: {
     if (props.onFocusComposer) {
       actions.push({ key: "composer", label: text("first_conversation_show_composer"), icon: SquarePen, run: props.onFocusComposer })
     }
+    const chats = titleMatches(props.chats, value, chat => chat.kind !== "child" && !chat.parentSessionId)
+    const rooms = titleMatches(props.discussions?.bindings ?? [], value)
+    // Give both types a share of the list, borrowing unused slots from either side.
+    const chatSlots = Math.max(conversationLimit / 2, conversationLimit - rooms.length)
     const sessions: Item[] = []
-    for (const chat of props.chats) {
-      if (chat.kind === "child" || chat.parentSessionId) continue
-      if (value && !chat.title?.toLowerCase().includes(value)) continue
+    const detail = (type: string, id?: string | null) => {
+      const name = id && props.discussions?.projectName(id)
+      return name ? `${type} · ${name}` : type
+    }
+    for (const chat of chats.slice(0, chatSlots)) {
       sessions.push({
         key: `session:${chat.id}`,
         label: chat.title || text("new_session_c57c30bc"),
+        detail: rooms.length ? detail(text("session_a6328025"), chat.config?.projectId) : undefined,
         icon: MessageSquare,
         run: () => props.onSelect(chat.id),
       })
-      if (sessions.length === 50) break
+    }
+    if (rooms.length) {
+      for (const room of rooms.slice(0, conversationLimit - sessions.length)) {
+        sessions.push({
+          key: `discussion:${room.group_id}`,
+          label: room.title,
+          detail: detail(text("discussion_title"), discussionProjectId(room, id => sessionsById().get(id))),
+          icon: MessagesSquare,
+          run: () => props.discussions?.onSelect(room.group_id),
+        })
+      }
+    }
+    if (value && rooms.length) {
+      const exact = (item: Item) => Number(item.label.toLowerCase() === value)
+      sessions.sort((left, right) => exact(right) - exact(left))
     }
     return [...actions.filter((item) => !value || item.label.toLowerCase().includes(value)), ...sessions]
   })
@@ -66,11 +110,14 @@ export function CommandPalette(props: {
             <Show when={!items().length}>
               <p role="status" class="px-3 py-6 text-center text-sm text-muted-foreground">{text("no_matches_7a54f3fc")}</p>
             </Show>
-            <For each={items()} keyed={(item) => item.key}>{(item) => {
-              return <CommandItem value={item().key} onSelect={() => { item().run(); props.onClose() }}
+            <For each={items()} keyed={(item) => item.key}>{(item, index) => {
+              return <CommandItem position={index()} value={item().key} onSelect={() => { item().run(); props.onClose() }}
                 class="w-full gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-accent/60">
                 <Dynamic component={item().icon} class="size-4 shrink-0 text-muted-foreground" />
                 <span class="truncate">{item().label}</span>
+                <Show when={item().detail}>{detail => (
+                  <span class="ml-auto max-w-[50%] shrink-0 truncate text-xs text-muted-foreground" title={detail()}>{detail()}</span>
+                )}</Show>
               </CommandItem>
             }}</For>
           </CommandList>

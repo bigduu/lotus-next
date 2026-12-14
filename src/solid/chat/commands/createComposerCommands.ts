@@ -5,7 +5,7 @@ import { appStore } from "@shared/store/appStore/state"
 import type { InputState } from "@shared/store/appStore/slices/inputStateSlice"
 import type { SkillDefinition } from "@shared/types/skill"
 import { uiLanguage, uiText } from "@shared/i18n/text"
-import { agentClient } from "@services/chat/AgentService"
+import { agentClient, type GoldConfig } from "@services/chat/AgentService"
 import { getErrorMessage, isApiError } from "@services/api/errors"
 import type { SessionLoopCommand, SessionLoopStatus } from "@services/chat/sessionLoop"
 import { isSessionExecutionBlocked, observeSessionExecutionConflict } from "@services/chat/sessionExecutionCompatibility"
@@ -41,6 +41,7 @@ export interface ComposerCommandsOptions {
   extraSessionRestricted?: Accessor<boolean>
   onLoopStatus?: (status: SessionLoopStatus) => void
   openGoal?: (sessionId: string) => void
+  openLoop?: (sessionId: string) => void
   openWorkflowRuns?: (sessionId: string) => void
   openSideChat?: Accessor<((intent?: SideChatIntent) => void) | undefined>
 }
@@ -230,7 +231,20 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     return false
   }
 
+  const openLoopSetup = () => {
+    const { key, sessionId } = scope()
+    if (!sessionId || !options.openLoop || restricted(sessionId)) return
+    const draft = appStore.getState().getInputState(key)
+    if (draft.content.trim().toLowerCase() !== "/loop") return
+    options.openLoop(sessionId)
+    clear(key, draft.contentRevision)
+    dismiss()
+  }
   const executeLoop = (draft: Draft, action: SessionLoopCommand | "natural" | "invalid"): Result | Promise<Result> => {
+    if (options.openLoop && draft.content.trim().toLowerCase() === "/loop" && !loopContextUnavailable(scope().sessionId)) {
+      openLoopSetup()
+      return "handled"
+    }
     const origin = scope()
     const id = origin.sessionId
     if (action === "invalid" || !id) {
@@ -402,6 +416,40 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     get canOpenWorkflowRuns() { return Boolean(chat.currentSessionId && options.openWorkflowRuns) },
     get canOpenSideChat() { return Boolean(options.openSideChat?.()) },
     get loopMenuUnavailable() { return loopContextUnavailable(scope().sessionId) },
+    openLoopSetup,
+    async scheduleLoop(id: string, command: Extract<SessionLoopCommand, { prompt: string }>) {
+      if (scope().sessionId !== id || loopUnavailable(id, command)) return false
+      try {
+        await applyLoop(id, command)
+        return true
+      } catch (error) {
+        observeSessionExecutionConflict(id, error)
+        return false
+      }
+    },
+    get featureBlocked() {
+      const id = scope().sessionId
+      return !id || restricted(id) || blocked(id) || busy()
+    },
+    async saveGoal(id: string, config: GoldConfig) {
+      if (scope().sessionId !== id || restricted(id) || blocked(id) || busy()) return false
+      try {
+        await run(id, async () => {
+          await agentClient.patchSession(id, { gold_config: config })
+          const store = appStore.getState()
+          const current = store.chats.find(item => item.id === id)
+          if (!current) return
+          const state = current.config?.goalState
+          const objective = (config.goal ?? config.evaluation_prompt)?.trim()
+          store.updateSession(id, { config: { ...current.config, goldConfig: config,
+            goalState: state?.objective === objective ? state : null } }, { skipBackendPatch: true })
+        })
+        return true
+      } catch (error) {
+        observeSessionExecutionConflict(id, error)
+        return false
+      }
+    },
     loopControlUnavailable(action: LoopControlAction) {
       const id = scope().sessionId
       return id ? loopUnavailable(id, { action }) : uiText("session_loop_open_session")

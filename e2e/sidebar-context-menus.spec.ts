@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
+import { expectComposerText } from "./support/composer.js"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
@@ -93,7 +94,9 @@ test.beforeEach(async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-chromium", "Desktop sidebar context gestures and focus")
   await page.addInitScript((id) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+    if (!localStorage.getItem("lotus.sidebar.grouping-mode.v1")) {
+      localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+    }
     localStorage.setItem("lotus_next_last_session", id)
   }, mainId)
   await installArtifactRuntime(page, standaloneScenario)
@@ -210,14 +213,17 @@ test("Priority actions pin, unpin and rename the same session without opening it
   const pin = waitForUpdate()
   await menu.getByRole("menuitem", { name: "置顶", exact: true }).click()
   expect((await pin).postDataJSON()).toEqual({ pinned: true })
-  await expect(session.origin).toHaveCount(0)
-  await expect(regularRow.getByRole("button", { name: titles[1], exact: true })).toBeVisible()
+  await expect(session.origin).toBeVisible()
+  await expect(regularRow).toHaveCount(1)
+  const pinned = page.locator(`[data-sidebar-pinned-session="${sessionId}"]`)
+  await expect(pinned.getByRole("button", { name: titles[1], exact: true })).toBeVisible()
   await expect(priority.origin).toBeVisible()
 
   await openContext(priority.origin)
   const unpin = waitForUpdate()
   await menu.getByRole("menuitem", { name: "取消置顶", exact: true }).click()
   expect((await unpin).postDataJSON()).toEqual({ pinned: false })
+  await expect(pinned).toHaveCount(0)
   await expect(session.origin).toBeVisible()
 
   await openContext(priority.origin)
@@ -233,6 +239,83 @@ test("Priority actions pin, unpin and rename the same session without opening it
   await expect(priority.origin).toHaveAccessibleName(title)
   await expect(regularRow.getByRole("button", { name: title, exact: true })).toBeVisible()
   await noActivation(page)
+})
+
+test("pinned shortcuts preserve both Project and Recent rows, drafts and selection across reload", async ({ page }, info) => {
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  const original = (id: string) => sidebar.locator(`[data-sidebar-session="${id}"]`)
+  const shortcut = (id: string) => sidebar.locator(`[data-sidebar-pinned-session="${id}"]`)
+  const order = () => sidebar.locator("[data-sidebar-session]").evaluateAll(rows => rows.map(row => row.getAttribute("data-sidebar-session")))
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  const toggle = async (id: string, pin: boolean) => {
+    const source = pin ? original(id) : shortcut(id)
+    const trigger = source.getByRole("button", { name: "会话操作", exact: true })
+    await trigger.focus()
+    await trigger.press("Enter")
+    const update = page.waitForRequest(request => request.method() === "PATCH"
+      && new URL(request.url()).pathname === `/api/v1/sessions/${id}` && "pinned" in request.postDataJSON())
+    await page.getByRole("menuitem", { name: pin ? "置顶" : "取消置顶", exact: true }).press("Enter")
+    expect((await update).postDataJSON()).toEqual({ pinned: pin })
+    await expect(shortcut(id)).toHaveCount(pin ? 1 : 0)
+    await expect(original(id)).toHaveCount(1)
+    await expect(original(id).getByRole("button", { name: "会话操作", exact: true })).toBeFocused()
+    await expect(original(mainId).locator('[aria-current="page"]')).toBeVisible()
+  }
+
+  const projectOrder = await order()
+  await editor.fill("保留当前草稿")
+  await toggle(mainId, true)
+  await toggle(sessionId, true)
+  await expectComposerText(editor, "保留当前草稿")
+  await expect(sidebarItems(page).session.origin).toBeVisible()
+  await expect(sidebarItems(page).priority.origin).toBeVisible()
+  expect(await order()).toEqual(projectOrder)
+  await info.attach("Pinned and home rows", { body: await sidebar.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await sidebar.getByRole("button", { name: "切换为最近视图" }).click()
+  await expect(original(sessionId)).toBeVisible()
+  const recentOrder = await order()
+  await page.reload()
+  await expect(sidebar.getByRole("button", { name: "切换为项目视图" })).toBeVisible()
+  await expect(shortcut(mainId)).toBeVisible()
+  await expect(shortcut(sessionId)).toBeVisible()
+  expect(await order()).toEqual(recentOrder)
+  const search = sidebar.getByPlaceholder("搜索会话")
+  await search.fill("Context session")
+  await expect(shortcut(mainId)).toHaveCount(0)
+  await expect(original(sessionId)).toBeVisible()
+  await expect(shortcut(sessionId)).toBeVisible()
+  await search.clear()
+  await toggle(sessionId, false)
+  await toggle(mainId, false)
+  expect(await order()).toEqual(recentOrder)
+  await sidebar.getByRole("button", { name: "切换为项目视图" }).click()
+  await expect(sidebarItems(page).session.origin).toBeVisible()
+  expect(await order()).toEqual(projectOrder)
+})
+
+test("pinning the active session keeps a scrolled history in place", async ({ page }) => {
+  const messages = Array.from({ length: 60 }, (_, i) => ({
+    id: "row-" + i, role: "user", content: "Reading position " + i, created_at: at,
+  }))
+  await page.route(url => url.pathname === "/api/v1/history/" + mainId, route =>
+    route.fulfill({ json: { session_id: mainId, messages } }))
+  await page.reload()
+  const history = page.locator("[data-chat-body] [data-history-viewport]")
+  await expect(page.getByText("Reading position 59", { exact: true })).toBeInViewport()
+  await history.hover()
+  await page.mouse.wheel(0, -600)
+  await expect(page.locator("[data-scroll-to-bottom-anchor] button")).toBeVisible()
+  const position = () => history.evaluate(element => element.scrollTop)
+  const before = await position()
+  expect(before).toBeGreaterThan(0)
+  for (const name of ["置顶", "取消置顶"]) {
+    const home = page.locator(`[data-sidebar-session="${mainId}"] [aria-current="page"]`)
+    await openContext(home)
+    await page.getByRole("menuitem", { name, exact: true }).click()
+    await expect(page.locator(`[data-sidebar-pinned-session="${mainId}"]`)).toHaveCount(name === "置顶" ? 1 : 0)
+    await expect(home).toBeVisible()
+    expect(await position()).toBe(before)
+  }
 })
 
 test("session rename keeps the inline input selectable and its native context menu", async ({ page }) => {

@@ -1,5 +1,6 @@
-import { AlertCircle, Bot, Check, ChevronRight, Circle, CircleDot, CircleHelp, CircleMinus, Files, Target, Workflow } from "@lucide/solid"
-import { createMemo, For, Match, onSettled, Show, Switch } from "solid-js"
+import { AlertCircle, Bot, Check, ChevronRight, ChevronUp, Circle, CircleDot, CircleHelp, CircleMinus, Files, Target, Workflow } from "@lucide/solid"
+import { createEffect, createMemo, createSignal, For, Match, onSettled, Show, Switch } from "solid-js"
+import { Portal } from "@solidjs/web"
 import type { ActorSubtreeSnapshot } from "@services/chat/actorSnapshot"
 import type { TaskItem } from "@services/chat/AgentService"
 import type { SessionFileChangeSummary } from "@/lib/sessionFileChanges"
@@ -8,6 +9,7 @@ import { ticketWorkStatusLabel } from "@services/tickets/ticketWorkLabels"
 import type { WorkView } from "@services/tickets/types"
 import type { sessionGoal } from "./status/goalStatusLabel"
 import { createUiLocale, createUiText } from "../shell/uiText"
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import { revealPanel } from "../ui/panelMotion"
 import { agentProgress, progressLabel, taskProgress, type ConversationProgress } from "./conversationProgress"
 import { ConversationActivity, type ConversationActivityProps } from "./ConversationActivity"
@@ -17,7 +19,7 @@ type Destination = "task-dag" | "review" | "subagents" | "inspector"
 
 type OpenDestination = (tab: Destination, event: MouseEvent, id?: string) => void
 
-function ProgressCard(props: {
+function ProgressItem(props: {
   target: "task-dag" | "subagents"
   progress: ConversationProgress
   unconfirmed: boolean
@@ -26,54 +28,82 @@ function ProgressCard(props: {
 }) {
   const text = createUiText()
   const tasks = props.target === "task-dag"
+  const [expanded, setExpanded] = createSignal(false)
+  const canPreview = () => props.progress.rows.length > 0
+  createEffect(canPreview, available => { if (!available) setExpanded(false) })
+  const activityStatus = createMemo(() => {
+    if (props.unconfirmed) return
+    const rows = props.progress.rows
+    const warning = rows.find(row => row.status === "error" || row.status === "blocked")
+    const item = warning ?? rows.find(row => row.status === "running" || row.status === "in_progress")
+    return item && { warning: Boolean(warning), label: text(progressLabel[item.status]) }
+  })
   const title = () => text(tasks ? "session_task_dag_title" : "conversation_agents")
+  const toggle = () => text(expanded() ? "collapse_afd4b783" : "expand_00bd3960") + " · " + title()
   const action = () => text(tasks ? "session_task_dag_open" : "open_subagent_tree")
-  const summary = () => props.unconfirmed ? props.progress.total + " · " + text("session_activity_unconfirmed") :
-    text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
+  const summary = () => {
+    if (props.unconfirmed) return props.progress.total + " · " + text("session_activity_unconfirmed")
+    const count = text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
+    const activity = activityStatus()
+    return activity ? count + " · " + activity.label : count
+  }
   return (
     <section role="group" data-progress-card={tasks ? "tasks" : "agents"} aria-label={title()}>
-      <button type="button" class="progress-heading" aria-label={action()} title={action()}
+      <button type="button" class="progress-heading" aria-label={action()} title={action() + " · " + summary()}
         aria-description={summary()} aria-expanded={props.open ? "true" : "false"}
         onClick={event => props.onOpen(props.target, event)}>
-        {tasks ? <Workflow /> : <Bot />}
-        <span class="truncate text-foreground">{title()}</span>
-        <span class="flex-1" />
+        {tasks ? <Workflow aria-hidden="true" /> : <Bot aria-hidden="true" />}
+        <span class="progress-title">{title()}</span>
         <Show when={!props.unconfirmed} fallback={
-          <span class="work-state">{props.progress.total} · {text("plugin_connection_unknown")}</span>
+          <span class="progress-count">{props.progress.total} <CircleHelp aria-hidden="true" /><span>{text("plugin_connection_unknown")}</span></span>
         }>
           <span class="progress-count">{props.progress.completed} / {props.progress.total}</span>
-        </Show>
-        <ChevronRight />
-        <Show when={!props.unconfirmed}>
-          <span class="progress-track" aria-hidden="true">
-            <span style={{ transform: "scaleX(" + props.progress.completed / props.progress.total + ")" }} />
-          </span>
+          <Show when={activityStatus()}>{activity =>
+            <Show when={activity().warning} fallback={<span class="activity-pulse" aria-hidden="true" />}>
+              <AlertCircle class="text-destructive" aria-hidden="true" />
+            </Show>
+          }</Show>
         </Show>
       </button>
-      <For each={props.progress.rows} keyed={row => row.id}>{row => {
-        const status = () => props.unconfirmed ? "unknown" : row().status
-        const label = () => row().title?.trim() || text(tasks ? "session_task_dag_steps" : "sub_agent_acd37b4c")
-        return (
-          <button type="button" class="progress-step" data-state={status()}
-            data-progress-task={tasks ? row().id : undefined} data-progress-agent={tasks ? undefined : row().id}
-            title={label()} onClick={event => props.onOpen(props.target, event, row().id)}>
-            <Switch fallback={<Circle />}>
-              <Match when={status() === "running" || status() === "in_progress"}><span class="activity-pulse" aria-hidden="true" /></Match>
-              <Match when={status() === "error" || status() === "blocked"}><AlertCircle class="text-destructive" /></Match>
-              <Match when={status() === "unknown"}><CircleHelp /></Match>
-              <Match when={status() === "done"}><Check class="text-green-700 dark:text-green-400" /></Match>
-              <Match when={status() === "cancelled" || status() === "skipped" || status() === "retired"}><CircleMinus /></Match>
-            </Switch>
-            <span class="truncate text-foreground">{label()}</span>
-            <span class="work-state">{text(progressLabel[status()])}</span>
-          </button>
-        )
-      }}</For>
+      <Show when={canPreview()}>
+        <Popover placement="top" open={expanded()} onOpenChange={setExpanded}
+          getAnchorRect={anchor => anchor?.closest("[data-composer-status]")?.getBoundingClientRect()}>
+          <PopoverTrigger type="button" class="progress-toggle" aria-label={toggle()} title={toggle()}>
+            <ChevronUp aria-hidden="true" />
+          </PopoverTrigger>
+          <PopoverContent clipToViewport class="progress-preview" data-progress-preview={tasks ? "tasks" : "agents"}
+            aria-label={title() + " · " + summary()}>
+            <For each={props.progress.rows} keyed={row => row.id}>{row => {
+              const status = () => props.unconfirmed ? "unknown" : row().status
+              const label = () => row().title?.trim() || text(tasks ? "session_task_dag_steps" : "sub_agent_acd37b4c")
+              return (
+                <button type="button" class="progress-step" data-state={status()}
+                  data-progress-task={tasks ? row().id : undefined} data-progress-agent={tasks ? undefined : row().id}
+                  title={label()} onClick={event => {
+                    setExpanded(false)
+                    props.onOpen(props.target, event, row().id)
+                  }}>
+                  <Switch fallback={<Circle />}>
+                    <Match when={status() === "running" || status() === "in_progress"}><span class="activity-pulse" aria-hidden="true" /></Match>
+                    <Match when={status() === "error" || status() === "blocked"}><AlertCircle class="text-destructive" /></Match>
+                    <Match when={status() === "unknown"}><CircleHelp /></Match>
+                    <Match when={status() === "done"}><Check class="text-green-700 dark:text-green-400" /></Match>
+                    <Match when={status() === "cancelled" || status() === "skipped" || status() === "retired"}><CircleMinus /></Match>
+                  </Switch>
+                  <span class="truncate text-foreground">{label()}</span>
+                  <span class="work-state">{text(progressLabel[status()])}</span>
+                </button>
+              )
+            }}</For>
+          </PopoverContent>
+        </Popover>
+      </Show>
     </section>
   )
 }
 
 export function ConversationWork(props: ConversationActivityProps & {
+  progressMount?: HTMLDivElement
   tasks: readonly TaskItem[]
   changes: SessionFileChangeSummary
   agents: number
@@ -104,19 +134,22 @@ export function ConversationWork(props: ConversationActivityProps & {
   })
   let root!: HTMLDivElement
   onSettled(() => revealPanel(root, "rise"))
-  return (
-    <div ref={element => { root = element }} class="conversation-work" role="group"
-      aria-label={text("conversation_work")} data-quiet={props.focused || undefined}>
-      <div class="progress-pair">
-        <Show when={tasks().total}>
-          <ProgressCard target="task-dag" progress={tasks()} unconfirmed={props.unconfirmed}
-            open={props.activeTab === "task-dag"} onOpen={props.onOpen} />
-        </Show>
-        <Show when={agents().total}>
-          <ProgressCard target="subagents" progress={agents()} unconfirmed={!props.snapshot || props.agentsUnconfirmed || props.unconfirmed}
-            open={props.activeTab === "subagents"} onOpen={props.onOpen} />
-        </Show>
-      </div>
+  return <>
+    <Show when={tasks().total || agents().total ? props.progressMount : undefined} keyed>{mount =>
+      <Portal mount={mount}>
+        <div data-composer-progress="" role="group" aria-label={text("conversation_work")}>
+          <Show when={tasks().total}>
+            <ProgressItem target="task-dag" progress={tasks()} unconfirmed={props.unconfirmed}
+              open={props.activeTab === "task-dag"} onOpen={props.onOpen} />
+          </Show>
+          <Show when={agents().total}>
+            <ProgressItem target="subagents" progress={agents()} unconfirmed={!props.snapshot || props.agentsUnconfirmed || props.unconfirmed}
+              open={props.activeTab === "subagents"} onOpen={props.onOpen} />
+          </Show>
+        </div>
+      </Portal>}
+    </Show>
+    <div ref={element => { root = element }} class="conversation-work" data-quiet={props.focused || undefined}>
       <ConversationActivity {...props} />
       <div class="work-context">
         <Show when={props.goal}>{(goal) =>
@@ -157,5 +190,5 @@ export function ConversationWork(props: ConversationActivityProps & {
         </Show>
       </div>
     </div>
-  )
+  </>
 }

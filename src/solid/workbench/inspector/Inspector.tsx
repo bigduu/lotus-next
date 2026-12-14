@@ -16,6 +16,7 @@ import { Button } from "../../ui/button"
 import { ActorSnapshotPanel } from "./ActorSnapshotPanel"
 import { createManagedNavigation } from "./createManagedNavigation"
 import { GoalSection } from "./GoalSection"
+import type { SessionFeaturePage, SessionFeatureTools } from "../../chat/status/sessionFeatures"
 import { Organization, type OrganizationActions } from "./Organization"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
 import { SessionMetricsDetails } from "./SessionMetricsDetails"
@@ -25,7 +26,8 @@ import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDe
 export interface InspectorProps extends OrganizationActions {
   sessionId: string | null
   open: boolean
-  goalRequest?: object
+  featureTools?: SessionFeatureTools
+  goalRequest?: { section: SessionFeaturePage | "usage" }
   usageRequest?: object
   onClose?: () => void
   workspace?: string | null
@@ -152,7 +154,10 @@ function InspectorContent(props: InspectorProps) {
             onClick={() => props.onEditWorkspace?.()}><Pencil aria-hidden="true" /></button>
         </Show>
       </section>
-      <Show when={sessionId()} keyed>{(id) => <GoalSection request={props.goalRequest} sessionId={id} goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}</Show>
+      <Show when={sessionId() && props.featureTools?.sessionId === sessionId() && sessionId()} keyed>{id =>
+        <GoalSection request={props.goalRequest} sessionId={id} tools={props.featureTools!}
+          goldConfig={config()?.goldConfig} goalState={config()?.goalState} />}
+      </Show>
       <Show when={tasks().length || evaluation()?.isEvaluating || evaluationReason()}>
         <section class="inspector-row">
           <h3>

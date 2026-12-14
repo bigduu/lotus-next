@@ -94,7 +94,8 @@ vi.mock("./SessionRow", () => ({
     const descriptionId = createUniqueId()
     const description = () => props.running ? "运行中" : props.unread ? "未读消息" : undefined
     return (
-      <div data-session={props.priority ? undefined : props.chat.id} data-active={String(props.active)}>
+      <div data-session={props.priority || props.pinnedShortcut ? undefined : props.chat.id}
+        data-sidebar-pinned-session={props.pinnedShortcut ? props.chat.id : undefined} data-active={String(props.active)}>
         <button data-sidebar-session-shortcut={props.priority ? props.chat.id : undefined}
           aria-describedby={description() ? descriptionId : undefined} onClick={props.onSelect}>
           <Show when={props.running}><span data-session-running="" /></Show>
@@ -346,18 +347,20 @@ describe("Sidebar session priority", () => {
 describe("Sidebar date disclosures", () => {
   it("shows five populated dates plus pinned and counts all older root sessions", () => {
     render({ chats: [...props.chats, chat("pinned", -30, { pinned: true }), chat("old-second", -1), chat("child", -2, { parentSessionId: "day-0" })] })
-    expect(container.querySelectorAll("[data-session]")).toHaveLength(6)
-    expect(row("pinned")).not.toBeNull()
+    expect(container.querySelectorAll("[data-session]")).toHaveLength(5)
+    expect(container.querySelector('[data-sidebar-pinned-session="pinned"]')).not.toBeNull()
+    expect(row("pinned")).toBeNull()
     expect(row("day-4")).not.toBeNull()
     expect(row("day-5")).toBeNull()
     expect(row("child")).toBeNull()
     const older = button("更早")
-    expect(older.textContent).toBe("更早2 天 · 3 个会话")
+    expect(older.textContent).toBe("更早3 天 · 4 个会话")
     expect(older.getAttribute("aria-expanded")).toBe("false")
     expect(document.getElementById(older.getAttribute("aria-controls")!)?.hidden).toBe(true)
     click("更早")
     expect(row("day-5")).not.toBeNull()
     expect(row("old-second")).not.toBeNull()
+    expect(row("pinned")).not.toBeNull()
     expect(row("child")).toBeNull()
     expect(older.getAttribute("aria-expanded")).toBe("true")
     click("更早")
@@ -807,6 +810,24 @@ describe("Sidebar project grouping", () => {
     expect(row("p-session-80")?.getAttribute("data-active")).toBe("true")
     expect(container.querySelectorAll("[data-session]")).toHaveLength(81)
     expect(container.textContent).toContain("展开 39 个")
+  })
+
+  it("reserves exact titles and IDs in one page across Projects, including after clearing", () => {
+    const chats = Array.from({ length: 70 }, (_, index) => projectChat(`prefix-${index}`, "p1", {
+      title: `Investigation ${index}`, createdAt: 100000 - index,
+    }))
+    render({ chats: [...chats, projectChat("exact", "p2", { title: "Investigation", createdAt: 2 }),
+      projectChat("investigation", "p2", { title: "Other", createdAt: 1 })] })
+    run(() => buttonByLabel("切换为项目视图").click())
+    search(" INVESTIGATION ")
+    expect(renderedSessions(container)).toHaveLength(50)
+    expect(row("exact")).not.toBeNull()
+    expect(row("investigation")).not.toBeNull()
+    click("显示更多结果")
+    expect(renderedSessions(container)).toHaveLength(72)
+    search("")
+    search("investigation")
+    expect(renderedSessions(container)).toHaveLength(50)
   })
 
   it("reveals all matching sessions during search in project mode", () => {
@@ -1358,7 +1379,7 @@ describe("Sidebar session ordering", () => {
 
     const stored = parseSessionOrder(localStorage.getItem(SESSION_ORDER_STORAGE_KEY))
     expect(stored.activity.elsewhere).toBe(1_700_000_000_000)
-    expect(stored.ranks.elsewhere).toBeGreaterThan(0)
+    expect(stored.ranks.elsewhere).toBeUndefined()
     expect(snapshots.p1.sidebar!.session_sections.second).toBe(lotusA)
   })
 
@@ -1388,7 +1409,7 @@ describe("Sidebar session ordering", () => {
     })
     // While the move is pending, the user writes into the destination's last row,
     // which promotes it above the row the drop is anchored to.
-    run(() => { recordSessionUserInput("second", 1_700_000_100_000) })
+    run(() => { recordSessionUserInput("second", new Date(2026, 8, 5, 13).getTime()) })
 
     await settle(async () => { await confirm() })
     await settle(async () => { await moved })
