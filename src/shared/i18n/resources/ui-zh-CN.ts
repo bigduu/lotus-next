@@ -987,6 +987,7 @@ export const uiZhCn = {
   "template_session_review_prefill": "请帮我回顾最近的会话，总结关键决定、结果和需要跟进的事项。",
   "home_templates": "任务模板",
   "home_history": "继续会话",
+  "draft_lost_on_reload": "刷新或关闭页面会丢失此草稿。",
   "home_draft_hint": "描述任务，或粘贴内容…",
   "task_map_find": "按名称定位任务",
   "conversation_focus": "专注对话",
