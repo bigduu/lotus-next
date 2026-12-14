@@ -121,7 +121,17 @@ LOTUS_REAL_CHAT_BINARY=/absolute/path/to/bamboo \
 ```
 
 The binary-backed pair also checks reading position through local JSONL completion.
-See the [streaming profile](evidence/local-stream-reading.md) for the paced Markdown
-and plain-text comparison.
+With the same binary and revision exported, compare paced Markdown and plain text
+in a 390 × 844 viewport with 4× CPU slowdown. Run this after the regular checks.
+
+```sh
+LOTUS_PROFILE_READING=1 npx playwright test --config=playwright.chat-pair.config.ts -g 'local JSONL stream'
+```
+
+Each case writes `reading.trace.json` and `reading.json` under
+`test-results-real-bamboo-local-pair`. Open the trace in Chromium’s Performance
+panel. Compare Long Tasks before and after the wheel mark and inspect the task
+containing the committed mark. The JSON summary includes event delivery delays
+in milliseconds. Save both reports before running the suite again.
 
 [Published artifact configuration](../scripts/published-real-bamboo-acceptance.mjs) · [Delivery](delivery.md)
