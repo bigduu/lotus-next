@@ -6,6 +6,7 @@ import { tokenBudgetRevision } from "@shared/store/appStore/slices/tokenBudgetSl
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { createExternalSnapshot } from "../../chat/snapshots"
 import { createUiLocale, createUiText } from "../../shell/uiText"
+import { EarlierVersion, SummaryReview, VersionLabel } from "./SummaryReview"
 import { Button } from "../../ui/button"
 
 const strategies = {
@@ -119,6 +120,7 @@ function HistoryBody(props: Props) {
     <Show when={history()}>{data => <>
       <Show when={data().current}>{current => (
         <div class="space-y-2">
+          <VersionLabel info={current().info} />
           <div class="text-muted-foreground">{date(current().updated_at)} · {current().tokens} tokens</div>
           <Show when={draft() !== null} fallback={<>
             <p class="max-h-48 overflow-auto whitespace-pre-wrap select-text">{current().content}</p>
@@ -137,17 +139,13 @@ function HistoryBody(props: Props) {
         </div>
       )}</Show>
       <Show when={draft() === null}>
-        <Show when={data().versions.length > 0}>
+        <Show when={data().versions.length > 0 && data().current}>{current =>
           <details><summary class="cursor-pointer">{text("summary_history_earlier")}</summary>
-            <For each={data().versions}>{item => <div class="mt-2 space-y-1">
-              <div class="text-muted-foreground">{date(item.updated_at)}</div>
-              <p class="max-h-36 overflow-auto whitespace-pre-wrap select-text">{item.content}</p>
-              <Show when={data().capabilities.restore}>
-                <Button variant="outline" size="sm" disabled={locked()} onClick={() => void submit({ action: "restore", version: item.version })}>{text("summary_history_restore")}</Button>
-              </Show>
-            </div>}</For>
+            <For each={data().versions}>{item => <EarlierVersion item={item} current={current()} locked={locked()}
+              restore={data().capabilities.restore ? () => void submit({ action: "restore", version: item.version }) : undefined} />
+            }</For>
           </details>
-        </Show>
+        }</Show>
         <Show when={!data().events.length}><p>{text("summary_history_empty")}</p></Show>
         <For each={data().events} keyed={event => event.id}>{(event, index) => (
           <details class="border-t pt-2" open={index() === 0}>
@@ -155,6 +153,8 @@ function HistoryBody(props: Props) {
             <div class="my-2 text-muted-foreground">{text("summary_history_stats", {
               count: event().messages, input: event().source_tokens, output: event().summary_tokens, time: event().latency_ms,
             })}</div>
+            <SummaryReview event={event()} disabled={saving() || loading() || failed()}
+              reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
             <Show when={event().first} fallback={<p>{text("summary_history_stats_only")}</p>}>
               <For each={event().parts}>{(part, number) => (
                 <div class="my-1 space-y-1 rounded bg-muted p-2">

@@ -101,3 +101,25 @@ it("does not replay stale recovery operations or accept a mismatched response", 
   expect(mock.postOnce).toHaveBeenCalledOnce()
   expect(mock.postOnce.mock.calls[0].slice(0, 2)).toEqual(["sessions/fixture%2Fsession/compact/history", { ...action, revision: "v1" }])
 })
+
+it("rejects invalid version metadata, negative projections and impossible quality counters", async () => {
+  const at = "2026-10-12T12:03:00Z"
+  const current = { content: "edited", tokens: 2, updated_at: at, info: { number: 2, origin: "edited" } }
+  const event = { id: "pass", strategy: "summary", messages: 2, first: null, last: null, created_at: at,
+    source_tokens: 22, summary_tokens: 4, latency_ms: 99, parts: [], projection: { before: 500, after: 400 },
+    quality: { retained: 1, recovered: 0, missing: 0, sources: 1, notes: 0, ambiguous: 0, redirected: 0, generated_tokens: 4,
+      examples: [{ source: "1", code: "KEEP-5", outcome: "retained" }] } }
+  const record = { session_id: sessionId, revision: "v2", current, events: [event], versions: [], sources: [], capabilities: {} }
+  const signal = new AbortController().signal
+  mock.getOnce.mockResolvedValueOnce(record)
+  await expect(agentClient.getCompactionHistory(sessionId, signal)).resolves.toEqual(record)
+  for (const change of [
+    { current: { ...current, info: { number: 2, origin: "restored", restored_from: 3 } } },
+    { events: [{ ...event, projection: { before: -5, after: 42 } }] },
+    { events: [{ ...event, quality: { ...event.quality, retained: 9 } }] },
+    { events: [{ ...event, quality: { ...event.quality, examples: [{}] } }] },
+  ]) {
+    mock.getOnce.mockResolvedValueOnce({ ...record, ...change })
+    await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
+  }
+})

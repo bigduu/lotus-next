@@ -229,14 +229,34 @@ export type HistoryChange =
   | { action: "restore"; version: number }
   | { action: "reopen" };
 
+export interface SummaryVersionInfo {
+  number: number;
+  origin: "generated" | "exact" | "restored" | "edited" | "rebuilt";
+  restored_from?: number;
+}
+
+export interface SummaryQuality {
+  sources: number;
+  retained: number;
+  recovered: number;
+  missing: number;
+  redirected: number;
+  ambiguous: number;
+  notes: number;
+  generated_tokens: number;
+  examples: Array<{ source: string; code: string; outcome: "retained" | "recovered" | "missing" }>;
+}
+
 export interface CompactionHistory {
   session_id: string;
   revision: string;
-  current: { content: string; tokens: number; updated_at: string } | null;
+  current: { content: string; tokens: number; updated_at: string; info?: SummaryVersionInfo | null } | null;
   capabilities: Partial<Record<HistoryChange["action"], boolean>>;
-  versions: Array<{ content: string; updated_at: string; version: number }>;
+  versions: Array<{ content: string; updated_at: string; version: number; info?: SummaryVersionInfo | null; tokens?: number }>;
   events: Array<{
     id: string; created_at: string; strategy: CompactionStrategy; messages: number;
+    projection?: { before: number; after: number } | null;
+    quality?: SummaryQuality | null;
     first: string | null; last: string | null; source_tokens: number; summary_tokens: number; latency_ms: number;
     parts: Array<{ first: string; last: string; key: string; tokens: number; reused: boolean }>;
   }>;
@@ -249,12 +269,22 @@ function readHistory(value: unknown, id: string): CompactionHistory {
   const data = value as CompactionHistory;
   const string = (v: unknown) => typeof v === "string" && v.length > 0;
   const date = (v: string) => string(v) && Number.isFinite(Date.parse(v));
+  const count = (v: number) => Number.isSafeInteger(v) && v >= 0 && v <= 0xffffffff;
+  const version = (v?: SummaryVersionInfo | null) => v == null || (count(v.number) && v.number > 0
+    && ["generated", "exact", "restored", "edited", "rebuilt"].includes(v.origin)
+    && (v.restored_from === undefined || (v.origin === "restored" && count(v.restored_from) && v.restored_from > 0 && v.restored_from < v.number)));
+  const quality = (q?: SummaryQuality | null) => q == null || (
+    [q.sources, q.retained, q.recovered, q.missing, q.redirected, q.ambiguous, q.notes, q.generated_tokens].every(count)
+    && q.sources > 0 && q.sources <= 128 && q.retained + q.recovered + q.missing <= q.sources * 8
+    && Array.isArray(q.examples) && q.examples.length <= 12
+    && q.examples.every(x => string(x?.source) && string(x.code) && ["retained", "recovered", "missing"].includes(x.outcome)));
   if (data?.session_id === id && string(data.revision) && data.capabilities
     && typeof data.capabilities === "object" && Object.values(data.capabilities).every(v => typeof v === "boolean")
-    && (data.current === null || (string(data.current?.content) && nonnegativeFinite(data.current.tokens) && date(data.current.updated_at)))
+    && (data.current === null || (string(data.current?.content) && nonnegativeFinite(data.current.tokens) && date(data.current.updated_at) && version(data.current.info)))
     && Array.isArray(data.versions) && data.versions.every(v => string(v?.content) && date(v.updated_at)
-      && Number.isSafeInteger(v.version) && v.version >= 0)
+      && Number.isSafeInteger(v.version) && v.version >= 0 && version(v.info) && (v.tokens === undefined || count(v.tokens)))
     && Array.isArray(data.events) && data.events.every(e => string(e?.id) && date(e.created_at) && isCompactionStrategy(e.strategy)
+      && (e.projection == null || (count(e.projection.before) && count(e.projection.after))) && quality(e.quality)
       && [e.messages, e.source_tokens, e.summary_tokens, e.latency_ms].every(nonnegativeFinite)
       && [e.first, e.last].every(v => v === null || string(v)) && Array.isArray(e.parts)
       && e.parts.every(p => [p?.key, p?.first, p?.last].every(string) && nonnegativeFinite(p.tokens) && typeof p.reused === "boolean"))

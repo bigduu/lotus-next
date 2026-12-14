@@ -898,10 +898,18 @@ test("summary history edits preserve the composer and use a fresh revision", asy
     }
     reads++
     return route.fulfill({ json: {
-      session_id: primary, revision, current: { content, tokens: 10, updated_at: at },
-      capabilities: { pin: true, edit: true, reopen: true, rebuild: true },
-      versions: [], sources: [{ id: "fixture-history-" + primary, role: "user", preview: "Synthetic context feedback acceptance", truncated: false, pinned: false, can_pin: true, event: "event-1" }],
+      session_id: primary, revision, current: { content, tokens: revision === "initial" ? 10 : 6, updated_at: at,
+        info: revision === "initial" ? { number: 1, origin: "generated" } : { number: 2, origin: "edited" } },
+      capabilities: { pin: true, edit: true, reopen: true, rebuild: true, restore: true },
+      versions: revision === "initial" ? [] : [{ content: "Release pending review", tokens: 10, updated_at: at, version: 0, info: { number: 1, origin: "generated" } }],
+      sources: [{ id: "fixture-history-" + primary, role: "user", preview: "Synthetic context feedback acceptance", truncated: false, pinned: false, can_pin: true, event: "event-1" }],
       events: [{ id: "event-1", strategy: "summary", created_at: at, first: "msg-1", last: "msg-9", messages: 9,
+        projection: { before: 5120, after: 2000 },
+        quality: { sources: 5, retained: 3, recovered: 1, missing: 1, redirected: 2, ambiguous: 1, notes: 1, generated_tokens: 7,
+          examples: [
+            { source: "fixture-history-" + primary, code: "CEDAR-713", outcome: "missing" },
+            { source: "fixture-history-" + primary, code: "AZURE-517", outcome: "recovered" },
+          ] },
         source_tokens: 3500, summary_tokens: 10, latency_ms: 1300, parts: [
           { first: "msg-1", last: "msg-5", tokens: 2500, reused: true, key: "part-1" },
           { first: "msg-6", last: "msg-9", tokens: 1000, reused: false, key: "part-2" },
@@ -928,8 +936,24 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await expect(panel.getByText("Review complete")).toBeVisible()
   await expect(panel.getByText(f.copy("summary_history_unsaved"))).toHaveCount(0)
   expect(reads).toBe(2)
-  const reveal = panel.getByRole("button", { name: f.copy("summary_history_reveal"), exact: true })
-  if (!await reveal.isVisible()) await panel.getByText(f.copy("summary_history_sources"), { exact: true }).click()
+  await expect(panel.locator("[data-summary-projection]")).toContainText("3,120")
+  await expect(panel.locator("[data-summary-quality]")).toContainText(f.copy("summary_check_missing") + " 1")
+  await expect(panel).toContainText("v2")
+  await panel.getByText(f.copy("summary_history_earlier"), { exact: true }).click()
+  await panel.getByRole("button", { name: f.copy("summary_diff_show") }).click()
+  const diff = panel.locator("[data-summary-diff]")
+  await expect(diff).toContainText("-4 tokens")
+  await expect(diff.locator('[data-change="removed"]')).toContainText("Release pending review")
+  await expect(diff.locator('[data-change="added"]')).toContainText("Review complete")
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
+  await page.screenshot({ path: info.outputPath("versions.png") })
+  const examples = panel.locator("[data-summary-examples]")
+  await examples.locator("summary").click()
+  await expect(examples.getByText("AZURE-517")).toBeVisible()
+  await panel.locator("[data-summary-review]").evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("quality.png") })
+  const reveal = examples.getByText("AZURE-517").locator("../..").getByRole("button", { name: f.copy("summary_history_reveal"), exact: true })
   await reveal.click()
   await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
   if (!f.phone) await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()

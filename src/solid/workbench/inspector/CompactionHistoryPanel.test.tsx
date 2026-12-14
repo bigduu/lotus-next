@@ -89,3 +89,47 @@ it("keeps a failed edit visible and fences writes until reloading", async () => 
   await visible("无法确认最新状态")
   expect(write).toHaveBeenLastCalledWith("a", "rev-new", { action: "edit", content: "correction" })
 })
+
+it("previews a version before restoring by its fenced slot and keeps generation metrics separate", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const record = history("a")
+  const at = record.current!.updated_at
+  record.current!.info = { number: 9, origin: "restored", restored_from: 6 }
+  record.versions.push({ version: 0, updated_at: at, tokens: 52, info: { number: 8, origin: "edited" }, content: "<b>old</b>" })
+  record.capabilities.restore = true
+  record.events.push({ id: "pass", created_at: at, strategy: "summary", messages: 3, first: "1", last: "3",
+    source_tokens: 800, summary_tokens: 30, latency_ms: 200, parts: [], projection: { before: 460, after: 500 },
+    quality: { sources: 2, retained: 0, recovered: 0, missing: 0, redirected: 1, ambiguous: 2, notes: 0, generated_tokens: 28, examples: [] } })
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValue(record)
+  const write = vi.spyOn(agentClient, "changeCompactionHistory").mockRejectedValue(new Error("stale"))
+  mount()
+  open()
+  await visible("v9 · 恢复自 v6")
+  expect(host.textContent).toContain("预计请求增加 40 tokens")
+  expect(host.textContent).toContain("未发现可核对的编号")
+  expect(host.textContent).toContain("引用修正 1 · 待核实 2")
+  expect(host.textContent).not.toContain("恢复此版本")
+  const button = (name: string) => Array.from(host.querySelectorAll("button")).find(node => node.textContent === name)!
+  button("与当前版对比").click()
+  await visible("-12 tokens")
+  expect(host.querySelector("[data-change=removed]")?.textContent).toContain("<b>old</b>")
+  expect(host.querySelector("[data-summary-diff] b")).toBeNull()
+  expect(write).not.toHaveBeenCalled()
+  button("恢复此版本").click()
+  await visible("无法确认最新状态")
+  expect(write).toHaveBeenCalledWith("a", "rev-a", { action: "restore", version: 0 })
+  expect(button("恢复此版本").disabled).toBe(true)
+})
+
+it("never infers request savings or quality from an old summary size", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const record = history("a")
+  record.events.push({ id: "pass", created_at: record.current!.updated_at, strategy: "summary", messages: 3,
+    first: null, last: null, source_tokens: 800, summary_tokens: 30, latency_ms: 200, parts: [] })
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValue(record)
+  mount()
+  open()
+  await visible("没有生成时的校验记录")
+  expect(host.textContent).toContain("未记录压缩前后的请求用量")
+  expect(host.textContent).not.toContain("770")
+})
