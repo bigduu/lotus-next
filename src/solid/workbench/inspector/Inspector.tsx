@@ -99,10 +99,11 @@ function InspectorContent(props: InspectorProps) {
   ))
   const fileSummary = createMemo(() => summarizeSessionFileChangeGroups(groups()))
   const canReviewSubagents = () => Boolean(props.onOpenReview && chat()?.kind === "root" && descendants())
-  createEffect(() => {
+  const actorSessionId = () => {
     const session = chat()
-    return props.open && session && !session.localTextChat ? sessionId() : null
-  }, (id) => {
+    return session && !session.localTextChat ? sessionId() : null
+  }
+  createEffect(actorSessionId, (id) => {
     if (id) void appStore.getState().loadTaskList(id).catch(() => {})
   })
 
@@ -240,7 +241,7 @@ function InspectorContent(props: InspectorProps) {
           </Show>
         </section>
       </Show>
-      <Show when={!isSupervisor() && JSON.stringify([sessionId(), rootId()])} keyed>
+      <Show when={!isSupervisor() && actorSessionId() && JSON.stringify([sessionId(), rootId()])} keyed>
         {(_scope) => <Actors active />}
       </Show>
       <Show when={sessionId()}>{(id) => (

@@ -315,7 +315,7 @@ test("a delayed refusal does not take focus from the replacement chat", async ({
   expect(state.runtime.pageErrors).toEqual([])
 })
 
-test("only the confirmed local transport skips Actor controls and background reads", async ({ page }) => {
+test("only the confirmed local transport skips Actor controls and background reads", async ({ page }, info) => {
   // The ID alone is insufficient. A negotiated send may still start an Actor.
   const sessionId = "local-chat-26c5e353-50ee-4073-ba40-039fb5cd8857"
   const created = "2026-12-01T12:00:00Z"
@@ -364,6 +364,24 @@ test("only the confirmed local transport skips Actor controls and background rea
   await page.reload()
   await expect(toolbar).toContainText("权限固定")
   await expect(toolbar).toContainText("服务器已确认普通模式")
+  if (info.project.name === "desktop-chromium") {
+    await page.route(`**/api/v1/sessions/${sessionId}/orchestration`, route => {
+      if (local) requests.push("orchestration")
+      return route.fulfill({ status: 404, json: {} })
+    })
+    const toggle = page.locator('button[aria-controls="right-workbench"]')
+    await toggle.click()
+    const workbench = page.locator("#right-workbench")
+    const tab = workbench.getByRole("tab", { name: "检查器", exact: true })
+    if (await tab.count()) await tab.click()
+    else {
+      await workbench.getByRole("button", { name: "打开工作面板标签页" }).click()
+      await workbench.getByRole("menuitem", { name: "检查器", exact: true }).click()
+    }
+    await expect(workbench.locator("[data-organization]")).toBeVisible()
+    await expect(workbench.locator("[data-actor-snapshot-panel]")).toHaveCount(0)
+    await toggle.click()
+  }
   expect(requests).toEqual([])
 
   local = false
