@@ -572,7 +572,17 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
   const [navigationOverride, setNavigationOverride] = createSignal(false)
   createEffect(shareVisit, () => { setNavigationOverride(false) })
-  const yielding = () => !!shareVisit() && !navigationOverride()
+  // Use the preferred width even when the sidebar is temporarily hidden.
+  // End the split when this visit or the constrained layout ends.
+  const splitCandidate = createMemo(() => {
+    if (!workbenchVisible() || mobileSidebar() || sidebarCollapsed()) return null
+    const width = containerWidth()
+    return getWorkbenchMaxWidth(width, sidebarWidth.width()) < MIN_WORKBENCH_WIDTH &&
+      getWorkbenchMaxWidth(width, 0) >= MIN_WORKBENCH_WIDTH ? sessionView() : null
+  })
+  const [splitVisit, setSplitVisit] = createSignal<ReturnType<typeof sessionView> | null>(null)
+  createEffect(splitCandidate, candidate => { if (!candidate) setSplitVisit(null) })
+  const yielding = () => (!!shareVisit() && !navigationOverride()) || (!!splitVisit() && splitVisit() === splitCandidate())
   const sidebarHidden = () => sidebarCollapsed() || focused() || yielding()
   const desktopSidebar = () => !mobileSidebar() && !sidebarHidden()
   let sidebarLauncher: HTMLButtonElement | undefined
@@ -1701,6 +1711,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         workbench={<Show when={!activeDiscussion() && (workbenchState().open || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
           <Errored fallback={failedWorkbench}><Loading fallback={<aside id="right-workbench" hidden />}>
             <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={expanded()}
+              onShowBesideChat={splitCandidate() && !docked() && !expanded() ? () => setSplitVisit(splitCandidate()) : undefined}
               onToggleExpanded={expansionScope() && visibleWorkbenchTab() !== "task-dag" ? toggleExpanded : undefined}
               pageVisible={!settingsOpen() && !projectWork()} width="100%"
               environmentAction={<Show when={canSwitchToEnvironment() && !docked()}>
