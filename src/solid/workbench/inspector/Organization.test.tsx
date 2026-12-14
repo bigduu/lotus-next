@@ -312,7 +312,8 @@ it("keeps same-number GitLab instances and the GitHub PR visible and explains mi
     delivery_v3: { id: "third", revision: 1, source: { provider: "github" as const } } }
   const result = item.delivery!
   vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: { ...result, request: pr },
-    delivery_targets: [{ ...result, request: active }, { ...result, request: second,
+    delivery_targets: [{ ...result, request: active, observed_at: "2026-12-12T10:00:00Z",
+      evidence: { "1": { detail: "pipeline_revision_unproven" } } }, { ...result, request: second,
       evidence: { "1": { detail: "approval_revision_unproven" } }, observations: ["satisfied", "unavailable"] },
     { ...result, request: pr }],
     wait: { reason: "conditions", waited_on: ["17"], elapsed_seconds: 4, until: active } })
@@ -325,6 +326,8 @@ it("keeps same-number GitLab instances and the GitHub PR visible and explains mi
   expect(area.textContent).toContain("MR !17")
   expect(area.textContent).toContain("PR #17")
   expect(area.textContent).toContain("No approval tied to this commit")
+  expect(area.textContent).toContain("Cannot link this pipeline to the requested commit")
+  expect(area.textContent).toContain("Last observation")
   await changeLocale("zh-CN")
   await settle()
   expect(area.textContent).toContain("合并 MR")

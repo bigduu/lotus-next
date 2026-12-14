@@ -149,13 +149,14 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     const active = wait()?.until
     const { last_wait: last, delivery, delivery_targets: targets } = data()
     const groups: { source: string, request: Until, observations: string[], receipt?: Receipt }[] = []
-    if (active) groups.push({ source: "active", request: active, observations: [] as string[] })
+    const activeReceipt = active?.delivery_task ? targets?.find(row => sameDelivery(active, row.request)) : undefined
+    if (active) groups.push({ source: "active", request: active, observations: [], receipt: activeReceipt })
     if (!active && last && (!delivery || last.request.delivery === false))
       groups.push({ source: "last", request: last.request, observations: last.observations })
     if (delivery && !delivery.request.delivery_task && (!active || active.delivery_task))
       groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations })
     for (const [index, target] of (targets ?? []).entries()) {
-      if (active?.delivery_task && sameDelivery(active, target.request)) continue
+      if (target === activeReceipt) continue
       groups.push({ source: "target-" + index, request: target.request, observations: target.observations, receipt: target })
     }
     const order = new Map(groups.map(({ request }) => [request.delivery_task, 0]))
