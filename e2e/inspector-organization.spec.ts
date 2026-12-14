@@ -58,7 +58,15 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
     action, allowed: i < 2 || i === 4, reason: null, responsible: i === 2 ? "authorized_session_user" : i === 3 ? "worker" : "project_manager",
     reference: "target-" + i, expires_at: new Date(Date.now() + 120000).toISOString(),
   }))
-  await page.route("**/api/v1/sessions/all-surface-session/orchestration", route => route.fulfill({ json: {
+  await page.route("**/api/v1/sessions/all-surface-session/orchestration*", route => route.fulfill({ json: {
+    process_v1: scoped ? { revision: "7", total: 2, valid: true, created_at: at, steps: [
+      { id: "index", group: false, ready: true, parent: null, depends_on: [], status: "pending", completed: false, held_by: null, phase: "execution", criteria: 0, evidence: 0 },
+      { id: "review", group: false, ready: false, parent: null, depends_on: ["index"], status: "pending", completed: false, held_by: null, phase: "verification", criteria: 2, evidence: 0 },
+    ] } : undefined,
+    review_outline: route.request().url().endsWith("?review_outline=true") ? { review_only: true, steps: [
+      { step: 1, parent: null, after: [], phase: "execution", criteria_to_define: 0 },
+      { step: 2, parent: null, after: [1], phase: "verification", criteria_to_define: 2 },
+    ] } : undefined,
     scoped_actions_v2: scoped ? { project_id: project.id,
       items: actions.map((a, i) => i === 2 && replaced ? { ...a, reference: "different" } : a) } : undefined,
     session_id: manager, created_at: at, ready: ["index"], blocked: [{ id: "review", reason: "dependency", waiting_on: ["migration"] }],
@@ -84,6 +92,13 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
   await expect(orchestration).toContainText("migration")
   await expect(orchestration).not.toContainText("b".repeat(24))
   if (scoped) {
+    const plan = orchestration.locator("[data-process-plan]")
+    await plan.locator("summary").click()
+    await expect(plan).toContainText("计划 v7")
+    await plan.getByRole("button", { name: "预览可复用流程" }).click()
+    await expect(plan.locator("textarea")).toHaveValue(/criteria_to_define/)
+    await expect(plan.locator("textarea")).not.toHaveValue(/index|review_passed|gitlab/)
+    await plan.locator("summary").click()
     await expect(orchestration.locator("[data-delivery-target]")).toHaveCount(2)
     await expect(orchestration).toContainText("MR !42")
     await expect(orchestration).toContainText("git.example:8443/git")
