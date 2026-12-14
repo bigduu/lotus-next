@@ -4,6 +4,9 @@ import { currentPermission, exhaustedHistory, exhaustedMarker, legacyProgressQue
   legacyQuestionText, pairedProgressHistory, progressAt as at, progressSessionId as sid, unfinishedSummary } from "../src/test/fixtures/observationProgress.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
+const clarification = (page: Page) =>
+  page.getByRole("article", { name: "Your confirmation is needed", exact: true })
+
 type Phase = "running" | "exhausted" | "legacy" | "permission"
 async function prepare(page: Page, initial: Phase) {
   await page.addInitScript((id) => {
@@ -74,7 +77,7 @@ async function prepare(page: Page, initial: Phase) {
   }
 }
 
-test("#2016 new feedback has no pending dialog and exhaustion renders one honest ordinary summary", async ({ page }, info) => {
+test("#2016 new feedback has no pending question and exhaustion renders one honest ordinary summary", async ({ page }, info) => {
   const f = await prepare(page, "running")
   await expect.poll(() => f.channels.has(`agent.${sid}`)).toBe(true)
   const stop = page.getByRole("button", { name: "Stop generation", exact: true })
@@ -84,6 +87,7 @@ test("#2016 new feedback has no pending dialog and exhaustion renders one honest
     f.emit({ type: "tool_complete", tool_call_id: `read-${index}`, result: { success: true, result: "Unchanged fixture evidence" } })
   }
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(clarification(page)).toHaveCount(0)
   expect(f.writes).toEqual([])
   f.exhaust()
   f.emit({ type: "session_history_committed", session_id: sid })
@@ -94,6 +98,7 @@ test("#2016 new feedback has no pending dialog and exhaustion renders one honest
   await expect(page.getByText(unfinishedSummary, { exact: true })).toHaveCount(1)
   await expect(stop).toBeHidden()
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(clarification(page)).toHaveCount(0)
   // The finished turn folds its evidence rounds behind one divider; the
   // summary stays in reading flow. Open the fold, then the process layer.
   const divider = page.locator("[data-turn-toggle]")
@@ -109,26 +114,26 @@ test("#2016 new feedback has no pending dialog and exhaustion renders one honest
 for (const answer of ["Continue", "Stop", "Inspect different evidence"]) {
   test(`#2016 persisted progress question waits for explicit ${answer} and sends the guarded identity once`, async ({ page }, info) => {
     const f = await prepare(page, "legacy")
-    const dialog = page.getByRole("dialog")
-    await expect(dialog).toBeVisible()
-    await expect(dialog).toContainText(legacyQuestionText)
-    await expect(dialog.getByRole("button", { name: "Continue", exact: true })).toBeVisible()
-    await expect(dialog.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
+    const card = clarification(page)
+    await expect(card).toBeVisible()
+    await expect(card).toContainText(legacyQuestionText)
+    await expect(card.getByRole("button", { name: "Continue", exact: true })).toBeVisible()
+    await expect(card.getByRole("button", { name: "Stop", exact: true })).toBeVisible()
     expect(f.writes).toEqual([])
     if (answer === "Continue") await page.screenshot({ path: info.outputPath("persisted-progress-awaits-human.png"), animations: "disabled" })
-    if (answer === "Continue" || answer === "Stop") await dialog.getByRole("button", { name: answer, exact: true }).click()
+    if (answer === "Continue" || answer === "Stop") await card.getByRole("button", { name: answer, exact: true }).click()
     else {
-      await dialog.getByPlaceholder("Or type a custom response…", { exact: true }).fill(answer)
-      await dialog.getByRole("button", { name: "Submit answer", exact: true }).click()
+      await card.getByPlaceholder("Or type a custom response…", { exact: true }).fill(answer)
+      await card.getByRole("button", { name: "Submit answer", exact: true }).click()
     }
-    await expect(dialog).toHaveCount(0)
+    await expect(card).toHaveCount(0)
     expect(f.writes).toEqual([{ path: `/api/v1/respond/${sid}`, body: { response: answer, expected_tool_call_id: legacyQuestionId } }])
     expect(f.observation.pageErrors).toEqual([])
   })
 }
 test("#2016 reconnect reads canonical generation and exhaustion metadata cannot hide a true permission", async ({ page }, info) => {
   const f = await prepare(page, "legacy")
-  await expect(page.getByRole("dialog")).toContainText(legacyQuestionText)
+  await expect(clarification(page)).toContainText(legacyQuestionText)
   expect(f.writes).toEqual([])
   const before = f.pendingReads
   f.setPhase("permission")
@@ -142,6 +147,7 @@ test("#2016 reconnect reads canonical generation and exhaustion metadata cannot 
   await expect(approval.locator("textarea")).toHaveCount(0)
   await expect(approval.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0)
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(clarification(page)).toHaveCount(0)
   await expect(approval).toBeVisible()
   const composer = page.getByRole("textbox", { name: "Messages", exact: true })
   await composer.focus()
@@ -158,6 +164,7 @@ test("#2016 reconnect reads canonical generation and exhaustion metadata cannot 
   await page.reload()
   await expect.poll(() => f.pendingReads).toBeGreaterThan(before + 1)
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(clarification(page)).toHaveCount(0)
   expect(f.writes).toHaveLength(1)
   expect(f.observation.pageErrors).toEqual([])
 })
@@ -167,13 +174,14 @@ test("#2016 in-place socket reconnect replaces stale progress with canonical per
   let navigations = 0
   page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations += 1 })
   const f = await prepare(page, "legacy")
-  await expect(page.getByRole("dialog")).toContainText(legacyQuestionText)
+  await expect(clarification(page)).toContainText(legacyQuestionText)
   const before = f.pendingReads
   f.setPhase("permission")
   await f.disconnect()
   await expect.poll(() => f.connections).toBeGreaterThanOrEqual(2)
   const approval = page.locator("[data-approval-presentation]")
   await expect(approval).toContainText("Canonical permission generation 2")
+  await expect(clarification(page)).toHaveCount(0)
   expect(f.pendingReads).toBeGreaterThan(before)
   expect(f.writes).toEqual([])
   await expect(approval.getByRole("button", { name: "Continue", exact: true })).toHaveCount(0)
@@ -185,6 +193,7 @@ test("#2016 in-place socket reconnect replaces stale progress with canonical per
   await expect.poll(() => f.connections).toBeGreaterThanOrEqual(3)
   await expect.poll(() => f.pendingReads).toBeGreaterThan(confirmedReads)
   await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(clarification(page)).toHaveCount(0)
   await expect(page.getByText(unfinishedSummary, { exact: true })).toBeVisible()
   expect(f.writes).toEqual([])
   expect(navigations).toBe(1)
