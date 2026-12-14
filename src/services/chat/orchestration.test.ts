@@ -35,3 +35,21 @@ it("never verifies an unknown delivery source or an unbound change", async () =>
   expect(await read()).toBeUndefined()
   expect(await read()).toBeUndefined()
 })
+
+it("admits named Host checks and rejects exit-only or caller-selected repository data", async () => {
+  const sample = (kind: string, repository?: string) => {
+    const request = { delivery_task: "export", delivery: true, repository,
+      delivery_v3: { id: "verify", revision: 1, source: { provider: "host" } },
+      conditions: [{ kind, target: "owned-command" }] }
+    const receipt = { request, satisfied: true, timed_out: false, observations: ["satisfied"] }
+    return { session_id: "worker", created_at: "2026-12-14T10:00:00Z", ready: [], blocked: [],
+      delivery_status: "verified", delivery: receipt, delivery_targets: [receipt] }
+  }
+  const valid = sample("process_succeeded")
+  vi.mocked(apiClient.getOnce).mockResolvedValueOnce(valid).mockResolvedValueOnce(sample("process_exited"))
+    .mockResolvedValueOnce(sample("process_succeeded", "example/repo"))
+    .mockResolvedValueOnce({ ...valid, process_v1: { steps: [null] } })
+  const read = () => orchestrationClient.read("worker", new AbortController().signal)
+  expect(await read()).toEqual(valid)
+  for (let i = 0; i < 3; i++) expect(await read()).toBeUndefined()
+})

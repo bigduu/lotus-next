@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { orchestrationClient, sameDelivery, type Until, type Receipt, type Observation, type Orchestration as Snapshot, type WaitRoute } from "@services/chat/orchestration"
 import { liveNavigation, type ScopedAction } from "@services/scopedActions"
 import type { ChatItem } from "@shared/types/chatMessages"
+import { Process } from "./Process"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 
 interface Navigation {
@@ -30,6 +31,7 @@ function requirementTitle(request: Until) {
   const spec = request.delivery_v3
   const source = spec?.source
   const first = request.conditions[0]
+  if (source?.provider === "host") return [request.delivery_task, spec?.id].join(" · ")
   const number = first?.target === "unbound" ? "" : first?.target
   const prefix = source?.provider === "gitlab" ? "GitLab · " + source.instance :
     source?.provider === "ticket" ? "Ticket" : "GitHub"
@@ -175,7 +177,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     const date = Date.parse(wait()?.next_deadline ?? "")
     return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : null
   })
-  const visible = () => actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
+  const visible = () => !!data().process_v1 || actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
   return <Show when={visible()}>
     <div class="min-w-0 space-y-1.5 border-l-2 border-border pl-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
@@ -186,6 +188,9 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <Show when={status() !== "untracked"}>
         <p class="font-medium">{text(status() === "verified" ? "org_verified" : status() === "completed_with_open_loops" ? "org_open" : "org_missing")}</p>
       </Show>
+      <Show when={data().process_v1}>{plan =>
+        <Process plan={plan()} snapshot={data()} />
+      }</Show>
       <Show when={actions().length}>
         <ul class="space-y-1.5">
           <For each={actions()} keyed={item => item.reference}>{item =>
@@ -331,6 +336,8 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
       }
       setSnapshot(data)
       if (data.wait || props.session.isRunning ||
+          data.delivery_targets?.some(row => row.request.delivery_v3?.background && !row.timed_out &&
+            row.observations.includes("pending") && row.observations.every(v => v === "pending" || v === "satisfied")) ||
           data.scoped_actions_v2?.items.some(item => item.action === "wait_for_change" || item.action === "route_input")) timer = setTimeout(read, 15000)
     }
     void read()

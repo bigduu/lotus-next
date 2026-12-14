@@ -374,3 +374,50 @@ it("shows the historical deployment job and leaves an unproven digest open in bo
   expect(area.textContent).toContain("指定部署曾成功")
   expect(area.textContent).toContain("无法核实该部署使用的制品摘要")
 })
+
+it("reviews the selected revision without copying identifiers, evidence, or accepting a changed graph", async () => {
+  const item = delivery("reader")
+  const process_v1 = { revision: "7", total: 1, valid: true, created_at: item.created_at, steps: [
+    { id: "internal-step", parent: null, group: false, ready: false, status: "completed" as const,
+      completed: true, depends_on: [], held_by: null, phase: "verification", criteria: 2, evidence: 3 },
+  ] }
+  const review_outline = { review_only: true, secret: "omitted", steps: [
+    { step: 1, parent: null, after: [], phase: "verification", criteria_to_define: 2, command: "omitted" },
+  ] }
+  const request = { delivery_task: "internal-step", delivery: true,
+    delivery_v3: { id: "check-export", revision: 1, background: true, source: { provider: "host" as const } },
+    conditions: [{ kind: "process_succeeded", target: "owned-command" }] }
+  const receipt = { ...item.delivery!, request, observations: ["pending"] }
+  const row = { ...item, process_v1, delivery: receipt, delivery_targets: [receipt] }
+  const fresh = structuredClone(row)
+  fresh.process_v1.steps[0].evidence++
+  const changed = structuredClone(row)
+  changed.process_v1.steps[0].criteria++
+  vi.mocked(orchestrationClient.read).mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, review_outline })
+    .mockResolvedValueOnce(fresh).mockResolvedValueOnce(changed)
+    .mockResolvedValueOnce({ ...row, process_v1: { ...process_v1, revision: "8" }, review_outline })
+  vi.useFakeTimers()
+  try {
+    dispose = render(() => <Organization session={session("reader")} />, mount())
+    await settle()
+    expect(document.querySelector("[data-delivery-target]")?.textContent).toBe("internal-step · check-export")
+    const area = document.querySelector("[data-process-plan]")!
+    expect(area.textContent).toContain("Reported complete")
+    expect(area.querySelector("textarea")).toBeNull()
+    area.querySelector("button")!.click()
+    await settle()
+    const preview = area.querySelector("textarea")!.value
+    expect(preview).toContain("criteria_to_define")
+    expect(preview).not.toMatch(/internal-step|omitted|owned-command/)
+    await vi.advanceTimersByTimeAsync(15000)
+    await settle()
+    expect(area.querySelector("textarea")?.value).toBe(preview)
+    await vi.advanceTimersByTimeAsync(15000)
+    await settle()
+    expect(area.querySelector("textarea")).toBeNull()
+    area.querySelector("button")!.click()
+    await settle()
+    expect(area.querySelector("textarea")).toBeNull()
+    expect(area.textContent).toContain("plan changed")
+  } finally { vi.useRealTimers() }
+})
