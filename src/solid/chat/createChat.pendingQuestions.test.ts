@@ -303,6 +303,28 @@ describe("Solid typed permission approval", () => {
 })
 
 describe("Solid pending question ownership", () => {
+  it("fences a permission and late GET when the same id is recreated without a navigation", async () => {
+    const pane = await mountPermission()
+    const oldAnswer = pane.chat.answerQuestion
+    const older = deferred<ReturnType<typeof permissionQuestion>>()
+    const fresh = deferred<ReturnType<typeof permissionQuestion>>()
+    getPending().mockReturnValueOnce(older.promise).mockReturnValueOnce(fresh.promise)
+    const read = pane.chat.refreshQuestion()
+    await settleChat(() => {
+      appStore.setState(state => ({
+        chats: state.chats.map(chat => chat.id !== sessionA ? chat : { ...chat, createdAtExact: "2026-10-06T10:00:00.000000001Z" }),
+      }))
+    })
+    expect(pane.chat.pendingQuestion).toBeNull()
+    expect(getPending()).toHaveBeenCalledTimes(3)
+    await settleChat(async () => { older.resolve(permissionQuestion("late")); await read })
+    expect(pane.chat.pendingQuestion).toBeNull()
+    await settleChat(async () => { fresh.resolve(permissionQuestion()); await fresh.promise })
+    expect(pane.chat.pendingQuestion).toEqual(permissionQuestion())
+    await settleChat(async () => { await oldAnswer("allow_once") })
+    expect(submit()).not.toHaveBeenCalled()
+  })
+
   it("discards an earlier GET after a newer canonical question is displayed", async () => {
     const pane = await mountPermission()
     const older = deferred<typeof noQuestion>()

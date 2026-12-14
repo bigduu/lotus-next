@@ -62,6 +62,8 @@ async function installProjectManagerWork(page: Page, entryUrl: string, owner = t
 
   await page.addInitScript((id) => {
     localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+    localStorage.setItem("lotus.sidebar.project-disclosure.v1:project:empty-project", "true")
+    localStorage.setItem("lotus.sidebar.project-disclosure.v1:project:docs-project", "true")
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_next_last_session", id)
   }, owner ? ordinaryId : managerId)

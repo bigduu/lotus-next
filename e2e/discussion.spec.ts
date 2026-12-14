@@ -620,7 +620,10 @@ async function createLocalAgents(page: Page, testInfo: TestInfo, ranked: boolean
     const rows = page.locator(`[data-sidebar-project="${project.id}"] [data-section-id="${section.id}"] [data-sidebar-session]`)
     const order = () => rows.evaluateAll(nodes => nodes.map(node => node.getAttribute("data-sidebar-session")))
     await expect.poll(order).toEqual([lastAgent.session_id, earlier.id])
+    // Reload restores the fixture's unsectioned session. Reopen the other section to verify ordering.
     await page.reload()
+    await page.locator(`[data-sidebar-project="${project.id}"] [data-section-id="${section.id}"]`)
+      .locator('button[aria-expanded="false"]:not([aria-haspopup])').first().click()
     await expect.poll(order).toEqual([lastAgent.session_id, earlier.id])
   }
   expect(observation.pageErrors).toEqual([])

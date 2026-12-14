@@ -63,12 +63,12 @@ for (const scenario of [
       await expect(page.getByTestId("assignment-history")).toContainText("已确认进程停止")
       await expect(panel).toContainText("会话已不存在")
     } else if (scenario.sessionStatus === 200) {
-      await panel.getByRole("button", { name: "打开已核验会话", exact: true }).click()
+      await panel.getByRole("button", { name: "在 Bamboo 打开已核验会话", exact: true }).click()
       await expect.poll(() => sessionReads).toBe(2)
       await expect(page.getByTestId("host-callback-log")).toHaveText(JSON.stringify([{ kind: "open_session", sessionId: assignment.runtime.session_id }]))
     } else {
       await expect(panel).toContainText("无权访问此会话")
-      await expect(panel.getByRole("button", { name: "打开已核验会话", exact: true })).toHaveCount(0)
+      await expect(panel.getByRole("button", { name: "在 Bamboo 打开已核验会话", exact: true })).toHaveCount(0)
     }
     expect(await page.locator("html").evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
     expect(unexpected).toEqual([]); expect(errors).toEqual([])

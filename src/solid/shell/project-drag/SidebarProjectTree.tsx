@@ -38,6 +38,6 @@ export function SidebarProjectTree(props: Omit<SidebarProjectDragProps, "onReady
         <SidebarProjectDrag {...omit(props, "children")} onReady={setBindings} />
       </Loading>
     </Errored>
-    {props.children({ Handle, Target, pending })}
+    {props.children({ Handle, Target, pending, bound: () => !!bindings() })}
   </>
 }
