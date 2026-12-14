@@ -15,7 +15,8 @@
 @source not "./**/*.test.tsx";
 /* Browser assertions and fixtures do not contribute application utilities. */
 @source not "../e2e";
-@source not inline("paused");
+/* Event names, state and inline style keys, unused as class names. */
+@source not inline("paused blur filter transform container");
 
 @custom-variant dark (&:is(.dark *));
 

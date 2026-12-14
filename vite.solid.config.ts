@@ -1,3 +1,4 @@
+import { settingsCss } from "./vite.settings-css.ts"
 import tailwindcss from "@tailwindcss/vite"
 import solid from "@solidjs/vite-plugin"
 import { defineConfig, loadEnv, type ConfigEnv, type Plugin, type UserConfig } from "vite"
@@ -35,7 +36,7 @@ export function configureSolidApplication(
     base: portableArtifactBase,
     cacheDir: application ? undefined : "node_modules/.vite-solid-preview",
     optimizeDeps: { entries },
-    plugins: [solid(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin()],
+    plugins: [solid(), settingsCss(), tailwindcss(), assertSolidRuntime(), bundleOwnershipPlugin()],
     resolve: { alias: sourceAliases },
     server: {
       host: application ? true : "127.0.0.1",
