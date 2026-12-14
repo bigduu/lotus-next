@@ -551,7 +551,7 @@ describe("Solid approval and clarification presentation", () => {
     expect(request()).toBeUndefined()
     expect(childConflict()).toBeDefined()
     expect(chat().executionCompatibility.blocked).toBe(false)
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Parent still needs Human input")
+    expect(document.querySelector("[data-clarification]")?.textContent).toContain("Parent still needs Human input")
     expect(decide).not.toHaveBeenCalled()
     expect(answer).not.toHaveBeenCalled()
     getPending.mockResolvedValue(absent)

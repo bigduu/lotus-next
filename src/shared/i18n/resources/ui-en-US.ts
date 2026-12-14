@@ -2164,6 +2164,7 @@ export const uiEnUs = {
   "allow_once_390dd1fc": "Allow once",
   "deny_once_29b8bbf3": "Deny once",
   "action_approval_required_3bd71c54": "Action approval required",
+  "jump_to_pending_question": "Go to pending question",
   "your_confirmation_is_needed_383ebd59": "Your confirmation is needed",
   "or_type_a_custom_response_ba17604e": "Or type a custom response…",
   "submit_answer_0c1762dd": "Submit answer",

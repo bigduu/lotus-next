@@ -1,13 +1,9 @@
 import { createMemo, createSignal, For, Show, untrack, type Accessor } from "solid-js"
-import type { JSX } from "@solidjs/web"
 import { permissionDecisionFor, permissionOperation } from "@services/chat/permissionDecision"
 import type { PermissionRequest } from "@services/chat/AgentService"
 import type { AssistantToolResultMessage } from "@shared/types/chatMessages"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
-import {
-  ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle,
-} from "../ui/responsive-dialog"
 import { Textarea } from "../ui/textarea"
 import type { createChat, PendingApproval, PendingQuestion } from "./createChat"
 import { ApprovalPresentation } from "./interactions/ApprovalPresentation"
@@ -24,10 +20,10 @@ type OperationDetails = { operation: string; workingDirectory?: string }
 const permissionKey = (request: PermissionRequest) =>
   JSON.stringify(["permission", request.session_id, request.request_id, request.request_generation])
 
-function questionIdentity(sessionId: string | null, question: PendingQuestion): string {
+function questionIdentity(chat: Chat, question: PendingQuestion): string {
   return question.interaction_kind === "permission"
     ? JSON.stringify([permissionKey(question.permission_request), question.permission_request.policy_revision])
-    : JSON.stringify([sessionId, question.interaction_kind, question.tool_call_id])
+    : JSON.stringify([question.interaction_kind, chat.currentSessionId, chat.currentChat?.createdAtExact, question.tool_call_id])
 }
 
 function ApprovalOperation(props: OperationDetails & { text: Text }) {
@@ -142,8 +138,7 @@ function PermissionCard(props: {
   )
 }
 
-function ClarificationDialog(props: {
-  modelPicker?: () => JSX.Element
+function ClarificationCard(props: {
   question: Clarification
   chat: Chat
   text: Text
@@ -153,36 +148,39 @@ function ClarificationDialog(props: {
   const [draft, setDraft] = createSignal("")
   const disabled = () => questionDisabled(props.chat)
   return (
-    <ResponsiveDialog open>
-      <ResponsiveDialogContent dismissable={false} showCloseButton={false} class="p-5">
-        <ResponsiveDialogTitle>{props.text("your_confirmation_is_needed_383ebd59")}</ResponsiveDialogTitle>
-        <ResponsiveDialogDescription class="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-          {props.question.question}
-        </ResponsiveDialogDescription>
-        <div class="mt-4 flex flex-col gap-2">
-          <For each={props.question.options}>
-            {(option) => (
-              <Button type="button" variant="secondary" class="h-auto justify-start whitespace-normal py-2 text-left"
-                disabled={disabled()} onClick={() => props.answer(option)}>
-                {option}
-              </Button>
-            )}
-          </For>
-        </div>
-        <Show when={props.question.allow_custom}>
-          <div class="mt-3">
-            <Textarea value={draft()} disabled={disabled()} onInput={(event) => setDraft(event.currentTarget.value)}
-              placeholder={props.text("or_type_a_custom_response_ba17604e")} rows={2} class="rounded-lg border px-3 py-2" />
-            <Button type="button" class="mt-2 w-full" disabled={disabled() || !draft().trim()}
-              onClick={() => props.answer(draft().trim())}>
-              {props.text("submit_answer_0c1762dd")}
+    <article data-clarification="" tabindex={-1} aria-label={props.text("your_confirmation_is_needed_383ebd59")}
+      class="mx-auto w-full min-w-0 max-w-4xl rounded-xl border bg-card p-3 text-card-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      onKeyDown={event => {
+        if (event.target instanceof HTMLButtonElement && event.key === "Enter"
+          && (event.repeat || event.isComposing || event.keyCode === 229)) event.preventDefault()
+      }}>
+      <h2 class="text-sm font-semibold">{props.text("your_confirmation_is_needed_383ebd59")}</h2>
+      <p class="mt-2 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
+        {props.question.question}
+      </p>
+      <div class="mt-4 flex flex-col gap-2">
+        <For each={props.question.options}>
+          {(option) => (
+            <Button type="button" variant="secondary" class="h-auto justify-start whitespace-normal py-2 text-left [overflow-wrap:anywhere]"
+              disabled={disabled()} onClick={() => props.answer(option)}>
+              {option}
             </Button>
-          </div>
-        </Show>
-        <div class="mt-2">{props.modelPicker?.()}</div>
-        <QuestionStatus chat={props.chat} text={props.text} retry={props.retry} />
-      </ResponsiveDialogContent>
-    </ResponsiveDialog>
+          )}
+        </For>
+      </div>
+      <Show when={props.question.allow_custom}>
+        <div class="mt-3">
+          <Textarea value={draft()} disabled={disabled()} onInput={(event) => setDraft(event.currentTarget.value)}
+            aria-label={props.text("or_type_a_custom_response_ba17604e")}
+            placeholder={props.text("or_type_a_custom_response_ba17604e")} rows={2} class="rounded-lg border px-3 py-2" />
+          <Button type="button" class="mt-2 w-full" disabled={disabled() || !draft().trim()}
+            onClick={() => props.answer(draft().trim())}>
+            {props.text("submit_answer_0c1762dd")}
+          </Button>
+        </div>
+      </Show>
+      <QuestionStatus chat={props.chat} text={props.text} retry={props.retry} />
+    </article>
   )
 }
 
@@ -221,7 +219,7 @@ function ChildApprovalCard(props: { request: PendingApproval; chat: Chat; text: 
   )
 }
 
-export function visibleQuestion(chat: Chat) {
+function visibleQuestion(chat: Chat) {
   const question = chat.pendingQuestion
   if (!question || chat.executionCompatibility.blocked) return null
   if (question.interaction_kind === "clarification" && chat.pendingApproval && !chat.approvalCompatibility.blocked) return null
@@ -252,6 +250,30 @@ export function createRunInteractionTimeline(options: {
     return { entries, anchors }
   })
 
+  // Keep the same textarea mounted through history updates and request
+  // refreshes. A different session birth or tool call owns a fresh draft.
+  const clarification = () => {
+    const current = visibleQuestion(chat)
+    return current?.interaction_kind === "clarification" ? current : null
+  }
+  const clarificationKey = createMemo(() => {
+    const question = clarification()
+    return question ? questionIdentity(chat, question) : null
+  })
+  const clarificationEntry = createMemo((): TimelineAttachment | null => {
+    const key = clarificationKey()
+    if (!key) return null
+    const answer = untrack(() => chat.answerQuestion)
+    const retry = untrack(() => chat.retryQuestion)
+    return {
+      key, afterMessageId: null,
+      render: () => <Show when={clarificationKey() === key && clarification()}>{current => (
+        <ClarificationCard question={current()} chat={chat} text={text}
+          answer={choice => { void answer(choice) }} retry={() => { void retry() }} />
+      )}</Show>,
+    }
+  })
+
   return createMemo(() => {
     const { entries, anchors } = history()
     const cards = new Map(entries)
@@ -272,14 +294,14 @@ export function createRunInteractionTimeline(options: {
     if (initial?.interaction_kind === "permission") {
       const key = permissionKey(initial.permission_request)
       if (!cards.has(key)) {
-        const identity = questionIdentity(chat.currentSessionId, initial)
+        const identity = questionIdentity(chat, initial)
         const answer = chat.answerQuestion
         const retry = chat.retryQuestion
         const question = () => {
           const latest = visibleQuestion(chat)
           const confirmed = chat.recordedPermission
           if (confirmed && permissionKey(confirmed.question.permission_request) === key) return null
-          return latest?.interaction_kind === "permission" && questionIdentity(chat.currentSessionId, latest) === identity
+          return latest?.interaction_kind === "permission" && questionIdentity(chat, latest) === identity
             ? latest : null
         }
         cards.set(key, {
@@ -291,6 +313,8 @@ export function createRunInteractionTimeline(options: {
         })
       }
     }
+    const question = clarificationEntry()
+    if (question) cards.set(question.key, question)
     const approval = chat.pendingApproval
     if (approval && !chat.approvalCompatibility.blocked) {
       const key = JSON.stringify(["child-approval", approval.childSessionId, approval.requestId])
@@ -305,13 +329,9 @@ export function createRunInteractionTimeline(options: {
   })
 }
 
-export function RunInteractions(props: { chat: Chat; modelPicker?: () => JSX.Element }) {
+export function RunInteractions(props: { chat: Chat }) {
   const text = createUiText()
   const pending = () => visibleQuestion(props.chat)
-  const pendingIdentity = () => {
-    const question = pending()
-    return question ? questionIdentity(props.chat.currentSessionId, question) : null
-  }
   const needsStandaloneError = () => {
     if (!props.chat.questionError) return false
     const question = pending()
@@ -333,19 +353,16 @@ export function RunInteractions(props: { chat: Chat; modelPicker?: () => JSX.Ele
         <SessionCompatibilityNotice state={props.chat.approvalCompatibility} />
       </section>
     </Show>
-    <Show when={pending()?.interaction_kind === "clarification" ? pendingIdentity() : null} keyed>
-      {(identity) => {
-        const initial = untrack(pending)
-        if (initial?.interaction_kind !== "clarification") return null
-        const answer = untrack(() => props.chat.answerQuestion)
-        const retry = untrack(() => props.chat.retryQuestion)
-        const question = () => {
-          const current = pending()
-          return current?.interaction_kind === "clarification" && pendingIdentity() === identity ? current : initial
-        }
-        return <ClarificationDialog modelPicker={props.modelPicker} question={question()} chat={props.chat} text={text}
-          answer={(choice) => { void answer(choice) }} retry={() => { void retry() }} />
-      }}
+    <Show when={pending()?.interaction_kind === "clarification"}>
+      <div role="status" class="chat-column flex shrink-0 justify-center">
+        <Button type="button" size="sm" variant="outline" onClick={event => {
+          const card = event.currentTarget.closest("[data-chat-layout]")?.querySelector<HTMLElement>("[data-clarification]")
+          card?.focus({ preventScroll: true })
+          card?.scrollIntoView({ block: "center", behavior: "instant" })
+        }}>
+          {text("jump_to_pending_question")}
+        </Button>
+      </div>
     </Show>
     <Show when={needsStandaloneError()}>
       <div role="alert" class="mx-4 mb-3 flex items-center gap-3 rounded-lg border p-3 text-sm">
