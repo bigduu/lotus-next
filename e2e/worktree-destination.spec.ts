@@ -220,6 +220,41 @@ test("labels inherited and Project default destinations in new chat", async ({ p
   expect(state.order).toEqual([])
 })
 
+for (const explicit of [false, true]) {
+  test(`refreshes the saved destination on an open Project draft (explicit=${explicit})`, async ({ page }) => {
+    const state = await install(page, true)
+    await sidebarAction(page, "新建会话")
+    const workspace = await openChatWorktree(page, /Atlas/)
+    const root = workspace.getByRole("textbox", { name: "目标根目录", exact: true })
+    await expect(root).toHaveValue(globalRoot)
+    if (explicit) await root.fill(customRoot)
+    else await workspace.getByRole("button", { name: "当前工作区", exact: true }).click()
+    const editor = page.getByRole("textbox", { name: "消息", exact: true })
+    await editor.fill("Preserve my destination")
+    await sidebarAction(page, "Worktree 管理")
+    const manager = page.getByRole("dialog", { name: "Worktree 管理", exact: true })
+    const save = manager.getByRole("button", { name: "保存", exact: true }).first()
+    const next = "/data/updated-global"
+    await manager.getByRole("textbox", { name: "全局 worktree 根目录", exact: true }).fill(next)
+    await save.click()
+    await expect.poll(() => state.preferenceWrites).toEqual([{ root: next }])
+    await expect(save).toBeEnabled()
+    await page.keyboard.press("Escape")
+    await expect(manager).toHaveCount(0)
+
+    if (!explicit) await workspace.getByRole("button", { name: "新建 worktree", exact: true }).click()
+    const expected = explicit ? customRoot : next
+    await expect(root).toHaveValue(expected)
+    await expect(workspace.getByText("全局默认目录 · " + next, { exact: true })).toBeVisible()
+    await expectComposerText(editor, "Preserve my destination")
+    expect(state.order).toEqual([])
+    await page.getByRole("button", { name: "发送消息", exact: true }).click()
+    await expect.poll(() => state.order).toEqual(["create", "bind", "chat"])
+    expect(state.creates).toEqual([expect.objectContaining({ root: expected })])
+    expect(state.observation.pageErrors).toEqual([])
+  })
+}
+
 test("browses a new chat destination without a default and creates only on first send", async ({ page }) => {
   const state = await install(page, false)
   await sidebarAction(page, "新建会话")

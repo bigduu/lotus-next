@@ -23,6 +23,7 @@ import { WorktreeRootField } from "./WorktreeRootField"
 export interface WorktreeManagerProps {
   open: boolean
   onClose: () => void
+  onRootSaved?: () => void
   onOpen: (projectId: string, path: string) => void
   onSession: (id: string) => void
 }
@@ -152,6 +153,7 @@ export function WorktreeManager(props: WorktreeManagerProps) {
     if (projectScope && !id) return
     const value = projectScope ? projectRoot() : globalRoot()
     const next = await worktreeService.saveRoot(value.trim() ? value : null, projectScope ? id : undefined)
+    props.onRootSaved?.()
     if (!isCurrent()) return
     setPreferences(next)
     setGlobalRoot(next.default_root ?? "")

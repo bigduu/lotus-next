@@ -75,6 +75,7 @@ export function ComposerPanel(props: {
   projectId: string | null
   onSelectProject: (id: string | null) => void
   selectedWorktreePath: string | null
+  worktreeRootRevision?: number
   draftEpoch: number
   navigationVersion: () => number
   onOpenWorkspacePicker: () => void
@@ -510,7 +511,7 @@ export function ComposerPanel(props: {
   })
   const inlineLocation = () => Boolean(props.projectId && !props.selectedWorktreePath)
   const locationControl = () => <NewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
-    inline={inlineLocation()}
+    inline={inlineLocation()} rootRevision={props.worktreeRootRevision}
     value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
     disabled={worktree.locked || submitting() || props.chat.submissionPending}
     missingRoot={worktree.missingDraftRoot} focusRoot={focusWorktreeRoot() && worktree.missingDraftRoot}

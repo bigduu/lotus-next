@@ -29,6 +29,7 @@ type Inventory = {
 /** A draft-only selector. Creating and binding a worktree belongs to first-send preparation. */
 export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
   inline?: boolean
+  rootRevision?: number
   showWorkspaceName?: boolean
   missingRoot?: boolean
   focusRoot?: boolean
@@ -40,7 +41,7 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
   const [layer, setLayer] = createSignal<HTMLDivElement>()
   const [revision, setRevision] = createSignal(0)
   const [inventory, setInventory] = createSignal<Inventory | null>(null)
-  const context = createMemo(() => JSON.stringify([props.projectId, props.workspacePath ?? null]))
+  const context = createMemo(() => JSON.stringify([props.projectId, props.workspacePath ?? null, props.rootRevision]))
   const current = () => inventory()?.context === context() ? inventory() : null
   const loading = () => Boolean(props.projectId && (!current() || current()?.loading))
   const repositories = createMemo(() => current()?.data?.repositories.filter((repo) => !repo.error) ?? [])
