@@ -1,29 +1,36 @@
-import { createSignal, For, onCleanup, Show } from "solid-js"
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { orchestrationClient, outlineText, type Orchestration, type ProcessPlan } from "@services/chat/orchestration"
 import { copyText } from "@shared/utils/clipboard"
 import { createUiText } from "../../shell/uiText"
 
 const labels = { pending: "org_pending", in_progress: "org_plan_active", blocked: "org_blocked", completed: "org_plan_reported" } as const
 
+// Polling can replace the entire response while only progress changes.
+// Bind the review to the owning session, revision and fields it discloses.
+function outlineIdentity(snapshot: Orchestration, plan: ProcessPlan) {
+  return JSON.stringify([snapshot.session_id, snapshot.created_at, snapshot.scoped_actions_v2?.project_id,
+    plan.created_at, plan.revision, plan.valid, plan.total,
+    plan.steps.map(step => [step.id, step.parent, step.depends_on, step.phase, step.criteria])])
+}
+
 export function Process(props: { plan: ProcessPlan, snapshot: Orchestration }) {
   const text = createUiText()
-  const [preview, setPreview] = createSignal<{ plan: ProcessPlan, value?: string }>()
+  const identity = createMemo(() => outlineIdentity(props.snapshot, props.plan))
+  const [preview, setPreview] = createSignal<{ identity: string, value?: string }>()
   const [busy, setBusy] = createSignal(false)
   const [copy, setCopy] = createSignal<"org_plan_copy" | "org_plan_copied" | "org_plan_manual">("org_plan_copy")
   const lifetime = new AbortController()
   onCleanup(() => lifetime.abort())
   async function review() {
-    const before = props.snapshot, plan = props.plan
+    const key = identity(), before = props.snapshot, plan = props.plan
     setBusy(true)
     setCopy("org_plan_copy")
     const row = await orchestrationClient.read(before.session_id, lifetime.signal, true).catch(() => undefined)
     if (lifetime.signal.aborted) return
     setBusy(false)
-    if (before !== props.snapshot || plan !== props.plan) return
-    const fresh = row && row.session_id === before.session_id && row.created_at === before.created_at &&
-      row.scoped_actions_v2?.project_id === before.scoped_actions_v2?.project_id &&
-      row.process_v1?.created_at === plan.created_at && row.process_v1.revision === plan.revision
-    setPreview({ plan, value: fresh ? outlineText(plan, row.review_outline) : undefined })
+    if (identity() !== key) return
+    const fresh = row?.process_v1 && outlineIdentity(row, row.process_v1) === key
+    setPreview({ identity: key, value: fresh ? outlineText(plan, row.review_outline) : undefined })
   }
   return <details class="my-2 rounded border border-border p-2" data-process-plan>
     <summary class="cursor-pointer font-medium">
@@ -53,7 +60,7 @@ export function Process(props: { plan: ProcessPlan, snapshot: Orchestration }) {
       <button class="py-1 text-primary hover:underline focus-visible:ring-2" type="button" disabled={busy()} onClick={() => void review()}>
         {text("org_plan_outline")}
       </button>
-      <Show when={preview()?.plan === props.plan}>
+      <Show when={preview()?.identity === identity()}>
         <Show when={preview()?.value} fallback={<p role="alert">{text("org_plan_changed")}</p>}>{value => <>
           <p class="text-muted-foreground">{text("org_plan_review")}</p>
           <textarea class="my-1 w-full rounded border border-border bg-transparent p-1 font-mono" rows={5}
