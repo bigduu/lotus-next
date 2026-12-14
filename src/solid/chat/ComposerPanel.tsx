@@ -81,6 +81,7 @@ export function ComposerPanel(props: {
   onOpenGoal: (sessionId: string) => void
   onOpenFeature?: (sessionId: string, page: SessionFeaturePage) => void
   registerFeatures?: (tools: SessionFeatureTools | undefined) => void
+  registerProgress?: (mount: HTMLDivElement | undefined) => void
   onOpenUsage: (sessionId: string) => void
   onOpenWorkflowRuns: (sessionId: string) => void
   onOpenSideChat?: (intent?: SideChatIntent) => void
@@ -103,6 +104,7 @@ export function ComposerPanel(props: {
   const text = createUiText()
   const locale = createUiLocale()
   let column!: HTMLDivElement
+  let progressMount: HTMLDivElement | undefined
   let surface!: HTMLDivElement
   const [columnWidth, setColumnWidth] = createSignal(0)
   const compactToolbar = () => columnWidth() > 0 && columnWidth() < 600
@@ -260,8 +262,13 @@ export function ComposerPanel(props: {
     supportsAutomaticSessionLoopStatus(useBambooVersion()), getBackendStorageScope())
   onSettled(() => {
     const register = props.registerFeatures
+    const registerProgress = props.registerProgress
     register?.({ get sessionId() { return featureSessionId() }, loop: loopStatus, commands })
-    return () => register?.(undefined)
+    registerProgress?.(progressMount)
+    return () => {
+      register?.(undefined)
+      registerProgress?.(undefined)
+    }
   })
   const sideChatCommand = () => commands.isSideChatCommand(value())
   const loopDraft = () => isSessionLoopCommand(value())
@@ -626,19 +633,24 @@ export function ComposerPanel(props: {
       <Show when={commandNotice()?.key === draftKey()}><p role="alert" class="mx-2 mb-2 text-xs text-destructive">
         {commandNotice()?.message}
       </p></Show>
-      <Show when={featureSessionId()} keyed>
-        {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
-          goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
-          onOpenLoop={() => props.onOpenFeature?.(id, "loop")}
-          onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
-          onLoopControl={(action) => {
-            const requiredState = action === "resume" ? "paused" : "scheduled"
-            if (featureSessionId() !== id || loopStatus.snapshot?.stale || loopStatus.snapshot?.loop?.state !== requiredState) return
-            void commands.controlLoop(id, action).then((confirmed) => {
-              if (!confirmed) loopStatus.recheck(id)
-            })
-          }} />}
-      </Show>
+      <div data-composer-status="">
+        <Show when={props.registerProgress}>
+          <div ref={element => { progressMount = element }} data-progress-mount="" />
+        </Show>
+        <Show when={featureSessionId()} keyed>
+          {(id) => <SessionFeatureStatus goldConfig={props.chat.currentChat?.config?.goldConfig}
+            goalState={props.chat.currentChat?.config?.goalState} loop={loopStatus.snapshot}
+            onOpenLoop={() => props.onOpenFeature?.(id, "loop")}
+            onOpenGoal={() => props.onOpenGoal(id)} loopControlUnavailable={commands.loopControlUnavailable}
+            onLoopControl={(action) => {
+              const requiredState = action === "resume" ? "paused" : "scheduled"
+              if (featureSessionId() !== id || loopStatus.snapshot?.stale || loopStatus.snapshot?.loop?.state !== requiredState) return
+              void commands.controlLoop(id, action).then((confirmed) => {
+                if (!confirmed) loopStatus.recheck(id)
+              })
+            }} />}
+        </Show>
+      </div>
       <Show when={props.onOpenFeature && featureSessionId() && /^\/loop\s+$/i.test(value())}>
         <Button type="button" size="sm" variant="ghost" class="mb-1 text-xs text-muted-foreground"
           onClick={commands.openLoopSetup}><Repeat2 aria-hidden="true" />{text("plans_loop_setup")}</Button>
