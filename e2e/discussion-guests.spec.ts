@@ -204,7 +204,7 @@ test("opens only the guest room, localizes it, and delegates current permissions
   expect(requests.every(path => path.startsWith(guestPath))).toBe(true)
 })
 
-test("lets a guest with roster access type @ and target multiple members", async ({ page }) => {
+test("lets a guest with roster access type @ and target multiple members", async ({ page }, testInfo) => {
   const builder = { id: "d59f52c0-ad29-468b-b0ea-66e53327c627", name: "Builder", role: "Implement the plan" }
   let members = [guest, agent, builder]
   const messages: DiscussionMessage[] = []
@@ -244,6 +244,13 @@ test("lets a guest with roster access type @ and target multiple members", async
   await page.getByLabel("显示名").fill(guest.name)
   await page.getByRole("button", { name: "加入讨论组", exact: true }).click()
   await expect(page.getByText(agent.role, { exact: true })).toBeVisible()
+  if (testInfo.project.use.hasTouch) {
+    await page.addStyleTag({ content: "#root { padding-top: 44px; padding-bottom: 34px }" })
+    await expect.poll(() => page.locator("#root").evaluate((root) => {
+      const main = root.querySelector("main")!.getBoundingClientRect()
+      return { top: main.top, bottom: innerHeight - main.bottom, overflow: root.scrollHeight - root.clientHeight }
+    })).toEqual({ top: 44, bottom: 34, overflow: 0 })
+  }
   const draft = page.getByRole("textbox", { name: "消息", exact: true })
   const suggestions = page.getByRole("listbox", { name: "点名成员" })
   await draft.fill("@")
