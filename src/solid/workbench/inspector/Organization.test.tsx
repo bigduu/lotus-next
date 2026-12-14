@@ -242,3 +242,58 @@ it("keeps resumed Worker links and revalidated delivery evidence in separate row
   await settle()
   expect(select).toHaveBeenCalledWith("design", "p")
 })
+
+it("shows independent results without a wait and rechecks authority, target and expiry on navigation", async () => {
+  vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
+  const items = ["review_result", "review_result", "route_input", "wait_for_change"].map((action, i) => ({
+    action, allowed: i < 2, display: "Job " + i, target_id: "worker-" + i, target_kind: "worker" as const,
+    reason: null, responsible: i < 2 ? "project_manager" : i === 2 ? "authorized_session_user" : "worker",
+    reference: "binding-" + i, expires_at: new Date(Date.now() + 60000).toISOString(),
+  }))
+  const item: Snapshot = { ...delivery("manager"), delivery: null, delivery_status: "untracked",
+    scoped_actions_v2: { project_id: "p", items } }
+  const client = vi.mocked(orchestrationClient.read).mockResolvedValue(item)
+  const select = vi.fn()
+  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" onProjectSession={select} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.querySelectorAll('[data-scoped-action="review_result"]')).toHaveLength(2)
+  expect(area.textContent).toContain("Worker running")
+  expect(area.textContent).toContain("Needs input from the session user")
+  const click = async () => {
+    area.querySelector<HTMLButtonElement>('[data-scoped-action="route_input"] button')!.click()
+    await settle()
+  }
+  await click()
+  expect(select).toHaveBeenCalledWith("worker-2", "p")
+  for (const changed of [
+    { project_id: "foreign", items },
+    { project_id: "p", items: items.map(i => ({ ...i, reference: "replaced" })) },
+    { project_id: "p", items: items.map(i => ({ ...i, expires_at: "2020-01-01T00:00:00Z" })) },
+    { project_id: "p", items: items.map(i => ({ ...i, target_id: "alien" })) },
+  ]) {
+    client.mockResolvedValueOnce({ ...item, scoped_actions_v2: changed })
+    await click()
+    expect(select).toHaveBeenCalledTimes(1)
+  }
+  await changeLocale("zh-CN")
+  await settle()
+  expect(area.textContent).toContain("等待会话用户处理")
+  expect(area.textContent).toContain("目标已变化")
+})
+
+it("keeps the other PR on a shared task visible while one plan is active", async () => {
+  const item = delivery("reader")
+  const request = { ...item.delivery!.request, delivery_task: "ship", delivery: true }
+  const other = { ...request, conditions: [{ kind: "ci_passed", target: "18" }] }
+  const result = { ...item.delivery!, request }
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: result,
+    delivery_targets: [result, { ...result, request: other, observations: ["revision_changed"] }],
+    wait: { reason: "conditions", waited_on: ["17"], elapsed_seconds: 4, until: request } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.textContent).toContain("Revision changed")
+  expect(area.textContent).toContain("18")
+  expect(area.querySelectorAll("li")).toHaveLength(3)
+})
