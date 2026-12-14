@@ -1655,7 +1655,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
   }
   return (
-    <div class="relative flex h-full min-h-0 flex-col bg-background text-foreground">
+    <div class="app-frame relative flex h-full min-h-0 flex-col bg-background text-foreground">
       <div role="status" aria-live="polite" class="pointer-events-none fixed inset-x-0 top-0 z-[140]">
         <Show when={connectionLost()}>
           <div class="flex items-center justify-center gap-2 bg-destructive px-3 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-xs font-medium text-white">
