@@ -1,3 +1,4 @@
+import { expectComposerText } from "./support/composer.js"
 import { installResizeDiagnostics } from "./support/resizeDiagnostics.js"
 import { expectInspectorGeometry } from "./support/inspectorGeometry.js"
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test"
@@ -548,6 +549,63 @@ test("child side chat follows automatic corrections and pauses only for upward r
   await expect.poll(async () => Math.abs(await area.evaluate((el) => el.scrollTop) - savedTop)).toBeLessThanOrEqual(2)
   await expect(jump).toBeVisible()
 })
+
+for (const status of [413, 503] as const) {
+  test(`Inspector and Subagents agree on recovery for a ${status} structure read`, async ({ page }, info) => {
+    test.skip(info.project.name === "tablet-chromium", "desktop and phone acceptance")
+    const { observation } = await prepare(page)
+    let reads = 0
+    let failed = true
+    await page.route(`**/api/v1/actors/${rootId}/snapshot?*`, route => {
+      expect(route.request().method()).toBe("GET")
+      reads++
+      if (failed) return route.fulfill({ status, json: status === 413
+        ? { schema_version: 1, error: "budget_exceeded" } : { error: "unavailable" } })
+      return route.fulfill({ json: actorSnapshotFixture(rootId, 1) })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    const composer = page.getByRole("textbox", { name: "消息", exact: true }).first()
+    const draft = "保留这条草稿"
+    await composer.fill(draft)
+    const inspector = await openInspector(page)
+    const workbench = page.locator("#right-workbench")
+    const subagents = workbench.locator("[data-subagents-pane]")
+    const guidance = subagents.getByText("选择一个子代理后加载其消息历史。")
+    const empty = subagents.getByText("当前会话暂无子代理")
+    for (const panel of [inspector, subagents]) {
+      if (panel === subagents) {
+        failed = true
+        await workbench.getByRole("button", { name: "打开工作面板标签页" }).click()
+        await page.getByRole("menuitem", { name: "子代理", exact: true }).click()
+      }
+      await expect(panel.getByRole("alert")).toContainText(status === 413 ? "超过当前读取上限" : "Bamboo 服务暂时不可用")
+      const refresh = panel.getByRole("button", { name: "刷新代理结构" })
+      const retry = panel.getByRole("button", { name: "重试", exact: true })
+      await expect(panel.getByRole("treeitem")).toHaveCount(0)
+      if (panel === subagents) {
+        await info.attach(`Subagents ${status}`, { body: await subagents.screenshot(), contentType: "image/png" })
+        await expect(guidance).toHaveCount(0)
+        await expect(empty).toHaveCount(0)
+      }
+      await expect(refresh).toHaveCount(0)
+      if (status === 413) {
+        await expect(retry).toHaveCount(0)
+      } else {
+        const before = reads
+        failed = false
+        await retry.click()
+        await expect(panel.getByRole("treeitem")).toHaveCount(2)
+        await expect(refresh).toBeEnabled()
+        await expect(panel.getByRole("alert")).toHaveCount(0)
+        if (panel === subagents) await expect(guidance).toBeVisible()
+        expect(reads).toBe(before + 1)
+      }
+    }
+    await workbench.getByRole("button", { name: "收起工作面板", exact: true }).click()
+    await expectComposerText(composer, draft)
+    expect(observation.pageErrors).toEqual([])
+  })
+}
 
 test("budget and transient refresh errors expose distinct actor tree states", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "tablet-chromium", "desktop and phone acceptance")

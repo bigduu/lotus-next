@@ -22,7 +22,7 @@ export function ActorSnapshotPanel(props: {
   const [collapsed, setCollapsed] = createSignal(props.initiallyCollapsed ?? false)
   const rootId = createMemo(() => props.rootId)
   const active = createMemo(() => props.active && !collapsed())
-  const { state, refresh } = createActorSnapshot(rootId, active,
+  const { state, refresh, showRefresh } = createActorSnapshot(rootId, active,
     () => props.selectedActorId, () => props.descendantCountHint)
   createEffect(() => state().error, (error) => { if (error) setCollapsed(false) })
   let previousTree: ActorTreeData | undefined
@@ -54,7 +54,7 @@ export function ActorSnapshotPanel(props: {
               error={state().snapshot ? state().error : null}
               onRetry={state().retryable ? () => void refresh() : undefined} />
           </Show>
-          <Show when={rootId() && (state().snapshot || !state().error)}>
+          <Show when={showRefresh()}>
             <Button size="sm" variant="ghost" disabled={state().loading || !active()}
               onClick={() => void refresh()} aria-label={text("refresh_agent_structure_277bb85d")}><RefreshCw /></Button>
           </Show>
