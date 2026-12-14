@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { createChat, PendingApproval, PendingQuestion } from "./createChat"
 import { createRunInteractionTimeline, RunInteractions } from "./RunInteractions"
 
-vi.mock("@kobalte/core/dialog", async () => (await import("../test/compiledKobalte")).compiledKobalte("dialog"))
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   return { AlertTriangle: Icon, ShieldAlert: Icon, X: Icon }
@@ -40,7 +39,7 @@ const clarification = (callId = "clarification/a"): PendingQuestion => ({
 const button = (label: string) => {
   const found = [...document.querySelectorAll<HTMLButtonElement>("button")]
     .find((element) => element.textContent?.trim() === label)
-  if (!found) throw new Error(`Missing actual dialog button: ${label}`)
+  if (!found) throw new Error(`Missing interaction button: ${label}`)
   return found
 }
 function click(label: string) {
@@ -102,7 +101,7 @@ function mountInteractions(initial: InteractionState = {}) {
 }
 
 function enterCustom(value: string) {
-  const input = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')
+  const input = document.querySelector<HTMLTextAreaElement>('[data-clarification] textarea')
   if (!input) throw new Error("Missing actual clarification input")
   input.value = value
   input.dispatchEvent(new Event("input", { bubbles: true }))
@@ -194,6 +193,12 @@ describe("Run interaction controls", () => {
     click("main")
     expect(props.onAnswer).toHaveBeenCalledExactlyOnceWith("main")
     enterCustom("  release/next  ")
+    const draft = document.querySelector("textarea")!
+    update({ q: clarification(), loading: true })
+    expect(document.querySelector("textarea")).toBe(draft)
+    expect(draft.disabled).toBe(true)
+    update({ q: clarification(), loading: false })
+    expect(draft.value).toBe("  release/next  ")
     click("提交回答")
     expect(props.onAnswer).toHaveBeenLastCalledWith("release/next")
     update({ q: clarification("clarification/b") })
@@ -204,12 +209,21 @@ describe("Run interaction controls", () => {
     expect(document.body.textContent).not.toContain("提交回答")
   })
 
-  it("retains a required question when Escape is pressed", async () => {
+  it("keeps a required question inline without taking focus or answering on Escape or held Enter", () => {
+    const outside = document.body.appendChild(document.createElement("button"))
+    cleanups.push(() => outside.remove())
+    outside.focus()
     const { props } = mountInteractions({ q: clarification() })
-    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.contains(document.activeElement)).toBe(true))
-    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(outside)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    outside.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }))
     flush()
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.querySelector("[data-clarification]")).not.toBeNull()
+    for (const flags of [{ repeat: true }, { isComposing: true }]) {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...flags })
+      button("main").dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    }
     expect(props.onAnswer).not.toHaveBeenCalled()
   })
 

@@ -2360,6 +2360,7 @@ test("production session modes keep Bypass confirmation distinct from Auto execu
             await reloadPermissionPage("after-fixture-denial");
             await expect(modeControl).toHaveText("仅强制确认");
             await expect(page.getByRole("dialog", { name: "需要你确认", exact: true })).toHaveCount(0);
+            await expect(page.locator("[data-clarification]")).toHaveCount(0);
           }
         }
 
