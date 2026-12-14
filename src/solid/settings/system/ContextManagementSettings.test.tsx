@@ -68,7 +68,7 @@ describe("ContextManagementSettings", () => {
     await click(choice("retrieval_window"))
     expect(choice("summary").checked).toBe(false)
     expect(choice("retrieval_window").checked).toBe(true)
-    expect(document.body.textContent).toContain("保存后请新建会话")
+    expect(document.body.textContent).toContain("会先检查原始历史")
     await click(saveButton())
 
     expect(save).toHaveBeenCalledWith({
@@ -103,7 +103,7 @@ describe("ContextManagementSettings", () => {
     expect(document.body.textContent).toContain("保留当前请求")
     expect(document.body.textContent).toContain("工具调用与结果退出模型上下文")
     expect(document.body.textContent).toContain("原始记录仍保存在会话历史中")
-    expect(document.body.textContent).not.toContain("保存后请新建会话")
+    expect(document.body.textContent).not.toContain("会先检查原始历史")
     await click(saveButton())
 
     expect(save).toHaveBeenCalledWith({

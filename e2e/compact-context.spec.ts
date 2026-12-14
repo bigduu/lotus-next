@@ -112,7 +112,7 @@ test("recovers live compression and only shows an applied strategy from a saved 
   await expect(notice).toContainText("本次压缩采用消息正文摘要")
   await expect(notice).not.toContainText(oldStrategy)
   await expect(notice).not.toContainText(newStrategy)
-  await expect(notice).not.toContainText("下次压缩将使用")
+  await expect(notice).not.toContainText("当前设置为")
   if (testInfo.project.name === "desktop-chromium") {
     const path = testInfo.outputPath("compression-progress.png")
     await page.screenshot({ path })
@@ -123,7 +123,7 @@ test("recovers live compression and only shows an applied strategy from a saved 
   await page.reload()
   await expect(notice).toContainText(oldStrategy)
   await expect(notice).not.toContainText("正在生成摘要")
-  await expect(notice).toContainText("下次压缩将使用消息正文摘要")
+  await expect(notice).toContainText("当前设置为消息正文摘要")
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toHaveAttribute("aria-busy", "false")
 
   active = progress
@@ -132,7 +132,7 @@ test("recovers live compression and only shows an applied strategy from a saved 
   active = null
   applied = saved
   await expect(notice).toContainText(newStrategy)
-  await expect(notice).not.toContainText("下次压缩将使用")
+  await expect(notice).not.toContainText("当前设置为")
 
   await page.reload()
   await expect(notice).toContainText(newStrategy)

@@ -143,7 +143,10 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     version()
     return localBusy() || Boolean(id && operations.has(id))
   }
-  const busy = () => commandBusy() || compaction.pending()
+  const [observedCompaction, setObservedCompaction] = createSignal<string | null>(null)
+  const compactActive = () => Boolean(observedCompaction() && observedCompaction() === chat.currentSessionId)
+  const compactBusy = () => compaction.pending() || (compactActive() && !chat.currentChat?.isRunning)
+  const busy = () => commandBusy() || compactBusy()
   const run = async <T,>(id: string, request: () => Promise<T>): Promise<T> => {
     operations.add(id)
     setLocalBusy(true)
@@ -184,7 +187,7 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
 
   const compaction = createManualCompaction({
     chat, draftKey, restricted, blocked, hasExtras, dismiss, focus, onNotice: report,
-    waiting: () => Boolean(needsIdle() || options.queuePending() || options.compactionWait?.()),
+    waiting: () => Boolean(compactActive() || needsIdle() || options.queuePending() || options.compactionWait?.()),
   })
   const handleCompact = (draft: Draft) => {
     if (parseComposerCommand(draft.content)?.kind !== "compact") return false
@@ -416,6 +419,8 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     },
     get compactUnavailable() { return compaction.unavailable() },
     get compactPending() { return compaction.pending() },
+    get compactBusy() { return compactBusy() },
+    observeCompaction: (id: string | null) => { setObservedCompaction(id) },
     handleCompact,
     get canOpenGoal() { return Boolean(chat.currentSessionId && !chat.currentChat?.localTextChat && options.openGoal) },
     get canOpenWorkflowRuns() { return Boolean(chat.currentSessionId && options.openWorkflowRuns) },
@@ -485,7 +490,12 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
       if (appStore.getState().setInputContentIfRevision(origin.key, draft.contentRevision, "")) setSkill({ scope: origin, value: { ...next, tool_refs: [...next.tool_refs] } })
       focus()
     },
-    pickCompact() { setNotice(null); void compaction.request(appStore.getState().getInputState(draftKey()), true) },
+    pickCompact() { setNotice(null); void compaction.request(appStore.getState().getInputState(draftKey()), "menu") },
+    restartCompaction(id: string) {
+      if (!mounted || chat.currentSessionId !== id || appStore.getState().currentSessionId !== id) return
+      setNotice(null)
+      void compaction.request(appStore.getState().getInputState(draftKey()), "switch")
+    },
     openGoal() {
       const origin = scope()
       if (!origin.sessionId || chat.currentChat?.localTextChat || !options.openGoal) return

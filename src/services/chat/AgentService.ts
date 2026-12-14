@@ -223,6 +223,8 @@ const nonnegativeFinite = (value: unknown): value is number =>
 export type CompactionStrategy = "summary" | "message_summary" | "retrieval_window";
 
 export type ActiveCompaction = {
+  cancellable?: boolean;
+  background?: boolean;
   id: string;
   elapsed_ms: number;
   strategy: CompactionStrategy | null;
@@ -235,6 +237,10 @@ export interface SessionCompactionStatus {
   session_id: string;
   configured_strategy: CompactionStrategy;
   active: ActiveCompaction | null;
+  last_attempt?: {
+    id: string;
+    outcome: "failed" | "failed_checkpoint" | "reasoning_unsupported" | "timed_out" | "skipped" | "cancelled" | "background_failed";
+  } | null;
   applied: {
     id: string;
     strategy: CompactionStrategy;
@@ -250,8 +256,15 @@ function readSessionCompactionStatus(value: unknown, sessionId: string): Session
     throw new Error("Invalid session compaction status");
   }
   const { active, applied } = status;
+  if (status.last_attempt != null && (typeof status.last_attempt.id !== "string" || !status.last_attempt.id
+    || !["failed", "failed_checkpoint", "reasoning_unsupported", "timed_out", "skipped", "cancelled", "background_failed"].includes(status.last_attempt.outcome))) {
+    // Diagnostics are optional. An unknown future outcome must not break active progress.
+    delete status.last_attempt;
+  }
   if (active !== null) {
     if (!active?.id || typeof active.id !== "string" || !nonnegativeFinite(active.elapsed_ms)
+      || (active.cancellable !== undefined && typeof active.cancellable !== "boolean")
+      || (active.background !== undefined && typeof active.background !== "boolean")
       || (active.strategy !== null && !isCompactionStrategy(active.strategy))) {
       throw new Error("Invalid active compaction");
     }
@@ -1923,6 +1936,12 @@ export class AgentClient {
       cache: "no-store", signal,
     });
     return readSessionCompactionStatus(value, sessionId);
+  }
+
+  async cancelSessionCompaction(sessionId: string, attemptId: string): Promise<void> {
+    await apiClient.postOnce(
+      `sessions/${encodeURIComponent(sessionId)}/compact/${encodeURIComponent(attemptId)}/cancel`,
+    );
   }
 
   /** Compress one idle session without submitting a chat turn. */
