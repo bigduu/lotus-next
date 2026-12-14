@@ -16,7 +16,8 @@ const session = (id: string) => ({
 })
 
 async function prepare(page: Page, target: string, childApproval = false,
-  compatibility?: { parentBlocked?: boolean; childBlocked?: boolean; parentQuestion?: boolean; rejectChildOnce?: "conflict" | "undelivered" }) {
+  compatibility?: { parentBlocked?: boolean; childBlocked?: boolean; parentQuestion?: boolean; rejectChildOnce?: "conflict" | "undelivered" },
+  beforeOpen?: () => Promise<void>) {
   let childBlocked = compatibility?.childBlocked === true
   let rejectChildOnce = compatibility?.rejectChildOnce
   const report = (blocked: boolean) => ({ session_version: blocked ? 99 : 1, current_session_version: 1,
@@ -109,6 +110,7 @@ async function prepare(page: Page, target: string, childApproval = false,
     }
     return route.fallback()
   })
+  await beforeOpen?.()
   await page.goto(standaloneScenario.entryUrl)
   return { observation, decisions, childDecisions, channels, setChildBlocked: (value: boolean) => { childBlocked = value },
     sendChildRequest: (requestId: string, seq: number) => socket!.send(JSON.stringify({
@@ -440,4 +442,81 @@ test("child approval unconfirmed delivery stays visible until an explicit Human 
   expect(fixture.childDecisions).toEqual([{ request_id: "child-unconfirmed", approved: true },
     { request_id: "child-unconfirmed", approved: false }])
   expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("pending clarification keeps history and other sessions usable until an explicit answer", async ({ page }, info) => {
+  const phone = info.project.name === "phone-chromium"
+  const answers: unknown[] = []
+  const hold = Promise.withResolvers<void>()
+  let pending = true
+  const fixture = await prepare(page, mainId, false, undefined, async () => {
+    await page.route(`**/api/v1/history/${mainId}`, route => route.fulfill({ json: {
+      session_id: mainId, messages: Array.from({ length: 50 }, (_, i) => ({
+        id: "context-" + i, role: i % 2 ? "assistant" : "user", created_at: at, content: "Workspace details " + i,
+      })),
+    } }))
+    await page.route(`**/api/v1/respond/${mainId}/pending`, route => route.fulfill({ json: pending ? {
+      has_pending_question: true, interaction_kind: "clarification", question: "Which workspace should I use?",
+      options: ["Project workspace", "Temporary folder"], allow_custom: true, tool_call_id: "choose-workspace",
+    } : { has_pending_question: false } }))
+    await page.route(`**/api/v1/respond/${mainId}`, async route => {
+      answers.push(route.request().postDataJSON())
+      await hold.promise
+      pending = false
+      await route.fulfill({ json: { success: true, auto_resume_status: "completed" } })
+    })
+  })
+  const viewport = page.locator("[data-chat-body] [data-history-viewport]")
+  const card = viewport.getByRole("article", { name: "需要你确认", exact: true })
+  const jump = page.getByRole("button", { name: "查看待回答的问题", exact: true })
+  const option = card.getByRole("button", { name: "Project workspace", exact: true })
+  await expect(card).toContainText("Which workspace should I use?")
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("banner")).toContainText("Approval main")
+  await expect(jump).toBeVisible()
+  await expect(card).toBeInViewport()
+  await viewport.hover()
+  await page.mouse.wheel(0, -1400)
+  await expect(card).not.toBeInViewport()
+  await expect(viewport.locator("[data-message-row]").first()).toBeAttached()
+  const bottom = page.locator("[data-scroll-to-bottom-anchor] button")
+  await expect(bottom).toBeVisible()
+  const bottomEdge = await bottom.evaluate(element => element.getBoundingClientRect().bottom)
+  expect(bottomEdge).toBeLessThanOrEqual(await jump.evaluate(element => element.getBoundingClientRect().top))
+  await jump.press("Enter")
+  await expect(card).toBeFocused()
+  await expect(option).toBeInViewport()
+  await page.screenshot({ path: info.outputPath("clarification.png"), animations: "disabled" })
+  const switchTo = async (id: string, title: string) => {
+    if (phone) await page.getByRole("banner").getByRole("button", { name: "菜单", exact: true }).click()
+    await page.locator(`[data-sidebar-session="${id}"]`).getByRole("button", { name: title, exact: true }).click()
+    await expect(page.getByRole("banner")).toContainText(title)
+  }
+  await switchTo(sideId, "Approval side")
+  await expect(card).toHaveCount(0)
+  await expect(jump).toHaveCount(0)
+  await switchTo(mainId, "Approval main")
+  await expect(option).toBeVisible()
+  expect(answers).toEqual([])
+  const input = card.getByRole("textbox")
+  await input.fill("  Use my folder  ")
+  await card.getByRole("button", { name: "刷新请求", exact: true }).click()
+  await expect(option).toBeEnabled()
+  await expect(input).toHaveValue("  Use my folder  ")
+  const submit = card.getByRole("button", { name: "提交回答", exact: true })
+  try {
+    await (phone ? option : submit).click()
+    await expect.poll(() => answers.length).toBe(1)
+    await expect(submit).toBeDisabled()
+    await expect(option).toBeDisabled()
+    await expect(input).toBeDisabled()
+  } finally { hold.resolve() }
+  await expect(card).toHaveCount(0)
+  await expect(jump).toHaveCount(0)
+  expect(answers).toEqual([{ response: phone ? "Project workspace" : "Use my folder", expected_tool_call_id: "choose-workspace" }])
+  expect(fixture.decisions).toEqual([])
+  expect(fixture.childDecisions).toEqual([])
+  expect(fixture.observation.pageErrors).toEqual([])
+  expect(fixture.observation.consoleErrors).toEqual([])
 })

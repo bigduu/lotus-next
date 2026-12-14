@@ -1,5 +1,3 @@
-import { Show } from "solid-js"
-import type { JSX } from "@solidjs/web"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { appStore } from "@shared/store/appStore/state"
 import { mapHistoryMessagesToUi, sessionSummaryToChatItem } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
@@ -13,17 +11,6 @@ import { renderChatPane, settleChat } from "./chatInteractionTestHarness"
 vi.mock("@shared/store/appStore/state", async (original) => ({
   ...await original<typeof import("@shared/store/appStore/state")>(), initializeStore: vi.fn(async () => {}),
 }))
-// The package's uncompiled Kobalte JSX cannot supply its modal context in
-// jsdom. The desktop and mobile browser specs use the actual portaled dialog.
-vi.mock("../ui/responsive-dialog", () => ({
-  ResponsiveDialog: (props: { open: boolean; children: JSX.Element }) =>
-    <Show when={props.open}>{props.children}</Show>,
-  ResponsiveDialogContent: (props: { children: JSX.Element }) =>
-    <section role="dialog" aria-modal="true">{props.children}</section>,
-  ResponsiveDialogTitle: (props: { children: JSX.Element }) => <h2>{props.children}</h2>,
-  ResponsiveDialogDescription: (props: { children: JSX.Element }) => <p>{props.children}</p>,
-}))
-
 let pane: ReturnType<typeof renderChatPane> | undefined
 const chat = () => pane!.chat
 const summary = (): SessionSummary => ({
@@ -80,13 +67,13 @@ describe("#2016 progress feedback consumer contract", () => {
     const next = { ...summary(), metadata: { "runtime.completion_reason": exhaustedMarker } }
     await settleChat(async () => { appStore.getState().applySessionSummary(sid, next) })
     expect(chat().pendingQuestion).toBeNull()
-    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector("[data-clarification]")).toBeNull()
     noWrites()
   })
   it.each(["Continue", "Stop", "Inspect different evidence"])("retains persisted progress %s as one explicit guarded answer", async (answer) => {
     vi.mocked(agentClient.getPendingQuestion).mockResolvedValue(legacyProgressQuestion())
     await mount()
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.querySelector("[data-clarification]")?.textContent).toContain(legacyProgressQuestion().question)
     noWrites()
     vi.mocked(agentClient.getPendingQuestion).mockResolvedValue({ has_pending_question: false })
     await settleChat(async () => { await chat().answerQuestion(answer) })
@@ -103,7 +90,7 @@ describe("#2016 progress feedback consumer contract", () => {
     await settleChat(async () => { await chat().refreshQuestion() })
     expect(chat().pendingQuestion).toEqual(legacyProgressQuestion())
     expect(chat().questionUnavailable).toBe(true)
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.querySelector("[data-clarification]")?.textContent).toContain(legacyProgressQuestion().question)
     await settleChat(async () => { await chat().answerQuestion("Continue") })
     noWrites()
   })

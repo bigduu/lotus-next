@@ -551,7 +551,7 @@ describe("Solid approval and clarification presentation", () => {
     expect(request()).toBeUndefined()
     expect(childConflict()).toBeDefined()
     expect(chat().executionCompatibility.blocked).toBe(false)
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Parent still needs Human input")
+    expect(document.querySelector("[data-clarification]")?.textContent).toContain("Parent still needs Human input")
     expect(decide).not.toHaveBeenCalled()
     expect(answer).not.toHaveBeenCalled()
     getPending.mockResolvedValue(absent)
@@ -598,14 +598,14 @@ describe("Solid approval and clarification presentation", () => {
     expectNoExecution()
   })
 
-  it("shows an unreadable request with a working refresh control outside the dialog", async () => {
+  it("shows an unreadable request with a working refresh control outside the question card", async () => {
     getPending.mockRejectedValueOnce(new NetworkRequestError())
     await mount(parentId)
     const alert = document.querySelector('[role="alert"]')
     expect(alert?.textContent).toContain("无法读取确认请求")
     const refresh = alert?.querySelector("button")
     expect(refresh?.textContent).toBe("刷新请求")
-    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector("[data-clarification]")).toBeNull()
     expect(pendingCard()).toBeNull()
     getPending.mockClear().mockResolvedValue(permission())
     await settleChat(() => refresh?.click())
