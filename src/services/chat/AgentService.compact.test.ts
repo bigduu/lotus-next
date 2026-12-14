@@ -77,3 +77,8 @@ it("discards unknown diagnostics while preserving valid progress", async () => {
   mock.getOnce.mockResolvedValue({ ...observation, last_attempt: { id: "unknown", outcome: "backend detail" } })
   await expect(agentClient.getSessionCompactionStatus(sessionId)).resolves.toEqual(observation)
 })
+
+it.each([-1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1])("ignores invalid reuse counters %# without dropping progress", async (reused_parts) => {
+  mock.getOnce.mockResolvedValue({ ...observation, active: { ...observation.active, reused_parts } })
+  await expect(agentClient.getSessionCompactionStatus(sessionId)).resolves.toEqual(observation)
+})

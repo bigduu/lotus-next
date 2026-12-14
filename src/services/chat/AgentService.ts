@@ -227,6 +227,7 @@ export type ActiveCompaction = {
   background?: boolean;
   id: string;
   elapsed_ms: number;
+  reused_parts?: number;
   strategy: CompactionStrategy | null;
 } & (
   | { phase: "preparing" | "validating" | "saving" }
@@ -267,6 +268,10 @@ function readSessionCompactionStatus(value: unknown, sessionId: string): Session
       || (active.background !== undefined && typeof active.background !== "boolean")
       || (active.strategy !== null && !isCompactionStrategy(active.strategy))) {
       throw new Error("Invalid active compaction");
+    }
+    // Reuse counts are optional diagnostics, never a completion signal.
+    if (active.reused_parts !== undefined && (!Number.isSafeInteger(active.reused_parts) || active.reused_parts < 0)) {
+      delete active.reused_parts;
     }
     switch (active.phase) {
       case "preparing":
