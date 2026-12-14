@@ -1,0 +1,60 @@
+import { readFileSync } from "node:fs"
+import { expect, test } from "@playwright/test"
+import { embeddedScenario, installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
+
+for (const mode of ["light", "dark"] as const) {
+  for (const scenario of [standaloneScenario, embeddedScenario]) {
+    test(`Settings utilities load once on ${scenario.name} open in ${mode}`, async ({ page }) => {
+      const manifest = JSON.parse(readFileSync("dist/asset-manifest.json", "utf8"))
+      const styles = manifest["src/solid/settings/SettingsPage.tsx"].css as string[]
+      expect(styles).toHaveLength(1)
+      const sheet = styles[0]!
+      const css = readFileSync("dist/" + sheet, "utf8")
+      expect(css).toContain(".settings-layout")
+      expect(css).toContain(".md\\:flex")
+      const startup = manifest["index.html"].css.map((path: string) => readFileSync("dist/" + path, "utf8")).join("")
+      expect(startup).not.toContain(".md\\:flex")
+      for (const shared of [".flex{", ".py-0{", ".max-w-xl{"]) {
+        expect(css).not.toContain(shared)
+        expect(startup).toContain(shared)
+      }
+      await page.addInitScript(theme => {
+        localStorage.setItem("bodhi_onboarded_v1", "1")
+        localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+        localStorage.setItem("copilot_ui_theme_v1", theme)
+      }, mode)
+      const observation = await installArtifactRuntime(page, scenario)
+      const requests = () => observation.staticUrls.filter(url => url.endsWith("/" + sheet))
+      const surface = scenario.embedded ? page.frameLocator('iframe[title="Lotus Next embedded surface"]') : page
+      const title = surface.getByRole("heading", { name: "系统设置", exact: true })
+      const composer = surface.getByRole("textbox", { name: "消息", exact: true })
+      const open = async () => {
+        if ((page.viewportSize()?.width ?? 0) < 768) await surface.getByRole("button", { name: "菜单", exact: true }).click()
+        await surface.getByRole("button", { name: "系统设置", exact: true }).press("Enter")
+      }
+      await page.goto(scenario.entryUrl + (scenario.embedded ? "" : "#settings/general"))
+      if (scenario.embedded) {
+        await expect(composer).toBeVisible()
+        expect(requests()).toEqual([])
+        await open()
+      }
+      await expect(title).toBeFocused()
+      const search = surface.getByRole("textbox", { name: "搜索设置" })
+      await expect(search).toBeVisible()
+      await expect(surface.locator("html")).toHaveClass(mode === "dark" ? /\bdark\b/ : /^(?!.*\bdark\b)/)
+      await expect(surface.locator(".settings-search button")).toHaveCSS("display",
+        (page.viewportSize()?.width ?? 0) >= 768 ? "flex" : "none")
+      await search.press("Tab")
+      await page.keyboard.press("Shift+Tab")
+      await expect(search).toBeFocused()
+      await expect(surface.locator(".settings-search")).not.toHaveCSS("box-shadow", "none")
+      await surface.getByRole("button", { name: "返回聊天", exact: true }).click()
+      await expect(composer).toBeVisible()
+      await open()
+      await expect(search).toBeVisible()
+      expect(requests()).toEqual([scenario.origin + scenario.appPath + sheet])
+      expect(observation.pageErrors).toEqual([])
+      expect(observation.errorResponses).toEqual([])
+    })
+  }
+}
