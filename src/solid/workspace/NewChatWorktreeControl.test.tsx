@@ -58,14 +58,14 @@ const open = async () => { await settle(async () => document.querySelector<HTMLB
 const close = async () => {
   await settle(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
 }
-function mount(overrides: Partial<NewChatWorktreeControlProps> = {}) {
+function mount(overrides: Partial<NewChatWorktreeControlProps> = {}, inline = false) {
   const onChange = vi.fn()
   const [props, setProps] = createSignal<NewChatWorktreeControlProps>({
     projectId: "project-a", workspacePath: "/repo", value: null, onChange, ...overrides,
   })
   const [value, setValue] = createSignal(props().value)
   const host = document.body.appendChild(document.createElement("div"))
-  dispose = render(() => <NewChatWorktreeControl {...props()} showWorkspaceName={Boolean(props().projectId)} value={value()}
+  dispose = render(() => <NewChatWorktreeControl inline={inline} {...props()} showWorkspaceName={Boolean(props().projectId)} value={value()}
     onChange={(next) => { setValue(next); props().onChange(next) }} />, host)
   flush()
   return { onChange, rerender: (next: Partial<NewChatWorktreeControlProps>) => {
@@ -95,7 +95,7 @@ describe("NewChatWorktreeControl", () => {
     expect(trigger.title).toBe("/repo")
     expect(h.onChange).not.toHaveBeenCalled()
     await open()
-    expect(mocks.list).toHaveBeenCalledExactlyOnceWith("project-a")
+    expect(mocks.list).toHaveBeenCalledExactlyOnceWith("project-a", { sourcesOnly: true })
     expect(button("Current workspace").getAttribute("aria-pressed")).toBe("true")
     expect(document.body.textContent).toContain("/repo")
     expect(document.body.textContent).toContain("only when you send the first message")
@@ -141,7 +141,24 @@ describe("NewChatWorktreeControl", () => {
     expect(document.querySelector('[role="note"]')?.textContent).toContain("/second/")
   })
 
+  it.each([false, true])("keeps ambiguous sources unselected in an inline draft (automatic=%s)", async automatic => {
+    const h = mount({ workspacePath: "/outside", automatic }, true)
+    await settle(() => {})
+    expect(mocks.list).toHaveBeenCalledExactlyOnceWith("project-a", { sourcesOnly: true })
+    dispatch(() => button("New worktree").click())
+    if (automatic) expect(h.onChange).not.toHaveBeenCalled()
+    else expect(h.onChange.mock.lastCall![0].repository).toBe("")
+    expect(document.body.textContent).toContain("multiple Git repositories")
+    fill("Destination root", "/one-off")
+    expect(h.onChange.mock.lastCall![0]).toMatchObject({ repository: "", root: "/one-off" })
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.saveRoot).not.toHaveBeenCalled()
+  })
+
   it("identifies the actual primary source instead of pretending a deduplicated linked worktree is the source", async () => {
+    const single = inventory()
+    single.repositories = single.repositories.slice(0, 1)
+    mocks.list.mockResolvedValueOnce(single)
     const h = mount({ workspacePath: "/external/feature-a" })
     await open()
     dispatch(() => button("New worktree").click())

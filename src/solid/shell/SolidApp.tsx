@@ -200,6 +200,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [projectToEdit, setProjectToEdit] = createSignal<string | null>(null)
   const [workspacePickerNavigation, setWorkspacePickerNavigation] = createSignal<number | null>(null)
   const workspaceOpen = () => workspacePickerNavigation() !== null
+  const [worktreeRootRevision, setWorktreeRootRevision] = createSignal(0)
   const [worktreeManager, setWorktreeManager] = createSignal<"unopened" | "open" | "closed">("unopened")
   const [pickedWorkspace, setPickedWorkspace] = createSignal<string | null>(null)
   const [pickedWorktree, setPickedWorktree] = createSignal<{ projectId: string; path: string } | null>(null)
@@ -2267,7 +2268,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </div>
           )}</Show>
           <ComposerPanel home={showHome() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
-            inputId="lotus-message-input" workspacePath={displayWorkspace()}
+            inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
             projectId={!currentSession() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
             quick={quickSupported && newSession()?.quick ? quick : undefined}
@@ -2294,10 +2295,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               const intent = currentSession() ? null : newSession()
               const revision = appStore.getState().getInputState("").contentRevision
               const guideAtSubmission = visibleOnboardingStep() && guideNeedsFirstMessage() ? onboardingVisit() : null
-              return (id, keepDraft) => {
+              return (id, keepDraft, preparedPath) => {
                 const state = appStore.getState()
                 const edited = state.getInputState("").contentRevision !== revision
                 sessionCreated(id, intent, keepDraft ?? (edited && state.currentSessionId !== id))
+                if (preparedPath && state.currentSessionId === id) {
+                  reportMessageNotice({ text: text("chat_worktree_created", { path: preparedPath }), error: false, ifVacant: true })
+                }
                 if (guideAtSubmission === onboardingVisit() && guideNeedsFirstMessage() && currentSession() === id) {
                   setOnboardingStep("sessions")
                 }
@@ -2361,6 +2365,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={worktreeManager() !== "unopened"}>
         <Loading fallback={null}>
           <WorktreeManager open={worktreeManager() === "open"} onClose={() => setWorktreeManager("closed")}
+            onRootSaved={() => setWorktreeRootRevision(value => value + 1)}
             onOpen={(projectId, path) => {
               newChat(projectId)
               setPickedWorktree({ projectId, path })

@@ -2,7 +2,7 @@ import { projectService } from "@services/project/ProjectService"
 import { appStore } from "@shared/store/appStore/state"
 import type { ProjectManifest, WorkspaceBindingRequest } from "@services/project/types"
 import { worktreeService } from "./WorktreeService"
-import { createWorktreeSelection, type NewChatWorktreeSelection } from "./newChatWorktreeTypes"
+import { createWorktreeSelection, worktreeSource, type NewChatWorktreeSelection } from "./newChatWorktreeTypes"
 
 export type WorktreePreparationFailure = "invalid" | "failed" | "uncertain" | "context-changed"
   | "missing-root" | "no-source" | "source-unavailable" | "ambiguous-source"
@@ -73,12 +73,11 @@ export class NewChatWorktreePreparation {
     assertCurrent()
     if (inventory.project_id !== project.id) throw new NewChatWorktreePreparationError("invalid")
     if (!inventory.default_root?.trim()) throw new NewChatWorktreePreparationError("missing-root")
-    const configured = inventory.repositories.find((repo) => repo.path === project.project_path)
-    if (configured?.error) throw new NewChatWorktreePreparationError("source-unavailable")
-    const repositories = inventory.repositories.filter((repo) => !repo.error)
-    const source = configured
-      ?? (repositories.length === 1 ? repositories[0] : undefined)
-    if (!source) throw new NewChatWorktreePreparationError(repositories.length ? "ambiguous-source" : "no-source")
+    const source = worktreeSource(inventory.repositories, project.project_path)
+    if (source?.error) throw new NewChatWorktreePreparationError("source-unavailable")
+    if (!source) throw new NewChatWorktreePreparationError(
+      inventory.repositories.some(repo => !repo.error) ? "ambiguous-source" : "no-source",
+    )
     return createWorktreeSelection(source.path, inventory.default_root)
   }
 
@@ -87,7 +86,9 @@ export class NewChatWorktreePreparation {
     if (this.uncertain) throw this.error ?? new NewChatWorktreePreparationError("uncertain")
     if (!this.projectId?.trim() || (this.selection ? !isValidSelection(this.selection) : !automatic)) {
       const missingRoot = this.selection && typeof this.selection.root === "string" && !this.selection.root.trim()
-      this.error = new NewChatWorktreePreparationError(missingRoot ? "missing-root" : "invalid")
+      this.error = new NewChatWorktreePreparationError(
+        this.selection?.repository === "" ? "ambiguous-source" : missingRoot ? "missing-root" : "invalid",
+      )
       this.changed()
       throw this.error
     }

@@ -1,4 +1,4 @@
-import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, GitBranch, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
+import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
@@ -75,6 +75,7 @@ export function ComposerPanel(props: {
   projectId: string | null
   onSelectProject: (id: string | null) => void
   selectedWorktreePath: string | null
+  worktreeRootRevision?: number
   draftEpoch: number
   navigationVersion: () => number
   onOpenWorkspacePicker: () => void
@@ -92,7 +93,7 @@ export function ComposerPanel(props: {
   reference: { work_id: string; id: string; title: string } | null
   onClearReference: () => void
   canSendIngress: boolean
-  captureSessionCreated: () => (sessionId: string, keepDraft?: boolean) => void
+  captureSessionCreated: () => (sessionId: string, keepDraft?: boolean, preparedPath?: string) => void
   onPreviewImage: (url: string) => void
   onAttachmentsChange?: (attachments: readonly ChatImageAttachment[]) => void
   registerImageDrop?: (handler: ((files: FileList) => void) | null) => void
@@ -425,7 +426,7 @@ export function ComposerPanel(props: {
           if (!origin.isCurrent()) return
           if (worktree.missingDraftRoot) {
             setWorktreeNotice(null)
-            if (useToolsMenu()) setMoreOpen(true)
+            setMoreOpen(false)
             setFocusWorktreeRoot(true)
             return
           }
@@ -472,7 +473,8 @@ export function ComposerPanel(props: {
       finishDraftSubmission(result.kind !== "accepted" && result.kind !== "unconfirmed")
       if (result.kind === "unconfirmed" && origin.isCurrent()) focusEditor()
       if (result.kind !== "accepted") return
-      if (!key && !quick) sessionCreated(result.sessionId)
+      const preparedPath = origin.prepare ? submission.workspacePath ?? undefined : undefined
+      if (!key && !quick) sessionCreated(result.sessionId, undefined, preparedPath)
       // Quick drafts stay in the sidebar after navigation. Clear acknowledged revisions
       // even if the originating prepared worktree is no longer the active view.
       if (!quick && origin.prepare && (!origin.viewerIsCurrent() || (!result.navigated && !origin.isCurrent()))) return
@@ -487,7 +489,7 @@ export function ComposerPanel(props: {
       }
       if (quick) {
         const remaining = latest.getInputState(key)
-        sessionCreated(result.sessionId, !!remaining.content || remaining.attachments.length > 0)
+        sessionCreated(result.sessionId, !!remaining.content || remaining.attachments.length > 0, preparedPath)
       }
       if (result.navigated && key !== result.sessionId) {
         if (draft.thinkingModeRevision !== undefined) latest.clearInputThinkingModeIfRevision(key, draft.thinkingModeRevision)
@@ -507,6 +509,15 @@ export function ComposerPanel(props: {
     props.registerQuick?.(() => { if (!draftKey() && props.quick) void send() })
     return () => props.registerQuick?.()
   })
+  const inlineLocation = () => Boolean(props.projectId && !props.selectedWorktreePath)
+  const locationControl = () => <NewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
+    inline={inlineLocation()} rootRevision={props.worktreeRootRevision}
+    value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
+    disabled={worktree.locked || submitting() || props.chat.submissionPending}
+    missingRoot={worktree.missingDraftRoot} focusRoot={focusWorktreeRoot() && worktree.missingDraftRoot}
+    onRootFocused={() => setFocusWorktreeRoot(false)}
+    preparedPath={worktree.preparedPath} error={worktree.error} />
+
   const secondaryControls = () => (
     <div class="flex min-w-0 max-w-full flex-wrap items-center gap-1" data-composer-secondary-controls="">
       <Button type="button" variant="ghost" size="icon" class={composerIconButtonClassName}
@@ -538,13 +549,7 @@ export function ComposerPanel(props: {
       </>}</Show>
       <Show when={draftKey() === ""}>
         <Show when={!props.quick}><NewChatProjectControl projectId={props.projectId} onSelect={props.onSelectProject} /></Show>
-        <NewChatWorktreeControl projectId={props.projectId} workspacePath={props.workspacePath}
-          showWorkspaceName={Boolean(props.projectId && !props.selectedWorktreePath)}
-          value={worktree.selection} onChange={worktree.select} automatic={worktree.automatic}
-          disabled={worktree.locked || submitting() || props.chat.submissionPending}
-          missingRoot={worktree.missingDraftRoot} focusRoot={focusWorktreeRoot() && worktree.missingDraftRoot}
-          onRootFocused={() => setFocusWorktreeRoot(false)}
-          preparedPath={worktree.preparedPath} error={worktree.error} />
+        <Show when={!inlineLocation()}>{locationControl()}</Show>
         <Show when={!props.projectId || props.selectedWorktreePath || worktree.preparedPath}>
           <button type="button" class={composerControlClassName}
             aria-label={workspaceLabel()} title={mentionWorkspace() || text("default_working_directory_3d80c40d")}
@@ -554,9 +559,6 @@ export function ComposerPanel(props: {
             <ChevronDown class="size-3 shrink-0 opacity-60" />
           </button>
         </Show>
-        <Show when={worktree.busy}><span role="status" class="px-2 text-xs text-muted-foreground">
-          {text("chat_worktree_preparing")}
-        </span></Show>
         <NewChatPromptControl prompt={prompt} />
       </Show>
     </div>
@@ -677,16 +679,15 @@ export function ComposerPanel(props: {
           onClick={commands.openLoopSetup}><Repeat2 aria-hidden="true" />{text("plans_loop_setup")}</Button>
       </Show>
       <Show when={!draftKey()}>
+        <Show when={inlineLocation()}>{locationControl()}</Show>
+        <Show when={worktree.busy}><span role="status" class="px-2 text-xs text-muted-foreground">
+          {text("chat_worktree_preparing")}
+        </span></Show>
         <div class="draft-context flex gap-1.5 overflow-x-auto">
           <Show when={mentionWorkspace() && !props.projectId}>
             <button type="button" class={contextChip} onClick={props.onOpenWorkspacePicker} title={mentionWorkspace() ?? undefined}
               aria-label={text("working_directory_3db7b06b") + " · " + workspaceLabel()}>
               <FolderOpen /><span class="truncate">{workspaceLabel()}</span>
-            </button>
-          </Show>
-          <Show when={worktree.automatic || worktree.selection || worktree.preparedPath}>
-            <button type="button" class={contextChip} onClick={() => setMoreOpen(true)} title={worktree.preparedPath ?? worktree.selection?.repository}>
-              <GitBranch /><span class="truncate">{text(worktree.preparedPath ? "chat_worktree_ready" : "chat_worktree_new")}</span>
             </button>
           </Show>
           <Show when={prompt.active() && !prompt.active()?.isDefault && prompt.active()}>{(choice) =>
