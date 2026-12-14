@@ -265,7 +265,7 @@ export function ChatViewport(props: {
           viewport = element
           sticky.bind(element)
         }}
-        onScroll={() => { if (!aligningSource()) sticky.onScroll() }}
+        onScroll={() => sticky.onScroll(aligningSource())}
         before={<>
           <Show when={before()}>
             <div class="mx-auto flex w-full flex-col items-center pb-3">

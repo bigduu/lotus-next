@@ -42,11 +42,16 @@ export function createStickyHistoryFollow(startAtBottom: boolean) {
     setFollowing(true)
     follow()
   }
-  const onScroll = () => {
+  const onScroll = (positioning = false) => {
     if (!viewport) return
     const top = viewport.scrollTop
     const atBottom = isAtBottom(viewport)
     setAwayFromBottom(!atBottom)
+    if (positioning) {
+      // Revealing a source changes the jump distance without reader input.
+      previousTop = top
+      return
+    }
     if (atBottom) {
       // A virtualizer or browser clamp can reach the bottom while the reader
       // is detached. Only downward reader input can restore the bottom pin.
