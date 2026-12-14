@@ -164,6 +164,8 @@ it("keeps rejected drops readable until timeout, cancellation or the next pickup
     expect(message()).toBe("")
     emit("dragover", false, "p2")
     emit("dragend", true, "p2")
+    expect(message()).toContain("已取消移动")
+    run(() => vi.advanceTimersByTime(4000))
     expect(message()).toBe("")
     expect(props.onMoveSession).not.toHaveBeenCalled()
     expect(props.onMoveSection).not.toHaveBeenCalled()

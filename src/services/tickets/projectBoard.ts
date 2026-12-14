@@ -6,6 +6,10 @@ import type { SprintFilter } from "./sprints"
 export type BoardStage = "todo" | "doing" | "testing" | "done"
 export interface ProjectBoardTicket extends Work {
   scope_id: string
+  draft_brief?: { open_questions: string[] } | null
+  contract: Work["contract"] & { allowed_tools?: string[] }
+  required_new_files?: string[]
+  expected_artifact_sha256?: string | null
   depends_on: string[]
   paused?: boolean
 }
@@ -34,6 +38,9 @@ export interface ProjectBoardData {
 }
 export type ProjectBoardPage = ReadEnvelope<ProjectBoardData> & {
   project_board_planning_v1?: boolean
+  project_run_v1?: boolean
+  ticket_owner_actions_v1?: boolean
+  owner_actions?: Record<string, string[]>
   codex_handoff_available?: boolean
   bind_execution_session_available?: boolean
 }
@@ -155,7 +162,9 @@ export const projectBoardClient = {
     if (!previous) return result
     if (Object.keys(previous.data.counts).some((key) => result.data.counts[key as keyof ProjectBoardData["counts"]] !== previous.data.counts[key as keyof ProjectBoardData["counts"]])
       || result.data.rows.some((row) => previous.data.rows.some((old) => old.ticket.id === row.ticket.id))) throw new Error(uiText("project_work_inconsistent"))
-    return { ...result, data: { ...result.data, rows: [...previous.data.rows, ...result.data.rows] } }
+    return { ...result, owner_actions: previous.owner_actions && result.owner_actions
+      ? { ...previous.owner_actions, ...result.owner_actions } : undefined,
+      data: { ...result.data, rows: [...previous.data.rows, ...result.data.rows] } }
   },
   async bindExecutionSession(request: BindWorkSessionRequest): Promise<
     { status: "dispatched" } | { status: "committed"; error: string }

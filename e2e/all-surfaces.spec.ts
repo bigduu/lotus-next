@@ -259,7 +259,7 @@ test("system settings save and restore all three context-management strategies",
   const messages = section.getByRole("radio", { name: "消息正文摘要", exact: true })
   const retrieval = section.getByRole("radio", { name: "原文检索窗口", exact: true })
   const background = section.getByRole("switch", { name: "异步生成摘要", exact: true })
-  const savedForNextCompaction = section.getByText("策略已保存，将在下次压缩时使用。", { exact: true })
+  const strategySaved = section.getByText("策略已保存，正在进行的压缩保持原策略。", { exact: true })
   await expect(summary).toBeChecked()
   await expect(background).toHaveCount(0)
   await expect(section.getByText(/从下一次执行开始生效/)).toBeVisible()
@@ -271,7 +271,7 @@ test("system settings save and restore all three context-management strategies",
   await section.getByRole("button", { name: "保存", exact: true }).click()
   await expect.poll(() => configPatches).toHaveLength(1)
   expect(configPatches[0]).toMatchObject({ context_management: { strategy: "message_summary" } })
-  await expect(savedForNextCompaction).toBeVisible()
+  await expect(strategySaved).toBeVisible()
   await selectSettingsCategory(surface, "general", "通用")
   await selectSettingsCategory(surface, "system", "系统")
   await expect(messages).toBeChecked()
@@ -300,7 +300,7 @@ test("system settings save and restore all three context-management strategies",
   await expect(background).not.toBeChecked()
 
   await retrieval.check()
-  await expect(section.getByText(/保存后请新建会话/)).toBeVisible()
+  await expect(section.getByText(/已有摘要的会话会先检查原始历史/)).toBeVisible()
   await section.getByRole("button", { name: "保存", exact: true }).click()
 
   await expect.poll(() => configPatches).toHaveLength(4)
@@ -313,14 +313,14 @@ test("system settings save and restore all three context-management strategies",
       },
     },
   })
-  await expect(savedForNextCompaction).toBeVisible()
+  await expect(strategySaved).toBeVisible()
   await expect(retrieval).toBeChecked()
 
   await summary.check()
   await section.getByRole("button", { name: "保存", exact: true }).click()
   await expect.poll(() => configPatches).toHaveLength(5)
   expect(configPatches[4]).toMatchObject({ context_management: { strategy: "summary" } })
-  await expect(savedForNextCompaction).toBeVisible()
+  await expect(strategySaved).toBeVisible()
   await expect(summary).toBeChecked()
 })
 

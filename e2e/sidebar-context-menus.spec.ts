@@ -41,7 +41,7 @@ function sidebarItems(page: Page) {
   const projectGroup = sidebar.locator(`[data-sidebar-project="${projectId}"]`)
   const section = projectGroup.locator(`[data-section-id="${sectionId}"]`)
   const row = section.locator(`[data-sidebar-session="${sessionId}"]`)
-  const shortcut = sidebar.getByRole("region", { name: "优先", exact: true })
+  const shortcut = sidebar.getByRole("region", { name: "当前", exact: true })
     .locator(`[data-sidebar-session-shortcut="${sessionId}"]`)
   const supervisor = sidebar.getByRole("button", { name: "Supervisor", exact: true })
   return {
@@ -92,13 +92,14 @@ const menuActions = async (menu: Locator) => (await menu.getByRole("menuitem").a
 
 test.beforeEach(async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-chromium", "Desktop sidebar context gestures and focus")
-  await page.addInitScript((id) => {
+  await page.addInitScript(({id, projectId, sectionId}) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     if (!localStorage.getItem("lotus.sidebar.grouping-mode.v1")) {
       localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
     }
     localStorage.setItem("lotus_next_last_session", id)
-  }, mainId)
+    localStorage.setItem("lotus.sidebar.project-disclosure.v1:section:" + JSON.stringify([projectId, sectionId]), "true")
+  }, { id: mainId, projectId, sectionId })
   await installArtifactRuntime(page, standaloneScenario)
   const fixtureSessions = sessions.map((session) => session.id === sessionId
     ? { ...session, is_running: true, last_run_status: "running" }
@@ -128,7 +129,7 @@ test.beforeEach(async ({ page }, info) => {
     return route.fallback()
   })
   await page.goto(standaloneScenario.entryUrl)
-  await page.getByRole("region", { name: "优先", exact: true }).locator("summary").click()
+  await page.getByRole("region", { name: "当前", exact: true }).locator("summary").click()
   await noActivation(page)
 })
 
@@ -228,7 +229,7 @@ test("Priority actions pin, unpin and rename the same session without opening it
 
   await openContext(priority.origin)
   await menu.getByRole("menuitem", { name: labels.renameSession, exact: true }).click()
-  const input = page.getByRole("region", { name: "优先", exact: true })
+  const input = page.getByRole("region", { name: "当前", exact: true })
     .getByRole("textbox", { name: labels.renameSession, exact: true })
   await expect(input).toBeFocused()
   const title = "Renamed from Priority"

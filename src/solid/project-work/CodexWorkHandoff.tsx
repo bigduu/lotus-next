@@ -52,7 +52,8 @@ export function CodexWorkHandoff(props: { selector: CodexHandoffSelector }) {
 
   return (
     <Show when={localCodexClaimUrl()}>
-      <div class="mt-4 space-y-2">
+      <details class="mt-4 space-y-2">
+        <summary class="cursor-pointer text-muted-foreground">{text("project_work_external")}</summary>
         <Button variant="outline" size="sm" disabled={preparing()} onClick={() => void prepare()}>
           {text(command() ? "project_work_codex_prepare_again" : "project_work_continue_in_codex")}
         </Button>
@@ -67,7 +68,7 @@ export function CodexWorkHandoff(props: { selector: CodexHandoffSelector }) {
           </div>
         )}</Show>
         <Show when={error()}><p role="alert" class="text-sm text-destructive">{error()}</p></Show>
-      </div>
+      </details>
     </Show>
   )
 }

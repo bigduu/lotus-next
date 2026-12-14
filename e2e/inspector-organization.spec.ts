@@ -49,11 +49,14 @@ test("manager Inspector separates known Workers from Project membership and open
   })
   await page.route("**/api/v1/tickets/inspect", route => route.fulfill({ json: { ...envelope,
     data: [{ ticket, assignments: [], requests: [], submissions: [] }] } }))
+  const worker = { kind: "worker_changed", target: "worker-index:" + "b".repeat(115) }
+  const progress = { kind: "ticket_changed", target: "t1:" + "d".repeat(65) }
   await page.route("**/api/v1/sessions/all-surface-session/orchestration", route => route.fulfill({ json: {
     session_id: manager, created_at: at, ready: ["index"], blocked: [{ id: "review", reason: "dependency", waiting_on: ["migration"] }],
     delivery_status: "awaiting_evidence", next_action: "advance_ready",
-    wait: { reason: "conditions", waited_on: ["42"], elapsed_seconds: 90,
-      until: { repository: "example/orchard", base: "dev", head: "a".repeat(40), conditions: [{ kind: "ci_passed", target: "42" }] } },
+    wait_routes: { project_id: project.id, items: [{ ...worker, session_id: "worker-index" }, { ...progress, ticket_id: ticket.id }] },
+    wait: { reason: "conditions", waited_on: ["42", worker.target, progress.target], elapsed_seconds: 90,
+      until: { repository: "example/orchard", base: "dev", head: "a".repeat(40), conditions: [{ kind: "ci_passed", target: "42" }, worker, progress] } },
   } }))
   await page.goto(standaloneScenario.entryUrl)
   await page.getByRole("button", { name: "Open side panel" }).click()
@@ -63,6 +66,8 @@ test("manager Inspector separates known Workers from Project membership and open
   await expect(orchestration).toContainText("Waiting for delivery evidence")
   await expect(orchestration).toContainText("CI checks")
   await expect(orchestration).toContainText("migration")
+  await expect(orchestration).not.toContainText("b".repeat(24))
+  await expect(orchestration.getByRole("button", { name: "Open Worker session" })).toBeVisible()
   expect(await orchestration.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   const panel = page.locator("[data-manager-organization]")
   await expect(panel).toContainText("worker-index")
@@ -70,6 +75,7 @@ test("manager Inspector separates known Workers from Project membership and open
   await expect(panel).toContainText("Awaiting access")
   await expect(panel).toContainText("Needs a response")
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
-  await panel.getByRole("button", { name: /Refresh the search index/ }).click()
+  await expect(panel.getByRole("button", { name: /Refresh the search index/ })).toBeVisible()
+  await orchestration.getByRole("button", { name: "Open Ticket" }).click()
   await expect(page.locator("[data-project-work-task-detail]")).toHaveAttribute("aria-label", ticket.contract.title)
 })

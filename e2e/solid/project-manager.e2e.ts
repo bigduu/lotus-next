@@ -91,6 +91,7 @@ test("Project Manager opens as the first conversation in its own Project", async
   await expect(banner).toContainText(ordinary.title)
   await openSidebar()
   await expect(managerButton(docs.id)).toHaveAttribute("data-sidebar-session", docsManager.id)
+  await page.getByRole("button", { name: "Empty project 0 个会话", exact: true }).click()
   await expect(managerButton(empty.id)).toBeVisible()
   await expect(page.getByRole("button", { name: "Documentation 2 个会话", exact: true })).toBeVisible()
   await expect(page.getByRole("button", { name: "Empty project 0 个会话", exact: true })).toBeVisible()
@@ -121,6 +122,7 @@ test("Project Manager opens as the first conversation in its own Project", async
   feed!.send(JSON.stringify({ ch: "feed", seq: 1, event: { seq: 1, ts: externalManager.created_at,
     event: { type: "project_updated", project_id: external.id, revision: external.revision },
   } }))
+  await page.getByRole("button", { name: "External project 1 个会话", exact: true }).click()
   await expect(managerButton(external.id)).toHaveAttribute("data-sidebar-session", externalManager.id)
   await expect(page.getByRole("button", { name: "External project 1 个会话", exact: true })).toBeVisible()
   await expect(page.locator(`[data-sidebar-session="${externalManager.id}"]`)).toHaveCount(1)

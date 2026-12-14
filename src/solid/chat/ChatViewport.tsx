@@ -7,6 +7,7 @@ import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { appStore } from "@shared/store/appStore/state"
 import { isTerminalRunStatus } from "@shared/store/appStore/slices/executionStateSlice/reducer"
 import type { UserMessage } from "@shared/types/chatMessages"
+import { cn } from "@/lib/utils"
 import { renderProbe } from "@/lib/renderProbe"
 import { BrandMark } from "../ui/brand-mark"
 import { Button } from "../ui/button"
@@ -141,6 +142,7 @@ export function ChatViewport(props: {
       props.chat.transcriptLiveSegments, props.chat.streaming, props.chat.streamingReasoning,
       !showCommandWait() && (generating || wait().yielded),
       wait().delegationHint ? text("process_waiting_for_subagents") : props.chat.streamStatus, text, queuedMessages(),
+      props.chat.contextCompression?.status === "running",
     )
   })
   const actorStatus = createInlineActorStatus({
@@ -405,7 +407,10 @@ export function ChatViewport(props: {
         </div>}
       </Show>
       <Show when={!sticky.following()}>
-        <div class="chat-column pointer-events-none absolute inset-x-0 bottom-0 z-20 flex translate-y-1/2 justify-center" data-scroll-to-bottom-anchor="">
+        <div data-scroll-to-bottom-anchor="" class={cn(
+          "chat-column pointer-events-none absolute inset-x-0 z-20 flex justify-center",
+          props.chat.pendingQuestion?.interaction_kind === "clarification" ? "bottom-1" : "bottom-0 translate-y-1/2",
+        )}>
           <Button size="icon" variant="outline" class="pointer-events-auto rounded-full bg-card text-muted-foreground shadow-lg"
             aria-label={text("scroll_to_bottom_2b05ff67")} onClick={sticky.resume}>
             <ArrowDown />

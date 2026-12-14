@@ -77,7 +77,7 @@ export type RecordedPermission = {
   decision: PermissionDecisionChoice
   continued: boolean
 }
-type QuestionScope = { sessionId: string | null | undefined; epoch: number }
+type QuestionScope = { sessionId: string | null | undefined; epoch: number; birth: string | undefined }
 type QuestionState = {
   scope: QuestionScope
   question: PendingQuestion | null
@@ -95,7 +95,7 @@ const questionKey = (q: PendingQuestion) => JSON.stringify([
   q.interaction_kind === "permission" ? q.permission_request.policy_revision : null,
 ])
 const sameQuestionScope = (a: QuestionScope, b: QuestionScope) =>
-  a.sessionId === b.sessionId && a.epoch === b.epoch
+  a.sessionId === b.sessionId && a.epoch === b.epoch && a.birth === b.birth
 export type PendingApproval = {
   childSessionId: string
   requestId: string
@@ -500,14 +500,23 @@ export function createChat(
     },
   }
 
+  // A replacement root can reuse an ID without navigating. Bind every read
+  // and answer to the birth observed before the request, including late GETs.
+  const questionBirth = createMemo(() => currentChat()?.createdAtExact)
+  const questionScope = (): QuestionScope => {
+    const visit = navigationRef.current
+    const birth = selectSessionById(visit.sessionId ?? null)(appStore.getState())?.createdAtExact
+    return { ...visit, birth }
+  }
   const [questionState, setQuestionState] = createSignal<QuestionState>(({
-    scope: navigationRef.current, question: null, loading: false, submitting: false,
+    scope: questionScope(), question: null, loading: false, submitting: false,
     unavailable: false, error: null, retry: null, recordedKey: null,
   }))
   const questionStateRef = cell(untrack(() => questionState()))
   const questionReadSequenceRef = cell(0)
   const questionSubmitRef = cell<{ scope: QuestionScope; key: string; awaitingResponse: boolean } | null>(null)
-  const visibleQuestionState = createMemo(() => sameQuestionScope(questionState().scope, navigationRef.current) ? questionState() : null)
+  const visibleQuestionState = createMemo(() =>
+    sameQuestionScope(questionState().scope, { ...navigationRef.current, birth: questionBirth() }) ? questionState() : null)
   const pendingQuestion = createMemo(() => visibleQuestionState()?.question ?? null)
   const updateQuestionState = (update: (current: QuestionState) => QuestionState) => {
     const next = update(questionStateRef.current)
@@ -515,12 +524,12 @@ export function createChat(
     setQuestionState(next)
   }
   const ownsQuestionScope = (scope: QuestionScope) =>
-    mountedRef.current && sameQuestionScope(scope, navigationRef.current)
+    mountedRef.current && sameQuestionScope(scope, questionScope())
 
   // Event payloads are notifications only. Opening and explicit refresh use
   // this same canonical reader, with ownership independent of stream completion.
   const reconcileQuestion = async (
-    scope: QuestionScope = navigationRef.current,
+    scope: QuestionScope = questionScope(),
     preserveError = false,
   ): Promise<"pending" | "absent" | "unavailable" | "stale"> => {
     if (!scope.sessionId || !ownsQuestionScope(scope)) return "stale"
@@ -1713,7 +1722,7 @@ export function createChat(
       if (queuedMessageId) {
         // The agent channel can replay the predecessor before the queued input starts.
         const recoverInteraction = async () => {
-          const scope = navigationRef.current
+          const scope = questionScope()
           if (ownsRunEvent() && scope.sessionId === runSid && !questionStateRef.current.question && !questionSubmitRef.current)
             await reconcileQuestion(scope)
         }
@@ -1767,7 +1776,7 @@ export function createChat(
             return
           }
           if (session.last_run_status === "suspended") {
-            const scope = navigationRef.current
+            const scope = questionScope()
             if (scope.sessionId !== runSid || await reconcileQuestion(scope) !== "absent" || !canReconcile()) return
           }
           let historyReady = false
@@ -2004,13 +2013,11 @@ export function createChat(
             updateCompression(compressionBudgetReceived)
           },
           onContextCompressionStatus: (phase, status) => {
-            const result = updateCompression((previous) => compressionFeedbackFromStatus(previous, status), phase)
-            if (result?.next?.status === "running") setStreamStatus(uiText("compressing_context_57b37811"))
-            else if (result?.previous?.status === "running") setStreamStatus(null)
+            // The composer owns progress, including the live part counter.
+            updateCompression((previous) => compressionFeedbackFromStatus(previous, status), phase)
           },
           onContextSummarized: () => {
-            const result = updateCompression(summaryFeedback)
-            if (result?.previous?.status === "running") setStreamStatus(null)
+            updateCompression(summaryFeedback)
           },
           onSubAgentStarted: (parentSid, childId, title) => {
             if (parentSid === runSid && ownsRunEvent()) observedOutput = true
@@ -2049,7 +2056,7 @@ export function createChat(
           // approval / context-critical / sub-agent + background-task completion.
           onNotification: deliverSessionNotification,
           onNeedClarification: () => {
-            const scope = navigationRef.current
+            const scope = questionScope()
             if (!ownsStream() || scope.sessionId !== runSid || !ownsQuestionScope(scope)) return
             terminal.pendingRead = (async () => {
               const result = await reconcileQuestion(scope)
@@ -2150,7 +2157,7 @@ export function createChat(
           settleCancelled()
         } else if (status === "suspended") {
           try {
-            await reconcileQuestion(navigationRef.current)
+            await reconcileQuestion()
             await appStore.getState().loadChatHistory(runSid)
             if (opts?.pendingOperationId !== undefined) {
               clearPendingOperation(opts.pendingOperationId)
@@ -2349,12 +2356,12 @@ export function createChat(
   // The reducer replaces backend only on summary reads; its object identity also
   // distinguishes snapshots received within the same syncedAt millisecond.
   createEffect(
-    () => [owned(), sid(), recoveredQuestion(), hasPendingQuestion(), pendingSummary(), lastRunStatus(), summarySuspended()] as const,
+    () => [owned(), sid(), questionBirth(), recoveredQuestion(), hasPendingQuestion(), pendingSummary(), lastRunStatus(), summarySuspended()] as const,
     ([active, sessionId]) => untrack(() => {
       if (!active) return
-      const scope = navigationRef.current
+      const scope = questionScope()
       // Recovery within the same visit must preserve in-flight/uncertain decisions.
-      // Only navigation resets ownership; the canonical reader fences stale GETs
+      // Navigation or replacement resets ownership; the canonical reader fences stale GETs
       // and replaces a question when its server identity or allowed choices change.
       if (!sameQuestionScope(questionStateRef.current.scope, scope)) {
         questionSubmitRef.current = null

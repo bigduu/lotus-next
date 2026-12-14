@@ -45,7 +45,7 @@ async function render(onOpenSession?: (id: string) => void | Promise<void>) {
   } : undefined })
   await settle(async () => (document.querySelector(`[data-testid="project-work-${activeView.ticket.id}"]`) as HTMLButtonElement).click())
 }
-const openButton = () => [...document.querySelectorAll("button")].find((button) => button.textContent === "Open verified session")
+const openButton = () => [...document.querySelectorAll("button")].find((button) => button.textContent === "Open verified session in Bamboo")
 const observation = () => document.querySelector('[data-testid="assignment-observation"]')
 it("retains exact f7 synthetic actual-HTTP capture bytes without claiming real Session access", () => {
   const manifest = capture("manifest.json")

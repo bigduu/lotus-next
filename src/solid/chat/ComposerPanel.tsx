@@ -23,7 +23,7 @@ import { GuidanceQueueControls, GuidanceTimingControl } from "./guidance/Guidanc
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import type { createTicketIngress } from "./createTicketIngress"
 import { createComposerModelControls } from "./model/createComposerModelControls"
-import { RunInteractions, visibleQuestion } from "./RunInteractions"
+import { RunInteractions } from "./RunInteractions"
 import { ComposerModelControls } from "./model/ComposerModelControls"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import type { createChat } from "./createChat"
@@ -565,10 +565,8 @@ export function ComposerPanel(props: {
       </PopoverContent>
     </Popover>
   )
-  const pickerInQuestion = () => props.rootAuthority.liveModelSelection && visibleQuestion(props.chat)?.interaction_kind === "clarification"
-  const picker = () => <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
   return (<>
-    <RunInteractions chat={props.chat} modelPicker={() => <Show when={pickerInQuestion()}>{picker()}</Show>} />
+    <RunInteractions chat={props.chat} />
     <div ref={(element) => { column = element }} data-composer-region="" data-composer-column=""
       data-composer-compact={String(compactToolbar())}
       class="chat-column relative min-w-0 shrink-0 pb-3 pt-1">
@@ -589,6 +587,7 @@ export function ComposerPanel(props: {
       </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
+        onActivity={commands.observeCompaction} onRestart={commands.restartCompaction} restartReady={!commands.compactUnavailable}
         manualPending={commands.compactPending} runActive={running()} />
       <Show when={props.pageVisible !== false}>
         <Show when={worktreeNotice()?.isCurrent() && worktreeNotice()} keyed>
@@ -763,7 +762,7 @@ export function ComposerPanel(props: {
               const id = props.chat.currentSessionId
               if (id) props.onOpenUsage(id)
             }} />
-            <Show when={!pickerInQuestion()}>{picker()}</Show>
+            <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
             <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactToolbar()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
@@ -777,8 +776,10 @@ export function ComposerPanel(props: {
             </Show>
             <Show when={!submissionPending()} fallback={
               <Button size="icon" class="composer-touch size-8 rounded-full" type="button" disabled
-                aria-label={text("sending_2d88d503")}>
-                <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                aria-label={text(commands.compactBusy ? sendLabels().action : "sending_2d88d503")}>
+                <Show when={!commands.compactBusy} fallback={<ArrowUp aria-hidden="true" />}>
+                  <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                </Show>
               </Button>
             }>
               <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>

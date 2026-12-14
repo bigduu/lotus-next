@@ -140,7 +140,7 @@ it("summarizes a saved HTTP error and keeps its raw technical details on the run
 })
 
 it.each([
-  ["question", { pendingQuestion: question }, () => openDialog(), question.question],
+  ["question", { pendingQuestion: question }, () => document.querySelector("[data-clarification]"), question.question],
   ["child approval", { pendingApproval: childApproval }, () => document.querySelector("[data-approval-presentation]"), childApproval.toolName],
 ] as const)("puts a pending %s ahead of earlier diagnostic recovery", (_kind, pending, interaction, copy) => {
   const view = mount(session(from, "suspended"), { ...pending, sendFailure: generationFailure })

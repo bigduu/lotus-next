@@ -77,7 +77,7 @@ export function createManualCompaction(options: {
     return null
   }
 
-  async function request(draft: Draft, fromMenu = false) {
+  async function request(draft: Draft, source: "command" | "menu" | "switch" = "command") {
     const origin = scope()
     const id = origin.id
     const store = appStore.getState()
@@ -93,7 +93,7 @@ export function createManualCompaction(options: {
     const currentDraft = store.getInputState(origin.key)
     if (!saved || binding || sessionFence(store, id) || requests.has(id) ||
       currentDraft.content !== draft.content || currentDraft.contentRevision !== draft.contentRevision ||
-      (!fromMenu && draft.content.trim().toLowerCase() !== COMMAND)) return
+      (source === "command" && draft.content.trim().toLowerCase() !== COMMAND)) return
 
     const sameTarget = () => {
       const state = appStore.getState()
@@ -111,7 +111,7 @@ export function createManualCompaction(options: {
     notify()
     try {
       let revision = draft.contentRevision
-      if (fromMenu) {
+      if (source === "menu") {
         if (!store.setInputContentIfRevision(origin.key, revision, COMMAND)) return
         const normalized = appStore.getState().getInputState(origin.key)
         if (normalized.content !== COMMAND) return
@@ -124,7 +124,10 @@ export function createManualCompaction(options: {
       const receipt = await agentClient.compactSessionContext(id)
       if (!sameTarget()) return
       const latest = appStore.getState()
-      latest.setInputContentIfRevision(origin.key, revision, "")
+      // A switch may be requested after reload, with unrelated text in the editor.
+      if (source !== "switch" || draft.content.trim().toLowerCase() === COMMAND) {
+        latest.setInputContentIfRevision(origin.key, revision, "")
+      }
       if (receipt.status === "unchanged") {
         report(text("compact_context_unchanged"))
         return
@@ -146,12 +149,23 @@ export function createManualCompaction(options: {
     } catch (error) {
       if (!sameTarget()) return
       observeSessionExecutionConflict(id, error)
-      if (isApiError(error) && error.status === 422 && getApiErrorCode(error) === "context_summary_empty") {
-        report(text("context_compression_notice_empty_summary"), true)
-      } else {
-        report(text(isApiError(error) && error.status === 404 ? "compact_context_not_found" : "compact_context_unconfirmed"),
-          true, getErrorMessage(error))
+      if (!isApiError(error)) {
+        report(text("compact_context_unconfirmed"), true)
+        return
       }
+      const code = getApiErrorCode(error)
+      if (code === "context_compaction_cancelled") report(text("compact_status_stopped"))
+      else if (code === "context_summary_empty") report(text("context_compression_notice_empty_summary"), true)
+      else if (code === "context_summary_reasoning_unsupported") report(text("compact_reasoning_unsupported"), true)
+      else if (code === "context_summary_target") report(text("compact_target_missed"), true)
+      else if (error.status === 404) report(text("compact_context_not_found"), true)
+      else if (error.status === 409) report(text("compact_wait_for_session"), true)
+      else if (error.status === 504) report(text("compact_timeout"), true)
+      else if (error.status === 422) {
+        const detail = getErrorMessage(error)
+        const legacy = /already has a conversation summary|cannot switch to retrieval window safely/i.test(detail)
+        report(text(legacy ? "compact_legacy_summary" : "compact_failed"), true)
+      } else report(text("compact_context_unconfirmed"), true)
     } finally {
       requests.delete(id)
       notify()
