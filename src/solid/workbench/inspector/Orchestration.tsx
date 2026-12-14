@@ -57,7 +57,18 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     else if (link.ticket_id) props.onProjectBoard?.(button, link.ticket_id)
   }
   const wait = () => data().wait
-  const plan = () => wait()?.until ?? data().delivery?.request ?? data().last_wait?.request
+  const plans = createMemo(() => {
+    const active = wait()?.until
+    const { last_wait: last, delivery } = data()
+    if (active) return [{ source: "active", request: active, observations: [] as string[] }]
+    // Only the Host's current delivery projection can verify a delivery wait.
+    // Keep a later change notification visible alongside that evidence.
+    const groups = []
+    if (last && (!delivery || last.request.delivery === false))
+      groups.push({ source: "last", request: last.request, observations: last.observations })
+    if (delivery) groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations })
+    return groups
+  })
   const status = () => data().delivery_status
   const next = () => {
     const key = data().next_action
@@ -90,11 +101,13 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       </>}</Show>
       </div>
       <Show when={!wait() && data().last_wait?.timed_out}><p>{text("org_expired")}</p></Show>
-      <Show when={plan()}>{(request) => <>
+      <For each={plans()} keyed={group => group.source}>{group => {
+        const request = () => group().request
+        return <>
         <Show when={request().repository}><p class="font-mono text-muted-foreground">{[request().repository, request().base, request().head?.slice(0, 8)].filter(Boolean).join(" · ")}</p></Show>
         <ul class="space-y-1"><For each={request().conditions} keyed={(item) => item.kind + "/" + item.target}>{(item, index) => {
           const kind = () => item().kind
-          const observed = () => wait()?.until ? "pending" : (data().delivery ?? data().last_wait)?.observations[index()] ?? "unavailable"
+          const observed = () => group().source === "active" ? "pending" : group().observations[index()] ?? "unavailable"
           return <li class="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
             <span>{text(Object.hasOwn(conditions, kind()) ? conditions[kind() as keyof typeof conditions] : "org_condition")} · {label(item())}</span>
             <Show when={route(data(), props.projectId, item())}>{(link) =>
@@ -109,7 +122,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
               Object.hasOwn(reasons, observed()) ? reasons[observed() as keyof typeof reasons] : "org_unavailable")}</span>
           </li>
         }}</For></ul>
-      </>}</Show>
+      </>}}</For>
       <Show when={stale()}><p role="alert">{text("org_target_changed")}</p></Show>
       <Show when={data().progress?.stalled}><p class="text-destructive">{text("org_stalled", { count: data().progress!.no_progress_iterations })}</p></Show>
       <Show when={data().ready.length > 0}><p>{text("org_ready")} · {data().ready.join(", ")}</p></Show>

@@ -221,3 +221,24 @@ it("hides opaque cursors and opens only fresh Host-resolved Manager targets", as
   expect(area.textContent).toContain("问题已回答")
   expect(area.textContent).toContain("目标已变化")
 })
+
+it("keeps resumed Worker links and revalidated delivery evidence in separate rows", async () => {
+  vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
+  const worker = { kind: "worker_changed", target: "design:" + "d".repeat(115) }
+  const item: Snapshot = { ...delivery("manager"),
+    last_wait: { request: { delivery: false, conditions: [worker] },
+      satisfied: true, timed_out: false, observations: ["satisfied"] },
+    wait_routes: { project_id: "p", items: [{ ...worker, session_id: "design" }] },
+  }
+  vi.mocked(orchestrationClient.read).mockResolvedValue(item)
+  const select = vi.fn()
+  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" onProjectSession={select} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.textContent).toContain("Worker state change")
+  expect(area.textContent).toContain("Revision changed")
+  expect(area.textContent).not.toContain("d".repeat(24))
+  area.querySelector<HTMLButtonElement>("li button")!.click()
+  await settle()
+  expect(select).toHaveBeenCalledWith("design", "p")
+})
