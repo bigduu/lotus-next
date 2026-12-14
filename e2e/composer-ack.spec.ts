@@ -89,6 +89,11 @@ test("a local text chat reuses a lost acknowledgement and streams without Actor 
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
   })
   await installArtifactRuntime(page, standaloneScenario, [], { bootstrapRequestState: "local_bypass" })
+  const actorRequests: string[] = []
+  page.on("request", request => {
+    const path = new URL(request.url()).pathname
+    if (/\/task\/local-chat-|\/sessions\/local-chat-[^/]+\/(guidance|compact|loop)$/.test(path)) actorRequests.push(path)
+  })
   await page.route("**/api/v1/sessions/local-chat-*", (route) => {
     if (route.request().method() !== "GET") return route.fallback()
     return route.fulfill({ json: { session: {
@@ -154,6 +159,10 @@ test("a local text chat reuses a lost acknowledgement and streams without Actor 
   await send(page).click()
   await expect(page.getByText(leadingText, { exact: true })).toBeVisible()
   expect(saved).toBe(false)
+  // This fixture holds the new session out of the index, as can happen before
+  // the first list refresh. The streaming turn must not offer an Actor queue.
+  await expect(page.locator("[data-composer-toolbar]")).toContainText("权限固定")
+  await expect(page.getByRole("combobox", { name: "发送时机" })).toHaveCount(0)
   complete?.()
   await expect(page.getByText(assistantText, { exact: true })).toBeVisible()
   await input(page).fill(followup)
@@ -164,6 +173,7 @@ test("a local text chat reuses a lost acknowledgement and streams without Actor 
     { message: followup, session_id: sessionId, messageId: expect.any(String) },
   ])
   expect(sent[2].messageId).not.toBe(messageId)
+  expect(actorRequests).toEqual([])
   expect(executes).toBe(0)
 })
 
@@ -303,4 +313,83 @@ test("a delayed refusal does not take focus from the replacement chat", async ({
   expect(state.posts).toHaveLength(1)
   expect(state.executes).toBe(0)
   expect(state.runtime.pageErrors).toEqual([])
+})
+
+test("only the confirmed local transport skips Actor controls and background reads", async ({ page }, info) => {
+  // The ID alone is insufficient. A negotiated send may still start an Actor.
+  const sessionId = "local-chat-26c5e353-50ee-4073-ba40-039fb5cd8857"
+  const created = "2026-12-01T12:00:00Z"
+  const session = {
+    id: sessionId, kind: "root", root_session_id: sessionId, title: "Transport check", title_version: 1,
+    created_at: created, updated_at: created, last_activity_at: created, message_count: 0, is_running: false,
+    model: "fixture-model", model_ref: { provider: "fixture-provider", model: "fixture-model" },
+    thinking_mode: "standard", root_orchestration_only: false, live_model_selection: false, permission_mode: "default",
+  }
+  await page.addInitScript(id => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("lotus_next_last_session", id)
+  }, sessionId)
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+    sessionId, serverVersion: "2026.12.5", sessionFeatures: ["session_compaction_status"],
+  })
+  let local = true
+  const summary = () => local ? { ...session, chat_transport: "local-jsonl" }
+    : { ...session, root_mode_birth_token: "a".repeat(64), root_mode_transition_epoch: 1 }
+  await page.route("**/api/v1/sessions?*", route => {
+    const sessions = new URL(route.request().url()).searchParams.get("kind") === "child" ? [] : [summary()]
+    return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features: ["session_compaction_status"] } })
+  })
+  // Both details omit the metadata ETag. Only an Actor should report it missing.
+  await page.route(`**/api/v1/sessions/${sessionId}`, route => route.fulfill({ json: { session: summary() } }))
+  const requests: string[] = []
+  for (const path of [`task/${sessionId}`, ...["guidance", "compact", "loop"].map(key => `sessions/${sessionId}/${key}`)]) {
+    await page.route(`**/api/v1/${path}`, route => {
+      requests.push(route.request().method() + " " + path)
+      return route.fulfill({ status: 404, json: { error: "No such resource" } })
+    })
+  }
+  await page.goto(standaloneScenario.entryUrl)
+  const toolbar = page.locator("[data-composer-toolbar]")
+  await expect(toolbar).toContainText("服务器已确认普通模式")
+  await expect(toolbar).toContainText("权限固定")
+  await expect(toolbar).not.toContainText("ETag")
+  for (const command of ["/compact", "/loop status"]) {
+    await input(page).fill(command)
+    await send(page).click()
+    await expect(page.getByText("本地普通会话不支持此操作。", { exact: true }).first()).toBeVisible()
+    await expectComposerText(input(page), command)
+  }
+  await input(page).fill("")
+  await page.reload()
+  await expect(toolbar).toContainText("权限固定")
+  await expect(toolbar).toContainText("服务器已确认普通模式")
+  if (info.project.name === "desktop-chromium") {
+    await page.route(`**/api/v1/sessions/${sessionId}/orchestration`, route => {
+      if (local) requests.push("orchestration")
+      return route.fulfill({ status: 404, json: {} })
+    })
+    const toggle = page.locator('button[aria-controls="right-workbench"]')
+    await toggle.click()
+    const workbench = page.locator("#right-workbench")
+    const tab = workbench.getByRole("tab", { name: "检查器", exact: true })
+    if (await tab.count()) await tab.click()
+    else {
+      await workbench.getByRole("button", { name: "打开工作面板标签页" }).click()
+      await workbench.getByRole("menuitem", { name: "检查器", exact: true }).click()
+    }
+    await expect(workbench.locator("[data-organization]")).toBeVisible()
+    await expect(workbench.locator("[data-actor-snapshot-panel]")).toHaveCount(0)
+    await toggle.click()
+  }
+  expect(requests).toEqual([])
+
+  local = false
+  await page.reload()
+  await expect(toolbar).toContainText("ETag")
+  await expect.poll(() => [...new Set(requests)].sort()).toEqual([
+    `GET sessions/${sessionId}/compact`, `GET sessions/${sessionId}/guidance`,
+    `GET sessions/${sessionId}/loop`, `GET task/${sessionId}`,
+  ])
+  expect(observation.pageErrors).toEqual([])
 })

@@ -2,7 +2,8 @@ import { createRoot, createSignal, flush } from "solid-js"
 import { afterEach, expect, it } from "vitest"
 import { appStore } from "@shared/store/appStore/state"
 import { discardComposerDrafts, readComposerDraft, saveComposerDraft } from "@/lib/composer/recoverableDrafts"
-import { createComposerDraftRecovery, type ComposerDraftMode } from "./createComposerDraftRecovery"
+import { createStoreSelector } from "../state/createStoreSelector"
+import { createComposerDraftRecovery, protectTransientDrafts, type ComposerDraftMode } from "./createComposerDraftRecovery"
 
 const a = { origin: "http://127.0.0.1:9562", sessionId: "root-a", birthToken: "a".repeat(64) }
 const b = { ...a, sessionId: "root-b", birthToken: "b".repeat(64) }
@@ -88,4 +89,40 @@ it("does not re-save a rejected revision after its composer became semantically 
   draft.move(b)
   finish(true)
   expect(readComposerDraft(a)).toBeUndefined()
+})
+
+it("protects multiple in-memory drafts until the last one clears and removes the guard on disposal", () => {
+  const select = createRoot(dispose => {
+    unmount = dispose
+    const [key, setKey] = createSignal("")
+    const inputs = createStoreSelector(appStore, state => state.inputStates)
+    protectTransientDrafts(() => inputs()[key()]?.content.trim() ? key() : null, id => !!inputs()[id]?.content.trim())
+    return setKey
+  })
+  const guard = () => {
+    flush()
+    return !window.dispatchEvent(new Event("beforeunload", { cancelable: true }))
+  }
+  const store = appStore.getState()
+  expect(guard()).toBe(false)
+  store.setInputContent("", "First")
+  expect(guard()).toBe(true)
+  select("local")
+  store.setInputContent("local", "Second")
+  expect(guard()).toBe(true)
+  const prior = appStore.getState().getInputState("local").contentRevision
+  store.setInputContent("local", "")
+  store.setInputContent("local", "Newer edit")
+  store.setInputContentIfRevision("local", prior, "")
+  store.clearInputState("")
+  expect(guard()).toBe(true)
+  select("empty")
+  expect(guard()).toBe(true)
+  store.clearInputState("local")
+  expect(guard()).toBe(false)
+  store.setInputContent("empty", "Pending")
+  expect(guard()).toBe(true)
+  unmount?.()
+  unmount = undefined
+  expect(guard()).toBe(false)
 })

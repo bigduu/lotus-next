@@ -1370,7 +1370,8 @@ export function Sidebar(props: Props) {
             </Button>
           </div>
         )}</Show>
-        <div class="min-h-28 flex-1 overflow-y-auto px-2 pb-3">
+        {/* Keep absolutely positioned status labels inside the list's scroll range. */}
+        <div class="relative min-h-28 flex-1 overflow-y-auto px-2 pb-3">
           <Show when={props.messageSearchEnabled && searchActive()} fallback={emptySearch()}>
             <SessionContentSearch query={searchText()} emptySessions={emptySearch()}
               onSelect={(match) => { void select(match.session_id, match.message_id) }} />
