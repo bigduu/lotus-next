@@ -123,3 +123,21 @@ it("rejects invalid version metadata, negative projections and impossible qualit
     await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
   }
 })
+
+it("validates the review against its exact summary and distinguishes task IDs from message IDs", async () => {
+  const signal = new AbortController().signal
+  const finding = { kind: "constraint_conflict", line: 1, source: "msg", reference: "Do not publish" }
+  const review = { goals: 0, constraints: 1, tasks: 0, withdrawn: 0, partial: false, total: 1, findings: [finding] }
+  const current = { content: "Publish now", tokens: 2, updated_at: "2026-10-12T12:03:00Z" }
+  const record = { session_id: sessionId, revision: "v1", current, review, events: [], versions: [], sources: [], capabilities: {} }
+  mock.getOnce.mockResolvedValueOnce(record)
+  await expect(agentClient.getCompactionHistory(sessionId, signal)).resolves.toEqual(record)
+  for (const change of [
+    { current: null }, { review: { ...review, total: 2 } }, { review: { ...review, tasks: -1 } },
+    ...[{ line: 2 }, { line: 0 }, { source: null }, { kind: "unknown" }, { kind: "task_conflict" }].map(patch =>
+      ({ review: { ...review, findings: [{ ...finding, ...patch }] } })),
+  ]) {
+    mock.getOnce.mockResolvedValueOnce({ ...record, ...change })
+    await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
+  }
+})

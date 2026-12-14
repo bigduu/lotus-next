@@ -19,10 +19,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mount() {
+function mount(reveal?: (id: string, message: string) => void) {
   const [id, select] = createSignal("a")
   document.body.append(host)
-  dispose = render(() => <CompactionHistoryPanel sessionId={id()} running={false} />, host)
+  dispose = render(() => <CompactionHistoryPanel sessionId={id()} running={false} onRevealSource={reveal} />, host)
   flush()
   return select
 }
@@ -132,4 +132,44 @@ it("never infers request savings or quality from an old summary size", async () 
   await visible("没有生成时的校验记录")
   expect(host.textContent).toContain("未记录压缩前后的请求用量")
   expect(host.textContent).not.toContain("770")
+})
+
+it("links source findings to the scoped message and never renders untrusted HTML", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const record = history("a")
+  record.current!.content = "Saved text\n<img src=bad>Deploy now"
+  record.review = { goals: 1, constraints: 1, tasks: 1, withdrawn: 1, total: 4, partial: true, findings: [
+    { kind: "withdrawn_active", source: "undo", reference: "Withdraw[ship]", line: 2 },
+    { kind: "goal_missing", source: "goal", reference: "Export PDF", line: null },
+    { kind: "constraint_missing", source: "limits", reference: "<b>Offline</b>", line: null },
+    { kind: "completion_unverified", source: null, reference: "QA-7", line: 1 },
+  ] }
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValue(record)
+  const reveal = vi.fn()
+  mount(reveal)
+  open()
+  await visible("已撤销的约束可能再次生效")
+  const panel = host.querySelector<HTMLDetailsElement>("[data-semantic-review]")!
+  expect(panel.open).toBe(true)
+  expect(panel.textContent).toContain("只核对了部分内容")
+  expect(panel.textContent).toContain("<img src=bad>Deploy now")
+  expect(panel.querySelector("b,img")).toBeNull()
+  expect(panel.querySelectorAll("button")).toHaveLength(3)
+  panel.querySelector("button")!.click()
+  expect(reveal).toHaveBeenCalledWith("a", "undo")
+  expect(panel.querySelector("[data-semantic-kind=completion_unverified] button")).toBeNull()
+})
+
+it("distinguishes no eligible evidence from a clean review and hides stale results on failure", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const record = history("a")
+  record.review = { goals: 0, constraints: 0, withdrawn: 0, tasks: 0, total: 0, partial: false, findings: [] }
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValueOnce(record).mockRejectedValueOnce(new Error("offline"))
+  mount()
+  open()
+  await visible("没有识别到可核对")
+  expect(host.textContent).not.toContain("未发现明显冲突")
+  Array.from(host.querySelectorAll("button")).find(node => node.textContent === "刷新")!.click()
+  await visible("无法确认最新状态")
+  expect(host.querySelector("[data-semantic-review]")).toBeNull()
 })

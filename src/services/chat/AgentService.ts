@@ -247,7 +247,27 @@ export interface SummaryQuality {
   examples: Array<{ source: string; code: string; outcome: "retained" | "recovered" | "missing" }>;
 }
 
+const reviewKinds = [
+  "goal_missing", "constraint_missing", "constraint_conflict", "withdrawn_active", "task_conflict", "completion_unverified",
+] as const;
+
+export interface CurrentSummaryReview {
+  goals: number;
+  constraints: number;
+  withdrawn: number;
+  tasks: number;
+  partial: boolean;
+  total: number;
+  findings: Array<{
+    kind: typeof reviewKinds[number];
+    reference: string;
+    source: string | null;
+    line: number | null;
+  }>;
+}
+
 export interface CompactionHistory {
+  review?: CurrentSummaryReview | null;
   session_id: string;
   revision: string;
   current: { content: string; tokens: number; updated_at: string; info?: SummaryVersionInfo | null } | null;
@@ -278,9 +298,24 @@ function readHistory(value: unknown, id: string): CompactionHistory {
     && q.sources > 0 && q.sources <= 128 && q.retained + q.recovered + q.missing <= q.sources * 8
     && Array.isArray(q.examples) && q.examples.length <= 12
     && q.examples.every(x => string(x?.source) && string(x.code) && ["retained", "recovered", "missing"].includes(x.outcome)));
+  const review = (r?: CurrentSummaryReview | null) => {
+    if (r == null) return true;
+    if (!data.current || ![r.goals, r.constraints, r.withdrawn, r.tasks, r.total].every(count)
+      || typeof r.partial !== "boolean" || !Array.isArray(r.findings) || r.findings.length !== Math.min(r.total, 12)
+      || r.total > r.goals + r.constraints + r.withdrawn + r.tasks) return false;
+    const lines = data.current.content.split("\n").length;
+    return r.findings.every(f => {
+      if (!reviewKinds.includes(f?.kind) || !string(f.reference) || f.reference.length > 322) return false;
+      const task = f.kind === "task_conflict" || f.kind === "completion_unverified";
+      return (task ? f.source === null : string(f.source))
+        && (f.line === null ? f.kind === "goal_missing" || f.kind === "constraint_missing"
+          : count(f.line) && f.line > 0 && f.line <= lines);
+    });
+  };
   if (data?.session_id === id && string(data.revision) && data.capabilities
     && typeof data.capabilities === "object" && Object.values(data.capabilities).every(v => typeof v === "boolean")
     && (data.current === null || (string(data.current?.content) && nonnegativeFinite(data.current.tokens) && date(data.current.updated_at) && version(data.current.info)))
+    && review(data.review)
     && Array.isArray(data.versions) && data.versions.every(v => string(v?.content) && date(v.updated_at)
       && Number.isSafeInteger(v.version) && v.version >= 0 && version(v.info) && (v.tokens === undefined || count(v.tokens)))
     && Array.isArray(data.events) && data.events.every(e => string(e?.id) && date(e.created_at) && isCompactionStrategy(e.strategy)

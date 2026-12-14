@@ -886,14 +886,15 @@ test("terminal failure while the HTTP status endpoint is slow", async ({ page },
 
 test("summary history edits preserve the composer and use a fresh revision", async ({ page }, info) => {
   const f = await prepare(page, info, { running: false, history: true })
-  let content = "Release pending review"
+  const original = "Release approved\nQA-7 completed"
+  let content = original
   let revision = "initial"
   let reads = 0
   await page.route("**/api/v1/sessions/" + primary + "/compact/history", async route => {
     if (route.request().method() === "POST") {
-      expect(route.request().postDataJSON()).toEqual({ revision, action: "edit", content: "Review complete" })
+      expect(route.request().postDataJSON()).toEqual({ revision, action: "edit", content: "Do not release" })
       revision = "revised"
-      content = "Review complete"
+      content = "Do not release"
       return route.fulfill({ json: { session_id: primary, status: "updated" } })
     }
     reads++
@@ -901,7 +902,12 @@ test("summary history edits preserve the composer and use a fresh revision", asy
       session_id: primary, revision, current: { content, tokens: revision === "initial" ? 10 : 6, updated_at: at,
         info: revision === "initial" ? { number: 1, origin: "generated" } : { number: 2, origin: "edited" } },
       capabilities: { pin: true, edit: true, reopen: true, rebuild: true, restore: true },
-      versions: revision === "initial" ? [] : [{ content: "Release pending review", tokens: 10, updated_at: at, version: 0, info: { number: 1, origin: "generated" } }],
+      review: { goals: 0, constraints: 1, withdrawn: 0, tasks: 1, partial: false, total: revision === "initial" ? 2 : 0,
+        findings: revision === "initial" ? [
+          { kind: "task_conflict", reference: "QA-7", source: null, line: 2 },
+          { kind: "constraint_conflict", reference: "Do not release", source: "fixture-history-" + primary, line: 1 },
+        ] : [] },
+      versions: revision === "initial" ? [] : [{ content: original, tokens: 10, updated_at: at, version: 0, info: { number: 1, origin: "generated" } }],
       sources: [{ id: "fixture-history-" + primary, role: "user", preview: "Synthetic context feedback acceptance", truncated: false, pinned: false, can_pin: true, event: "event-1" }],
       events: [{ id: "event-1", strategy: "summary", created_at: at, first: "msg-1", last: "msg-9", messages: 9,
         projection: { before: 5120, after: 2000 },
@@ -930,10 +936,21 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
   await page.screenshot({ path: info.outputPath("history.png") })
+  const review = panel.locator("[data-semantic-review]")
+  await expect(review.getByText(f.copy("semantic_task_conflict"))).toBeVisible()
+  await expect(review.locator('[data-semantic-kind="constraint_conflict"]')).toContainText("Release approved")
+  await expect(review.locator('[data-semantic-kind="task_conflict"]')).toContainText("QA-7 completed")
+  await expect(review.getByRole("button", { name: f.copy("summary_history_reveal") })).toHaveCount(1)
+  await review.evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("semantic.png") })
   await panel.getByRole("button", { name: f.copy("summary_history_edit") }).click()
-  await panel.getByRole("textbox").fill("Review complete")
+  await expect(review).toHaveCount(0)
+  await panel.getByRole("textbox").fill("Do not release")
   await panel.getByRole("button", { name: f.copy("save_a3030bf8") }).click()
-  await expect(panel.getByText("Review complete")).toBeVisible()
+  await expect(panel.getByText("Do not release", { exact: true })).toBeVisible()
+  await expect(review.locator("[data-semantic-kind]")).toHaveCount(0)
+  await review.locator("summary").click()
+  await expect(review.getByText(f.copy("semantic_clear"))).toBeVisible()
   await expect(panel.getByText(f.copy("summary_history_unsaved"))).toHaveCount(0)
   expect(reads).toBe(2)
   await expect(panel.locator("[data-summary-projection]")).toContainText("3,120")
@@ -943,8 +960,8 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await panel.getByRole("button", { name: f.copy("summary_diff_show") }).click()
   const diff = panel.locator("[data-summary-diff]")
   await expect(diff).toContainText("-4 tokens")
-  await expect(diff.locator('[data-change="removed"]')).toContainText("Release pending review")
-  await expect(diff.locator('[data-change="added"]')).toContainText("Review complete")
+  await expect(diff.locator('[data-change="removed"]')).toContainText("Release approved")
+  await expect(diff.locator('[data-change="added"]')).toContainText("Do not release")
   await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
   await page.screenshot({ path: info.outputPath("versions.png") })
