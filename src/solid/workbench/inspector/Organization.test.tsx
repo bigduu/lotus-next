@@ -297,3 +297,54 @@ it("keeps the other PR on a shared task visible while one plan is active", async
   expect(area.textContent).toContain("18")
   expect(area.querySelectorAll("li")).toHaveLength(3)
 })
+
+
+it("keeps same-number GitLab instances and the GitHub PR visible and explains missing review evidence", async () => {
+  const item = delivery("reader")
+  const mr = (id: string, instance: string) => ({
+    ...item.delivery!.request, delivery_task: "ship", delivery: true,
+    delivery_v3: { id, revision: 1, source: { provider: "gitlab" as const, instance, project_id: 72 } },
+    conditions: [{ kind: "pr_merged", target: "17" }, { kind: "review_passed", target: "17" }],
+  })
+  const active = mr("first", "gitlab.com")
+  const second = mr("second", "git.example:8443/lab")
+  const pr = { ...item.delivery!.request, delivery_task: "ship", delivery: true,
+    delivery_v3: { id: "third", revision: 1, source: { provider: "github" as const } } }
+  const result = item.delivery!
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: { ...result, request: pr },
+    delivery_targets: [{ ...result, request: active }, { ...result, request: second,
+      evidence: { "1": { detail: "approval_revision_unproven" } }, observations: ["satisfied", "unavailable"] },
+    { ...result, request: pr }],
+    wait: { reason: "conditions", waited_on: ["17"], elapsed_seconds: 4, until: active } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.querySelectorAll("[data-delivery-target]")).toHaveLength(3)
+  expect(area.textContent).toContain("gitlab.com")
+  expect(area.textContent).toContain("git.example:8443/lab")
+  expect(area.textContent).toContain("MR !17")
+  expect(area.textContent).toContain("PR #17")
+  expect(area.textContent).toContain("No approval tied to this commit")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(area.textContent).toContain("合并 MR")
+  expect(area.textContent).toContain("无法确认审批对应当前提交")
+})
+
+it("rechecks only a Host-issued requirement reference and preserves the evidence after conflict", async () => {
+  const item = delivery("reader")
+  const request = { ...item.delivery!.request, delivery_task: "ship", delivery: true,
+    delivery_v3: { id: "api", revision: 1, source: { provider: "github" as const } } }
+  const result = { ...item.delivery!, request }
+  const post = vi.spyOn(orchestrationClient, "recheck").mockRejectedValueOnce(new Error("stale"))
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: result, delivery_targets: [result],
+    delivery_refresh_v3: [{ id: "api", delivery_task: "ship", reference: "current" }] })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  Array.from(area.querySelectorAll("button")).find(button => button.textContent === "Recheck evidence")!.click()
+  await settle()
+  expect(post).toHaveBeenCalledWith("reader", "current", expect.any(AbortSignal))
+  expect(area.querySelector('[role="alert"]')).toBeTruthy()
+  expect(area.textContent).toContain("Revision changed")
+})

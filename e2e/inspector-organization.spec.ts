@@ -63,6 +63,13 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
       items: actions.map((a, i) => i === 2 && replaced ? { ...a, reference: "different" } : a) } : undefined,
     session_id: manager, created_at: at, ready: ["index"], blocked: [{ id: "review", reason: "dependency", waiting_on: ["migration"] }],
     delivery_status: "awaiting_evidence", next_action: "advance_ready",
+    delivery_targets: scoped ? ["gitlab.com", "git.example:8443/git"].map((instance, index) => ({
+      request: { delivery_task: "ship", delivery: true, repository: "org/long-subgroup/mobile/orchard", base: "dev",
+        head: "a".repeat(40), conditions: [{ kind: "review_passed", target: "42" }],
+        delivery_v3: { id: "change-" + index, revision: 1, source: { provider: "gitlab", project_id: 26, instance } } },
+      observations: ["unavailable"], satisfied: false, timed_out: false, observed_at: at,
+      evidence: { "0": { detail: "approval_revision_unproven" } },
+    })) : undefined,
     wait_routes: { project_id: project.id, items: [{ ...worker, session_id: "worker-index" }, { ...progress, ticket_id: ticket.id }] },
     wait: { reason: "conditions", waited_on: ["42", worker.target, progress.target], elapsed_seconds: 90,
       until: { repository: "example/orchard", base: "dev", head: "a".repeat(40), conditions: [{ kind: "ci_passed", target: "42" }, worker, progress] } },
@@ -77,6 +84,10 @@ test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in
   await expect(orchestration).toContainText("migration")
   await expect(orchestration).not.toContainText("b".repeat(24))
   if (scoped) {
+    await expect(orchestration.locator("[data-delivery-target]")).toHaveCount(2)
+    await expect(orchestration).toContainText("MR !42")
+    await expect(orchestration).toContainText("git.example:8443/git")
+    await expect(orchestration).toContainText("无法确认审批对应当前提交")
     await expect(orchestration.getByText(/等待项目经理复核/)).toHaveCount(2)
     await expect(orchestration).toContainText("等待会话用户处理")
     await expect(orchestration).toContainText("Worker 执行中")

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
-import { orchestrationClient, type Observation, type Orchestration as Snapshot, type WaitRoute } from "@services/chat/orchestration"
+import { orchestrationClient, sameDelivery, type Until, type Receipt, type Observation, type Orchestration as Snapshot, type WaitRoute } from "@services/chat/orchestration"
 import { liveNavigation, type ScopedAction } from "@services/scopedActions"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -15,8 +15,28 @@ const conditions = {
   task_ready: "org_task_ready", task_completed: "org_task_completed", child_completed: "org_child_completed",
   process_exited: "org_process_exited", process_succeeded: "org_process_succeeded", ticket_accepted: "org_ticket_accepted",
   approval_resolved: "org_approval_resolved", pr_created: "org_pr_created", ci_passed: "org_ci_passed",
+  artifact_verified: "org_artifact_verified", report_passed: "org_report_passed", deployment_succeeded: "org_deployment_succeeded",
+  change_created: "org_pr_created", change_merged: "org_pr_merged", checks_passed: "org_ci_passed",
   review_passed: "org_review_passed", pr_merged: "org_pr_merged", issue_closed: "org_issue_closed",
 } as const
+const details = {
+  pipeline_missing: "org_pipeline_missing", pipeline_revision_unproven: "org_pipeline_unproven",
+  approval_revision_unproven: "org_review_unproven", access_unavailable: "org_no_access",
+  rate_limited: "org_rate_limited", merge_unproven: "org_merge_unproven", environment_mismatch: "org_environment_mismatch",
+} as const
+
+function requirementTitle(request: Until) {
+  const spec = request.delivery_v3
+  const source = spec?.source
+  const first = request.conditions[0]
+  const number = first?.target === "unbound" ? "" : first?.target
+  const prefix = source?.provider === "gitlab" ? "GitLab · " + source.instance :
+    source?.provider === "ticket" ? "Ticket" : "GitHub"
+  const object = first?.kind === "issue_closed" ? "Issue #" : first?.kind === "deployment_succeeded" ? "" :
+    source?.provider === "gitlab" ? "MR !" : source?.provider === "ticket" ? "" : "PR #"
+  return [request.delivery_task, prefix, request.repository, spec && number ? object + number : "", request.base,
+    request.head?.slice(0, 8), source?.provider === "ticket" && source.submission.slice(0, 10)].filter(Boolean).join(" · ")
+}
 const steps = { advance_ready: "org_advance", change_strategy: "org_strategy", await_event: "org_resume", verify_evidence: "org_verify", resolve_blocker: "org_unblock" } as const
 const blockers = { dependency: "org_dependency", user_input: "org_wait_user", external: "org_external", tool_failure: "org_tool_failed" } as const
 const reasons = { failed: "org_failed", unavailable: "org_unavailable", revision_changed: "org_new_revision", pending: "org_pending" } as const
@@ -56,6 +76,25 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
   const lifetime = new AbortController()
   onCleanup(() => lifetime.abort())
   const [stale, setStale] = createSignal(false)
+  const [refreshing, setRefreshing] = createSignal("")
+  const [failed, setFailed] = createSignal(false)
+  const tokenFor = (plan: Until) => data().delivery_refresh_v3?.find(r =>
+    r.id === plan.delivery_v3?.id && r.delivery_task === plan.delivery_task)?.reference
+  async function recheck(plan: Until) {
+    const token = tokenFor(plan), before = data()
+    if (!token || refreshing()) return
+    setFailed(false)
+    setRefreshing(token)
+    try {
+      await orchestrationClient.recheck(before.session_id, token, lifetime.signal)
+      if (!lifetime.signal.aborted && data().session_id === before.session_id &&
+        data().created_at === before.created_at) props.refresh()
+    } catch {
+      if (!lifetime.signal.aborted && data() === before) setFailed(true)
+    } finally {
+      setRefreshing("")
+    }
+  }
   const actions = () => {
     const scope = data().scoped_actions_v2
     return scope && props.projectId && scope.project_id === props.projectId ? scope.items : []
@@ -109,21 +148,20 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
   const plans = createMemo(() => {
     const active = wait()?.until
     const { last_wait: last, delivery, delivery_targets: targets } = data()
-    const groups = []
+    const groups: { source: string, request: Until, observations: string[], receipt?: Receipt }[] = []
     if (active) groups.push({ source: "active", request: active, observations: [] as string[] })
     if (!active && last && (!delivery || last.request.delivery === false))
       groups.push({ source: "last", request: last.request, observations: last.observations })
     if (delivery && !delivery.request.delivery_task && (!active || active.delivery_task))
       groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations })
     for (const [index, target] of (targets ?? []).entries()) {
-      // Multiple PRs can share a task. Suppress only the exact active plan.
-      const request = target.request
-      if (active?.delivery_task && active.delivery_task === request.delivery_task &&
-          active.repository === request.repository && active.head === request.head && active.base === request.base &&
-          active.conditions.length === request.conditions.length && active.conditions.every((condition, i) =>
-            condition.kind === request.conditions[i].kind && condition.target === request.conditions[i].target)) continue
-      groups.push({ source: "target-" + index, request: target.request, observations: target.observations })
+      if (active?.delivery_task && sameDelivery(active, target.request)) continue
+      groups.push({ source: "target-" + index, request: target.request, observations: target.observations, receipt: target })
     }
+    const order = new Map(groups.map(({ request }) => [request.delivery_task, 0]))
+    let sequence = 0
+    for (const id of order.keys()) order.set(id, sequence++)
+    groups.sort((a, b) => order.get(a.request.delivery_task)! - order.get(b.request.delivery_task)!)
     return groups
   })
   const status = () => data().delivery_status
@@ -175,13 +213,37 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <Show when={!wait() && data().last_wait?.timed_out}><p>{text("org_expired")}</p></Show>
       <For each={plans()} keyed={group => group.source}>{group => {
         const request = () => group().request
+        const conditionLabel = (kind: string) => {
+          if (request().delivery_v3?.source.provider === "gitlab") {
+            if (kind === "pr_created" || kind === "change_created") return text("org_mr_created")
+            if (kind === "pr_merged" || kind === "change_merged") return text("org_mr_merged")
+          }
+          return text(Object.hasOwn(conditions, kind) ? conditions[kind as keyof typeof conditions] : "org_condition")
+        }
+        const checked = () => {
+          const date = Date.parse(group().receipt?.observed_at ?? "")
+          return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : ""
+        }
         return <>
-        <Show when={request().repository}><p class="font-mono text-muted-foreground">{[request().delivery_task, request().repository, request().base, request().head?.slice(0, 8)].filter(Boolean).join(" · ")}</p></Show>
+        <Show when={request().repository || request().delivery_v3}>
+          <p class="mt-2 font-mono font-medium" data-delivery-target={request().delivery_v3?.id}>{requirementTitle(request())}</p>
+        </Show>
+        <Show when={tokenFor(request())}>{token =>
+          <button type="button" disabled={!!refreshing()} class="py-1 text-primary hover:underline focus-visible:ring-2"
+            onClick={() => void recheck(request())}>{text(refreshing() === token() ? "org_checking" : "org_recheck")}</button>
+        }</Show>
+        <Show when={request().delivery_v3}>
+          <p class="text-muted-foreground">
+            {request().conditions[0]?.target === "unbound" ? text("org_awaiting_binding") : group().receipt?.timed_out ?
+              text("org_expired") : checked() ? text("org_observed", { time: checked() }) : ""}
+          </p>
+        </Show>
         <ul class="space-y-1"><For each={request().conditions} keyed={(item) => item.kind + "/" + item.target}>{(item, index) => {
           const kind = () => item().kind
           const observed = () => group().source === "active" ? "pending" : group().observations[index()] ?? "unavailable"
+          const detail = () => group().receipt?.evidence?.[index()]?.detail ?? ""
           return <li class="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
-            <span>{text(Object.hasOwn(conditions, kind()) ? conditions[kind() as keyof typeof conditions] : "org_condition")} · {label(data(), props.projectId, item())}</span>
+            <span>{conditionLabel(kind())}{request().delivery_v3 ? "" : " · " + label(data(), props.projectId, item())}</span>
             <Show when={!data().scoped_actions_v2 && route(data(), props.projectId, item())}>{(link) =>
               <Show when={link().session_id ? props.onProjectSession : props.onProjectBoard}>
                 <button type="button" class="text-primary hover:underline focus-visible:ring-2"
@@ -192,9 +254,11 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
             }</Show>
             <span class="text-muted-foreground">{text(observed() === "satisfied" ? "org_met" :
               Object.hasOwn(reasons, observed()) ? reasons[observed() as keyof typeof reasons] : "org_unavailable")}</span>
+            <Show when={Object.hasOwn(details, detail())}><span class="w-full text-muted-foreground">{text(details[detail() as keyof typeof details])}</span></Show>
           </li>
         }}</For></ul>
       </>}}</For>
+      <Show when={failed()}><p role="alert">{text("org_recheck_failed")}</p></Show>
       <Show when={stale()}><p role="alert">{text("org_target_changed")}</p></Show>
       <Show when={data().progress?.stalled}><p class="text-destructive">{text("org_stalled", { count: data().progress!.no_progress_iterations })}</p></Show>
       <Show when={data().ready.length > 0}><p>{text("org_ready")} · {data().ready.join(", ")}</p></Show>
