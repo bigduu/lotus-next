@@ -1,0 +1,139 @@
+import { createSignal, For, onCleanup, Show } from "solid-js"
+
+import { getErrorMessage } from "@services/api"
+import { projectBoardClient, type ProjectBoardTicket } from "@services/tickets/projectBoard"
+import { runInBamboo, runOptions, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
+import type { SnapshotRef } from "@services/tickets/types"
+
+import { createUiText } from "../shell/uiText"
+import { Button } from "../ui/button"
+
+// The board keys this component by project, snapshot and ticket revision.
+// Leaving that scope invalidates any outstanding read, never a sent command.
+export function ProjectTicketActions(props: {
+  projectId: string
+  ticket: ProjectBoardTicket
+  snapshot: SnapshotRef
+  canRun: boolean
+  canConfigure: boolean
+  boardBusy: boolean
+  onRefresh: () => Promise<void>
+}) {
+  const text = createUiText()
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  const [busy, setBusy] = createSignal(false)
+  const [message, setMessage] = createSignal("")
+  const [error, setError] = createSignal("")
+  const [plan, setPlan] = createSignal<RunOptions | null>(null)
+  const [path, setPath] = createSignal("")
+  const [section, setSection] = createSignal("")
+  const [outputs, setOutputs] = createSignal((props.ticket.required_new_files ?? []).join("\n"))
+  const [consent, setConsent] = createSignal(false)
+  const files = () => outputs().split("\n").map((line) => line.trim()).filter(Boolean)
+  const locked = () => props.boardBusy || busy() || !!message() || controller.signal.aborted
+  const configurable = () => props.canConfigure && props.ticket.contract.allowed_tools?.every((tool) => ["Task", "Read", "Write"].includes(tool))
+  const prepare = async () => {
+    if (locked() || !props.canRun) return
+    setBusy(true)
+    setError("")
+    const { id, scope_id, record_revision } = props.ticket
+    try {
+      const result = await runOptions({ project_id: props.projectId, scope_id, work_id: id,
+        record_revision, authority_epoch: props.snapshot.authority_epoch }, controller.signal)
+      if (!controller.signal.aborted) {
+        setPlan(result)
+        setPath(result.worktrees.length === 1 ? result.worktrees[0].worktree : "")
+        setSection(result.sections.length === 1 ? result.sections[0].id : "")
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(getErrorMessage(failure))
+    } finally {
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }
+  const send = async (action: "run" | "outputs") => {
+    const selection = plan(), edits = files()
+    if (locked() || !navigator.onLine || (action === "run" ? !props.canRun || !selection || !path()
+      || (selection.sections.length && !section()) : !configurable() || !consent() || !validOutputs(edits))) return
+    setBusy(true)
+    setError("")
+    let sent = false
+    try {
+      const operationId = crypto.randomUUID()
+      if (action === "run" && selection) {
+        sent = true
+        const receipt = await runInBamboo(selection, path(), section(), operationId)
+        if (!controller.signal.aborted) setMessage(text(receipt.launchFailed ? "project_work_run_check" : "project_work_run_sent"))
+      } else {
+        const binding = await projectBoardClient.acceptanceBinding(props.ticket.scope_id, props.snapshot, controller.signal)
+        if (controller.signal.aborted) return
+        if (!binding || props.boardBusy || !navigator.onLine || !configurable()) throw new Error(text("project_work_controls_conflict"))
+        sent = true
+        await updateTicket(props.ticket, binding, props.snapshot, { kind: "outputs", files: edits }, operationId)
+        if (!controller.signal.aborted) setMessage(text("project_work_outputs_saved"))
+      }
+    } catch (failure) {
+      if (!controller.signal.aborted) {
+        setError(getErrorMessage(failure))
+        if (sent) setMessage(text("project_work_controls_outcome_unknown"))
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setBusy(false)
+        if (sent) void props.onRefresh()
+      }
+    }
+  }
+
+  return <div class="grid min-w-0 gap-2 break-words text-sm">
+    <Show when={props.canRun}>
+      <Show when={plan()} fallback={
+        <Button class="justify-self-start" type="button" disabled={locked()} onClick={() => void prepare()}>{text("project_work_run_native")}</Button>
+      }>{(options) => (
+        <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3" disabled={locked()}>
+          <legend class="px-1 font-medium">{text("project_work_run_native")}</legend>
+          <Show when={options().worktrees.length} fallback={<p>{text("project_work_run_no_tree")}</p>}>
+            <Show when={options().sections.length}>
+              <label class="grid gap-1">{text("project_work_run_section")}
+                <select class="min-w-0 rounded border bg-background p-1" value={section()} onChange={(e) => setSection(e.currentTarget.value)}>
+                  <option value="">—</option>
+                  <For each={options().sections}>{(s) => <option value={s.id}>{s.name}</option>}</For>
+                </select>
+              </label>
+            </Show>
+            <label class="grid gap-1">{text("project_work_run_tree")}
+              <select class="min-w-0 rounded border bg-background p-1" value={path()} onChange={(e) => setPath(e.currentTarget.value)}>
+                <option value="">—</option>
+                <For each={options().worktrees}>{(tree) => <option value={tree.worktree}>{tree.branch} · {tree.worktree}</option>}</For>
+              </select>
+            </label>
+            <Show when={options().worktrees.find((item) => item.worktree === path())}>{(tree) =>
+              <p class="break-all font-mono text-xs">{tree().worktree} · {tree().head}</p>
+            }</Show>
+            <Button type="button" class="justify-self-start" disabled={!path() || (!!options().sections.length && !section())}
+              onClick={() => void send("run")}>{text("project_work_run_confirm")}</Button>
+          </Show>
+        </fieldset>
+      )}</Show>
+    </Show>
+    <Show when={configurable()}>
+      <details>
+        <summary class="cursor-pointer">{text("project_work_outputs")}</summary>
+        <fieldset class="mt-2 grid min-w-0 gap-2" disabled={locked()}>
+          <label class="grid gap-1">{text("project_work_outputs_hint")}
+            <textarea class="min-w-0 rounded border p-2 font-mono" rows={3} value={outputs()}
+              onInput={(e) => { setOutputs(e.currentTarget.value); setConsent(false) }} />
+          </label>
+          <Show when={outputs().trim() && !validOutputs(files())}><span role="alert">{text("project_work_outputs_invalid")}</span></Show>
+          <label><input type="checkbox" checked={consent()} onChange={(e) => setConsent(e.currentTarget.checked)} /> {text("project_work_outputs_confirm")}</label>
+          <Button type="button" class="justify-self-start" disabled={!consent() || !validOutputs(files())}
+            onClick={() => void send("outputs")}>{text("project_work_outputs_save")}</Button>
+        </fieldset>
+      </details>
+    </Show>
+    <Show when={busy()}><p role="status">{text("project_work_loading")}</p></Show>
+    <Show when={message()}><p role="status">{message()}</p></Show>
+    <Show when={error()}><p role="alert" class="text-destructive">{error()}</p></Show>
+  </div>
+}

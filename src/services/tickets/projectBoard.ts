@@ -6,6 +6,9 @@ import type { SprintFilter } from "./sprints"
 export type BoardStage = "todo" | "doing" | "testing" | "done"
 export interface ProjectBoardTicket extends Work {
   scope_id: string
+  contract: Work["contract"] & { allowed_tools?: string[] }
+  required_new_files?: string[]
+  expected_artifact_sha256?: string | null
   depends_on: string[]
   paused?: boolean
 }
@@ -34,6 +37,8 @@ export interface ProjectBoardData {
 }
 export type ProjectBoardPage = ReadEnvelope<ProjectBoardData> & {
   project_board_planning_v1?: boolean
+  project_run_v1?: boolean
+  ticket_owner_actions_v1?: boolean
   codex_handoff_available?: boolean
   bind_execution_session_available?: boolean
 }

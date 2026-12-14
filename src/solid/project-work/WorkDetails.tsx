@@ -127,7 +127,9 @@ export function WorkDetails(props: {
   const submissions = createMemo(() => view()?.submissions.filter((submission) =>
     [ticket().current_submission, ticket().accepted_submission].includes(submission.id)) ?? [])
   const healthCopy = createMemo(() => makeAssignmentHealthCopy(text))
-  const canHandoff = () => props.canHandoff && sessions.online() && view() && !["accepted", "cancelled"].includes(ticket().state)
+  const canHandoff = () => props.canHandoff && sessions.online() && view()
+    && ticket().kind === "work" && ["draft", "ready"].includes(ticket().state) && !ticket().paused
+    && !ticket().archived && !ticket().blocked && !ticket().active_assignment && !ticket().current_submission
 
   return (
     <section aria-label={ticket().contract.title} class="min-w-0 rounded-xl border bg-background p-4 text-sm" data-testid="project-work-details">
@@ -162,19 +164,28 @@ export function WorkDetails(props: {
       </div>
       <Show when={opening()}><p role="status" class="mt-2 text-xs">{text("assignment_health_opening_session")}</p></Show>
       <Show when={navigationError()}><p role="alert" class="mt-2 text-destructive">{navigationError()}</p></Show>
-      <Show when={canHandoff()}>
-        <CodexWorkHandoff selector={{ project_id: props.projectId, work_id: ticket().id,
-          generation: ticket().generation, record_revision: ticket().record_revision, authority_epoch: scope().snapshot.authority_epoch }} />
-      </Show>
       <Show when={view()} fallback={
         <Show when={error()} fallback={<p role="status">{text("project_work_loading")}</p>}>
           <p role="alert" class="mt-2 text-destructive">{error()}</p>
         </Show>
       }>{(inspection) => (
         <>
-          <Show when={inspection().requests.some((request) => request.status === "open")}>
-            <p class="mt-2">{text("project_work_waiting")}</p>
-          </Show>
+          <For each={inspection().requests.filter((item) => item.status === "open" && item.work_id === ticket().id
+            && item.generation === ticket().generation && item.contract_revision === ticket().contract_revision
+            && (!item.assignment_id || item.assignment_id === ticket().active_assignment))}>
+            {(item) => (
+              <details class="mt-2 break-words rounded-lg border p-2">
+                <summary class="cursor-pointer font-medium">
+                  {text(item.kind.kind === "approval" ? "project_work_approval" : "project_work_question")} · {item.id}
+                </summary>
+                <p class="my-1 whitespace-pre-wrap">{item.prompt}</p>
+                <Show when={item.kind.kind === "approval" && item.kind.action}>{(action) =>
+                  <p>{action().kind} → {action().target} · {action().risk}</p>
+                }</Show>
+                <p class="text-xs text-muted-foreground">{text("project_work_request_route")}</p>
+              </details>
+            )}
+          </For>
           <h4 class="mt-3 font-medium">{text("project_work_evidence")}</h4>
           <For each={submissions()} keyed={(submission) => submission.id}>{(submission) => (
             <div class="mt-2 break-words">
@@ -187,6 +198,10 @@ export function WorkDetails(props: {
           <Show when={!ticket().current_submission && !ticket().accepted_submission}><p>{text("project_work_evidence_none")}</p></Show>
         </>
       )}</Show>
+      <Show when={canHandoff()}>
+        <CodexWorkHandoff selector={{ project_id: props.projectId, work_id: ticket().id,
+          generation: ticket().generation, record_revision: ticket().record_revision, authority_epoch: scope().snapshot.authority_epoch }} />
+      </Show>
     </section>
   )
 }
