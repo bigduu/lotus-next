@@ -212,8 +212,13 @@ export function ComposerPanel(props: {
     ...item, url: 'data:' + item.type + ';base64,' + item.base64,
   })))
   const hasDraft = () => Boolean(value().trim() || attachments().length)
-  const transientDraft = createMemo(() => (!draftKey() || localText()) && hasDraft() ? draftKey() : null)
-  protectTransientDrafts(transientDraft, inputs)
+  const unsaved = (key: string) => {
+    const draft = inputs()[key]
+    return Boolean(draft && (draft.content.trim() || draft.attachments.length
+      || ownedRecall(key, draft.contentRevision)?.text.trim()))
+  }
+  const transientDraft = createMemo(() => (!draftKey() || localText()) && unsaved(draftKey()) ? draftKey() : null)
+  protectTransientDrafts(transientDraft, unsaved)
   const showResume = () => !hasDraft() && !props.semantic && !queuedSend() && props.chat.canResumeInterrupted
   createEffect(attachments, (current) => { props.onAttachmentsChange?.(current) })
   const [commandNotice, setCommandNotice] = createSignal<{ key: string; message: string } | null>(null)

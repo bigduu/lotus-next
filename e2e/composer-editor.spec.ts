@@ -819,7 +819,10 @@ test("recalls only this session's text after copying earlier conversation histor
 for (const home of [true, false]) {
   test(`protects the unsaved ${home ? "New Session" : "local Standard Chat"} draft on reload without storing it`, async ({ page }) => {
     await installBodhiComposerHost(page)
-    const { editor, chats, observation } = await openComposer(page, [], { local: true, selectRoot: true })
+    const sent = "Earlier local request"
+    const { editor, chats, observation } = await openComposer(page,
+      [{ id: "earlier-local", role: "user", content: sent, created_at: at }], { local: true, selectRoot: true },
+    )
     const owner = home ? "New Session" : "Composer editor acceptance"
     if (home) await selectSession(page, owner)
     const warning = page.getByText("Reloading or closing this page will discard this draft.", { exact: true })
@@ -840,11 +843,24 @@ for (const home of [true, false]) {
     await expect(warning).toBeVisible()
     await cancelReload()
     await expectComposerText(editor, draft)
+    const history = page.getByRole("button", { name: "Sent text history", exact: true })
+    if (!home) {
+      await history.click()
+      await page.getByRole("menuitem", { name: sent, exact: true }).click()
+      await expectComposerText(editor, sent)
+      await editor.fill("")
+      await expectComposerText(editor, "")
+      await expect(warning).toBeVisible()
+    }
     await selectSession(page, "Other composer draft")
     await expect(warning).toHaveCount(0)
     await expectComposerText(editor, "")
     await cancelReload()
     await selectSession(page, owner)
+    if (!home) {
+      await history.click()
+      await page.getByRole("menuitem", { name: "Restore previous draft", exact: true }).click()
+    }
     await expectComposerText(editor, draft)
     expect(chats).toEqual([])
     expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(draft.trim())

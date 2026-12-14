@@ -10,23 +10,22 @@ export type ComposerDraftMode = "ordinary" | "unresolved" | "work"
 // and protect each dirty input until it is cleared, even after switching away.
 export function protectTransientDrafts(
   active: Accessor<string | null>,
-  inputs: Accessor<ReturnType<typeof appStore.getState>["inputStates"]>,
+  unsaved: (key: string) => boolean,
 ) {
   const guarded = new Set<string>()
   const confirm = (event: BeforeUnloadEvent) => {
     event.preventDefault()
     event.returnValue = true
   }
-  createEffect(() => [active(), inputs()] as const, ([key, drafts], previous) => {
+  // A late acknowledgement can clear a background draft. Observe only
+  // protected inputs, without scanning the session list on each keystroke.
+  createEffect(() => ({
+    key: active(),
+    cleared: Array.from(guarded).filter(id => !unsaved(id)),
+  }), ({ key, cleared }) => {
     const listening = guarded.size > 0
+    for (const id of cleared) guarded.delete(id)
     if (key !== null) guarded.add(key)
-    // A late acknowledgement can clear an inactive draft. Check changed
-    // inputs only, without scanning the session list on each keystroke.
-    for (const id of guarded) {
-      const draft = drafts[id]
-      if (id === key || draft === previous?.[1][id]) continue
-      if (!draft?.content.trim() && !draft?.attachments.length) guarded.delete(id)
-    }
     if (!listening && guarded.size) window.addEventListener("beforeunload", confirm)
     if (listening && !guarded.size) window.removeEventListener("beforeunload", confirm)
   })

@@ -96,7 +96,7 @@ it("protects multiple in-memory drafts until the last one clears and removes the
     unmount = dispose
     const [key, setKey] = createSignal("")
     const inputs = createStoreSelector(appStore, state => state.inputStates)
-    protectTransientDrafts(() => inputs()[key()]?.content.trim() ? key() : null, inputs)
+    protectTransientDrafts(() => inputs()[key()]?.content.trim() ? key() : null, id => !!inputs()[id]?.content.trim())
     return setKey
   })
   const guard = () => {
