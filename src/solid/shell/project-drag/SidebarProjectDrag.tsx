@@ -140,9 +140,14 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
     rejectionTimer = setTimeout(() => setRejected(undefined), 4000)
   }
 
+  const overDiscussion = (point: { x: number; y: number }) =>
+    document.elementFromPoint?.(point.x, point.y)?.closest("[data-sidebar-discussion]")
+
   function preview(target: { id: unknown; data: unknown; element?: Element } | null | undefined, point: { x: number; y: number }) {
     const zone = sidebarDropTarget(target?.data)
-    if (!pickup || !zone) return setOver({})
+    if (!pickup) return setOver({})
+    if (pickup.kind === "session" && overDiscussion(point)) return setOver({ hint: text("sidebar_drop_discussion") })
+    if (!zone) return setOver({})
     if (pickup.projectId !== zone.projectId) return setOver({ hint: text("sidebar_cross_project_drop_unavailable") })
     const project = props.projects[zone.projectId]
     if (!project) return setOver({})
@@ -311,8 +316,8 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
             }
             return
           }
-          if (element?.closest("[data-discussion-row]")) return explain(text("sidebar_drop_cancelled"))
         }
+        if (source.kind === "session" && overDiscussion(point)) return explain(text("sidebar_drop_discussion"))
         if (!zone) return
         if (zone.projectId !== source.projectId) return explain(text("sidebar_cross_project_drop_unavailable"))
         if (!validSidebarDrop(source, zone, currentState())) return

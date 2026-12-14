@@ -235,6 +235,33 @@ test("title drag accepts collapsed sections only in the same project and Escape 
   await expect(section.locator("[data-sidebar-session]")).toHaveCount(0)
   await expect(channel(page)).toHaveCount(0)
   await expect(origin(page)).toBeVisible()
+  const projectWrites: string[] = []
+  page.on("request", request => {
+    if (request.method() === "PATCH" && new URL(request.url()).pathname === "/api/v1/projects/alpha") {
+      projectWrites.push(request.url())
+    }
+  })
+  const room = section.locator('[data-discussion-row="design"]')
+  const menu = room.locator("..").getByRole("button", { name: /讨论组操作/ })
+  const grip = origin(page).locator("[data-sidebar-drag-handle]:not([inert])")
+  for (const hit of [room, menu]) {
+    const source = origin(page).locator("[data-session-title]")
+    await source.hover()
+    const from = (await source.boundingBox())!
+    await page.mouse.down()
+    await page.mouse.move(from.x + from.width / 2 + 10, from.y + from.height / 2, { steps: 3 })
+    await expect(grip).toHaveAttribute("data-sidebar-dragging", "true")
+    const to = (await hit.boundingBox())!
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
+    const rejection = page.locator("aside").getByRole("status").filter({ hasText: "讨论组不能接收会话" })
+    await expect(rejection).toBeVisible()
+    await expect(section).not.toHaveAttribute("data-drop-active", "true")
+    await page.mouse.up()
+    await expect(grip).not.toHaveAttribute("data-sidebar-dragging", "true")
+    await expect(rejection).toBeVisible()
+  }
+  expect(projectWrites).toEqual([])
+  expect(writes).toHaveLength(1)
 })
 
 test("older hosts keep the member shortcut and do not offer unavailable writes", async ({ page }, info) => {

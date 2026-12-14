@@ -1432,6 +1432,7 @@ export const uiEnUs = {
   "sidebar_drop_move": "Move to {{v0}}",
   "sidebar_drop_before": "Before {{v0}}",
   "sidebar_drop_after": "After {{v0}}",
+  "sidebar_drop_discussion": "Sessions cannot be dropped on discussions. Drop on a section instead.",
   "sidebar_drop_cancelled": "Move cancelled. Nothing changed.",
   "sidebar_priority": "Priority",
   "sidebar_section_remove": "Remove section",

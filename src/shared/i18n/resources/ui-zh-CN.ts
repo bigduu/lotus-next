@@ -1430,6 +1430,7 @@ export const uiZhCn = {
   "sidebar_drop_move": "移动到「{{v0}}」",
   "sidebar_drop_before": "插入「{{v0}}」之前",
   "sidebar_drop_after": "插入「{{v0}}」之后",
+  "sidebar_drop_discussion": "讨论组不能接收会话，请拖到分区标题上。",
   "sidebar_drop_cancelled": "已取消移动，位置未变。",
   "sidebar_priority": "优先",
   "sidebar_section_remove": "移除分区",

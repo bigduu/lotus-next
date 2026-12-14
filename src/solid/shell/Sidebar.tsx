@@ -928,7 +928,7 @@ export function Sidebar(props: Props) {
           const unread = () => navigation().isUnread?.(binding())
           const context = createSidebarContextMenu(() => !rowProps.pending && props.ownerAccess && !selecting() && !!navigation().onMembers)
           const draggable = () => !!rowProps.projectId && movableRoom(binding(), rowProps.projectId)
-          return <div role="group" aria-label={text("discussion_title")} class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
+          return <div data-sidebar-discussion="" role="group" aria-label={text("discussion_title")} class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
             onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}>
             <button type="button" data-discussion-row={binding().group_id} title={binding().title}
             onPointerDown={event => { if (!rowProps.pending) roomDrag.start(event, binding(), rowProps.projectId) }}
