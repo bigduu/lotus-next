@@ -250,6 +250,7 @@ export function createGuidanceQueue(
   }
 
   return {
+    get sessionId() { return sessionId() },
     get mode() { return mode() },
     setMode, send, cancel,
     get pending() { return pending() },

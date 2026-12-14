@@ -266,7 +266,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const composerRunning = createMemo(() => chat.currentChat?.isRunning === true
     || (chat.sending && (chat.streaming !== null || chat.liveAnswerCommitted)) || transcriptWorkWait(chat).monitoredCommand)
-  const guidanceQueue = createGuidanceQueue(() => chat.currentSessionId, composerRunning, () => chat.messages)
+  // A new session can be selected before its transport arrives. Negotiation
+  // alone does not tell us whether Bamboo admitted an Actor or a local chat.
+  const actorSessionId = createMemo(() => {
+    const session = chat.currentChat
+    return session && session.id === chat.currentSessionId && !session.localTextChat ? session.id : null
+  })
+  const guidanceQueue = createGuidanceQueue(actorSessionId, composerRunning, () => chat.messages)
   const projects = createStoreSelector(appStore, (state) => state.projects)
   const sections = createProjectSections(projects, appStore.getState)
   const availability = createStoreSelector(appStore, (state) => state.agentAvailability)
@@ -669,7 +675,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   // Session metadata can refresh frequently. Only a change of identity should reset the map.
   const dagSession = createMemo(() => {
     const session = chat.currentChat
-    return !settingsOpen() && session && session.id === currentSession() && session.kind !== "child" && !session.parentSessionId
+    return !settingsOpen() && session && session.id === actorSessionId() && session.kind !== "child" && !session.parentSessionId
       ? session.id : null
   })
   const taskList = createSessionTaskDag(dagSession, () => chat.currentChat?.isRunning === true || (chat.sending && chat.streaming !== null))
