@@ -589,6 +589,7 @@ export function ComposerPanel(props: {
       </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
+        onActivity={commands.observeCompaction} onRestart={commands.restartCompaction} restartReady={!commands.compactBusy}
         manualPending={commands.compactPending} runActive={running()} />
       <Show when={props.pageVisible !== false}>
         <Show when={worktreeNotice()?.isCurrent() && worktreeNotice()} keyed>
@@ -777,8 +778,10 @@ export function ComposerPanel(props: {
             </Show>
             <Show when={!submissionPending()} fallback={
               <Button size="icon" class="composer-touch size-8 rounded-full" type="button" disabled
-                aria-label={text("sending_2d88d503")}>
-                <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                aria-label={text(commands.compactBusy ? sendLabels().action : "sending_2d88d503")}>
+                <Show when={!commands.compactBusy} fallback={<ArrowUp aria-hidden="true" />}>
+                  <LoaderCircle class="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                </Show>
               </Button>
             }>
               <Show when={!props.chat.sending || queuedSend() || props.semantic || sideChatCommand() || loopDraft()}>

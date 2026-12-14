@@ -106,7 +106,7 @@ test("recovers advertised progress and distinguishes a configured strategy from 
   active = null
   await page.reload()
   await expect(notice).toContainText("Last applied strategy Full conversation summary")
-  await expect(notice).toContainText("Next compaction will use Message text summary.")
+  await expect(notice).toContainText("Configured strategy is Message text summary.")
   await expect(notice).not.toContainText("Generating summary")
   await expect(editor(page)).toHaveAttribute("aria-busy", "false")
 
@@ -148,7 +148,10 @@ test("blocks an attached draft and preserves edits made while a valid compact re
   try {
     await input.press("Enter")
     await expect(progress(page)).toHaveText("Compacting context…")
-    await input.fill("Keep this newer draft")
+    // Replace the selection through ProseMirror, even if the command
+    // palette just restored the caret at the end of the slash command.
+    await input.press("ControlOrMeta+a")
+    await page.keyboard.insertText("Keep this newer draft")
     await expectComposerText(input, "Keep this newer draft")
     expect(mutations).toEqual([endpoint])
   } finally { finish() }

@@ -1,8 +1,9 @@
 /** Safe UI projection; backend status suffixes and summary text never enter it. */
 export type ContextCompressionFeedback =
-  | { status: "running" }
+  | { status: "running"; progress?: { phase: "summarizing" | "merging"; part: number; total: number } }
+  | { status: "background" }
   | { status: "completed"; awaitingUsage: boolean }
-  | { status: "failed"; reason: "candidate_plan" | "empty_summary" | "postcondition" | "other" }
+  | { status: "failed"; reason: "candidate_plan" | "empty_summary" | "postcondition" | "background" | "deadline" | "other" }
   | { status: "deferred"; reason: "tool_protocol" | "other" }
   | { status: "skipped"; reason: "no_model" | "other" }
   | { status: "cancelled" }
@@ -23,6 +24,20 @@ export function compressionFeedbackFromStatus(
 ): ContextCompressionFeedback | null {
   if (typeof status !== "string") return previous
   if (status === "started") return { status: "running" }
+  if (status === "background_started") return { status: "background" }
+  if (status === "background_ready") return previous?.status === "background" ? null : previous
+  if (status === "failed_background") return { status: "failed", reason: "background" }
+  if (status === "failed_summary_deadline") return { status: "failed", reason: "deadline" }
+  if (previous?.status === "running") {
+    // Discard all diagnostics after the two bounded counters.
+    const match = /^(map|reduce|intermediate_reduce|final_reduce|multipart_final_reduce):(\d{1,6})\/(\d{1,6})(?: |$)/.exec(status)
+    if (match) {
+      const phase = match[1] === "map" ? "summarizing" : "merging"
+      const part = Number(match[2])
+      const total = Number(match[3])
+      if (part > 0 && part <= total) return { status: "running", progress: { phase, part, total } }
+    }
+  }
   if (status === "completed") return summaryFeedback(previous)
   if (tagged(status, "cancelled") || tagged(status, "canceled")) return { status: "cancelled" }
   if (tagged(status, "failed_candidate_plan")) return { status: "failed", reason: "candidate_plan" }
@@ -45,6 +60,7 @@ export function compressionBudgetReceived(previous: ContextCompressionFeedback |
 }
 
 export function compressionRunEnded(previous: ContextCompressionFeedback | null, cancelled = false): ContextCompressionFeedback | null {
+  if (previous?.status === "background") return null
   return previous?.status === "running"
     ? { status: cancelled ? "cancelled" : "unconfirmed" }
     : previous
