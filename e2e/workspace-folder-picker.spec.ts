@@ -307,8 +307,9 @@ for (const shared of [false, true]) {
     const ids = shared ? ["alpha", "beta"] : ["alpha"]
     for (const id of ids) {
       state.projects.push({
-        id, name: "Team " + id, project_path: folder, status: "active", project_path_status: "configured",
-        schema_version: 3, revision: 1, resource_revision: 1, workspace_count: 1, workspace_bindings: [],
+        id, name: "Team " + id, project_path: id === "beta" ? "/beta" : folder, status: "active", project_path_status: "configured",
+        schema_version: 3, revision: 1, resource_revision: 1, workspace_count: id === "beta" ? 2 : 1,
+        workspace_bindings: id === "beta" ? [{ path: folder }] : [],
         created_at: time, updated_at: time,
       })
       await page.route("**/api/v1/projects/" + id, route => route.fulfill({ json: state.projects.find(p => p.id === id) }))
@@ -348,10 +349,15 @@ for (const shared of [false, true]) {
     await revealComposerSettings(page)
     await expect(project).toHaveText("不指定项目")
     await project.click()
+    if (shared) {
+      await page.getByRole("option").filter({ hasText: "Team alpha" }).click()
+      await project.click()
+    }
     const chosen = shared ? "beta" : "alpha"
     await page.getByRole("option").filter({ hasText: "Team " + chosen }).click()
     if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
     await expectComposerText(editor, message)
+    await expect(page.getByRole("alert").filter({ hasText: "请选择" })).toHaveCount(0, { timeout: 2000 })
     expect(requests).toHaveLength(1)
     await send.click()
     await expect.poll(() => requests.length).toBe(2)

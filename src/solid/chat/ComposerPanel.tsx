@@ -616,6 +616,7 @@ export function ComposerPanel(props: {
             onDismiss={() => setWorktreeNotice(null)} onRestoreFocus={focusEditor} />}
         </Show>
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
+          unassignedWorkspace={!draftKey() && !props.projectId ? props.workspacePath : null}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
           localDraftBusy={Boolean(value() || imageDraft()?.length || interactionBlocked())}
           onEditLocal={(id, content) => {

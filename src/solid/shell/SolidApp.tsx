@@ -1537,15 +1537,22 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setPaletteOpen(false)
     if (!retainDraft()) setDraftEpoch((epoch) => epoch + 1)
   }
+  const chooseDraftDestination = (intent: SectionIntent | null) => {
+    const failure = chat.sendFailure
+    const conflict = failure?.kind === "submission-unconfirmed" ? failure.workspaceConflict : undefined
+    const folder = pickedWorkspace() ?? selectedWorktreePath()
+    // Keep the explicitly picked folder across matching choices, even when
+    // it is a secondary binding or the Project normally creates worktrees.
+    const matched = folder && conflict?.workspace === folder && (!intent || conflict.projectIds.includes(intent.projectId))
+    setPickedWorktree(matched && intent ? { projectId: intent.projectId, path: folder } : null)
+    setPickedWorkspace(intent ? null : matched ? folder : pickedWorkspace())
+    setNewSession(intent)
+  }
   const newChat = (projectId?: string | null, sectionId?: string | null) => {
     beginNewDraft()
-    if (retainDraft()) {
-      chat.newChat()
-      return
+    if (!retainDraft() || (projectId && !newSession()?.quick && !chat.submissionPending)) {
+      chooseDraftDestination(projectId ? { projectId, sectionId } : null)
     }
-    setPickedWorktree(null)
-    if (projectId) setPickedWorkspace(null)
-    setNewSession(projectId ? { projectId, sectionId } : null)
     chat.newChat()
   }
   const selectableDraftProject = (projectId?: string | null) => {
@@ -1558,16 +1565,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const state = appStore.getState()
     if (state.currentSessionId || projectId === (newSession()?.projectId ?? null)) return
     if (projectId && !selectableDraftProject(projectId)) return
-    const failure = chat.sendFailure
-    const conflict = failure?.kind === "submission-unconfirmed" ? failure.workspaceConflict : undefined
-    // A matched additional folder may differ from the Project's primary path.
-    const folder = pickedWorkspace()
-    const keepFolder = projectId && folder && conflict?.workspace === folder && conflict.projectIds.includes(projectId)
-      && folder !== state.projects[projectId]?.project_path
     beginNewDraft()
-    setPickedWorktree(keepFolder ? { projectId, path: folder } : null)
-    setPickedWorkspace(null)
-    setNewSession(projectId ? { projectId, quick: newSession()?.quick ? { kind: "automatic" } : undefined } : null)
+    chooseDraftDestination(projectId ? { projectId, quick: newSession()?.quick ? { kind: "automatic" } : undefined } : null)
   }
   let submitQuick: (() => void) | undefined
   const [startingQuick, setStartingQuick] = createSignal(false)
@@ -2240,7 +2239,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 sessionHeading.focus({ preventScroll: true })
               }} />}
           </Show>
-          <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
+          <Show when={!currentSession() && !selectedWorktreePath() && draftProject()?.project_path}>{(path) =>
             <div class="chat-column px-2 pb-1 text-xs text-muted-foreground">
               <Show when={path().length > 36} fallback={<p class="break-all">{text("project_creation_directory", { path: path() })}</p>}>
                 <details class="max-w-full">

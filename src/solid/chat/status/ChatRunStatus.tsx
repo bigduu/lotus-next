@@ -27,6 +27,7 @@ const upstreamStatus = {
 export function ChatRunStatus(props: {
   chat: ReturnType<typeof createChat>
   rootUnsafe?: boolean
+  unassignedWorkspace?: string | null
   retryDisabled?: boolean
   onContinueEditing: () => void
   localDraftBusy?: boolean
@@ -37,6 +38,7 @@ export function ChatRunStatus(props: {
   const chat = props.chat
   const active = () => chat.currentChat
   const currentId = () => chat.currentSessionId
+  const projects = createStoreSelector(appStore, state => state.projects)
   const managedHistoryStale = createStoreSelector(appStore, (state) => {
     const id = currentId()
     return !!id && state.managedHistoryBindings[id]?.status === "stale"
@@ -57,6 +59,8 @@ export function ChatRunStatus(props: {
   })
   const visibleFailure = createMemo(() => {
     const failure = chat.sendFailure
+    if (failure?.kind === "submission-unconfirmed" && failure.workspaceConflict
+      && failure.workspaceConflict.workspace !== props.unassignedWorkspace) return null
     return failure && failure.sessionId === currentId()
       && (failure.kind === "submission-unconfirmed" || !waitingForHuman()) ? failure : null
   })
@@ -118,8 +122,7 @@ export function ChatRunStatus(props: {
     if (props.rootUnsafe && generationFailed()) return text("the_root_permission_change_is_unconfirmed_your_message__fd9a5b04")
     const failure = visibleFailure()
     if (failure?.kind === "submission-unconfirmed" && failure.workspaceConflict) {
-      const projects = appStore.getState().projects
-      const names = failure.workspaceConflict.projectIds.map(id => projects[id])
+      const names = failure.workspaceConflict.projectIds.map(id => projects()[id])
         .filter(p => p?.status === "active" && p.project_path_status === "configured").map(p => p.name)
       return names.length ? text("chat_workspace_projects", { names: names.join(", ") }) : text("chat_workspace_other_folder")
     }

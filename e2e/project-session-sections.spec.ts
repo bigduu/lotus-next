@@ -1814,6 +1814,25 @@ test("Category drag leaves a narrow sidebar swipe available for normal scrolling
 const taskCapabilities = ["sessions.manual_categories.v1", "sessions.project_category_list.v1",
   "sessions.create_category.v1", "projects.session_category_suggestion.v1"]
 
+test("an ordinary draft accepts an explicit Project even with Quick enabled", async ({ page }) => {
+  const { fixtureSessions } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  const requests = await recordNewChatRequests(page, fixtureSessions)
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  const menu = page.getByRole("button", { name: "菜单", exact: true })
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole("button", { name: "新建会话", exact: true }).click()
+  const destination = page.locator("[data-new-chat-destination]")
+  await expect(destination).toContainText("不指定项目")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await editor.fill("Move this draft to Beta")
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole("button", { name: "在 Project Beta 中新建会话", exact: true }).click()
+  await expect(destination).toContainText("Project Beta", { timeout: 4000 })
+  await expect(editor).toContainText("Move this draft to Beta")
+  expect(requests).toEqual([])
+})
+
 for (const outcome of ["selected", "timeout", "fixed", "recovered"]) {
   test(`Quick task starts with one submission and a bound Project root (${outcome})`, async ({ page }, info) => {
     test.skip(info.project.name === "tablet-chromium", "desktop and phone")
