@@ -81,7 +81,7 @@ import { ToastCard, Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
 import { createSessionDeletion } from "./createSessionDeletion"
 import { createDiscussionUnread } from "./createDiscussionUnread"
-import { recentDiscussions, saveDiscussion } from "./discussionOrder"
+import { mergeDiscussionList, recentDiscussions, saveDiscussion } from "./discussionOrder"
 import { SessionDeletionDialog } from "./SessionDeletionDialog"
 import { ExternalLinkDialog } from "./ExternalLinkDialog"
 import { createProjectSections } from "./createProjectSections"
@@ -507,10 +507,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     const controller = new AbortController()
     void discussionsService.list(controller.signal).then(bindings => {
-      if (!controller.signal.aborted) setDiscussionBindings(previous => [
-        ...previous,
-        ...bindings.filter(binding => !retiredDiscussions.has(binding.group_id) && !previous.some(entry => entry.group_id === binding.group_id)),
-      ])
+      if (!controller.signal.aborted) setDiscussionBindings(previous => mergeDiscussionList(previous, bindings, retiredDiscussions))
     }).catch(error => { if (!controller.signal.aborted) openError(error) })
     return () => controller.abort()
   })
