@@ -12,7 +12,7 @@ type Room = {
   displayed: Set<number>
 }
 
-type Status = { readerId: string; unread: boolean; hasEarlierGap: boolean }
+type Status = { activity: DiscussionActivity; unread: boolean; hasEarlierGap: boolean }
 
 function parsePosition(value: string | null): number | undefined {
   if (value === null || !/^\d+$/.test(value)) return undefined
@@ -49,14 +49,17 @@ export function createDiscussionUnread(scope: () => string | null, online: () =>
   let refreshActivity: (() => void) | undefined
   const [statuses, setStatuses] = createSignal<ReadonlyMap<string, Status>>(new Map(), {
     equals: (a, b) => a.size === b.size && [...b].every(([id, status]) =>
-      a.get(id)?.readerId === status.readerId && a.get(id)?.unread === status.unread
-      && a.get(id)?.hasEarlierGap === status.hasEarlierGap),
+      a.get(id)?.activity.member_id === status.activity.member_id
+      && a.get(id)?.activity.last_sequence === status.activity.last_sequence
+      && a.get(id)?.activity.last_message_at === status.activity.last_message_at
+      && a.get(id)?.activity.created_at === status.activity.created_at
+      && a.get(id)?.unread === status.unread && a.get(id)?.hasEarlierGap === status.hasEarlierGap),
   })
 
   const publish = () => {
     setStatuses(new Map([...rooms].map(([id, room]) => {
       const unread = room.activity.last_incoming_sequence > room.readThrough
-      return [id, { readerId: room.activity.member_id, unread, hasEarlierGap: unread && room.displayed.size > 0 }]
+      return [id, { activity: room.activity, unread, hasEarlierGap: unread && room.displayed.size > 0 }]
     })))
   }
 
@@ -81,7 +84,8 @@ export function createDiscussionUnread(scope: () => string | null, online: () =>
           const previous = rooms.get(activity.group_id)
           const room = previous?.key === key ? previous : undefined
           if (room) {
-            room.activity = activity
+            // A stale snapshot cannot undo a message already seen by this reader.
+            if (activity.last_sequence >= room.activity.last_sequence) room.activity = activity
             next.set(activity.group_id, room)
           } else {
             // On first observation, start tracking new posts after the room's existing history.
@@ -131,7 +135,7 @@ export function createDiscussionUnread(scope: () => string | null, online: () =>
   const status = (binding: DiscussionBinding) => {
     if (!scope() || scope() !== activeScope) return undefined
     const value = statuses().get(binding.group_id)
-    return value?.readerId === binding.member.id ? value : undefined
+    return value?.activity.member_id === binding.member.id ? value : undefined
   }
   const currentRoom = (binding: DiscussionBinding) => {
     if (!scope() || scope() !== activeScope) return undefined
