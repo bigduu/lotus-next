@@ -44,12 +44,14 @@ async function fixture(page: Page, baseURL: string | undefined, runningSession?:
     permission_mode: "default", root_orchestration_only: false, thinking_mode: "standard",
     root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64),
   }))
-  await page.addInitScript((rootId) => {
+  await page.addInitScript(({ rootId, alphaId, betaId, destination }) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "en-US")
     localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
     localStorage.setItem("lotus_next_last_session", rootId)
-  }, root)
+    localStorage.setItem("lotus.sidebar.project-disclosure.v1:project:" + betaId, "true")
+    localStorage.setItem("lotus.sidebar.project-disclosure.v1:section:" + JSON.stringify([alphaId, destination]), "true")
+  }, { rootId: root, alphaId, betaId, destination })
   const observed = await installArtifactRuntime(page, {
     ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
   }, [], { serveStaticFromLocalServer: true })
@@ -165,7 +167,7 @@ test("Solid sidebar drag writes project membership and persists explicit row ran
   await openSidebar(page, isMobile)
   const grip = handle(page, "session", movable)
   const bucket = section(page, destination)
-  await expect(row(section(page, sourceSection), movable)).toHaveAttribute("draggable", "true")
+  await expect(row(section(page, sourceSection), movable)).toHaveAttribute("draggable", "false")
   await gestureDrop(page, grip, header(bucket), bucket, isMobile)
   await expect(row(bucket, movable)).toBeVisible()
   expect(projects[alphaId].sidebar?.session_sections[movable]).toBe(destination)

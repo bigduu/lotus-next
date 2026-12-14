@@ -11,7 +11,7 @@ import { createProjectSections } from "./createProjectSections"
 import { createStoreSelector } from "../state/createStoreSelector"
 import { appStore } from "@shared/store/appStore/state"
 import { uiText } from "@shared/i18n/text"
-import { PINNED_PROJECTS_STORAGE_KEY, PROJECT_SECTIONS_STORAGE_KEY, setSessionSection, SIDEBAR_SESSION_DRAG_TYPE, SIDEBAR_SECTION_DRAG_TYPE } from "@/lib/projectSidebarPreferences"
+import { writeProjectDisclosure, PINNED_PROJECTS_STORAGE_KEY, PROJECT_SECTIONS_STORAGE_KEY, setSessionSection, SIDEBAR_SESSION_DRAG_TYPE, SIDEBAR_SECTION_DRAG_TYPE } from "@/lib/projectSidebarPreferences"
 import { SESSION_ORDER_STORAGE_KEY, clearSessionOrder, parseSessionOrder, recordSessionUserInput } from "@/lib/sidebarSessionOrderState"
 import { DEFAULT_SUPERVISOR_SESSION_ID } from "@/lib/supervisor"
 
@@ -29,7 +29,7 @@ vi.mock("./project-drag/SidebarProjectDrag", () => {
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
   const glyphs = [
-    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronDown", "ChevronRight", "Circle", "CircleDot", "Cog",
+    "AlertCircle", "Archive", "ArchiveRestore", "CalendarDays", "ChevronDown", "ChevronRight", "Circle", "CircleHelp", "ShieldQuestionMark", "CircleDot", "Cog",
     "FolderClosed", "FolderOpen", "GitBranch", "Hash", "Kanban", "List", "LoaderCircle", "MessageSquare", "MessageSquarePlus", "MoreHorizontal", "PanelLeftClose", "Pencil", "Pin",
     "PinOff", "Plus", "RotateCcw", "Search", "SquarePen", "Trash2", "X",
   ]
@@ -149,7 +149,7 @@ function SidebarFixture(input: Props) {
   const sections = createProjectSections(projects, appStore.getState)
   return <Sidebar {...input} projects={projects()} sections={sections}
     onMoveToSection={(projectId, sessionId, target) => {
-      void sections.update(projectId, (previous) => setSessionSection(previous, projectId, sessionId, target, projects()[projectId]?.section))
+      return sections.update(projectId, (previous) => setSessionSection(previous, projectId, sessionId, target, projects()[projectId]?.section))
     }} />
 }
 
@@ -242,6 +242,24 @@ afterEach(() => {
 })
 
 describe("Sidebar session priority", () => {
+  it("shows only current owner approvals for the exact birth and keeps the same home", () => {
+    const birth = "2026-12-14T00:00:00.000000001Z"
+    const chats = [chat("recent", 5, { isRunning: true }), chat("earlier", 4, { createdAtExact: birth })]
+    const shortcuts = () => Array.from(container.querySelectorAll("[data-sidebar-session-shortcut]"), node => node.textContent)
+    render({ chats, approvalBirths: new Map([["earlier", birth]]) })
+    expect(shortcuts()).toEqual(["earlier", "recent"])
+    expect(container.querySelector("details.sidebar-activity")?.hasAttribute("open")).toBe(true)
+    const home = row("earlier")
+    expect(home).not.toBeNull()
+    render({ activityUnconfirmed: true })
+    expect(shortcuts()).toEqual(["recent"])
+    render({ activityUnconfirmed: false, ownerAccess: false })
+    expect(shortcuts()).toEqual(["recent"])
+    render({ ownerAccess: true, approvalBirths: new Map([["earlier", "2026-12-14T00:00:00.000000002Z"]]) })
+    expect(shortcuts()).toEqual(["recent"])
+    expect(row("earlier")).toBe(home)
+  })
+
   it("adds live root shortcuts while keeping pinned and older sessions in place", async () => {
     const [running, setRunning] = createSignal<string[]>([])
     render({
@@ -251,7 +269,7 @@ describe("Sidebar session priority", () => {
         chat("old-root", -10), chat("child", 5, { parentSessionId: "day-0" }),
       ],
     })
-    const priority = () => container.querySelector('section[aria-label="优先"]')
+    const priority = () => container.querySelector('section[aria-label="当前"]')
     const shortcut = (id: string) => priority()?.querySelector<HTMLButtonElement>(`[data-sidebar-session-shortcut="${id}"]`)
     const pinnedRow = row("running-pinned")
     expect(pinnedRow).not.toBeNull()
@@ -338,7 +356,7 @@ describe("Sidebar session priority", () => {
       chats: Array.from({ length: 9 }, (_, index) => chat(`running-${index}`, index, { isRunning: true })),
       currentSessionId: null,
     })
-    expect(container.querySelectorAll('section[aria-label="优先"] [data-sidebar-session-shortcut]')).toHaveLength(9)
+    expect(container.querySelectorAll('section[aria-label="当前"] [data-sidebar-session-shortcut]')).toHaveLength(9)
     expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
     expect(row("running-0")).toBeNull()
   })
@@ -638,7 +656,7 @@ describe("Sidebar project grouping", () => {
     const discussionNavigation = {
       bindings: [], selected: null, sending: false, onSelect: vi.fn(), onCreate: vi.fn(),
     }
-    render({ chats: [ordinary, manager, pinned, child], discussions: discussionNavigation })
+    render({ currentSessionId: ordinary.id, chats: [ordinary, manager, pinned, child], discussions: discussionNavigation })
     run(() => buttonByLabel("切换为项目视图").click())
     expect(button("Zenith").textContent).toBe("Zenith3 个会话")
     expect(button("Empty project").textContent).toBe("Empty project0 个会话")
@@ -692,6 +710,8 @@ describe("Sidebar project grouping", () => {
       ],
     })
     run(() => buttonByLabel("切换为项目视图").click())
+    expect(row("in-project")).toBeNull()
+    click("Zenith")
     expect(row("in-project")).not.toBeNull()
     expect(row("no-project")).not.toBeNull()
     // Project label renders as the group header button.
@@ -701,6 +721,7 @@ describe("Sidebar project grouping", () => {
 
   it("keeps legacy sections empty until explicit server moves and scopes same-name folds independently", async () => {
     const { updateProject, snapshots } = installProjectBackend({ p1: project("p1", "Zenith", "lotus"), p2: project("p2", "Nova", "lotus") })
+    openProjectFixtures()
     render({ chats: [projectChat("zenith-chat", "p1"), projectChat("nova-chat", "p2")] })
     run(() => buttonByLabel("切换为项目视图").click())
     const zenith = container.querySelector('[data-sidebar-project="p1"]')!
@@ -839,7 +860,8 @@ describe("Sidebar project grouping", () => {
     expect(container.querySelectorAll("[data-session]")).toHaveLength(7)
     search("investigation")
     expect(container.querySelectorAll("[data-session]")).toHaveLength(9)
-    expect(container.textContent).not.toContain("展开")
+    expect(container.textContent).toContain("搜索期间临时展开匹配项")
+    expect(container.textContent).not.toContain("展开 2")
     search("  TASK-8  ")
     expect(container.querySelectorAll("[data-session]")).toHaveLength(1)
     expect(row("p-task-8")).not.toBeNull()
@@ -937,7 +959,15 @@ async function dropOnRow(sourceId: string, targetId: string, after: boolean, sec
 const renderedSessions = (scope: ParentNode) =>
   [...scope.querySelectorAll("[data-session]")].map((element) => element.getAttribute("data-session"))
 
+function openProjectFixtures() {
+  for (const [project, id] of [["p1", "section:00000000-0000-4000-8000-000000000011"], ["p2", "section:00000000-0000-4000-8000-000000000012"]]) {
+    writeProjectDisclosure("project:" + project, true)
+    for (const section of ["legacy", null, id]) writeProjectDisclosure("section:" + JSON.stringify([project, section]), true)
+  }
+}
+
 describe("Sidebar server sections", () => {
+  beforeEach(openProjectFixtures)
   const lotusA = "section:00000000-0000-4000-8000-000000000011"
   const lotusB = "section:00000000-0000-4000-8000-000000000012"
   function setup() {
@@ -1307,6 +1337,7 @@ describe("Sidebar server sections", () => {
 })
 
 describe("Sidebar session ordering", () => {
+  beforeEach(openProjectFixtures)
   it("promotes the session the user just wrote into to the front", () => {
     render()
     expect(renderedSessions(container).slice(0, 2)).toEqual(["day-0", "day-1"])
