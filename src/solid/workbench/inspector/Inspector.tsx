@@ -38,6 +38,7 @@ export interface InspectorProps extends OrganizationActions {
   onIncludeChildren?: () => void
   onEditWorkspace?: () => void
   onOpenReview?: (fileId?: string) => void
+  onRevealSource?: (session: string, id: string) => void
   onCopySessionId: (sessionId: string) => void
   onSelectActor?: (actorId: string) => void
   selectedActorId?: string | null
@@ -243,7 +244,7 @@ function InspectorContent(props: InspectorProps) {
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
       <Show when={!isSupervisor() && sessionId()} keyed>
-        {(id) => <CompactionHistoryPanel sessionId={id} running={runActive() || chat()?.isRunning === true} />}
+        {(id) => <CompactionHistoryPanel sessionId={id} onRevealSource={props.onRevealSource} running={runActive() || chat()?.isRunning === true} />}
       </Show>
       <details class="inspector-row">
         <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground"><SlidersHorizontal aria-hidden="true" />{text("advanced_details_d305be8b")}</summary>

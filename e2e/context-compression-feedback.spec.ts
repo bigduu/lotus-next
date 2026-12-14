@@ -900,7 +900,7 @@ test("summary history edits preserve the composer and use a fresh revision", asy
     return route.fulfill({ json: {
       session_id: primary, revision, current: { content, tokens: 10, updated_at: at },
       capabilities: { pin: true, edit: true, reopen: true, rebuild: true },
-      versions: [], sources: [{ id: "msg-1", role: "user", preview: "Wait for review.", truncated: false, pinned: false, can_pin: true, event: "event-1" }],
+      versions: [], sources: [{ id: "fixture-history-" + primary, role: "user", preview: "Synthetic context feedback acceptance", truncated: false, pinned: false, can_pin: true, event: "event-1" }],
       events: [{ id: "event-1", strategy: "summary", created_at: at, first: "msg-1", last: "msg-9", messages: 9,
         source_tokens: 3500, summary_tokens: 10, latency_ms: 1300, parts: [
           { first: "msg-1", last: "msg-5", tokens: 2500, reused: true, key: "part-1" },
@@ -918,7 +918,7 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await expect(panel).toContainText(f.copy("summary_history_reused"))
   await expect(panel).toContainText(f.copy("summary_history_generated"))
   await panel.getByText(f.copy("summary_history_sources"), { exact: true }).click()
-  await expect(panel.getByText("Wait for review.")).toBeVisible()
+  await expect(panel.getByText("Synthetic context feedback acceptance")).toBeVisible()
   await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
   await page.screenshot({ path: info.outputPath("history.png") })
@@ -928,6 +928,10 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await expect(panel.getByText("Review complete")).toBeVisible()
   await expect(panel.getByText(f.copy("summary_history_unsaved"))).toHaveCount(0)
   expect(reads).toBe(2)
-  await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  const reveal = panel.getByRole("button", { name: f.copy("summary_history_reveal"), exact: true })
+  if (!await reveal.isVisible()) await panel.getByText(f.copy("summary_history_sources"), { exact: true }).click()
+  await reveal.click()
+  await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
+  if (!f.phone) await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
   await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("unsent draft")
 })

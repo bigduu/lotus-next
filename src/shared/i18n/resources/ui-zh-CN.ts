@@ -2423,6 +2423,7 @@ export const uiZhCn = {
   "configure_defaults_under_providers_default_model_prefer_c7136d2f": "默认模型在「提供方 → 默认模型偏好」中配置，所有新会话都将使用该配置； 会话内临时切换模型请使用聊天输入框上方的模型选择器。",
   "usage_statistics_3ce933a3": "用量统计",
   "summary_history_unsaved": "上次修订尚未确认。请核对最新摘要后再编辑。",
+  "summary_history_reveal": "查看原消息",
   "summary_history_title": "摘要历史",
   "summary_history_empty": "还没有压缩记录。",
   "summary_history_failed": "无法确认最新状态。请刷新后再操作。",

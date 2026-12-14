@@ -14,7 +14,7 @@ const strategies = {
   retrieval_window: "context_retrieval_window_label",
 } as const
 
-type Props = { sessionId: string; running: boolean }
+type Props = { sessionId: string; running: boolean; onRevealSource?: (session: string, id: string) => void }
 
 export function CompactionHistoryPanel(props: Props) {
   const text = createUiText()
@@ -26,7 +26,7 @@ export function CompactionHistoryPanel(props: Props) {
         <History class="size-4" aria-hidden="true" />{text("summary_history_title")}
       </summary>
       <Show when={open() && props.sessionId} keyed>
-        {id => <HistoryBody sessionId={id} running={props.running} />}
+        {id => <HistoryBody sessionId={id} running={props.running} onRevealSource={props.onRevealSource} />}
       </Show>
     </details>
   </Show>
@@ -173,6 +173,10 @@ function HistoryBody(props: Props) {
                   <div class="mt-2 space-y-1">
                     <span class="text-muted-foreground">{text(source.role === "user" ? "user_0d0e1a86" : "assistant_e5ce5f6d")} · {source.id}</span>
                     <p class="whitespace-pre-wrap select-text">{source.preview}{source.truncated ? "…" : ""}</p>
+                    <Show when={props.onRevealSource}>
+                      <Button size="sm" variant="ghost" disabled={saving() || loading() || failed()}
+                        onClick={() => props.onRevealSource?.(props.sessionId, source.id)}>{text("summary_history_reveal")}</Button>
+                    </Show>
                     <Show when={data().capabilities.pin && source.can_pin && source.role === "user"}>
                       <Button size="sm" variant="outline" disabled={locked()} onClick={() => void submit({ action: "pin", source: source.id, pinned: !source.pinned })}>
                         {text(source.pinned ? "summary_history_unpin" : "summary_history_pin")}

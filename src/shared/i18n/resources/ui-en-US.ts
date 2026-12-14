@@ -2425,6 +2425,7 @@ export const uiEnUs = {
   "configure_defaults_under_providers_default_model_prefer_c7136d2f": "Configure defaults under Providers → Default model preferences. New sessions use those preferences. Use the model picker above the composer for temporary changes within a session.",
   "usage_statistics_3ce933a3": "Usage statistics",
   "summary_history_unsaved": "The last edit was not confirmed. Review the latest summary before editing again.",
+  "summary_history_reveal": "View original message",
   "summary_history_title": "Summary history",
   "summary_history_empty": "No compactions yet.",
   "summary_history_failed": "Could not verify the current state. Refresh before trying again.",
