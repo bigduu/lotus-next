@@ -147,6 +147,10 @@ test("row and keyboard actions preserve the selected room, draft and member sess
   await expect(draft).toHaveValue("未发送的草稿")
   await expect(origin(page)).toContainText("私人会话")
   await page.reload()
+  // Reload restores the private session. The moved room's temporary reveal ends.
+  const toggle = destination.locator("button[aria-expanded]").first()
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await toggle.click()
   await expect(destination.locator('[data-discussion-row="design"]')).toHaveText(title)
   await row(page).press("Shift+F10")
   await item(page, "移动到分区…").click()
@@ -208,7 +212,6 @@ test("title drag accepts collapsed sections only in the same project and Escape 
   const { writes } = await fixture(page)
   const section = page.locator('[data-project-section="体验优化"]')
   const toggle = section.locator('button[aria-expanded]').first()
-  await toggle.click()
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   const drag = async (to: Locator) => {
     await row(page).hover({ position: { x: 54, y: 16 } })

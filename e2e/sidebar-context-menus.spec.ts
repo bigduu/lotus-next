@@ -92,13 +92,14 @@ const menuActions = async (menu: Locator) => (await menu.getByRole("menuitem").a
 
 test.beforeEach(async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-chromium", "Desktop sidebar context gestures and focus")
-  await page.addInitScript((id) => {
+  await page.addInitScript(({id, projectId, sectionId}) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     if (!localStorage.getItem("lotus.sidebar.grouping-mode.v1")) {
       localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
     }
     localStorage.setItem("lotus_next_last_session", id)
-  }, mainId)
+    localStorage.setItem("lotus.sidebar.project-disclosure.v1:section:" + JSON.stringify([projectId, sectionId]), "true")
+  }, { id: mainId, projectId, sectionId })
   await installArtifactRuntime(page, standaloneScenario)
   const fixtureSessions = sessions.map((session) => session.id === sessionId
     ? { ...session, is_running: true, last_run_status: "running" }

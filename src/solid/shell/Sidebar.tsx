@@ -97,7 +97,7 @@ type Props = {
   }
   onNewChat: () => void
   onNewProjectChat: (projectId: string, sectionId?: string | null) => void
-  onMoveToSection: (projectId: string, sessionId: string, sectionId: string | null) => void
+  onMoveToSection: (projectId: string, sessionId: string, sectionId: string | null) => Promise<boolean>
   onTogglePin: (chat: ChatItem) => void
   onRename: (id: string, title: string) => void | Promise<void>
   onRegenerateTitle: (id: string) => void
@@ -218,7 +218,9 @@ export function Sidebar(props: Props) {
   const restoreRowFocus = (id: string) => {
     requestAnimationFrame(() => {
       if (document.activeElement !== document.body || drawerClosed() || props.suspended) return
-      const trigger = drawer?.querySelector<HTMLButtonElement>(`[data-sidebar-session="${CSS.escape(id)}"] [data-slot="dropdown-menu-trigger"]`)
+      const row = Array.from(drawer?.querySelectorAll<HTMLElement>("[data-sidebar-session]") ?? [])
+        .find(node => node.dataset.sidebarSession === id)
+      const trigger = row?.querySelector<HTMLButtonElement>('[data-slot="dropdown-menu-trigger"]')
       ;(trigger ?? searchInput)?.focus({ preventScroll: true })
     })
   }
@@ -602,7 +604,7 @@ export function Sidebar(props: Props) {
     // Rows the preview must reveal so the selected session stays mounted.
     const previewRows = preview ? bucketIndex + 1 - PROJECT_PREVIEW_COUNT : 0
     const olderIndex = older().findIndex((item) => item.key === group?.key)
-    const selection = props.booted ? JSON.stringify([grouping(), id, props.discussions?.selected]) : null
+    const selection = props.booted ? JSON.stringify([id, props.discussions?.selected]) : null
     return [group?.key, project?.id, section, olderIndex, selection, inProject, preview, previewRows, (!!id && !manager) || location !== undefined] as const
   }, { equals: (previous, next) => previous?.every((value, index) => value === next[index]) ?? false })
   let previousSelection: string | null = null
@@ -624,12 +626,14 @@ export function Sidebar(props: Props) {
     }
     // Keep saved folds through restoration. Later selection, including through
     // search, reveals the newly selected session's path without rewriting storage.
-    if ((project && navigated) || preview) {
+    if (project || preview) {
       setDisclosures((state) => {
         const next = new Map(state)
-        if (project && navigated) {
-          next.set(projectKey(project), true)
-          if (openSessionSection) next.set(sectionKey(project, section), true)
+        if (project) {
+          const parent = projectKey(project)
+          const child = sectionKey(project, section)
+          if (navigated || !next.has(parent)) next.set(parent, true)
+          if (openSessionSection && (navigated || !next.has(child))) next.set(child, true)
         }
         if (preview && (navigated || !next.has(preview))) next.set(preview, true)
         return next
@@ -695,36 +699,38 @@ export function Sidebar(props: Props) {
   const dragDisabled = (id: string) => !!query() || sectionMoveDisabled(id)
   const showDragHandle = (id: string) => !query() && props.projects[id]?.status === "active"
     && props.projects[id]?.sidebar !== undefined
+  const bucketSessionIds = (id: string, section: string | null, movedId: string) => {
+    const group = groups().find((candidate) => candidate.key === id)
+    // Include an acknowledged move even if the section refresh has not rendered yet.
+    return group?.chats.filter((entry) => entry.id === movedId
+      || getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
+      .map((entry) => entry.id) ?? []
+  }
+  const revealDestination = (id: string, section: string | null, index: number) => {
+    const group = section === null && !getProjectSections(props.sections.preferences(), id, props.projects[id]?.section).length
+      ? projectKey(id) : sectionKey(id, section)
+    setDisclosure(projectKey(id), true)
+    setDisclosure(group, true)
+    setDisclosure(`preview:${group}`, true)
+    // Show the row that just landed, without opening the whole destination.
+    // A refresh that has not applied the move yet cannot be located; reveal one
+    // step so the destination still opens instead of staying at the preview.
+    const needed = index >= PROJECT_PREVIEW_COUNT
+      ? Math.max(index + 1 - PROJECT_PREVIEW_COUNT, PROJECT_PREVIEW_STEP)
+      : index === -1 ? PROJECT_PREVIEW_STEP : 0
+    if (needed) {
+      setPreviewReveal((current) => {
+        const key = `preview:${group}`
+        if ((current.get(key) ?? 0) >= needed) return current
+        return new Map(current).set(key, needed)
+      })
+    }
+  }
   const moves = createSidebarProjectDragMoves({
     state: () => ({ projects: props.projects, chats: rootChats(), preferences: props.sections.preferences(), busy: props.sections.busy() }),
-    bucketSessionIds: (id, section, movedId) => {
-      const group = groups().find((candidate) => candidate.key === id)
-      // Include an acknowledged move even if the section refresh has not rendered yet.
-      return group?.chats.filter((entry) => entry.id === movedId
-        || getSessionSection(props.sections.preferences(), id, entry.id, props.projects[id]?.section) === section)
-        .map((entry) => entry.id) ?? []
-    },
+    bucketSessionIds,
     update: props.sections.update,
-    onMovedSection: (id, section, index) => {
-      const group = section === null && !getProjectSections(props.sections.preferences(), id, props.projects[id]?.section).length
-        ? projectKey(id) : sectionKey(id, section)
-      setDisclosure(projectKey(id), true)
-      setDisclosure(group, true)
-      setDisclosure(`preview:${group}`, true)
-      // Show the row that just landed, without opening the whole destination.
-      // A refresh that has not applied the move yet cannot be located; reveal one
-      // step so the destination still opens instead of staying at the preview.
-      const needed = index >= PROJECT_PREVIEW_COUNT
-        ? Math.max(index + 1 - PROJECT_PREVIEW_COUNT, PROJECT_PREVIEW_STEP)
-        : index === -1 ? PROJECT_PREVIEW_STEP : 0
-      if (needed) {
-        setPreviewReveal((current) => {
-          const key = `preview:${group}`
-          if ((current.get(key) ?? 0) >= needed) return current
-          return new Map(current).set(key, needed)
-        })
-      }
-    },
+    onMovedSection: revealDestination,
   })
 
   const moveSession: typeof moves.moveSession = async (source, target, after) => {
@@ -842,7 +848,17 @@ export function Sidebar(props: Props) {
                   createdAt: entry().createdAtExact!, title: entry().title }) : undefined}
               onMoveToSection={movableProjectId() ? (id) => {
                 const projectId = movableProjectId()
-                if (projectId) props.onMoveToSection(projectId, entry().id, id)
+                if (!projectId) return
+                const sessionId = entry().id
+                const visit = props.currentSessionId
+                const reveal = projectMode() && !query()
+                void props.onMoveToSection(projectId, sessionId, id).then(saved => {
+                  if (!saved || visit !== props.currentSessionId) return
+                  if (reveal && projectMode() && !query()) {
+                    revealDestination(projectId, id, bucketSessionIds(projectId, id, sessionId).indexOf(sessionId))
+                  }
+                  restoreRowFocus(sessionId)
+                }).catch(props.onError)
               } : undefined}
               onSelect={() => { void select(entry().id) }}
               onRename={(title) => {
@@ -971,7 +987,7 @@ export function Sidebar(props: Props) {
       if (id) queueMicrotask(() => props.onOpenProjectWork(id))
     }
     const expanded = () => !!query() || (projectMode()
-      ? disclosures().get(projectKey(group().key)) ?? true
+      ? disclosures().get(projectKey(group().key)) ?? !hasProject()
       : !closedDates().has(group().key))
     const toggle = () => {
       if (projectMode()) {
@@ -1090,6 +1106,7 @@ export function Sidebar(props: Props) {
                   {(section) => {
                     const context = createSidebarContextMenu(() => props.ownerAccess && !drag?.pending())
                     const groupId = () => sectionKey(current().id, section().id)
+                    const sectionOpen = () => disclosures().get(groupId()) === true
                     const selected = () => group().chats.filter((chat) =>
                       getSessionSection(props.sections.preferences(), current().id, chat.id, current().section) === section().id,
                     )
@@ -1100,13 +1117,14 @@ export function Sidebar(props: Props) {
                         v0: sessions, v1: text("project_discussions", { count: rooms().length }),
                       }) : sessions
                     }
-                    return <Show when={!query() || selected().length > 0 || rooms().length > 0}>
+                    // The Project header remains the drop target for removing a section assignment.
+                    return <Show when={(!query() && section().id !== null) || selected().length > 0 || rooms().length > 0}>
                       <DropTarget target={{ projectId: current().id, sectionId: section().id }} disabled={dragDisabled(current().id)}
                         data-project-section={section().name} data-section-id={section().id ?? "none"} data-section-project={drag?.pending() ? undefined : current().id}
                         aria-disabled={sectionUnavailable(current().id) ? "true" : "false"} class="mb-1 ms-3 rounded-md feedback-motion switch-feedback">
                         <Disclosure label={section().name} sectionHeader contextMenu={context} disabled={!!query()}
                           detail={detail()} stackedDetail={rooms().length > 0}
-                          expanded={!!query() || (disclosures().get(groupId()) ?? true)}
+                          expanded={!!query() || sectionOpen()}
                           actions={<>
                             <Show when={drag && showDragHandle(current().id) && section().id !== LEGACY_PROJECT_SECTION_ID && section().id}>
                               {(id) => drag && <drag.Handle source={{ kind: "section", projectId: current().id, id: id() }}
@@ -1138,7 +1156,7 @@ export function Sidebar(props: Props) {
                               </DropdownMenu>
                             </Show>
                           </>}
-                          onToggle={() => setDisclosure(groupId(), !(disclosures().get(groupId()) ?? true))}>
+                          onToggle={() => setDisclosure(groupId(), !sectionOpen())}>
                           <DiscussionRows pending={drag?.pending()} projectId={current().id} sectionId={section().id} />
                           <SessionBucket chats={selected()} disclosureKey={groupId()} projectId={current().id}
                             section={section()} sections={sections()} drag={drag} />
@@ -1391,6 +1409,9 @@ export function Sidebar(props: Props) {
           <Show when={!rootChats().length && !searchActive()}>
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
+          <Show when={projectMode() && searchActive() && shownGroups().length > 0}>
+            <p role="status" class="px-2 py-1 text-xs text-muted-foreground">{text("sidebar_search_temporary_expansion")}</p>
+          </Show>
           <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
             <SidebarProjectTree projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}
               scopeKey={JSON.stringify([props.currentSessionId, query(), props.open, props.collapsed, props.suspended, categoryProject(), categoryTarget()?.id, sectionDialog(), pendingArchive()])}
@@ -1470,7 +1491,11 @@ export function Sidebar(props: Props) {
           <ProjectSectionDialog projectName={project().name} mode={scope.mode}
             sections={getProjectSections(props.sections.preferences(), scope.id, project().section)}
             unavailable={project().sidebar === undefined} busy={props.sections.busy().has(scope.id)} error={props.sections.failures()[scope.id]}
-            onCreate={(name) => props.sections.update(scope.id, (previous) => createProjectSection(previous, scope.id, name, project().section))}
+            onCreate={async (name) => {
+              const saved = await props.sections.update(scope.id, previous => createProjectSection(previous, scope.id, name, project().section))
+              if (saved && !query()) setDisclosure(projectKey(scope.id), true)
+              return saved
+            }}
             onRemove={(id) => props.sections.update(scope.id, (previous) => removeProjectSection(previous, scope.id, id, project().section))}
             onClose={() => {
               setSectionDialog(null)

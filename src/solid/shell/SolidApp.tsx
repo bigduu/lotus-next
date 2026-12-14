@@ -1688,11 +1688,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           } : undefined}
           onOpenSettings={openSettings} onOpenPalette={openPalette}
           onMoveToSection={(projectId, sessionId, sectionId) => {
-            void sections.update(projectId, (previous) =>
+            return sections.update(projectId, (previous) =>
               setSessionSection(previous, projectId, sessionId, sectionId, projects()[projectId]?.section),
             ).then((ok) => {
               if (!ok) reportNotice({ text: text("sidebar_sections_save_failed"), error: true })
-            }).catch(openError)
+              return ok
+            })
           }}
           onRename={(id, title) => appStore.getState().persistSessionTitle(id, title)}
           onRegenerateTitle={(id) => { void regenerateTitle(id) }}

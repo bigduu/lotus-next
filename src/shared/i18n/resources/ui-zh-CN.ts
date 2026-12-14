@@ -2060,6 +2060,7 @@ export const uiZhCn = {
   "accent_selected_sample": "已选中",
   "accent_focus_sample": "已聚焦",
   "search_sessions_feb95554": "搜索会话",
+  "sidebar_search_temporary_expansion": "搜索期间临时展开匹配项",
   "sidebar_search_no_conversations": "未找到与“{{query}}”匹配的会话。",
   "session_content_search_empty": "未找到匹配的消息。",
   "session_content_search_loading": "正在搜索消息…",

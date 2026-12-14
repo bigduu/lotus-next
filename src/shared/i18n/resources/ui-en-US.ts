@@ -2062,6 +2062,7 @@ export const uiEnUs = {
   "accent_selected_sample": "Selected",
   "accent_focus_sample": "Focused",
   "search_sessions_feb95554": "Search sessions",
+  "sidebar_search_temporary_expansion": "Matching groups are temporarily expanded during search.",
   "sidebar_search_no_conversations": "No conversations match “{{query}}”.",
   "session_content_search_empty": "No matching messages.",
   "session_content_search_loading": "Searching messages…",

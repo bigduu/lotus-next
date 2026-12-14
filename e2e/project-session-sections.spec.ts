@@ -78,9 +78,19 @@ type SectionBackend = ReturnType<typeof sectionBackend>
 
 async function installSectionFixture(page: Page, options: {
   bootstrapCapabilities?: string[]; sessionFeatures?: string[]
-  backend?: SectionBackend; initialSidebar?: "saved" | "empty" | "uninitialized"; legacyPreferences?: Preferences
+  fresh?: boolean; backend?: SectionBackend; initialSidebar?: "saved" | "empty" | "uninitialized"; legacyPreferences?: Preferences
 } = {}) {
   const backend = options.backend ?? sectionBackend(options.initialSidebar)
+  // Interaction fixtures start with both trees disclosed. The fresh-profile
+  // coverage below exercises the real defaults without any saved choices.
+  if (!options.fresh) await page.addInitScript((projects) => {
+    for (const [id, ids] of Object.entries(projects)) {
+      for (const node of ["project:" + id, ...ids.map(section => "section:" + JSON.stringify([id, section]))]) {
+        const key = "lotus.sidebar.project-disclosure.v1:" + node
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, "true")
+      }
+    }
+  }, { [alphaId]: ["legacy", alphaEmpty, alphaInvestigation, null], [betaId]: ["legacy", betaEmpty, null] })
   await page.addInitScript(({ key, preferences }) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
@@ -418,6 +428,7 @@ test("named sections stay inside their project and menu moves persist in the bac
   await create.getByRole("button", { name: "创建", exact: true }).click()
   await expect(create).toBeHidden()
   const research = alpha.locator('[data-project-section="Research"]')
+  await disclosure(research).click()
   await expect(research).toContainText("拖动会话到这里")
   await expect(beta.locator('[data-project-section="Research"]')).toHaveCount(0)
   const researchId = await research.getAttribute("data-section-id")
@@ -1096,6 +1107,48 @@ test("failed and conflicting section creation retains the draft until the server
   expect(observation.pageErrors).toEqual([])
   expect(observation.consoleErrors.every((message) => /status of (503|412)/.test(message))).toBe(true)
   expect(observation.errorResponses.map((response) => response.split(" ")[0])).toEqual(["503", "412"])
+})
+
+test("fresh Project view opens only the selected path and search leaves saved folds alone", async ({ page }, info) => {
+  const backend = sectionBackend()
+  backend.projects[betaId].sidebar!.session_sections["beta-session"] = betaEmpty
+  const { observation, projectWrites } = await installSectionFixture(page, { backend, fresh: true })
+  await page.goto(standaloneScenario.entryUrl)
+  await openSidebar(page, info.project.name === "phone-chromium")
+  const alpha = project(page, alphaId)
+  const beta = project(page, betaId)
+  await expect(row(section(alpha, "legacy"), "all-surface-session")).toBeVisible()
+  await expect(disclosure(beta)).toHaveAttribute("aria-expanded", "false")
+  for (const id of [alphaEmpty, alphaInvestigation, "none"]) {
+    await expect(disclosure(section(alpha, id))).toHaveAttribute("aria-expanded", "false")
+  }
+  const folds = () => page.evaluate(() => Object.fromEntries(
+    Object.entries(localStorage).filter(([key]) => key.startsWith("lotus.sidebar.project-disclosure.v1:")),
+  ))
+  expect(await folds()).toEqual({})
+  await disclosure(beta).click()
+  await expect(section(beta, "none")).toHaveCount(0)
+  await expect(beta.locator("[data-project-drop]")).toBeVisible()
+  const destination = section(beta, betaEmpty)
+  await disclosure(destination).click()
+  await expect(row(destination, "beta-session")).toBeVisible()
+  await disclosure(destination).click()
+  const saved = await folds()
+  const search = page.getByPlaceholder("搜索会话", { exact: true })
+  await search.fill("Beta independent")
+  const hint = page.getByText("搜索期间临时展开匹配项", { exact: true })
+  await expect(hint).toBeVisible()
+  await expect(row(destination, "beta-session")).toBeVisible()
+  await search.clear()
+  await expect(hint).toHaveCount(0)
+  await expect(disclosure(destination)).toHaveAttribute("aria-expanded", "false")
+  expect(await folds()).toEqual(saved)
+  await page.reload()
+  await openSidebar(page, info.project.name === "phone-chromium")
+  await expect(disclosure(beta)).toHaveAttribute("aria-expanded", "true")
+  await expect(disclosure(destination)).toHaveAttribute("aria-expanded", "false")
+  expect(projectWrites).toEqual([])
+  expect(observation.pageErrors).toEqual([])
 })
 
 test("reload restores Project and Section folds around the active session", async ({ page }, testInfo) => {
