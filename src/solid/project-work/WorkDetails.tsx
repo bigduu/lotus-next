@@ -12,6 +12,7 @@ import { createUiLocale, createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { AssignmentHealthPanel } from "./AssignmentHealthPanel"
 import { makeAssignmentHealthCopy } from "./assignmentHealthCopy"
+import { ProjectRequest } from "./ProjectRequest"
 import { CodexWorkHandoff } from "./CodexWorkHandoff"
 import { createAssignmentSessions } from "./createAssignmentSessions"
 
@@ -42,6 +43,7 @@ export function WorkDetails(props: {
   row: ProjectBoardRow
   snapshot: SnapshotRef
   projectId: string
+  owner: boolean
   canHandoff: boolean
   onClose: () => void
   onOpenSession?: OpenWorkSession
@@ -185,7 +187,10 @@ export function WorkDetails(props: {
                 <Show when={item.kind.kind === "approval" && item.kind.action}>{(action) =>
                   <p>{action().kind} → {action().target} · {action().risk}</p>
                 }</Show>
-                <p class="text-xs text-muted-foreground">{text("project_work_request_route")}</p>
+                <Show when={props.owner && JSON.stringify([props.projectId, props.snapshot, item.id, item.prompt_revision])} keyed
+                  fallback={<p class="text-xs text-muted-foreground">{text("project_work_request_route")}</p>}>
+                  {(_identity) => <ProjectRequest owner={props.owner} ticket={ticket()} snapshot={props.snapshot} request={item} />}
+                </Show>
               </details>
             )}
           </For>

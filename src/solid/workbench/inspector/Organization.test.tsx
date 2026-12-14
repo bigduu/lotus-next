@@ -185,3 +185,39 @@ it("reports a slow child and its release without querying an idle session repeat
     expect(read).toHaveBeenCalledTimes(3)
   } finally { vi.useRealTimers() }
 })
+
+it("hides opaque cursors and opens only fresh Host-resolved Manager targets", async () => {
+  vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
+  const worker = { kind: "worker_changed", target: "design:" + "b".repeat(115) }
+  const question = { kind: "question_answered", target: "q-A" }
+  const ticket = { kind: "ticket_changed", target: "A:" + "c".repeat(65) }
+  const item: Snapshot = { ...delivery("manager"), delivery: null, delivery_status: "untracked",
+    wait: { reason: "conditions", waited_on: [worker.target, ticket.target, question.target], elapsed_seconds: 2,
+      until: { conditions: [worker, ticket, question] } },
+    wait_routes: { project_id: "p", items: [{ ...worker, session_id: "design" }, { ...ticket, ticket_id: "A" }] },
+  }
+  const client = vi.mocked(orchestrationClient.read).mockResolvedValue(item)
+  const board = vi.fn(), select = vi.fn()
+  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" onProjectBoard={board} onProjectSession={select} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.textContent).toContain("Worker state change")
+  expect(area.textContent).toContain("Ticket progress")
+  expect(area.textContent).toContain("Question answered")
+  expect(area.textContent).not.toContain("b".repeat(24))
+  const buttons = () => area.querySelectorAll<HTMLButtonElement>("li button")
+  buttons()[0].click()
+  await settle()
+  expect(select).toHaveBeenCalledWith("design", "p")
+  buttons()[1].click()
+  await settle()
+  expect(board).toHaveBeenCalledWith(expect.any(HTMLElement), "A")
+  client.mockResolvedValueOnce({ ...item, wait_routes: undefined })
+  buttons()[0].click()
+  await settle()
+  expect(select).toHaveBeenCalledTimes(1)
+  await changeLocale("zh-CN")
+  await settle()
+  expect(area.textContent).toContain("问题已回答")
+  expect(area.textContent).toContain("目标已变化")
+})

@@ -15,6 +15,7 @@ export function ProjectTicketActions(props: {
   ticket: ProjectBoardTicket
   snapshot: SnapshotRef
   canRun: boolean
+  canClarify: boolean
   canConfigure: boolean
   maintenance: string[]
   boardBusy: boolean
@@ -23,6 +24,9 @@ export function ProjectTicketActions(props: {
   const text = createUiText()
   const controller = new AbortController()
   onCleanup(() => controller.abort())
+  const [resolution, setResolution] = createSignal("")
+  const questions = () => props.canClarify ? props.ticket.draft_brief?.open_questions ?? [] : []
+  const clarified = () => !!questions().length && !!resolution().trim() && new TextEncoder().encode(resolution().trim()).length <= 2048
   const [reason, setReason] = createSignal("")
   const [action, setAction] = createSignal<Maintenance | null>(null)
   const options = () => (["pause", "resume", "cancel", "reopen"] as const).filter((kind) => props.maintenance.includes(kind))
@@ -58,9 +62,9 @@ export function ProjectTicketActions(props: {
       if (!controller.signal.aborted) setBusy(false)
     }
   }
-  const send = async (kind: "run" | "outputs" | Maintenance) => {
+  const send = async (kind: "run" | "outputs" | "clarify" | Maintenance) => {
     const selection = plan(), edits = files(), refreshBoard = props.onRefresh
-    const allowed = () => kind === "outputs" ? configurable() && consent() && validOutputs(edits)
+    const allowed = () => kind === "clarify" ? clarified() : kind === "outputs" ? configurable() && consent() && validOutputs(edits)
       : kind !== "run" && options().includes(kind) && action() === kind && (kind !== "pause" || !!reason().trim())
     if (locked()) return
     if (!navigator.onLine) { setError(text("assignment_health_stale_hint")); return }
@@ -80,7 +84,8 @@ export function ProjectTicketActions(props: {
         if (controller.signal.aborted) return
         if (!binding || props.boardBusy || !navigator.onLine || !allowed()) throw new Error(text("project_work_controls_conflict"))
         sent = true
-        await updateTicket(props.ticket, binding, props.snapshot, kind === "outputs" ? { kind, files: edits } : { kind, reason: reason() }, operationId)
+        await updateTicket(props.ticket, binding, props.snapshot, kind === "clarify" ? { kind, resolution: resolution() }
+          : kind === "outputs" ? { kind, files: edits } : { kind, reason: reason() }, operationId)
         if (!controller.signal.aborted) setMessage(text(kind === "outputs" ? "project_work_outputs_saved" : "project_work_change_sent"))
       }
     } catch (failure) {
@@ -95,6 +100,16 @@ export function ProjectTicketActions(props: {
   }
 
   return <div class="grid min-w-0 gap-2 break-words text-sm">
+    <Show when={questions().length}>
+      <fieldset class="grid min-w-0 gap-2 rounded-lg border p-3" disabled={locked()}>
+        <legend class="px-1 font-medium">{text("project_clarify")}</legend>
+        <For each={questions()}>{(question) => <p class="whitespace-pre-wrap">{question}</p>}</For>
+        <textarea class="min-w-0 rounded-md border bg-background p-2" aria-label={text("project_clarify")}
+          value={resolution()} onInput={e => setResolution(e.currentTarget.value)} />
+        <p class="text-xs text-muted-foreground">{text("project_clarify_hint")}</p>
+        <Button type="button" class="justify-self-start" disabled={!clarified()} onClick={() => void send("clarify")}>{text("project_clarify_save")}</Button>
+      </fieldset>
+    </Show>
     <Show when={props.canRun}>
       <Show when={plan()} fallback={
         <Button class="justify-self-start" type="button" disabled={locked()} onClick={() => void prepare()}>{text("project_work_run_native")}</Button>
