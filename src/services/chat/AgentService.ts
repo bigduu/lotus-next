@@ -239,7 +239,7 @@ export interface SessionCompactionStatus {
   active: ActiveCompaction | null;
   last_attempt?: {
     id: string;
-    outcome: "failed" | "failed_checkpoint" | "timed_out" | "skipped" | "cancelled" | "background_failed";
+    outcome: "failed" | "failed_checkpoint" | "reasoning_unsupported" | "timed_out" | "skipped" | "cancelled" | "background_failed";
   } | null;
   applied: {
     id: string;
@@ -257,7 +257,7 @@ function readSessionCompactionStatus(value: unknown, sessionId: string): Session
   }
   const { active, applied } = status;
   if (status.last_attempt != null && (typeof status.last_attempt.id !== "string" || !status.last_attempt.id
-    || !["failed", "failed_checkpoint", "timed_out", "skipped", "cancelled", "background_failed"].includes(status.last_attempt.outcome))) {
+    || !["failed", "failed_checkpoint", "reasoning_unsupported", "timed_out", "skipped", "cancelled", "background_failed"].includes(status.last_attempt.outcome))) {
     // Diagnostics are optional. An unknown future outcome must not break active progress.
     delete status.last_attempt;
   }

@@ -156,6 +156,7 @@ export function createManualCompaction(options: {
       const code = getApiErrorCode(error)
       if (code === "context_compaction_cancelled") report(text("compact_status_stopped"))
       else if (code === "context_summary_empty") report(text("context_compression_notice_empty_summary"), true)
+      else if (code === "context_summary_reasoning_unsupported") report(text("compact_reasoning_unsupported"), true)
       else if (code === "context_summary_target") report(text("compact_target_missed"), true)
       else if (error.status === 404) report(text("compact_context_not_found"), true)
       else if (error.status === 409) report(text("compact_wait_for_session"), true)

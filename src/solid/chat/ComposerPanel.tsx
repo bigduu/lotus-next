@@ -589,7 +589,7 @@ export function ComposerPanel(props: {
       </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
         sessionId={props.pageVisible !== false && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
-        onActivity={commands.observeCompaction} onRestart={commands.restartCompaction} restartReady={!commands.compactBusy}
+        onActivity={commands.observeCompaction} onRestart={commands.restartCompaction} restartReady={!commands.compactUnavailable}
         manualPending={commands.compactPending} runActive={running()} />
       <Show when={props.pageVisible !== false}>
         <Show when={worktreeNotice()?.isCurrent() && worktreeNotice()} keyed>

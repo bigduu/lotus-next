@@ -79,6 +79,7 @@ it("projects bounded stage counters only after an observed start", () => {
     expect(compressionFeedbackFromStatus(started, status)).toBe(started)
   }
   expect(compressionFeedbackFromStatus(null, "map:2/3")).toBeNull()
+  expect(compressionFeedbackFromStatus(started, "failed_summary_reasoning")).toEqual({ status: "failed", reason: "reasoning" })
   const failed = compressionFeedbackFromStatus(started, "failed_summary_deadline")
   expect(compressionFeedbackFromStatus(failed, "map:2/3")).toBe(failed)
 })

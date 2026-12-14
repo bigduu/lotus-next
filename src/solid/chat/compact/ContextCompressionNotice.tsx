@@ -49,6 +49,7 @@ function compressionMessage(text: typeof uiText, feedback?: ContextCompressionFe
         case "empty_summary": return text("context_compression_notice_empty_summary")
         case "postcondition": return text("context_compression_notice_failed_postcondition")
         case "background": return text("compact_background_failed")
+        case "reasoning": return text("compact_reasoning_unsupported")
         case "deadline": return text("compact_timeout")
         case "other": return text("context_compression_notice_failed")
         default: return undefined
@@ -262,6 +263,7 @@ export function ContextCompressionNotice(props: {
     switch (status()?.last_attempt?.outcome) {
       case "failed": return text("context_compression_notice_failed")
       case "failed_checkpoint": return text("compact_save_failed")
+      case "reasoning_unsupported": return text("compact_reasoning_unsupported")
       case "timed_out": return text("compact_timeout")
       case "cancelled": return text("context_compression_notice_cancelled")
       case "skipped": return text("context_compression_notice_skipped")

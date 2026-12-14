@@ -48,6 +48,7 @@ const cases: { feedback: ContextCompressionFeedback; key: Parameters<typeof uiTe
   { feedback: { status: "failed", reason: "candidate_plan" }, key: "context_compression_notice_failed_candidate" },
   { feedback: { status: "failed", reason: "empty_summary" }, key: "context_compression_notice_empty_summary" },
   { feedback: { status: "failed", reason: "postcondition" }, key: "context_compression_notice_failed_postcondition" },
+  { feedback: { status: "failed", reason: "reasoning" }, key: "compact_reasoning_unsupported" },
   { feedback: { status: "failed", reason: "other" }, key: "context_compression_notice_failed" },
   { feedback: { status: "deferred", reason: "tool_protocol" }, key: "context_compression_notice_deferred_tool" },
   { feedback: { status: "deferred", reason: "other" }, key: "context_compression_notice_deferred" },

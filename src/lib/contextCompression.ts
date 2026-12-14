@@ -3,7 +3,7 @@ export type ContextCompressionFeedback =
   | { status: "running"; progress?: { phase: "summarizing" | "merging"; part: number; total: number } }
   | { status: "background" }
   | { status: "completed"; awaitingUsage: boolean }
-  | { status: "failed"; reason: "candidate_plan" | "empty_summary" | "postcondition" | "background" | "deadline" | "other" }
+  | { status: "failed"; reason: "candidate_plan" | "empty_summary" | "postcondition" | "background" | "deadline" | "reasoning" | "other" }
   | { status: "deferred"; reason: "tool_protocol" | "other" }
   | { status: "skipped"; reason: "no_model" | "other" }
   | { status: "cancelled" }
@@ -27,6 +27,7 @@ export function compressionFeedbackFromStatus(
   if (status === "background_started") return { status: "background" }
   if (status === "background_ready") return previous?.status === "background" ? null : previous
   if (status === "failed_background") return { status: "failed", reason: "background" }
+  if (status === "failed_summary_reasoning") return { status: "failed", reason: "reasoning" }
   if (status === "failed_summary_deadline") return { status: "failed", reason: "deadline" }
   if (previous?.status === "running") {
     // Discard all diagnostics after the two bounded counters.

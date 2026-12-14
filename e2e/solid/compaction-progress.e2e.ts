@@ -234,29 +234,34 @@ test("background progress stays readable while regular input remains available",
   await expect(page.getByRole("button", { name: "取消压缩", exact: true })).toHaveCount(0)
 })
 
-test("a rejected result explains why and keeps the command for retry", async ({ page, baseURL }) => {
-  const open = await setup(page, baseURL)
-  await page.route(endpoint, (route) =>
-    route.request().method() === "POST"
-      ? route.fulfill({
-          status: 422,
-          json: { error: { code: "context_summary_target", message: "private output" } },
-        })
-      : route.fulfill({
-          json: { session_id: id, configured_strategy: "message_summary", active: null, applied: null },
-        }),
-  )
-  await open()
-  await editor(page).fill("/compact")
-  await editor(page).press("Enter")
-  const alert = page.getByRole("alert").first()
-  await expect(alert).toContainText("仍超出压缩目标")
-  await expect(alert).not.toContainText("private output")
-  await expect(editor(page)).toHaveAttribute("aria-busy", "false")
-  expect(
-    await editor(page).evaluate((e) => (e instanceof HTMLTextAreaElement ? e.value : e.textContent)),
-  ).toContain("/compact")
-})
+for (const [code, explanation] of [
+  ["context_summary_target", "仍超出压缩目标"],
+  ["context_summary_reasoning_unsupported", "请将“任务摘要”的推理强度改为“自动”或模型支持的档位"],
+] as const) {
+  test("a rejected " + code + " explains why and keeps the command for retry", async ({ page, baseURL }) => {
+    const open = await setup(page, baseURL)
+    await page.route(endpoint, (route) =>
+      route.request().method() === "POST"
+        ? route.fulfill({
+            status: 422,
+            json: { error: { code, message: "private output" } },
+          })
+        : route.fulfill({
+            json: { session_id: id, configured_strategy: "message_summary", active: null, applied: null },
+          }),
+    )
+    await open()
+    await editor(page).fill("/compact")
+    await editor(page).press("Enter")
+    const alert = page.getByRole("alert").first()
+    await expect(alert).toContainText(explanation)
+    await expect(alert).not.toContainText("private output")
+    await expect(editor(page)).toHaveAttribute("aria-busy", "false")
+    expect(
+      await editor(page).evaluate((e) => (e instanceof HTMLTextAreaElement ? e.value : e.textContent)),
+    ).toContain("/compact")
+  })
+}
 
 test("a switch waits for the exact cancellation and retries once without sending or erasing a draft", async ({
   page,
@@ -301,8 +306,18 @@ test("a switch waits for the exact cancellation and retries once without sending
   await next(page)
   await expect(progress(page)).toContainText("当前设置为原文检索窗口")
   expect(posts).toBe(0)
+  // A draft attachment keeps manual compaction unavailable after cancellation.
+  await page.locator('input[type="file"][accept="image/*"]').setInputFiles({
+    name: "fixture.png", mimeType: "image/png",
+    buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a9EoAAAAASUVORK5CYII=", "base64"),
+  })
+  const remove = page.getByRole("button", { name: "移除图片", exact: true })
+  await expect(remove).toBeVisible()
   running = false
   await next(page)
+  await expect(editor(page)).toHaveAttribute("aria-busy", "false")
+  expect(posts).toBe(0)
+  await remove.click()
   await expect.poll(() => posts).toBe(1)
   await expect(editor(page)).toHaveAttribute("aria-busy", "false")
   await next(page)
