@@ -2208,6 +2208,11 @@ for (const locale of ["en-US", "zh-CN"]) for (const theme of ["light", "dark"] a
     await disclosure(beta).click()
     const composer = page.locator("[data-composer-editor][contenteditable=true]").first()
     await composer.fill("Draft stays here")
+    const summary = now.locator("summary")
+    await expect(summary).toContainText(zh ? "运行中" : "Running")
+    await expect(summary).toContainText(zh ? "未读" : "Unread")
+    expect(await summary.evaluate(node => [...node.querySelectorAll("span")].every(label =>
+      label.scrollWidth <= label.clientWidth && label.clientHeight <= parseFloat(getComputedStyle(node).lineHeight)))).toBe(true)
     const viewport = page.locator("[data-chat-body] [data-history-viewport]").first()
     await expect(viewport).toContainText("History entry 39")
     await viewport.hover()

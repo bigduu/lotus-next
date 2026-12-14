@@ -475,6 +475,7 @@ export function Sidebar(props: Props) {
   const approvalCount = createMemo(() => priorityChats().filter(needsApproval).length)
   const runningCount = createMemo(() => priorityChats().filter(chat => !needsApproval(chat) && runningIds().has(chat.id)).length)
   const pendingCount = () => priorityChats().length - runningCount() - approvalCount()
+  const compactCounts = () => props.compactHeaders && !approvalCount() && runningCount() > 0 && pendingCount() > 0
   const groups = createMemo(() => {
     locale()
     if (!projectMode()) return groupChats(rootChats(), new Date(), order())
@@ -1377,8 +1378,9 @@ export function Sidebar(props: Props) {
           <Show when={priorityChats().length > 0}>
             <section aria-label={text(props.mobile ? "sidebar_priority" : "sidebar_now")} class="mb-1">
               <details class="sidebar-activity" open={approvalCount() > 0 || undefined}>
-                <summary class="flex cursor-pointer list-none items-center gap-3 rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground">
-                  <Show when={!props.mobile}><span class="font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
+                <summary class={cn("flex cursor-pointer list-none items-center rounded-md px-2 py-2 text-xs tabular-nums text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                  compactCounts() ? "gap-2" : "gap-3")}>
+                  <Show when={!props.mobile}><span class="shrink-0 font-medium text-sidebar-foreground">{text("sidebar_now")}</span></Show>
                   <Show when={approvalCount() > 0}>
                     <span class="flex shrink-0 items-center gap-1 text-sidebar-foreground" title={text("sidebar_approval")}>
                       <ShieldQuestionMark class="size-3.5" aria-hidden="true" />
@@ -1387,15 +1389,15 @@ export function Sidebar(props: Props) {
                   </Show>
                   <Show when={runningCount() > 0}>
                     <span class="flex min-w-0 items-center gap-1.5">
-                      <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
+                      <Show when={!compactCounts()}><SessionRunningIndicator unconfirmed={props.activityUnconfirmed} /></Show>
                       <span class={approvalCount() ? "sr-only" : "truncate"}>{text(props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b")}</span>
                       {runningCount()}
                     </span>
                   </Show>
                   <Show when={pendingCount() > 0}>
                     <span class="flex min-w-0 items-center gap-1.5 font-medium text-sidebar-foreground">
-                      <SidebarUnreadDot />
-                      <span class={approvalCount() ? "sr-only" : "truncate"}>{text("unread_messages_519491f4")}</span>
+                      <Show when={!compactCounts()}><SidebarUnreadDot /></Show>
+                      <span class={approvalCount() ? "sr-only" : "truncate"}>{text(compactCounts() ? "sidebar_unread_short" : "unread_messages_519491f4")}</span>
                       {pendingCount()}
                     </span>
                   </Show>
