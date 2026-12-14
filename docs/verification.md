@@ -120,4 +120,8 @@ LOTUS_REAL_CHAT_BINARY=/absolute/path/to/bamboo \
   npm run test:e2e:chat-pair
 ```
 
+The binary-backed pair also checks reading position through local JSONL completion.
+See the [streaming profile](evidence/local-stream-reading.md) for the paced Markdown
+and plain-text comparison.
+
 [Published artifact configuration](../scripts/published-real-bamboo-acceptance.mjs) · [Delivery](delivery.md)

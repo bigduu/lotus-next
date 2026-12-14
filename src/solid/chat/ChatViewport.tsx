@@ -320,10 +320,15 @@ export function ChatViewport(props: {
                 </div>
               </div>
             )}</For>
-            <For each={live()} keyed={renderItemKey}>{(item) => (
-              <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live afterProcess={afterProcess}
-                onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
-            )}</For>
+            {/* Match the virtual row gap before the live reply becomes a saved row. */}
+            <div style={{
+              "padding-top": live().length && (pending().length || timeline().entries.length) ? `${HISTORY_ROW_GAP}px` : undefined,
+            }}>
+              <For each={live()} keyed={renderItemKey}>{(item) => (
+                <RenderHistoryRow item={item()} disclosure={disclosure} theme={props.theme} live afterProcess={afterProcess}
+                  onOpenLink={props.onOpenLink} onPreviewImage={props.onPreviewImage} />
+              )}</For>
+            </div>
             <For each={visibleQueue()} keyed={(entry) => entry.message.id}>{(entry) => {
               const sessionId = untrack(() => props.chat.currentSessionId)
               return (
@@ -406,7 +411,7 @@ export function ChatViewport(props: {
           </div>
         </div>}
       </Show>
-      <Show when={!sticky.following()}>
+      <Show when={sticky.showJump()}>
         <div data-scroll-to-bottom-anchor="" class={cn(
           "chat-column pointer-events-none absolute inset-x-0 z-20 flex justify-center",
           props.chat.pendingQuestion?.interaction_kind === "clarification" ? "bottom-1" : "bottom-0 translate-y-1/2",
