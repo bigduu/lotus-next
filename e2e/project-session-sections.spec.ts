@@ -2183,10 +2183,11 @@ for (const locale of ["en-US", "zh-CN"]) for (const theme of ["light", "dark"] a
     } }))
     await page.goto(standaloneScenario.entryUrl)
     const sidebar = page.locator("#sidebar-panel")
-    expect(await page.locator("html").evaluate(node => node.classList.contains("dark"))).toBe(theme === "dark")
     const now = sidebar.getByRole("region", { name: zh ? "当前" : "Now", exact: true })
     const links = now.locator("[data-sidebar-session-shortcut]")
     await expect(links).toHaveCount(2)
+    // The initial HTML is dark until the application applies the saved theme.
+    expect(await page.locator("html").evaluate(node => node.classList.contains("dark"))).toBe(theme === "dark")
     // Restore a completed, unseen shortcut from this Host's running-session namespace.
     await page.evaluate(({ id, birth }) => {
       const key = Object.keys(localStorage).find(k => k.startsWith("lotus.sidebar.priority.v1.") && k.endsWith(":beta-session"))!
