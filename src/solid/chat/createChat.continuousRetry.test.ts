@@ -903,14 +903,36 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(hook.chat.liveSegments).toEqual([])
   })
 
-  it("hydrates confirmed local cancellation without waiting for an assistant checkpoint", async () => {
+  it("scopes a failed history selection to that session and unchanged cursor", async () => {
+    const next = "local-chat-79a2037c-d1db-4340-b26d-7ec2168d2621"
+    seedChats([{ id: "old", messages: [] }, { id: next, messages: [] }])
+    const hook = await mountPane("old")
+    vi.mocked(appStore.getState().loadChatHistory).mockRejectedValueOnce(new Error("Offline"))
+    await settleChat(async () => { await hook.chat.select("old") })
+    expect(hook.chat.selectionHistoryFailed).toBe(true)
+    await settleChat(() => hook.chat.newChat())
+    updateChat(next, { localTextChat: true, lastRunStatus: "error" })
+    await hook.rebind(next)
+    expect(hook.chat.selectionHistoryFailed).toBe(false)
+    await hook.rebind("old")
+    expect(hook.chat.selectionHistoryFailed).toBe(true)
+    updateChat("old", { config: { ...findChat("old").config, syncCursor: {
+      messageCount: 0, lastMessageId: null, hasPendingQuestion: false, pendingQuestionToolCallId: null,
+    } } })
+    await settleChat()
+    expect(hook.chat.selectionHistoryFailed).toBe(false)
+  })
+
+  it.each([false, true])("hydrates confirmed local cancellation without waiting for an assistant checkpoint, navigate=%s", async (navigate) => {
     allow()
     const id = "d89dcc9f-f5c2-4ede-9eaa-9129e5e607db"
     const target = `local-chat-${id}`
     seedChats([{ id: target, messages: [], config: { model: "test-model" } }])
     updateChat(target, { localTextChat: true })
+    addChat({ id: "other", messages: [] })
+    const receipt = deferred<void>()
     mocks.sendMessage.mockResolvedValue({ session_id: target, status: "local_started", message_id: id })
-    mocks.stopGeneration.mockResolvedValue(undefined)
+    mocks.stopGeneration.mockReturnValue(receipt.promise)
     mocks.subscribeToEvents.mockImplementation(abortableSubscription)
     const hook = await mountPane(target)
     await settleChat(async () => { await hook.chat.send("Start a local turn") })
@@ -926,6 +948,19 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     })
     await settleChat()
     expect(mocks.stopGeneration).toHaveBeenCalledExactlyOnceWith(target, id)
+    expect(hook.chat.upstreamRetryStatus).toBe("stopping")
+    if (navigate) {
+      await settleChat(async () => { await hook.chat.select("other") })
+      await hook.rebind("other")
+      vi.mocked(appStore.getState().loadChatHistory).mockClear()
+    }
+    await settleChat(() => receipt.resolve())
+    await settleChat()
+    if (navigate) {
+      expect(hook.chat.upstreamRetryStatus).toBeNull()
+      await hook.rebind(target)
+    }
+    expect(hook.chat.upstreamRetryStatus).toBe("stop_requested")
     expect(appStore.getState().loadChatHistory).toHaveBeenCalledExactlyOnceWith(target, {
       mode: "monotonic", throwOnError: true,
     })

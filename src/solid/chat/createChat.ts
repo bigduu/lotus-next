@@ -3158,9 +3158,11 @@ export function createChat(
         if (stopFence) stoppingFencesRef.current.delete(stopFence)
         if (keepPartialAnswer && mountedRef.current && navigationRef.current.sessionId === targetSessionId
             && abortRef.current === stoppedSubscription && streamOperationRef.current === null) stopStream(null)
-        if (stopFence && mountedRef.current && navigationRef.current.sessionId === stopFence.sessionId && ownsStopFence()) {
-          setUpstreamRetryFeedback({ sessionId: stopFence.sessionId, operationId: stopFence.operationId,
-            status: dispatched === null ? "stop_unconfirmed" : "stop_requested" })
+        if (stopFence && mountedRef.current && ownsStopFence()) {
+          // A pane can leave and return during Stop. Settle only its own pending notice.
+          setUpstreamRetryFeedback((current) => current?.status === "stopping"
+            && current.sessionId === stopFence.sessionId && current.operationId === stopFence.operationId
+            ? { ...current, status: dispatched === null ? "stop_unconfirmed" : "stop_requested" } : current)
         }
       }
     })()
@@ -3355,16 +3357,18 @@ export function createChat(
       }
     }
 
+  const currentHistoryVisit = () => {
+    const visit = selectionHistory()
+    return visit && visit.id === sid() && visit.cursor === currentChat()?.config.syncCursor ? visit : null
+  }
+
   return {
     get booted() { return isBound ? true : booted() },
     get chats() { return chats() },
     get currentSessionId() { return sid() },
     get currentChat() { return currentChat() },
-    get selectionHistoryFailed() { return selectionHistory()?.failed === true },
-    get selectionHistoryPending() {
-      const visit = selectionHistory()
-      return visit !== null && visit.id === sid() && visit.cursor === currentChat()?.config.syncCursor
-    },
+    get selectionHistoryFailed() { return currentHistoryVisit()?.failed === true },
+    get selectionHistoryPending() { return currentHistoryVisit() !== null },
     get messages() { return messages() },
     get streaming() { return streaming() },
     get liveAnswerCommitted() { return canonicalOwnsLiveAnswer() },
