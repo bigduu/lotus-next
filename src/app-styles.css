@@ -250,6 +250,8 @@
   #root {
     height: 100vh;
     height: 100dvh;
+    display: flex;
+    flex-direction: column;
     /* Keep bootstrap and preview pages scrollable in short windows. */
     overflow: auto;
     /* Standalone ("Add to Home Screen") app: keep content clear of the
@@ -262,7 +264,7 @@
 /* Ignore stale desktop root dimensions after resize. Keep the safe area
    and dynamic height on touch devices, including those with a trackpad. */
 @media not (any-pointer: coarse) {
-  .app-frame { position: absolute; inset: 0; }
+  .chat-layout { position: absolute; inset: 0; }
 }
 
 /* VDI / graphics compatibility mode — toggled in 设置 → 系统 → 应用 and
