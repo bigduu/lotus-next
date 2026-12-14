@@ -421,6 +421,25 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const supervisorApprovals = createSupervisorApprovals({
     active: () => chat.booted && supervisorWorkEnabled() && !settingsOpen(), anchor: () => chat.messages.at(-1)?.id ?? null,
   })
+  // Summary flags also represent ordinary questions. Only project a live owner
+  // permission already verified by the conversation or Supervisor, never its payload.
+  const sidebarApprovals = createMemo(() => {
+    const births = new Map<string, string>()
+    if (!props.ownerAccess || mobileSidebar() || activityUnconfirmed() || !chatPageVisible()) return births
+    for (const entry of supervisorApprovals.entries()) {
+      if (entry.kind === "card" && !entry.receipt && !entry.stale && !entry.failed && !entry.submitting) {
+        births.set(entry.card.sessionId, entry.card.createdAt)
+      }
+    }
+    const session = chat.currentChat
+    const question = chat.pendingQuestion
+    if (session?.createdAtExact && session.id === currentSession() && question?.interaction_kind === "permission"
+      && question.permission_request.session_id === session.id && !chat.executionCompatibility.blocked
+      && !chat.questionLoading && !chat.questionSubmitting && !chat.questionUnavailable && !chat.questionError) {
+      births.set(session.id, session.createdAtExact)
+    }
+    return births
+  })
   const workAuthorityKey = () => {
     const authority = rootAuthority.authority
     return authority ? JSON.stringify([authority.birthToken, authority.epoch, authority.enabled]) : ""
@@ -1652,6 +1671,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           suspended={settingsOpen() || paletteOpen()} scopeKey={workbench.key()}
           sidebar={<Sidebar
           open={sidebarOpen()} mobile={mobileSidebar()} collapsed={sidebarHidden()} width="100%"
+          compactHeaders={!mobileSidebar() && sidebarWidth.width() < 266}
           booted={chat.booted} messageSearchEnabled={messageSearchEnabled}
           categoryBrowsing={categoryBrowsing} quick={quickSupported ? quick : undefined}
           onCategoryTask={(projectId, category) => {
@@ -1671,7 +1691,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             isUnread: binding => discussionUnread.status(binding)?.unread ?? false,
             onCreate: () => { dismissSidebar(); setDiscussionSetup({}) },
           } : undefined}
-          projects={projects()} sections={sections} ownerAccess={props.ownerAccess}
+          projects={projects()} sections={sections} ownerAccess={props.ownerAccess} approvalBirths={sidebarApprovals()}
           suspended={settingsOpen() || paletteOpen() || projectsOpen() || !!projectToEdit()}
           isRunning={(entry) => sessionHasLiveWork(entry, executions()[entry.id], backgroundBash())}
           activityUnconfirmed={activityUnconfirmed()}
@@ -1689,11 +1709,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           } : undefined}
           onOpenSettings={openSettings} onOpenPalette={openPalette}
           onMoveToSection={(projectId, sessionId, sectionId) => {
-            void sections.update(projectId, (previous) =>
+            return sections.update(projectId, (previous) =>
               setSessionSection(previous, projectId, sessionId, sectionId, projects()[projectId]?.section),
             ).then((ok) => {
               if (!ok) reportNotice({ text: text("sidebar_sections_save_failed"), error: true })
-            }).catch(openError)
+              return ok
+            })
           }}
           onRename={(id, title) => appStore.getState().persistSessionTitle(id, title)}
           onRegenerateTitle={(id) => { void regenerateTitle(id) }}

@@ -9,7 +9,7 @@ import { SessionRow } from "./SessionRow"
 vi.mock("@lucide/solid", () => {
   const Icon = (props: Pick<JSX.IntrinsicElements["svg"], "class">) => <svg class={props.class} />
   return {
-    AlertCircle: Icon, Check: Icon, Copy: Icon, GitBranch: Icon, GitMerge: Icon, List: Icon, LoaderCircle: Icon,
+    AlertCircle: Icon, ShieldQuestionMark: Icon, CircleHelp: Icon, MessageSquare: Icon, Check: Icon, Copy: Icon, GitBranch: Icon, GitMerge: Icon, List: Icon, LoaderCircle: Icon,
     MoreHorizontal: Icon, Pencil: Icon, Pin: Icon, PinOff: Icon, RotateCcw: Icon, Sparkles: Icon, Trash2: Icon,
   }
 })
@@ -155,8 +155,9 @@ it("keeps selected-row emphasis and actions stable when a running session finish
   expect(selected.querySelector('[aria-current="page"]')).not.toBeNull()
 })
 
-it("keeps an internal grip gesture out of the native editor drag protocol", () => {
-  const view = mount(() => <SessionRow chat={chat("root")} active={false} unread={false} projectId="p1"
+it("uses only the Project sensor while bound and restores native editor drag on fallback", () => {
+  const [bound, setBound] = createSignal(true)
+  const view = mount(() => <SessionRow chat={chat("root")} active={false} unread={false} projectId="p1" projectDragBound={bound()}
     dragHandle={<button data-sidebar-drag-handle="session:root">Move</button>} {...actions} />)
   const row = view.row("root")
   const handle = row.querySelector("[data-sidebar-drag-handle]")!
@@ -167,6 +168,13 @@ it("keeps an internal grip gesture out of the native editor drag protocol", () =
   expect(native.event.defaultPrevented).toBe(true)
   expect(native.dataTransfer.setData).not.toHaveBeenCalled()
   row.querySelector("button:not([data-sidebar-drag-handle])")!.dispatchEvent(new Event("pointerdown", { bubbles: true }))
+  const titleDrag = sessionDrag()
+  row.dispatchEvent(titleDrag.event)
+  expect(titleDrag.event.defaultPrevented).toBe(true)
+  expect(row.draggable).toBe(false)
+  setBound(false)
+  flush()
+  expect(row.draggable).toBe(true)
   const external = sessionDrag()
   row.dispatchEvent(external.event)
   expect(external.event.defaultPrevented).toBe(false)

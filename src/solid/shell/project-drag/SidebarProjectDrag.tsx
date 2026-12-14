@@ -1,4 +1,4 @@
-import { DragDropManager, Draggable, Droppable, Feedback } from "@dnd-kit/dom"
+import { DragDropManager, Draggable, Droppable, Feedback, PointerActivationConstraints } from "@dnd-kit/dom"
 import { GripVertical } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, onSettled, type Component } from "solid-js"
 import type { ComponentProps } from "@solidjs/web"
@@ -8,9 +8,32 @@ import {
   type SidebarDragPickup, type SidebarDragSource, type SidebarDragState, type SidebarDropTarget,
 } from "@/lib/workbench/sidebarDrag"
 import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancellation"
-import { workbenchSensors } from "@/lib/workbench/workbenchSensors"
+import { getProjectSections, getSessionSection } from "@/lib/projectSidebarPreferences"
+import { WorkbenchKeyboardSensor, WorkbenchPointerSensor } from "@/lib/workbench/workbenchSensors"
 import { createCategoryDrag, type CategoryDrop } from "./categoryDrag"
 import { createUiText } from "../uiText"
+
+// The keyboard sensor and drag feedback stay anchored to the grip. The same
+// draggable also accepts a desktop pointer on the row, after real movement.
+class SidebarPointerSensor extends WorkbenchPointerSensor {
+  override bind(source: Draggable) {
+    if (sidebarDragSource(source.data)?.kind !== "session") return super.bind(source)
+    return super.bind(source, {
+      activatorElements: item => [item.element?.closest("[data-sidebar-session]") ?? item.element],
+      activationConstraints: event => event.pointerType === "touch"
+        ? [new PointerActivationConstraints.Delay({ value: 250, tolerance: 5 })]
+        : [new PointerActivationConstraints.Distance({ value: 5 })],
+      preventActivation: (event, item) => {
+        const target = event.target
+        if (!(target instanceof Element)) return true
+        if (item.element?.contains(target)) return false
+        if (event.pointerType === "touch" || target.closest("input, textarea, select, a, [contenteditable], [role=checkbox]")) return true
+        const action = target.closest("button, [role=button]")
+        return !!action && !action.hasAttribute("data-sidebar-session-open")
+      },
+    })
+  }
+}
 
 interface HandleProps {
   source: SidebarDragSource
@@ -28,6 +51,7 @@ export interface SidebarDragParts {
   Handle: Component<HandleProps>
   Target: Component<TargetProps>
   pending: () => boolean
+  bound: () => boolean
 }
 
 export interface DragBindings {
@@ -39,6 +63,7 @@ export interface DragBindings {
 
 export type SidebarProjectDragProps = SidebarDragState & {
   scopeKey: string
+  onOpenSession?: (id: string) => void
   onMoveCategory?: (drop: CategoryDrop) => void
   onMoveSession: (pickup: SidebarDragPickup, target: SidebarDropTarget, after?: boolean) => Promise<boolean>
   onMoveSection: (pickup: SidebarDragPickup, target: SidebarDropTarget, after: boolean) => void
@@ -69,7 +94,7 @@ function rowUnderPointer(target: Element | undefined, position: { x: number; y: 
     const sessionId = row?.dataset.sidebarSession
     if (!row || !sessionId || !target.contains(row)) continue
     const { top, height } = row.getBoundingClientRect()
-    return { sessionId, after: y > top + height / 2 }
+    return { sessionId, element: row, after: y > top + height / 2 }
   }
   return null
 }
@@ -86,27 +111,67 @@ function highlightedStyle(style: TargetProps["style"], active: boolean) {
 export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   const text = createUiText()
   const categories = createCategoryDrag()
-  const manager = new DragDropManager({ sensors: workbenchSensors })
+  const manager = new DragDropManager({ sensors: [SidebarPointerSensor, WorkbenchKeyboardSensor] })
   const currentState = (): SidebarDragState => ({
     projects: appStore.getState().projects, chats: props.chats, preferences: props.preferences, busy: props.busy,
   })
   let pickup: SidebarDragPickup | null = null
   let focusVersion = 0
   const [dragging, setDragging] = createSignal<string | null>(null)
-  const [over, setOver] = createSignal<{ id: string | null; crossProject: boolean }>({ id: null, crossProject: false })
-  const [rejected, setRejected] = createSignal(false)
+  const [over, setOver] = createSignal<{
+    id?: string; hint?: string; line?: { top: string; left: string; width: string }
+  }>({})
+  const [rejected, setRejected] = createSignal<string>()
   let rejectionTimer: ReturnType<typeof setTimeout> | undefined
   const [returnFocus, setReturnFocus] = createSignal<FocusReturn | null>(null)
 
   const clear = () => {
     clearTimeout(rejectionTimer)
-    setRejected(false)
+    setRejected(undefined)
     categories.clear()
     pickup = null
     focusVersion += 1
     setDragging(null)
-    setOver({ id: null, crossProject: false })
+    setOver({})
     setReturnFocus(null)
+  }
+  const explain = (message: string) => {
+    setRejected(message)
+    rejectionTimer = setTimeout(() => setRejected(undefined), 4000)
+  }
+
+  const overDiscussion = (point: { x: number; y: number }) =>
+    document.elementFromPoint?.(point.x, point.y)?.closest("[data-sidebar-discussion]")
+
+  function preview(target: { id: unknown; data: unknown; element?: Element } | null | undefined, point: { x: number; y: number }) {
+    const zone = sidebarDropTarget(target?.data)
+    if (!pickup) return setOver({})
+    if (pickup.kind === "session" && overDiscussion(point)) return setOver({ hint: text("sidebar_drop_discussion") })
+    if (!zone) return setOver({})
+    if (pickup.projectId !== zone.projectId) return setOver({ hint: text("sidebar_cross_project_drop_unavailable") })
+    const project = props.projects[zone.projectId]
+    if (!project) return setOver({})
+    const id = typeof target?.id === "string" ? target.id : undefined
+    const name = (section: string | null) => getProjectSections(props.preferences, project.id, project.section)
+      .find(item => item.id === section)?.name ?? text("sidebar_no_section")
+    const insertion = (element: Element, title: string) => {
+      const bounds = element.getBoundingClientRect()
+      const after = point.y > bounds.top + bounds.height / 2
+      setOver({ id, hint: text(after ? "sidebar_drop_after" : "sidebar_drop_before", { v0: title }),
+        line: { top: (after ? bounds.bottom : bounds.top) + "px", left: bounds.left + "px", width: bounds.width + "px" } })
+    }
+    if (pickup.kind === "section") {
+      const header = target?.element?.querySelector("[data-sidebar-section-header]")
+      if (header && pickup.id !== zone.sectionId) return insertion(header, name(zone.sectionId))
+    } else if (getSessionSection(props.preferences, project.id, pickup.id, project.section) !== zone.sectionId) {
+      return setOver({ id, hint: text("sidebar_drop_move", { v0: name(zone.sectionId) }) })
+    } else {
+      const row = rowUnderPointer(target?.element, point)
+      if (row && row.sessionId !== pickup.id) {
+        return insertion(row.element, row.element.querySelector("[data-session-title]")?.textContent || row.sessionId)
+      }
+    }
+    setOver({})
   }
   const sensorActive = () => {
     const operation = manager.dragOperation
@@ -140,7 +205,8 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
     return <button ref={(handle) => { element = handle }} type="button" disabled={input.disabled}
       aria-label={input.label} title={input.label} data-sidebar-drag-handle={`${input.source.kind}:${input.source.id}`}
       data-sidebar-dragging={active() ? "true" : undefined}
-      class="shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      class={"shrink-0 rounded p-1 text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+        + (input.source.kind === "session" ? " md:opacity-40 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100" : "")}
       style={{ "touch-action": "none", cursor: "grab", opacity: active() ? "0.6" : undefined }}
       onClick={(event) => { event.preventDefault(); event.stopPropagation() }}
       onDragStart={(event) => { event.preventDefault(); event.stopPropagation() }}>
@@ -220,14 +286,12 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
       listen("dragstart", () => {
         if (pickup) setDragging(sourceId(pickup))
       }),
-      listen("dragmove", ({ to }) => { if (to) categories.move(to) }),
-      listen("dragover", ({ operation }) => {
-        const target = sidebarDropTarget(operation.target?.data)
-        setOver({
-          id: typeof operation.target?.id === "string" ? operation.target.id : null,
-          crossProject: !!pickup && !!target && pickup.projectId !== target.projectId,
-        })
+      listen("dragmove", ({ to, operation }) => {
+        if (!to) return
+        categories.move(to)
+        preview(operation.target, to)
       }),
+      listen("dragover", ({ operation }) => { preview(operation.target, operation.position.current) }),
       listen("dragend", (event) => {
         const source = pickup
         const operation = event.operation
@@ -237,17 +301,25 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
         const valid = source && categories.valid(source, currentState())
         const zone = sidebarDropTarget(operation.target?.data)
         clear()
-        if (event.canceled || !source || !valid) return
+        if (!source || !valid) return
+        if (event.canceled) return explain(text("sidebar_drop_cancelled"))
         if (category !== undefined) {
           if (category && validSidebarSource(source, currentState(), source.revision)) props.onMoveCategory?.(category)
           return
         }
-        if (!zone) return
-        if (zone.projectId !== source.projectId) {
-          setRejected(true)
-          rejectionTimer = setTimeout(() => setRejected(false), 4000)
-          return
+        if (source.kind === "session" && event.nativeEvent instanceof PointerEvent) {
+          const element = document.elementFromPoint(point.x, point.y)
+          if (element?.closest('[data-session-drop-target="main"]')) {
+            if (validSidebarSource(source, currentState(), source.revision)
+              && currentState().chats.some(chat => chat.id === source.id && (!chat.kind || chat.kind === "root"))) {
+              props.onOpenSession?.(source.id)
+            }
+            return
+          }
         }
+        if (source.kind === "session" && overDiscussion(point)) return explain(text("sidebar_drop_discussion"))
+        if (!zone) return
+        if (zone.projectId !== source.projectId) return explain(text("sidebar_cross_project_drop_unavailable"))
         if (!validSidebarDrop(source, zone, currentState())) return
         if (source.kind === "section") {
           const element = operation.target?.element
@@ -288,7 +360,8 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
     document.addEventListener("keydown", key, true)
     window.addEventListener("blur", cancel)
     window.addEventListener("resize", cancel, true)
-    props.onReady({ Handle, BindTarget, style: highlightedStyle, isOver: input => !over().crossProject && over().id === targetId(input) })
+    props.onReady({ Handle, BindTarget, style: (style, active) => highlightedStyle(style, active && !over().line),
+      isOver: input => over().id === targetId(input) })
     return () => {
       cancel()
       observer.disconnect()
@@ -306,11 +379,12 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   })
 
   return <>
+    {over().line && <div data-sidebar-insertion="" aria-hidden="true" class="pointer-events-none fixed z-50 h-0.5 bg-primary" style={over().line} />}
     <div role="status" aria-atomic="true" class="pointer-events-none fixed bottom-3 left-2 z-50"
       style={{ width: "min(18rem, 78vw, calc(var(--sidebar-w) - 1rem))" }}>
-      {over().crossProject || rejected() ? (
+      {over().hint || rejected() ? (
         <p class="rounded-md border bg-popover px-3 py-2 text-sm text-popover-foreground shadow-md">
-          {text("sidebar_cross_project_drop_unavailable")}
+          {over().hint ?? rejected()}
         </p>
       ) : null}
     </div>

@@ -1,4 +1,4 @@
-import { AlertCircle, Check, Copy, List, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Sparkles, Trash2 } from "@lucide/solid"
+import { AlertCircle, Check, ShieldQuestionMark, Copy, List, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Sparkles, Trash2 } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { ChatItem } from "@shared/types/chatMessages"
@@ -37,6 +37,8 @@ export function SidebarUnreadDot(props: { besideIcon?: boolean }) {
 export function SessionRow(props: {
   chat: ChatItem
   priority?: boolean
+  shortcutProject?: string
+  approval?: boolean
   pinnedShortcut?: boolean
   active: boolean
   unread: boolean
@@ -46,6 +48,7 @@ export function SessionRow(props: {
   sectionId?: string | null
   mergeState?: CheckoutMergeState
   dragHandle?: JSX.Element
+  projectDragBound?: boolean
   actionsPending?: boolean
   sections?: readonly ProjectSidebarSection[]
   onMoveToCategory?: () => void
@@ -63,6 +66,8 @@ export function SessionRow(props: {
   const text = createUiText()
   const unreadId = createUniqueId()
   const runningId = createUniqueId()
+  const approvalId = createUniqueId()
+  const projectLabelId = createUniqueId()
   const failureId = createUniqueId()
   const checkoutId = createUniqueId()
   const [editing, setEditing] = createSignal(false)
@@ -89,17 +94,16 @@ export function SessionRow(props: {
   const runTitle = createMemo(() => props.chat.createdByScheduleId ? sessionRunTitle(props.chat.title, locale()) : undefined)
   const animateTitle = createSessionTitleMotion(() => props.chat, () => props.active)
   let dragged = false
-  let internalPointer = false
   let categoryAfterMenu = false
   let renameAfterMenu = false
 
   const running = () => props.running ?? props.chat.isRunning === true
-  const runFailed = () => !running() && props.chat.lastRunStatus === "error"
+  const runFailed = () => !props.approval && !running() && props.chat.lastRunStatus === "error"
   const failureDetail = () => runFailed()
     ? props.chat.lastRunError?.trim() || text("session_last_run_failed_hint")
     : undefined
   const description = createMemo(() =>
-    [props.unread ? unreadId : null, running() ? runningId : null, runFailed() ? failureId : null, props.mergeState ? checkoutId : null]
+    [props.shortcutProject ? projectLabelId : null, props.approval ? approvalId : null, props.unread ? unreadId : null, running() ? runningId : null, runFailed() ? failureId : null, props.mergeState ? checkoutId : null]
       .filter(Boolean).join(" ") || undefined,
   )
 
@@ -152,16 +156,14 @@ export function SessionRow(props: {
       </div>
     )}>
       <div
+        role="group" aria-label={text("session_a6328025")}
         data-sidebar-session={props.priority || props.pinnedShortcut ? undefined : props.chat.id}
         data-sidebar-pinned-session={props.pinnedShortcut ? props.chat.id : undefined}
         data-session-project={props.priority || props.pinnedShortcut ? undefined : props.projectId}
-        draggable={props.priority || props.pinnedShortcut || props.selection || props.actionsPending ? "false" : "true"}
-        ref={(row) => row.addEventListener("pointerdown", (event) => {
-          dragged = false
-          internalPointer = event.target instanceof Element && event.target.closest("[data-sidebar-drag-handle]") !== null
-        }, { capture: true })}
+        draggable={props.priority || props.pinnedShortcut || props.selection || props.actionsPending || props.projectDragBound ? "false" : "true"}
+        onPointerDown={() => { dragged = false }}
         onDragStart={(event) => {
-          if (internalPointer || props.selection || props.actionsPending) {
+          if (props.projectDragBound || props.selection || props.actionsPending) {
             event.preventDefault()
             return
           }
@@ -181,6 +183,7 @@ export function SessionRow(props: {
       >
         <button
           type="button"
+          data-sidebar-session-open=""
           data-sidebar-session-shortcut={props.priority ? props.chat.id : undefined}
           role={props.selection ? "checkbox" : undefined}
           aria-checked={props.selection ? (props.selection.checked ? "true" : "false") : undefined}
@@ -210,15 +213,19 @@ export function SessionRow(props: {
               <Show when={selection().checked}><Check class="size-3" /></Show>
             </span>
           )}</Show>
-          <span title={failureDetail()} data-session-run-failure={runFailed() ? "" : undefined}
+          <span title={props.approval ? text("sidebar_approval") : failureDetail()} data-session-run-failure={runFailed() ? "" : undefined}
             class="relative flex size-3.5 shrink-0 items-center justify-center">
-            {running() ? (
+            {props.approval ? (
+              <ShieldQuestionMark aria-hidden="true" class="size-3.5 text-sidebar-foreground" />
+            ) : running() ? (
               <SessionRunningIndicator unconfirmed={props.activityUnconfirmed} />
             ) : runFailed() ? (
               <AlertCircle aria-hidden="true" class="size-3.5 text-destructive" />
             ) : props.chat.pinned ? (
               <Pin class="size-3.5 text-muted-foreground" aria-hidden="true" />
-            ) : null}
+            ) : props.unread ? null : (
+              <MessageSquare aria-hidden="true" class="size-3.5 text-muted-foreground" />
+            )}
             <Show when={props.unread && !runFailed()}>
               <SidebarUnreadDot besideIcon={running() || props.chat.pinned} />
             </Show>
@@ -230,11 +237,22 @@ export function SessionRow(props: {
                 <time datetime={run().datetime} class="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{run().clock}</time>
               )}</Show>
             </span>
+            <Show when={props.shortcutProject}>
+              <span aria-hidden="true" class="flex min-w-0 items-center gap-1 text-xs font-normal text-muted-foreground">
+                <span title={props.shortcutProject} id={projectLabelId} style={{ "max-width": "60%" }} class="shrink-0 truncate">{props.shortcutProject}</span>
+                <span>·</span>
+                <span class="min-w-0 truncate">{text(props.approval ? "sidebar_approval_short" : running()
+                  ? props.activityUnconfirmed ? "session_activity_unconfirmed" : "running_1f0eb99b" : "sidebar_unread_short")}</span>
+              </span>
+            </Show>
             <Show when={props.active && props.mergeState}>{(merge) => (
               <span aria-hidden="true" class="line-clamp-2 wrap-anywhere text-xs font-normal text-muted-foreground">{worktreeStateLabel(merge(), text)}</span>
             )}</Show>
           </span>
         </button>
+        <Show when={props.approval}>
+          <span id={approvalId} class="sr-only">{text("sidebar_approval")}</span>
+        </Show>
         <Show when={props.unread}>
           <span id={unreadId} class="sr-only">{text("unread_messages_519491f4")}</span>
         </Show>
