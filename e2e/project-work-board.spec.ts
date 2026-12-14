@@ -92,7 +92,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const rows = (["ready", "blocked", "submitted", "accepted", "cancelled"] as const).map((state, index) => ({
       ticket: { id: `work-${index}`, scope_id: "scope", kind: "work", state, generation: 1, record_revision: 1, contract_revision: 1, updated_seq: 10, archived: false,
         contract: { title: ["Draft the shared contract", "Waiting on backend", "Review submission evidence", "Verified acceptance", "Cancelled experiment"][index], objective: "Preserve explicit project membership", constraints: [], acceptance: ["Evidence verified"] },
-        blocked: state === "blocked" ? { reason: "Dependency pending", resume_state: "active" } : null, paused: state === "blocked", active_assignment: "assignment", current_submission: state === "submitted" ? "submission" : null, accepted_submission: null, depends_on: [] },
+        blocked: state === "blocked" ? { reason: "Dependency pending", resume_state: "active" } : null, paused: state === "blocked", active_assignment: state === "ready" ? null : "assignment", current_submission: state === "submitted" ? "submission" : null, accepted_submission: null, depends_on: [] },
       stage: ["todo", "doing", "testing", "done", null][index], context: null, adopted_context: null,
     }))
     let questionSnapshot = false
@@ -102,7 +102,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.route("**/api/v1/projects", (route) => route.fulfill({ json: { projects: [project] } }))
     await page.route("**/api/v1/projects/project-board", (route) => route.fulfill({ json: project }))
     await page.route("**/api/v1/projects/project-board/scan", (route) => route.fulfill({ status: 404, json: {} }))
-    await page.route("**/api/v1/tickets/project-board", (route) => route.fulfill({ json: { ...currentEnvelope(), codex_handoff_available: true, data: { project_id: project.id,
+    await page.route("**/api/v1/tickets/project-board", (route) => route.fulfill({ json: { ...currentEnvelope(), codex_handoff_available: true,
+      project_run_v1: true, ticket_owner_actions_v1: true, owner_actions: { "work-0": ["start", "pause"] }, data: { project_id: project.id,
       counts: { todo: 1, doing: 1, testing: 1, done: 1, blocked: 1, cancelled: 1, total: 5 },
       rows: route.request().postDataJSON().include_cancelled ? currentRows() : currentRows().slice(0, 4),
     } } }))
@@ -238,6 +239,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     await expect(pane.getByRole("region", { name: "已验收", exact: true })).not.toContainText("Cancelled experiment")
     await pane.getByTestId("project-work-work-2").click()
     await expect(pane.getByTestId("project-work-details")).toContainText("All checks passed")
+    await expect(pane.getByText("使用外部工具")).toHaveCount(0)
+    await expect(pane.getByRole("button", { name: "在 Bamboo 运行" })).toHaveCount(0)
     await expect(pane.getByTestId("project-work-details")).toContainText("owner-session")
     await pane.getByRole("button", { name: "关闭详情" }).click()
     expect(runtimeReads).toBe(0)
@@ -278,6 +281,8 @@ for (const colorScheme of ["light", "dark"] as const) {
     questionSnapshot = true
     await pane.getByRole("button", { name: "刷新", exact: true }).click()
     await expect(fact("等待原因")).toHaveText("等待用户输入")
+    await pane.getByText("待回答 · question").click()
+    await expect(pane.getByText("Input needed", { exact: true })).toBeVisible()
     await expect(fact("巡检诊断宽限至").locator("time")).toHaveAttribute("datetime", new Date(at + 300_000).toISOString())
     await expect(fact("最后心跳")).toHaveText("未知")
     await expect(fact("最后有效进展")).toHaveText("未知")
@@ -295,17 +300,30 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(observation.pageErrors).toEqual([])
     expect(workReads().some((request) => request.url.endsWith("/tickets/inspect"))).toBe(true)
     expect(ticketRequests.filter((request) => request.method === "POST").every((request) => /tickets\/(project-board|inspect|sprints\/list|patrol\/(observation|status))$/.test(request.url))).toBe(true)
+    await page.route("**/api/v1/tickets/project-run", (route) => {
+      const { target, start } = route.request().postDataJSON()
+      expect(start).toBeUndefined()
+      expect(target).toEqual({ project_id: project.id, work_id: "work-0", scope_id: "scope", record_revision: 1, authority_epoch: 2 })
+      return route.fulfill({ json: { target, project_revision: 3, sections: [],
+        worktrees: [{ worktree: "/workspace/frontend/linked-checkout-with-a-long-path", branch: "topic", head: "d".repeat(40) }] } })
+    })
+    await openWork()
+    await pane.getByTestId("project-work-work-0").click()
+    await pane.getByRole("button", { name: "在 Bamboo 运行", exact: true }).click()
+    await expect(pane.getByRole("button", { name: "确认派工", exact: true })).toBeEnabled()
+    await expect(pane.getByRole("button", { name: "在 Codex 继续" })).toBeHidden()
+    expect(await pane.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1)
+    await info.attach("native-dispatch", { body: await pane.screenshot(), contentType: "image/png" })
     if (colorScheme === "light" && info.project.name === "desktop-chromium") {
       const offerId = "11a11111-22b2-43c3-84d4-55e555555555"
       await page.route("**/api/v1/tickets/codex-handoff", (route) => {
         expect(route.request().postDataJSON()).toEqual({
-          project_id: project.id, work_id: "work-1", generation: 1, record_revision: 1, authority_epoch: 2,
+          project_id: project.id, work_id: "work-0", generation: 1, record_revision: 1, authority_epoch: 2,
         })
         return route.fulfill({ json: { offer_id: offerId, cwd: "/workspace/Project's Work" } })
       })
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
-      await openWork()
-      await pane.getByTestId("project-work-work-1").click()
+      await pane.getByText("使用外部工具", { exact: true }).click()
       const continueInCodex = pane.getByRole("button", { name: "在 Codex 继续", exact: true })
       await expect(continueInCodex).toBeVisible()
       expect(ticketRequests.some((request) => request.url.endsWith("/codex-handoff"))).toBe(false)

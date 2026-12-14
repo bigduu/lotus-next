@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { changeLocale } from "@shared/i18n/runtime"
+import type { ProjectManifest } from "@services/project"
+import { projectBoardClient, type ProjectBoardPage } from "@services/tickets/projectBoard"
+import { runInBamboo, runOptions, updateTicket } from "@services/tickets/projectRun"
+import { ticketSnapshot } from "@services/tickets/testFixtures"
+import { mountProjectWorkBoard, settle } from "./projectWorkTestHarness"
+
+vi.mock("@services/tickets/projectBoard", async (original) => ({ ...await original<typeof import("@services/tickets/projectBoard")>(),
+  projectBoardClient: { page: vi.fn(), inspect: vi.fn(), acceptanceBinding: vi.fn(), readAcceptance: vi.fn(), acceptSubmission: vi.fn() } }))
+vi.mock("@services/tickets/projectRun", async (original) => ({ ...await original<typeof import("@services/tickets/projectRun")>(),
+  runInBamboo: vi.fn(), runOptions: vi.fn(), updateTicket: vi.fn() }))
+vi.mock("@services/tickets/codexHandoff", () => ({ localCodexClaimUrl: () => "local", prepareCodexHandoff: vi.fn() }))
+
+const project = { id: "p", name: "P", revision: 3, resource_revision: 2, status: "active", workspace_bindings: [] } as unknown as ProjectManifest
+const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === name)
+const click = (name: string) => settle(() => button(name)!.click())
+const input = (value: string) => settle(() => {
+  const area = document.querySelector("details textarea") as HTMLTextAreaElement
+  area.value = value
+  area.dispatchEvent(new Event("input", { bubbles: true }))
+})
+const fixture = ticketSnapshot()
+const binding = fixture.scope.binding
+const submission = { id: "result", work_id: "A", assignment_id: "assignment-A", contract_revision: 1,
+  generation: 1, updated_seq: 9, stale: false, evidence: ["Reviewed bytes"], artifacts: [], effects: {} }
+let board: ProjectBoardPage
+let view: ReturnType<typeof mountProjectWorkBoard>
+beforeEach(async () => {
+  vi.resetAllMocks()
+  await changeLocale("en-US")
+  view = mountProjectWorkBoard()
+  const { ticket } = fixture.views[0]
+  board = { ...fixture.scope.overview, project_run_v1: true, ticket_owner_actions_v1: true, codex_handoff_available: true,
+    owner_actions: { A: ["start", "pause", "cancel", "set_artifact_verification"] },
+    data: { project_id: project.id, counts: { todo: 1, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total: 1 },
+      rows: [{ ticket: { ...ticket, state: "ready", active_assignment: null, blocked: null, scope_id: binding.scope_id,
+        depends_on: [], contract: { ...ticket.contract, allowed_tools: ["Task"] } },
+      stage: "todo", context: null, adopted_context: null }] } }
+  vi.mocked(projectBoardClient.page).mockResolvedValue(board)
+  vi.mocked(projectBoardClient.acceptanceBinding).mockResolvedValue(binding)
+  vi.mocked(projectBoardClient.readAcceptance).mockResolvedValue({ binding, submission, unsettledEffects: false })
+  vi.mocked(runOptions).mockImplementation(async (target) => ({ target, project_revision: 3, sections: [],
+    worktrees: [{ worktree: "/repo/linked", head: "hash", branch: "topic" }] }))
+  vi.mocked(runInBamboo).mockResolvedValue({ assignmentId: "a", launchFailed: false })
+})
+afterEach(() => view.dispose())
+async function open() {
+  const ticket = board.data.rows[0].ticket
+  vi.mocked(projectBoardClient.inspect).mockResolvedValue({ ticket, assignments: [], submissions: [submission],
+    requests: ticket.state === "blocked" ? fixture.views[0].requests : [] })
+  await view.update({ ownerAccess: true, project })
+  await settle(() => document.querySelector<HTMLButtonElement>('[data-testid="project-work-A"]')!.click())
+  await settle()
+}
+
+it("requires explicit native dispatch for the selected revision and keeps external commands folded", async () => {
+  await open()
+  expect(document.querySelector("summary")?.closest("details")?.open).toBe(false)
+  expect(document.body.textContent).toContain("External tools")
+  expect(runOptions).not.toHaveBeenCalled()
+  await click("Run in Bamboo")
+  expect(runOptions).toHaveBeenCalledWith({ project_id: "p", scope_id: "scope", work_id: "A",
+    record_revision: 2, authority_epoch: 1 }, expect.any(AbortSignal))
+  expect(runInBamboo).not.toHaveBeenCalled()
+  await click("Confirm dispatch")
+  expect(runInBamboo).toHaveBeenCalledWith(expect.objectContaining({ project_revision: 3 }), "/repo/linked", "", expect.any(String))
+  expect(projectBoardClient.page).toHaveBeenCalledTimes(2)
+})
+
+it("requires fresh consent when the owner changes declared outputs", async () => {
+  await open()
+  await input("src/Fix.patch")
+  await settle(() => document.querySelector<HTMLInputElement>('details input[type="checkbox"]')!.click())
+  await input("src/Other.patch")
+  expect(button("Save file permissions")!.disabled).toBe(true)
+  await settle(() => document.querySelector<HTMLInputElement>('details input[type="checkbox"]')!.click())
+  await click("Save file permissions")
+  expect(updateTicket).toHaveBeenCalledWith(board.data.rows[0].ticket, binding, board.snapshot,
+    { kind: "outputs", files: ["src/Other.patch"] }, expect.any(String))
+  expect(runInBamboo).not.toHaveBeenCalled()
+})
+
+it("returns only the current submission after stop proof and hides both execution paths", async () => {
+  board.owner_actions = { A: ["reject", "accept"] }
+  Object.assign(board.data.rows[0].ticket, { state: "submitted", current_submission: "result" })
+  await open()
+  expect(document.body.textContent).toContain("Reviewed bytes")
+  expect(button("Run in Bamboo")).toBeUndefined()
+  expect(document.body.textContent).not.toContain("External tools")
+  expect(button("Return this submission")!.disabled).toBe(true)
+  await input("Include the test report")
+  await click("Return this submission")
+  expect(updateTicket).toHaveBeenCalledWith(board.data.rows[0].ticket, binding, board.snapshot,
+    { kind: "reject", submissionId: "result", reason: "Include the test report" }, expect.any(String))
+  expect(projectBoardClient.acceptSubmission).not.toHaveBeenCalled()
+})
+
+it("shows the exact request while blocked and never offers a parallel start", async () => {
+  board.owner_actions = { A: ["pause"] }
+  Object.assign(board.data.rows[0].ticket, fixture.views[0].ticket)
+  await open()
+  expect(document.body.textContent).toContain("q-A")
+  expect(document.body.textContent).toContain(fixture.views[0].requests[0].prompt)
+  expect(button("Run in Bamboo")).toBeUndefined()
+  expect(document.body.textContent).not.toContain("External tools")
+})
+
+it("keeps legacy hosts read-only for new commands", async () => {
+  delete board.owner_actions
+  delete board.project_run_v1
+  delete board.ticket_owner_actions_v1
+  await open()
+  expect(button("Run in Bamboo")).toBeUndefined()
+  expect(button("Save file permissions")).toBeUndefined()
+  expect(document.body.textContent).toContain("External tools")
+})
+
+it("refreshes the originating project if the owner leaves details while dispatch is in flight", async () => {
+  let finish!: (receipt: Awaited<ReturnType<typeof runInBamboo>>) => void
+  vi.mocked(runInBamboo).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  await open()
+  await click("Run in Bamboo")
+  await click("Confirm dispatch")
+  await click("Close details")
+  expect(projectBoardClient.page).toHaveBeenCalledTimes(1)
+  await settle(() => finish({ assignmentId: "admitted", launchFailed: false }))
+  expect(projectBoardClient.page).toHaveBeenCalledTimes(2)
+  expect(document.querySelector('[data-testid="project-work-details"]')).toBeNull()
+})
+
+it("respects Host dependency blockers on a ready card and scopes pause to the inspected snapshot", async () => {
+  board.owner_actions = { A: ["pause"] }
+  await open()
+  expect(button("Run in Bamboo")).toBeUndefined()
+  expect(button("Save file permissions")).toBeUndefined()
+  expect(button("Request cancellation")).toBeUndefined()
+  await click("Request pause")
+  expect(button("Confirm · Request pause")!.disabled).toBe(true)
+  await input("Waiting for dependency")
+  await click("Confirm · Request pause")
+  expect(updateTicket).toHaveBeenCalledWith(board.data.rows[0].ticket, binding, board.snapshot,
+    { kind: "pause", reason: "Waiting for dependency" }, expect.any(String))
+})
