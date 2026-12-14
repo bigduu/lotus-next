@@ -14,6 +14,7 @@ vi.mock("@lucide/solid", () => ({ AlertTriangle: () => null, RotateCcw: () => nu
 
 type Chat = ReturnType<typeof createChat>
 type Inputs = Pick<Chat, "pendingQuestion" | "pendingApproval" | "sendFailure">
+  & Partial<Pick<Chat, "upstreamRetryStatus" | "selectionHistoryPending" | "selectionHistoryFailed">>
   & { currentChat: ChatItem }
 const from = "11111111-1111-4111-8111-111111111111"
 const to = "22222222-2222-4222-8222-222222222222"
@@ -54,9 +55,13 @@ function mount(currentChat: ChatItem, pending: Partial<Inputs> = {}) {
   const send = vi.fn()
   const fetch = vi.fn()
   const continueEditing = vi.fn()
+  const editLocal = vi.fn()
   vi.stubGlobal("fetch", fetch)
   const ports: Partial<Chat> = {
     get currentChat() { return inputs().currentChat },
+    get upstreamRetryStatus() { return inputs().upstreamRetryStatus ?? null },
+    get selectionHistoryPending() { return !!inputs().selectionHistoryPending },
+    get selectionHistoryFailed() { return !!inputs().selectionHistoryFailed },
     get currentSessionId() { return inputs().currentChat.id },
     get sendFailure() { return inputs().sendFailure },
     get pendingQuestion() { return inputs().pendingQuestion },
@@ -71,13 +76,13 @@ function mount(currentChat: ChatItem, pending: Partial<Inputs> = {}) {
     return <>
       <For each={timeline()} keyed={(entry) => entry.key}>{(entry) => <>{entry().render()}</>}</For>
       <RunInteractions chat={chat} />
-      <ChatRunStatus chat={chat} onContinueEditing={continueEditing} />
+      <ChatRunStatus chat={chat} onContinueEditing={continueEditing} onEditLocal={editLocal} />
     </>
   }, host)
   cleanups.push(() => { dispose(); host.remove() })
   flush()
   return {
-    host, retry, send, fetch, continueEditing,
+    host, retry, send, fetch, continueEditing, editLocal,
     update(next: Partial<Inputs>) {
       setInputs((previous) => ({ ...previous, ...next }))
       flush()
@@ -236,4 +241,60 @@ it("closes an old preview on navigation and binds the next preview to its own sa
   expect(view.retry).not.toHaveBeenCalled()
   expect(view.send).not.toHaveBeenCalled()
   expect(view.fetch).toHaveBeenCalledTimes(2)
+})
+
+it("shows local cancellation across remount without claiming a pending or rejected Stop succeeded", () => {
+  const cancelled = { ...session(from, "cancelled"), localTextChat: true, isRunning: false }
+  const view = mount(cancelled)
+  const stopped = uiText("local_chat_stopped")
+  expect(view.host.textContent).toContain(stopped)
+  view.update({ upstreamRetryStatus: "stopping" })
+  expect(view.host.textContent).toContain(uiText("local_chat_stopping"))
+  expect(view.host.textContent).not.toContain(stopped)
+  view.update({ upstreamRetryStatus: "stop_unconfirmed" })
+  expect(view.host.textContent).toContain(uiText("upstream_retry_stop_unconfirmed"))
+  expect(view.host.textContent).not.toContain(stopped)
+  view.update({ upstreamRetryStatus: "stop_requested" })
+  expect(view.host.textContent).toContain(stopped)
+  expect(view.host.textContent).not.toContain(uiText("upstream_retry_stop_requested"))
+  view.update({ currentChat: { ...cancelled, isRunning: true } })
+  expect(view.host.textContent).not.toContain(stopped)
+  view.update({ currentChat: session(to, "cancelled"), upstreamRetryStatus: null })
+  expect(view.host.textContent).not.toContain(stopped)
+})
+
+it("offers only the current, confirmed failed local input for editing and never replays it", () => {
+  const user = { role: "user" as const, id: "last", createdAt: "2026-12-12T08:10:00Z", content: "Last\n\ninput" }
+  const failed = session(from, "error", "HTTP 400")
+  const currentChat: ChatItem = {
+    ...failed, localTextChat: true, messageCount: 2, messages: [{ ...user, id: "earlier" }, user],
+    config: { ...failed.config, syncCursor: { messageCount: 2, lastMessageId: user.id,
+      hasPendingQuestion: false, pendingQuestionToolCallId: null } },
+  }
+  const view = mount(currentChat, { sendFailure: generationFailure })
+  const edit = () => button(view.host, "edit_and_resend_f857c444")
+  const oldButton = edit()!
+  oldButton.click()
+  expect(view.editLocal).toHaveBeenCalledExactlyOnceWith(from, user.content)
+  expect(button(view.host, "retry_generation_37960b38")).toBeUndefined()
+  view.update({ sendFailure: null, selectionHistoryPending: true })
+  expect(edit()).toBeUndefined()
+  view.update({ selectionHistoryPending: false, selectionHistoryFailed: true })
+  expect(edit()).toBeUndefined()
+  view.update({ selectionHistoryFailed: false })
+  expect(edit()).toBeDefined()
+  for (const patch of [
+    { messageCount: 3 }, { isRunning: true }, { messages: currentChat.messages.slice(0, 1) },
+    { messages: [{ ...user, role: "system" }] }, { messages: [{ ...user, delivery: { kind: "runtime" } }] },
+    { historyWindow: { startIndex: 0, messageIds: ["earlier", "last"], beforeMessageId: null, invalidated: true } },
+  ] satisfies Partial<ChatItem>[]) {
+    view.update({ currentChat: { ...currentChat, ...patch } })
+    expect(edit()).toBeUndefined()
+  }
+  view.update({ currentChat: { ...currentChat, id: to } })
+  oldButton.click()
+  expect(view.editLocal).toHaveBeenCalledTimes(1)
+  expect(view.retry).not.toHaveBeenCalled()
+  expect(view.send).not.toHaveBeenCalled()
+  expect(view.fetch).not.toHaveBeenCalled()
 })

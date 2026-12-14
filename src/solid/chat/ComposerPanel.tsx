@@ -605,6 +605,13 @@ export function ComposerPanel(props: {
         </Show>
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
+          localDraftBusy={Boolean(value() || imageDraft()?.length || interactionBlocked())}
+          onEditLocal={(id, content) => {
+            const identity = draftIdentity()
+            const draft = appStore.getState().getInputState(id)
+            if (identity.key !== id || draft.content || draft.attachments.length || interactionBlocked()) return
+            if (changeHistoryDraft(identity, content)) focusEditor()
+          }}
           onContinueEditing={() => document.getElementById(inputId)?.focus({ preventScroll: true })} />
         <LiveBootstrapRetryNotice offer={liveRetry.offer}
           disabled={props.chat.executionCompatibility.blocked || props.rootAuthority.unsafe || models.busy}
