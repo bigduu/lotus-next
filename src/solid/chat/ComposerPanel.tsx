@@ -134,7 +134,7 @@ export function ComposerPanel(props: {
     (id, revision) => ownedRecall(id, revision)?.text,
   )
   const focusEditor = () => {
-    if (props.pageVisible !== false) surface.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')?.focus()
+    if (props.pageVisible !== false) surface.querySelector<HTMLElement>('[data-composer-editor][contenteditable="true"]')?.focus({ preventScroll: true })
   }
   createEffect(draftKey, () => { setMoreOpen(false) })
   onSettled(() => {
@@ -605,7 +605,7 @@ export function ComposerPanel(props: {
         </Show>
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
-          onContinueEditing={() => document.getElementById(inputId)?.focus()} />
+          onContinueEditing={() => document.getElementById(inputId)?.focus({ preventScroll: true })} />
         <LiveBootstrapRetryNotice offer={liveRetry.offer}
           disabled={props.chat.executionCompatibility.blocked || props.rootAuthority.unsafe || models.busy}
           onConfirm={() => {

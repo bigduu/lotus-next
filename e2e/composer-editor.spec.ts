@@ -827,6 +827,14 @@ for (const home of [true, false]) {
     if (home) await selectSession(page, owner)
     const warning = page.getByText("Reloading or closing this page will discard this draft.", { exact: true })
     const draft = "  private draft for " + owner + "  "
+    const clearDraft = async (expected: string) => {
+      // History returns focus asynchronously. Let ProseMirror own the selection
+      // so its focus reconciliation cannot undo a DOM-only Select All.
+      await editor.press("ControlOrMeta+a")
+      expect(await editor.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe(expected)
+      await editor.press("Delete")
+      await expectComposerText(editor, "")
+    }
     const dialogs: string[] = []
     page.on("dialog", async dialog => {
       dialogs.push(dialog.type())
@@ -848,8 +856,7 @@ for (const home of [true, false]) {
       await history.click()
       await page.getByRole("menuitem", { name: sent, exact: true }).click()
       await expectComposerText(editor, sent)
-      await editor.fill("")
-      await expectComposerText(editor, "")
+      await clearDraft(sent)
       await expect(warning).toBeVisible()
     }
     await selectSession(page, "Other composer draft")
@@ -865,7 +872,7 @@ for (const home of [true, false]) {
     expect(chats).toEqual([])
     expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(draft.trim())
 
-    await editor.fill("")
+    await clearDraft(draft)
     await expect(warning).toHaveCount(0)
     await page.reload()
     await selectSession(page, owner)
