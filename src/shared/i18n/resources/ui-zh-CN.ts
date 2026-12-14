@@ -1912,7 +1912,7 @@ export const uiZhCn = {
   "chat_workspace_projects": "请选择匹配的项目（{{names}}）或更换目录。",
   "chat_workspace_other_folder": "请更换目录或刷新项目列表。",
   "chat_project_unavailable": "此项目不可用，请选择其他目标。",
-  "project_creation_directory_conflict": "当前主机不允许多个项目共用此目录。请选择其他目录或更新 Bamboo。",
+  "project_creation_directory_conflict": "此目录与另一个项目的目录冲突。请选择没有嵌套关系的目录。旧版 Bamboo 也不支持共用同一目录。",
   "project_creation_created": "已创建 {{name}}",
   "project_creation_directory": "项目目录 · {{path}}",
   "project_creation_use_chat_draft": "未发送的新会话草稿将用于此项目。",

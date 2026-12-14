@@ -1914,7 +1914,7 @@ export const uiEnUs = {
   "chat_workspace_projects": "Select a matching Project ({{names}}) or choose another folder.",
   "chat_workspace_other_folder": "Choose another folder or refresh the Project list.",
   "chat_project_unavailable": "This Project is unavailable. Choose another destination.",
-  "project_creation_directory_conflict": "This Host already uses that folder for another Project. Choose another folder or update Bamboo.",
+  "project_creation_directory_conflict": "This folder conflicts with another Project. Choose a folder outside its directory tree. Older Bamboo versions also reject sharing the same folder.",
   "project_creation_created": "Created {{name}}",
   "project_creation_directory": "Project directory · {{path}}",
   "project_creation_use_chat_draft": "Your unsent new-chat draft will be used in this Project.",
