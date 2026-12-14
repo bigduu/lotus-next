@@ -2,7 +2,7 @@ import { createSignal, For, onCleanup, Show } from "solid-js"
 
 import { getErrorMessage } from "@services/api"
 import { projectBoardClient, type ProjectBoardTicket } from "@services/tickets/projectBoard"
-import { runInBamboo, runOptions, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
+import { runInBamboo, runOptions, type Maintenance, type RunOptions, updateTicket, validOutputs } from "@services/tickets/projectRun"
 import type { SnapshotRef } from "@services/tickets/types"
 
 import { createUiText } from "../shell/uiText"
@@ -16,12 +16,18 @@ export function ProjectTicketActions(props: {
   snapshot: SnapshotRef
   canRun: boolean
   canConfigure: boolean
+  maintenance: string[]
   boardBusy: boolean
   onRefresh: () => Promise<void>
 }) {
   const text = createUiText()
   const controller = new AbortController()
   onCleanup(() => controller.abort())
+  const [reason, setReason] = createSignal("")
+  const [action, setAction] = createSignal<Maintenance | null>(null)
+  const options = () => (["pause", "resume", "cancel", "reopen"] as const).filter((kind) => props.maintenance.includes(kind))
+  const label = (kind: Maintenance) => text(({ pause: "project_work_controls_pause", resume: "project_work_controls_resume",
+    cancel: "project_work_controls_cancel", reopen: "project_work_reopen" } as const)[kind])
   const [busy, setBusy] = createSignal(false)
   const [message, setMessage] = createSignal("")
   const [error, setError] = createSignal("")
@@ -52,26 +58,30 @@ export function ProjectTicketActions(props: {
       if (!controller.signal.aborted) setBusy(false)
     }
   }
-  const send = async (action: "run" | "outputs") => {
-    const selection = plan(), edits = files()
-    if (locked() || !navigator.onLine || (action === "run" ? !props.canRun || !selection || !path()
-      || (selection.sections.length && !section()) : !configurable() || !consent() || !validOutputs(edits))) return
+  const send = async (kind: "run" | "outputs" | Maintenance) => {
+    const selection = plan(), edits = files(), refreshBoard = props.onRefresh
+    const allowed = () => kind === "outputs" ? configurable() && consent() && validOutputs(edits)
+      : kind !== "run" && options().includes(kind) && action() === kind && (kind !== "pause" || !!reason().trim())
+    if (locked()) return
+    if (!navigator.onLine) { setError(text("assignment_health_stale_hint")); return }
+    if (kind === "run" ? !props.canRun || !selection || !path() || (selection.sections.length && !section()) : !allowed()) return
     setBusy(true)
     setError("")
     let sent = false
     try {
       const operationId = crypto.randomUUID()
-      if (action === "run" && selection) {
+      if (kind === "run") {
+        if (!selection) return
         sent = true
         const receipt = await runInBamboo(selection, path(), section(), operationId)
         if (!controller.signal.aborted) setMessage(text(receipt.launchFailed ? "project_work_run_check" : "project_work_run_sent"))
       } else {
         const binding = await projectBoardClient.acceptanceBinding(props.ticket.scope_id, props.snapshot, controller.signal)
         if (controller.signal.aborted) return
-        if (!binding || props.boardBusy || !navigator.onLine || !configurable()) throw new Error(text("project_work_controls_conflict"))
+        if (!binding || props.boardBusy || !navigator.onLine || !allowed()) throw new Error(text("project_work_controls_conflict"))
         sent = true
-        await updateTicket(props.ticket, binding, props.snapshot, { kind: "outputs", files: edits }, operationId)
-        if (!controller.signal.aborted) setMessage(text("project_work_outputs_saved"))
+        await updateTicket(props.ticket, binding, props.snapshot, kind === "outputs" ? { kind, files: edits } : { kind, reason: reason() }, operationId)
+        if (!controller.signal.aborted) setMessage(text(kind === "outputs" ? "project_work_outputs_saved" : "project_work_change_sent"))
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
@@ -79,10 +89,8 @@ export function ProjectTicketActions(props: {
         if (sent) setMessage(text("project_work_controls_outcome_unknown"))
       }
     } finally {
-      if (!controller.signal.aborted) {
-        setBusy(false)
-        if (sent) void props.onRefresh()
-      }
+      if (!controller.signal.aborted) setBusy(false)
+      if (sent) void refreshBoard()
     }
   }
 
@@ -129,6 +137,29 @@ export function ProjectTicketActions(props: {
           <label><input type="checkbox" checked={consent()} onChange={(e) => setConsent(e.currentTarget.checked)} /> {text("project_work_outputs_confirm")}</label>
           <Button type="button" class="justify-self-start" disabled={!consent() || !validOutputs(files())}
             onClick={() => void send("outputs")}>{text("project_work_outputs_save")}</Button>
+        </fieldset>
+      </details>
+    </Show>
+    <Show when={options().length}>
+      <details>
+        <summary class="cursor-pointer">{text("project_work_maintenance")}</summary>
+        <fieldset class="mt-2 grid min-w-0 gap-2" disabled={locked()}>
+          <div class="flex flex-wrap gap-1">
+            <For each={options()}>{(kind) =>
+              <Button type="button" variant="outline" size="sm" aria-pressed={action() === kind ? "true" : "false"}
+                onClick={() => { setAction(kind); setReason("") }}>{label(kind)}</Button>
+            }</For>
+          </div>
+          <Show when={action()}>{(kind) => <>
+            <Show when={kind() === "pause"}>
+              <label class="grid gap-1">{text("project_work_pause_reason")}
+                <textarea class="min-w-0 rounded border p-2" maxlength={512} value={reason()} onInput={(e) => setReason(e.currentTarget.value)} />
+              </label>
+            </Show>
+            <p>{text(kind() === "pause" || kind() === "cancel" ? "project_work_change_stop" : "project_work_change_ready")}</p>
+            <Button type="button" class="justify-self-start" disabled={kind() === "pause" && !reason().trim()}
+              onClick={() => void send(kind())}>{text("project_work_change_confirm", { action: label(kind()) })}</Button>
+          </>}</Show>
         </fieldset>
       </details>
     </Show>

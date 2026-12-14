@@ -92,7 +92,7 @@ for (const { interaction, name } of delayedNavigationCases) test(name, async ({ 
   const openHistory = async () => {
     await board.getByTestId(`project-work-${earlier.id}`).click()
     await details.getByTestId("assignment-history").locator("summary").click()
-    await details.getByRole("button", { name: "打开已核验会话", exact: true }).click()
+    await details.getByRole("button", { name: "在 Bamboo 打开已核验会话", exact: true }).click()
   }
   try {
     if (!switchWork) {
@@ -548,11 +548,11 @@ test("an existing Project conversation can be bound to Work and reopened from it
   await expect(board.getByText("选择交给「Existing planning session」执行的 Work。")).toBeVisible()
   await board.getByRole("button", { name: "加载更多", exact: true }).click()
   await board.getByRole("button", { name: /Review the existing solution/ }).click()
-  await board.getByRole("button", { name: "绑定并启动", exact: true }).click()
+  await board.getByRole("button", { name: "在 Bamboo 绑定并启动", exact: true }).click()
   await expect(board.getByRole("alert")).toContainText("Wait for the original Session to finish")
   await board.getByRole("button", { name: "重试", exact: true }).click()
   await expect(board.getByRole("alert")).toContainText("Work 已更新")
-  await board.getByRole("button", { name: "绑定并启动", exact: true }).click()
+  await board.getByRole("button", { name: "在 Bamboo 绑定并启动", exact: true }).click()
   try {
     await dispatchStarted.promise
     await board.getByRole("button", { name: "关闭详情", exact: true }).click()
@@ -566,11 +566,11 @@ test("an existing Project conversation can be bound to Work and reopened from it
     pageReply.resolve()
   }
   await expect(board.getByTestId("assignment-current").getByText("assignment", { exact: true })).toBeVisible()
-  await expect(board.getByRole("button", { name: "打开已核验会话" })).toHaveCount(0)
+  await expect(board.getByRole("button", { name: "在 Bamboo 打开已核验会话" })).toHaveCount(0)
   await board.getByRole("button", { name: "关闭详情", exact: true }).click()
   await board.getByRole("button", { name: /Another Work/ }).click()
   await expect(board.getByText("请先重试「Review the existing solution」的绑定，再选择其他 Work。")).toBeVisible()
-  await expect(board.getByRole("button", { name: "绑定并启动", exact: true })).toHaveCount(0)
+  await expect(board.getByRole("button", { name: "在 Bamboo 绑定并启动", exact: true })).toHaveCount(0)
   await expect(board.getByRole("button", { name: "重试绑定", exact: true })).toBeVisible()
   await board.getByRole("button", { name: /^(关闭看板|返回聊天)$/ }).click()
   await expect(board).toBeHidden()
@@ -595,7 +595,7 @@ test("an existing Project conversation can be bound to Work and reopened from it
   expect(requests[2].operation_id).not.toBe(requests[0].operation_id)
   expect(requests[3]).toEqual(requests[2])
   expect(requests[4]).toEqual(requests[2])
-  const openSession = board.getByRole("button", { name: "打开已核验会话" })
+  const openSession = board.getByRole("button", { name: "在 Bamboo 打开已核验会话" })
   await expect(openSession).toBeVisible()
   await info.attach("original-execution-session-work", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
   await openSession.click()

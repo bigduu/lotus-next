@@ -20,6 +20,7 @@ export function ProjectWorkAcceptance(props: {
   snapshot: SnapshotRef
   boardBusy: boolean
   canReject?: boolean
+  canAccept?: boolean
   onRefresh: () => Promise<void>
 }) {
   const text = createUiText()
@@ -107,7 +108,9 @@ export function ProjectWorkAcceptance(props: {
       || intent.submissionId !== evidence.submissionId || intent.generation !== evidence.generation
       || intent.contractRevision !== evidence.contractRevision) throw new Error(copy().unavailableContext)
     const operationId = intent.kind === "reject" ? crypto.randomUUID() : context.operationId
-    const { ticket, snapshot } = selected
+    if (intent.kind === "accept" && props.canAccept === false) throw new Error(copy().unavailableContext)
+    const { ticket, snapshot } = selected, refreshBoard = props.onRefresh
+    let sent = false
     setSending(true)
     try {
       // Recheck the live binding after the user confirms. The update also uses
@@ -120,6 +123,7 @@ export function ProjectWorkAcceptance(props: {
       }
       if (intent.kind === "reject") {
         if (!props.canReject) throw new Error(copy().unavailableContext)
+        sent = true
         await updateTicket(ticket, binding, snapshot, { kind: "reject", submissionId: intent.submissionId, reason: intent.reason }, operationId)
         if (alive) {
           setReturned(true)
@@ -127,6 +131,7 @@ export function ProjectWorkAcceptance(props: {
         }
         return { operationId }
       }
+      sent = true
       const receipt = await projectBoardClient.acceptSubmission(ticket.id, intent.submissionId, operationId, binding, snapshot)
       if (alive) {
         setReturned(false)
@@ -144,10 +149,8 @@ export function ProjectWorkAcceptance(props: {
       }
       throw failure
     } finally {
-      if (alive) {
-        setSending(false)
-        void props.onRefresh()
-      }
+      if (alive) setSending(false)
+      if (alive || sent) void refreshBoard()
     }
   }
 
@@ -163,7 +166,7 @@ export function ProjectWorkAcceptance(props: {
       recordRevision: props.ticket.record_revision, contractRevision: props.ticket.contract_revision,
       currentSubmissionId: props.ticket.current_submission, paused: props.ticket.paused ?? null,
     }}
-    capabilities={{ pause: unavailable, resume: unavailable, cancel: unavailable, accept: { available: available() } }}
+    capabilities={{ pause: unavailable, resume: unavailable, cancel: unavailable, accept: { available: available() && props.canAccept !== false } }}
     commands={command() ? { accept: command()! } : {}}
     request={props.ticket.state === "accepted" ? { phase: "idle" } : request()}
     acceptance={acceptance()} acceptanceConfirmation={confirmation()} acceptedByUser={acceptedByUser()}

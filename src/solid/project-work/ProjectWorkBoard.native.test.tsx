@@ -32,6 +32,7 @@ beforeEach(async () => {
   view = mountProjectWorkBoard()
   const { ticket } = fixture.views[0]
   board = { ...fixture.scope.overview, project_run_v1: true, ticket_owner_actions_v1: true, codex_handoff_available: true,
+    owner_actions: { A: ["start", "pause", "cancel", "set_artifact_verification"] },
     data: { project_id: project.id, counts: { todo: 1, doing: 0, testing: 0, done: 0, blocked: 0, cancelled: 0, total: 1 },
       rows: [{ ticket: { ...ticket, state: "ready", active_assignment: null, blocked: null, scope_id: binding.scope_id,
         depends_on: [], contract: { ...ticket.contract, allowed_tools: ["Task"] } },
@@ -81,6 +82,7 @@ it("requires fresh consent when the owner changes declared outputs", async () =>
 })
 
 it("returns only the current submission after stop proof and hides both execution paths", async () => {
+  board.owner_actions = { A: ["reject", "accept"] }
   Object.assign(board.data.rows[0].ticket, { state: "submitted", current_submission: "result" })
   await open()
   expect(document.body.textContent).toContain("Reviewed bytes")
@@ -95,6 +97,7 @@ it("returns only the current submission after stop proof and hides both executio
 })
 
 it("shows the exact request while blocked and never offers a parallel start", async () => {
+  board.owner_actions = { A: ["pause"] }
   Object.assign(board.data.rows[0].ticket, fixture.views[0].ticket)
   await open()
   expect(document.body.textContent).toContain("q-A")
@@ -104,10 +107,38 @@ it("shows the exact request while blocked and never offers a parallel start", as
 })
 
 it("keeps legacy hosts read-only for new commands", async () => {
+  delete board.owner_actions
   delete board.project_run_v1
   delete board.ticket_owner_actions_v1
   await open()
   expect(button("Run in Bamboo")).toBeUndefined()
   expect(button("Save file permissions")).toBeUndefined()
   expect(document.body.textContent).toContain("External tools")
+})
+
+it("refreshes the originating project if the owner leaves details while dispatch is in flight", async () => {
+  let finish!: (receipt: Awaited<ReturnType<typeof runInBamboo>>) => void
+  vi.mocked(runInBamboo).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+  await open()
+  await click("Run in Bamboo")
+  await click("Confirm dispatch")
+  await click("Close details")
+  expect(projectBoardClient.page).toHaveBeenCalledTimes(1)
+  await settle(() => finish({ assignmentId: "admitted", launchFailed: false }))
+  expect(projectBoardClient.page).toHaveBeenCalledTimes(2)
+  expect(document.querySelector('[data-testid="project-work-details"]')).toBeNull()
+})
+
+it("respects Host dependency blockers on a ready card and scopes pause to the inspected snapshot", async () => {
+  board.owner_actions = { A: ["pause"] }
+  await open()
+  expect(button("Run in Bamboo")).toBeUndefined()
+  expect(button("Save file permissions")).toBeUndefined()
+  expect(button("Request cancellation")).toBeUndefined()
+  await click("Request pause")
+  expect(button("Confirm · Request pause")!.disabled).toBe(true)
+  await input("Waiting for dependency")
+  await click("Confirm · Request pause")
+  expect(updateTicket).toHaveBeenCalledWith(board.data.rows[0].ticket, binding, board.snapshot,
+    { kind: "pause", reason: "Waiting for dependency" }, expect.any(String))
 })

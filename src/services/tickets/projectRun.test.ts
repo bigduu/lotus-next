@@ -53,3 +53,14 @@ it("refuses stale review targets and mismatched principals", async () => {
   vi.mocked(apiClient.postOnce).mockResolvedValueOnce({ principal: "worker:a", operation_id: "x", committed_seq: 11 })
   await expect(updateTicket(submitted, binding, fixture.snapshot, { ...decision, submissionId: "new" }, "x")).rejects.toThrow()
 })
+
+it("will not resume until the active assignment has stopped and submits Ready with the inspected sequence", async () => {
+  const paused = { ...ticket, state: "blocked" as const, paused: true }
+  const decision = { kind: "resume" as const, reason: "" }
+  await expect(updateTicket({ ...paused, active_assignment: "a" }, binding, fixture.snapshot, decision, "op")).rejects.toThrow()
+  expect(apiClient.postOnce).not.toHaveBeenCalled()
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({ principal: "user:u", operation_id: "op", committed_seq: 11 })
+  await updateTicket(paused, binding, fixture.snapshot, decision, "op")
+  expect(apiClient.postOnce).toHaveBeenCalledWith("tickets/update", { binding, operation_id: "op", expected_seq: 10,
+    expected_epoch: 1, operations: [{ op: "ready", work_id: "A" }] })
+})

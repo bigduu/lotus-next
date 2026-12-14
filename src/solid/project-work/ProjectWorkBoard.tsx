@@ -128,12 +128,23 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     () => props.ownerAccess && !props.controls?.planning, () => props.project.status === "active",
     board.busy, () => board.refreshLoaded(() => props.ownerAccess),
   )
+  const actions = () => {
+    const id = selected()?.ticket.id
+    const available = id && page()?.owner_actions?.[id]
+    return Array.isArray(available) ? available : []
+  }
+  // Capture board identity at send time. Closing details must not lose a
+  // committed dispatch, and a different Project must never adopt its result.
+  const refreshAfterCommand = () => {
+    const project = props.project.id, snapshot = page()?.snapshot
+    return () => board.refreshLoaded(() => props.ownerAccess && props.project.id === project
+      && page()?.snapshot.authority_epoch === snapshot?.authority_epoch)
+  }
   const nativeTarget = () => {
     const ticket = selected()?.ticket
     return props.ownerAccess && props.project.status === "active" && !props.executionSession && !bindingToRecover()
       && (page()?.project_run_v1 === true || page()?.ticket_owner_actions_v1 === true)
-      && ticket?.kind === "work" && !ticket.paused && !ticket.archived && !ticket.blocked
-      && !ticket.active_assignment && !ticket.current_submission && ["draft", "ready"].includes(ticket.state)
+      && ticket?.kind === "work" && !ticket.archived && actions().length > 0
   }
   const acceptanceTarget = createMemo(() => {
     const ticket = selected()?.ticket
@@ -520,18 +531,21 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               </Show>
               <Show when={nativeTarget()}>
                 <ProjectTicketActions projectId={props.project.id} ticket={selected()!.ticket} snapshot={page()!.snapshot}
-                  canRun={page()?.project_run_v1 === true} canConfigure={page()?.ticket_owner_actions_v1 === true}
-                  boardBusy={board.busy()} onRefresh={() => board.refreshLoaded(() => detailKey() === _scope)} />
+                  canRun={page()?.project_run_v1 === true && actions().includes("start")}
+                  canConfigure={page()?.ticket_owner_actions_v1 === true && actions().includes("set_artifact_verification")}
+                  maintenance={page()?.ticket_owner_actions_v1 && !props.controls?.owner ? actions() : []}
+                  boardBusy={board.busy()} onRefresh={refreshAfterCommand()} />
               </Show>
               <WorkDetails row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
-                canHandoff={props.ownerAccess && page()?.codex_handoff_available === true}
+                canHandoff={props.ownerAccess && props.project.status === "active" && page()?.codex_handoff_available === true
+                  && (!page()?.owner_actions || actions().includes("start"))}
                 onOpenSession={props.onOpenSession} onClose={closeDetails} />
             </>
           )}</Show>
-          <Show when={acceptanceTarget()} keyed>{(workId) => (
+          <Show when={acceptanceTarget()} keyed>{(_workId) => (
             <ProjectWorkAcceptance ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}
-              canReject={page()?.ticket_owner_actions_v1 === true}
-              onRefresh={() => board.refreshLoaded(() => selectedId() === workId)} />
+              canReject={page()?.ticket_owner_actions_v1 === true && actions().includes("reject")}
+              canAccept={!page()?.owner_actions || actions().includes("accept")} onRefresh={refreshAfterCommand()} />
           )}</Show>
           <Show when={detailKey()} keyed>{(_scope) => (
             <>

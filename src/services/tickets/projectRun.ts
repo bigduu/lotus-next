@@ -49,22 +49,31 @@ export function validOutputs(files: string[]) {
       && path.split("/").every((part) => !["", ".", "..", ".git", ".bamboo"].includes(part.toLowerCase())))
 }
 
-type Decision = { kind: "outputs"; files: string[] } | { kind: "reject"; reason: string; submissionId: string }
+export type Maintenance = "pause" | "resume" | "cancel" | "reopen"
+type Decision = { kind: Maintenance; reason: string } | { kind: "outputs"; files: string[] } | { kind: "reject"; reason: string; submissionId: string }
 export async function updateTicket(ticket: ProjectBoardTicket, binding: ScopeBinding, snapshot: SnapshotRef,
   decision: Decision, operationId: string) {
-  if (ticket.kind !== "work" || ticket.archived || ticket.scope_id !== binding.scope_id || ticket.active_assignment) inconsistent()
+  if (ticket.kind !== "work" || ticket.archived || ticket.scope_id !== binding.scope_id) inconsistent()
   const operations: object[] = []
   if (decision.kind === "outputs") {
-    if (!validOutputs(decision.files) || !["draft", "ready"].includes(ticket.state) || ticket.paused || ticket.blocked
+    if (ticket.active_assignment || !validOutputs(decision.files) || !["draft", "ready"].includes(ticket.state) || ticket.paused || ticket.blocked
       || ticket.current_submission || !ticket.contract.allowed_tools?.every((tool) => ["Task", "Read", "Write"].includes(tool))) inconsistent()
     operations.push({ op: "set_artifact_verification", work_id: ticket.id,
       expected_sha256: ticket.expected_artifact_sha256 ?? null, required_new_files: decision.files })
     operations.push({ op: "update_contract", work_id: ticket.id,
       contract: { ...ticket.contract, allowed_tools: ["Task", "Read", "Write"], user_acceptance_required: true } })
-  } else {
-    if (ticket.state !== "submitted" || !decision.submissionId || decision.submissionId !== ticket.current_submission
+  } else if (decision.kind === "reject") {
+    if (ticket.active_assignment || ticket.state !== "submitted" || !decision.submissionId || decision.submissionId !== ticket.current_submission
       || !decision.reason.trim() || decision.reason.length > 512) inconsistent()
     operations.push({ op: "reject", work_id: ticket.id, submission_id: decision.submissionId, reason: decision.reason.trim() })
+  } else {
+    const { kind, reason } = decision
+    if ((kind === "pause" && (!reason.trim() || ticket.paused || !["draft", "ready", "blocked", "active"].includes(ticket.state)))
+      || (kind === "resume" && (!ticket.paused || ticket.active_assignment))
+      || (kind === "reopen" && (ticket.state !== "cancelled" || ticket.active_assignment))
+      || (kind === "cancel" && ["cancelled", "accepted"].includes(ticket.state))) inconsistent()
+    operations.push({ op: kind === "resume" ? "ready" : kind, work_id: ticket.id,
+      ...(kind === "pause" ? { reason: reason.trim() } : {}) })
   }
   const result = await apiClient.postOnce<{ operation_id: string; principal: string; committed_seq: number }>("tickets/update", {
     operation_id: operationId, binding, expected_seq: snapshot.seq, expected_epoch: snapshot.authority_epoch, operations,

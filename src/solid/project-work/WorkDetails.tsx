@@ -172,7 +172,10 @@ export function WorkDetails(props: {
         <>
           <For each={inspection().requests.filter((item) => item.status === "open" && item.work_id === ticket().id
             && item.generation === ticket().generation && item.contract_revision === ticket().contract_revision
-            && (!item.assignment_id || item.assignment_id === ticket().active_assignment))}>
+            && (!item.assignment_id || item.assignment_id === ticket().active_assignment
+              || (!ticket().active_assignment && inspection().assignments.some((attempt) =>
+                attempt.id === item.assignment_id && attempt.work_id === item.work_id && attempt.generation === item.generation
+                && attempt.contract_revision === item.contract_revision && attempt.awaiting_request === item.id))))}>
             {(item) => (
               <details class="mt-2 break-words rounded-lg border p-2">
                 <summary class="cursor-pointer font-medium">
