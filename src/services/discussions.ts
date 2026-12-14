@@ -38,7 +38,14 @@ export type DiscussionOperation =
   | { action: "archive" | "restore" }
   | { action: "delete"; confirm_title: string }
 
-export interface DiscussionBinding {
+interface DiscussionTimes {
+  // Older Hosts omit both fields. Existing groups may have no creation time.
+  created_at?: string | null
+  last_message_at?: string | null
+}
+
+export interface DiscussionBinding extends DiscussionTimes {
+  last_sequence?: number
   revision?: number
   archived?: boolean
   placement?: DiscussionPlacement | null
@@ -84,7 +91,7 @@ export interface DiscussionPage {
   last_sequence: number
 }
 
-export interface DiscussionActivity {
+export interface DiscussionActivity extends DiscussionTimes {
   group_id: string
   member_id: string
   last_sequence: number

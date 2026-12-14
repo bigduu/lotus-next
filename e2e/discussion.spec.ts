@@ -1017,3 +1017,95 @@ for (const supported of [true, false]) {
     expect(observation.pageErrors).toEqual([])
   })
 }
+
+for (const legacy of [false, true]) {
+  test(`Discussion recency survives ${legacy ? "a delayed legacy list" : "activity and reload"}`, async ({ page }, info) => {
+    test.skip(info.project.name !== "desktop-chromium", "Desktop Project and Recent views")
+    await page.addInitScript(() => {
+      localStorage.setItem("bodhi_onboarded_v1", "1")
+      localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+      localStorage.setItem("lotus_next_last_session", "all-surface-session")
+      localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+    })
+    await installArtifactRuntime(page, standaloneScenario)
+    const features = legacy ? [feature] : [feature, "agent_discussion_activity_v1"]
+    const room = (id: string, name: string, created: string, session: string): DiscussionBinding => ({
+      group_id: id, title: name, member: implementer, can_add_members: true,
+      local_members: [{ member_id: implementer.id, session_id: session, session_birth: birth }],
+      created_at: legacy ? undefined : created, last_sequence: legacy ? undefined : 0,
+      last_message_at: legacy ? undefined : null,
+    })
+    const earlier = room("earlier", "旧讨论组", birth, review.id)
+    const rooms = [earlier]
+    const reads: string[] = []
+    let releaseList!: () => void
+    const delayed = new Promise<void>(resolve => { releaseList = resolve })
+    let requested = false
+    await page.route("**/api/v1/**", async route => {
+      const request = route.request()
+      const { pathname, searchParams } = new URL(request.url())
+      if (pathname === "/api/v1/projects") return route.fulfill({ json: { projects: [project] } })
+      if (pathname === "/api/v1/sessions") {
+        const sessions = searchParams.get("kind") === "child" ? [] : [implementation, review]
+        return route.fulfill({ json: { sessions, total: sessions.length, limit: 200, offset: 0, features } })
+      }
+      if (pathname === "/api/v1/discussions") {
+        if (request.method() === "GET") {
+          const snapshot = rooms.slice()
+          requested = true
+          if (legacy) await delayed
+          return route.fulfill({ json: snapshot })
+        }
+        const create = request.postDataJSON()
+        const created = room(create.operation_id, create.title, "2026-12-06T12:00:00Z", create.settings.session_id)
+        rooms.push(created)
+        return route.fulfill({ json: created })
+      }
+      if (pathname === "/api/v1/discussions/activity") {
+        return route.fulfill({ json: rooms.map(({ group_id, member, created_at, last_sequence, last_message_at }) => ({
+          group_id, member_id: member.id, created_at, last_sequence, last_message_at, last_incoming_sequence: 0,
+        })) })
+      }
+      if (pathname.startsWith("/api/v1/discussions/")) {
+        const group_id = pathname.split("/").at(-1)!
+        reads.push(group_id)
+        return route.fulfill({ json: { group_id, title, last_sequence: 0, messages: [], members: [implementer] } })
+      }
+      return route.fallback()
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    const projectRows = page.locator(`[data-sidebar-project="${project.id}"] [data-discussion-row]`)
+    await expect.poll(() => requested).toBe(true)
+    if (!legacy) await expect(projectRows).toHaveText([earlier.title])
+    await page.getByRole("button", { name: "更多新建选项", exact: true }).click()
+    await page.getByRole("menuitem", { name: "创建讨论组", exact: true }).click()
+    const dialog = page.getByRole("dialog", { name: "创建讨论组" })
+    const titleField = dialog.getByLabel("讨论组名称")
+    await expect(titleField).toBeFocused()
+    await titleField.fill(title)
+    await dialog.getByLabel("本地 Agent 会话").selectOption(implementation.id)
+    await dialog.getByLabel("成员显示名").fill(implementer.name)
+    await dialog.getByLabel("Agent 角色与职责").fill(implementer.role)
+    await dialog.getByRole("button", { name: "创建讨论组", exact: true }).click()
+    await expect(page.getByRole("main", { name: title })).toBeVisible()
+    releaseList()
+    await expect(projectRows).toHaveText([title, earlier.title])
+    await expect(projectRows.first()).toHaveAttribute("aria-current", "page")
+    if (legacy) return
+
+    await info.attach("Discussion order after creation", {
+      body: await page.locator(`[data-sidebar-project="${project.id}"]`).screenshot(), contentType: "image/png",
+    })
+    earlier.last_sequence = 1
+    earlier.last_message_at = "2026-12-07T12:00:00Z"
+    await page.evaluate(() => window.dispatchEvent(new Event("online")))
+    await expect(projectRows).toHaveText([earlier.title, title], { timeout: 10000 })
+    await expect(projectRows.last()).toHaveAttribute("aria-current", "page")
+    await page.getByRole("button", { name: "切换为最近视图" }).click()
+    await expect(page.locator("[data-discussion-row]")).toHaveText([earlier.title, title])
+    rooms.reverse()
+    await page.reload()
+    await expect(page.locator("[data-discussion-row]")).toHaveText([earlier.title, title])
+    expect(reads).not.toContain(earlier.group_id)
+  })
+}
