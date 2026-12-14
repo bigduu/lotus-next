@@ -185,6 +185,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     startup_reset_failed: "レイアウトをリセットできませんでした。ブラウザーのストレージ設定を確認して、もう一度お試しください。",
     workbench_maximize: "作業パネルを最大化",
     workbench_restore: "作業パネルを元に戻す",
+    workbench_show_beside_chat: "チャットと並べて表示",
     inspector_include_children: "未集計のサブエージェントの変更を読み込む",
     workbench_reset_width: "ダブルクリックまたは Enter で幅を自動調整",
     workbench_closed_after_error: "ワークベンチを読み込めなかったため閉じました。チャット上部から開き直せます。",

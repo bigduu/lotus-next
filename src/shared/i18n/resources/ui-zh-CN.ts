@@ -7,6 +7,7 @@ export const uiZhCn = {
   "startup_reset_failed": "无法重置布局，请检查浏览器存储设置后重试。",
   "workbench_maximize": "最大化工作面板",
   "workbench_restore": "还原工作面板",
+  "workbench_show_beside_chat": "与聊天并排显示",
   "org_supervisor": "全局主管",
   "org_root": "主会话",
   "org_child": "子代理",

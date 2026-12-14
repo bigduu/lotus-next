@@ -7,6 +7,7 @@ export const uiEnUs = {
   "startup_reset_failed": "Could not reset the layout. Check browser storage and try again.",
   "workbench_maximize": "Maximize workbench",
   "workbench_restore": "Restore workbench",
+  "workbench_show_beside_chat": "Show beside chat",
   "org_supervisor": "Supervisor",
   "org_root": "Root session",
   "org_child": "Subagent",

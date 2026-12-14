@@ -185,6 +185,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     startup_reset_failed: "लेआउट रीसेट नहीं हो सका। ब्राउज़र की स्टोरेज सेटिंग जाँचें और फिर कोशिश करें।",
     workbench_maximize: "कार्य पैनल बड़ा करें",
     workbench_restore: "कार्य पैनल का आकार बहाल करें",
+    workbench_show_beside_chat: "चैट के साथ दिखाएँ",
     inspector_include_children: "उप-एजेंट के शेष बदलाव लोड करें",
     workbench_reset_width: "अपने आप चौड़ाई तय करने के लिए डबल-क्लिक करें या Enter दबाएँ",
     workbench_closed_after_error: "वर्कबेंच लोड नहीं हो सका, इसलिए इसे बंद कर दिया गया। आप इसे चैट के शीर्ष से फिर खोल सकते हैं।",

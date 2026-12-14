@@ -185,6 +185,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     startup_reset_failed: "無法重設版面配置，請檢查瀏覽器儲存空間設定後再試一次。",
     workbench_maximize: "最大化工作面板",
     workbench_restore: "還原工作面板",
+    workbench_show_beside_chat: "與聊天並排顯示",
     inspector_include_children: "載入尚未計入的子代理變更",
     workbench_reset_width: "按兩下或按 Enter 恢復自動寬度",
     workbench_closed_after_error: "工作面板無法顯示，已關閉。可從對話頂端重新開啟。",

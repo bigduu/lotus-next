@@ -4,7 +4,7 @@ import { Dynamic, type JSX } from "@solidjs/web"
 import { DragDropManager } from "@dnd-kit/dom"
 import { isSortable, Sortable } from "@dnd-kit/dom/sortable"
 import { hideOthers } from "aria-hidden"
-import { ArrowLeft, Bot, ChevronDown, FileDiff, Globe2, GripVertical, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
+import { ArrowLeft, Bot, ChevronDown, Columns2, FileDiff, Globe2, GripVertical, ListChecks, Maximize2, MessageSquare, Minimize2, Plus, SlidersHorizontal, Workflow, X } from "@lucide/solid"
 
 import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancellation"
 import { workbenchSensors } from "@/lib/workbench/workbenchSensors"
@@ -53,6 +53,7 @@ interface WorkbenchSurfaceProps {
 
 export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "children"> {
   environmentAction?: JSX.Element
+  onShowBesideChat?: () => void
   activeTab: RightWorkbenchTab | null
   openToolTabs: WorkbenchToolTab[]
   onTabChange: (tab: RightWorkbenchTab | null) => void
@@ -652,6 +653,15 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
           </DropdownMenuContent>
         </DropdownMenu>
         {props.environmentAction}
+        <Show when={props.onShowBesideChat}>
+          <Button size="sm" variant="outline" class="h-8 shrink-0 gap-1.5" onClick={event => {
+            // The action disappears on docking. Keep keyboard focus in this pane.
+            event.currentTarget.closest<HTMLElement>("#right-workbench")?.focus({ preventScroll: true })
+            props.onShowBesideChat?.()
+          }}>
+            <Columns2 aria-hidden="true" />{text("workbench_show_beside_chat")}
+          </Button>
+        </Show>
         <Show when={props.onToggleExpanded}>
           <Button size="icon" variant="ghost" class="size-8 shrink-0"
             title={text(props.expanded ? "workbench_restore" : "workbench_maximize")}
