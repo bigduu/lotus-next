@@ -218,7 +218,7 @@ async function recordNewChatRequests(page: Page, fixtureSessions: SectionBackend
 
 for (const grouping of ["Project", "Recent"]) {
   for (const entry of ["sidebar", "command palette"]) {
-    test(`global New Chat from the ${entry} uses the open Project in ${grouping}`, async ({ page }, info) => {
+    test(`global New Chat from the ${entry} starts unassigned and accepts an explicit Project in ${grouping}`, async ({ page }, info) => {
       const { backend, fixtureSessions, projectWrites, observation } = await installSectionFixture(page)
       Object.assign(fixtureSessions[0]!, { workspace_path: "/worktrees/alpha-source" })
       const requests = await recordNewChatRequests(page, fixtureSessions)
@@ -242,8 +242,15 @@ for (const grouping of ["Project", "Recent"]) {
         await page.getByRole("option", { name: "新建对话", exact: true }).click()
       }
       await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
-      await revealComposerSettings(page)
-      await expect(page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })).toHaveText("Project Alpha")
+      const destination = page.locator("[data-new-chat-destination]")
+      await expect(destination).toHaveText("项目 · 不指定项目")
+      await destination.click()
+      const picker = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
+      await expect(picker).toHaveText("不指定项目")
+      await picker.click()
+      await page.getByRole("option").filter({ hasText: "/workspace/project-alpha" }).click()
+      await expect(picker).toHaveText("Project Alpha")
+      await expect(destination).toHaveText("项目 · Project Alpha")
       await expect(page.getByText("项目目录 · /workspace/project-alpha", { exact: true })).toBeVisible()
       if (info.project.name !== "tablet-chromium") {
         await info.attach("New Chat destination", {
@@ -296,11 +303,13 @@ for (const destination of ["archived", "missing", "unconfigured", "explicitly un
     await revealComposerSettings(page)
     const picker = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
     if (destination === "explicitly unassigned") {
+      await picker.click()
+      await page.getByRole("option").filter({ hasText: "/workspace/project-alpha" }).click()
       await expect(picker).toHaveText("Project Alpha")
       await picker.click()
       await page.getByRole("option", { name: "不指定项目", exact: true }).click()
     }
-    await expect(picker).toHaveText("选择项目")
+    await expect(picker).toHaveText("不指定项目")
     await expect(page.getByText(/^项目目录 · /)).toHaveCount(0)
     if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
     expect(requests).toEqual([])

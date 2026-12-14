@@ -16,7 +16,7 @@ import {
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
-import { appStore, selectCurrentChat, selectSessionById } from "@shared/store/appStore/state"
+import { appStore, selectSessionById } from "@shared/store/appStore/state"
 import { themeStore } from "@shared/store/themeState"
 import { uiLayoutStore } from "@shared/store/uiLayoutState"
 import { copyText } from "@shared/utils/clipboard"
@@ -1558,8 +1558,14 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const state = appStore.getState()
     if (state.currentSessionId || projectId === (newSession()?.projectId ?? null)) return
     if (projectId && !selectableDraftProject(projectId)) return
+    const failure = chat.sendFailure
+    const conflict = failure?.kind === "submission-unconfirmed" ? failure.workspaceConflict : undefined
+    // A matched additional folder may differ from the Project's primary path.
+    const folder = pickedWorkspace()
+    const keepFolder = projectId && folder && conflict?.workspace === folder && conflict.projectIds.includes(projectId)
+      && folder !== state.projects[projectId]?.project_path
     beginNewDraft()
-    setPickedWorktree(null)
+    setPickedWorktree(keepFolder ? { projectId, path: folder } : null)
     setPickedWorkspace(null)
     setNewSession(projectId ? { projectId, quick: newSession()?.quick ? { kind: "automatic" } : undefined } : null)
   }
@@ -1626,10 +1632,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const state = appStore.getState()
     const discussion = activeDiscussion()
     if (discussion || state.currentSessionId) {
-      const projectId = discussion
-        ? discussionProjectId(discussion, (id) => selectSessionById(id)(state))
-        : selectCurrentChat(state)?.config.projectId
-      newChat(selectableDraftProject(projectId)?.id)
+      // A global action has no Project scope. Only labeled actions and
+      // choices made in the draft can supply a destination.
+      newChat()
       return
     }
 

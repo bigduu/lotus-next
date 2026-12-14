@@ -105,6 +105,7 @@ export function ChatRunStatus(props: {
   const title = () => {
     const failure = visibleFailure()
     if (failure?.kind === "submission-unconfirmed") {
+      if (failure.workspaceConflict) return text("chat_workspace_project_required")
       if (!failure.rejectionCode) return text("sending_is_unconfirmed_your_content_is_preserved_4f66238c")
       return text(failure.rootModeSelectionSubmitted
         ? "bamboo_rejected_the_mode_change_your_content_is_preserv_3445f2fc"
@@ -116,6 +117,12 @@ export function ChatRunStatus(props: {
   const instruction = () => {
     if (props.rootUnsafe && generationFailed()) return text("the_root_permission_change_is_unconfirmed_your_message__fd9a5b04")
     const failure = visibleFailure()
+    if (failure?.kind === "submission-unconfirmed" && failure.workspaceConflict) {
+      const projects = appStore.getState().projects
+      const names = failure.workspaceConflict.projectIds.map(id => projects[id])
+        .filter(p => p?.status === "active" && p.project_path_status === "configured").map(p => p.name)
+      return names.length ? text("chat_workspace_projects", { names: names.join(", ") }) : text("chat_workspace_other_folder")
+    }
     if (failure?.kind === "submission-unconfirmed" && failure.rejectionCode === "session_project_running_conflict") {
       return text("session_source_conflict_action")
     }

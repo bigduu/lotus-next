@@ -219,7 +219,7 @@ test("puts a Project directory conflict on the path field and preserves the form
   await form.projectName.fill(name)
   await form.path.fill(projectPath)
   await form.projectName.press("Enter")
-  await expect(form.dialog.getByRole("alert")).toHaveText("此目录已被其他项目使用。请选择其他目录。")
+  await expect(form.dialog.getByRole("alert")).toHaveText("当前主机不允许多个项目共用此目录。请选择其他目录或更新 Bamboo。")
   await expect(form.path).toBeFocused()
   await expect(form.path).toHaveAttribute("aria-invalid", "true")
   await expect(form.projectName).toHaveValue(name)
