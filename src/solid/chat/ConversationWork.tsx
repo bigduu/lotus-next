@@ -1,5 +1,5 @@
-import { AlertCircle, Bot, Check, ChevronRight, Circle, CircleDot, CircleHelp, CircleMinus, Files, Target, Workflow } from "@lucide/solid"
-import { createMemo, For, Match, onSettled, Show, Switch } from "solid-js"
+import { AlertCircle, ArrowUpRight, Bot, Check, ChevronRight, Circle, CircleDot, CircleHelp, CircleMinus, Files, Target, Workflow } from "@lucide/solid"
+import { createMemo, createSignal, createUniqueId, For, Match, onSettled, Show, Switch } from "solid-js"
 import type { ActorSubtreeSnapshot } from "@services/chat/actorSnapshot"
 import type { TaskItem } from "@services/chat/AgentService"
 import type { SessionFileChangeSummary } from "@/lib/sessionFileChanges"
@@ -26,49 +26,74 @@ function ProgressCard(props: {
 }) {
   const text = createUiText()
   const tasks = props.target === "task-dag"
+  const previewId = createUniqueId()
+  const [preference, setPreference] = createSignal<boolean>()
+  const [reading, setReading] = createSignal(false)
+  const complete = () => !props.unconfirmed && props.progress.completed === props.progress.total
+  const expanded = () => props.progress.rows.length > 0 && (preference() ?? (!complete() || reading()))
+  const attention = () => props.progress.rows.find(row => row.status === "error" || row.status === "blocked")
+  const running = () => props.progress.rows.some(row => row.status === "running" || row.status === "in_progress")
   const title = () => text(tasks ? "session_task_dag_title" : "conversation_agents")
+  const toggle = () => text(expanded() ? "collapse_afd4b783" : "expand_00bd3960") + " · " + title()
   const action = () => text(tasks ? "session_task_dag_open" : "open_subagent_tree")
   const summary = () => props.unconfirmed ? props.progress.total + " · " + text("session_activity_unconfirmed") :
     text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
   return (
     <section role="group" data-progress-card={tasks ? "tasks" : "agents"} aria-label={title()}>
-      <button type="button" class="progress-heading" aria-label={action()} title={action()}
-        aria-description={summary()} aria-expanded={props.open ? "true" : "false"}
-        onClick={event => props.onOpen(props.target, event)}>
-        {tasks ? <Workflow /> : <Bot />}
-        <span class="truncate text-foreground">{title()}</span>
-        <span class="flex-1" />
-        <Show when={!props.unconfirmed} fallback={
-          <span class="work-state">{props.progress.total} · {text("plugin_connection_unknown")}</span>
-        }>
-          <span class="progress-count">{props.progress.completed} / {props.progress.total}</span>
-        </Show>
-        <ChevronRight />
-        <Show when={!props.unconfirmed}>
-          <span class="progress-track" aria-hidden="true">
-            <span style={{ transform: "scaleX(" + props.progress.completed / props.progress.total + ")" }} />
-          </span>
-        </Show>
-      </button>
-      <For each={props.progress.rows} keyed={row => row.id}>{row => {
-        const status = () => props.unconfirmed ? "unknown" : row().status
-        const label = () => row().title?.trim() || text(tasks ? "session_task_dag_steps" : "sub_agent_acd37b4c")
-        return (
-          <button type="button" class="progress-step" data-state={status()}
-            data-progress-task={tasks ? row().id : undefined} data-progress-agent={tasks ? undefined : row().id}
-            title={label()} onClick={event => props.onOpen(props.target, event, row().id)}>
-            <Switch fallback={<Circle />}>
-              <Match when={status() === "running" || status() === "in_progress"}><span class="activity-pulse" aria-hidden="true" /></Match>
-              <Match when={status() === "error" || status() === "blocked"}><AlertCircle class="text-destructive" /></Match>
-              <Match when={status() === "unknown"}><CircleHelp /></Match>
-              <Match when={status() === "done"}><Check class="text-green-700 dark:text-green-400" /></Match>
-              <Match when={status() === "cancelled" || status() === "skipped" || status() === "retired"}><CircleMinus /></Match>
-            </Switch>
-            <span class="truncate text-foreground">{label()}</span>
-            <span class="work-state">{text(progressLabel[status()])}</span>
+      <div class="progress-header">
+        <Show when={props.progress.rows.length}>
+          <button type="button" class="progress-toggle" aria-label={toggle()} title={toggle()}
+            aria-expanded={expanded() ? "true" : "false"} aria-controls={previewId}
+            onClick={() => setPreference(!expanded())}>
+            <ChevronRight aria-hidden="true" />
           </button>
-        )
-      }}</For>
+        </Show>
+        <button type="button" class="progress-heading" aria-label={action()} title={action()}
+          aria-description={summary()} aria-expanded={props.open ? "true" : "false"}
+          onClick={event => props.onOpen(props.target, event)}>
+          {tasks ? <Workflow /> : <Bot />}
+          <span class="truncate text-foreground">{title()}</span>
+          <span class="flex-1" />
+          <Show when={!props.unconfirmed} fallback={
+            <span class="work-state">{props.progress.total} · {text("plugin_connection_unknown")}</span>
+          }>
+            <Show when={!expanded()}>
+              <Show when={attention()} fallback={<Show when={running()}><span class="activity-pulse" aria-hidden="true" /></Show>}>
+                {row => <span class="work-state text-destructive">{text(progressLabel[row().status])}</span>}
+              </Show>
+            </Show>
+            <span class="progress-track" aria-hidden="true">
+              <span style={{ transform: "scaleX(" + props.progress.completed / props.progress.total + ")" }} />
+            </span>
+            <span class="progress-count">{props.progress.completed} / {props.progress.total}</span>
+          </Show>
+          <ArrowUpRight aria-hidden="true" />
+        </button>
+      </div>
+      <div class="progress-preview" id={previewId} inert={!expanded()} aria-hidden={expanded() ? "false" : "true"}
+        onFocusIn={() => setReading(true)} onFocusOut={() => setReading(false)}>
+        <div>
+          <For each={props.progress.rows} keyed={row => row.id}>{row => {
+            const status = () => props.unconfirmed ? "unknown" : row().status
+            const label = () => row().title?.trim() || text(tasks ? "session_task_dag_steps" : "sub_agent_acd37b4c")
+            return (
+              <button type="button" class="progress-step" data-state={status()}
+                data-progress-task={tasks ? row().id : undefined} data-progress-agent={tasks ? undefined : row().id}
+                title={label()} onClick={event => props.onOpen(props.target, event, row().id)}>
+                <Switch fallback={<Circle />}>
+                  <Match when={status() === "running" || status() === "in_progress"}><span class="activity-pulse" aria-hidden="true" /></Match>
+                  <Match when={status() === "error" || status() === "blocked"}><AlertCircle class="text-destructive" /></Match>
+                  <Match when={status() === "unknown"}><CircleHelp /></Match>
+                  <Match when={status() === "done"}><Check class="text-green-700 dark:text-green-400" /></Match>
+                  <Match when={status() === "cancelled" || status() === "skipped" || status() === "retired"}><CircleMinus /></Match>
+                </Switch>
+                <span class="truncate text-foreground">{label()}</span>
+                <span class="work-state">{text(progressLabel[status()])}</span>
+              </button>
+            )
+          }}</For>
+        </div>
+      </div>
     </section>
   )
 }

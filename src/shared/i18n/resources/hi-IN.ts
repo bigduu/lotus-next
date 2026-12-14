@@ -22,6 +22,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     home_history: "चैट जारी रखें",
     home_draft_hint: "काम बताएँ या सामग्री चिपकाएँ…",
     session_task_dag_title: "कार्य मानचित्र",
+    collapse_afd4b783: "समेटें",
+    expand_00bd3960: "विस्तार करें",
     session_task_dag_open: "कार्य मानचित्र खोलें",
     task_map_find: "कार्य खोजें",
     conversation_focus: "बातचीत पर ध्यान दें",
