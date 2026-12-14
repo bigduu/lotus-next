@@ -887,6 +887,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const goal = createMemo(() => sessionGoal(chat.currentChat?.config?.goldConfig, chat.currentChat?.config?.goalState))
   type InspectorSection = SessionFeaturePage | "usage"
   const [sessionFeatures, setSessionFeatures] = createSignal<SessionFeatureTools>()
+  const [progressMount, setProgressMount] = createSignal<HTMLDivElement>()
   const [inspectorRequest, setInspectorRequest] = createSignal<{ visit: ReturnType<typeof sessionView>; section: InspectorSection }>()
   const openInspectorSection = (section: InspectorSection) => {
     setInspectorRequest({ visit: sessionView(), section })
@@ -2129,7 +2130,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               workSummary={actors => <Show when={session.id && chat.currentChat?.id === session.id &&
                 (hasWork() || actors.hasChildren())}>
                 <Loading fallback={null}>
-                  <ConversationWork tasks={taskList()} changes={fileChangeSummary()} agents={agentCount()}
+                  <ConversationWork progressMount={chatPageVisible() ? progressMount() : undefined}
+                    tasks={taskList()} changes={fileChangeSummary()} agents={agentCount()}
                     snapshot={actors.progressSnapshot()} agentsUnconfirmed={actors.unconfirmed()}
                     sideChat={sideStatus()} pressure={pressure()} workflow={workflow()}
                     watchWorkflow={chatPageVisible() && !workflowSession()}
@@ -2271,7 +2273,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             draftRecoveryMode={supervisorWorkEnabled() || ingress.pending || ticketScope() ? "work" : !tickets.negotiated ? "unresolved" : "ordinary"}
             reference={ticketReference()} onClearReference={() => setWorkReference(null)} canSendIngress={tickets.canSendIngress}
             onOpenGoal={(id) => { if (id === currentSession()) openInspectorSection("goal") }}
-            registerFeatures={setSessionFeatures}
+            registerFeatures={setSessionFeatures} registerProgress={setProgressMount}
             onOpenFeature={(id, page) => { if (id === currentSession()) openInspectorSection(page) }}
             onOpenUsage={(id) => { if (id === currentSession()) openInspectorSection("usage") }}
             onOpenWorkflowRuns={(id) => { if (id === currentSession()) setWorkflowSession({ id }) }}

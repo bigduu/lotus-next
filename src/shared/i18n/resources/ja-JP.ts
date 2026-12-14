@@ -22,6 +22,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     home_history: "会話を再開",
     home_draft_hint: "タスクを入力するか、内容を貼り付けてください…",
     session_task_dag_title: "タスクマップ",
+    collapse_afd4b783: "折りたたむ",
+    expand_00bd3960: "展開する",
     session_task_dag_open: "タスクマップを開く",
     task_map_find: "タスクを探す",
     conversation_focus: "会話に集中",
