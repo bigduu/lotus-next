@@ -316,11 +316,51 @@ test("the toolbar keeps the model name readable when the provider prefix cannot 
           height: bounds.height,
           nameFits: element.scrollWidth <= element.clientWidth && box.top >= frame.top && box.bottom <= frame.bottom,
           effortFits: label.scrollWidth <= label.clientWidth && effort.top >= bounds.top && effort.bottom <= bounds.bottom,
-          separate: box.right <= effort.left || box.bottom <= effort.top,
+          aligned: box.right <= effort.left && Math.abs(box.y + box.height / 2 - effort.y - effort.height / 2) <= 0.5,
         }
-      })).toEqual({ height: 32, nameFits: true, effortFits: true, separate: true })
+      })).toEqual({ height: 32, nameFits: true, effortFits: true, aligned: true })
     }
   }
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("a running chat keeps the model and effort on one line next to context, timing, stop and send", async ({ page }) => {
+  const { observation, main, patches } = await setup(page, undefined, undefined, true)
+  const model = "auto/dashscope.glm-5.4"
+  Object.assign(main, {
+    model, model_ref: { provider, model }, reasoning_effort: "max",
+    token_usage: {
+      system_tokens: 10000, summary_tokens: 0, window_tokens: 803000, total_tokens: 813000,
+      max_context_tokens: 1000000, budget_limit: 950000, truncation_occurred: false, segments_removed: 0,
+      provider_prompt_usage: { input_tokens: 813000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    },
+  })
+  await page.reload()
+  const picker = modelEffortPicker(page)
+  const column = page.locator("[data-composer-column]").first()
+  await expect(picker).toHaveAccessibleName("模型与推理强度 · " + model + " · 最大")
+  await expect(picker).toHaveAttribute("title", model + " · 最大")
+  await expect(picker.locator("[data-model-name]")).toHaveText("dashscope.glm-5.4")
+  await expect(column.locator("[data-prefix-cache]")).toHaveText("Cache 0%")
+  await expect(column.getByRole("button", { name: "停止生成", exact: true })).toBeVisible()
+  for (const width of ["", "320px", ""]) {
+    await column.evaluate((el, limit) => { el.style.maxWidth = limit }, width)
+    await expect.poll(() => picker.evaluate(trigger => {
+      const group = trigger.closest(".composer-delivery")!
+      const name = trigger.querySelector("[data-model-name]")!
+      const effort = trigger.querySelector(".effort-trigger-label")!
+      const actions = group.querySelectorAll("button.composer-touch")
+      const controls = [group.querySelector("[data-prefix-cache]")!.parentElement!, trigger, group.querySelector("select")!, ...actions]
+      const center = (el: Element) => el.getBoundingClientRect().y + el.getBoundingClientRect().height / 2
+      const rects = controls.map(el => el.getBoundingClientRect())
+      return actions.length === 2 && name.clientWidth > 0 && effort.clientWidth >= effort.scrollWidth
+        && name.getBoundingClientRect().right <= effort.getBoundingClientRect().left
+        && [name, effort, ...controls].every(el => Math.abs(center(el) - center(trigger)) < 1)
+        && rects.every((rect, index) => !index || rect.left >= rects[index - 1].right)
+        && group.scrollWidth <= group.clientWidth
+    })).toBe(true)
+  }
+  expect(patches).toEqual([])
   expect(observation.pageErrors).toEqual([])
 })
 

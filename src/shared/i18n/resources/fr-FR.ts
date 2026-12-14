@@ -22,6 +22,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     home_history: "Reprendre",
     home_draft_hint: "Décrivez une tâche ou collez du contenu…",
     session_task_dag_title: "Carte des tâches",
+    collapse_afd4b783: "Réduire",
+    expand_00bd3960: "Développer",
     session_task_dag_open: "Ouvrir la carte des tâches",
     task_map_find: "Trouver une tâche",
     conversation_focus: "Se concentrer sur la conversation",

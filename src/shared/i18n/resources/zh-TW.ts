@@ -22,6 +22,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     home_history: "繼續對話",
     home_draft_hint: "描述任務，或貼上內容…",
     session_task_dag_title: "任務圖",
+    collapse_afd4b783: "收合",
+    expand_00bd3960: "展開",
     session_task_dag_open: "開啟任務圖",
     task_map_find: "依名稱尋找任務",
     conversation_focus: "專注對話",

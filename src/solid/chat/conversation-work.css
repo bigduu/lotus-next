@@ -1,18 +1,11 @@
 .conversation-work {
-  --progress-color: color-mix(in srgb, var(--activity-tone), #5295f4 72%);
   container-type: inline-size;
   margin: .75rem .875rem .25rem;
   font-size: .8125rem;
   font-variant-numeric: tabular-nums;
 }
-.progress-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .5rem;
-  max-width: 44.5rem;
-}
-.progress-pair:has(> :only-child) { grid-template-columns: minmax(0, 22rem); }
-.conversation-work :is([data-progress-card], .work-context) {
+.conversation-work:not(:has(button)) { display: none; }
+.work-context {
   min-width: 0;
   padding: .25rem;
   border: 1px solid var(--border);
@@ -22,9 +15,7 @@
 }
 .work-context:not(:has(button)) { display: none; }
 .work-context, .conversation-activity { max-width: 44.5rem; }
-.progress-pair:has(section) ~ .work-context,
-.conversation-activity:has(button) + .work-context,
-.progress-pair:has(section) + .conversation-activity { margin-top: .5rem; }
+.conversation-activity:has(button) + .work-context { margin-top: .5rem; }
 .conversation-activity { display: flex; flex-wrap: wrap; gap: .375rem; }
 .conversation-activity:not(:has(button)) { display: none; }
 .conversation-work .conversation-activity button {
@@ -38,7 +29,7 @@
 }
 .conversation-work[data-quiet] .conversation-activity button { background: transparent; border: none; }
 #chat-panel .conversation-activity button:has(.activity-pulse) ~ button .activity-pulse::after { animation: none; }
-.conversation-work button {
+:is(.conversation-work, .progress-preview) button {
   width: 100%;
   min-width: 0;
   display: flex;
@@ -50,7 +41,7 @@
   color: var(--muted-foreground);
   border-radius: .75rem;
 }
-.conversation-work button:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--accent); }
+:is(.conversation-work, [data-composer-progress], .progress-preview) button:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--accent); }
 .conversation-work button:focus-visible { outline: 2px solid var(--ring); }
 .work-context button + button { margin-top: 1px; position: relative; }
 .work-context button + button::before {
@@ -59,32 +50,74 @@
   inset: -1px .75rem auto;
   border-top: 1px solid var(--border);
 }
-.conversation-work svg { width: .875rem; height: .875rem; flex: none; }
-.conversation-work .work-state { max-width: 44%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
+:is(.conversation-work, [data-composer-progress], .progress-preview) svg { width: .875rem; height: .875rem; flex: none; }
+:is(.conversation-work, .progress-preview) .work-state { max-width: 44%; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; }
 .conversation-work .work-label { margin: 0 -.375rem 0 .25rem; }
-.conversation-work .progress-heading {
-  position: relative;
-  padding: .5rem .625rem .875rem;
-  margin-bottom: .375rem;
-  font-weight: 500;
-  font-size: .875rem;
+[data-composer-status]:has([data-composer-progress]) {
+  container: composer-status / inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: .25rem;
 }
-.progress-heading svg:first-child { width: 1rem; height: 1rem; }
-.progress-heading .progress-count, [data-progress-card] .work-state { font-size: .75rem; }
-.progress-track {
-  position: absolute;
-  inset: auto .625rem 0;
-  height: 3px;
-  border-radius: .25rem;
-  overflow: hidden;
-  background: var(--border);
+[data-progress-mount] { min-width: 0; }
+[data-progress-mount]:has([data-composer-progress]) + [data-session-feature-status] {
+  margin: 0;
+  padding-inline: .375rem 0;
 }
-.progress-track span { display: block; height: 100%; transform-origin: left; background: var(--progress-color); }
-.conversation-work .progress-step { padding: .5rem .625rem; gap: .625rem; }
-.progress-step .work-state { margin-left: auto; }
+[data-composer-progress] {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+[data-progress-card], [data-progress-card] button, .progress-count {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+[data-progress-card] + [data-progress-card]::before {
+  content: "";
+  flex: none;
+  height: .875rem;
+  border-inline-start: 1px solid var(--border);
+  margin-inline: .375rem;
+}
+[data-progress-card] button {
+  height: 1.75rem;
+  cursor: pointer;
+  border-radius: .5rem;
+  justify-content: center;
+}
+.progress-heading { gap: .375rem; padding-inline: .5rem .25rem; }
+.progress-title, .progress-count > span { text-overflow: ellipsis; overflow: hidden; }
+.progress-count { gap: .25rem; color: var(--foreground); font-weight: 500; overflow: hidden; }
+.progress-count:not(:has(span)) { flex: none; }
+.progress-toggle { width: 1.75rem; flex: none; }
+.progress-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.progress-preview {
+  width: min(22rem, 100vw - 1.5rem);
+  max-height: 35dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .25rem;
+  border-radius: .875rem;
+  font-size: .8125rem;
+}
+.progress-preview .progress-step { min-height: 2.25rem; padding: .375rem .625rem; border-radius: .625rem; }
+.progress-preview .progress-step:focus-visible { box-shadow: none; outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+@media (forced-colors: active) {
+  .progress-preview .progress-step:focus-visible { outline-color: Highlight; }
+}
+.progress-step .work-state { margin-left: auto; font-size: .75rem; }
 .progress-step:is([data-state=pending], [data-state=queued], [data-state=idle]) svg { scale: .6; opacity: .7; }
 .progress-step:is([data-state=blocked], [data-state=error]) .work-state { color: var(--destructive); }
-.conversation-work[data-quiet] :is([data-progress-card], .work-context) {
+.conversation-work[data-quiet] .work-context {
   padding: 0;
   border: 0;
   box-shadow: none;
@@ -93,26 +126,41 @@
 .conversation-work[data-quiet] .work-context:has(button) { display: flex; flex-wrap: wrap; }
 .conversation-work[data-quiet] .work-context button { width: auto; max-width: 100%; }
 .conversation-work[data-quiet] button { padding: .5rem; gap: .375rem; font-size: .75rem; margin: 0; }
-.conversation-work[data-quiet] :is(.work-label, .work-stats, .progress-track, svg:last-child),
+.conversation-work[data-quiet] :is(.work-label, .work-stats, button > svg:last-child),
 .conversation-work[data-quiet] button::before { display: none; }
-@container (max-width: 28.5rem) {
-  .conversation-work .progress-pair { grid-template-columns: minmax(0, 1fr); }
-}
 @container (max-width: 26rem) {
   .conversation-work .work-label { display: none; }
+}
+@container composer-status (max-width: 40rem) {
+  [data-session-feature-status] { flex: none; }
+  [data-session-feature-trigger] span > span { width: 0; }
+  [data-session-feature-trigger] span { gap: 0; }
+}
+@container composer-status (max-width: 28rem) {
+  [data-composer-progress]:has(section + section) .progress-title { display: none; }
+  .progress-heading { gap: .25rem; padding-inline: .25rem; }
+  [data-progress-card] + [data-progress-card]::before { margin-inline: .125rem; }
+}
+@container composer-status (max-width: 23rem) {
+  .progress-title, .progress-count > span { display: none; }
+  .progress-count { word-spacing: -.15rem; }
+  [data-session-feature-status] [data-session-feature-trigger] { gap: .25rem; padding-inline: .25rem; }
+  [data-session-feature-trigger] > svg { display: none; }
 }
 @container (max-width: 18rem) {
   .conversation-work .work-stats { display: none; }
 }
-#chat-panels:has(.conversation-work .activity-pulse) #sidebar-panel .activity-pulse::after,
+#chat-panels:has(:is(.conversation-work, [data-composer-progress]) .activity-pulse) #sidebar-panel .activity-pulse::after,
 #chat-panel [data-progress-card]:has([aria-expanded=true]) .activity-pulse::after,
-#chat-panel .progress-step + .progress-step .activity-pulse::after { animation: none; }
+.progress-preview .progress-step + .progress-step .activity-pulse::after { animation: none; }
 @media (prefers-reduced-motion: no-preference) {
-  body:not([data-vdi-safe=true]) .conversation-work button { transition: background-color var(--motion-normal) var(--motion-ease); }
-  body:not([data-vdi-safe=true]) .progress-track span { transition: transform .32s var(--motion-ease); }
-  body:not([data-vdi-safe=true]) .progress-heading svg:last-of-type { transition: transform var(--motion-fast) var(--motion-ease); }
-  .progress-heading:hover svg:last-of-type { transform: translateX(2px); }
+  body:not([data-vdi-safe=true]) :is(.conversation-work, [data-composer-progress], .progress-preview) button {
+    transition: background-color var(--motion-normal) var(--motion-ease);
+  }
+  body:not([data-vdi-safe=true]) .progress-toggle svg { transition: transform var(--motion-normal) var(--motion-ease); }
 }
 @media (pointer: coarse) {
-  .conversation-work button { min-height: 2.75rem; }
+  :is(.conversation-work, .progress-preview) button { min-height: 2.75rem; }
+  [data-progress-card] button { height: 2.25rem; }
+  .progress-toggle { width: 2.25rem; }
 }

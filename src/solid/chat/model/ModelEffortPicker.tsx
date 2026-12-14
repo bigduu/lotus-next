@@ -168,16 +168,14 @@ export function ModelEffortPicker(props: {
         aria-describedby={providerDescription() ? `${pickerId}-provider` : undefined}
         title={selectionLabel()} aria-disabled={!open() && triggerDisabled() ? "true" : undefined}
         class={cn("model-effort-trigger aria-disabled:cursor-not-allowed aria-disabled:opacity-50", composerControlClassName, "gap-1 px-1")}>
-        {/* Let effort take a second 16px line inside the 32px control before shortening the model.
-            If the identifier still cannot fit, wrap its namespace out of the visible line first. */}
-        <span class="flex min-w-0 flex-wrap items-center gap-x-1">
-          <span class="flex h-4 min-w-0 overflow-hidden text-left leading-4"
-            style={{ "flex-wrap": "wrap-reverse", "align-content": "flex-end" }}>
-            <Show when={nameStart()}><span class="shrink-0">{modelText().slice(0, nameStart())}</span></Show>
-            <span data-model-name class="max-w-full truncate">{modelText().slice(nameStart())}</span>
-          </span>
-          <span class="effort-trigger-label shrink-0 truncate text-xs">{currentLabel()}</span>
+        {/* Reserve one line for effort. Let only the namespace leave the visible
+            line before truncating the model. The title and accessible name stay complete. */}
+        <span class="flex h-4 min-w-0 justify-end overflow-hidden text-left leading-4"
+          style={{ "flex-wrap": "wrap-reverse", "align-content": "flex-end", "font-size": "clamp(.75rem, 3.1vw, .875rem)" }}>
+          <Show when={nameStart()}><span class="shrink-0">{modelText().slice(0, nameStart())}</span></Show>
+          <span data-model-name class="max-w-full truncate">{modelText().slice(nameStart())}</span>
         </span>
+        <span class="effort-trigger-label shrink-0 truncate text-xs">{currentLabel()}</span>
         <Show when={providerDescription()}><span id={`${pickerId}-provider`} class="sr-only">{providerDescription()}</span></Show>
         <ChevronDown class="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
       </PopoverTrigger>

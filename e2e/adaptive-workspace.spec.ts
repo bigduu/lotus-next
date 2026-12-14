@@ -26,11 +26,15 @@ async function prepare(page: Page) {
   await page.goto(standaloneScenario.entryUrl)
   const summary = page.getByRole("group", { name: "Session progress" })
   const map = summary.getByRole("button", { name: "Open task map" })
-  await expect(summary.locator('[data-progress-task="test"]')).toContainText("Check the menu")
+  await summary.locator(".progress-toggle").click()
+  await expect(page.locator('[data-progress-task="test"]')).toContainText("Check the menu")
+  await page.keyboard.press("Escape")
+  const bar = (await summary.boundingBox())!, surface = (await page.locator("[data-composer-surface]").boundingBox())!
+  expect(bar.x + bar.width / 2).toBeCloseTo(surface.x + surface.width / 2, 0)
   const editor = page.locator("#lotus-message-input")
   await editor.fill("Keep this draft")
   return { editor, map, panel: page.locator("#right-workbench"), observation,
-    files: summary.getByRole("button").filter({ hasText: "1 file" }) }
+    files: page.locator(".work-context").getByRole("button").filter({ hasText: "1 file" }) }
 }
 
 test("conversation actions share space and restore focus, selection and the draft", async ({ page }, info) => {
