@@ -162,11 +162,12 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
   const restricted = (id: string) => {
     const item = chat.currentChat
     const managed = appStore.getState().managedHistoryBindings?.[id]
-    return !item || item.id !== id || item.kind === "child" || Boolean(item.parentSessionId)
+    return !item || item.id !== id || item.localTextChat || item.kind === "child" || Boolean(item.parentSessionId)
       || isDefaultSupervisor(item) || Boolean(managed || options.extraSessionRestricted?.())
   }
   const loopContextUnavailable = (id: string | null) => {
     if (!id) return uiText("session_loop_open_session")
+    if (chat.currentChat?.localTextChat) return uiText("local_chat_action_unavailable")
     return restricted(id) ? uiText("session_loop_ordinary_only") : null
   }
   const needsIdle = () => options.running() || chat.currentChat?.lastRunStatus === "suspended"
@@ -277,6 +278,10 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
   const executeGoal = (draft: Draft, command: GoalCommand): Result => {
     const origin = scope()
     const id = origin.sessionId
+    if (chat.currentChat?.localTextChat) {
+      report(uiText("local_chat_action_unavailable"))
+      return "handled"
+    }
     const resume = command.action === "resume"
     if (resume && (!id || hasExtras() || restricted(id))) {
       report(uiText("goal_resume_chat_only"), true)
@@ -412,7 +417,7 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     get compactUnavailable() { return compaction.unavailable() },
     get compactPending() { return compaction.pending() },
     handleCompact,
-    get canOpenGoal() { return Boolean(chat.currentSessionId && options.openGoal) },
+    get canOpenGoal() { return Boolean(chat.currentSessionId && !chat.currentChat?.localTextChat && options.openGoal) },
     get canOpenWorkflowRuns() { return Boolean(chat.currentSessionId && options.openWorkflowRuns) },
     get canOpenSideChat() { return Boolean(options.openSideChat?.()) },
     get loopMenuUnavailable() { return loopContextUnavailable(scope().sessionId) },
@@ -483,7 +488,7 @@ export function createComposerCommands(options: ComposerCommandsOptions) {
     pickCompact() { setNotice(null); void compaction.request(appStore.getState().getInputState(draftKey()), true) },
     openGoal() {
       const origin = scope()
-      if (!origin.sessionId || !options.openGoal) return
+      if (!origin.sessionId || chat.currentChat?.localTextChat || !options.openGoal) return
       const draft = appStore.getState().getInputState(origin.key)
       if (!draft.content.startsWith("/")) return
       options.openGoal(origin.sessionId)

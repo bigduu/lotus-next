@@ -69,6 +69,7 @@ export function createManualCompaction(options: {
     const id = scope().id
     const chat = options.chat.currentChat
     if (!id) return text("compact_open_session")
+    if (chat?.localTextChat) return text("local_chat_action_unavailable")
     if (options.restricted(id)) return text("compact_root_only")
     if (options.blocked(id) || fence() === "clear") return text("compact_session_unavailable")
     if (options.waiting() || pending() || chat?.isRunning || (chat?.runningChildCount ?? 0) > 0 ||

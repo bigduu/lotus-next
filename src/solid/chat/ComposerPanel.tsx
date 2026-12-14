@@ -198,7 +198,8 @@ export function ComposerPanel(props: {
   const [focusWorktreeRoot, setFocusWorktreeRoot] = createSignal(false)
   const [worktreeNotice, setWorktreeNotice] = createSignal<{ message: string; isCurrent: () => boolean } | null>(null)
   const queue = props.guidanceQueue
-  const queuedSend = () => !props.semantic && Boolean(props.chat.currentSessionId && (running() || queue.hasUnconfirmed))
+  const localText = () => props.chat.currentChat?.localTextChat === true || props.rootAuthority.localText
+  const queuedSend = () => !props.semantic && Boolean(queue.sessionId && (running() || queue.hasUnconfirmed))
   const awaitingInteraction = () => Boolean(props.chat.pendingQuestion || props.chat.pendingApproval)
   const incompatible = () => props.chat.executionCompatibility.blocked || isSessionExecutionBlocked(props.chat.currentSessionId)
   const interactionBlocked = () => awaitingInteraction() || incompatible()
@@ -227,6 +228,7 @@ export function ComposerPanel(props: {
   createEffect(() => [draftKey(), props.pageVisible !== false && models.modelError !== null] as const,
     ([, active]) => { props.onModelFailureChange?.(active) })
   const submissionUnavailable = () => props.setupNeedsModel || interactionBlocked() || models.busy ||
+    (!props.semantic && running() && !queue.sessionId) ||
     (props.semantic && (!props.canSendIngress || props.ingress.busy || props.ingress.activationPending))
   const blocked = () => submissionUnavailable() || models.rootAdmissionBlocked
   const inputId = untrack(() => props.inputId) ?? createUniqueId()
@@ -586,7 +588,7 @@ export function ComposerPanel(props: {
         </p>}
       </Show>
       <ContextCompressionNotice feedback={props.pageVisible === false ? null : props.chat.contextCompression}
-        sessionId={props.pageVisible !== false && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
+        sessionId={props.pageVisible !== false && !localText() && props.chat.currentChat?.kind === "root" ? props.chat.currentSessionId : null}
         manualPending={commands.compactPending} runActive={running()} />
       <Show when={props.pageVisible !== false}>
         <Show when={worktreeNotice()?.isCurrent() && worktreeNotice()} keyed>
@@ -605,7 +607,7 @@ export function ComposerPanel(props: {
           onRefresh={() => { if (!rootControlsBlocked()) void liveRetry.refresh() }} />
       </Show>
       <Show when={!props.semantic}>
-        <GuidanceQueueControls sessionId={props.chat.currentSessionId} queue={queue} onPreview={props.onPreviewImage} />
+        <GuidanceQueueControls sessionId={queue.sessionId} queue={queue} onPreview={props.onPreviewImage} />
       </Show>
       <Show when={props.semantic && props.reference}>
         {(reference) => <div class="mx-2 mb-2 flex items-center gap-2 text-xs" data-testid="ticket-reference">
@@ -729,7 +731,13 @@ export function ComposerPanel(props: {
             style={{ flex: !draftKey() ? "0 0 auto" : compactToolbar() ? "1 0 auto" : "1 1 auto" }}>
             <Show when={!draftKey()}>{toolsMenu()}</Show>
             <Show when={props.chat.currentSessionId} keyed fallback={<NewSessionPermissionControl />}>
-              {(id) => <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />}
+              {(id) => <Show when={!localText()} fallback={
+                <span class="px-2 text-xs text-muted-foreground" title={text("local_chat_permissions_help")}>
+                  {text("local_chat_permissions_fixed")}
+                </span>
+              }>
+                <PermissionModeControl sessionId={id} title={props.chat.currentChat?.title || id} />
+              </Show>}
             </Show>
             <Show when={props.chat.currentSessionId ? draftIdentity() : null} keyed>
               {(entry) => {
