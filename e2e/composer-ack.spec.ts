@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { openHomeTool, expectComposerText } from "./support/composer.js"
+import { openHomeTool, expectComposerText, reviewPrefill } from "./support/composer.js"
 
 const id = "all-surface-session"
 const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
@@ -183,7 +183,13 @@ test("retains a refused new-chat draft, image and template and returns focus for
   const editor = input(page)
   await openHomeTool(page, "任务模板")
   await page.getByTestId("home-dashboard").getByRole("button", { name: /^代码评审/ }).click()
-  await editor.fill(raw)
+  await expectComposerText(editor, reviewPrefill)
+  // ProseMirror can restore its caret between fill's DOM selection and insert.
+  // Use the editor's Select All command so its own selection is updated too.
+  await editor.press("ControlOrMeta+a")
+  expect(await editor.evaluate(element => element.ownerDocument.getSelection()?.toString())).toBe(reviewPrefill)
+  await page.keyboard.insertText(raw)
+  await expectComposerText(editor, raw)
   await pickImage(page, "pending.png")
   await expect(draftImage(page, "pending.png")).toBeVisible()
   try {
