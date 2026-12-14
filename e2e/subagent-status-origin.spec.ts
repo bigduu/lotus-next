@@ -162,6 +162,67 @@ test("conversation progress follows live work and opens only the chosen task or 
   expect(state.observation.pageErrors).toEqual([])
 })
 
+test("the running toolbar and progress controls stay aligned as the workbench opens", async ({ page }, info) => {
+  test.skip(!info.project.name.startsWith("desktop"), "docked workbench")
+  await page.setViewportSize({ width: 2056, height: 1000 })
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  const state = await fixture(page)
+  const model = "auto/long-provider/deepseek-flash"
+  Object.assign(state.rows[0]!, {
+    model, model_ref: { provider: "fixture-provider", model },
+    token_usage: {
+      system_tokens: 10000, summary_tokens: 0, window_tokens: 310000, total_tokens: 320000,
+      max_context_tokens: 1000000, budget_limit: 950000, truncation_occurred: false, segments_removed: 0,
+      provider_prompt_usage: { input_tokens: 320000, cache_creation_input_tokens: 0, cache_read_input_tokens: 320000 },
+    },
+  })
+  await page.route("**/api/v1/sessions/" + rootId, route =>
+    route.fulfill({ json: { session: state.rows[0] }, headers: { ETag: '"1"' } }))
+  await page.goto(standaloneScenario.entryUrl)
+  const column = page.locator("[data-composer-column]").first()
+  const progress = column.locator("[data-progress-card=agents]")
+  const heading = progress.locator(".progress-heading")
+  const toggle = progress.locator(".progress-toggle")
+  await expect(column.locator("[data-progress-card]")).toHaveCount(1)
+  await expect(column.getByTestId("model-effort-picker")).toHaveAttribute("title", /auto\/long-provider\/deepseek-flash/)
+  await expect(column.locator("[data-prefix-cache]")).toBeVisible()
+  const surface = column.locator("[data-composer-surface]")
+  const initial = (await surface.boundingBox())!
+  const background = () => progress.evaluate(el => getComputedStyle(el).backgroundColor)
+  const idle = await background()
+  for (const open of [false, true]) {
+    if (open) await heading.click()
+    await expect(heading).toHaveAttribute("aria-expanded", String(open))
+    await expect(toggle).toHaveAttribute("aria-expanded", "false")
+    await expect.poll(() => column.evaluate(el => {
+      const rect = (selector: string) => el.querySelector(selector)!.getBoundingClientRect()
+      const card = rect("[data-progress-card]")
+      const input = rect("[data-composer-surface]")
+      const name = rect("[data-model-name]")
+      const cache = rect("[data-prefix-cache]")
+      const timing = rect(".composer-delivery select")
+      const picker = rect("[data-testid=model-effort-picker]")
+      return {
+        centered: Math.abs(card.x + card.width / 2 - input.x - input.width / 2) < 1,
+        adjacent: name.left >= cache.right && name.left - cache.right <= 24,
+        aligned: timing.height === picker.height && rect("[data-composer-toolbar]").height === timing.height,
+      }
+    })).toEqual({ centered: true, adjacent: true, aligned: true })
+  }
+  await expect.poll(background).not.toBe(idle)
+  expect((await surface.boundingBox())!.height).toBe(initial.height)
+  await toggle.click()
+  await expect(column.locator(".progress-toggle")).toHaveAttribute("aria-expanded", "true")
+  await expect(page.locator("[data-progress-preview=agents]")).toBeVisible()
+  await expect(heading).toHaveAttribute("aria-expanded", "true")
+  await page.keyboard.press("Escape")
+  await column.evaluate(el => { el.style.maxWidth = "600px" })
+  await expect(column.locator("[data-prefix-cache]")).toBeHidden()
+  await expect(column.locator(".composer-delivery select")).toBeVisible()
+  await expect.poll(async () => (await surface.boundingBox())!.height).toBe(initial.height)
+  expect(state.observation.pageErrors).toEqual([])
+})
+
 test("task and agent progress stays centered in one line while previews float above the editor", async ({ page }) => {
   const state = await fixture(page)
   const items = [

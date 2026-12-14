@@ -65,28 +65,11 @@
   margin: 0;
   padding-inline: .375rem 0;
 }
-[data-composer-progress] {
-  display: flex;
-  align-items: center;
-  width: fit-content;
-  max-width: 100%;
-  margin-inline: auto;
-  font-size: .75rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
-}
 [data-progress-card], [data-progress-card] button, .progress-count {
   display: flex;
   align-items: center;
   min-width: 0;
   white-space: nowrap;
-}
-[data-progress-card] + [data-progress-card]::before {
-  content: "";
-  flex: none;
-  height: .875rem;
-  border-inline-start: 1px solid var(--border);
-  margin-inline: .375rem;
 }
 [data-progress-card] button {
   height: 1.75rem;
@@ -94,11 +77,12 @@
   border-radius: .5rem;
   justify-content: center;
 }
-.progress-heading { gap: .375rem; padding-inline: .5rem .25rem; }
+.progress-heading { gap: .375rem; padding-inline: .625rem .25rem; }
 .progress-title, .progress-count > span { text-overflow: ellipsis; overflow: hidden; }
 .progress-count { gap: .25rem; color: var(--foreground); font-weight: 500; overflow: hidden; }
 .progress-count:not(:has(span)) { flex: none; }
 .progress-toggle { width: 1.75rem; flex: none; }
+.progress-heading[aria-expanded=true] > svg:first-child { color: var(--primary); }
 .progress-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 .progress-preview {
   width: min(22rem, 100vw - 1.5rem);
@@ -139,7 +123,6 @@
 @container composer-status (max-width: 28rem) {
   [data-composer-progress]:has(section + section) .progress-title { display: none; }
   .progress-heading { gap: .25rem; padding-inline: .25rem; }
-  [data-progress-card] + [data-progress-card]::before { margin-inline: .125rem; }
 }
 @container composer-status (max-width: 23rem) {
   .progress-title, .progress-count > span { display: none; }
@@ -154,6 +137,7 @@
 #chat-panel [data-progress-card]:has([aria-expanded=true]) .activity-pulse::after,
 .progress-preview .progress-step + .progress-step .activity-pulse::after { animation: none; }
 @media (prefers-reduced-motion: no-preference) {
+  body:not([data-vdi-safe=true]) [data-progress-card],
   body:not([data-vdi-safe=true]) :is(.conversation-work, [data-composer-progress], .progress-preview) button {
     transition: background-color var(--motion-normal) var(--motion-ease);
   }
