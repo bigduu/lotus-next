@@ -183,6 +183,7 @@ test("task and agent previews collapse independently, keep live counts and retai
   await expect(agentToggle).toHaveAccessibleName("展开 · 子代理")
   await expect(agentToggle).toHaveAttribute("aria-expanded", "false")
   await expect(agents.locator(".progress-heading")).toContainText("失败")
+  await expect(agents.locator(".progress-heading")).toHaveAccessibleDescription("已完成 1 / 3 · 失败")
   await expect(agents.locator(".progress-step").first()).toBeHidden()
   await expect(tasks.locator(".progress-step").first()).toBeVisible()
   await expect(panel).toBeHidden()
@@ -204,8 +205,34 @@ test("task and agent previews collapse independently, keep live counts and retai
   await expect(taskToggle).toHaveAttribute("aria-expanded", "false")
   await agentToggle.click()
   await expect(agents.locator(".progress-step").first()).toBeVisible()
+  await expect(agents.locator(".progress-heading")).toHaveAccessibleDescription("已完成 1 / 3")
   await expect(tasks.locator(".progress-step").first()).toBeHidden()
   await expect(input).toHaveText("Keep this draft")
+  expect(state.observation.pageErrors).toEqual([])
+})
+
+test("folded tasks announce activity and blockers without reopening on updates", async ({ page }) => {
+  const state = await fixture(page)
+  const items = [
+    { id: "edit", description: "Check the menu", status: "in_progress", notes: "", depends_on: [] },
+    { id: "review", description: "Review", status: "pending", notes: "", depends_on: [] },
+  ]
+  await page.route("**/api/v1/task/" + rootId, route => route.fulfill({ json: { session_id: rootId, items, version: 1 } }))
+  await page.goto(standaloneScenario.entryUrl)
+  const tasks = page.locator("[data-progress-card=tasks]")
+  const toggle = tasks.locator(".progress-toggle")
+  const heading = tasks.locator(".progress-heading")
+  await expect.poll(() => state.channels.has("agent." + rootId)).toBe(true)
+  await toggle.click()
+  await expect(heading).toHaveAccessibleDescription("已完成 0 / 2 · 进行中")
+  await expect(heading.locator(".activity-pulse")).toBeVisible()
+  state.emit({ type: "task_list_item_progress", session_id: rootId, item_id: "review", status: "blocked", version: 2, tool_calls_count: 1 })
+  await expect(heading).toHaveAccessibleDescription("已完成 0 / 2 · 受阻")
+  await expect(heading).toContainText("受阻")
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  state.emit({ type: "task_list_item_progress", session_id: rootId, item_id: "edit", status: "completed", version: 3, tool_calls_count: 1 })
+  await expect(heading).toHaveAccessibleDescription("已完成 1 / 2 · 受阻")
+  await expect(tasks.locator(".progress-step").first()).toBeHidden()
   expect(state.observation.pageErrors).toEqual([])
 })
 

@@ -31,13 +31,22 @@ function ProgressCard(props: {
   const [reading, setReading] = createSignal(false)
   const complete = () => !props.unconfirmed && props.progress.completed === props.progress.total
   const expanded = () => props.progress.rows.length > 0 && (preference() ?? (!complete() || reading()))
-  const attention = () => props.progress.rows.find(row => row.status === "error" || row.status === "blocked")
-  const running = () => props.progress.rows.some(row => row.status === "running" || row.status === "in_progress")
+  const foldedStatus = createMemo(() => {
+    if (props.unconfirmed || expanded()) return
+    const rows = props.progress.rows
+    const warning = rows.find(row => row.status === "error" || row.status === "blocked")
+    const item = warning ?? rows.find(row => row.status === "running" || row.status === "in_progress")
+    return item && { warning: Boolean(warning), label: text(progressLabel[item.status]) }
+  })
   const title = () => text(tasks ? "session_task_dag_title" : "conversation_agents")
   const toggle = () => text(expanded() ? "collapse_afd4b783" : "expand_00bd3960") + " · " + title()
   const action = () => text(tasks ? "session_task_dag_open" : "open_subagent_tree")
-  const summary = () => props.unconfirmed ? props.progress.total + " · " + text("session_activity_unconfirmed") :
-    text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
+  const summary = () => {
+    if (props.unconfirmed) return props.progress.total + " · " + text("session_activity_unconfirmed")
+    const count = text("session_task_dag_progress", { completed: props.progress.completed, total: props.progress.total })
+    const status = foldedStatus()
+    return status ? count + " · " + status.label : count
+  }
   return (
     <section role="group" data-progress-card={tasks ? "tasks" : "agents"} aria-label={title()}>
       <div class="progress-header">
@@ -57,11 +66,11 @@ function ProgressCard(props: {
           <Show when={!props.unconfirmed} fallback={
             <span class="work-state">{props.progress.total} · {text("plugin_connection_unknown")}</span>
           }>
-            <Show when={!expanded()}>
-              <Show when={attention()} fallback={<Show when={running()}><span class="activity-pulse" aria-hidden="true" /></Show>}>
-                {row => <span class="work-state text-destructive">{text(progressLabel[row().status])}</span>}
+            <Show when={foldedStatus()}>{status =>
+              <Show when={status().warning} fallback={<span class="activity-pulse" aria-hidden="true" />}>
+                <span class="work-state text-destructive">{status().label}</span>
               </Show>
-            </Show>
+            }</Show>
             <span class="progress-track" aria-hidden="true">
               <span style={{ transform: "scaleX(" + props.progress.completed / props.progress.total + ")" }} />
             </span>
