@@ -48,7 +48,8 @@ function ProgressItem(props: {
     return activity ? count + " · " + activity.label : count
   }
   return (
-    <section role="group" data-progress-card={tasks ? "tasks" : "agents"} aria-label={title()}>
+    <section role="group" data-progress-card={tasks ? "tasks" : "agents"} aria-label={title()}
+      class={props.open ? "rounded-lg bg-accent text-accent-foreground" : "rounded-lg bg-card"}>
       <button type="button" class="progress-heading" aria-label={action()} title={action() + " · " + summary()}
         aria-description={summary()} aria-expanded={props.open ? "true" : "false"}
         onClick={event => props.onOpen(props.target, event)}>
@@ -137,7 +138,8 @@ export function ConversationWork(props: ConversationActivityProps & {
   return <>
     <Show when={tasks().total || agents().total ? props.progressMount : undefined} keyed>{mount =>
       <Portal mount={mount}>
-        <div data-composer-progress="" role="group" aria-label={text("conversation_work")}>
+        <div data-composer-progress="" role="group" aria-label={text("conversation_work")}
+          class="mx-auto flex w-fit max-w-full items-center gap-1 text-xs tabular-nums text-muted-foreground">
           <Show when={tasks().total}>
             <ProgressItem target="task-dag" progress={tasks()} unconfirmed={props.unconfirmed}
               open={props.activeTab === "task-dag"} onOpen={props.onOpen} />

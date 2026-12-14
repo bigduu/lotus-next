@@ -107,6 +107,9 @@ export function ComposerPanel(props: {
   let progressMount: HTMLDivElement | undefined
   let surface!: HTMLDivElement
   const [columnWidth, setColumnWidth] = createSignal(0)
+  // A running turn also needs room for timing and Stop. Fold the delivery
+  // labels together before the expanded tools push Send onto a second row.
+  const compactDelivery = () => columnWidth() < 768
   const compactToolbar = () => columnWidth() > 0 && columnWidth() < 600
   const [moreOpen, setMoreOpen] = createSignal(false)
   const [moreLayer, setMoreLayer] = createSignal<HTMLDivElement | undefined>(undefined, { ownedWrite: true })
@@ -783,12 +786,12 @@ export function ComposerPanel(props: {
             </Show>
           </div>
           <div class="composer-delivery ml-auto flex min-w-0 max-w-full items-center justify-end gap-1">
-            <ContextUsageRing compact={columnWidth() < (queuedSend() ? 540 : 460)} usage={usage()} onClick={() => {
+            <ContextUsageRing compact={queuedSend() ? compactDelivery() : columnWidth() < 460} usage={usage()} onClick={() => {
               const id = props.chat.currentSessionId
               if (id) props.onOpenUsage(id)
             }} />
             <ComposerModelControls controls={models} onRestoreFocus={focusEditor} />
-            <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactToolbar()} disabled={blocked() || submitting()} /></Show>
+            <Show when={queuedSend() && !loopDraft()}><GuidanceTimingControl queue={queue} compact={compactDelivery()} disabled={blocked() || submitting()} /></Show>
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
                 aria-label={text(monitoredCommand() ? "stop_background_command" : "stop_generation_9ad0aac3")}

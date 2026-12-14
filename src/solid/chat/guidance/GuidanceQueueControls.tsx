@@ -1,4 +1,4 @@
-import { Clock3 } from "@lucide/solid"
+import { ChevronDown, Clock3 } from "@lucide/solid"
 import { createMemo, For, Show } from "solid-js"
 import { guidanceService, type PendingGuidance } from "@services/chat/guidance"
 import { createUiText } from "../../shell/uiText"
@@ -15,8 +15,10 @@ export function GuidanceTimingControl(props: {
   const text = createUiText()
   const timing = () => text(props.queue.mode === "after_run" ? "after_run_81638e07" : "after_tool_call_252b019e")
   return (
-    <div class="relative h-8 shrink-0" style={{ width: props.compact ? "32px" : "96px" }}>
-      <Show when={props.compact}>
+    <div class="relative h-8 shrink-0 text-muted-foreground">
+      <Show when={props.compact} fallback={
+        <ChevronDown aria-hidden="true" class="pointer-events-none absolute right-1 top-1/2 size-3 -translate-y-1/2" />
+      }>
         <Clock3 aria-hidden="true" class="pointer-events-none absolute left-2 top-2 size-4 text-muted-foreground" />
       </Show>
       <select aria-label={`${text("send_timing_22388dde")} · ${timing()}`} value={props.queue.mode} disabled={props.disabled || props.queue.busy}
@@ -26,8 +28,9 @@ export function GuidanceTimingControl(props: {
         }}
         title={props.queue.mode === "after_run" ? text("send_when_the_run_finishes_1525b79a")
           : text("send_after_the_current_tool_call_before_the_next_model__ce3a9c75")}
-        class="h-full w-full rounded-md border-0 bg-transparent text-sm text-muted-foreground"
-        style={{ appearance: props.compact ? "none" : "auto", color: props.compact ? "transparent" : undefined }}>
+        class="h-full cursor-pointer rounded-md border-0 bg-transparent text-sm hover:bg-accent disabled:cursor-not-allowed"
+        style={{ appearance: "none", "padding-inline": props.compact ? "0" : ".25rem 1.25rem",
+          width: props.compact ? "2rem" : undefined, color: props.compact ? "transparent" : undefined }}>
         <option class="text-foreground" value="after_round">{text("after_tool_call_252b019e")}</option>
         <option class="text-foreground" value="after_run">{text("after_run_81638e07")}</option>
       </select>
