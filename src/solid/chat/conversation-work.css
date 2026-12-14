@@ -14,7 +14,6 @@
   background: color-mix(in srgb, var(--card) 48%, var(--background));
 }
 .work-context:not(:has(button)) { display: none; }
-.work-context, .conversation-activity { max-width: 44.5rem; }
 .conversation-activity:has(button) + .work-context { margin-top: .5rem; }
 .conversation-activity { display: flex; flex-wrap: wrap; gap: .375rem; }
 .conversation-activity:not(:has(button)) { display: none; }
