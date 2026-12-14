@@ -26,7 +26,8 @@ function session(id: string, title: string, running: boolean) {
   }
 }
 
-async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks, compactionStatus }: {
+async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks, compactionStatus, history = false }: {
+  history?: boolean
   compactionStatus?: () => Promise<object>
   multipleSessions?: boolean
   running?: boolean
@@ -94,7 +95,7 @@ async function prepare(page: Page, info: TestInfo, { multipleSessions = false, r
       const selected = url.searchParams.get("kind") === "child" ? [] : sessions
       return route.fulfill({ json: {
         sessions: selected, total: selected.length, limit: 200, offset: 0,
-        features: compactionStatus ? ["session_compaction_status"] : undefined,
+        features: history ? ["session_compaction_history"] : compactionStatus ? ["session_compaction_status"] : undefined,
       } })
     }
     const selected = sessions.find(({ id }) => path === `/api/v1/sessions/${id}`)
@@ -881,4 +882,52 @@ test("terminal failure while the HTTP status endpoint is slow", async ({ page },
   release()
   await expect(f.notice).toHaveText(f.copy("context_compression_notice_empty_summary"))
   await expect(f.notice.locator(".lucide-loader-circle")).toHaveCount(0)
+})
+
+test("summary history edits preserve the composer and use a fresh revision", async ({ page }, info) => {
+  const f = await prepare(page, info, { running: false, history: true })
+  let content = "Release pending review"
+  let revision = "initial"
+  let reads = 0
+  await page.route("**/api/v1/sessions/" + primary + "/compact/history", async route => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ revision, action: "edit", content: "Review complete" })
+      revision = "revised"
+      content = "Review complete"
+      return route.fulfill({ json: { session_id: primary, status: "updated" } })
+    }
+    reads++
+    return route.fulfill({ json: {
+      session_id: primary, revision, current: { content, tokens: 10, updated_at: at },
+      capabilities: { pin: true, edit: true, reopen: true, rebuild: true },
+      versions: [], sources: [{ id: "msg-1", role: "user", preview: "Wait for review.", truncated: false, pinned: false, can_pin: true, event: "event-1" }],
+      events: [{ id: "event-1", strategy: "summary", created_at: at, first: "msg-1", last: "msg-9", messages: 9,
+        source_tokens: 3500, summary_tokens: 10, latency_ms: 1300, parts: [
+          { first: "msg-1", last: "msg-5", tokens: 2500, reused: true, key: "part-1" },
+          { first: "msg-6", last: "msg-9", tokens: 1000, reused: false, key: "part-2" },
+        ] }],
+    } })
+  })
+  const composer = page.getByRole("textbox", { name: f.phone ? "消息" : "Messages", exact: true }).first()
+  await composer.fill("unsent draft")
+  await page.getByRole("button", { name: f.copy("open_side_panel_732ea38b"), exact: true }).click()
+  await page.getByRole("button", { name: f.copy("inspector_fc48a7f2") + " " + f.copy("view_current_session_ea4cbea5"), exact: true }).click()
+  const panel = page.locator("[data-summary-history]")
+  expect(reads).toBe(0)
+  await panel.locator(":scope > summary").click()
+  await expect(panel).toContainText(f.copy("summary_history_reused"))
+  await expect(panel).toContainText(f.copy("summary_history_generated"))
+  await panel.getByText(f.copy("summary_history_sources"), { exact: true }).click()
+  await expect(panel.getByText("Wait for review.")).toBeVisible()
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
+  await page.screenshot({ path: info.outputPath("history.png") })
+  await panel.getByRole("button", { name: f.copy("summary_history_edit") }).click()
+  await panel.getByRole("textbox").fill("Review complete")
+  await panel.getByRole("button", { name: f.copy("save_a3030bf8") }).click()
+  await expect(panel.getByText("Review complete")).toBeVisible()
+  await expect(panel.getByText(f.copy("summary_history_unsaved"))).toHaveCount(0)
+  expect(reads).toBe(2)
+  await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("unsent draft")
 })

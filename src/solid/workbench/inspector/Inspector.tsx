@@ -19,6 +19,7 @@ import { GoalSection } from "./GoalSection"
 import type { SessionFeaturePage, SessionFeatureTools } from "../../chat/status/sessionFeatures"
 import { Organization, type OrganizationActions } from "./Organization"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
+import { CompactionHistoryPanel } from "./CompactionHistoryPanel"
 import { SessionMetricsDetails } from "./SessionMetricsDetails"
 import "./inspector.css"
 import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDetails"
@@ -241,6 +242,9 @@ function InspectorContent(props: InspectorProps) {
       <Show when={sessionId()}>{(id) => (
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
+      <Show when={!isSupervisor() && sessionId()} keyed>
+        {(id) => <CompactionHistoryPanel sessionId={id} running={runActive() || chat()?.isRunning === true} />}
+      </Show>
       <details class="inspector-row">
         <summary class="cursor-pointer select-none text-xs font-medium text-muted-foreground"><SlidersHorizontal aria-hidden="true" />{text("advanced_details_d305be8b")}</summary>
         <div class="mt-3 space-y-3">

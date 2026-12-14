@@ -82,3 +82,22 @@ it.each([-1, 1.5, "2", null, Number.MAX_SAFE_INTEGER + 1])("ignores invalid reus
   mock.getOnce.mockResolvedValue({ ...observation, active: { ...observation.active, reused_parts } })
   await expect(agentClient.getSessionCompactionStatus(sessionId)).resolves.toEqual(observation)
 })
+
+it("reads scoped history without caching and rejects wrong-session or malformed capabilities", async () => {
+  const signal = new AbortController().signal
+  const history = { session_id: sessionId, revision: "v1", current: null, events: [], versions: [], sources: [], capabilities: { edit: false } }
+  mock.getOnce.mockResolvedValueOnce(history).mockResolvedValueOnce({ ...history, session_id: "another" })
+    .mockResolvedValueOnce({ ...history, capabilities: { edit: "true" } })
+  await expect(agentClient.getCompactionHistory(sessionId, signal)).resolves.toEqual(history)
+  expect(mock.getOnce).toHaveBeenCalledWith("sessions/fixture%2Fsession/compact/history", { signal, cache: "no-store" })
+  await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
+  await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
+})
+
+it("does not replay stale recovery operations or accept a mismatched response", async () => {
+  mock.postOnce.mockResolvedValue({ session_id: "other", status: "updated" })
+  const action = { action: "restore", version: 1 } as const
+  await expect(agentClient.changeCompactionHistory(sessionId, "v1", action)).rejects.toThrow(/receipt/)
+  expect(mock.postOnce).toHaveBeenCalledOnce()
+  expect(mock.postOnce.mock.calls[0].slice(0, 2)).toEqual(["sessions/fixture%2Fsession/compact/history", { ...action, revision: "v1" }])
+})

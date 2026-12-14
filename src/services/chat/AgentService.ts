@@ -222,6 +222,49 @@ const nonnegativeFinite = (value: unknown): value is number =>
 
 export type CompactionStrategy = "summary" | "message_summary" | "retrieval_window";
 
+export type HistoryChange =
+  | { action: "edit"; content: string }
+  | { action: "pin"; source: string; pinned: boolean }
+  | { action: "rebuild"; key: string }
+  | { action: "restore"; version: number }
+  | { action: "reopen" };
+
+export interface CompactionHistory {
+  session_id: string;
+  revision: string;
+  current: { content: string; tokens: number; updated_at: string } | null;
+  capabilities: Partial<Record<HistoryChange["action"], boolean>>;
+  versions: Array<{ content: string; updated_at: string; version: number }>;
+  events: Array<{
+    id: string; created_at: string; strategy: CompactionStrategy; messages: number;
+    first: string | null; last: string | null; source_tokens: number; summary_tokens: number; latency_ms: number;
+    parts: Array<{ first: string; last: string; key: string; tokens: number; reused: boolean }>;
+  }>;
+  sources: Array<{
+    id: string; role: string; preview: string; truncated: boolean; event: string; pinned: boolean; can_pin: boolean;
+  }>;
+}
+
+function readHistory(value: unknown, id: string): CompactionHistory {
+  const data = value as CompactionHistory;
+  const string = (v: unknown) => typeof v === "string" && v.length > 0;
+  const date = (v: string) => string(v) && Number.isFinite(Date.parse(v));
+  if (data?.session_id === id && string(data.revision) && data.capabilities
+    && typeof data.capabilities === "object" && Object.values(data.capabilities).every(v => typeof v === "boolean")
+    && (data.current === null || (string(data.current?.content) && nonnegativeFinite(data.current.tokens) && date(data.current.updated_at)))
+    && Array.isArray(data.versions) && data.versions.every(v => string(v?.content) && date(v.updated_at)
+      && Number.isSafeInteger(v.version) && v.version >= 0)
+    && Array.isArray(data.events) && data.events.every(e => string(e?.id) && date(e.created_at) && isCompactionStrategy(e.strategy)
+      && [e.messages, e.source_tokens, e.summary_tokens, e.latency_ms].every(nonnegativeFinite)
+      && [e.first, e.last].every(v => v === null || string(v)) && Array.isArray(e.parts)
+      && e.parts.every(p => [p?.key, p?.first, p?.last].every(string) && nonnegativeFinite(p.tokens) && typeof p.reused === "boolean"))
+    && Array.isArray(data.sources) && data.sources.every(s => string(s?.id) && string(s.preview) && string(s.event)
+      && ["user", "assistant"].includes(s.role) && [s.pinned, s.can_pin, s.truncated].every(v => typeof v === "boolean"))) {
+    return data;
+  }
+  throw new Error("Invalid compaction history");
+}
+
 export type ActiveCompaction = {
   cancellable?: boolean;
   background?: boolean;
@@ -1934,6 +1977,23 @@ export class AgentClient {
 
   async resumeGoal(sessionId: string): Promise<ChatResponse> {
     return apiClient.postOnce<ChatResponse>(`sessions/${encodeURIComponent(sessionId)}/goal/resume`);
+  }
+
+  async getCompactionHistory(sessionId: string, signal: AbortSignal): Promise<CompactionHistory> {
+    const raw = await apiClient.getOnce<unknown>(`sessions/${encodeURIComponent(sessionId)}/compact/history`, {
+      cache: "no-store", signal,
+    });
+    return readHistory(raw, sessionId);
+  }
+
+  async changeCompactionHistory(sessionId: string, revision: string, action: HistoryChange): Promise<void> {
+    const result = await apiClient.postOnce<{ session_id: string; status: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/history`, { ...action, revision },
+      { logicalTimeoutMs: MODEL_MAINTENANCE_TIMEOUT_MS },
+    );
+    if (result?.session_id !== sessionId || result.status !== (action.action === "rebuild" ? "compacted" : "updated")) {
+      throw new Error("Invalid compaction history receipt");
+    }
   }
 
   async getSessionCompactionStatus(sessionId: string, signal?: AbortSignal): Promise<SessionCompactionStatus> {
