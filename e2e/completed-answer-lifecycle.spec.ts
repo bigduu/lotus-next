@@ -925,7 +925,8 @@ test("completed answers survive compression, stale history, follow-ups, session 
   await finish(0)
   await send(1)
   f.emit({ type: "context_compression_status", phase: "before_execute", status: "started" })
-  await expect(transcript.locator("[data-process-status]")).toHaveText("正在压缩上下文…")
+  await expect(page.getByTestId("context-compression-notice").getByRole("status")).toHaveText("正在压缩较早消息。")
+  await expect(transcript.locator("[data-process-shimmer]")).toHaveCount(0)
   f.emit({ type: "context_compression_status", phase: "before_execute", status: "completed" })
   f.emit({ type: "context_summarized", summary: "Synthetic model-only summary", messages_summarized: 2, tokens_saved: 1000,
     usage_before_percent: 90, usage_after_percent: 40, trigger_type: "synthetic-only" })
@@ -1057,7 +1058,8 @@ test("completed answers remain outside folded tool activity after compression an
     await expect.poll(() => f.subscriptions).toBeGreaterThanOrEqual(index + 1)
     if (index === 1) {
       f.emit({ type: "context_compression_status", phase: "before_execute", status: "started" })
-      await expect(transcript.locator("[data-process-status]").last()).toHaveText("正在压缩上下文…")
+      await expect(page.getByTestId("context-compression-notice").getByRole("status")).toHaveText("正在压缩较早消息。")
+      await expect(transcript.locator("[data-process-shimmer]")).toHaveCount(0)
       f.emit({ type: "context_compression_status", phase: "before_execute", status: "completed" })
       f.emit({ type: "context_summarized", summary: "Synthetic model-only summary", messages_summarized: 2,
         tokens_saved: 1000, usage_before_percent: 90, usage_after_percent: 40, trigger_type: "synthetic-only" })

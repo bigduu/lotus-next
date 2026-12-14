@@ -245,3 +245,12 @@ it("treats an image-only user message from the attachment protocol as a visible 
   expect(items[1]).toMatchObject({ m: { id: "image-only", role: "user", content: "",
     images: [{ url: expect.stringMatching(/\/sessions\/projection\/attachments\/asset$/) }] } })
 })
+
+it("suppresses only synthetic thinking while the composer owns foreground compression", () => {
+  expect(buildLiveItems([], null, null, true, null, uiText, undefined, true)).toEqual([])
+  expect(buildLiveItems([], null, null, true, null, uiText)).toMatchObject([{ kind: "process", thinking: true }])
+  expect(buildLiveItems([], "answer", null, true, null, uiText, undefined, true))
+    .toMatchObject([{ kind: "msg", streaming: true, m: { content: "answer" } }])
+  expect(buildLiveItems([], null, "reasoning", true, null, uiText, undefined, true))
+    .toMatchObject([{ kind: "process", active: true, thinking: false, parts: [{ kind: "reasoning", text: "reasoning" }] }])
+})
