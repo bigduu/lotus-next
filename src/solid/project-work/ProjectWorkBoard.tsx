@@ -128,10 +128,29 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
     () => props.ownerAccess && !props.controls?.planning, () => props.project.status === "active",
     board.busy, () => board.refreshLoaded(() => props.ownerAccess),
   )
+  const scoped = (row: ProjectBoardRow) => {
+    const current = page()
+    if (!props.ownerAccess || !current || current.data.project_id !== props.project.id) return []
+    const { id, record_revision } = row.ticket
+    return (current.scoped_actions_v2?.[id] ?? []).filter(item =>
+      item.target_kind === "ticket" && item.target_id === id && item.revision === record_revision)
+  }
+  const ownerAction = (row: ProjectBoardRow) => scoped(row)
+    .filter(item => item.allowed && !item.reason && item.responsible === "user").map(item => item.action)
   const actions = () => {
-    const id = selected()?.ticket.id
-    const available = id && page()?.owner_actions?.[id]
+    const row = selected()
+    if (!row) return []
+    if (page()?.scoped_actions_v2 !== undefined) return ownerAction(row)
+    const available = page()?.owner_actions?.[row.ticket.id]
     return Array.isArray(available) ? available : []
+  }
+  const legacy = () => page()?.scoped_actions_v2 === undefined && !page()?.owner_actions
+  const actionLabel = (row: ProjectBoardRow) => {
+    const available = ownerAction(row)
+    if (available.includes("accept")) return text("org_owner_review")
+    if (available.includes("resolve_draft_questions")) return text("org_owner_input")
+    if (scoped(row).some(item => item.action === "start" && item.reason === "dispatch_blocked"))
+      return text("org_dispatch_blocked")
   }
   // Capture board identity at send time. Closing details must not lose a
   // committed dispatch, and a different Project must never adopt its result.
@@ -330,6 +349,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
           </span>
           <span class="mt-1.5 flex flex-wrap items-center gap-1">
             <span class="project-work-status" data-state={row().ticket.state}>{workStatus(row())}</span>
+            <Show when={actionLabel(row())}>{label => <span class="project-work-status" data-ticket-action>{label()}</span>}</Show>
             <Show when={row().ticket.paused}><span class="project-work-status" data-state="paused">{text("project_work_paused")}</span></Show>
           </span>
           <ProjectWorkPlanningRead ticket={row().ticket} supported={board.supportsPlanning() === true}
@@ -539,14 +559,14 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               </Show>
               <WorkDetails owner={props.ownerAccess && props.project.status === "active" && !props.executionSession} row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
                 canHandoff={props.ownerAccess && props.project.status === "active" && page()?.codex_handoff_available === true
-                  && (!page()?.owner_actions || actions().includes("start"))}
+                  && (legacy() || actions().includes("start"))}
                 onOpenSession={props.onOpenSession} onClose={closeDetails} />
             </>
           )}</Show>
           <Show when={acceptanceTarget()} keyed>{(_workId) => (
             <ProjectWorkAcceptance ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}
               canReject={page()?.ticket_owner_actions_v1 === true && actions().includes("reject")}
-              canAccept={!page()?.owner_actions || actions().includes("accept")} onRefresh={refreshAfterCommand()} />
+              canAccept={legacy() || actions().includes("accept")} onRefresh={refreshAfterCommand()} />
           )}</Show>
           <Show when={detailKey()} keyed>{(_scope) => (
             <>

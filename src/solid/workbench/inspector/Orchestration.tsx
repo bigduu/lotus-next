@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { orchestrationClient, type Observation, type Orchestration as Snapshot, type WaitRoute } from "@services/chat/orchestration"
+import { liveNavigation, type ScopedAction } from "@services/scopedActions"
 import type { ChatItem } from "@shared/types/chatMessages"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 
@@ -22,7 +23,22 @@ const reasons = { failed: "org_failed", unavailable: "org_unavailable", revision
 
 const cursor = (kind: string) => kind === "worker_changed" || kind === "ticket_changed"
 const displayId = (id: string) => id.replace(/:[a-f0-9-]{1,24}:[rqt][a-f0-9]{24}:[a-f0-9]{64}$|:[a-f0-9]{32}:[a-f0-9]{32}$/, "")
-const label = (item: Observation) => cursor(item.kind) ? item.target.split(":")[0].slice(0, 12) : item.target
+function label(data: Snapshot, project: Navigation["projectId"], item: Observation) {
+  if (!cursor(item.kind)) return item.target
+  const scope = data.scoped_actions_v2
+  if (!scope) return item.target.split(":")[0].slice(0, 12)
+  const link = route(data, project, item)
+  if (!link || scope.project_id !== project) return "—"
+  return scope.items.find(action => action.target_kind === (link.session_id ? "worker" : "ticket") &&
+    action.target_id === (link.session_id ?? link.ticket_id))?.display ?? "—"
+}
+
+function waiting(data: Snapshot, project: Navigation["projectId"]) {
+  const wait = data.wait
+  if (!wait) return ""
+  if (wait.until) return wait.until.conditions.map(item => label(data, project, item)).join(", ")
+  return data.scoped_actions_v2 ? "" : wait.waited_on.map(displayId).join(", ")
+}
 
 function route(data: Snapshot, project: string | null | undefined, item: Observation): WaitRoute | undefined {
   const links = data.wait_routes
@@ -40,6 +56,39 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
   const lifetime = new AbortController()
   onCleanup(() => lifetime.abort())
   const [stale, setStale] = createSignal(false)
+  const actions = () => {
+    const scope = data().scoped_actions_v2
+    return scope && props.projectId && scope.project_id === props.projectId ? scope.items : []
+  }
+  const actionText = (item: ScopedAction) => {
+    switch (item.action) {
+      case "review_result": return text("org_review_result")
+      case "route_input": return text(item.responsible === "user" ? "org_owner_input" : "org_route_input")
+      case "wait_for_change": return text("org_worker_running")
+      default: return text("org_inspect_status")
+    }
+  }
+  async function navigate(item: ScopedAction, button: HTMLElement) {
+    const before = data(), project = props.projectId
+    if (!project || !actions().includes(item) || !liveNavigation(item)) {
+      setStale(true)
+      return
+    }
+    const current = await orchestrationClient.read(before.session_id, lifetime.signal).catch(() => undefined)
+    if (lifetime.signal.aborted || !button.isConnected || data() !== before || props.projectId !== project) return
+    const scope = current?.scoped_actions_v2
+    if (!current || current.session_id !== before.session_id || current.created_at !== before.created_at ||
+        !liveNavigation(item) || scope?.project_id !== project || !scope.items.some(target =>
+          target.reference === item.reference && target.target_kind === item.target_kind &&
+          target.target_id === item.target_id && target.action === item.action &&
+          target.responsible === item.responsible && target.allowed === item.allowed && liveNavigation(target))) {
+      setStale(true)
+      return
+    }
+    setStale(false)
+    if (item.target_kind === "worker") props.onProjectSession?.(item.target_id, project)
+    else props.onProjectBoard?.(button, item.target_id)
+  }
   async function open(item: Observation, button: HTMLElement) {
     const before = data(), project = props.projectId
     const link = route(before, project, item)
@@ -48,7 +97,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     if (!button.isConnected || data() !== before || props.projectId !== project) return
     const refreshed = current && route(current, project, item)
     if (!current || current.session_id !== before.session_id || current.created_at !== before.created_at
-      || !refreshed || refreshed.session_id !== link.session_id || refreshed.ticket_id !== link.ticket_id) {
+      || current.scoped_actions_v2 || !refreshed || refreshed.session_id !== link.session_id || refreshed.ticket_id !== link.ticket_id) {
       setStale(true)
       return
     }
@@ -59,14 +108,22 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
   const wait = () => data().wait
   const plans = createMemo(() => {
     const active = wait()?.until
-    const { last_wait: last, delivery } = data()
-    if (active) return [{ source: "active", request: active, observations: [] as string[] }]
-    // Only the Host's current delivery projection can verify a delivery wait.
-    // Keep a later change notification visible alongside that evidence.
+    const { last_wait: last, delivery, delivery_targets: targets } = data()
     const groups = []
-    if (last && (!delivery || last.request.delivery === false))
+    if (active) groups.push({ source: "active", request: active, observations: [] as string[] })
+    if (!active && last && (!delivery || last.request.delivery === false))
       groups.push({ source: "last", request: last.request, observations: last.observations })
-    if (delivery) groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations })
+    if (delivery && !delivery.request.delivery_task && (!active || active.delivery_task))
+      groups.push({ source: "delivery", request: delivery.request, observations: delivery.observations })
+    for (const [index, target] of (targets ?? []).entries()) {
+      // Multiple PRs can share a task. Suppress only the exact active plan.
+      const request = target.request
+      if (active?.delivery_task && active.delivery_task === request.delivery_task &&
+          active.repository === request.repository && active.head === request.head && active.base === request.base &&
+          active.conditions.length === request.conditions.length && active.conditions.every((condition, i) =>
+            condition.kind === request.conditions[i].kind && condition.target === request.conditions[i].target)) continue
+      groups.push({ source: "target-" + index, request: target.request, observations: target.observations })
+    }
     return groups
   })
   const status = () => data().delivery_status
@@ -78,7 +135,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
     const date = Date.parse(wait()?.next_deadline ?? "")
     return Number.isFinite(date) ? new Date(date).toLocaleString(locale(), { dateStyle: "short", timeStyle: "short" }) : null
   })
-  const visible = () => props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
+  const visible = () => actions().length > 0 || props.resumed || wait() || data().last_wait || next() || data().ready.length > 0 || data().blocked.length > 0 || status() !== "untracked"
   return <Show when={visible()}>
     <div class="min-w-0 space-y-1.5 border-l-2 border-border pl-2 text-xs [overflow-wrap:anywhere]" data-orchestration>
       <div class="flex flex-wrap items-center justify-between gap-1">
@@ -89,6 +146,21 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <Show when={status() !== "untracked"}>
         <p class="font-medium">{text(status() === "verified" ? "org_verified" : status() === "completed_with_open_loops" ? "org_open" : "org_missing")}</p>
       </Show>
+      <Show when={actions().length}>
+        <ul class="space-y-1.5">
+          <For each={actions()} keyed={item => item.reference}>{item =>
+            <li data-scoped-action={item().action} class="flex flex-wrap items-center justify-between gap-x-2">
+              <span class="min-w-0"><strong>{item().display}</strong> · {actionText(item())}</span>
+              <Show when={item().reference && (item().target_kind === "worker" ? props.onProjectSession : props.onProjectBoard)}>
+                <button type="button" class="py-1 text-primary hover:underline focus-visible:ring-2"
+                  onClick={event => void navigate(item(), event.currentTarget)}>
+                  {text(item().target_kind === "worker" ? "org_open_worker" : "org_open_ticket")}
+                </button>
+              </Show>
+            </li>
+          }</For>
+        </ul>
+      </Show>
       <div role="status">
       <Show when={props.resumed && !wait()}><p>{text("org_resumed", { ids: props.resumed })}</p></Show>
       <Show when={wait()}>{(pending) => <>
@@ -96,7 +168,7 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
           <p>{text(pending().reason === "children" ? "org_children" : "org_process")}</p>
         </Show>
         <p>{text("org_elapsed", { count: Math.floor(pending().elapsed_seconds) })}</p>
-        <Show when={!pending().until}><p class="font-mono">{pending().waited_on.map(displayId).join(", ")}</p></Show>
+        <Show when={!pending().until}><p class="font-mono">{waiting(data(), props.projectId)}</p></Show>
         <Show when={deadline()}>{(time) => <p class="text-muted-foreground">{text("org_deadline", { time: time() })}</p>}</Show>
       </>}</Show>
       </div>
@@ -104,13 +176,13 @@ function Details(props: Navigation & { data: Snapshot, resumed: string, refresh:
       <For each={plans()} keyed={group => group.source}>{group => {
         const request = () => group().request
         return <>
-        <Show when={request().repository}><p class="font-mono text-muted-foreground">{[request().repository, request().base, request().head?.slice(0, 8)].filter(Boolean).join(" · ")}</p></Show>
+        <Show when={request().repository}><p class="font-mono text-muted-foreground">{[request().delivery_task, request().repository, request().base, request().head?.slice(0, 8)].filter(Boolean).join(" · ")}</p></Show>
         <ul class="space-y-1"><For each={request().conditions} keyed={(item) => item.kind + "/" + item.target}>{(item, index) => {
           const kind = () => item().kind
           const observed = () => group().source === "active" ? "pending" : group().observations[index()] ?? "unavailable"
           return <li class="flex flex-wrap justify-between gap-x-2 gap-y-0.5">
-            <span>{text(Object.hasOwn(conditions, kind()) ? conditions[kind() as keyof typeof conditions] : "org_condition")} · {label(item())}</span>
-            <Show when={route(data(), props.projectId, item())}>{(link) =>
+            <span>{text(Object.hasOwn(conditions, kind()) ? conditions[kind() as keyof typeof conditions] : "org_condition")} · {label(data(), props.projectId, item())}</span>
+            <Show when={!data().scoped_actions_v2 && route(data(), props.projectId, item())}>{(link) =>
               <Show when={link().session_id ? props.onProjectSession : props.onProjectBoard}>
                 <button type="button" class="text-primary hover:underline focus-visible:ring-2"
                   onClick={event => void open(item(), event.currentTarget)}>
@@ -139,10 +211,10 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
   const [snapshot, setSnapshot] = createSignal<Snapshot | undefined>()
   const text = createUiText()
   const [resumed, setResumed] = createSignal("")
-  let recent: { id: string, birth: string, targets: string } | undefined
+  let recent: { id: string, birth: string, project?: string | null, targets: string } | undefined
   const [retry, setRetry] = createSignal(false)
   const [revision, refresh] = createSignal(0)
-  const binding = createMemo(() => JSON.stringify([props.session.id, props.session.createdAtExact ?? props.session.createdAt,
+  const binding = createMemo(() => JSON.stringify([props.projectId, props.session.id, props.session.createdAtExact ?? props.session.createdAt,
     props.session.activity, props.session.isRunning, props.session.lastRunStatus, props.session.runningChildCount, revision()]))
   createEffect(binding, () => {
     const controller = new AbortController()
@@ -151,7 +223,7 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
     setSnapshot(undefined)
     setRetry(false)
     setResumed("")
-    if (recent?.id !== id) recent = undefined
+    if (recent?.id !== id || recent.project !== props.projectId) recent = undefined
     let failures = 0
     const read = async () => {
       let data: Snapshot | undefined
@@ -167,19 +239,20 @@ export function Orchestration(props: Navigation & { session: ChatItem }) {
       if (controller.signal.aborted) return
       failures = 0
       setRetry(false)
-      if (!data || data.session_id !== id || (birth && Date.parse(birth) !== Date.parse(data.created_at))) {
+      if (!data || data.session_id !== id || (data.scoped_actions_v2 && data.scoped_actions_v2.project_id !== props.projectId) || (birth && Date.parse(birth) !== Date.parse(data.created_at))) {
         setSnapshot(undefined)
         return
       }
       if (data.wait) {
-        recent = { id, birth: data.created_at, targets: data.wait.until?.conditions.map(label).join(", ") ?? data.wait.waited_on.map(displayId).join(", ") }
+        recent = { id, birth: data.created_at, project: props.projectId, targets: waiting(data, props.projectId) }
         setResumed("")
       } else if (recent?.id === id && recent.birth === data.created_at) {
         setResumed(recent.targets)
         recent = undefined
       }
       setSnapshot(data)
-      if (data.wait || props.session.isRunning) timer = setTimeout(read, 15000)
+      if (data.wait || props.session.isRunning ||
+          data.scoped_actions_v2?.items.some(item => item.action === "wait_for_change" || item.action === "route_input")) timer = setTimeout(read, 15000)
     }
     void read()
     return () => { controller.abort(); clearTimeout(timer) }
