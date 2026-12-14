@@ -25,6 +25,46 @@ const sessions = Array.from({ length: 120 }, (_, index) => {
   }
 })
 
+test("a long Project list scrolls independently of the chat shell", async ({ page, isMobile }) => {
+  test.skip(isMobile, "Desktop sidebar and composer share the chat shell")
+  const projects = Array.from({ length: 24 }, (_, index) => ({
+    ...project, id: `project-${index}`, name: `Project ${index}`, project_path: `/workspace/project-${index}`,
+  }))
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.addInitScript(ids => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+    for (const id of ids) localStorage.setItem("lotus.sidebar.project-disclosure.v1:project:" + id, "true")
+  }, projects.map(item => item.id))
+  await page.route("**/api/v1/projects", route => route.fulfill({ json: { projects } }))
+  await page.goto(standaloneScenario.entryUrl)
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  const managers = sidebar.locator("[data-sidebar-project-manager] button")
+  const composer = page.locator("[data-composer-editor]")
+  await expect(managers).toHaveCount(projects.length)
+  await expect(composer).toBeVisible()
+  const shell = page.locator('[data-slot="chat-shell"]')
+  const expectPinned = async () => {
+    // A hidden overflow container still responds to programmatic scrolling.
+    await composer.evaluate(editor => editor.scrollIntoView({ block: "center" }))
+    expect(await shell.evaluate(node => ({
+      range: node.scrollHeight - node.clientHeight, offset: node.scrollTop,
+    }))).toEqual({ range: 0, offset: 0 })
+  }
+  await expectPinned()
+  await managers.last().focus()
+  await expect(managers.last()).toBeInViewport()
+  await expectPinned()
+  await sidebar.getByRole("button", { name: "收起侧栏", exact: true }).click()
+  await expect(sidebar).toBeHidden()
+  await expectPinned()
+  await page.getByRole("banner").getByRole("button", { name: "菜单", exact: true }).click()
+  await expect(sidebar).toBeVisible()
+  await expectPinned()
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("a dense Project bucket reveals one bounded step at a time", async ({ page }, info) => {
   const observation = await installArtifactRuntime(page, standaloneScenario)
   await page.addInitScript(() => {
