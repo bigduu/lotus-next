@@ -18,6 +18,8 @@ export const uiZhCn = {
   "org_plan": "计划 v{{version}} · {{count}} 步",
   "org_plan_help": "任务进度由代理报告。交付条件由 Bamboo 单独核验。",
   "org_plan_requires": "前置任务",
+  "org_plan_parent": "上级任务",
+  "org_plan_held": "等待上级任务「{{id}}」解除阻塞",
   "org_plan_group": "分组",
   "org_plan_active": "进行中",
   "org_plan_reported": "已报告完成",

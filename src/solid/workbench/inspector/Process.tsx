@@ -30,16 +30,19 @@ export function Process(props: { plan: ProcessPlan, snapshot: Orchestration }) {
       {text("org_plan", { version: props.plan.revision, count: props.plan.total })}
     </summary>
     <p class="mt-2 text-muted-foreground">{text("org_plan_help")}</p>
-    <ol class="my-2 max-h-64 divide-y divide-border overflow-y-auto">
+    <ol class="my-2 max-h-80 divide-y divide-border overflow-y-auto">
       <For each={props.plan.steps} keyed={step => step.id}>{step => <li class="space-y-0.5 py-1.5">
         <div class="flex flex-wrap items-baseline justify-between gap-x-2">
-          <strong>{step().id}</strong>
+          <strong>{step().id}<Show when={step().group}> · {text("org_plan_group")}</Show></strong>
           <span class="text-muted-foreground">{step().ready ? text("org_ready") : text(labels[step().status])}</span>
         </div>
-        <Show when={step().group}><p>{text("org_plan_group")}</p></Show>
-        <Show when={step().parent}>{p => <p>{text("org_parent")} · {p()}</p>}</Show>
+        <Show when={step().parent !== step().held_by && step().parent}>{p =>
+          <p>{text("org_plan_parent")} · {p()}</p>
+        }</Show>
         <Show when={step().depends_on.length > 0}><p>{text("org_plan_requires")} · {step().depends_on.join(", ")}</p></Show>
-        <Show when={step().held_by}>{id => <p>{text("org_task_dependency", { items: id() })}</p>}</Show>
+        <Show when={step().held_by}>{id =>
+          <p>{text("org_plan_held", { id: id() })}</p>
+        }</Show>
         <Show when={step().status === "completed" && !step().completed}><p>{text("org_plan_open")}</p></Show>
         <Show when={step().criteria + step().evidence > 0}>
           <p class="text-muted-foreground">{text("org_plan_counts", { criteria: step().criteria, notes: step().evidence })}</p>

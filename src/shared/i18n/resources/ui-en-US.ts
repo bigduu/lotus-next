@@ -18,6 +18,8 @@ export const uiEnUs = {
   "org_plan": "Plan v{{version}} · {{count}} steps",
   "org_plan_help": "Task progress comes from the agent. Delivery checks appear separately.",
   "org_plan_requires": "Prerequisites",
+  "org_plan_parent": "Parent task",
+  "org_plan_held": "Waiting on parent task {{id}}",
   "org_plan_group": "Group",
   "org_plan_active": "In progress",
   "org_plan_reported": "Reported complete",
