@@ -532,11 +532,12 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
               <Show when={nativeTarget()}>
                 <ProjectTicketActions projectId={props.project.id} ticket={selected()!.ticket} snapshot={page()!.snapshot}
                   canRun={page()?.project_run_v1 === true && actions().includes("start")}
+                  canClarify={page()?.ticket_owner_actions_v1 === true && actions().includes("resolve_draft_questions")}
                   canConfigure={page()?.ticket_owner_actions_v1 === true && actions().includes("set_artifact_verification")}
                   maintenance={page()?.ticket_owner_actions_v1 && !props.controls?.owner ? actions() : []}
                   boardBusy={board.busy()} onRefresh={refreshAfterCommand()} />
               </Show>
-              <WorkDetails row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
+              <WorkDetails owner={props.ownerAccess && props.project.status === "active" && !props.executionSession} row={selected()!} snapshot={page()!.snapshot} projectId={props.project.id}
                 canHandoff={props.ownerAccess && props.project.status === "active" && page()?.codex_handoff_available === true
                   && (!page()?.owner_actions || actions().includes("start"))}
                 onOpenSession={props.onOpenSession} onClose={closeDetails} />

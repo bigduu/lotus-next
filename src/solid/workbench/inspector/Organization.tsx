@@ -157,7 +157,9 @@ export function Organization(props: OrganizationActions & { session: ChatItem })
     <Show when={props.session.runningChildCount}>{(count) =>
       <p class="text-xs text-muted-foreground">{text("org_child_count", { count: count() })}</p>
     }</Show>
-    <Show when={!props.session.localTextChat}><Orchestration session={props.session} /></Show>
+    <Show when={!props.session.localTextChat}>
+      <Orchestration session={props.session} projectId={manager()} onProjectBoard={props.onProjectBoard} onProjectSession={props.onProjectSession} />
+    </Show>
     <Show when={manager() && JSON.stringify([manager(), props.session.id, props.session.createdAtExact ?? props.session.createdAt])} keyed>{(_binding) =>
       <ProjectOrganization id={manager()!} sessionId={props.session.id} onProjectBoard={props.onProjectBoard} onProjectSession={props.onProjectSession} />
     }</Show>
