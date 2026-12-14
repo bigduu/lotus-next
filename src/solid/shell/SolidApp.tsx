@@ -81,6 +81,7 @@ import { ToastCard, Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
 import { createSessionDeletion } from "./createSessionDeletion"
 import { createDiscussionUnread } from "./createDiscussionUnread"
+import { recentDiscussions, saveDiscussion } from "./discussionOrder"
 import { SessionDeletionDialog } from "./SessionDeletionDialog"
 import { ExternalLinkDialog } from "./ExternalLinkDialog"
 import { createProjectSections } from "./createProjectSections"
@@ -487,6 +488,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const tracksDiscussionRead = () => supportsDiscussions() && backendSupportsDiscussionActivity()
   const discussionUnread = createDiscussionUnread(() => tracksDiscussionRead() ? getBackendStorageScope() : null,
     () => availability() !== false)
+  const sidebarDiscussions = createMemo(() => recentDiscussions(
+    discussionBindings(), binding => discussionUnread.status(binding)?.activity,
+  ), { equals: (a, b) => a.length === b.length && a.every((room, index) => room === b[index]) })
   const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
     && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup() && !discussionRequest()
     && !workspaceOpen() && worktreeManager() !== "open" && !deletion.confirmation() && !link() && !image()
@@ -504,7 +508,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const controller = new AbortController()
     void discussionsService.list(controller.signal).then(bindings => {
       if (!controller.signal.aborted) setDiscussionBindings(previous => [
-        ...bindings.filter(binding => !retiredDiscussions.has(binding.group_id) && !previous.some(entry => entry.group_id === binding.group_id)), ...previous,
+        ...previous,
+        ...bindings.filter(binding => !retiredDiscussions.has(binding.group_id) && !previous.some(entry => entry.group_id === binding.group_id)),
       ])
     }).catch(error => { if (!controller.signal.aborted) openError(error) })
     return () => controller.abort()
@@ -1357,11 +1362,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setProjectWork(null)
     setDiscussionId(binding.group_id)
   }
-  const saveDiscussionBinding = (binding: DiscussionBinding) => {
+  const saveDiscussionBinding = (binding: DiscussionBinding, created = false) => {
     if (retiredDiscussions.has(binding.group_id)) return
-    setDiscussionBindings(previous => previous.some(entry => entry.group_id === binding.group_id)
-      ? previous.map(entry => entry.group_id === binding.group_id && (entry.revision ?? 0) <= (binding.revision ?? 0) ? binding : entry)
-      : [...previous, binding])
+    setDiscussionBindings(previous => saveDiscussion(previous, binding, created))
   }
   const discussionProject = (binding: DiscussionBinding) => {
     const id = discussionProjectId(binding, id => chat.chats.find(entry => entry.id === id))
@@ -1691,7 +1694,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
-            bindings: discussionBindings(), selected: discussionId(), onSelect: openDiscussion,
+            bindings: sidebarDiscussions(), selected: discussionId(), onSelect: openDiscussion,
             actions: supportsManagement() ? discussionActions : undefined,
             onMembers: binding => { openDiscussion(binding); setMemberRequest(binding.group_id) },
             isUnread: binding => discussionUnread.status(binding)?.unread ?? false,
@@ -2403,7 +2406,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             autoParticipation={supportsDiscussionParticipation()}
             projects={projects()} sectionPreferences={sections.preferences()}
             currentSession={currentSession() ?? undefined} onClose={() => setDiscussionSetup(null)} onSave={binding => {
-              saveDiscussionBinding(binding)
+              saveDiscussionBinding(binding, !setup.binding)
               setDiscussionSetup(null)
               if (discussionId() !== binding.group_id) openDiscussion(binding)
             }} />
