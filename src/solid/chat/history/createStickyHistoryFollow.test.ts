@@ -164,6 +164,27 @@ it.each(["wheel", "keyboard", "touch"])("releases %s intent before a streaming r
   expect(chat.el.scrollTop).toBe(1500)
 })
 
+it("hides the jump at a browser clamp without reattaching the reader", () => {
+  const chat = mountScrollableChat()
+  act(() => {
+    chat.state.pause()
+    chat.el.scrollTop = 400
+    chat.state.onScroll()
+  })
+  expect(chat.state.showJump()).toBe(true)
+  act(() => {
+    chat.el.scrollTop = 700
+    chat.state.onScroll()
+  })
+  expect(chat.state.following()).toBe(false)
+  expect(chat.state.showJump()).toBe(false)
+  act(() => chat.growContent())
+  expect(chat.el.scrollTop).toBe(700)
+  expect(chat.state.showJump()).toBe(true)
+  act(chat.state.resume)
+  expect(chat.state.showJump()).toBe(false)
+})
+
 it("does not rewrite the scroll offset when resize deliveries leave the bottom unchanged", () => {
   const chat = mountScrollableChat()
   act(() => { chat.observer.fire(); chat.observer.fire() })
