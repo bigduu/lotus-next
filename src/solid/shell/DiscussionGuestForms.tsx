@@ -116,8 +116,10 @@ export function DiscussionGuestInvite(props: {
   return <ResponsiveDialog open onOpenChange={open => { if (!open && !busy()) props.onClose() }}>
     <ResponsiveDialogContent class="max-h-[92dvh] gap-4 overflow-y-auto p-5 pb-5 sm:pb-5" closeLabel={text("discussion_guest_close")} dismissable={!busy()}
       onOpenAutoFocus={(event: Event) => {
-        // Disabling the submit button can queue a focus reset that runs after the link has taken focus.
-        if (invite() && event.currentTarget instanceof HTMLElement && event.currentTarget.contains(document.activeElement)) {
+        // Initial focus runs after paint. Preserve an early recipient selection
+        // as well as the generated link when the submit button is disabled.
+        const dialog = event.currentTarget
+        if (dialog instanceof HTMLElement && dialog !== document.activeElement && dialog.contains(document.activeElement)) {
           event.preventDefault()
         }
       }}>

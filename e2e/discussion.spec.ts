@@ -857,6 +857,18 @@ test("guest instructions preview without creating or sending an invitation", asy
   const { openRoom, writes, observation } = await sessionPickerFixture(page, 0, "light", true)
   await openRoom()
   const open = page.getByRole("button", { name: "Invite guests", exact: true })
+  // Move focus as soon as the dialog mounts, before its initial focus pass.
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const target = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find(button => button.textContent?.trim() === "External Agent")
+      if (target) {
+        observer.disconnect()
+        target.focus()
+      }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
   await open.click()
   const dialog = page.getByRole("dialog", { name: "Invite guests" })
   const agent = dialog.getByRole("button", { name: "External Agent", exact: true })
@@ -875,9 +887,13 @@ test("guest instructions preview without creating or sending an invitation", asy
   await expect(person).toHaveAttribute("aria-pressed", "true")
   await expect(dialog).toContainText("browser")
   await expect(dialog).toContainText("Add local agent")
-  await agent.press("Enter")
+  await dialog.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(agent).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(agent).toHaveAttribute("aria-pressed", "true")
   await expect(instructions).toHaveValue(/Accept: text\/markdown/)
   await expect(link).toHaveCount(0)
+  await info.attach("Agent preview before link creation", { body: await dialog.screenshot(), contentType: "image/png" })
   await person.click()
   await expect(instructions).toHaveCount(0)
   expect(calls).toEqual([])
