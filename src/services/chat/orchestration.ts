@@ -4,7 +4,9 @@ import { apiClient } from "@services/api"
 export type Observation = { kind: string, target: string }
 interface Until { conditions: Observation[], head?: string, repository?: string, base?: string, delivery?: boolean }
 interface Receipt { request: Until, observations: string[], timed_out: boolean, satisfied: boolean }
+export interface WaitRoute extends Observation { session_id?: string, ticket_id?: string }
 export interface Orchestration {
+  wait_routes?: { project_id: string, items: WaitRoute[] }
   session_id: string
   created_at: string
   delivery_status: "untracked" | "verified" | "awaiting_evidence" | "completed_with_open_loops"

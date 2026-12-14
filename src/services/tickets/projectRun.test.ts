@@ -64,3 +64,13 @@ it("will not resume until the active assignment has stopped and submits Ready wi
   expect(apiClient.postOnce).toHaveBeenCalledWith("tickets/update", { binding, operation_id: "op", expected_seq: 10,
     expected_epoch: 1, operations: [{ op: "ready", work_id: "A" }] })
 })
+
+it("binds owner clarification to the selected draft revision", async () => {
+  const draft = { ...ticket, generation: 0, draft_brief: { open_questions: ["Which OS?"] } }
+  vi.mocked(apiClient.postOnce).mockResolvedValueOnce({ principal: "user:u", operation_id: "op", committed_seq: 11 })
+  await updateTicket(draft, binding, fixture.snapshot, { kind: "clarify", resolution: " Linux " }, "op")
+  expect(apiClient.postOnce).toHaveBeenCalledWith("tickets/update", expect.objectContaining({
+    operations: [{ op: "resolve_draft_questions", work_id: "A", expected_record_revision: draft.record_revision, resolution: "Linux" }],
+  }))
+  await expect(updateTicket({ ...draft, generation: 1 }, binding, fixture.snapshot, { kind: "clarify", resolution: "Linux" }, "op")).rejects.toThrow()
+})

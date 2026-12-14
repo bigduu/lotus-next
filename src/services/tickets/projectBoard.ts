@@ -6,6 +6,7 @@ import type { SprintFilter } from "./sprints"
 export type BoardStage = "todo" | "doing" | "testing" | "done"
 export interface ProjectBoardTicket extends Work {
   scope_id: string
+  draft_brief?: { open_questions: string[] } | null
   contract: Work["contract"] & { allowed_tools?: string[] }
   required_new_files?: string[]
   expected_artifact_sha256?: string | null

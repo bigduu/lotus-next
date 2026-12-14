@@ -3,6 +3,7 @@ import { changeLocale } from "@shared/i18n/runtime"
 import type { ProjectManifest } from "@services/project"
 import { projectBoardClient, type ProjectBoardPage } from "@services/tickets/projectBoard"
 import { runInBamboo, runOptions, updateTicket } from "@services/tickets/projectRun"
+import { ticketClient } from "@services/tickets/client"
 import { ticketSnapshot } from "@services/tickets/testFixtures"
 import { mountProjectWorkBoard, settle } from "./projectWorkTestHarness"
 
@@ -141,4 +142,61 @@ it("respects Host dependency blockers on a ready card and scopes pause to the in
   await click("Confirm · Request pause")
   expect(updateTicket).toHaveBeenCalledWith(board.data.rows[0].ticket, binding, board.snapshot,
     { kind: "pause", reason: "Waiting for dependency" }, expect.any(String))
+})
+
+it("opens just the selected question through the shared owner controls and answers once", async () => {
+  board.owner_actions = { A: ["pause"] }
+  Object.assign(board.data.rows[0].ticket, fixture.views[0].ticket)
+  const load = vi.spyOn(ticketClient, "load").mockResolvedValue(ticketSnapshot())
+  const send = vi.spyOn(ticketClient, "respond").mockImplementation(async cmd => ({
+    operation_id: cmd.operation_id, committed_seq: cmd.expected_seq + 1,
+  }))
+  try {
+    await open()
+    expect(load).not.toHaveBeenCalled()
+    await click("Review this request")
+    await settle()
+    const card = document.querySelector('[data-testid="ticket-request-q-A"]')!
+    expect(card).toBeTruthy()
+    expect(document.querySelector('[data-testid="ticket-request-q-B"]')).toBeNull()
+    const field = card.querySelector("input")!
+    await settle(() => { field.value = "Green"; field.dispatchEvent(new Event("input", { bubbles: true })) })
+    await settle(() => card.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })))
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      target: expect.objectContaining({ request_id: "q-A", work_id: "A", generation: 1, prompt_revision: 1 }),
+      decision: { kind: "question", answer: "Green" },
+    }))
+  } finally { load.mockRestore(); send.mockRestore() }
+})
+
+it("refuses a replaced prompt and an obsolete scope", async () => {
+  Object.assign(board.data.rows[0].ticket, fixture.views[0].ticket)
+  const next = ticketSnapshot()
+  next.views[0].requests[0].prompt_revision++
+  const load = vi.spyOn(ticketClient, "load").mockResolvedValue(next)
+  try {
+    vi.mocked(projectBoardClient.acceptanceBinding).mockResolvedValueOnce(null)
+    await open()
+    await click("Review this request")
+    expect(load).not.toHaveBeenCalled()
+    await click("Review this request")
+    await settle()
+    expect(load).toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="ticket-request-q-A"]')).toBeNull()
+    expect(document.body.textContent).toContain("request changed or expired")
+  } finally { load.mockRestore() }
+})
+
+it("requires an explicit answer for a blocked draft before any dispatch", async () => {
+  board.owner_actions = { A: ["resolve_draft_questions"] }
+  Object.assign(board.data.rows[0].ticket, { generation: 0, draft_brief: { open_questions: ["Which platform?"] } })
+  await open()
+  expect(button("Run in Bamboo")).toBeUndefined()
+  expect(button("Save answers and resolve questions")!.disabled).toBe(true)
+  const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Open draft questions"]')!
+  await settle(() => { field.value = "Linux"; field.dispatchEvent(new Event("input", { bubbles: true })) })
+  await click("Save answers and resolve questions")
+  expect(updateTicket).toHaveBeenCalledWith(board.data.rows[0].ticket, binding, board.snapshot, { kind: "clarify", resolution: "Linux" }, expect.any(String))
+  expect(runInBamboo).not.toHaveBeenCalled()
 })

@@ -50,12 +50,18 @@ export function validOutputs(files: string[]) {
 }
 
 export type Maintenance = "pause" | "resume" | "cancel" | "reopen"
-type Decision = { kind: Maintenance; reason: string } | { kind: "outputs"; files: string[] } | { kind: "reject"; reason: string; submissionId: string }
+type Decision = { kind: "clarify"; resolution: string } | { kind: Maintenance; reason: string } | { kind: "outputs"; files: string[] } | { kind: "reject"; reason: string; submissionId: string }
 export async function updateTicket(ticket: ProjectBoardTicket, binding: ScopeBinding, snapshot: SnapshotRef,
   decision: Decision, operationId: string) {
   if (ticket.kind !== "work" || ticket.archived || ticket.scope_id !== binding.scope_id) inconsistent()
   const operations: object[] = []
-  if (decision.kind === "outputs") {
+  if (decision.kind === "clarify") {
+    const resolution = decision.resolution.trim()
+    if (!ticket.draft_brief?.open_questions?.length || ticket.generation !== 0 || ticket.active_assignment || ticket.current_submission
+      || !["draft", "ready"].includes(ticket.state) || ticket.paused || ticket.blocked
+      || !resolution || new TextEncoder().encode(resolution).length > 2048) inconsistent()
+    operations.push({ op: "resolve_draft_questions", work_id: ticket.id, expected_record_revision: ticket.record_revision, resolution })
+  } else if (decision.kind === "outputs") {
     if (ticket.active_assignment || !validOutputs(decision.files) || !["draft", "ready"].includes(ticket.state) || ticket.paused || ticket.blocked
       || ticket.current_submission || !ticket.contract.allowed_tools?.every((tool) => ["Task", "Read", "Write"].includes(tool))) inconsistent()
     operations.push({ op: "set_artifact_verification", work_id: ticket.id,
