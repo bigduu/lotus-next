@@ -185,6 +185,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     startup_reset_failed: "Impossible de réinitialiser la disposition. Vérifiez les paramètres de stockage du navigateur et réessayez.",
     workbench_maximize: "Agrandir le panneau",
     workbench_restore: "Rétablir le panneau",
+    workbench_show_beside_chat: "Afficher à côté du chat",
     inspector_include_children: "Charger les modifications manquantes des sous-agents",
     workbench_reset_width: "Double-cliquez ou appuyez sur Entrée pour rétablir la largeur automatique",
     workbench_closed_after_error: "Le panneau de travail n’a pas pu se charger et s’est fermé. Vous pouvez le rouvrir en haut de la conversation.",

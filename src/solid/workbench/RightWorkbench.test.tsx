@@ -23,7 +23,7 @@ vi.mock("@kobalte/core/tooltip", () => compiledPrimitive("@kobalte/core/tooltip"
 vi.mock("@kobalte/core/dropdown-menu", () => compiledPrimitive("@kobalte/core/dropdown-menu"))
 vi.mock("@lucide/solid", () => {
   const icon = () => null
-  return { ArrowLeft: icon, Bot: icon, ChevronDown: icon, ChevronLeft: icon, ChevronRight: icon, Check: icon, Circle: icon,
+  return { ArrowLeft: icon, Bot: icon, Columns2: icon, ChevronDown: icon, ChevronLeft: icon, ChevronRight: icon, Check: icon, Circle: icon,
     FileDiff: icon, Globe2: icon, GripVertical: icon, ListChecks: icon, MessageSquare: icon,
     Plus: icon, Search: icon, Settings: icon, RotateCcw: icon, Sparkles: icon, SlidersHorizontal: icon, Workflow: icon, X: icon }
 })
@@ -63,6 +63,22 @@ const browsers = [
   { tab_id: "tab-a", url: "https://a.test", title: "Alpha", active: true },
   { tab_id: "tab-b", url: "https://b.test", title: "Beta", active: false },
 ]
+
+it("keeps the active tool and keyboard focus when docking from the overlay", () => {
+  const onClose = vi.fn(), onTabChange = vi.fn(), onShowBesideChat = vi.fn()
+  const { host, update } = mount({ docked: false, activeTab: "inspector", openToolTabs: ["inspector"],
+    onClose, onTabChange, onShowBesideChat })
+  const panel = host.querySelector<HTMLElement>("#right-workbench")!
+  const split = [...panel.querySelectorAll("button")].find(node => node.textContent === "与聊天并排显示")!
+  split.focus()
+  dispatch(() => split.click())
+  expect(onShowBesideChat).toHaveBeenCalledOnce()
+  update({ docked: true, onShowBesideChat: undefined })
+  expect(panel.contains(split)).toBe(false)
+  expect(document.activeElement).toBe(panel)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(onTabChange).not.toHaveBeenCalled()
+})
 
 it("switches tools in one docked panel and closes without navigation", () => {
   const onTabChange = vi.fn(), onClose = vi.fn(), onBrowserActivate = vi.fn(), onBrowserClose = vi.fn(), onToolClose = vi.fn()
