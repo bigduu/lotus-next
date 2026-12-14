@@ -2294,10 +2294,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               const intent = currentSession() ? null : newSession()
               const revision = appStore.getState().getInputState("").contentRevision
               const guideAtSubmission = visibleOnboardingStep() && guideNeedsFirstMessage() ? onboardingVisit() : null
-              return (id, keepDraft) => {
+              return (id, keepDraft, preparedPath) => {
                 const state = appStore.getState()
                 const edited = state.getInputState("").contentRevision !== revision
                 sessionCreated(id, intent, keepDraft ?? (edited && state.currentSessionId !== id))
+                if (preparedPath && state.currentSessionId === id) {
+                  reportMessageNotice({ text: text("chat_worktree_created", { path: preparedPath }), error: false, ifVacant: true })
+                }
                 if (guideAtSubmission === onboardingVisit() && guideNeedsFirstMessage() && currentSession() === id) {
                   setOnboardingStep("sessions")
                 }

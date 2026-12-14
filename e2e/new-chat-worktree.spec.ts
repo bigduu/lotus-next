@@ -1,7 +1,7 @@
 import { revealSidebar } from "./support/managementDialogs.js"
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { expectComposerText, revealComposerSettings } from "./support/composer.js"
+import { expectComposerText } from "./support/composer.js"
 import type { PatchProjectRequest, ProjectManifest, ProjectSidebar } from "../src/services/project/types.js"
 
 // Built frontend + fixture API only. This verifies request ordering and UI
@@ -12,7 +12,7 @@ const selection = { repository: "/repo/zenith", root, name: "first-chat", branch
 const sectionInZenith = { id: "section:00000000-0000-4000-8000-0000000000a1", name: "Section chat" }
 
 async function install(page: Page, mode: "success" | "bind-conflict" | "uncertain" | "delayed" | "chat-delayed" | "chat-unconfirmed" = "success",
-  options: { section?: { id: string; name: string }; projectDefault?: boolean; defaultRoot?: string | null; ownedCheckout?: boolean } = {}) {
+  options: { sources?: string[]; section?: { id: string; name: string }; projectDefault?: boolean; defaultRoot?: string | null; ownedCheckout?: boolean } = {}) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -83,7 +83,7 @@ async function install(page: Page, mode: "success" | "bind-conflict" | "uncertai
       }] : []
       if (worktrees.length) order.push("ownership")
       return route.fulfill({ json: { project_id: project.id, default_root: destination,
-        repositories: [{ path: "/repo/zenith", error: null, worktrees }] } })
+        repositories: (options.sources ?? ["/repo/zenith"]).map(path => ({ path, error: null, worktrees })) } })
     }
     if (path === "/api/v1/projects/project-a/workspaces") {
       const binding = request.postDataJSON() as { path: string }
@@ -126,15 +126,13 @@ async function newProjectChat(page: Page) {
 
 async function configure(page: Page) {
   await newProjectChat(page)
-  await revealComposerSettings(page)
-  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await page.getByRole("button", { name: "新建 worktree", exact: true }).click()
   await page.getByLabel("目标根目录", { exact: true }).fill(root)
   await page.getByLabel("文件夹名称", { exact: true }).fill(selection.name)
   await page.getByLabel("新分支", { exact: true }).fill(selection.branch)
   await expect(page.getByRole("button", { name: "来源检出目录", exact: true })).toHaveAttribute("title", selection.repository)
   await expect(page.locator("[data-worktree-target]")).toHaveText(target)
-  const dialog = page.getByRole("dialog", { name: "会话工作区", exact: true })
+  const dialog = page.locator("[data-new-chat-worktree-control]")
   const bounds = await dialog.boundingBox()
   expect(bounds).not.toBeNull()
   expect(bounds!.x).toBeGreaterThanOrEqual(0)
@@ -151,18 +149,11 @@ async function configureInSection(page: Page) {
   await project.click()
   await page.getByRole("button", { name: `在 ${sectionInZenith.name} 中新建会话`, exact: true }).click()
   await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
-  await revealComposerSettings(page)
-  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await page.getByRole("button", { name: "新建 worktree", exact: true }).click()
   await page.getByLabel("目标根目录", { exact: true }).fill(root)
   await page.getByLabel("文件夹名称", { exact: true }).fill(selection.name)
   await page.getByLabel("新分支", { exact: true }).fill(selection.branch)
   await expect(page.locator("[data-worktree-target]")).toHaveText(target)
-}
-
-async function closeSettings(page: Page) {
-  await page.keyboard.press("Escape")
-  if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
 }
 
 async function dismissErrorNotice(page: Page) {
@@ -183,7 +174,6 @@ test("new-chat mode is draft-only, then creates, binds and sends the explicit wo
   expect(state.bindings).toEqual([])
   expect(state.chats).toEqual([])
   await page.screenshot({ path: info.outputPath("new-chat-worktree-config.png"), fullPage: true, animations: "disabled" })
-  await closeSettings(page)
   await submit(page)
   await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([selection])
@@ -191,6 +181,7 @@ test("new-chat mode is draft-only, then creates, binds and sends the explicit wo
   expect(state.chats).toHaveLength(1)
   expect(state.chats[0]).toMatchObject({ project_id: "project-a", workspace_path: target })
   expect(state.chats[0].session_id).toBeUndefined()
+  await expect(page.getByRole("status").filter({ hasText: `已创建 worktree：${target}` })).toBeVisible()
   expect(state.order).toEqual(["create", "bind", "chat"])
   expect(state.sidebarWrites).toEqual([])
   expect(state.observation.pageErrors).toEqual([])
@@ -216,7 +207,6 @@ test("first send uses an owned worktree acknowledged by path without adding a bi
 test("an in-flight worktree keeps the submitted draft and attachments separate from new edits", async ({ page }) => {
   const state = await install(page, "delayed")
   await configure(page)
-  await closeSettings(page)
   const editor = page.getByRole("textbox", { name: "消息", exact: true })
   const image = (name: string) => ({
     name, mimeType: "image/png",
@@ -252,17 +242,13 @@ test("an in-flight worktree keeps the submitted draft and attachments separate f
 test("binding conflict preserves the draft and reuses the created directory with fresh CAS", async ({ page }) => {
   const state = await install(page, "bind-conflict")
   await configure(page)
-  await closeSettings(page)
   await submit(page, "Keep my draft after binding fails")
   await expect.poll(() => state.bindings.length).toBe(1)
   await expectComposerText(page.getByRole("textbox", { name: "消息", exact: true }), "Keep my draft after binding fails")
   await dismissErrorNotice(page)
-  await revealComposerSettings(page)
   await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("Worktree 准备失败")
-  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await expect(page.getByLabel("文件夹名称", { exact: true })).toBeDisabled()
   await expect(page.getByRole("button", { name: "当前工作区", exact: true })).toBeDisabled()
-  await closeSettings(page)
   expect(state.chats).toEqual([])
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect.poll(() => state.chats.length).toBe(1)
@@ -275,16 +261,12 @@ test("binding conflict preserves the draft and reuses the created directory with
 test("even HTTP 400 after create locks the intent and never replays or falls back", async ({ page }) => {
   const state = await install(page, "uncertain")
   await configure(page)
-  await closeSettings(page)
   await submit(page, "Never resend an uncertain worktree creation")
   await dismissErrorNotice(page)
-  await revealComposerSettings(page)
   await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("Worktree 创建可能已部分完成")
   await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("checkout failed after branch registration")
-  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await expect(page.getByLabel("文件夹名称", { exact: true })).toBeDisabled()
   await expect(page.getByRole("button", { name: "当前工作区", exact: true })).toBeDisabled()
-  await closeSettings(page)
   await expectComposerText(page.getByRole("textbox", { name: "消息", exact: true }), "Never resend an uncertain worktree creation")
   // Depending on presentation the submit action is disabled or re-checks the
   // ledger; pressing Enter must not dispatch a second POST in either case.
@@ -298,11 +280,11 @@ test("even HTTP 400 after create locks the intent and never replays or falls bac
 test("current workspace remains the default and sends without worktree side effects", async ({ page }) => {
   const state = await install(page)
   await newProjectChat(page)
-  await revealComposerSettings(page)
-  const workspace = page.getByRole("button", { name: /^会话工作区 · .+$/ })
-  await expect(workspace).toHaveText("zenith")
-  await expect(workspace).toHaveAttribute("title", "/repo/zenith")
-  if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+  const workspace = page.locator("[data-new-chat-worktree-control]")
+  await expect(workspace.getByRole("button", { name: "当前工作区", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(workspace.getByRole("button", { name: "新建 worktree", exact: true })).toBeInViewport()
+  await expect(workspace.getByTitle("/repo/zenith", { exact: true })).toBeVisible()
+  await expect(workspace.getByLabel("目标根目录")).toHaveCount(0)
   await submit(page, "Keep using the Project workspace")
   await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([])
@@ -325,14 +307,13 @@ test("the saved Project default creates and binds a worktree on first send after
   await page.reload()
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await newProjectChat(page)
-  await revealComposerSettings(page)
-  await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toContainText("新建 worktree")
+  await expect(page.getByRole("button", { name: "新建 worktree", exact: true })).toHaveAttribute("aria-pressed", "true")
+  await expect(page.getByLabel("目标根目录", { exact: true })).toHaveValue(root)
   expect(state.creates).toEqual([])
-  if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
   await submit(page)
   await expect.poll(() => state.chats.length).toBe(1)
   expect(state.order).toEqual(["create", "bind", "chat"])
-  expect(state.sourceLookups).toEqual(["project-a"])
+  expect(state.sourceLookups).toEqual(["project-a", "project-a"]) // Preview and first-send revalidation.
   const create = state.creates[0] as { name: string; branch: string }
   expect(create).toMatchObject({ repository: "/repo/zenith", root, name: expect.stringMatching(/^chat-\d{8}-[a-z0-9]{6}$/) })
   expect(create.branch).toBe(`chat/${create.name}`)
@@ -352,10 +333,7 @@ test("an unresolved Project default preserves the draft and lets the user opt ou
   expect(state.order).toEqual([])
 
   await dismissErrorNotice(page)
-  await revealComposerSettings(page)
-  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
   await page.getByRole("button", { name: "当前工作区", exact: true }).click()
-  await closeSettings(page)
   await page.getByRole("button", { name: "发送消息", exact: true }).click()
   await expect.poll(() => state.chats.length).toBe(1)
   expect(state.creates).toEqual([])
@@ -367,7 +345,6 @@ test("an unresolved Project default preserves the draft and lets the user opt ou
 test("leaving while create is in flight stops stale binding and sending", async ({ page }) => {
   const state = await install(page, "delayed")
   await configure(page)
-  await closeSettings(page)
   await submit(page, "Do not send this into another conversation")
   await expect.poll(() => state.creates.length).toBe(1)
   await revealSidebar(page)
@@ -379,8 +356,7 @@ test("leaving while create is in flight stops stale binding and sending", async 
   // Return to a new draft after the response; the abandoned continuation must
   // not resume merely because currentSessionId becomes null again.
   await newProjectChat(page)
-  await revealComposerSettings(page)
-  await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toHaveText("zenith")
+  await expect(page.getByRole("button", { name: "当前工作区", exact: true })).toHaveAttribute("aria-pressed", "true")
   expect(state.creates).toEqual([selection])
   expect(state.bindings).toEqual([])
   expect(state.chats).toEqual([])
@@ -391,7 +367,6 @@ test("leaving while create is in flight stops stale binding and sending", async 
 test("a section-scoped new chat keeps its durable assignment when leaving during a pending acknowledgement", async ({ page }) => {
   const state = await install(page, "chat-delayed", { section: sectionInZenith })
   await configureInSection(page)
-  await closeSettings(page)
   await submit(page, "Assign this section chat before leaving")
   // The acknowledgement is held open, so the session exists but the composer
   // has not been told yet.
@@ -415,7 +390,6 @@ for (const outcome of ["accepted", "unconfirmed"] as const) {
   test(`a ${outcome} prepared send leaves its replacement draft untouched`, async ({ page }) => {
     const state = await install(page, outcome === "accepted" ? "chat-delayed" : "chat-unconfirmed")
     await configure(page)
-    await closeSettings(page)
     await submit(page, "Original prepared request")
     await expect.poll(() => state.chats.length).toBe(1)
 
@@ -429,8 +403,7 @@ for (const outcome of ["accepted", "unconfirmed"] as const) {
     expect(state.executes).toEqual([])
     await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
     await expectComposerText(editor, "Replacement draft")
-    await revealComposerSettings(page)
-    await expect(page.getByRole("button", { name: /^会话工作区 · .+$/ })).toHaveText("zenith")
+    await expect(page.getByRole("button", { name: "当前工作区", exact: true })).toHaveAttribute("aria-pressed", "true")
     expect(state.creates).toEqual([selection])
     expect(state.bindings).toEqual([{ body: { path: target }, revision: '"1"' }])
     expect(state.chats).toEqual([expect.objectContaining({ message: "Original prepared request", workspace_path: target })])
@@ -438,3 +411,50 @@ for (const outcome of ["accepted", "unconfirmed"] as const) {
     expect(state.observation.pageErrors).toEqual([])
   })
 }
+
+for (const sources of [["/teamA/repo", "/teamB/repo"], ["/teamB/repo", "/teamA/repo"]]) {
+  test(`automatic Worktree requires an explicit source with ${sources[0]} listed first`, async ({ page }, info) => {
+    const state = await install(page, "success", { projectDefault: true, sources })
+    await newProjectChat(page)
+    const mode = page.getByRole("button", { name: "新建 worktree", exact: true })
+    const picker = page.getByRole("button", { name: "来源检出目录", exact: true })
+    await expect(mode).toHaveAttribute("aria-pressed", "true")
+    await expect(picker).toBeInViewport()
+    await mode.press("Enter")
+    await expect(picker).toHaveAttribute("title", "")
+    await expect(page.getByLabel("目标根目录", { exact: true })).toHaveValue(root)
+    expect(state.order).toEqual([])
+    const message = "Use team B"
+    await submit(page, message)
+    await dismissErrorNotice(page)
+    await expectComposerText(page.getByRole("textbox", { name: "消息", exact: true }), message)
+    expect(state.order).toEqual([])
+    await picker.click()
+    const options = page.getByRole("listbox", { name: "来源检出目录" })
+    await expect(options).toContainText("/teamA/repo")
+    await expect(options).toContainText("/teamB/repo")
+    await options.getByText("/teamB/repo", { exact: true }).click()
+    await expect(picker).toHaveAttribute("title", "/teamB/repo")
+    expect(state.order).toEqual([])
+    await info.attach("Project worktree choice", { body: await page.screenshot({ scale: "css", animations: "disabled" }), contentType: "image/png" })
+    await page.getByRole("button", { name: "发送消息", exact: true }).click()
+    await expect.poll(() => state.chats.length).toBe(1)
+    expect(state.order).toEqual(["create", "bind", "chat"])
+    expect(state.creates).toEqual([expect.objectContaining({ repository: "/teamB/repo", root })])
+    const checkout = `${root}/${(state.creates[0] as { name: string }).name}`
+    expect(state.chats[0]).toMatchObject({ workspace_path: checkout, message })
+    expect(state.preferenceWrites).toEqual([])
+    expect(state.observation.pageErrors).toEqual([])
+  })
+}
+
+test("a Project with no Git sources can still start in its current directory", async ({ page }) => {
+  const state = await install(page, "success", { sources: [] })
+  await newProjectChat(page)
+  await expect(page.getByRole("button", { name: "新建 worktree", exact: true })).toBeDisabled()
+  await expect(page.locator("[data-new-chat-worktree-control]")).toContainText("Git")
+  await submit(page)
+  await expect.poll(() => state.chats.length).toBe(1)
+  expect(state.creates).toEqual([])
+  expect(state.chats[0]).toMatchObject({ workspace_path: "/repo/zenith" })
+})

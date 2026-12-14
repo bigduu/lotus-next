@@ -192,9 +192,8 @@ async function openChatWorktree(page: Page, project: RegExp) {
   await revealComposerSettings(page)
   await page.getByRole("button", { name: /^选择项目(?: · .+)?$/ }).click()
   await page.getByRole("option", { name: project }).click()
-  await revealComposerSettings(page)
-  await page.getByRole("button", { name: /^会话工作区 · .+$/ }).click()
-  const workspace = page.getByRole("dialog", { name: "会话工作区", exact: true })
+  if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+  const workspace = page.locator("[data-new-chat-worktree-control]")
   await workspace.getByRole("button", { name: "新建 worktree", exact: true }).click()
   return workspace
 }
