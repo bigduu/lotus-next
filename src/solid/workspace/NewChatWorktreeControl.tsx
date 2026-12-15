@@ -94,12 +94,13 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
 
   const configure = () => {
     if (locked() || loading() || !props.projectId || !repositories().length || props.value) return
-    props.onChange(createWorktreeSelection(defaultSource()?.path ?? "", defaultRoot()?.path ?? ""))
+    props.onChange(createWorktreeSelection(defaultSource()?.path ?? ""))
   }
   const repository = () => props.value?.repository ?? defaultSource()?.path ?? ""
-  const edit = (change: { repository?: string; root?: string }) => {
+  const destination = () => props.value?.root ?? defaultRoot()?.path ?? ""
+  const edit = (change: { repository?: string; root?: string | null }) => {
     if (locked()) return
-    const selection = props.value ?? createWorktreeSelection(repository(), defaultRoot()?.path ?? "")
+    const selection = props.value ?? createWorktreeSelection(repository())
     props.onChange({ ...selection, ...change })
   }
 
@@ -153,7 +154,7 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
           </div>
           <div class="min-w-0 space-y-1.5">
             <WorktreeRootField id={`${id}-root`} label={uiText("chat_worktree_root")}
-              value={props.value?.root ?? defaultRoot()?.path ?? ""} disabled={locked()} placeholder={uiText("chat_worktree_choose_folder")}
+              value={destination()} disabled={locked()} placeholder={uiText("chat_worktree_choose_folder")}
               error={props.missingRoot ? props.error : null} onChange={(root) => edit({ root })} />
             <Show when={!props.value}><WorktreeDefaultRoot root={defaultRoot()} /></Show>
           </div>
@@ -172,8 +173,8 @@ export function NewChatWorktreeControl(props: NewChatWorktreeControlProps & {
               onInput={(event) => { if (!locked()) props.onChange({ ...selection(), branch: event.currentTarget.value }) }} /></div>
         </div>
         <p id={`${id}-name-hint`} class={`text-xs ${validName() ? "text-muted-foreground" : "text-destructive"}`}>{uiText("chat_worktree_name_hint")}</p>
-        <WorktreeDestination root={selection().root} name={selection().name} defaultRoot={defaultRoot()} disabled={locked() || loading()}
-          onUseDefault={(root) => { if (!locked()) props.onChange({ ...selection(), root }) }} />
+        <WorktreeDestination root={destination()} name={selection().name} defaultRoot={defaultRoot()}
+          oneOff={selection().root !== null} disabled={locked() || loading()} onUseDefault={() => edit({ root: null })} />
         <Show when={selection().repository}>
           <p class="break-all text-xs text-muted-foreground">{uiText("chat_worktree_source_head", { path: selection().repository })}</p>
           {sourceDiffers() && <p role="note" class="text-xs text-amber-600 dark:text-amber-400">{uiText("chat_worktree_source_differs", { workspace: props.workspacePath })}</p>}
