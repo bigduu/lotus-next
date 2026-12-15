@@ -1,5 +1,10 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "provider_clear_key": "保存时清除已存的 API 密钥",
+  "provider_origin_key_required": "服务地址的协议、域名或端口已改变，请为新地址输入 API 密钥。",
+  "settings_field_conflict": "同一项设置已在别处修改。草稿已保留，请重新加载后核对。",
+  "settings_invalid_file": "配置文件无效，正在使用上一次有效的设置。",
+  "settings_discard_reload": "放弃草稿并重新加载",
   "startup_failed": "Lotus Next 无法启动",
   "startup_recovery_hint": "请先尝试重新加载。重置布局会将当前服务器上所有会话的工作面板和环境面板恢复为默认状态，消息和草稿会保留。",
   "startup_reload": "重新加载",

@@ -1,5 +1,10 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "provider_clear_key": "Clear the stored API key on save",
+  "provider_origin_key_required": "The protocol, host or port changed. Enter an API key for the new address.",
+  "settings_field_conflict": "This setting changed elsewhere. Your draft is preserved. Reload and review it.",
+  "settings_invalid_file": "Invalid configuration file. Using the last valid settings.",
+  "settings_discard_reload": "Discard drafts and reload",
   "startup_failed": "Lotus Next could not start",
   "startup_recovery_hint": "Try reloading first. Reset layout restores the default workbench and environment panels for all conversations on this server. Your messages and drafts stay intact.",
   "startup_reload": "Reload",

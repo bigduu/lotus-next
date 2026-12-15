@@ -1,6 +1,6 @@
 import { Check } from "@lucide/solid"
 import { createUniqueId, For, Show, type Accessor } from "solid-js"
-import type { FabricNode, SshAuth } from "@services/config/SettingsService"
+import type { FabricNode } from "@services/config/SettingsService"
 import { cn } from "@/lib/utils"
 import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
@@ -10,7 +10,7 @@ import { Select } from "../../ui/select"
 import { Switch } from "../../ui/switch"
 import { Textarea } from "../../ui/textarea"
 import type { ClusterFabric } from "./createClusterFabric"
-import type { NodeForm } from "./nodeForm"
+import { stored, type NodeForm } from "./nodeForm"
 
 export function placementLabel(node: FabricNode, text: ClusterFabric["text"]) {
   const placement = node.placement
@@ -43,7 +43,7 @@ function focusInitialField(event: Event, field: HTMLInputElement | undefined) {
   if (field?.isConnected && !field.closest('[role="dialog"]')?.contains(document.activeElement)) field.focus()
 }
 
-function SshFields(props: { fabric: ClusterFabric; form: Accessor<NodeForm>; auth: Accessor<SshAuth | undefined>; disabled: boolean }) {
+function SshFields(props: { fabric: ClusterFabric; form: Accessor<NodeForm>; original?: FabricNode; disabled: boolean }) {
   const { text, setNodeField } = props.fabric
   const form = props.form
   const keyId = createUniqueId()
@@ -70,7 +70,7 @@ function SshFields(props: { fabric: ClusterFabric; form: Accessor<NodeForm>; aut
     </div>
     <Show when={form().authMethod === "password"}>
       <TextField label={text("password_a621ab60")} value={form().password} password disabled={props.disabled}
-        placeholder={props.auth()?.method === "password" ? text("leave_blank_to_keep_the_existing_password_66c2200e") : undefined}
+        placeholder={stored(props.original, "password") ? text("leave_blank_to_keep_the_existing_password_66c2200e") : undefined}
         update={(value) => setNodeField("password", value)} />
     </Show>
     <Show when={form().authMethod === "private_key"}>
@@ -80,13 +80,13 @@ function SshFields(props: { fabric: ClusterFabric; form: Accessor<NodeForm>; aut
         <Label for={keyId} class="text-xs">{text("or_paste_a_private_key_pem_5e7cf830")}</Label>
         <Textarea id={keyId} class="min-h-16 resize-y border border-input font-mono text-xs"
           value={form().privateKey} disabled={props.disabled} autocomplete="off" spellcheck={false}
-          placeholder={props.auth()?.method === "private_key"
+          placeholder={stored(props.original, "private_key")
             ? text("leave_blank_to_keep_the_existing_private_key_7f685d0b")
             : "-----BEGIN OPENSSH PRIVATE KEY-----"}
           onInput={(event) => setNodeField("privateKey", event.currentTarget.value)} />
       </div>
       <TextField label={text("private_key_passphrase_optional_8138fad9")} value={form().passphrase} password
-        disabled={props.disabled} placeholder={props.auth()?.method === "private_key"
+        disabled={props.disabled} placeholder={stored(props.original, "passphrase")
           ? text("leave_blank_to_keep_the_existing_passphrase_a50f11c8") : undefined}
         update={(value) => setNodeField("passphrase", value)} />
     </Show>
@@ -133,10 +133,6 @@ export function NodeDialog(props: { fabric: ClusterFabric }) {
       onOpenAutoFocus={(event: Event) => focusInitialField(event, initial)}>
       <Show when={nodeEditor()}>{(editor) => {
         const form = () => editor().form
-        const originalAuth = () => {
-          const target = editor().original?.placement
-          return target?.type === "ssh" ? target.auth : undefined
-        }
         return <>
           <ResponsiveDialogTitle>{text(editor().original ? "edit_node_eca9fae8" : "add_node_09da9abd")}</ResponsiveDialogTitle>
           <div class="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
@@ -168,7 +164,7 @@ export function NodeDialog(props: { fabric: ClusterFabric }) {
               </div>
             </div>
             <Show when={form().placementType === "ssh"}>
-              <SshFields fabric={c} form={form} auth={originalAuth} disabled={busy()} />
+              <SshFields fabric={c} form={form} original={editor().original} disabled={busy()} />
             </Show>
             <DeployFields fabric={c} form={form} disabled={busy()} />
             <div class="flex items-center justify-between gap-2">

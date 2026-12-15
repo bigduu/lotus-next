@@ -5,7 +5,6 @@ import type {
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
 
 const remoteId = "remote-node"
-const mask = "****...****"
 const backendSecretMarker = "unexpected-synthetic-credential"
 const fingerprint = "SHA256:synthetic-fixture-host"
 const artifactChecksum = "a".repeat(64)
@@ -15,7 +14,7 @@ function worker(): FabricNode {
     id: remoteId, label: "Remote fixture", enabled: true, trust_level: "trusted",
     placement: {
       type: "ssh", host: "worker.example.test", port: 2222, username: "fixture",
-      auth: { method: "password", password: backendSecretMarker }, host_key_fingerprint: fingerprint,
+      auth: { method: "password" }, host_key_fingerprint: fingerprint,
     },
     deploy: { artifact_path: "/fixture/bamboo", artifact_sha256: artifactChecksum, auto_recover: true },
     state: { status: "running" },
@@ -43,13 +42,24 @@ async function installFixture(page: Page, baseURL: string | undefined) {
   const clusters: FabricCluster[] = []
   const requests: RequestEntry[] = []
   let refuseMembership = false
-  await page.route(/[/]api[/]v1[/]bamboo[/]settings[/](nodes|clusters)(?:[/][^/?]+)?$/, (route) => {
+  await page.route("**/api/v1/bamboo/config/sections/cluster-fabric", (route) => {
+    const ssh = nodes[0]?.placement
+    const password = ssh?.type === "ssh" && ssh.auth.method === "password"
+    requests.push({ method: "GET", path: "nodes" })
+    return route.fulfill({ json: { revision: 4, data: { nodes, clusters, credential_status: {
+      [remoteId]: {
+        password: { state: password ? "configured" : "missing" },
+        private_key: { state: "missing" },
+        passphrase: { state: password ? "missing" : "configured" },
+      },
+    } } } })
+  })
+  await page.route(/[/]api[/]v1[/]bamboo[/]settings[/](nodes|clusters)(?:[/][^/?]+)?(?:[?]expected_revision=4)?$/, (route) => {
     const request = route.request()
     const path = new URL(request.url()).pathname.split("/").slice(5).join("/")
     const method = request.method()
     const body = request.postDataJSON()
     requests.push({ method, path, ...(body ? { body } : {}) })
-    if (method === "GET" && path === "nodes") return route.fulfill({ json: { nodes, clusters } })
     if (method === "POST" && path === "nodes") {
       const created = { ...(body as NodeUpsertRequest), id: "local-test-node", state: { status: "not_deployed" } } as FabricNode
       nodes.push(created)
@@ -98,7 +108,7 @@ async function select(dialog: Locator, label: string, value: string) {
   await dialog.getByRole("option", { name: value, exact: true }).click()
 }
 
-test("creates a local node, preserves a remote credential only as a mask, and confirms deletion", async ({ page, baseURL, isMobile }) => {
+test("creates a local node, preserves a remote credential with keep, and confirms deletion", async ({ page, baseURL, isMobile }) => {
   const fixture = await installFixture(page, baseURL)
   const settings = await openClusters(page, fixture.entryUrl, isMobile)
   await button(nodeSection(page), "Add node").click()
@@ -132,7 +142,7 @@ test("creates a local node, preserves a remote credential only as a mask, and co
   const writes = () => fixture.requests.filter((request) => request.method === "PUT")
   expect(writes()[0]).toMatchObject({
     path: `nodes/${remoteId}`, body: {
-      label: "Remote fixture updated", placement: { auth: { method: "password", password: mask }, host_key_fingerprint: fingerprint },
+      label: "Remote fixture updated", expected_revision: 4, credential_changes: { password: { action: "keep" } }, placement: { auth: { method: "password" }, host_key_fingerprint: fingerprint },
       deploy: { artifact_sha256: artifactChecksum, auto_recover: true },
     },
   })
@@ -177,7 +187,7 @@ test("round-trips cluster membership and removes the cluster without removing it
   await expect(cluster).toContainText("1 node · Remote fixture")
   await expect(nodeRow(page, "Remote fixture")).toContainText("fixture-pool")
   expect(fixture.requests.find((entry) => entry.method === "POST")).toEqual({
-    method: "POST", path: "clusters", body: { name: "fixture-pool", description: "Synthetic deployment group", node_ids: [remoteId] },
+    method: "POST", path: "clusters", body: { expected_revision: 4, name: "fixture-pool", description: "Synthetic deployment group", node_ids: [remoteId] },
   })
 
   fixture.refuseMembership(true)
@@ -192,8 +202,8 @@ test("round-trips cluster membership and removes the cluster without removing it
   await button(edit, "Save").click()
   await expect(cluster).toContainText("0 nodes")
   expect(fixture.requests.filter((entry) => entry.method === "PUT")).toEqual([
-    { method: "PUT", path: "clusters/fixture-pool", body: { name: "fixture-pool", description: "Synthetic deployment group", node_ids: [] } },
-    { method: "PUT", path: "clusters/fixture-pool", body: { name: "fixture-pool", description: "Synthetic deployment group", node_ids: [] } },
+    { method: "PUT", path: "clusters/fixture-pool", body: { expected_revision: 4, name: "fixture-pool", description: "Synthetic deployment group", node_ids: [] } },
+    { method: "PUT", path: "clusters/fixture-pool", body: { expected_revision: 4, name: "fixture-pool", description: "Synthetic deployment group", node_ids: [] } },
   ])
 
   await button(cluster, "Edit cluster").click()
@@ -253,13 +263,12 @@ test("refreshes exact lifecycle state, tails logs, and suspends health polling w
   expect(fixture.observed.pageErrors).toEqual([])
 })
 
-test("keeps existing private-key secrets masked and clears unsaved replacement credentials", async ({ page, baseURL, isMobile }) => {
+test("keeps existing private-key secrets write-only and clears unsaved replacement credentials", async ({ page, baseURL, isMobile }) => {
   const fixture = await installFixture(page, baseURL)
   const placement = fixture.nodes[0].placement
   if (placement.type !== "ssh") throw new Error("Expected an SSH fixture")
   placement.auth = {
-    method: "private_key", private_key: backendSecretMarker, private_key_path: "/fixture/identity",
-    passphrase: "synthetic-backend-passphrase",
+    method: "private_key", private_key_path: "/fixture/identity",
   }
   await openClusters(page, fixture.entryUrl, isMobile)
   const remote = nodeRow(page, "Remote fixture")
@@ -273,9 +282,12 @@ test("keeps existing private-key secrets masked and clears unsaved replacement c
   await button(edit, "Save").click()
   await expect(edit).toBeHidden()
   const writes = () => fixture.requests.filter((entry) => entry.method === "PUT")
+  expect((writes()[0].body as NodeUpsertRequest).credential_changes).toEqual({
+    password: { action: "clear" }, private_key: { action: "clear" }, passphrase: { action: "keep" },
+  })
   expect((writes()[0].body as NodeUpsertRequest).placement).toEqual({
     type: "ssh", host: "worker.example.test", port: 2222, username: "fixture",
-    auth: { method: "private_key", private_key: mask, private_key_path: "/fixture/identity", passphrase: mask },
+    auth: { method: "private_key", private_key_path: "/fixture/identity" },
     host_key_fingerprint: fingerprint,
   })
 
@@ -323,7 +335,7 @@ test("pending and failed inventory reads do not claim the lists are empty", asyn
   const fixture = await installFixture(page, baseURL)
   let release!: () => void
   const pending = new Promise<void>((resolve) => { release = resolve })
-  await page.route("**/api/v1/bamboo/settings/nodes", async (route) => {
+  await page.route("**/api/v1/bamboo/config/sections/cluster-fabric", async (route) => {
     await pending
     await route.fulfill({ status: 409, json: { message: "Inventory unavailable" } })
   }, { times: 1 })

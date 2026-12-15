@@ -28,7 +28,17 @@ for (const locale of ["en-US", "zh-CN"] as const) {
       localStorage.setItem("bodhi_onboarded_v1", "1")
       localStorage.setItem("lotus_ui_locale_v1", language)
     }, locale)
-    const observation = await installArtifactRuntime(page, standaloneScenario)
+    const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+      providerInstancesResponse: {
+        default_provider_instance_id: "fixture-provider",
+        instances: [{
+          id: "fixture-provider", type: "openai", label: "Fixture provider", enabled: true,
+          config: { model: "fixture-model", base_url: localUrl, api_key_configured: true },
+        }],
+        defaults: { chat: { provider: "fixture-provider", model: "fixture-model" } },
+        features: { provider_model_ref: true },
+      },
+    })
     const writes: { method: string; baseUrl: unknown }[] = []
     let rejection = knownRejection
     await page.route(/\/api\/v1\/bamboo\/settings\/provider-instances(?:\/fixture-provider)?$/, async (route) => {
@@ -52,6 +62,7 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     for (const mode of ["add", "edit"] as const) {
       await settings.getByRole("button", { name: text[mode], exact: true }).click()
       const baseUrl = settings.getByRole("textbox", { name: text.baseUrl, exact: true })
+      if (mode === "edit") await expect(baseUrl).toHaveValue(localUrl)
       const save = settings.getByRole("button", { name: text.save, exact: true })
       const alert = settings.getByRole("alert")
       await settings.getByLabel("API Key", { exact: true }).fill("synthetic-provider-key")

@@ -6,6 +6,11 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    "provider_clear_key": "儲存時清除已存的 API 金鑰",
+    "provider_origin_key_required": "服務位址的通訊協定、主機或連接埠已變更，請輸入新位址的 API 金鑰。",
+    "settings_field_conflict": "此設定已在其他地方變更。已保留草稿，請重新載入並確認。",
+    "settings_invalid_file": "設定檔無效，正在使用上次有效的設定。",
+    "settings_discard_reload": "捨棄草稿並重新載入",
     browser_profile_closed: "目前對話的瀏覽器已關閉",
     browser_profile_open_clean: "開啟乾淨工作階段",
     browser_profile_refresh: "重新讀取狀態",

@@ -41,12 +41,16 @@ for (const locale of ["en-US", "zh-CN"] as const) {
     let verifyNewWindow = false
     const saves: ModelLimitOverride[][] = []
     const lookups: string[][] = []
-    await page.route("**/api/v1/bamboo/config", async (route) => {
-      if (route.request().method() === "POST") {
-        persisted = route.request().postDataJSON().model_limits
+    await page.route("**/api/v1/bamboo/config/sections/model-limits", async (route) => {
+      if (route.request().method() === "PATCH") {
+        const { base, changes } = route.request().postDataJSON()
+        expect(base).toEqual(persisted)
+        persisted = changes
         saves.push(persisted)
+      } else {
+        expect(route.request().method()).toBe("GET")
       }
-      return route.fulfill({ json: { proxy_auth_mode: "auto", model_limits: persisted } })
+      return route.fulfill({ json: { revision: saves.length, data: persisted } })
     })
     await page.route("**/api/v1/bamboo/model-limits/defaults", (route) => route.fulfill({
       json: { model_limits: [{ max_context_tokens: 475_000, max_output_tokens: null, safety_margin: 4_750 }] },

@@ -1,5 +1,7 @@
+import type { CredentialChange } from "@/lib/maskedSettingsValue"
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { Plug, Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
+import { observeSettings } from "@services/config/settingsChanges"
 import { serviceFactory } from "@services/common/ServiceFactory"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
@@ -60,6 +62,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const [editing, setEditing] = createSignal<string | null>(null)
   const [supportsFirstRun, setSupportsFirstRun] = createSignal(false)
   const [adding, setAdding] = createSignal(false)
+  const [invalidFile, setInvalidFile] = createSignal(false)
   const [listError, setListError] = createSignal<string | null>(null)
   const [deleting, setDeleting] = createSignal<ProviderInstance | null>(null)
   const [deleteBusy, setDeleteBusy] = createSignal(false)
@@ -115,7 +118,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     void serviceFactory.getSetupStatus().then((setup) => {
       if (active) setSupportsFirstRun(setup.model_setup_in_app === true)
     }).catch(() => undefined)
-    return () => { active = false }
+    const stop = observeSettings(({ section, type }) => {
+      if (section === "providers") setInvalidFile(type === "config.invalid")
+    })
+    return () => { active = false; stop() }
   })
   createEffect(
     () => createRecoveryReady() && supportsCreateOperations() && !pendingCreate() && !adding(),
@@ -301,10 +307,18 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     if (unconfirmed.operationId) await checkCreate(unconfirmed)
   }
 
+  // Only legacy servers accept inline keys. Never send both encodings.
+  const writeConfig = (config: Record<string, unknown>) => {
+    if (snapshot()?.provider_credential_actions_v1 || !("credential_change" in config)) return config
+    const { credential_change, ...fields } = config
+    const change = credential_change as CredentialChange
+    if (change.action === "keep") return fields
+    return { ...fields, api_key: change.action === "replace" ? change.value : null }
+  }
   const createInstance = async (value: InstanceSavePayload) => {
     if (value.type === "bodhi" || getBackendStorageScope() !== scope) return
     const request: CreateProviderInstanceRequest = {
-      type: value.type, label: value.label, enabled: value.enabled, config: value.config,
+      type: value.type, label: value.label, enabled: value.enabled, config: writeConfig(value.config),
     }
     const current = restoreProviderCreateAttempt()
     if (current) {
@@ -388,9 +402,8 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
   const updateInstance = async (id: string, value: InstanceSavePayload) => {
     const blocked = value.enabled ? null : disabledGuidance(id)
     if (blocked) throw new Error(blocked)
-    await providerStore.getState().updateProviderInstance(id, {
-      label: value.label, enabled: value.enabled, config: value.config,
-    })
+    if (!value.edit) throw new Error(text("provider_save_rejected"))
+    await providerStore.getState().updateProviderInstance(id, { ...value.edit, config: writeConfig(value.edit.config ?? {}) })
     setFetchNotice((notice) => notice?.id === id ? null : notice)
     if (editing() === id) {
       setEditing(null)
@@ -411,7 +424,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     }
     // Keep the rows mounted while the store reloads its authoritative snapshot.
     setSwitchFeedback({ id, status: "saving", message: text("saving_ff509c9b"), retainedRows: current.instances })
-    const refreshed = await providerStore.getState().updateProviderInstance(id, { enabled }).catch(() => null)
+    const refreshed = await providerStore.getState().updateProviderInstance(id, { enabled, base: { type: instance.type, enabled: instance.enabled } }).catch(() => null)
     const authoritative = snapshot()
     const confirmed = refreshed?.instances.find((item) => item.id === id)?.enabled === enabled
       && authoritative?.instances.find((item) => item.id === id)?.enabled === enabled
@@ -488,6 +501,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
           <Button size="sm" variant="secondary" onClick={() => void retryLoad()}>{text("reload_7bdd5ce1")}</Button>
         </div>
       </Show>
+      <Show when={invalidFile()}><p role="alert" class="text-xs text-destructive">providers.json · {text("settings_invalid_file")}</p></Show>
       <Show when={listError()}><p role="alert" class="text-xs text-destructive">{listError()}</p></Show>
       <Show when={removedCreate()}>
         <p role="status" class="text-xs text-muted-foreground">{text("provider_create_removed")}</p>

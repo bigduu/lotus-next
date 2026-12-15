@@ -74,7 +74,9 @@ function CredentialField(props: {
   </div>
 }
 
-export function ChannelsSection() {
+export function ChannelsSection(props: {
+  observeChanges?: (listener: (invalid: boolean) => void) => () => void
+}) {
   const text = createUiText()
   const [config, setConfig] = createSignal<NotificationConfigEnvelope | null>(null)
   const [draft, setDraft] = createSignal<Draft | null>(null)
@@ -122,14 +124,18 @@ export function ChannelsSection() {
     clearTestResult()
   }
 
-  async function load() {
+  async function load(external = false) {
     if (!alive() || loading()) return
     setLoading(true)
     setLoadError(null)
     try {
       const authority = await getNotificationChannelsConfig({ signal: lifetime.signal })
       if (!alive()) return
-      if (draft()) setConfig(authority)
+      if (external && hasUnsavedChanges() && authority.revision !== config()?.revision) {
+        setConflicted(true)
+        setSaveError(text("settings_field_conflict"))
+      }
+      if (draft() && (!external || hasUnsavedChanges() || conflicted())) setConfig(authority)
       else apply(authority)
     } catch (error) {
       if (alive()) setLoadError(getSafeNotificationErrorMessage(error))
@@ -140,7 +146,12 @@ export function ChannelsSection() {
 
   onSettled(() => {
     void load()
+    const stop = props.observeChanges?.((invalid) => {
+      if (invalid) setLoadError(text("settings_invalid_file"))
+      else if (!working()) void load(true)
+    })
     return () => {
+      stop?.()
       lifetime.abort()
       if (focusFrame !== undefined) cancelAnimationFrame(focusFrame)
     }

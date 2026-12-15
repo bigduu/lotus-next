@@ -38,29 +38,21 @@ export interface DesktopChannelConfig {
 
 /**
  * [ntfy.sh](https://ntfy.sh) push notification channel (self-hostable).
- *
- * `token` is `#[serde(skip_serializing)]` on the backend: GET omits the key
- * entirely when nothing is configured, and redacts it to `"****...****"`
- * when a token IS configured. See `isMaskedSecret` (`@/lib/maskedSettingsValue`) for the
- * load/save contract this implies.
  */
 export interface NtfyChannelConfig {
   enabled?: boolean;
   base_url?: string;
   topic?: string;
-  token?: string;
+  token_configured?: boolean;
 }
 
 /**
  * [Bark](https://github.com/Finb/Bark) iOS push notification channel.
- *
- * `device_key` follows the same redact-on-GET / mask-on-save contract as
- * `NtfyChannelConfig.token` (see `isMaskedSecret`).
  */
 export interface BarkChannelConfig {
   enabled?: boolean;
   base_url?: string;
-  device_key?: string;
+  device_key_configured?: boolean;
 }
 
 export interface NotificationsConfig {
@@ -71,7 +63,7 @@ export interface NotificationsConfig {
 
 export interface BambooConfig {
   model?: string;
-  api_key?: string;
+  api_key_configured?: boolean;
   api_base?: string;
   http_proxy?: string;
   https_proxy?: string;
@@ -116,6 +108,13 @@ interface ModelLimitWindowsResponse {
 /**
  * Generic API success response
  */
+type ProxyAuthChange = { action: "replace"; username: string; password: string } | { action: "clear" };
+
+export interface ProxyAuthStatus {
+  configured: boolean;
+  revision: number;
+}
+
 export interface ApiSuccessResponse {
   success: boolean;
 }
@@ -182,23 +181,8 @@ export interface UtilityService {
    */
   validateBambooConfigPatch(patch: BambooConfig): Promise<ValidateBambooConfigResponse>;
 
-  /**
-   * Set proxy auth credentials
-   */
-  setProxyAuth(auth: { username: string; password: string }): Promise<ApiSuccessResponse>;
-
-  /**
-   * Get proxy auth status (returns whether proxy auth is configured, without password)
-   */
-  getProxyAuthStatus(): Promise<{
-    configured: boolean;
-    username: string | null;
-  }>;
-
-  /**
-   * Clear proxy auth credentials
-   */
-  clearProxyAuth(): Promise<ApiSuccessResponse>;
+  getProxyAuthStatus(): Promise<ProxyAuthStatus>;
+  updateProxyAuth(revision: number, change: ProxyAuthChange): Promise<ApiSuccessResponse>;
 
   /**
    * Reset Bamboo config (delete config.json)
@@ -296,30 +280,21 @@ class HttpUtilityService implements UtilityService {
     return apiClient.post<ValidateBambooConfigResponse>("bamboo/config/validate", patch);
   }
 
-  async setProxyAuth(auth: { username: string; password: string }): Promise<ApiSuccessResponse> {
-    return apiClient.post<ApiSuccessResponse>("bamboo/proxy-auth", auth);
-  }
-
-  async getProxyAuthStatus(): Promise<{
-    configured: boolean;
-    username: string | null;
-  }> {
-    try {
-      return await apiClient.get<{
-        configured: boolean;
-        username: string | null;
-      }>("bamboo/proxy-auth/status");
-    } catch (error) {
-      console.error("Failed to fetch proxy auth status:", error);
-      return { configured: false, username: null };
+  async getProxyAuthStatus(): Promise<ProxyAuthStatus> {
+    const { revision, configured } = await apiClient.get<ProxyAuthStatus>("bamboo/proxy-auth/status");
+    if (!Number.isSafeInteger(revision) || revision < 0 || typeof configured !== "boolean") {
+      throw new Error("Invalid proxy credential status");
     }
+    return { revision, configured };
   }
 
-  async clearProxyAuth(): Promise<ApiSuccessResponse> {
-    return apiClient.post<ApiSuccessResponse>("bamboo/proxy-auth", {
-      username: "",
-      password: "",
+  async updateProxyAuth(revision: number, change: ProxyAuthChange): Promise<ApiSuccessResponse> {
+    const result = await apiClient.post<ApiSuccessResponse>("bamboo/proxy-auth", {
+      expected_revision: revision, ...change,
     });
+    // Retire the obsolete browser cache only after an explicit successful change.
+    try { localStorage.removeItem("bamboo_proxy_auth"); } catch { /* Storage disabled. */ }
+    return result;
   }
 
   async resetBambooConfig(): Promise<ApiSuccessResponse> {

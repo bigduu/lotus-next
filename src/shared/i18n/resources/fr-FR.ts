@@ -6,6 +6,11 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "provider_clear_key": "Effacer la clé API enregistrée lors de la sauvegarde",
+    "provider_origin_key_required": "Le protocole, l’hôte ou le port a changé. Saisissez une clé API pour la nouvelle adresse.",
+    "settings_field_conflict": "Ce réglage a été modifié ailleurs. Votre brouillon est conservé. Rechargez et vérifiez.",
+    "settings_invalid_file": "Fichier de configuration invalide. Les derniers réglages valides restent actifs.",
+    "settings_discard_reload": "Abandonner les brouillons et recharger",
     browser_profile_closed: "Le navigateur de cette discussion est fermé",
     browser_profile_open_clean: "Ouvrir une session vierge",
     browser_profile_refresh: "Actualiser l’état",

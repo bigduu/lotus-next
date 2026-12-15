@@ -7,16 +7,17 @@ import { SettingsRetry } from "./SettingsRetry"
 const cleanups: Array<() => void> = []
 
 const getTypedSection = vi.fn()
-const putTypedSection = vi.fn()
+const patchTypedSection = vi.fn()
 const getEffectiveDefaults = vi.fn()
 vi.mock("@services/api", () => ({
+  isApiError: (value: { status?: number }) => !!value.status,
   apiClient: { get: (...args: unknown[]) => getEffectiveDefaults(...args) },
 }))
 
 vi.mock("@services/config/SettingsService", () => ({
   settingsService: {
     getTypedSection: (...args: unknown[]) => getTypedSection(...args),
-    putTypedSection: (...args: unknown[]) => putTypedSection(...args),
+    patchTypedSection: (...args: unknown[]) => patchTypedSection(...args),
   },
 }))
 
@@ -74,7 +75,7 @@ function button(host: HTMLElement, kind: "save" | "reload"): HTMLButtonElement {
 describe("SettingsRetry", () => {
   beforeEach(() => {
     getTypedSection.mockReset()
-    putTypedSection.mockReset()
+    patchTypedSection.mockReset()
     getEffectiveDefaults.mockReset()
     getTypedSection.mockResolvedValue(envelope({ llm_retry: policy }, 3))
   })
@@ -108,7 +109,7 @@ describe("SettingsRetry", () => {
     getTypedSection
       .mockResolvedValueOnce(envelope({ ...unrelated, llm_retry: policy }, 3))
       .mockResolvedValueOnce(envelope({ ...unrelated, llm_retry: policy }, 4))
-    putTypedSection.mockResolvedValue(
+    patchTypedSection.mockResolvedValue(
       envelope({ ...unrelated, llm_retry: { ...policy, max_attempts: 10 } }, 5),
     )
 
@@ -122,11 +123,8 @@ describe("SettingsRetry", () => {
     })
     await flush()
 
-    expect(putTypedSection).toHaveBeenCalledTimes(1)
-    const [, data, revision] = putTypedSection.mock.calls[0] as [string, Record<string, unknown>, number]
-    // The CAS revision is the freshly re-read one, not the stale mount revision.
-    expect(revision).toBe(4)
-    expect(data).toEqual({ ...unrelated, llm_retry: { ...policy, max_attempts: 10 } })
+    expect(patchTypedSection).toHaveBeenCalledTimes(1)
+    expect(patchTypedSection).toHaveBeenCalledWith("core", { llm_retry: { max_attempts: 8 } }, { llm_retry: { max_attempts: 10 } })
   })
 
   it("refuses an out-of-range value without calling the server", async () => {
@@ -140,7 +138,7 @@ describe("SettingsRetry", () => {
     })
     await flush()
 
-    expect(putTypedSection).not.toHaveBeenCalled()
+    expect(patchTypedSection).not.toHaveBeenCalled()
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("max_attempts")
   })
 
@@ -151,7 +149,7 @@ describe("SettingsRetry", () => {
     getTypedSection
       .mockResolvedValueOnce(envelope({ ...unrelated, llm_retry: policy }, 3))
       .mockResolvedValueOnce(envelope({ ...unrelated, llm_retry: concurrent }, 4))
-    putTypedSection.mockResolvedValue(
+    patchTypedSection.mockResolvedValue(
       envelope({ ...unrelated, llm_retry: { ...concurrent, max_attempts: 10 } }, 5),
     )
 
@@ -165,15 +163,13 @@ describe("SettingsRetry", () => {
     })
     await flush()
 
-    expect(putTypedSection).toHaveBeenCalledTimes(1)
-    const [, data] = putTypedSection.mock.calls[0] as [string, { llm_retry: Record<string, number> }]
-    // The edited field is applied; the other panel's deadline survives.
-    expect(data.llm_retry.max_attempts).toBe(10)
-    expect(data.llm_retry.attempt_timeout_ms).toBe(240_000)
+    expect(patchTypedSection).toHaveBeenCalledTimes(1)
+    expect(patchTypedSection.mock.calls[0][2]).toEqual({ llm_retry: { max_attempts: 10 } })
+    expect(field(host, "attempt_timeout_ms").value).toBe("240000")
   })
 
-  it("reports an unconfirmed save and reloads the current values", async () => {
-    putTypedSection.mockRejectedValue(new Error("conflict"))
+  it("preserves a conflicting draft until an explicit reload", async () => {
+    patchTypedSection.mockRejectedValue({ status: 409 })
 
     const host = await mount()
     await flush()
@@ -184,7 +180,7 @@ describe("SettingsRetry", () => {
     await flush()
 
     expect(host.querySelector('[role="alert"]')).not.toBeNull()
-    // mount + pre-write re-read + post-failure reload
-    expect(getTypedSection).toHaveBeenCalledTimes(3)
+    expect(getTypedSection).toHaveBeenCalledTimes(1)
+    expect(field(host, "max_attempts").value).toBe("7")
   })
 })

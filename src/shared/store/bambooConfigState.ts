@@ -1,10 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import { serviceFactory, type BambooConfig } from "@services/common/ServiceFactory";
-
-export interface ProxyAuthStatus {
-  configured: boolean;
-  username: string | null;
-}
+import { serviceFactory, type BambooConfig, type ProxyAuthStatus } from "@services/common/ServiceFactory";
 
 type LoadOptions = { force?: boolean };
 
@@ -129,12 +124,14 @@ export const bambooConfigStore = createStore<BambooConfigStoreState>((set, get) 
   },
 
   applyProxyAuth: async (auth: { username: string; password: string }) => {
-    await serviceFactory.setProxyAuth(auth);
+    const { revision } = await get().loadProxyAuthStatus();
+    await serviceFactory.updateProxyAuth(revision, { action: "replace", ...auth });
     await get().loadProxyAuthStatus({ force: true });
   },
 
   clearProxyAuth: async () => {
-    await serviceFactory.clearProxyAuth();
+    const { revision } = await get().loadProxyAuthStatus();
+    await serviceFactory.updateProxyAuth(revision, { action: "clear" });
     await get().loadProxyAuthStatus({ force: true });
   },
 }));

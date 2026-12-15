@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from "solid-js"
 import { ChevronRight, CircleHelp, Plus, X } from "@lucide/solid"
-import { apiClient, getErrorMessage } from "@services/api"
+import { settingsService } from "@services/config/SettingsService"
+import { observeSettings } from "@services/config/settingsChanges"
+import { getErrorMessage, isApiError } from "@services/api"
 import {
   serviceFactory, type EffectiveModelWindow, type ModelLimitDefault, type ModelLimitTarget,
 } from "@services/common/ServiceFactory"
@@ -32,24 +34,22 @@ export function SettingsModelLimits() {
   const text = createUiText()
   const [initial, setInitial] = createSignal<ModelLimitOverride[] | null>(null)
   const [loadError, setLoadError] = createSignal<string | null>(null)
-  let request: AbortController | undefined
+  let generation = 0
 
   async function load() {
-    request?.abort()
-    const controller = new AbortController()
-    request = controller
+    const requested = ++generation
     setLoadError(null)
     try {
-      const config = await apiClient.get<{ model_limits?: ModelLimitOverride[] }>("bamboo/config", { signal: controller.signal })
-      if (!controller.signal.aborted) setInitial(Array.isArray(config.model_limits) ? config.model_limits : [])
+      const result = await settingsService.getTypedSection<ModelLimitOverride[]>("model-limits")
+      if (requested === generation) setInitial(result.data)
     } catch (failure) {
-      if (!controller.signal.aborted) setLoadError(getErrorMessage(failure))
+      if (requested === generation) setLoadError(getErrorMessage(failure))
     }
   }
 
   onSettled(() => {
     void load()
-    return () => { request?.abort() }
+    return () => { generation++ }
   })
 
   return <Show when={initial()} fallback={
@@ -87,6 +87,25 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
   const [confirmReset, setConfirmReset] = createSignal(false)
   const [resetError, setResetError] = createSignal<string | null>(null)
   let active = true
+  const [conflict, setConflict] = createSignal(false)
+  let refreshId = 0
+  async function refresh(discard = false) {
+    if (busy() || (!discard && JSON.stringify(rows()) !== JSON.stringify(savedRows()))) return
+    const id = ++refreshId
+    const original = rows()
+    try {
+      const { data } = await settingsService.getTypedSection<ModelLimitOverride[]>("model-limits")
+      if (!active || id !== refreshId || busy() || rows() !== original) return
+      const next = buildLimitRows(data, usedRoutes().map(({ model }) => model))
+      setSavedOverrides(data)
+      setSavedRows(next)
+      setRows(next)
+      setMessage(null)
+      setConflict(false)
+    } catch (failure) {
+      if (active && id === refreshId) setMessage({ kind: "error", text: getErrorMessage(failure) })
+    }
+  }
 
   onSettled(() => {
     void serviceFactory.getModelLimitDefaults().then((response) => {
@@ -109,7 +128,12 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
         }
       }
     }).catch(() => undefined)
-    return () => { active = false }
+    const unsubscribe = observeSettings(({ section, type }) => {
+      if (section && section !== "model-limits") return
+      if (type === "config.invalid") setMessage({ kind: "error", text: text("settings_invalid_file") })
+      else void refresh()
+    })
+    return () => { active = false; unsubscribe() }
   })
 
   createEffect(() => [savedOverrides(), usedRoutes(), windowLookupAttempt()] as const, ([saved, used]) => {
@@ -206,15 +230,10 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
     if (clearAll) setResetError(null)
     else setMessage(null)
     try {
-      const patch = { model_limits: overrides }
-      const validation = await serviceFactory.validateBambooConfigPatch(patch)
-      if (!validation.valid) {
-        const issue = Object.values(validation.errors ?? {}).flat().filter(Boolean)[0]
-        throw new Error(issue?.message || text("configuration_validation_failed_ed3442af"))
-      }
-      const saved = (await serviceFactory.setBambooConfig(patch)) as { model_limits?: ModelLimitOverride[] }
+      ++refreshId
+      const { data: persisted } = await settingsService.patchTypedSection<ModelLimitOverride[]>("model-limits", savedOverrides(), overrides)
       if (!active) return
-      const persisted = saved.model_limits ?? []
+      setConflict(false)
       const discovered = getUsedModelRoutes()
       setEffectiveWindows(new Map())
       setSavedOverrides(persisted)
@@ -226,7 +245,9 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
       setMessage({ kind: "ok", text: text(clearAll ? "restored_global_defaults_4f47beee" : "saved_1bd91a7d") })
     } catch (failure) {
       if (!active) return
-      const explanation = getErrorMessage(failure)
+      const changed = isApiError(failure) && failure.status === 409
+      setConflict(changed)
+      const explanation = changed ? text("settings_field_conflict") : getErrorMessage(failure)
       if (clearAll) setResetError(explanation)
       else setMessage({ kind: "error", text: explanation })
     } finally {
@@ -399,6 +420,9 @@ function ModelLimitEditor(props: { initial: ModelLimitOverride[] }) {
         <Button size="sm" variant="secondary" disabled={busy()} onClick={() => { setResetError(null); setConfirmReset(true) }}>
           {text("reset_all_to_default_3b6c48ce")}
         </Button>
+        <Show when={conflict()}>
+          <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void refresh(true)}>{text("settings_discard_reload")}</Button>
+        </Show>
         <Button size="sm" disabled={busy()} onClick={save}>{text(busy() ? "saving_ff509c9b" : "save_a3030bf8")}</Button>
       </div>
     </div>

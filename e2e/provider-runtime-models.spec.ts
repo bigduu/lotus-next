@@ -881,3 +881,98 @@ test("direct provider discard focuses the destination so Escape still returns to
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
+
+test("provider editor never prefills or echoes an unexpected credential in a read response", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  await installArtifactRuntime(page, standaloneScenario)
+  const provider = {
+    id: "fixture-provider", type: "openai", label: "Saved relay", enabled: true,
+    config: { model: "fixture-model", runtime_models: ["fixture-model"], api_key: "fixture-unmasked-response" },
+  }
+  const endpoint = "**/api/v1/bamboo/settings/provider-instances"
+  await page.route(endpoint, (route) => route.fulfill({ json: {
+    default_provider_instance_id: provider.id, instances: [provider],
+    defaults: { chat: { provider: provider.id, model: provider.config.model } },
+    features: { provider_model_ref: true },
+  } }))
+  const writes: unknown[] = []
+  await page.route(endpoint + "/" + provider.id, (route) => {
+    writes.push(route.request().postDataJSON())
+    provider.label = "Renamed relay"
+    return route.fulfill({ json: provider })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await openProviders(page)
+  const row = page.locator("li").filter({ hasText: provider.label })
+  await row.getByRole("button", { name: "编辑", exact: true }).click()
+  const field = page.getByLabel("API Key", { exact: true })
+  await expect(field).toHaveValue("")
+  await expect(field).toHaveAttribute("placeholder", "已配置，留空保持不变")
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("Renamed relay")
+  await settingsSurface(page).getByRole("button", { name: "保存", exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes).toEqual([{ base: { type: provider.type, label: "Saved relay", config: {} }, label: "Renamed relay", config: {} }])
+})
+
+test("provider keys require explicit replacement on a new origin and explicit removal on a disabled instance", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    localStorage.setItem("bamboo_proxy_auth", JSON.stringify({ username: "fixture", password: "stale-browser-password" }))
+  })
+  const outgoing: string[] = []
+  page.on("request", (request) => { if (request.postData()) outgoing.push(request.postData()!) })
+  await installArtifactRuntime(page, standaloneScenario)
+  const active = {
+    id: "fixture-provider", type: "openai", label: "Default relay", enabled: true,
+    config: { model: "fixture-model", runtime_models: ["fixture-model"], api_key_configured: true },
+  }
+  const relay = {
+    ...active, id: "disabled-relay", label: "Disabled relay", enabled: false,
+    config: { ...active.config, base_url: "https://first.example/v1" },
+  }
+  const endpoint = "**/api/v1/bamboo/settings/provider-instances"
+  await page.route(endpoint, (route) => route.fulfill({ json: {
+    provider_credential_actions_v1: true, default_provider_instance_id: active.id, instances: [active, relay],
+    defaults: { chat: { provider: active.id, model: active.config.model } },
+    features: { provider_model_ref: true },
+  } }))
+  const writes: unknown[] = []
+  await page.route(endpoint + "/" + relay.id, (route) => {
+    const change = route.request().postDataJSON()
+    writes.push(change)
+    if (change.config.base_url) relay.config.base_url = change.config.base_url
+    relay.config.api_key_configured = change.config.credential_change?.action !== "clear"
+    return route.fulfill({ json: relay })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await openProviders(page)
+  const row = page.locator("li").filter({ hasText: relay.label })
+  const edit = row.getByRole("button", { name: "编辑", exact: true })
+  const save = settingsSurface(page).getByRole("button", { name: "保存", exact: true })
+  const key = page.getByLabel("API Key", { exact: true })
+  await edit.click()
+  await expect(key).toHaveValue("")
+  await page.getByRole("textbox", { name: "Base URL(可选)", exact: true }).fill("https://second.example/v1")
+  await save.click()
+  await expect(page.getByText(/请为新地址输入/)).toBeVisible()
+  expect(writes).toHaveLength(0)
+  await key.fill("synthetic-rotation")
+  await save.click()
+  await expect(key).toBeHidden()
+  expect(writes).toEqual([{
+    base: { type: relay.type, config: { base_url: "https://first.example/v1" } },
+    config: { base_url: "https://second.example/v1", credential_change: { action: "replace", value: "synthetic-rotation" } },
+  }])
+  await edit.click()
+  await expect(key).toHaveValue("")
+  await page.getByLabel("保存时清除已存的 API 密钥").check()
+  await expect(key).not.toHaveAttribute("placeholder", "已配置，留空保持不变")
+  await save.click()
+  await expect(key).toBeHidden()
+  expect(writes[1]).toEqual({ base: { type: relay.type, config: {} }, config: { credential_change: { action: "clear" } } })
+  expect(outgoing.some((data) => data.includes("stale-browser-password"))).toBe(false)
+})

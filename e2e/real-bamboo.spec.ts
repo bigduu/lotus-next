@@ -955,25 +955,36 @@ test("production notification channels use revisioned authority on real Bamboo",
     await expect(saved).toBeVisible();
 
     await topic.fill("lotus-preserved-draft");
-    const external = await page.request.put(notificationUrl, { data: {
+    const remoteChange = {
       expected_revision: 1,
       data: {
         desktop: { enabled: false },
         ntfy: { enabled: false, base_url: "https://ntfy.sh", topic: "lotus-remote-topic", credential_change: { action: "keep" } },
         bark: { enabled: false, base_url: "https://api.day.app", credential_change: { action: "keep" } },
       },
-    } });
+    };
+    const external = await page.request.put(notificationUrl, { data: remoteChange });
     expect(external.status()).toBe(200);
     expect(await external.json()).toMatchObject({ revision: 2 });
 
-    const conflict = await saveChannels(save, 409);
-    expect(conflict.request).toEqual({ revision: 1, ntfy: "keep", bark: "keep" });
-    expect(conflict.authority).toMatchObject({ error: { code: "config_revision_conflict" } });
-    await expect(channels.getByRole("button", { name: "加载最新设置", exact: true })).toBeFocused();
+    // The live event must surface the conflict before the user tries to save.
+    await expect(channels.getByRole("button", { name: "加载最新设置", exact: true })).toBeVisible();
+    await expect(save).toHaveCount(0);
     await expect(topic).toHaveValue("lotus-preserved-draft");
+    await expect(token).toHaveValue("");
     await expect(testChannels).toBeDisabled();
-    expect(channelRequests("GET")).toHaveLength(2);
-    expect(channelRequests("PUT")).toHaveLength(3);
+    expect(channelRequests("GET").length).toBeGreaterThanOrEqual(2);
+    expect(channelRequests("PUT")).toHaveLength(2);
+
+    // A second client without the event must still get a real HTTP conflict.
+    const stale = await page.request.put(notificationUrl, { data: {
+      ...remoteChange,
+      data: { ...remoteChange.data, ntfy: { ...remoteChange.data.ntfy, topic: "lotus-stale-topic" } },
+    } });
+    expect(stale.status()).toBe(409);
+    const conflict = asRecord(await stale.json());
+    assertRedacted(conflict);
+    expect(conflict).toMatchObject({ error: { code: "config_revision_conflict" } });
     const afterConflict = await readAuthority();
     assertRedacted(afterConflict);
     expect(afterConflict).toMatchObject({ revision: 2, data: { ntfy: { topic: "lotus-remote-topic" } } });
@@ -1002,7 +1013,7 @@ test("production notification channels use revisioned authority on real Bamboo",
     await expect(channels.getByText("未启用任何渠道", { exact: true })).toBeVisible();
 
     await observation.drain();
-    expect(channelRequests("PUT")).toHaveLength(5);
+    expect(channelRequests("PUT")).toHaveLength(4);
     expect(channelRequests("GET", "/api/v1/bamboo/config")).toEqual([]);
     expect(channelRequests("POST", "/api/v1/bamboo/config")).toEqual([]);
     expect(observation.pageErrors).toEqual([]);
@@ -1014,7 +1025,8 @@ test("production notification channels use revisioned authority on real Bamboo",
         bambooRevision: contract.bambooRevision,
         frontendRevision,
         initialAuthority: { status: stringField(initial, "status"), source: stringField(initial, "source") },
-        browserMutations: [first.request, noOp.request, conflict.request, retried.request, cleared.request],
+        browserMutations: [first.request, noOp.request, retried.request, cleared.request],
+        staleClientStatus: stale.status(),
         authorityRevisions: [initial, first.authority, noOp.authority, afterConflict, retried.authority, persisted]
           .map((authority) => numberField(authority, "revision")),
         testDelivery: { path: "/api/v1/notifications/test", attempted: [] },
@@ -1737,9 +1749,10 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     await expect(modelInput).toHaveValue(customModel);
     await saveModel(modelInput, customModel);
     expect((await readCreatedConfig())?.runtime_models).toEqual([selectedModel, customModel]);
-    expect(stringField(await readCreatedConfig(), "api_key")).toBe(
-      "****...****",
-    );
+    const storedConfig = await readCreatedConfig();
+    expect(storedConfig?.api_key_configured).toBe(true);
+    expect(storedConfig).not.toHaveProperty("api_key");
+    expect(storedConfig).not.toHaveProperty("credential_change");
     expect(await page.locator("body").innerText()).not.toContain(apiKey);
 
     const createdRow = page.locator("li").filter({ hasText: providerLabel });
@@ -2640,15 +2653,13 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     const afterMerge = await readServers(contract.baseUrl.origin);
     expect(afterMerge.map((server) => server.id)).toEqual(["lotus-import-http", "lotus-import-keep", "lotus-import-map-http", "lotus-import-update"]);
     const updated = asRecord(afterMerge.find((server) => server.id === "lotus-import-update")?.config);
-    expect(asRecord(updated?.transport)?.env).toEqual({ NEW_TOKEN: "****...****" });
+    expect(asRecord(updated?.transport)?.env).toEqual({ NEW_TOKEN: true });
     for (const id of ["lotus-import-map-http", "lotus-import-http"]) {
       const server = afterMerge.find((entry) => entry.id === id)!;
       expect(server.enabled).toBe(false);
       const transport = asRecord(asRecord(server.config)?.transport);
       expect(["streamable_http", "streamablehttp"]).toContain(transport?.type);
-      expect(transport).toMatchObject({
-        headers: [{ name: "Authorization", value: "****...****" }],
-      });
+      expect(transport?.headers).toEqual([{ name: "Authorization", configured: true }]);
     }
     await expect(row(page, settings, "lotus-import-http").getByText(/Streamable HTTP/)).toBeVisible();
     await capture(page, "desktop-merged-runtime");
@@ -2725,7 +2736,7 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
   const restartedServers = await readServers(restart.baseUrl.origin);
   expect(restartedServers.map((server) => server.id)).toEqual(["lotus-import-final"]);
   expect(asRecord(asRecord(restartedServers[0]!.config)?.transport)).toMatchObject({
-    type: "stdio", env: { PERSISTED_TOKEN: "****...****" },
+    type: "stdio", env: { PERSISTED_TOKEN: true },
   });
   const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", colorScheme: "dark" });
   const restartedContract = { ...contract, baseUrl: restart.baseUrl };
