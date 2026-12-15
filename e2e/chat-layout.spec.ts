@@ -277,7 +277,7 @@ test("Environment reserves shared pane space for the transcript, composer, and r
     await page.setViewportSize({ width, height: 900 })
     await page.getByRole("button", { name: "打开环境", exact: true }).click()
     await expect(floating).toHaveAttribute("data-state", "open")
-    const expectedInset = await main.evaluate((element) => element.getBoundingClientRect().width >= 1484 ? 332 : 0)
+    const expectedInset = 332
     await expect.poll(inset).toBe(expectedInset)
     await expect.poll(() => composerColumnShift(main)).toBe(0)
     await expect(transcriptViewport).toHaveCSS("transform", "none")

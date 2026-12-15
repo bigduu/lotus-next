@@ -160,7 +160,7 @@ test("Environment follows the actual pane width, session visit and workbench vis
       await expect(floating(page)).toHaveAttribute("data-state", visible ? "open" : "closed")
       await expect(floating(page)).toHaveAttribute("aria-hidden", String(!visible))
       await expect(visible ? close(page) : open(page)).toHaveAttribute("aria-expanded", String(visible))
-      const transitionCount = visible ? 2 : 4
+      const transitionCount = visible ? 2 : 3
       await expect(floating(page)).toHaveCSS("transition-timing-function", Array(transitionCount).fill("ease-out").join(", "))
       await expect(floating(page)).toHaveCSS("transition-duration", Array(transitionCount).fill("0.2s").join(", "))
       await expect.poll(() => inset(page)).toBe(visible ? 332 : 0)
@@ -169,14 +169,14 @@ test("Environment follows the actual pane width, session visit and workbench vis
     await page.keyboard.press("Escape")
     await expect(card(page)).toBeHidden()
     await expect(open(page)).toBeFocused()
-    await page.setViewportSize({ width: 1400, height: 900 })
-    await expect(floating(page)).toHaveAttribute("data-placement", "inline")
+    await page.setViewportSize({ width: sideWidth + 1090, height: 900 })
+    await expect.poll(layoutWidth).toBe(1090)
   }
   await expect(open(page)).toHaveAttribute("aria-expanded", "false")
   await open(page).click()
   await expect(card(page)).toBeVisible()
   await expect(card(page).getByText("main", { exact: true })).toBeVisible()
-  await expect.poll(() => inset(page)).toBe(0)
+  await expect.poll(() => inset(page)).toBe(isMobile ? 0 : 332)
   if (!isMobile) {
     await page.setViewportSize({ width: 1900, height: 900 })
     await expect.poll(() => inset(page)).toBe(332)
@@ -219,11 +219,53 @@ test("Environment follows the actual pane width, session visit and workbench vis
   expect(observed.pageErrors).toEqual([])
 })
 
+test("manual Environment shares the chat row whenever the minimum chat width fits", async ({ page, baseURL, isMobile }, info) => {
+  test.skip(isMobile, "desktop sidebar geometry")
+  await page.setViewportSize({ width: 1379, height: 900 })
+  const { observed } = await installFixture(page, baseURL, Promise.resolve())
+  await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
+  const layout = page.locator("[data-chat-layout]")
+  const geometry = () => layout.evaluate((element) => {
+    const pane = element.getBoundingClientRect()
+    const history = element.querySelector("[data-history-viewport]")!.getBoundingClientRect()
+    const panel = element.querySelector("[data-environment-floating]")!.getBoundingClientRect()
+    return {
+      width: pane.width,
+      topGap: history.top - pane.top,
+      historyWidth: history.width,
+      sideGap: panel.left - history.right,
+      panelWidth: panel.width,
+    }
+  })
+  const before = await geometry()
+  const sidebar = page.viewportSize()!.width - before.width
+  await open(page).click()
+  await expect(card(page)).toBeVisible()
+  const screenshot = info.outputPath("manual-environment.png")
+  await page.screenshot({ path: screenshot, animations: "disabled" })
+  await info.attach("Manual Environment beside chat", { path: screenshot, contentType: "image/png" })
+  for (const width of [1090, 747, 748]) {
+    await page.setViewportSize({ width: sidebar + width, height: 900 })
+    await expect(floating(page)).toHaveAttribute("data-state", "open")
+    if (width === 747) {
+      await expect(floating(page)).toHaveAttribute("data-placement", "inline")
+      await expect.poll(geometry).toMatchObject({ width, historyWidth: width, panelWidth: width - 24 })
+    } else {
+      await expect.poll(geometry).toEqual({
+        width, topGap: before.topGap, historyWidth: width - 332, sideGap: 0, panelWidth: 320,
+      })
+    }
+  }
+  await close(page).click()
+  await expect.poll(geometry).toMatchObject({ topGap: before.topGap, historyWidth: 748 })
+  expect(observed.pageErrors).toEqual([])
+})
+
 test("short windows keep the editor and send button clear of the inline Environment", async ({ page, baseURL }, info) => {
   await page.setViewportSize({ width: 390, height: 320 })
   await page.emulateMedia({ reducedMotion: "reduce" })
   const { observed } = await installFixture(page, baseURL)
-  const editor = page.locator("[data-composer-editor]")
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]')
   const send = page.getByRole("button", { name: "Send message", exact: true })
   const isUncovered = (node: Element) => {
     const rect = node.getBoundingClientRect()

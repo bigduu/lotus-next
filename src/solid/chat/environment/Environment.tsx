@@ -120,7 +120,7 @@ export function EnvironmentCard(props: {
     const closeOnOutsideClick = (event: MouseEvent) => {
       // Session selection can restore a card before this click reaches the window.
       if (!currentVisitClicks.has(event) || environment.visibleVisit() !== visit) return
-      if (environment.floating() || event.defaultPrevented || event.button !== 0 || belongsToIsland(event.target) || modalOpen()) return
+      if (environment.wide() || event.defaultPrevented || event.button !== 0 || belongsToIsland(event.target) || modalOpen()) return
       // A control may disappear before the click reaches the window.
       const path = event.composedPath()
       if (path.includes(island)) return
@@ -131,7 +131,7 @@ export function EnvironmentCard(props: {
     }
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || isCommandComposing(event) || environment.visibleVisit() !== visit) return
-      if (environment.floating() && !belongsToIsland(event.target)) return
+      if (environment.wide() && !belongsToIsland(event.target)) return
       if (modalOpen() || isOtherLayer(event.target)) return
       const focusWasInside = island.contains(document.activeElement)
       event.preventDefault()
@@ -155,8 +155,8 @@ export function EnvironmentCard(props: {
   return <div ref={(element) => { island = element }} data-environment-floating=""
     data-placement={environment.floating() ? "floating" : "inline"} data-state={environment.visible() ? "open" : "closed"}
     aria-hidden={environment.visible() ? "false" : "true"} inert={!environment.visible()}
-    class={`min-h-0 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto rounded-2xl ${environment.floating()
-      ? "absolute right-3 top-3 z-30" : "relative mx-3 self-end"}`}
+    class={`min-h-0 overflow-y-auto rounded-2xl ${environment.floating()
+      ? "absolute right-3 top-3 z-30 w-80" : "relative mx-3 self-stretch"}`}
     style={{
       opacity: environment.visible() ? 1 : 0,
       transform: environment.floating() && !environment.visible() ? "translateX(0.75rem) scale(0.98)" : undefined,
