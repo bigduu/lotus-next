@@ -1,11 +1,13 @@
 import { createEffect, createMemo, createSignal, createUniqueId, type Accessor } from "solid-js"
 import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import { getBackendStorageScope } from "@services/api"
+import { MIN_DOCKED_CHAT_WIDTH } from "../../ui/resizable-layout"
 
 type Preference = "auto" | "open" | "closed"
 
 const MESSAGE_WORKSPACE_WIDTH = 1152
 const ENVIRONMENT_OCCUPIED_WIDTH = 332
+const SIDE_BY_SIDE_MIN_WIDTH = MIN_DOCKED_CHAT_WIDTH + ENVIRONMENT_OCCUPIED_WIDTH
 const AUTO_SHOW_MIN_WIDTH = MESSAGE_WORKSPACE_WIDTH + ENVIRONMENT_OCCUPIED_WIDTH
 
 export function createEnvironment(options: {
@@ -36,9 +38,11 @@ export function createEnvironment(options: {
     }
     return "auto"
   })
-  const floating = () => width() >= AUTO_SHOW_MIN_WIDTH
+  // A manually opened card can fit beside chat before the pane is wide enough for automatic display.
+  const floating = () => width() >= SIDE_BY_SIDE_MIN_WIDTH
+  const wide = () => width() >= AUTO_SHOW_MIN_WIDTH
   const temporaryOpen = () => options.temporaryOpen?.() === true
-  const open = () => temporaryOpen() || preference() === "open" || (preference() === "auto" && floating())
+  const open = () => temporaryOpen() || preference() === "open" || (preference() === "auto" && wide())
   const disabled = () => !visit().key || !options.pageVisible() || options.sidePaneOpen()
   const visible = () => !disabled() && open() && dismissedVisit() !== visit()
   const visibleVisit = () => visible() ? visit() : null
@@ -118,7 +122,7 @@ export function createEnvironment(options: {
   }
 
   return {
-    controlsId, bindLayout, layoutWidth: width, preference, floating, visible, visibleVisit, disabled,
+    controlsId, bindLayout, layoutWidth: width, preference, floating, wide, visible, visibleVisit, disabled,
     requestsHistory, reservedWidth, toggle, dismiss, clearDismissal, loadEarlier, restoreAutomaticLayout,
   }
 }
