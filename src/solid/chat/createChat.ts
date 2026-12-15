@@ -622,6 +622,9 @@ export function createChat(
   const toolCallsByIdRef = cell<Map<string, LiveToolCall>>(new Map())
   // One-line "what is the agent doing" status (tool running / compacting…),
   // shown while no text is streaming.
+  const [providerConnection, setProviderConnection] = createSignal<{
+    runId: string; retryAt: string | null; unconfirmed: boolean
+  }>()
   const [upstreamRetryNotice, setUpstreamRetryNotice] = createSignal<string | null>(null)
   const [streamStatusState, setStreamStatusState] = createSignal<string | null>(null)
   const streamStatusRef = cell<string | null>(null)
@@ -980,6 +983,7 @@ export function createChat(
   const pushToken = (c: string) => {
       // Text is flowing again — the "running tool…" status line is stale.
       setStreamStatus(null)
+      setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
       recordOutput(c)
       streamBufRef.current += c
@@ -1033,6 +1037,7 @@ export function createChat(
       streamOperationRef.current = null
       setLiveSegmentsState(retainedSegments)
       setStreamStatus(null)
+      setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
       setStreamingText(visibleText)
       setStreamingReasoningText(null)
@@ -1406,6 +1411,7 @@ export function createChat(
       toolCallsByIdRef.current.clear()
       setLiveSegmentsState(EMPTY_SEGMENTS)
       setStreamStatus(null)
+      setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
       setStreamingText("")
       setStreamingReasoningText(null)
@@ -1593,6 +1599,7 @@ export function createChat(
 
       const settleCompleted = (historyReady = false): void => {
         if (!ownsStream() || terminal.settlement) return
+        setProviderConnection(undefined)
         updateCompression(compressionRunEnded)
         setStreamPhaseState("finalizing")
         terminal.settlement = (async () => {
@@ -1675,6 +1682,7 @@ export function createChat(
 
       const settleFailed = (historyReady = false, error?: unknown, diagnostic?: Readonly<PublicRunDiagnostic> | null): void => {
         if (!ownsStream() || terminal.settlement) return
+        setProviderConnection(undefined)
         flushBufferedText()
         updateCompression(compressionRunEnded)
         publishSendFailure({
@@ -1708,6 +1716,7 @@ export function createChat(
 
       const settleCancelled = (historyReady = false): void => {
         if (!ownsStream() || terminal.settlement) return
+        setProviderConnection(undefined)
         flushBufferedText()
         updateCompression((previous) => compressionRunEnded(previous, true))
         terminal.settlement = (async () => {
@@ -1883,6 +1892,7 @@ export function createChat(
         {
           onExecutionStarted: (runId) => {
             if (!ownsRunEvent() || !isRetryRunId(runId)) return
+            setProviderConnection((current) => current?.runId === runId ? current : undefined)
             if (localTextRun && !opts?.startedRunId) {
               if (startEventRunId && startEventRunId !== runId) {
                 replaceLocalPreview("", "")
@@ -1929,6 +1939,14 @@ export function createChat(
             if (!ownsOutput()) return
             setUpstreamRetryNotice(null)
             pushReasoning(content)
+          },
+          onAgentObservationGap: () => {
+            if (ownsRunEvent()) setProviderConnection((current) => current && { ...current, unconfirmed: true })
+          },
+          onConnectionRetry: (runId, waiting, retryAt) => {
+            if (!ownsRunEvent() || !isRetryRunId(runId) || runId !== getObservedRunId()) return
+            if (waiting) setUpstreamRetryNotice(null)
+            setProviderConnection(waiting ? { runId, retryAt, unconfirmed: false } : undefined)
           },
           onUpstreamRetryScheduled: (status, delayMs) => {
             if (ownsOutput()) setUpstreamRetryNotice(uiText("upstream_retry_scheduled", {
@@ -3432,6 +3450,7 @@ export function createChat(
     get liveSegments() { return liveSegments() },
     get transcriptLiveSegments() { return transcriptLiveSegments() },
     get streamStatus() { return streamStatus() },
+    get providerConnection() { return streamSid() === sid() ? providerConnection() : undefined },
     get upstreamRetryNotice() { return streamSid() === sid() ? upstreamRetryNotice() : null },
     get contextCompression() { return contextCompression() },
     get outputRate() { return outputRate() },
