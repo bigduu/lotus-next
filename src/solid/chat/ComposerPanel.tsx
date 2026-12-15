@@ -188,6 +188,7 @@ export function ComposerPanel(props: {
     sessionId: () => props.chat.currentSessionId,
     running,
     root: () => props.rootAuthority.isRoot,
+    stopRun: (sessionId, runId) => props.chat.stopRetryRun(sessionId, runId),
   })
   const rootControlsBlocked = () => {
     const id = props.chat.currentSessionId
@@ -616,6 +617,7 @@ export function ComposerPanel(props: {
             onDismiss={() => setWorktreeNotice(null)} onRestoreFocus={focusEditor} />}
         </Show>
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
+          retryNoticeStatus={liveRetry.offer?.status}
           unassignedWorkspace={!draftKey() && !props.projectId ? props.workspacePath : null}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
           localDraftBusy={Boolean(value() || imageDraft()?.length || interactionBlocked())}
@@ -631,6 +633,7 @@ export function ComposerPanel(props: {
           onConfirm={() => {
             if (!rootControlsBlocked() && !models.busy && !isSessionExecutionBlocked(props.chat.currentSessionId)) void liveRetry.confirm()
           }}
+          stopDisabled={props.chat.stopPending}
           onStop={() => { void liveRetry.stop() }}
           onRefresh={() => { if (!rootControlsBlocked()) void liveRetry.refresh() }} />
       </Show>
@@ -810,7 +813,7 @@ export function ComposerPanel(props: {
             <Show when={running() || (props.chat.sending && !props.chat.submissionPending)}>
               <Button size="icon" class="composer-touch size-8 rounded-full" type="button"
                 aria-label={text(monitoredCommand() ? "stop_background_command" : "stop_generation_9ad0aac3")}
-                disabled={props.chat.backgroundCommandStopStatus === "stopping"} onClick={() => {
+                disabled={monitoredCommand() ? props.chat.backgroundCommandStopStatus === "stopping" : props.chat.stopPending} onClick={() => {
                   if (!monitoredCommand()) liveRetry.cancelForStop()
                   void props.chat.stop()
                 }}>

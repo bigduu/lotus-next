@@ -100,10 +100,12 @@ test("Stop is a primary realtime control and never enters the message queue", as
   ).toBe(false)
 })
 
-async function stopObservedRun(page: Page, testInfo: TestInfo, backgroundFirst: boolean) {
+async function stopObservedRun(page: Page, testInfo: TestInfo, backgroundFirst: boolean, olderHost = false) {
   const sessionId = runningSession.id
   const runId = "fixture-observed-run"
   const partialText = "The partial answer is saved after Stop."
+  let releaseStop!: () => void
+  const stopReceipt = new Promise<void>((resolve) => { releaseStop = resolve })
   let cancelled = false
   let foregroundRunning = !backgroundFirst
   let checkpointSaved = false
@@ -172,9 +174,17 @@ async function stopObservedRun(page: Page, testInfo: TestInfo, backgroundFirst: 
     })
     return route.fulfill({ json: { session_id: sessionId, messages } })
   })
-  await page.route(`**/api/v1/stop/${sessionId}`, (route) => {
+  const exactRoute = `**/api/v1/sessions/${sessionId}/runs/stop`
+  let missingRoute = 0
+  if (olderHost) await page.route(exactRoute, (route) => {
+    missingRoute++
+    return route.fulfill({ status: 404, body: "" })
+  })
+  await page.route(olderHost ? `**/api/v1/stop/${sessionId}` : exactRoute, async (route) => {
+    expect(route.request().method()).toBe("POST")
     receivedRunIds.push(route.request().headers()["bamboo-run-id"] ?? "")
     if (receivedRunIds.at(-1) !== runId) return route.fulfill({ status: 409, json: { error: "Wrong run" } })
+    await stopReceipt
     cancelled = true
     return route.fulfill({ json: { success: true, session_id: sessionId, run_id: runId } })
   })
@@ -200,8 +210,19 @@ async function stopObservedRun(page: Page, testInfo: TestInfo, backgroundFirst: 
     ch: `agent.${sessionId}`, seq: backgroundFirst ? 2 : 1, event: { type: "token", content: partialText },
   }))
   await expect(page.locator(".assistant-streamdown-streaming")).toContainText(partialText)
+  // A slow or unavailable settings service must not block a known run's Stop.
+  if (!olderHost) await page.route("**/api/v1/execute/defaults", (route) => route.fulfill({ status: 503 }))
   await stop.click()
   await expect.poll(() => receivedRunIds).toEqual([runId])
+  await expect(stop).toBeDisabled()
+  await expect(page.getByText("正在请求停止本次运行…", { exact: true })).toBeVisible()
+  subscribed!.send(JSON.stringify({
+    ch: `agent.${sessionId}`, seq: backgroundFirst ? 3 : 2, event: { type: "token", content: "Late token after Stop" },
+  }))
+  await expect(page.locator(".assistant-streamdown-streaming")).toHaveCount(0)
+  await expect(page.getByText(partialText, { exact: true })).toBeVisible()
+  await expect(page.getByText("Late token after Stop", { exact: false })).toHaveCount(0)
+  releaseStop()
   await expect(stop).toBeHidden()
   await expect.poll(() => readsAfterStop).toBeGreaterThan(0)
   await expect(page.getByText(partialText, { exact: true })).toBeVisible()
@@ -214,6 +235,7 @@ async function stopObservedRun(page: Page, testInfo: TestInfo, backgroundFirst: 
   await expect(page.getByText(partialText, { exact: true })).toHaveCount(1)
   expect(readsAfterStop).toBeGreaterThanOrEqual(2)
   expect(realtimeStops).toEqual([])
+  expect(missingRoute).toBe(olderHost ? 1 : 0)
   if (backgroundFirst) expect(agentSubscriptions).toBe(1)
   expect(observation.httpRequests.some(({ method, url }) => method === "POST" && new URL(url).pathname.includes("/execute/"))).toBe(false)
 }
@@ -224,4 +246,8 @@ test("Stop uses the exact run already observed when reopening a running session"
 
 test("Stop uses the run identity already received by the shared background shell channel", ({ page }, testInfo) => {
   return stopObservedRun(page, testInfo, true)
+})
+
+test("a missing exact route negotiates one header Stop on an older host", ({ page }, testInfo) => {
+  return stopObservedRun(page, testInfo, false, true)
 })

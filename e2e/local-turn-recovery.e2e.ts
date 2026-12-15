@@ -36,7 +36,11 @@ for (const width of [390, 1440]) for (const scenario of ["stop", "reject"]) {
     const stop = button("Stop generation")
     if (scenario === "stop") {
       await expect(body.locator(".assistant-streamdown-streaming")).toContainText("Section 001")
+      const exactStop = `/api/v1/sessions/${ack.session_id}/runs/stop`
+      const response = page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === exactStop)
       await stop.click()
+      const receipt = await response
+      expect(receipt.request().headers()["bamboo-run-id"]).toBe(ack.message_id)
       const stopped = page.getByText("Generation stopped. Partial replies are not saved to history.", { exact: true })
       await expect(stopped).toBeVisible()
       await expect(stop).toBeHidden()
@@ -45,7 +49,9 @@ for (const width of [390, 1440]) for (const scenario of ["stop", "reject"]) {
       await expect(body.locator("[data-message-row]")).toHaveText([original])
       await expect(body.locator(".assistant-streamdown")).toHaveCount(0)
       expect(await history()).toEqual([first])
-      expect(requests).toEqual(["/api/v1/chat", "/api/v1/stop/" + ack.session_id])
+      // Older paired hosts negotiate the original header route after a missing exact endpoint.
+      const fallback = [404, 405].includes(receipt.status()) ? [`/api/v1/stop/${ack.session_id}`] : []
+      expect(requests).toEqual(["/api/v1/chat", exactStop, ...fallback])
       return
     }
 

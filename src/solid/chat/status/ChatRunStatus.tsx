@@ -15,7 +15,7 @@ const upstreamStatus = {
   requesting: "upstream_retry_requesting",
   already_running: "upstream_retry_already_running",
   enabled: "upstream_retry_enabled",
-  stopping: "upstream_retry_stopping",
+  stopping: "live_retry_stopping",
   stop_requested: "upstream_retry_stop_requested",
   not_started: "upstream_retry_not_started",
   unavailable: "upstream_retry_unavailable",
@@ -27,6 +27,7 @@ const upstreamStatus = {
 export function ChatRunStatus(props: {
   chat: ReturnType<typeof createChat>
   rootUnsafe?: boolean
+  retryNoticeStatus?: string
   unassignedWorkspace?: string | null
   retryDisabled?: boolean
   onContinueEditing: () => void
@@ -67,10 +68,18 @@ export function ChatRunStatus(props: {
   const persistedError = createMemo(() => !visibleFailure() && !waitingForHuman() && !currentlyRunning() && active()?.lastRunStatus === "error"
     ? active()?.lastRunError?.trim() || text("generation_failed_the_server_provided_no_error_details_d70c7744") : null)
   const generationFailed = () => visibleFailure()?.kind === "generation-failed" || persistedError() !== null
-  const localIdle = () => active()?.localTextChat && active()?.id === currentId()
+  const idle = () => active()?.id === currentId()
     && !currentlyRunning() && !chat.sending && !chat.submissionPending && !waitingForHuman()
+  const localIdle = () => active()?.localTextChat && idle()
   const localStopped = () => localIdle() && active()?.lastRunStatus === "cancelled" && !visibleFailure()
     && chat.upstreamRetryStatus !== "stopping" && chat.upstreamRetryStatus !== "stop_unconfirmed"
+  const visibleRetryStatus = () => {
+    const status = chat.upstreamRetryStatus
+    if (localStopped() || status === props.retryNoticeStatus) return null
+    if (status === "stop_requested" && idle() && active()?.isRunning === false
+        && active()?.lastRunStatus === "cancelled" && !visibleFailure()) return null
+    return status
+  }
   const localPrompt = createMemo(() => {
     const session = active()
     if (!session || !localIdle() || session.lastRunStatus !== "error" || !generationFailed()
@@ -187,7 +196,7 @@ export function ChatRunStatus(props: {
     <Show when={chat.upstreamRetryNotice}>{(notice) =>
       <p role="status" class="mx-4 mb-2 text-xs text-muted-foreground">{notice()}</p>
     }</Show>
-    <Show when={!localStopped() && chat.upstreamRetryStatus}>{(status) =>
+    <Show when={visibleRetryStatus()}>{(status) =>
       <p role="status" class="mx-4 mb-2 text-xs text-muted-foreground">
         {text(active()?.localTextChat && status() === "stopping" ? "local_chat_stopping" : upstreamStatus[status()])}
       </p>

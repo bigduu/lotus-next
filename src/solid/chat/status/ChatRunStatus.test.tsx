@@ -243,6 +243,16 @@ it("closes an old preview on navigation and binds the next preview to its own sa
   expect(view.fetch).toHaveBeenCalledTimes(2)
 })
 
+it("retires the requested notice only on an idle cancelled session and keeps Stop failures visible", () => {
+  const cancelled = { ...session(from, "cancelled"), isRunning: false }
+  const view = mount({ ...cancelled, isRunning: true }, { upstreamRetryStatus: "stop_requested" })
+  expect(view.host.textContent).toContain(uiText("upstream_retry_stop_requested"))
+  view.update({ currentChat: cancelled })
+  expect(view.host.textContent).not.toContain(uiText("upstream_retry_stop_requested"))
+  view.update({ upstreamRetryStatus: "stop_unconfirmed" })
+  expect(view.host.textContent).toContain(uiText("upstream_retry_stop_unconfirmed"))
+})
+
 it("shows local cancellation across remount without claiming a pending or rejected Stop succeeded", () => {
   const cancelled = { ...session(from, "cancelled"), localTextChat: true, isRunning: false }
   const view = mount(cancelled)
