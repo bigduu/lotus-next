@@ -306,6 +306,50 @@ it("keeps an entry intent after its read fails and opens only after the user ret
   expect(browser.profile).toMatchObject({ kind: "reported", mode: "shared" })
 })
 
+const unavailable = (reason: string, type = "browser_error") =>
+  new ApiError("unavailable", 503, "Unavailable", JSON.stringify({
+    error: { type, code: "browser_unavailable", message: `browser runtime unavailable: ${reason}` },
+  }))
+
+it("keeps the writer refusal visible through the 404 read until an explicit clean open", async () => {
+  states.a = null
+  vi.mocked(browserService.open).mockRejectedValueOnce(unavailable("browser writer exit unconfirmed"))
+  await show()
+  await settleBrowser(async () => browser.requestEntryOpen("a"))
+  expect(browser.profilePhase).toBe("closed")
+  expect(browser.error).toContain("上一个浏览器进程")
+  expect(browser.error).not.toContain("结果未确认")
+  await settleBrowser(async () => browser.retry())
+  expect(browser.error).toContain("干净会话")
+  expect(browserService.open).toHaveBeenCalledTimes(1)
+  expect(browserService.openProfile).not.toHaveBeenCalled()
+  await settleBrowser(async () => browser.openClean("a"))
+  expect(browser.error).toBeNull()
+  expect(browser.profile).toMatchObject({ mode: "clean", storageShared: false })
+})
+
+it.each([
+  unavailable("browser writer exit unconfirmed", "other"),
+  unavailable("browser writer exit unconfirmed /private/path"),
+  new ApiError("unavailable", 503, "Unavailable", "not JSON"),
+])("keeps ambiguous 503s unconfirmed and does not echo host details", async (failure) => {
+  states.a = null
+  vi.mocked(browserService.open).mockRejectedValueOnce(failure)
+  await show()
+  await settleBrowser(async () => browser.requestEntryOpen("a"))
+  expect(browser.error).toContain("结果未确认")
+  expect(browser.error).not.toMatch(/上一个浏览器进程|private|not JSON/)
+  expect(browserService.open).toHaveBeenCalledTimes(1)
+})
+
+it("never treats a failed close as a launch refusal", async () => {
+  await show()
+  vi.mocked(browserService.close).mockRejectedValueOnce(unavailable("browser writer exit unconfirmed"))
+  await settleBrowser(async () => browser.closeProfile("a"))
+  expect(browser.error).toContain("结果未确认")
+  expect(browser.profilePhase).toBe("active")
+})
+
 it("reports the exact unsupported-shared refusal without silently opening clean", async () => {
   states.a = null
   vi.mocked(browserService.open).mockRejectedValueOnce(new ApiError("unavailable", 503, "Unavailable", JSON.stringify({

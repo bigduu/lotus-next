@@ -6,6 +6,10 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    browser_profile_closed: "इस चैट का ब्राउज़र बंद है",
+    browser_profile_open_clean: "क्लीन सत्र खोलें",
+    browser_profile_refresh: "स्थिति दोबारा देखें",
+    browser_writer_exit_unconfirmed: "पिछली ब्राउज़र प्रक्रिया अभी भी चल रही हो सकती है। साझा खाता लॉक है। काम पूरा होने पर ऐप को पूरी तरह बंद करके दोबारा खोलें, क्लीन सत्र शुरू करें और फिर से साइन इन करें। पहली बार रिकवरी के लिए 1.5 GiB खाली जगह चाहिए, जिसमें से 512 MiB अलग स्टोरेज के लिए है।",
     project_bound_folders: "जोड़े गए कार्य फ़ोल्डर ({{count}})",
     project_work_empty_hint: "प्रोजेक्ट की चैट में अपना पहला काम बताएँ और सहायक से उसे इस बोर्ड पर जोड़ने के लिए कहें।",
     project_work_deadline_as_of: "स्नैपशॉट का समय",

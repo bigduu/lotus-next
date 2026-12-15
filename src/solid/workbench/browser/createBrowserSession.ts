@@ -43,14 +43,23 @@ const browserErrorCode = (error: unknown): string | null => {
 const isBrowserBusy = (error: unknown): boolean =>
   isApiError(error) && error.status === 503 && browserErrorCode(error) === "browser_busy"
 
-const isSharedProfileUnsupported = (error: unknown): boolean => {
-  if (!isApiError(error) || error.status !== 503 || !error.body) return false
+// Bamboo uses the same 503 code for startup refusals and uncertain failures.
+// Match only known responses and never render arbitrary runtime messages.
+const browserOpenRefusal = (error: unknown) => {
+  if (!isApiError(error) || error.status !== 503 || !error.body) return null
   try {
     const body = JSON.parse(error.body) as { error?: { code?: unknown; type?: unknown; message?: unknown } }
-    return body.error?.code === "browser_unavailable" && body.error.type === "browser_error" &&
-      body.error.message === "browser runtime unavailable: browser_shared_profile_unsupported: request clean explicitly"
+    if (body.error?.code !== "browser_unavailable" || body.error.type !== "browser_error") return null
+    switch (body.error.message) {
+      case "browser runtime unavailable: browser_shared_profile_unsupported: request clean explicitly":
+        return "browser_shared_unsupported"
+      case "browser runtime unavailable: browser writer exit unconfirmed":
+        return "browser_writer_exit_unconfirmed"
+      default:
+        return null
+    }
   } catch {
-    return false
+    return null
   }
 }
 
@@ -68,7 +77,8 @@ const userMessage = (error: unknown, text: ReturnType<typeof createUiText>): str
   if (error instanceof BrowserProfileOutcomeUnknown) return text("browser_profile_outcome_unknown")
   if (isApiError(error)) {
     if (isBrowserBusy(error)) return text("browser_request_busy")
-    if (isSharedProfileUnsupported(error)) return text("browser_shared_unsupported")
+    const refusal = browserOpenRefusal(error)
+    if (refusal) return text(refusal)
     if (conflictCode(error) === "browser_profile_mode_conflict") return text("browser_profile_conflict")
     if (error.status === 404) return text("this_bamboo_version_does_not_provide_a_built_in_browser_625d56e1")
     if (error.status === 409) {
@@ -693,7 +703,8 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
           }
         }
       } catch (cause) {
-        const failure = !isApiError(cause) || (cause.status >= 500 && !isBrowserBusy(cause) && !isSharedProfileUnsupported(cause))
+        const refused = isBrowserBusy(cause) || (operation === "open" && browserOpenRefusal(cause) !== null)
+        const failure = !isApiError(cause) || (cause.status >= 500 && !refused)
           ? new BrowserProfileOutcomeUnknown("Browser operation outcome unconfirmed", { cause }) : cause
         profileFailures.set(id, failure)
       } finally {
@@ -746,6 +757,9 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
     get closedSessionId() { return closedSessionId() },
     get profile() { return profile() },
     get profilePhase() { return profilePhase() },
+    get writerBlocked() {
+      return profilePhase() === "closed" && browserOpenRefusal(errorCause()?.cause) === "browser_writer_exit_unconfirmed"
+    },
     requestEntryOpen,
     get entryOpening() { return entryOpening() },
     openProfile,

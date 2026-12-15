@@ -3919,6 +3919,7 @@ export const uiZhCn = {
   "browser_profile_refresh": "重新读取状态",
   "browser_view_load_failed": "浏览器面板加载失败，请重试。",
   "browser_request_busy": "浏览器当前繁忙，本次请求未执行。请稍后重试。",
+  "browser_writer_exit_unconfirmed": "无法确认上一个浏览器进程已退出，共享账户已锁定。任务结束后，请完全退出并重新打开应用，再选择“以干净会话打开”。需要重新登录。首次恢复需至少 1.5 GiB 可用空间，其中 512 MiB 用于独立存储。",
   "browser_shared_unsupported": "当前服务不支持打开共享浏览器。你可以明确选择打开干净会话。",
   "browser_profile_open_default": "按当前服务默认设置打开",
   "browser_profile_open_clean": "以干净会话打开",

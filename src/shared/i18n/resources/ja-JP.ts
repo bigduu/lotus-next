@@ -6,6 +6,10 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    browser_profile_closed: "このチャットのブラウザーは閉じています",
+    browser_profile_open_clean: "クリーンセッションを開く",
+    browser_profile_refresh: "状態を再取得",
+    browser_writer_exit_unconfirmed: "前のブラウザープロセスの終了を確認できないため、共有アカウントをロックしました。タスクの完了後にアプリを完全に終了して起動し直し、クリーンセッションを開いて再度ログインしてください。初回の復旧には専用領域の 512 MiB を含め、1.5 GiB 以上の空き容量が必要です。",
     project_bound_folders: "関連付けた作業ディレクトリ（{{count}}）",
     project_work_empty_hint: "プロジェクトのチャットで最初のタスクを説明し、ボードへの追加を依頼してください。",
     project_work_deadline_as_of: "スナップショットの時刻",
