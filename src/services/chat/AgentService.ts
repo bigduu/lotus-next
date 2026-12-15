@@ -224,11 +224,150 @@ const nonnegativeFinite = (value: unknown): value is number =>
 
 export type CompactionStrategy = "summary" | "message_summary" | "retrieval_window";
 
+export type HistoryChange =
+  | { action: "edit"; content: string }
+  | { action: "pin"; source: string; pinned: boolean }
+  | { action: "rebuild"; key: string }
+  | { action: "restore"; version: number }
+  | { action: "reopen" };
+
+export interface SummaryVersionInfo {
+  number: number;
+  origin: "generated" | "exact" | "restored" | "edited" | "rebuilt";
+  restored_from?: number;
+}
+
+export interface SummaryQuality {
+  sources: number;
+  retained: number;
+  recovered: number;
+  missing: number;
+  redirected: number;
+  ambiguous: number;
+  notes: number;
+  generated_tokens: number;
+  examples: Array<{ source: string; code: string; outcome: "retained" | "recovered" | "missing" }>;
+}
+
+const reviewKinds = [
+  "goal_missing", "constraint_missing", "constraint_conflict", "withdrawn_active", "task_conflict", "completion_unverified",
+] as const;
+
+export interface CurrentSummaryReview {
+  goals: number;
+  constraints: number;
+  withdrawn: number;
+  tasks: number;
+  partial: boolean;
+  total: number;
+  findings: Array<{
+    kind: typeof reviewKinds[number];
+    reference: string;
+    source: string | null;
+    line: number | null;
+  }>;
+}
+
+const modelKinds = ["goal_missing", "condition_lost", "meaning_changed", "withdrawal_ignored", "completion_overstated"] as const;
+export interface ModelReviewState {
+  provider: string;
+  model: string;
+  ticket: string;
+  sources: number;
+  partial: boolean;
+  attempt: string | null;
+  status: "idle" | "running" | "cancelled" | "failed" | "complete";
+  reason?: "provider" | "invalid" | "incomplete" | "timed_out";
+  findings?: Array<{ kind: typeof modelKinds[number]; source: string; original: string; summary: string | null }>;
+}
+
+function validModelReview(r: ModelReviewState, content?: string) {
+  const string = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  const quote = (v: string) => string(v) && [...v].length >= 2 && [...v].length <= 180;
+  if (!content || ![r.provider, r.model, r.ticket].every(string)
+    || !Number.isInteger(r.sources) || r.sources < 1 || r.sources > 32 || typeof r.partial !== "boolean"
+    || (r.status === "idle" ? r.attempt !== null : !string(r.attempt))) return false;
+  if (r.status === "failed" ? !["provider", "invalid", "incomplete", "timed_out"].includes(r.reason ?? "") : r.reason !== undefined) return false;
+  if (r.status !== "complete") return ["idle", "running", "cancelled", "failed"].includes(r.status) && r.findings === undefined;
+  return Array.isArray(r.findings) && r.findings.length <= 6 && r.findings.every(f =>
+    modelKinds.includes(f?.kind) && string(f.source) && quote(f.original)
+    && (f.summary === null ? ["goal_missing", "condition_lost"].includes(f.kind) : quote(f.summary) && content.includes(f.summary)));
+}
+
+export interface CompactionHistory {
+  model_review?: ModelReviewState | null;
+  review?: CurrentSummaryReview | null;
+  session_id: string;
+  revision: string;
+  current: { content: string; tokens: number; updated_at: string; info?: SummaryVersionInfo | null } | null;
+  capabilities: Partial<Record<HistoryChange["action"], boolean>>;
+  versions: Array<{ content: string; updated_at: string; version: number; info?: SummaryVersionInfo | null; tokens?: number }>;
+  events: Array<{
+    id: string; created_at: string; strategy: CompactionStrategy; messages: number;
+    projection?: { before: number; after: number } | null;
+    quality?: SummaryQuality | null;
+    first: string | null; last: string | null; source_tokens: number; summary_tokens: number; latency_ms: number;
+    parts: Array<{ first: string; last: string; key: string; tokens: number; reused: boolean }>;
+  }>;
+  sources: Array<{
+    id: string; role: string; preview: string; truncated: boolean; event: string; pinned: boolean; can_pin: boolean;
+  }>;
+}
+
+function readHistory(value: unknown, id: string): CompactionHistory {
+  const data = value as CompactionHistory;
+  const string = (v: unknown) => typeof v === "string" && v.length > 0;
+  const date = (v: string) => string(v) && Number.isFinite(Date.parse(v));
+  const count = (v: number) => Number.isSafeInteger(v) && v >= 0 && v <= 0xffffffff;
+  const version = (v?: SummaryVersionInfo | null) => v == null || (count(v.number) && v.number > 0
+    && ["generated", "exact", "restored", "edited", "rebuilt"].includes(v.origin)
+    && (v.restored_from === undefined || (v.origin === "restored" && count(v.restored_from) && v.restored_from > 0 && v.restored_from < v.number)));
+  const quality = (q?: SummaryQuality | null) => q == null || (
+    [q.sources, q.retained, q.recovered, q.missing, q.redirected, q.ambiguous, q.notes, q.generated_tokens].every(count)
+    && q.sources > 0 && q.sources <= 128 && q.retained + q.recovered + q.missing <= q.sources * 8
+    && Array.isArray(q.examples) && q.examples.length <= 12
+    && q.examples.every(x => string(x?.source) && string(x.code) && ["retained", "recovered", "missing"].includes(x.outcome)));
+  const review = (r?: CurrentSummaryReview | null) => {
+    if (r == null) return true;
+    if (!data.current || ![r.goals, r.constraints, r.withdrawn, r.tasks, r.total].every(count)
+      || typeof r.partial !== "boolean" || !Array.isArray(r.findings) || r.findings.length !== Math.min(r.total, 12)
+      || r.total > r.goals + r.constraints + r.withdrawn + r.tasks) return false;
+    const lines = data.current.content.split("\n").length;
+    return r.findings.every(f => {
+      if (!reviewKinds.includes(f?.kind) || !string(f.reference) || f.reference.length > 322) return false;
+      const task = f.kind === "task_conflict" || f.kind === "completion_unverified";
+      return (task ? f.source === null : string(f.source))
+        && (f.line === null ? f.kind === "goal_missing" || f.kind === "constraint_missing"
+          : count(f.line) && f.line > 0 && f.line <= lines);
+    });
+  };
+  if (data?.session_id === id && string(data.revision) && data.capabilities
+    && typeof data.capabilities === "object" && Object.values(data.capabilities).every(v => typeof v === "boolean")
+    && (data.current === null || (string(data.current?.content) && nonnegativeFinite(data.current.tokens) && date(data.current.updated_at) && version(data.current.info)))
+    && review(data.review)
+    && Array.isArray(data.versions) && data.versions.every(v => string(v?.content) && date(v.updated_at)
+      && Number.isSafeInteger(v.version) && v.version >= 0 && version(v.info) && (v.tokens === undefined || count(v.tokens)))
+    && Array.isArray(data.events) && data.events.every(e => string(e?.id) && date(e.created_at) && isCompactionStrategy(e.strategy)
+      && (e.projection == null || (count(e.projection.before) && count(e.projection.after))) && quality(e.quality)
+      && [e.messages, e.source_tokens, e.summary_tokens, e.latency_ms].every(nonnegativeFinite)
+      && [e.first, e.last].every(v => v === null || string(v)) && Array.isArray(e.parts)
+      && e.parts.every(p => [p?.key, p?.first, p?.last].every(string) && nonnegativeFinite(p.tokens) && typeof p.reused === "boolean"))
+    && Array.isArray(data.sources) && data.sources.every(s => string(s?.id) && string(s.preview) && string(s.event)
+      && ["user", "assistant"].includes(s.role) && [s.pinned, s.can_pin, s.truncated].every(v => typeof v === "boolean"))) {
+    if (data.model_review != null && !validModelReview(data.model_review, data.current?.content)) {
+      return { ...data, model_review: null };
+    }
+    return data;
+  }
+  throw new Error("Invalid compaction history");
+}
+
 export type ActiveCompaction = {
   cancellable?: boolean;
   background?: boolean;
   id: string;
   elapsed_ms: number;
+  reused_parts?: number;
   strategy: CompactionStrategy | null;
 } & (
   | { phase: "preparing" | "validating" | "saving" }
@@ -269,6 +408,10 @@ function readSessionCompactionStatus(value: unknown, sessionId: string): Session
       || (active.background !== undefined && typeof active.background !== "boolean")
       || (active.strategy !== null && !isCompactionStrategy(active.strategy))) {
       throw new Error("Invalid active compaction");
+    }
+    // Reuse counts are optional diagnostics, never a completion signal.
+    if (active.reused_parts !== undefined && (!Number.isSafeInteger(active.reused_parts) || active.reused_parts < 0)) {
+      delete active.reused_parts;
     }
     switch (active.phase) {
       case "preparing":
@@ -1888,6 +2031,50 @@ export class AgentClient {
 
   async resumeGoal(sessionId: string): Promise<ChatResponse> {
     return apiClient.postOnce<ChatResponse>(`sessions/${encodeURIComponent(sessionId)}/goal/resume`);
+  }
+
+  async getCompactionHistory(sessionId: string, signal: AbortSignal): Promise<CompactionHistory> {
+    const raw = await apiClient.getOnce<unknown>(`sessions/${encodeURIComponent(sessionId)}/compact/history`, {
+      cache: "no-store", signal,
+    });
+    return readHistory(raw, sessionId);
+  }
+
+  async startSummaryReview(sessionId: string, revision: string, review: ModelReviewState): Promise<void> {
+    const result = await apiClient.postOnce<{ session_id: string; revision: string; attempt: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/review`, { revision, ticket: review.ticket, previous: review.attempt },
+    );
+    if (result?.session_id !== sessionId || result.revision !== revision || typeof result.attempt !== "string"
+      || !result.attempt.trim() || result.attempt === review.attempt) throw new Error("Invalid review receipt");
+  }
+
+  async summaryReviewRunning(sessionId: string, attempt: string, signal: AbortSignal): Promise<boolean> {
+    const result = await apiClient.getOnce<{ session_id: string; attempt: string; running: boolean }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/review/${encodeURIComponent(attempt)}`, { cache: "no-store", signal },
+    );
+    if (result?.session_id !== sessionId || result.attempt !== attempt || typeof result.running !== "boolean") {
+      throw new Error("Invalid review status");
+    }
+    return result.running;
+  }
+
+  async cancelSummaryReview(sessionId: string, attempt: string): Promise<void> {
+    const result = await apiClient.postOnce<{ session_id: string; attempt: string; status: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/review/${encodeURIComponent(attempt)}/cancel`, undefined,
+    );
+    if (result?.session_id !== sessionId || result.attempt !== attempt || result.status !== "cancelled") {
+      throw new Error("Invalid review cancellation");
+    }
+  }
+
+  async changeCompactionHistory(sessionId: string, revision: string, action: HistoryChange): Promise<void> {
+    const result = await apiClient.postOnce<{ session_id: string; status: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/history`, { ...action, revision },
+      { logicalTimeoutMs: MODEL_MAINTENANCE_TIMEOUT_MS },
+    );
+    if (result?.session_id !== sessionId || result.status !== (action.action === "rebuild" ? "compacted" : "updated")) {
+      throw new Error("Invalid compaction history receipt");
+    }
   }
 
   async getSessionCompactionStatus(sessionId: string, signal?: AbortSignal): Promise<SessionCompactionStatus> {

@@ -8,18 +8,19 @@ export function worktreeSource(repositories: WorktreeRepository[], workspace?: s
   return available.length === 1 ? available[0] : undefined
 }
 
-/** Draft-only configuration: null means keep the selected workspace. */
+/** A null selection keeps the selected workspace. */
 export interface NewChatWorktreeSelection {
   repository: string
-  root: string
+  /** null follows the effective default. Any string is a one-off edit, even an empty field. */
+  root: string | null
   name: string
   branch: string
 }
 
-export function createWorktreeSelection(repository: string, root: string): NewChatWorktreeSelection {
+export function createWorktreeSelection(repository: string): NewChatWorktreeSelection {
   const date = new Date().toISOString().slice(0, 10).replaceAll("-", "")
   const name = `chat-${date}-${crypto.randomUUID().slice(0, 6)}`
-  return { repository, root, name, branch: `chat/${name}` }
+  return { repository, root: null, name, branch: `chat/${name}` }
 }
 
 /** Pure configuration UI; all filesystem mutations belong to first-send preparation. */

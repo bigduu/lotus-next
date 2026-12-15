@@ -81,7 +81,7 @@ test("progress, motion, interrupted reads, saved before POST response", async ({
       json: {
         session_id: id,
         configured_strategy: "summary",
-        active: phase === "running" ? active : null,
+        active: phase === "running" ? { ...active, reused_parts: 1 } : null,
         applied: phase === "saved" ? current : old,
       },
     })
@@ -95,6 +95,7 @@ test("progress, motion, interrupted reads, saved before POST response", async ({
   phase = "running"
   await next(page)
   await expect(n).toContainText("2/4")
+  await expect(n).toContainText("已复用 1 段摘要")
   await record(page, info, "running")
   await page.emulateMedia({ reducedMotion: "reduce" })
   await record(page, info, "reduced")
@@ -106,6 +107,7 @@ test("progress, motion, interrupted reads, saved before POST response", async ({
   phase = "saved"
   await next(page)
   await expect(n).toContainText("压缩结果已保存")
+  await expect(n).not.toContainText("已复用")
   await record(page, info, "saved-before-ack")
   release()
   await expect(editor(page)).toHaveAttribute("aria-busy", "false")

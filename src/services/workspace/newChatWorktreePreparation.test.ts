@@ -70,6 +70,60 @@ describe("new-chat worktree preparation", () => {
     await expect(context.ledger.prepare(() => true, true)).resolves.toBe(path)
   })
 
+  it("resolves a manual draft against the latest root and freezes it before dispatch and bind retry", async () => {
+    const context = setup()
+    const draft = { ...selection, root: null, repository: "/chosen" }
+    context.ledger.select(draft)
+    context.list.mockResolvedValueOnce(inventory([source("/other"), source("/chosen")], "/new"))
+    const response = deferred<{ path: string }>()
+    context.create.mockReturnValueOnce(response.promise)
+    context.bindWorkspace.mockRejectedValueOnce(new Error("conflict"))
+    const first = context.ledger.prepare(() => true)
+    const resolved = { ...draft, root: "/new" }
+    await vi.waitFor(() => expect(context.create).toHaveBeenCalledExactlyOnceWith("p1", resolved))
+    expect(context.ledger.selection).toEqual(resolved)
+    context.ledger.select(selection)
+    const created = "/new/task"
+    response.resolve({ path: created })
+    await expect(first).rejects.toMatchObject({ kind: "failed" })
+    context.list.mockResolvedValue(inventory([source("/chosen")], "/later"))
+    context.bindWorkspace.mockResolvedValue({ ...project(2), workspace_bindings: [{ path: created }] } as ProjectManifest)
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(created)
+    expect(context.ledger.selection).toEqual(resolved)
+    expect(context.create).toHaveBeenCalledOnce()
+    expect(context.list.mock.calls.filter(([, options]) => options?.sourcesOnly)).toHaveLength(1)
+  })
+
+  it("keeps the resolved root locked when a create acknowledgement is lost", async () => {
+    const context = setup()
+    context.ledger.select({ ...selection, root: null })
+    context.create.mockRejectedValueOnce(new RequestTimeoutError())
+    await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind: "uncertain" })
+    context.list.mockResolvedValue(inventory([source("/repo")], "/later"))
+    await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind: "uncertain" })
+    expect(context.ledger.selection).toEqual(selection)
+    expect(context.list).toHaveBeenCalledOnce()
+    expect(context.create).toHaveBeenCalledExactlyOnceWith("p1", selection)
+  })
+
+  it.each([
+    { listing: inventory([source("/repo")], null), kind: "missing-root" },
+    { listing: inventory([source("/repo")], "../relative"), kind: "invalid" },
+    { listing: inventory([source("/other")]), kind: "source-unavailable" },
+    { listing: inventory([{ ...source("/repo"), error: "missing" }]), kind: "source-unavailable" },
+  ])("preserves inherited drafts when revalidation fails ($kind)", async ({ listing, kind }) => {
+    const context = setup()
+    const draft = { ...selection, root: null }
+    context.ledger.select(draft)
+    context.list.mockResolvedValueOnce(listing)
+    await expect(context.ledger.prepare(() => true)).rejects.toMatchObject({ kind })
+    expect(context.ledger.selection).toEqual(draft)
+    expect(context.ledger.locked).toBe(false)
+    expect(context.create).not.toHaveBeenCalled()
+    await expect(context.ledger.prepare(() => true)).resolves.toBe(path)
+    expect(context.create).toHaveBeenCalledExactlyOnceWith("p1", selection)
+  })
+
   it("requires a source before preparing an explicit draft even with automatic mode available", async () => {
     const context = setup("p1", true)
     context.ledger.select({ ...selection, repository: "", root: "" })
