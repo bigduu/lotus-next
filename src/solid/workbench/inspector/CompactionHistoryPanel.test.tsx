@@ -244,6 +244,47 @@ it("keeps the accepted attempt and its poll when chat starts, then cancels only 
   expect(host.textContent).not.toContain("重新复核")
 })
 
+it.each(["chat ends", "history reopens"])("waits for a pending cancellation before reading again when %s", async scenario => {
+  setBackendFeatures(["session_compaction_history"])
+  const [running, setRunning] = createSignal(true)
+  let finish!: () => void
+  let cancelled = false
+  const cancel = vi.spyOn(agentClient, "cancelSummaryReview").mockImplementation(() => new Promise<void>(resolve => {
+    finish = () => { cancelled = true; resolve() }
+  }))
+  const read = vi.spyOn(agentClient, "getCompactionHistory").mockImplementation(async () => ({
+    ...history("a"), model_review: { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false,
+      status: cancelled ? "cancelled" : "running", attempt: "job" },
+  }))
+  mount(undefined, running)
+  open()
+  await visible("取消复核")
+  const button = () => host.querySelector<HTMLButtonElement>("[data-model-review] button")
+  button()!.click()
+  flush()
+  const refresh = Array.from(host.querySelectorAll("button")).find(node => node.textContent === "刷新")!
+  expect(refresh.disabled).toBe(true)
+  refresh.click()
+  if (scenario === "chat ends") {
+    setRunning(false)
+    flush()
+  } else {
+    const details = host.querySelector("details")!
+    details.open = false
+    details.dispatchEvent(new Event("toggle"))
+    flush()
+    open()
+  }
+  await Promise.resolve()
+  flush()
+  expect(read).toHaveBeenCalledOnce()
+  button()?.click()
+  expect(cancel).toHaveBeenCalledExactlyOnceWith("a", "job")
+  finish()
+  await visible("已取消本次复核")
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
 it("hides idle actions and old model findings during chat until history is refreshed", async () => {
   setBackendFeatures(["session_compaction_history"])
   const [running, setRunning] = createSignal(false)

@@ -1,10 +1,11 @@
 import { History } from "@lucide/solid"
 import { createEffect, createSignal, For, Show } from "solid-js"
-import { agentClient, type CompactionHistory, type HistoryChange } from "@services/chat/AgentService"
+import { getBackendStorageScope } from "@services/api"
+import { agentClient, type CompactionHistory, type HistoryChange, type ModelReviewState } from "@services/chat/AgentService"
 import { appStore } from "@shared/store/appStore/state"
 import { tokenBudgetRevision } from "@shared/store/appStore/slices/tokenBudgetSlice"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
-import { createExternalSnapshot } from "../../chat/snapshots"
+import { createExternalSnapshot, createObservableCell } from "../../chat/snapshots"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import { ModelReview } from "./ModelReview"
 import { SemanticReview } from "./SemanticReview"
@@ -35,7 +36,14 @@ export function CompactionHistoryPanel(props: Props) {
   </Show>
 }
 
+// A request can outlive the Inspector that issued it. A new visit must read
+// history after the receipt, without repeating the write or retaining its data.
+const reviewWrites = new Map<string, Promise<void>>()
+
 function HistoryBody(props: Props) {
+  const backend = getBackendStorageScope()
+  const reviewKey = JSON.stringify([backend, props.sessionId])
+  const reviewing = createObservableCell(false)
   const text = createUiText()
   const locale = createUiLocale()
   const [history, setHistory] = createSignal<CompactionHistory>()
@@ -48,7 +56,7 @@ function HistoryBody(props: Props) {
   const [unsaved, setUnsaved] = createSignal<string | null>(null)
   const [draft, setDraft] = createSignal<string | null>(null)
   const unavailable = () => loading() || saving() || failed()
-  const locked = () => unavailable() || props.running
+  const locked = () => unavailable() || props.running || reviewing.current
   const date = (iso: string) => new Date(iso).toLocaleString(locale())
   const reload = () => {
     setConfirm(false)
@@ -67,7 +75,14 @@ function HistoryBody(props: Props) {
     visit = read.signal
     setLoading(true)
     setFailed(false)
-    void agentClient.getCompactionHistory(props.sessionId, read.signal).then(value => {
+    const load = async () => {
+      const pending = reviewWrites.get(reviewKey)
+      if (pending) await pending
+      if (read.signal.aborted) return
+      if (backend !== getBackendStorageScope()) throw new Error("Backend changed")
+      return agentClient.getCompactionHistory(props.sessionId, read.signal)
+    }
+    void load().then(value => {
       if (!read.signal.aborted) setHistory(value)
     }).catch(() => {
       if (!read.signal.aborted) setFailed(true)
@@ -79,6 +94,27 @@ function HistoryBody(props: Props) {
   createEffect(() => props.running, (running, previous) => {
     if (!running && previous && draft() === null && !saving()) reload()
   })
+
+  async function submitReview(review: ModelReviewState) {
+    const snapshot = history()
+    const scope = visit
+    if (snapshot?.model_review !== review || !scope || scope.aborted || unavailable() || reviewing.current
+      || backend !== getBackendStorageScope() || reviewWrites.has(reviewKey)) return
+    const attempt = review.status === "running" ? review.attempt : null
+    if (!attempt && (review.status === "running" || props.running)) return
+    reviewing.current = true
+    try {
+      const write = attempt
+        ? agentClient.cancelSummaryReview(props.sessionId, attempt)
+        : agentClient.startSummaryReview(props.sessionId, snapshot.revision, review)
+      reviewWrites.set(reviewKey, write)
+      await write
+      if (!scope.aborted) reload()
+    } finally {
+      reviewWrites.delete(reviewKey)
+      reviewing.current = false
+    }
+  }
 
   async function submit(change: HistoryChange) {
     const snapshot = history()
@@ -124,7 +160,7 @@ function HistoryBody(props: Props) {
         {saving() ? text("summary_history_working") : loading() ? text("loading_4927a53b")
           : failed() ? text("summary_history_failed") : updated() ? text("summary_history_changed") : ""}
       </span>
-      <Button variant="outline" size="sm" disabled={loading() || saving() || (draft() !== null && !failed())} onClick={refreshAfterFailure}>{text("refresh_aee88743")}</Button>
+      <Button variant="outline" size="sm" disabled={loading() || saving() || reviewing.current || (draft() !== null && !failed())} onClick={refreshAfterFailure}>{text("refresh_aee88743")}</Button>
     </div>
     <Show when={unsaved() && draft() === null}>
       <div class="space-y-1 rounded border p-2">
@@ -145,7 +181,8 @@ function HistoryBody(props: Props) {
                 reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
             }</Show>
             <Show when={!unavailable() && data().model_review} keyed>{review =>
-              <ModelReview sessionId={props.sessionId} chatRunning={props.running} revision={data().revision} review={review} reload={reload}
+              <ModelReview sessionId={props.sessionId} chatRunning={props.running} busy={reviewing.current}
+                review={review} submit={() => submitReview(review)} reload={reload}
                 reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
             }</Show>
             <Show when={data().capabilities.edit}>
