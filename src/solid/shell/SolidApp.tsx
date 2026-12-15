@@ -2119,16 +2119,8 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             style={{
               "--chat-environment-inset": `${environment.reservedWidth()}px`,
               "padding-inline-end": "var(--chat-environment-inset)",
-              transition: "--chat-environment-inset 200ms ease-out",
+              transition: environment.sideBySide() ? "--chat-environment-inset 200ms ease-out" : undefined,
             }}>
-          <Show when={currentSession()}>
-            <EnvironmentCard environment={environment} workspace={displayWorkspace()}
-              projectName={projects()[chat.currentChat?.config?.projectId ?? ""]?.name} placement={chat.currentChat?.placement}
-              changes={fileChangeSummary()} sources={environmentSources()} hasUnreadEarlier={prefix().hasUnreadEarlier}
-              historyStatus={historyStatus()} onRetryHistory={prefix().retry}
-              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={openImagePreview}
-              onReturnToWorkbench={environmentFromWorkbench() ? returnToWorkbench : undefined} />
-          </Show>
           <Show when={!showHome()} fallback={
             <Show when={chat.booted}>
               <Loading fallback={null}>
@@ -2139,6 +2131,16 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               </Loading>
             </Show>
           }>
+          {/* Anchor the narrow overlay to the transcript so a growing draft stays accessible. */}
+          <div class={environment.sideBySide() ? "contents" : "relative flex min-h-0 min-w-0 flex-1 flex-col"}>
+          <Show when={currentSession()}>
+            <EnvironmentCard environment={environment} workspace={displayWorkspace()}
+              projectName={projects()[chat.currentChat?.config?.projectId ?? ""]?.name} placement={chat.currentChat?.placement}
+              changes={fileChangeSummary()} sources={environmentSources()} hasUnreadEarlier={prefix().hasUnreadEarlier}
+              historyStatus={historyStatus()} onRetryHistory={prefix().retry}
+              subagentStatus={subagentFileStatus()} onOpenReview={openEnvironmentReview} onPreviewImage={openImagePreview}
+              onReturnToWorkbench={environmentFromWorkbench() ? returnToWorkbench : undefined} />
+          </Show>
           <Show when={sessionView()} keyed>{(session) => (
             <FileReviewContext value={(payload) => {
               if (session.id && sessionView() === session) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
@@ -2217,6 +2219,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               }} />
             </FileReviewContext>
           )}</Show>
+          </div>
           </Show>
           <Show when={currentSession()} keyed>
             {(sessionId) => <SessionVersionMigrationGate sessionId={sessionId} state={chat.executionCompatibility} />}

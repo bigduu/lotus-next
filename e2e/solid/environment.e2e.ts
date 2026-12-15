@@ -207,10 +207,8 @@ test("Environment follows the actual pane width, session visit and workbench vis
   await expect(card(page).getByText("other", { exact: true })).toBeVisible()
   await selectSession(page, first.title, isMobile)
   await expect(placement).toHaveCount(0)
-  if (!isMobile) {
-    await expect(open(page)).toHaveAttribute("aria-expanded", "false")
-    await open(page).click()
-  }
+  await expect(open(page)).toHaveAttribute("aria-expanded", "false")
+  await open(page).click()
   await expect(card(page).getByText("main", { exact: true })).toBeVisible()
 
   await page.locator('input[type="file"][accept="image/*"]').setInputFiles({ name: "draft-environment.png", mimeType: "image/png", buffer: png })
@@ -243,6 +241,7 @@ test("manual Environment shares the chat row whenever the minimum chat width fit
   const sidebar = page.viewportSize()!.width - before.width
   await open(page).click()
   await expect(card(page)).toBeVisible()
+  await expect.poll(() => inset(page)).toBe(332)
   const screenshot = info.outputPath("manual-environment.png")
   await page.screenshot({ path: screenshot, animations: "disabled" })
   await info.attach("Manual Environment beside chat", { path: screenshot, contentType: "image/png" })
@@ -250,8 +249,8 @@ test("manual Environment shares the chat row whenever the minimum chat width fit
     await page.setViewportSize({ width: sidebar + width, height: 900 })
     await expect(floating(page)).toHaveAttribute("data-state", "open")
     if (width === 747) {
-      await expect(floating(page)).toHaveAttribute("data-placement", "inline")
-      await expect.poll(geometry).toMatchObject({ width, historyWidth: width, panelWidth: width - 24 })
+      await expect(floating(page)).toHaveAttribute("data-placement", "overlay")
+      await expect.poll(geometry).toEqual({ width, topGap: before.topGap, historyWidth: width, panelWidth: 320, sideGap: -332 })
     } else {
       await expect.poll(geometry).toEqual({
         width, topGap: before.topGap, historyWidth: width - 332, sideGap: 0, panelWidth: 320,
@@ -263,10 +262,12 @@ test("manual Environment shares the chat row whenever the minimum chat width fit
   expect(observed.pageErrors).toEqual([])
 })
 
-test("short windows keep the editor and send button clear of the inline Environment", async ({ page, baseURL }, info) => {
+test("short windows overlay Environment on history without moving chat or covering the composer", async ({ page, baseURL }, info) => {
   await page.setViewportSize({ width: 390, height: 320 })
   await page.emulateMedia({ reducedMotion: "reduce" })
-  const { observed } = await installFixture(page, baseURL)
+  const { observed } = await installFixture(page, baseURL, Promise.resolve())
+  const latest = page.getByText("Environment message 104", { exact: true })
+  await expect(latest).toBeInViewport()
   const editor = page.locator('[data-composer-editor][contenteditable="true"]')
   const send = page.getByRole("button", { name: "Send message", exact: true })
   const isUncovered = (node: Element) => {
@@ -274,23 +275,35 @@ test("short windows keep the editor and send button clear of the inline Environm
     return node.contains(node.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
   }
   await editor.fill("Draft retained across Environment layout changes")
+  const history = page.locator("[data-history-viewport]")
+  const bounds = (await history.boundingBox())!
+  expect(bounds.height).toBeGreaterThan(0)
   await open(page).click()
-  await expect(floating(page)).toHaveAttribute("data-placement", "inline")
+  await expect(floating(page)).toHaveAttribute("data-placement", "overlay")
   await expect(floating(page)).toHaveCSS("transition-duration", "0s")
+  await expect.poll(() => history.boundingBox()).toEqual(bounds)
+  const panel = (await floating(page).boundingBox())!
+  expect(panel.x + panel.width).toBe(bounds.x + bounds.width - 12)
+  expect(panel.y).toBe(bounds.y + 12)
+  expect(panel.height).toBeGreaterThan(0)
+  expect(panel.y + panel.height).toBeLessThan(bounds.y + bounds.height)
   await expect.poll(() => editor.evaluate(isUncovered)).toBe(true)
   await expect.poll(() => send.evaluate(isUncovered)).toBe(true)
 
   await page.setViewportSize({ width: 390, height: 550 })
+  // The archived image takes one of the five source slots.
+  await expect(card(page).getByRole("button", { name: "Preview attachment-archived.png" })).toBeVisible()
   await page.locator('input[type="file"][accept="image/*"]').setInputFiles(
-    Array.from({ length: 5 }, (_, index) => ({ name: `draft-${index}.png`, mimeType: "image/png", buffer: png })),
+    Array.from({ length: 4 }, (_, index) => ({ name: `draft-${index}.png`, mimeType: "image/png", buffer: png })),
   )
-  await expect(card(page).getByRole("button", { name: /^Preview draft-/ })).toHaveCount(5)
+  await expect(card(page).getByRole("button", { name: /^Preview draft-/ })).toHaveCount(4)
+  await expect(history).toBeInViewport()
   await expect.poll(() => floating(page).evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
   await expect.poll(() => editor.evaluate(isUncovered)).toBe(true)
   await expect.poll(() => send.evaluate(isUncovered)).toBe(true)
-  const screenshot = info.outputPath("inline-environment.png")
+  const screenshot = info.outputPath("overlay-environment.png")
   await page.screenshot({ path: screenshot, animations: "disabled" })
-  await info.attach("inline Environment above the draft composer", { path: screenshot, contentType: "image/png" })
+  await info.attach("Environment overlay above the draft composer", { path: screenshot, contentType: "image/png" })
 
   await card(page).getByRole("button", { name: "Preview draft-0.png", exact: true }).click()
   const preview = page.getByRole("dialog", { name: "Close preview", exact: true })
@@ -437,9 +450,14 @@ test("retries temporarily unavailable earlier sources inside Environment", async
   await expectComposerText(editor, "Keep this Environment draft")
   expect(earlierReads).toEqual(Array(4).fill("environment/5"))
   if (isMobile) {
+    await changes.focus()
+    await page.keyboard.press("Escape")
+    await expect(card(page)).toBeHidden()
     await page.getByRole("button", { name: "Menu", exact: true }).click()
     await page.getByRole("button", { name: "System Settings", exact: true }).click()
     await page.getByRole("button", { name: "Back to chat", exact: true }).click()
+    await expect(open(page)).toHaveAttribute("aria-expanded", "false")
+    await open(page).click()
     const loadEarlier = card(page).getByRole("button", { name: "Load earlier sources", exact: true })
     await expect(loadEarlier).toBeVisible()
     await expect(changes).toHaveText("Changes")
@@ -598,7 +616,7 @@ test("restores automatic Environment layout for only the current session", async
   expect(observed.pageErrors).toEqual([])
 })
 
-test("remembers explicitly open Environment in a narrow chat without restoring a history read", async ({ page, baseURL, isMobile }, info) => {
+test("restores the side panel but keeps the narrow overlay temporary without restoring a history read", async ({ page, baseURL, isMobile }, info) => {
   if (!isMobile) await page.setViewportSize({ width: 1440, height: 900 })
   const { calls, observed } = await installFixture(page, baseURL, Promise.resolve())
   const olderReads = () => calls.filter(Boolean)
@@ -616,12 +634,12 @@ test("remembers explicitly open Environment in a narrow chat without restoring a
   await expect(open(page)).toHaveAttribute("aria-expanded", "false")
   await selectSession(page, first.title, isMobile)
   const loadEarlier = card(page).getByRole("button", { name: "Load earlier sources", exact: true })
-  await expect(loadEarlier).toBeVisible()
+  await expect(isMobile ? open(page) : loadEarlier).toBeVisible()
   expect(olderReads()).toEqual(["environment/5"])
 
   await page.reload()
   await expect(page.getByText("Environment message 104", { exact: true })).toBeVisible()
-  await expect(loadEarlier).toBeVisible()
+  await expect(isMobile ? open(page) : loadEarlier).toBeVisible()
   expect(olderReads()).toEqual(["environment/5"])
   if (!isMobile) {
     const screenshot = info.outputPath("restored-environment.png")
@@ -645,7 +663,7 @@ test("remembers explicitly open Environment in a narrow chat without restoring a
     return route.fallback()
   })
   try {
-    await loadEarlier.click()
+    await (isMobile ? open(page) : loadEarlier).click()
     await expect(card(page).getByText("Loading earlier conversation history…", { exact: true })).toBeVisible()
     await expect.poll(() => admitted).toEqual(["environment/5"])
     await selectSession(page, second.title, isMobile)
@@ -658,7 +676,7 @@ test("remembers explicitly open Environment in a narrow chat without restoring a
   await expect(card(page).getByRole("button", { name: /^Changes/ })).toContainText("0 changed files")
   await expect(archive).toHaveCount(0)
   await selectSession(page, first.title, isMobile)
-  await expect(loadEarlier).toBeVisible()
+  await expect(isMobile ? open(page) : loadEarlier).toBeVisible()
   expect(admitted).toEqual(["environment/5"])
   expect(observed.pageErrors).toEqual([])
 })
