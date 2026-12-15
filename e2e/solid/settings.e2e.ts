@@ -51,8 +51,11 @@ test("Solid environment settings hide stored secret values and use the refreshed
       revision = 8
       return route.fulfill({ status: 409, json: { message: "fixture-conflict-detail" } })
     }
-    expect(submitted).toEqual({ expected_revision: 8, name: "FIXTURE_NEW", value: "fixture-new-value", secret: true })
-    return route.fulfill({ json: { revision: 9, entries: [initial, { ...initial, name: submitted.name, value: submitted.value }] } })
+    expect(submitted).toEqual({
+      expected_revision: 8, name: "FIXTURE_NEW", secret: true,
+      credential_change: { action: "replace", value: "fixture-new-value" },
+    })
+    return route.fulfill({ json: { revision: 9, entries: [initial, { name: submitted.name, secret: true, has_value: true }] } })
   })
 
   const settings = await openSettings(page, entryUrl, isMobile)
@@ -164,11 +167,19 @@ test("Solid system settings preserve current model limits and require explicit s
   let limits = originalLimits
   const config = { proxy_auth_mode: "auto", features: { ticket_mutation: true, ticket_dispatch: false } }
   const writes: unknown[] = []
-  await page.route("**/api/v1/bamboo/config", async (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { ...config, model_limits: limits } })
-    const patch = route.request().postDataJSON()
-    writes.push(patch)
-    return route.fulfill({ json: { ...config, model_limits: limits, ...(writes.length > 1 ? patch : {}) } })
+  let stored = config
+  await page.route("**/api/v1/bamboo/config", (route) => {
+    expect(route.request().method()).toBe("GET")
+    return route.fulfill({ json: { ...stored, model_limits: limits } })
+  })
+  await page.route("**/api/v1/bamboo/config/sections/core", (route) => {
+    expect(route.request().method()).toBe("PATCH")
+    const { base, changes } = route.request().postDataJSON()
+    expect(base).toEqual({ context_management: null })
+    writes.push(changes)
+    // A successful write still needs to be confirmed by a fresh read.
+    if (writes.length > 1) stored = { ...stored, ...changes }
+    return route.fulfill({ json: { data: changes, revision: writes.length } })
   })
 
   const settings = await openSettings(page, entryUrl, isMobile)
@@ -187,9 +198,9 @@ test("Solid system settings preserve current model limits and require explicit s
   await expect(context.getByRole("status")).toHaveText("策略已保存，正在进行的压缩保持原策略。")
   const expected = {
     context_management: { strategy: "retrieval_window", retrieval_window: { history_tool_required: true, fallback_strategy: "none" } },
-    model_limits: currentLimits,
   }
   expect(writes).toEqual([expected, expected])
+  expect(limits).toEqual(currentLimits)
 
   const compatibility = settings.getByRole("switch", { name: "图形兼容模式" })
   await compatibility.press("Space")

@@ -226,23 +226,23 @@ test("system settings save and restore all three context-management strategies",
   startRuntime,
 }, testInfo) => {
   const configPatches: unknown[] = []
-  page.on("request", (request) => {
-    if (
-      request.method() === "POST" &&
-      new URL(request.url()).pathname === "/api/v1/bamboo/config"
-    ) {
-      configPatches.push(request.postDataJSON())
-    }
-  })
-
   const { surface } = await startRuntime(standaloneScenario)
   let persistedConfig: Record<string, unknown> & { features: { async_message_summary: boolean } } = {
     proxy_auth_mode: "auto",
     features: { async_message_summary: false },
   }
+  await page.route("**/api/v1/bamboo/config/sections/core", (route) => {
+    expect(route.request().method()).toBe("PATCH")
+    const { base, changes } = route.request().postDataJSON()
+    expect(base).toHaveProperty("context_management")
+    configPatches.push(changes)
+    persistedConfig = { ...persistedConfig, ...changes }
+    return route.fulfill({ json: { data: persistedConfig, revision: configPatches.length } })
+  })
   await page.route("**/api/v1/bamboo/config", async (route) => {
     if (route.request().method() === "POST") {
       const patch = route.request().postDataJSON()
+      configPatches.push(patch)
       persistedConfig = { ...persistedConfig, ...patch, features: { ...persistedConfig.features, ...patch.features } }
     }
     await route.fulfill({ json: persistedConfig })
