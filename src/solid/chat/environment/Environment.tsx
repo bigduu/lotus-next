@@ -152,8 +152,11 @@ export function EnvironmentCard(props: {
     }
   })
 
+  // Docking can switch a closed floating card to inline. Its previous
+  // max-height must never animate through the transcript while disabled.
   return <div ref={(element) => { island = element }} data-environment-floating=""
     data-placement={environment.floating() ? "floating" : "inline"} data-state={environment.visible() ? "open" : "closed"}
+    hidden={environment.disabled()}
     aria-hidden={environment.visible() ? "false" : "true"} inert={!environment.visible()}
     class={`min-h-0 overflow-y-auto rounded-2xl ${environment.floating()
       ? "absolute right-3 top-3 z-30 w-80" : "relative mx-3 self-stretch"}`}
