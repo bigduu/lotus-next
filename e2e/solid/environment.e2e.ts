@@ -265,7 +265,7 @@ test("short windows keep the editor and send button clear of the inline Environm
   await page.setViewportSize({ width: 390, height: 320 })
   await page.emulateMedia({ reducedMotion: "reduce" })
   const { observed } = await installFixture(page, baseURL)
-  const editor = page.locator("[data-composer-editor]")
+  const editor = page.locator('[data-composer-editor][contenteditable="true"]')
   const send = page.getByRole("button", { name: "Send message", exact: true })
   const isUncovered = (node: Element) => {
     const rect = node.getBoundingClientRect()
