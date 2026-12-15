@@ -16,7 +16,7 @@ import {
 import { WORK_SESSION_BINDING_FEATURE, type WorkExecutionSession } from "@services/tickets/projectBoard"
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
-import { appStore, selectCurrentChat, selectSessionById } from "@shared/store/appStore/state"
+import { appStore, selectSessionById } from "@shared/store/appStore/state"
 import { themeStore } from "@shared/store/themeState"
 import { uiLayoutStore } from "@shared/store/uiLayoutState"
 import { copyText } from "@shared/utils/clipboard"
@@ -81,6 +81,7 @@ import { ToastCard, Toasts, type ToastNotice } from "./Toasts"
 import { Sidebar } from "./Sidebar"
 import { createSessionDeletion } from "./createSessionDeletion"
 import { createDiscussionUnread } from "./createDiscussionUnread"
+import { mergeDiscussionList, recentDiscussions, saveDiscussion } from "./discussionOrder"
 import { SessionDeletionDialog } from "./SessionDeletionDialog"
 import { ExternalLinkDialog } from "./ExternalLinkDialog"
 import { createProjectSections } from "./createProjectSections"
@@ -199,6 +200,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const [projectToEdit, setProjectToEdit] = createSignal<string | null>(null)
   const [workspacePickerNavigation, setWorkspacePickerNavigation] = createSignal<number | null>(null)
   const workspaceOpen = () => workspacePickerNavigation() !== null
+  const [worktreeRootRevision, setWorktreeRootRevision] = createSignal(0)
   const [worktreeManager, setWorktreeManager] = createSignal<"unopened" | "open" | "closed">("unopened")
   const [pickedWorkspace, setPickedWorkspace] = createSignal<string | null>(null)
   const [pickedWorktree, setPickedWorktree] = createSignal<{ projectId: string; path: string } | null>(null)
@@ -487,6 +489,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const tracksDiscussionRead = () => supportsDiscussions() && backendSupportsDiscussionActivity()
   const discussionUnread = createDiscussionUnread(() => tracksDiscussionRead() ? getBackendStorageScope() : null,
     () => availability() !== false)
+  const sidebarDiscussions = createMemo(() => recentDiscussions(
+    discussionBindings(), binding => discussionUnread.status(binding)?.activity,
+  ), { equals: (a, b) => a.length === b.length && a.every((room, index) => room === b[index]) })
   const discussionVisible = () => !settingsOpen() && !projectWorkFull() && !sidebarOpen()
     && !paletteOpen() && !projectsOpen() && !projectToEdit() && !discussionSetup() && !discussionRequest()
     && !workspaceOpen() && worktreeManager() !== "open" && !deletion.confirmation() && !link() && !image()
@@ -503,9 +508,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
     const controller = new AbortController()
     void discussionsService.list(controller.signal).then(bindings => {
-      if (!controller.signal.aborted) setDiscussionBindings(previous => [
-        ...bindings.filter(binding => !retiredDiscussions.has(binding.group_id) && !previous.some(entry => entry.group_id === binding.group_id)), ...previous,
-      ])
+      if (!controller.signal.aborted) setDiscussionBindings(previous => mergeDiscussionList(previous, bindings, retiredDiscussions))
     }).catch(error => { if (!controller.signal.aborted) openError(error) })
     return () => controller.abort()
   })
@@ -1357,11 +1360,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setProjectWork(null)
     setDiscussionId(binding.group_id)
   }
-  const saveDiscussionBinding = (binding: DiscussionBinding) => {
+  const saveDiscussionBinding = (binding: DiscussionBinding, created = false) => {
     if (retiredDiscussions.has(binding.group_id)) return
-    setDiscussionBindings(previous => previous.some(entry => entry.group_id === binding.group_id)
-      ? previous.map(entry => entry.group_id === binding.group_id && (entry.revision ?? 0) <= (binding.revision ?? 0) ? binding : entry)
-      : [...previous, binding])
+    setDiscussionBindings(previous => saveDiscussion(previous, binding, created))
   }
   const discussionProject = (binding: DiscussionBinding) => {
     const id = discussionProjectId(binding, id => chat.chats.find(entry => entry.id === id))
@@ -1536,15 +1537,22 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setPaletteOpen(false)
     if (!retainDraft()) setDraftEpoch((epoch) => epoch + 1)
   }
+  const chooseDraftDestination = (intent: SectionIntent | null) => {
+    const failure = chat.sendFailure
+    const conflict = failure?.kind === "submission-unconfirmed" ? failure.workspaceConflict : undefined
+    const folder = pickedWorkspace() ?? selectedWorktreePath()
+    // Keep the explicitly picked folder across matching choices, even when
+    // it is a secondary binding or the Project normally creates worktrees.
+    const matched = folder && conflict?.workspace === folder && (!intent || conflict.projectIds.includes(intent.projectId))
+    setPickedWorktree(matched && intent ? { projectId: intent.projectId, path: folder } : null)
+    setPickedWorkspace(intent ? null : matched ? folder : pickedWorkspace())
+    setNewSession(intent)
+  }
   const newChat = (projectId?: string | null, sectionId?: string | null) => {
     beginNewDraft()
-    if (retainDraft()) {
-      chat.newChat()
-      return
+    if (!retainDraft() || (projectId && !newSession()?.quick && !chat.submissionPending)) {
+      chooseDraftDestination(projectId ? { projectId, sectionId } : null)
     }
-    setPickedWorktree(null)
-    if (projectId) setPickedWorkspace(null)
-    setNewSession(projectId ? { projectId, sectionId } : null)
     chat.newChat()
   }
   const selectableDraftProject = (projectId?: string | null) => {
@@ -1558,9 +1566,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     if (state.currentSessionId || projectId === (newSession()?.projectId ?? null)) return
     if (projectId && !selectableDraftProject(projectId)) return
     beginNewDraft()
-    setPickedWorktree(null)
-    setPickedWorkspace(null)
-    setNewSession(projectId ? { projectId, quick: newSession()?.quick ? { kind: "automatic" } : undefined } : null)
+    chooseDraftDestination(projectId ? { projectId, quick: newSession()?.quick ? { kind: "automatic" } : undefined } : null)
   }
   let submitQuick: (() => void) | undefined
   const [startingQuick, setStartingQuick] = createSignal(false)
@@ -1625,10 +1631,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const state = appStore.getState()
     const discussion = activeDiscussion()
     if (discussion || state.currentSessionId) {
-      const projectId = discussion
-        ? discussionProjectId(discussion, (id) => selectSessionById(id)(state))
-        : selectCurrentChat(state)?.config.projectId
-      newChat(selectableDraftProject(projectId)?.id)
+      // A global action has no Project scope. Only labeled actions and
+      // choices made in the draft can supply a destination.
+      newChat()
       return
     }
 
@@ -1655,7 +1660,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     }
   }
   return (
-    <div class="relative flex h-full min-h-0 flex-col bg-background text-foreground">
+    <div class="chat-layout relative flex h-full min-h-0 flex-col bg-background text-foreground">
       <div role="status" aria-live="polite" class="pointer-events-none fixed inset-x-0 top-0 z-[140]">
         <Show when={connectionLost()}>
           <div class="flex items-center justify-center gap-2 bg-destructive px-3 py-1.5 pt-[max(0.375rem,env(safe-area-inset-top))] text-xs font-medium text-white">
@@ -1691,7 +1696,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           chats={chat.chats} currentSessionId={activeDiscussion() ? null : currentSession()}
           viewingSessionId={activeDiscussion() ? null : viewingSession()}
           discussions={supportsDiscussions() ? {
-            bindings: discussionBindings(), selected: discussionId(), onSelect: openDiscussion,
+            bindings: sidebarDiscussions(), selected: discussionId(), onSelect: openDiscussion,
             actions: supportsManagement() ? discussionActions : undefined,
             onMembers: binding => { openDiscussion(binding); setMemberRequest(binding.group_id) },
             isUnread: binding => discussionUnread.status(binding)?.unread ?? false,
@@ -2234,7 +2239,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 sessionHeading.focus({ preventScroll: true })
               }} />}
           </Show>
-          <Show when={!currentSession() && draftProject()?.project_path}>{(path) =>
+          <Show when={!currentSession() && !selectedWorktreePath() && draftProject()?.project_path}>{(path) =>
             <div class="chat-column px-2 pb-1 text-xs text-muted-foreground">
               <Show when={path().length > 36} fallback={<p class="break-all">{text("project_creation_directory", { path: path() })}</p>}>
                 <details class="max-w-full">
@@ -2267,7 +2272,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             </div>
           )}</Show>
           <ComposerPanel home={showHome() ? homeActions() : undefined} chat={chat} running={composerRunning()} guidanceQueue={guidanceQueue}
-            inputId="lotus-message-input" workspacePath={displayWorkspace()}
+            inputId="lotus-message-input" workspacePath={displayWorkspace()} worktreeRootRevision={worktreeRootRevision()}
             setupNeedsModel={!currentSession() && Boolean(needsModelSetup())}
             projectId={!currentSession() ? newSession()?.projectId ?? null : null} onSelectProject={selectDraftProject}
             quick={quickSupported && newSession()?.quick ? quick : undefined}
@@ -2294,10 +2299,13 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               const intent = currentSession() ? null : newSession()
               const revision = appStore.getState().getInputState("").contentRevision
               const guideAtSubmission = visibleOnboardingStep() && guideNeedsFirstMessage() ? onboardingVisit() : null
-              return (id, keepDraft) => {
+              return (id, keepDraft, preparedPath) => {
                 const state = appStore.getState()
                 const edited = state.getInputState("").contentRevision !== revision
                 sessionCreated(id, intent, keepDraft ?? (edited && state.currentSessionId !== id))
+                if (preparedPath && state.currentSessionId === id) {
+                  reportMessageNotice({ text: text("chat_worktree_created", { path: preparedPath }), error: false, ifVacant: true })
+                }
                 if (guideAtSubmission === onboardingVisit() && guideNeedsFirstMessage() && currentSession() === id) {
                   setOnboardingStep("sessions")
                 }
@@ -2361,6 +2369,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       <Show when={worktreeManager() !== "unopened"}>
         <Loading fallback={null}>
           <WorktreeManager open={worktreeManager() === "open"} onClose={() => setWorktreeManager("closed")}
+            onRootSaved={() => setWorktreeRootRevision(value => value + 1)}
             onOpen={(projectId, path) => {
               newChat(projectId)
               setPickedWorktree({ projectId, path })
@@ -2403,7 +2412,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
             autoParticipation={supportsDiscussionParticipation()}
             projects={projects()} sectionPreferences={sections.preferences()}
             currentSession={currentSession() ?? undefined} onClose={() => setDiscussionSetup(null)} onSave={binding => {
-              saveDiscussionBinding(binding)
+              saveDiscussionBinding(binding, !setup.binding)
               setDiscussionSetup(null)
               if (discussionId() !== binding.group_id) openDiscussion(binding)
             }} />

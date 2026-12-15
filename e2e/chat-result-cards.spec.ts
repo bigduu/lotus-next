@@ -77,6 +77,18 @@ test("reply cards keep their own destinations, original activity and chat draft"
   await expect(page.locator(".conversation-work")).toContainText("2 files")
   expect(await results.evaluate(el => [el, ...el.querySelectorAll(".turn-tiles")]
     .every(node => node.scrollWidth <= node.clientWidth))).toBe(true)
+  // The tile grid and the work card span the reading column at every width.
+  const spans = await results.evaluate((element) => {
+    const width = (node: Element) => node.getBoundingClientRect().width
+    const column = element.closest("[data-message-list-content]")!.getBoundingClientRect().width
+    return {
+      column,
+      tiles: width(element.querySelector(".turn-tiles")!),
+      work: width(element.ownerDocument.querySelector(".work-context")!),
+    }
+  })
+  expect(spans.column - spans.tiles).toBeCloseTo(20, 0)
+  expect(spans.column - spans.work).toBeCloseTo(28, 0)
   await files.last().press("Enter")
   await expect(panel.locator("details[open] summary")).toContainText("b/app.tsx")
   await expect(panel.locator("[data-review-scroll]")).toContainText("new-line-2")

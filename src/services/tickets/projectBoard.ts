@@ -1,3 +1,4 @@
+import { validActions, type ScopedAction } from "@services/scopedActions"
 import { apiClient } from "@services/api"
 import { uiText } from "@shared/i18n/text"
 import type { Cursor, ReadEnvelope, ScopeBinding, SnapshotRef, Submission, TicketScope, Work, WorkPriority, WorkView } from "./types"
@@ -40,6 +41,7 @@ export type ProjectBoardPage = ReadEnvelope<ProjectBoardData> & {
   project_board_planning_v1?: boolean
   project_run_v1?: boolean
   ticket_owner_actions_v1?: boolean
+  scoped_actions_v2?: Record<string, ScopedAction[]>
   owner_actions?: Record<string, string[]>
   codex_handoff_available?: boolean
   bind_execution_session_available?: boolean
@@ -155,6 +157,14 @@ export const projectBoardClient = {
       || new Set(result.data.rows.map((row) => row.ticket.id)).size !== result.data.rows.length) {
       throw new Error(uiText("project_work_inconsistent"))
     }
+    const actions = result.scoped_actions_v2
+    if ((previous && (actions === undefined) !== (previous.scoped_actions_v2 === undefined)) ||
+        (actions !== undefined && (!actions || typeof actions !== "object" || Array.isArray(actions) ||
+          Object.entries(actions).some(([id, list]) => {
+            const ticket = result.data.rows.find(row => row.ticket.id === id)?.ticket
+            return !ticket || !validActions(list) || list.some(item =>
+              item.target_kind !== "ticket" || item.target_id !== id || item.revision !== ticket.record_revision)
+          })))) throw new Error(uiText("project_work_inconsistent"))
     const cursor: Cursor | null = result.next_cursor
     if (cursor && (cursor.commit !== result.snapshot.commit || !Number.isSafeInteger(cursor.offset)
       || cursor.offset <= (previous?.next_cursor?.offset ?? 0)
@@ -162,7 +172,8 @@ export const projectBoardClient = {
     if (!previous) return result
     if (Object.keys(previous.data.counts).some((key) => result.data.counts[key as keyof ProjectBoardData["counts"]] !== previous.data.counts[key as keyof ProjectBoardData["counts"]])
       || result.data.rows.some((row) => previous.data.rows.some((old) => old.ticket.id === row.ticket.id))) throw new Error(uiText("project_work_inconsistent"))
-    return { ...result, owner_actions: previous.owner_actions && result.owner_actions
+    return { ...result, scoped_actions_v2: actions && { ...previous.scoped_actions_v2, ...actions },
+      owner_actions: previous.owner_actions && result.owner_actions
       ? { ...previous.owner_actions, ...result.owner_actions } : undefined,
       data: { ...result.data, rows: [...previous.data.rows, ...result.data.rows] } }
   },

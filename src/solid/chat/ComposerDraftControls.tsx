@@ -24,7 +24,7 @@ export function NewChatProjectControl(props: { projectId: string | null; onSelec
   return <Show when={available() !== false}>
     <SearchablePicker includeValueInLabel label={text("select_project_682279bf")} searchLabel={text("picker_search_projects")}
       options={options()} value={props.projectId ?? ""} onSelect={(value) => props.onSelect(value || null)}
-      selectedLabel={selected()?.name ?? text("select_project_682279bf")}
+      selectedLabel={selected()?.name ?? props.projectId ?? text("no_project_4fdaa950")}
       title={selected()?.project_path ?? text("select_project_682279bf")} placement="top-start"
       triggerClass={composerControlClassName}
       leadingIcon={<FolderClosed aria-hidden="true" class="size-4 shrink-0" />} />

@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test"
 
+export const reviewPrefill = "请审查这个工作区或仓库中的相关代码变更。先概述范围，再列出风险点、关键 diff，以及最值得优先修复的问题。"
+
 /** Read the user's plain text, retaining whitespace and hard breaks exactly. */
 export async function composerText(editor: Locator): Promise<string> {
   return editor.evaluate((element) => {

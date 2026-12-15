@@ -299,3 +299,69 @@ test("keeps the typed-path shortcut on a Host without scoped browsing", async ({
   expect(state.validations).toEqual([{ path: child(mac, "alpha") + mac.separator }])
   expect(state.browses[0]).toEqual({ path: mac.root })
 })
+
+for (const shared of [false, true]) {
+  test(`keeps the unassigned draft after a ${shared ? "shared" : "legacy"} Project conflict until explicit selection`, async ({ page }) => {
+    const state = await install(page, linux)
+    const folder = child(linux, "alpha")
+    const ids = shared ? ["alpha", "beta"] : ["alpha"]
+    for (const id of ids) {
+      state.projects.push({
+        id, name: "Team " + id, project_path: id === "beta" ? "/beta" : folder, status: "active", project_path_status: "configured",
+        schema_version: 3, revision: 1, resource_revision: 1, workspace_count: id === "beta" ? 2 : 1,
+        workspace_bindings: id === "beta" ? [{ path: folder }] : [],
+        created_at: time, updated_at: time,
+      })
+      await page.route("**/api/v1/projects/" + id, route => route.fulfill({ json: state.projects.find(p => p.id === id) }))
+    }
+    await page.addInitScript(() => localStorage.setItem("lotus_active_project_v1", JSON.stringify({ projectId: "alpha" })))
+    const requests: Record<string, unknown>[] = []
+    await page.route("**/api/v1/chat", route => {
+      const body = route.request().postDataJSON()
+      requests.push(body)
+      if (body.project_id) return route.fulfill({ json: { session_id: "all-surface-session", status: "started" } })
+      return route.fulfill({ status: 409, json: {
+        error: { type: "api_error", code: "project_workspace_conflict" }, workspace: folder,
+        session_project_id: "unassigned", ...(shared ? { candidate_project_ids: ids } : { owner_project_id: "alpha" }),
+      } })
+    })
+    await page.reload()
+    await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
+    await sidebarAction(page, "新建会话")
+    await revealComposerSettings(page)
+    const project = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
+    await project.click()
+    await page.getByRole("option", { name: "不指定项目", exact: true }).click()
+    await page.locator('button[title="默认工作目录"]').click()
+    const browser = await browse(page, linux.root)
+    await browser.getByRole("button", { name: "alpha", exact: true }).click()
+    await browser.getByRole("button", { name: selectLabel, exact: true }).click()
+    await expect(browser).toHaveCount(0)
+    const editor = page.getByRole("textbox", { name: "消息", exact: true })
+    const send = page.getByRole("button", { name: "发送消息", exact: true })
+    const message = "Keep this unassigned draft"
+    await editor.fill(message)
+    await send.click()
+    await expect(page.getByRole("alert").filter({ hasText: "请选择" })).toContainText("Team alpha", { timeout: 4000 })
+    expect(requests).toEqual([expect.objectContaining({ workspace_path: folder, message })])
+    expect(requests[0]).not.toHaveProperty("project_id")
+    await expectComposerText(editor, message)
+    await revealComposerSettings(page)
+    await expect(project).toHaveText("不指定项目")
+    await project.click()
+    if (shared) {
+      await page.getByRole("option").filter({ hasText: "Team alpha" }).click()
+      await project.click()
+    }
+    const chosen = shared ? "beta" : "alpha"
+    await page.getByRole("option").filter({ hasText: "Team " + chosen }).click()
+    if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+    await expectComposerText(editor, message)
+    await expect(page.getByRole("alert").filter({ hasText: "请选择" })).toHaveCount(0, { timeout: 2000 })
+    expect(requests).toHaveLength(1)
+    await send.click()
+    await expect.poll(() => requests.length).toBe(2)
+    expect(requests[1]).toMatchObject({ workspace_path: folder, message, project_id: chosen })
+    expect(state.observation.pageErrors).toEqual([])
+  })
+}

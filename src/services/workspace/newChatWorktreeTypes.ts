@@ -1,3 +1,13 @@
+import type { WorktreeRepository } from "./WorktreeService"
+
+/** Inventory order never specifies a preferred source. */
+export function worktreeSource(repositories: WorktreeRepository[], workspace?: string | null) {
+  const configured = repositories.find(repo => repo.path === workspace)
+  if (configured) return configured
+  const available = repositories.filter(repo => !repo.error)
+  return available.length === 1 ? available[0] : undefined
+}
+
 /** Draft-only configuration: null means keep the selected workspace. */
 export interface NewChatWorktreeSelection {
   repository: string

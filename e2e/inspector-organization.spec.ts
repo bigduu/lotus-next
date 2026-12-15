@@ -2,14 +2,15 @@ import { expect, test } from "@playwright/test"
 import { actorSnapshotFixture } from "../src/test/fixtures/actorSnapshot.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
-test("manager Inspector separates known Workers from Project membership and opens the exact Ticket", async ({ page }) => {
+for (const scoped of [false, true]) {
+test(`manager Inspector opens the live Ticket with ${scoped ? "scoped actions in Chinese" : "legacy routes in English"}`, async ({ page }) => {
   const manager = "all-surface-session"
-  await page.addInitScript((id) => {
+  await page.addInitScript(({ id, scoped }) => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+    localStorage.setItem("lotus_ui_locale_v1", scoped ? "zh-CN" : "en-US")
     localStorage.setItem("lotus_next_last_session", id)
     localStorage.setItem("lotus.sidebar.grouping-mode.v1", "project")
-  }, manager)
+  }, { id: manager, scoped })
   const at = "2026-11-23T12:00:00Z"
   const project = { id: "project-inspector", name: "Orchard", status: "active", revision: 1, resource_revision: 1,
     workspace_bindings: [], project_path: "/fixture/orchard", project_path_status: "configured", workspace_count: 0,
@@ -51,31 +52,78 @@ test("manager Inspector separates known Workers from Project membership and open
     data: [{ ticket, assignments: [], requests: [], submissions: [] }] } }))
   const worker = { kind: "worker_changed", target: "worker-index:" + "b".repeat(115) }
   const progress = { kind: "ticket_changed", target: "t1:" + "d".repeat(65) }
-  await page.route("**/api/v1/sessions/all-surface-session/orchestration", route => route.fulfill({ json: {
-    session_id: manager, created_at: at, ready: ["index"], blocked: [{ id: "review", reason: "dependency", waiting_on: ["migration"] }],
-    delivery_status: "awaiting_evidence", next_action: "advance_ready",
+  let replaced = false
+  const actions = ["review_result", "review_result", "route_input", "wait_for_change", "inspect_status"].map((action, i) => ({
+    target_kind: i === 4 ? "ticket" : "worker", target_id: i === 4 ? "t1" : "worker-" + i, display: "任务 " + i,
+    action, allowed: i < 2 || i === 4, reason: null, responsible: i === 2 ? "authorized_session_user" : i === 3 ? "worker" : "project_manager",
+    reference: "target-" + i, expires_at: new Date(Date.now() + 120000).toISOString(),
+  }))
+  await page.route("**/api/v1/sessions/all-surface-session/orchestration*", route => route.fulfill({ json: {
+    process_v1: scoped ? { revision: "7", total: 3, valid: true, created_at: at, steps: [
+      { id: "migration", group: false, ready: false, parent: null, depends_on: [], status: "in_progress", completed: false, held_by: null, phase: "execution", criteria: 0, evidence: 0 },
+      { id: "index", group: true, ready: false, parent: null, depends_on: ["migration"], status: "pending", completed: false, held_by: null, phase: "execution", criteria: 0, evidence: 0 },
+      { id: "review", group: false, ready: false, parent: "index", depends_on: [], status: "pending", completed: false, held_by: "index", phase: "verification", criteria: 2, evidence: 0 },
+    ] } : undefined,
+    review_outline: route.request().url().endsWith("?review_outline=true") ? { review_only: true, steps: [
+      { step: 1, parent: null, after: [], phase: "execution", criteria_to_define: 0 },
+      { step: 2, parent: null, after: [1], phase: "execution", criteria_to_define: 0 },
+      { step: 3, parent: 2, after: [], phase: "verification", criteria_to_define: 2 },
+    ] } : undefined,
+    scoped_actions_v2: scoped ? { project_id: project.id,
+      items: actions.map((a, i) => i === 2 && replaced ? { ...a, reference: "different" } : a) } : undefined,
+    session_id: manager, created_at: at, ready: scoped ? [] : ["index"], blocked: [{ id: "review", reason: "dependency", waiting_on: ["migration"] }],
+    delivery_status: "awaiting_evidence", next_action: scoped ? "await_event" : "advance_ready",
+    delivery_targets: scoped ? ["gitlab.com", "git.example:8443/git"].map((instance, index) => ({
+      request: { delivery_task: "ship", delivery: true, repository: "org/long-subgroup/mobile/orchard", base: "dev",
+        head: "a".repeat(40), conditions: [{ kind: "review_passed", target: "42" }],
+        delivery_v3: { id: "change-" + index, revision: 1, source: { provider: "gitlab", project_id: 26, instance } } },
+      observations: ["unavailable"], satisfied: false, timed_out: false, observed_at: at,
+      evidence: { "0": { detail: "approval_revision_unproven" } },
+    })) : undefined,
     wait_routes: { project_id: project.id, items: [{ ...worker, session_id: "worker-index" }, { ...progress, ticket_id: ticket.id }] },
     wait: { reason: "conditions", waited_on: ["42", worker.target, progress.target], elapsed_seconds: 90,
       until: { repository: "example/orchard", base: "dev", head: "a".repeat(40), conditions: [{ kind: "ci_passed", target: "42" }, worker, progress] } },
   } }))
   await page.goto(standaloneScenario.entryUrl)
-  await page.getByRole("button", { name: "Open side panel" }).click()
-  await page.locator("#right-workbench").getByRole("button", { name: "Open workbench tab" }).click()
-  await page.getByRole("menuitem", { name: "Inspector", exact: true }).click()
+  await page.getByRole("button", { name: scoped ? "打开侧边面板" : "Open side panel" }).click()
+  await page.locator("#right-workbench").getByRole("button", { name: scoped ? "打开工作面板标签页" : "Open workbench tab" }).click()
+  await page.getByRole("menuitem", { name: scoped ? "检查器" : "Inspector", exact: true }).click()
   const orchestration = page.locator("[data-orchestration]")
-  await expect(orchestration).toContainText("Waiting for delivery evidence")
-  await expect(orchestration).toContainText("CI checks")
+  await expect(orchestration).toContainText(scoped ? "等待交付证据" : "Waiting for delivery evidence")
+  await expect(orchestration).toContainText(scoped ? "CI 通过" : "CI checks")
   await expect(orchestration).toContainText("migration")
   await expect(orchestration).not.toContainText("b".repeat(24))
-  await expect(orchestration.getByRole("button", { name: "Open Worker session" })).toBeVisible()
+  if (scoped) {
+    const plan = orchestration.locator("[data-process-plan]")
+    await plan.locator("summary").click()
+    await expect(plan).toContainText("计划 v7")
+    await expect(plan).toContainText("等待上级任务「index」解除阻塞")
+    await expect(plan).not.toContainText("上级会话")
+    await plan.getByRole("button", { name: "预览可复用流程" }).click()
+    await expect(plan.locator("textarea")).toHaveValue(/criteria_to_define/)
+    await expect(plan.locator("textarea")).not.toHaveValue(/index|review_passed|gitlab/)
+    await plan.locator("summary").click()
+    await expect(orchestration.locator("[data-delivery-target]")).toHaveCount(2)
+    await expect(orchestration).toContainText("MR !42")
+    await expect(orchestration).toContainText("git.example:8443/git")
+    await expect(orchestration).toContainText("无法确认审批对应当前提交")
+    await expect(orchestration.getByText(/等待项目经理复核/)).toHaveCount(2)
+    await expect(orchestration).toContainText("等待会话用户处理")
+    await expect(orchestration).toContainText("Worker 执行中")
+    await expect(orchestration).not.toContainText("worker-index")
+    replaced = true
+    await orchestration.locator('[data-scoped-action="route_input"] button').click()
+    await expect(orchestration.getByRole("alert")).toContainText("目标已变化")
+  } else await expect(orchestration.getByRole("button", { name: "Open Worker session" })).toBeVisible()
   expect(await orchestration.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   const panel = page.locator("[data-manager-organization]")
   await expect(panel).toContainText("worker-index")
   await expect(panel).not.toContainText("unrelated")
   await expect(panel).toContainText("Awaiting access")
-  await expect(panel).toContainText("Needs a response")
+  if (!scoped) await expect(panel).toContainText("Needs a response")
   expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await expect(panel.getByRole("button", { name: /Refresh the search index/ })).toBeVisible()
-  await orchestration.getByRole("button", { name: "Open Ticket" }).click()
+  await orchestration.getByRole("button", { name: scoped ? "打开工单" : "Open Ticket" }).click()
   await expect(page.locator("[data-project-work-task-detail]")).toHaveAttribute("aria-label", ticket.contract.title)
 })
+}

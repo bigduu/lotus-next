@@ -12,8 +12,8 @@ export default defineConfig({
       ? { ...published.use?.launchOptions, executablePath: browserExecutable }
       : published.use?.launchOptions,
   },
-  testMatch: "**/real-bamboo.spec.ts",
-  grep: /production (UI completes and rehydrates one real Bamboo chat round trip|UI retries a stored answer and keeps both responses on real Bamboo|sidebar opens a real Bamboo content search match)/,
+  testMatch: ["**/real-bamboo.spec.ts", "**/local-stream-reading.e2e.ts", "**/local-turn-recovery.e2e.ts"],
+  grep: /local JSONL (stream|recovery)|production (UI completes and rehydrates one real Bamboo chat round trip|UI retries a stored answer and keeps both responses on real Bamboo|sidebar opens a real Bamboo content search match)/,
   globalSetup: "./e2e/support/localChatPair.ts",
   outputDir: "test-results-real-bamboo-local-pair",
   reporter: [["line"]],

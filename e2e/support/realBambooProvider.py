@@ -16,6 +16,7 @@ import re
 import stat
 import sys
 import threading
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
@@ -224,6 +225,19 @@ class ProviderServer(ThreadingHTTPServer):
         print("provider request handler failed", file=sys.stderr, flush=True)
 
 
+def reading_sections(count: int, plain: bool) -> Iterator[str]:
+    """Keep the same chunk sizes, UTF-8 lengths and line breaks for both runs."""
+    for index in range(1, count + 1):
+        number = f"{index:03d}"
+        section = (
+            f"## Section {number}\n\n第 {number} 节的正文。保持当前阅读位置，下一段内容仍在持续生成。请检查 "
+            f"`sample_{number}` 及 [参考链接](https://example.test/{number})。这里继续补充本地消息的详细说明，方便在任意段落阅读。\n\n"
+        )
+        if index % 6 == 0:
+            section += f"\n```js\nconst section = {index};\nconsole.log(section);\n```\n\n"
+        yield re.sub(r"[#`\[\]()./:_]", "x", section) if plain else section
+
+
 class ProviderHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "LotusRealBambooProvider/1"
@@ -380,6 +394,9 @@ class ProviderHandler(BaseHTTPRequestHandler):
             ),
             {},
         ) if isinstance(messages, list) else {}
+        if contains_marker(last_user.get("content"), f"{self.user_marker}:reject-local"):
+            self._send_json(400, {"error": {"type": "invalid_request_error", "message": "Fixture rejected this request"}})
+            return
         permission_scenario = contains_marker(
             last_user.get("content"), f"{self.user_marker}:permission"
         )
@@ -530,6 +547,17 @@ class ProviderHandler(BaseHTTPRequestHandler):
             },
         ]
 
+        reading = next((
+            variant for variant in ("short", "markdown", "plain")
+            if contains_marker(last_user.get("content"), f"{self.user_marker}:reading-{variant}")
+        ), None)
+        if reading:
+            frames[:1] = [
+                {**chunk_base, "choices": [{"index": 0, "finish_reason": None,
+                  "delta": {"role": "assistant", "content": section}}]}
+                for section in reading_sections(42 if reading == "short" else 110, reading == "plain")
+            ]
+
         self.send_response(200)
         self.send_header("Cache-Control", "no-cache, no-store")
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -537,8 +565,15 @@ class ProviderHandler(BaseHTTPRequestHandler):
         self.end_headers()
         for frame in frames:
             encoded = json.dumps(frame, separators=(",", ":"))
-            self.wfile.write(f"data: {encoded}\n\n".encode("utf-8"))
-            self.wfile.flush()
+            try:
+                self.wfile.write(f"data: {encoded}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                if reading:  # Stop closes the paced stream before its final frame.
+                    return
+                raise
+            if reading and frame["choices"] and frame["choices"][0]["finish_reason"] is None:
+                time.sleep(0.095)
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
         self.close_connection = True

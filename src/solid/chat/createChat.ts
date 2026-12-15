@@ -111,9 +111,22 @@ export type SubmissionUnconfirmedFailure = {
   message?: string
   rejectionCode?: SubmissionRejectionCode
   rootModeSelectionSubmitted?: boolean
+  workspaceConflict?: { workspace: string; projectIds: string[] }
 }
 
 type SubmissionRejectionCode = "root_orchestration_incompatible_mode" | "root_orchestration_requires_root" | "session_project_running_conflict"
+
+// Older Hosts report a single owner. Neither that owner nor the newer
+// candidate list authorizes changing the destination of a submitted draft.
+function workspaceConflict(error: unknown, workspace: string | null | undefined) {
+  if (!workspace || !isApiError(error) || error.status !== 409 || !error.body) return
+  try {
+    const body = JSON.parse(error.body)
+    if (body?.error?.code !== "project_workspace_conflict" || body.session_project_id !== "unassigned") return
+    const ids: unknown[] = Array.isArray(body.candidate_project_ids) ? body.candidate_project_ids : [body.owner_project_id]
+    return { workspace, projectIds: ids.filter((id): id is string => typeof id === "string" && !!id.trim()) }
+  } catch { return }
+}
 
 const submissionRejectionCode = (error: unknown): SubmissionRejectionCode | null => {
   if (!isApiError(error) || (error.status !== 400 && error.status !== 409) || !error.body) return null
@@ -2869,6 +2882,7 @@ export function createChat(
         console.error("[createChat] message submission was not acknowledged", err)
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
+        const conflict = !startSid && !opts?.projectId && !opts?.quickTask ? workspaceConflict(err, opts?.workspacePath) : undefined
         releaseSubmission()
         if (retryUnconfirmed !== undefined && unconfirmedSend?.operationId !== operation.id)
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
@@ -2883,7 +2897,7 @@ export function createChat(
             kind: "submission-unconfirmed",
             operationId: operation.id,
             sessionId: startSid,
-            message: toFailureMessage(err),
+            ...(conflict ? { workspaceConflict: conflict } : { message: toFailureMessage(err) }),
             ...(rejectionCode ? {
               rejectionCode,
               rootModeSelectionSubmitted: rejectionCode !== "session_project_running_conflict" && typeof opts?.rootOrchestrationOnly === "boolean",
@@ -3129,10 +3143,14 @@ export function createChat(
         await appStore.getState().refreshChatsNow().catch(() => {})
       }
       try {
+        // Local JSONL saves a cancelled outcome without an assistant checkpoint.
         if (dispatched === "exact" && keepPartialAnswer) {
-          // The Stop receipt precedes the cancelled runner's last checkpoint.
+          const localCancelled = appStore.getState().chats.some((session) => session.id === targetSessionId
+            && session.localTextChat && !session.isRunning && session.lastRunStatus === "cancelled")
+          // The Actor Stop receipt precedes the cancelled runner's last checkpoint.
           const loadStoppedHistory = () => appStore.getState().loadChatHistory(targetSessionId, {
-            mode: "monotonic", waitForAssistant: true, retries: 8, retryDelayMs: 150, throwOnError: true,
+            mode: "monotonic", throwOnError: true,
+            ...(!localCancelled && { waitForAssistant: true, retries: 8, retryDelayMs: 150 }),
           })
           try {
             await loadStoppedHistory()
@@ -3154,9 +3172,11 @@ export function createChat(
         if (stopFence) stoppingFencesRef.current.delete(stopFence)
         if (keepPartialAnswer && mountedRef.current && navigationRef.current.sessionId === targetSessionId
             && abortRef.current === stoppedSubscription && streamOperationRef.current === null) stopStream(null)
-        if (stopFence && mountedRef.current && navigationRef.current.sessionId === stopFence.sessionId && ownsStopFence()) {
-          setUpstreamRetryFeedback({ sessionId: stopFence.sessionId, operationId: stopFence.operationId,
-            status: dispatched === null ? "stop_unconfirmed" : "stop_requested" })
+        if (stopFence && mountedRef.current && ownsStopFence()) {
+          // A pane can leave and return during Stop. Settle only its own pending notice.
+          setUpstreamRetryFeedback((current) => current?.status === "stopping"
+            && current.sessionId === stopFence.sessionId && current.operationId === stopFence.operationId
+            ? { ...current, status: dispatched === null ? "stop_unconfirmed" : "stop_requested" } : current)
         }
       }
     })()
@@ -3351,16 +3371,18 @@ export function createChat(
       }
     }
 
+  const currentHistoryVisit = () => {
+    const visit = selectionHistory()
+    return visit && visit.id === sid() && visit.cursor === currentChat()?.config.syncCursor ? visit : null
+  }
+
   return {
     get booted() { return isBound ? true : booted() },
     get chats() { return chats() },
     get currentSessionId() { return sid() },
     get currentChat() { return currentChat() },
-    get selectionHistoryFailed() { return selectionHistory()?.failed === true },
-    get selectionHistoryPending() {
-      const visit = selectionHistory()
-      return visit !== null && visit.id === sid() && visit.cursor === currentChat()?.config.syncCursor
-    },
+    get selectionHistoryFailed() { return currentHistoryVisit()?.failed === true },
+    get selectionHistoryPending() { return currentHistoryVisit() !== null },
     get messages() { return messages() },
     get streaming() { return streaming() },
     get liveAnswerCommitted() { return canonicalOwnsLiveAnswer() },

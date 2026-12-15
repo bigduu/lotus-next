@@ -6,6 +6,7 @@ const isAtBottom = (element: Element) => element.scrollHeight - element.clientHe
 /** Keep the main transcript pinned through measuring, until the reader scrolls upward. */
 export function createStickyHistoryFollow(startAtBottom: boolean) {
   const [following, setFollowing] = createSignal(startAtBottom)
+  const [awayFromBottom, setAwayFromBottom] = createSignal(false)
   let viewport: HTMLDivElement | null = null
   let observer: ResizeObserver | undefined
   let listeners: AbortController | undefined
@@ -25,12 +26,14 @@ export function createStickyHistoryFollow(startAtBottom: boolean) {
     if (!viewport || frame !== undefined) return
     frame = requestAnimationFrame(() => {
       frame = undefined
-      align()
+      if (viewport && !following()) setAwayFromBottom(!isAtBottom(viewport))
+      else align()
     })
   }
   const pause = () => {
     returningUntil = 0
     setFollowing(false)
+    follow()
   }
   const resume = () => {
     readingUntil = 0
@@ -39,10 +42,17 @@ export function createStickyHistoryFollow(startAtBottom: boolean) {
     setFollowing(true)
     follow()
   }
-  const onScroll = () => {
+  const onScroll = (positioning = false) => {
     if (!viewport) return
     const top = viewport.scrollTop
-    if (isAtBottom(viewport)) {
+    const atBottom = isAtBottom(viewport)
+    setAwayFromBottom(!atBottom)
+    if (positioning) {
+      // Revealing a source changes the jump distance without reader input.
+      previousTop = top
+      return
+    }
+    if (atBottom) {
       // A virtualizer or browser clamp can reach the bottom while the reader
       // is detached. Only downward reader input can restore the bottom pin.
       if (!following() && top > previousTop && (draggingScrollbar || Date.now() < returningUntil)) resume()
@@ -124,5 +134,7 @@ export function createStickyHistoryFollow(startAtBottom: boolean) {
     follow()
   }
   onCleanup(disposeViewport)
-  return { following, align, follow, onScroll, bind, pause, resume }
+  // A layout clamp can hide the jump without changing the reader's intent.
+  const showJump = () => !following() && awayFromBottom()
+  return { following, showJump, align, follow, onScroll, bind, pause, resume }
 }

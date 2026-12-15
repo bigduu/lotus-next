@@ -153,9 +153,7 @@ test("selects a child repository, creates a checkout, and opens Project-owned an
   if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
   await page.keyboard.press("Control+k")
   await page.getByRole("option", { name: "新建对话", exact: true }).click()
-  await revealComposerSettings(page)
-  await expect(page.getByRole("button", { name: "会话工作区 · 新建 worktree", exact: true })).toContainText("新建 worktree")
-  if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
+  await expect(page.getByRole("button", { name: "新建 worktree", exact: true })).toHaveAttribute("aria-pressed", "true")
 
   await openManager()
   await checkout.getByRole("button", { name: "打开并新建会话", exact: true }).click()

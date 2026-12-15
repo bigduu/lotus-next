@@ -63,6 +63,7 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   let prefix!: HTMLDivElement
   let history!: HTMLDivElement
   let suffix!: HTMLDivElement
+  const hasSuffix = "after" in props
   const preserveReading = () => props.preserveOnPrepend && !props.followingLatest
   const endPadding = () => preserveReading() ? outsideHistory() : 0
 
@@ -90,6 +91,10 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
       scrollMargin: scrollMargin(),
       paddingEnd: endPadding(),
       anchorTo: preserveReading() ? "end" : "start",
+      // Keep keyed prepend anchoring but leave bottom pinning to the caller.
+      // A stale suffix measurement can make the virtual distance zero even
+      // while a detached reader is thousands of pixels from the actual end.
+      scrollEndThreshold: preserveReading() ? -1 : undefined,
       gap: HISTORY_ROW_GAP,
       overscan: 6,
       initialRect: INITIAL_RECT,
@@ -129,10 +134,15 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = () => false
         return
       }
-      virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = keepVisibleRow ? (item, _delta, instance) => {
+      virtualizer.instance.shouldAdjustScrollPositionOnItemSizeChange = keepVisibleRow ? (item, delta, instance) => {
         // The captured reading anchor already accounts for row reflow during a prepend.
         if (untrack(prepend)) return false
         const readingOffset = (instance.scrollOffset ?? 0) + instance.scrollAdjustments
+        // The live reply sits below the virtual rows. When it becomes the
+        // last saved row, its estimate can end above a reader who is already
+        // inside that reply. Its first measurement replaces existing space.
+        if (hasSuffix && item.index === instance.options.count - 1 && !instance.itemSizeCache.has(item.key)
+          && item.end + delta > readingOffset) return false
         return item.end <= readingOffset
       } : undefined
     },
@@ -141,11 +151,12 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
   const measureRow = (element: HTMLDivElement | null) => {
     virtualizer.measureRow(element)
     const instance = virtualizer.instance
-    // TanStack defers new measurements while scrolling. A pinned transcript
-    // also generates scroll events, but needs the saved bubble's actual height
-    // in the same commit that removes its equally tall pending bubble.
-    if (!element || !props.followingLatest || !instance.isScrolling) return
+    // Measure a replacement tail before the live suffix disappears, even
+    // during a wheel gesture. Otherwise the short estimate can temporarily
+    // put a detached reader at the virtual end and trigger end anchoring.
+    if (!element || !instance.isScrolling) return
     const index = instance.indexFromElement(element)
+    if (!props.followingLatest && (!hasSuffix || index !== instance.options.count - 1)) return
     if (!instance.itemSizeCache.has(instance.options.getItemKey(index))) {
       instance.resizeItem(index, instance.options.measureElement(element, undefined, instance))
     }

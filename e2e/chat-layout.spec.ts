@@ -189,6 +189,62 @@ test("the wide new-session composer aligns with the home column", async ({ page 
   expect(observation.pageErrors).toEqual([])
 })
 
+async function expectWindowFit(page: Page, bottomInset = 0) {
+  const shell = page.locator('[data-slot="chat-shell"]')
+  await expect.poll(() => shell.evaluate((element) => {
+    const rect = element.getBoundingClientRect()
+    const gap = (selector: string) => innerHeight - element.querySelector(selector)!.getBoundingClientRect().bottom
+    return {
+      top: rect.top, bottomGap: innerHeight - rect.bottom,
+      columnGap: gap("[data-chat-body] [data-composer-column]"),
+      surfaceGap: gap("[data-chat-body] [data-composer-surface]"),
+      scrollY, overflow: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+    }
+  })).toEqual({ top: 0, bottomGap: bottomInset, columnGap: bottomInset, surfaceGap: bottomInset + 12, scrollY: 0, overflow: 0 })
+}
+
+for (const docked of [false, true]) {
+  test(`chat shell tracks the window across focus, send and resize (Environment docked: ${docked})`, async ({ page }, testInfo) => {
+    test.skip(!testInfo.project.name.startsWith("desktop-"), "desktop window geometry")
+    const small = { width: 1213, height: 643 }
+    const large = { width: 2427, height: 1286 }
+    const initial = docked ? large : small
+    await page.setViewportSize(initial)
+    const observation = await openLayout(page)
+    const editor = page.locator('[data-chat-body] [data-composer-editor][contenteditable="true"]').first()
+    const panel = page.locator("[data-environment-floating]").first()
+    await expect(editor).toBeVisible()
+    await expect(panel).toHaveAttribute("data-state", docked ? "open" : "closed")
+    await expectWindowFit(page)
+    // Simulate an obsolete inset and a root that keeps its pre-resize height.
+    await page.addStyleTag({ content: `#root { padding-bottom: 64px; height: ${initial.height}px }` })
+    await editor.click()
+    await expect(editor).toBeFocused()
+    await expectWindowFit(page)
+    await page.route("**/api/v1/chat", (route) => route.fulfill({ json: { session_id: mainId, status: "started" } }))
+    await page.keyboard.insertText("Keep the composer anchored")
+    const sent = page.waitForResponse((res) => res.url().endsWith("/api/v1/chat") && res.request().method() === "POST")
+    await editor.press("Enter")
+    expect((await sent).ok()).toBe(true)
+    await expect(editor).toHaveText("")
+    await expectWindowFit(page)
+    await page.setViewportSize(docked ? small : large)
+    await expect(panel).toHaveAttribute("data-state", docked ? "closed" : "open")
+    await expectWindowFit(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await expect(panel).toHaveAttribute("data-state", "closed")
+    await expectWindowFit(page)
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+test("touch chat keeps the bottom safe area", async ({ page }, testInfo) => {
+  test.skip(!testInfo.project.use.hasTouch, "touch layout")
+  await openLayout(page)
+  await page.addStyleTag({ content: "#root { padding-bottom: 34px }" })
+  await expectWindowFit(page, 34)
+})
+
 test("Environment reserves shared pane space for the transcript, composer, and reading control", async ({ page }, testInfo) => {
   test.skip(!testInfo.project.name.startsWith("desktop-"), "wide and constrained desktop Environment geometry")
   await page.setViewportSize({ width: 2320, height: 900 })
