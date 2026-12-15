@@ -122,6 +122,10 @@ export function VirtualHistory<T extends HistoryEntry>(props: VirtualHistoryProp
         const index = instance.indexFromElement(element)
         return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index)
       },
+      // Finish a wheel gesture at the browser's scrollend. During the
+      // debounce window, touch devices can defer corrections for rewrapped
+      // rows until the shrinking spacer has already clamped us to the end.
+      useScrollendEvent: true,
       useAnimationFrameWithResizeObserver: true,
     }
   })
