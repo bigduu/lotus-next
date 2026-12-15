@@ -101,6 +101,9 @@ test("command palette returns to the editor across a long docked transcript with
   await expect(page.locator("#right-workbench")).toBeVisible()
   await expect.poll(() => history.evaluate((element) => element.scrollTop)).toBeCloseTo(initial, 0)
   expect(observation.pageErrors).toEqual([])
+  const screenshot = info.outputPath("docked-reading-position.png")
+  await page.screenshot({ path: screenshot, animations: "disabled", scale: "css" })
+  await info.attach("Docked reading position and retained draft", { path: screenshot, contentType: "image/png" })
 })
 
 async function checkTouchTarget(button: Locator) {
