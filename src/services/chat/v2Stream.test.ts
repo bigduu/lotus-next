@@ -1044,6 +1044,54 @@ describe("v2Stream shared WebSocket client", () => {
     expect(lastSocket()).toBe(socket)
   })
 
+  it("only replays the latest valid provider wait for the current session run", () => {
+    const ch = "agent.session-1"
+    const started = { type: "execution_started", session_id: "session-1", run_id: "run-a" }
+    const wait = { type: "upstream_connection_retry", run_id: "run-a", waiting: true, retry_at: null }
+    const timed = { ...wait, retry_at: "2026-12-15T09:48:00Z" }
+    const onAgentObservationGap = vi.fn()
+    const observer = vi.fn<AgentEventDispatch>()
+    subscribeAgent("session-1", { onAgentObservationGap }, observer)
+    const socket = lastSocket()
+    socket.open()
+    let seq = 0
+    const emit = (event: object) => socket.emit({ ch, seq: ++seq, event })
+    const replay = () => {
+      const pane = vi.fn<AgentEventDispatch>()
+      subscribeAgent("session-1", {}, pane).close()
+      return pane.mock.calls.map(([event]) => event)
+    }
+
+    emit(wait)
+    expect(observer).not.toHaveBeenCalled()
+    emit(started)
+    emit(wait)
+    expect(replay()).toEqual([started, wait])
+    emit(timed)
+    emit({ ...wait, run_id: "run-b", waiting: false })
+    emit({ ...wait, retry_at: "not a timestamp" })
+    emit({ ...wait, waiting: "true" })
+    expect(replay()).toEqual([started, timed])
+    expect(observer.mock.calls.map(([event]) => event)).toEqual([started, wait, timed])
+    emit({ ...wait, waiting: false })
+    expect(replay()).toEqual([started])
+
+    emit(wait)
+    socket.emit({ ch, seq: ++seq, control: { type: "gap", skipped: 2 } })
+    expect(onAgentObservationGap).toHaveBeenCalledTimes(1)
+    emit(wait)
+    expect(replay()).toEqual([])
+    emit(started)
+    emit(timed)
+    const next = { ...started, run_id: "run-b" }
+    emit(next)
+    emit(wait)
+    expect(replay()).toEqual([next])
+    emit({ ...wait, run_id: next.run_id })
+    emit({ type: "cancelled" })
+    expect(replay()).toEqual([])
+  })
+
   it("requires a new observed run identity after a socket reconnects", () => {
     vi.useFakeTimers()
     const ch = "agent.session-1"
