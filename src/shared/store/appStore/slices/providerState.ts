@@ -237,7 +237,9 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       } catch (error) {
         const incompatible = error instanceof ProviderSnapshotValidationError;
         const publicError = incompatible ? error.message : "Provider settings are unavailable";
-        if (!background && revision === providerLoadRevision) {
+        // A newer watcher request also owns any pending foreground load.
+        const { providerSnapshot, providerRepairSnapshot } = get();
+        if (revision === providerLoadRevision && (!background || (!providerSnapshot && !providerRepairSnapshot))) {
           set({
             providerSnapshot: null,
             providerRepairSnapshot: null,

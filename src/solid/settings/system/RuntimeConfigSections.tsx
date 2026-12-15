@@ -15,23 +15,23 @@ type ConfigProps = { config: SystemBambooConfig; saveSection: SaveSystemSection 
 
 export function ProxySettings(props: ConfigProps) {
   const text = createUiText()
-  const http = createField(() => props.config.http_proxy ?? "")
-  const https = createField(() => props.config.https_proxy ?? "")
+  const http = createField(() => props.config.http_proxy)
+  const https = createField(() => props.config.https_proxy)
   const action = createSystemAction()
   return (
     <SystemSection title={text("agent_5e84ea61")}>
       <label class="block space-y-1 text-xs text-muted-foreground">
         {text("http_proxy_fe51a8c8")}
-        <Input placeholder="http://proxy.example.com:8080" disabled={action.busy()} value={http.value()} onInput={(event) => http.set(event.currentTarget.value)} />
+        <Input placeholder="http://proxy.example.com:8080" disabled={action.busy()} value={http.value() ?? ""} onInput={(event) => http.set(event.currentTarget.value)} />
       </label>
       <label class="block space-y-1 text-xs text-muted-foreground">
         {text("https_proxy_67047f31")}
-        <Input placeholder="https://proxy.example.com:8080" disabled={action.busy()} value={https.value()} onInput={(event) => https.set(event.currentTarget.value)} />
+        <Input placeholder="https://proxy.example.com:8080" disabled={action.busy()} value={https.value() ?? ""} onInput={(event) => https.set(event.currentTarget.value)} />
       </label>
       <SaveSection action={action} disabled={!http.dirty() && !https.dirty()} onSave={() => { void action.run(async () => {
         await props.saveSection({
-          ...(http.dirty() && { http_proxy: http.value().trim() }),
-          ...(https.dirty() && { https_proxy: https.value().trim() }),
+          ...(http.dirty() && { http_proxy: (http.value() ?? "").trim() }),
+          ...(https.dirty() && { https_proxy: (https.value() ?? "").trim() }),
         }, { http_proxy: http.base(), https_proxy: https.base() })
         http.clear()
         https.clear()

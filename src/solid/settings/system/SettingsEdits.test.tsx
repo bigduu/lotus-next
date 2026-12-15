@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import i18n from "@shared/i18n/runtime"
 import { publishSettingsChange } from "@services/config/settingsChanges"
 import { createSystemConfig } from "./createSystemConfig"
-import { MemorySettings } from "./RuntimeConfigSections"
+import { MemorySettings, ProxySettings } from "./RuntimeConfigSections"
 import { sectionEdit } from "./sectionEdits"
 
 const { read, patch } = vi.hoisted(() => ({ read: vi.fn(), patch: vi.fn() }))
@@ -92,6 +92,28 @@ describe("live settings", () => {
     await settle()
     expect(patch).toHaveBeenCalledWith("/bamboo/config/sections/memory", {
       base: { auto_dream_enabled: true }, changes: { auto_dream_enabled: false },
+    })
+  })
+
+  it("displays unset proxies as blank but preserves their original edit bases", async () => {
+    read.mockResolvedValue({ https_proxy: null })
+    dispose = render(() => {
+      const system = createSystemConfig(() => true)
+      return <Show when={system.config()}>{(config) =>
+        <ProxySettings config={config()} saveSection={system.saveSection} />}</Show>
+    }, document.body)
+    await settle()
+    const [http, https] = document.querySelectorAll("input")
+    expect([http.value, https.value]).toEqual(["", ""])
+    http.value = "http://proxy.example:8080"
+    https.value = "https://proxy.example:8080"
+    for (const input of [http, https]) input.dispatchEvent(new Event("input", { bubbles: true }))
+    await settle()
+    save()
+    await settle()
+    expect(patch).toHaveBeenCalledWith("/bamboo/config/sections/core", {
+      base: { http_proxy: null, https_proxy: null },
+      changes: { http_proxy: "http://proxy.example:8080", https_proxy: "https://proxy.example:8080" },
     })
   })
 
