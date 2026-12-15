@@ -56,7 +56,8 @@ export function createEnvironment(options: {
   createEffect(options.pageVisible, (pageVisible) => {
     if (pageVisible) return
     setHistoryVisit(undefined)
-    setDismissedVisit(undefined)
+    // Returning from Settings must not reopen an overlay the reader dismissed.
+    if (sideBySide()) setDismissedVisit(undefined)
   })
 
   createEffect(layout, (element) => {
