@@ -330,9 +330,18 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
 
   const waiting = (session: string) => (
       <section class="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground" aria-label={uiText("built_in_browser_42d6809d")}>
-        {!browser().entryOpening ? profileControls(session) : null}
+        {!browser().entryOpening && !browser().writerBlocked ? profileControls(session) : null}
+        <Show when={browser().writerBlocked}>
+          <Globe2 class="size-6" aria-hidden="true" />
+          <p role="status" class="font-medium text-foreground">{uiText("browser_profile_closed")}</p>
+        </Show>
         {browser().entryOpening || browser().loading ? <LoaderCircle class="size-5 animate-spin" aria-hidden="true" /> : browser().profilePhase === "closed" ? null : <Globe2 class="size-5" aria-hidden="true" />}
         {browser().entryOpening || browser().loading ? <p role="status">{uiText("starting_browser_30a20dd1")}</p> : browser().profilePhase !== "closed" ? <p role="status">{browser().error || uiText("connecting_to_browser_01a12061")}</p> : browser().error ? <p role="alert">{browser().error}</p> : null}
+        <Show when={browser().writerBlocked}>
+          <Button disabled={browser().busy || browser().loading} onClick={() => void browser().openClean(session)}>
+            {uiText("browser_profile_open_clean")}
+          </Button>
+        </Show>
         {!browser().entryOpening && !browser().loading && (browser().error || browser().profilePhase === "closed") ? <Button size="sm" variant="outline" onClick={browser().retry}>{uiText("browser_profile_refresh")}</Button> : null}
       </section>
   )

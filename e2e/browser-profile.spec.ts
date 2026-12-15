@@ -6,7 +6,7 @@ import { openClosedBrowserExplicitlyClean } from "./support/browserProfile.js"
 const a = "all-surface-session", b = "profile-chat-b"
 type Mode = "shared" | "clean"
 type Scope = { mode: Mode; generation: number; tabs: string[]; epoch: number; viewport: { width: number; height: number } }
-async function fixture(page: Page, { legacy = false, cleanOnly = false, delayOpen = 0 }: { legacy?: boolean; cleanOnly?: boolean; delayOpen?: number } = {}) {
+async function fixture(page: Page, { legacy = false, cleanOnly = false, writerLocked = false, delayOpen = 0 }: { legacy?: boolean; cleanOnly?: boolean; writerLocked?: boolean; delayOpen?: number } = {}) {
   await page.addInitScript(() => { localStorage.setItem("bodhi_onboarded_v1", "1"); localStorage.setItem("lotus_next_last_session", "all-surface-session") })
   const observation = await installArtifactRuntime(page, standaloneScenario)
   const scopes = new Map<string, Scope>()
@@ -35,6 +35,8 @@ async function fixture(page: Page, { legacy = false, cleanOnly = false, delayOpe
         }
         expect(Object.keys(body ?? {})).toEqual(body?.profile_mode === undefined ? [] : ["profile_mode"])
         if (delayOpen) await new Promise((resolve) => setTimeout(resolve, delayOpen))
+        if (writerLocked && !scope && body?.profile_mode !== "clean") return route.fulfill({ status: 503,
+          json: { error: { code: "browser_unavailable", type: "browser_error", message: "browser runtime unavailable: browser writer exit unconfirmed" } } })
         if (cleanOnly && !scope && body?.profile_mode !== "clean") return route.fulfill({ status: 503,
           json: { error: { code: "browser_unavailable", type: "browser_error", message: "browser runtime unavailable: browser_shared_profile_unsupported: request clean explicitly" } } })
         if (conflictOpen) { conflictOpen = false; scope = create(id, "clean"); return failure(409, "browser_profile_mode_conflict") }
@@ -73,6 +75,24 @@ async function fixture(page: Page, { legacy = false, cleanOnly = false, delayOpe
   const browser = panel.getByRole("region", { name: "内置浏览器" })
   return { observation, panel, browser, writes, scopes, refuseClose: (code = "browser_runtime_unavailable") => { refuseClose = code }, conflictOpen: () => { conflictOpen = true }, emptyOpens: () => { emptyOpens = true } }
 }
+
+test("writer quarantine followed by a closed read offers explicit clean recovery without replay", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "Desktop browser workbench")
+  const f = await fixture(page, { writerLocked: true })
+  const alert = f.browser.getByRole("alert")
+  await expect(alert).toContainText("上一个浏览器进程")
+  await expect(alert).toContainText("干净会话")
+  await expect(f.browser.getByRole("button", { name: "按当前服务默认设置打开" })).toHaveCount(0)
+  await expect(f.browser.getByRole("button", { name: "以干净会话打开" })).toBeEnabled()
+  await f.browser.getByRole("button", { name: "重新读取状态" }).click()
+  await expect(alert).toContainText("上一个浏览器进程")
+  expect(f.writes).toEqual([{ id: a, method: "PUT", body: {} }])
+  await openClosedBrowserExplicitlyClean(page, f.browser, a)
+  await expect(f.browser.getByText("当前模式：干净会话")).toBeAttached()
+  await expect(alert).toHaveCount(0)
+  expect(f.writes).toEqual([{ id: a, method: "PUT", body: {} }, { id: a, method: "PUT", body: { profile_mode: "clean" } }])
+  expect(f.observation.pageErrors).toEqual([])
+})
 
 test("synthetic clean-only host: default refusal remains visible and clean requires an explicit intent", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "Desktop clean-only profile flow")
