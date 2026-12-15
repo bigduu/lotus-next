@@ -59,7 +59,7 @@ async function fixture(page: Page, options: Options = {}) {
       offer = false
       return route.fulfill({ json: { session_id: sid, run_id: activeRun, status: "retry_continuing", events_url: `/api/v1/events/${sid}` } })
     }
-    if (path === `/api/v1/stop/${sid}` && req.method() === "POST") {
+    if (path === `/api/v1/sessions/${sid}/runs/stop` && req.method() === "POST") {
       if (req.headers()["bamboo-run-id"] !== activeRun) return route.fulfill({ status: 409, json: { error: "Stale run identity" } })
       cancelledRuns.push(activeRun!); session.last_run_status = "cancelled"; session.is_running = false
       return route.fulfill({ json: { success: true, session_id: sid, run_id: activeRun } })
@@ -100,7 +100,7 @@ for (const width of [1440, 390, 320]) test(`confirms and Stops the original wait
   await page.screenshot({ path: info.outputPath(`live-continued-${width}.png`), animations: "disabled" })
   await page.getByRole("status").getByRole("button", { name: "Stop generation", exact: true }).click()
   await expect.poll(() => f.cancelledRuns).toEqual([originalRun])
-  expect(f.writes.at(-1)).toEqual({ path: `/api/v1/stop/${sid}`, body: null, run: originalRun })
+  expect(f.writes.at(-1)).toEqual({ path: `/api/v1/sessions/${sid}/runs/stop`, body: null, run: originalRun })
   expect(f.writes.filter((entry) => entry.path === "/api/v1/chat" && !(entry.body as {action?:string})?.action)).toHaveLength(1)
   expect(f.runtime.clientFrames.filter((frame) => !!frame && typeof frame === "object" && "type" in frame && frame.type === "stop")).toEqual([])
   expect(f.runtime.pageErrors).toEqual([])
@@ -111,8 +111,8 @@ test("a reloaded pane cannot stop a successor with the old run receipt", async (
   f.replaceRun("synthetic-successor-run"); await page.reload()
   await expect(page.getByText("Earlier completed reply", { exact: true })).toBeVisible()
   await page.getByRole("button", { name: "Stop generation", exact: true }).click()
-  await expect.poll(() => f.writes.filter((entry) => entry.path === `/api/v1/stop/${sid}`).length).toBe(1)
-  expect(f.writes.at(-1)).toEqual({ path: `/api/v1/stop/${sid}`, body: null, run: originalRun })
+  await expect.poll(() => f.writes.filter((entry) => entry.path === `/api/v1/sessions/${sid}/runs/stop`).length).toBe(1)
+  expect(f.writes.at(-1)).toEqual({ path: `/api/v1/sessions/${sid}/runs/stop`, body: null, run: originalRun })
   expect(f.cancelledRuns).toEqual([])
 })
 test("a tab without the original receipt does not guess a run identity", async ({ page }) => {

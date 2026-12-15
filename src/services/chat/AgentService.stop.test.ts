@@ -1,3 +1,4 @@
+import { ApiError, NetworkRequestError } from "@services/api/errors"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const transport = vi.hoisted(() => ({
   post: vi.fn(),
@@ -17,6 +18,36 @@ beforeEach(() => {
 })
 
 describe("generation Stop transport", () => {
+  it.each([undefined, "cancellation_requested"])("accepts the exact run receipt (status %s)", async (status) => {
+    transport.postOnce.mockResolvedValue({ success: true, session_id: "session/a", run_id: "run-1", status })
+    await expect(agentClient.tryStopRun("session/a", "run-1")).resolves.toBe("requested")
+    expect(transport.postOnce).toHaveBeenCalledExactlyOnceWith(
+      "sessions/session%2Fa/runs/stop", undefined, { headers: { "Bamboo-Run-Id": "run-1" } },
+    )
+  })
+
+  it.each([404, 405])("recognizes an unavailable exact route with empty HTTP %s", async (status) => {
+    transport.postOnce.mockRejectedValue(new ApiError("", status, "", ""))
+    await expect(agentClient.tryStopRun("session", "run-1")).resolves.toBe("unsupported")
+  })
+
+  it.each([new ApiError("Stale", 409, "Conflict"), new ApiError("", 503, ""), new NetworkRequestError()])(
+    "does not replay a rejected or ambiguous exact Stop (%s)", async (error) => {
+      transport.postOnce.mockRejectedValue(error)
+      await expect(agentClient.tryStopRun("session", "run-1")).rejects.toBe(error)
+      expect(transport.postOnce).toHaveBeenCalledOnce()
+      expect(transport.stopAgent).not.toHaveBeenCalled()
+      expect(transport.post).not.toHaveBeenCalled()
+    },
+  )
+
+  it("rejects invalid identities and mismatched run receipts", async () => {
+    await expect(agentClient.tryStopRun("session", "bad\nrun")).rejects.toThrow("Invalid execution identity")
+    expect(transport.postOnce).not.toHaveBeenCalled()
+    transport.postOnce.mockResolvedValue({ success: true, session_id: "session", run_id: "another-run" })
+    await expect(agentClient.tryStopRun("session", "run-1")).rejects.toThrow("Unconfirmed run Stop")
+  })
+
   it("uses realtime control without enqueuing a duplicate REST Stop", async () => {
     transport.stopAgent.mockReturnValue(true)
 

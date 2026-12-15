@@ -100,6 +100,8 @@ beforeEach(() => {
   mocks.execute.mockImplementation(async (id) => ({ session_id: id, status: "started", run_id: "synthetic-default-run" }))
   mocks.subscribeToEvents.mockResolvedValue(undefined)
   mocks.truncateSessionMessages.mockResolvedValue(undefined)
+  // Exercise the compatibility path by default. Modern exact Stop tests provide a receipt.
+  vi.spyOn(apiClient, "postOnce").mockRejectedValue(new ApiError("", 404, "Not Found"))
   vi.spyOn(apiClient, "get").mockImplementation((path, options) => mocks.apiGet(path, options) as Promise<never>)
   vi.spyOn(agentClient, "execute").mockImplementation(async (...args) => await mocks.execute(...args) as ExecuteResponse)
   vi.spyOn(agentClient, "sendMessage").mockImplementation(async (...args) => ({ status: "started", ...await mocks.sendMessage(...args) }))
@@ -537,6 +539,101 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     return sub.promise
   }
 
+  it("stops a streaming run without waiting on defaults, detaching each pane before the receipt", async () => {
+    const target = "streaming-stop"
+    const receipt = deferred<unknown>()
+    seedChats([{ id: target, messages: [] }])
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "owned-run" })
+    mocks.subscribeToEvents.mockImplementation(abortableSubscription)
+    const owner = await mountPane(target)
+    await settleChat(async () => { await owner.chat.send("Start a run") })
+    startObserving(target)
+    const observer = await mountPane(target)
+    expect(mocks.subscribeToEvents).toHaveBeenCalledTimes(2)
+    const [[, handlers, first], [, , second]] = mocks.subscribeToEvents.mock.calls
+    mocks.apiGet.mockClear().mockReturnValue(pendingForever())
+    vi.mocked(apiClient.postOnce).mockReturnValue(receipt.promise)
+    await settleChat(() => {
+      handlers.onToken("Partial text")
+      owner.chat.stop()
+      observer.chat.stop()
+      handlers.onToken(" after Stop")
+    })
+    expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith(
+      `sessions/${target}/runs/stop`, undefined, { headers: { "Bamboo-Run-Id": "owned-run" } },
+    )
+    expect(mocks.apiGet).not.toHaveBeenCalled()
+    expect(first.signal.aborted).toBe(true)
+    expect(second.signal.aborted).toBe(true)
+    expect(owner.chat.streaming).toBe("Partial text")
+    expect(owner.chat.sending).toBe(false)
+    expect(owner.chat.upstreamRetryStatus).toBe("stopping")
+    expect(appStore.getState().markCancel).not.toHaveBeenCalled()
+    expect(mocks.subscribeToEvents).toHaveBeenCalledTimes(2)
+    stopObserving(target)
+    await settleChat(() => receipt.resolve({ success: true, session_id: target, run_id: "owned-run" }))
+    expect(owner.chat.upstreamRetryStatus).toBe("stop_requested")
+    expect(mocks.stopGeneration).not.toHaveBeenCalled()
+  })
+
+  it("freezes output when the live retry notice requests an exact Stop", async () => {
+    const target = "stop-retry-notice"
+    const receipt = deferred<unknown>()
+    seedChats([{ id: target, messages: [] }])
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "original" })
+    mocks.subscribeToEvents.mockImplementation(abortableSubscription)
+    const pane = await mountPane(target)
+    await settleChat(async () => { await pane.chat.send("Start a run") })
+    const [, handlers, observer] = mocks.subscribeToEvents.mock.calls[0]
+    vi.mocked(apiClient.postOnce).mockReturnValue(receipt.promise)
+    await expect(pane.chat.stopRetryRun(target, "other")).rejects.toThrow()
+    expect(apiClient.postOnce).not.toHaveBeenCalled()
+    expect(observer.signal.aborted).toBe(false)
+    let stopping!: Promise<void>
+    await settleChat(() => {
+      handlers.onToken("Partial")
+      stopping = pane.chat.stopRetryRun(target, "original")
+      handlers.onToken(" after Stop")
+    })
+    expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith(
+      `sessions/${target}/runs/stop`, undefined, { headers: { "Bamboo-Run-Id": "original" } },
+    )
+    expect(observer.signal.aborted).toBe(true)
+    expect(pane.chat.streaming).toBe("Partial")
+    expect(pane.chat.stopPending).toBe(true)
+    await settleChat(async () => {
+      receipt.resolve({ session_id: target, run_id: "original", success: true })
+      await stopping
+    })
+    expect(pane.chat.stopPending).toBe(false)
+  })
+
+  it("never retries a stale run through the old Stop route", async () => {
+    allow()
+    const target = "stop-stale-run"
+    seedChats([{ id: target, messages: [] }])
+    mocks.sendMessage.mockResolvedValue({ session_id: target, status: "started", run_id: "old-run" })
+    mocks.subscribeToEvents.mockImplementation(abortableSubscription)
+    const pane = await mountPane(target)
+    await settleChat(async () => { await pane.chat.send("Start a run") })
+    mocks.apiGet.mockClear()
+    const refresh = deferred<void>()
+    vi.mocked(appStore.getState().refreshChatsNow).mockReturnValue(refresh.promise)
+    vi.mocked(apiClient.postOnce).mockRejectedValue(new ApiError("Stale", 409, "Conflict"))
+    await settleChat(() => pane.chat.stop())
+    expect(apiClient.postOnce).toHaveBeenCalledOnce()
+    expect(mocks.apiGet).not.toHaveBeenCalled()
+    expect(mocks.stopGeneration).not.toHaveBeenCalled()
+    expect(appStore.getState().markCancel).not.toHaveBeenCalled()
+    expect(pane.chat.upstreamRetryStatus).toBe("stop_unconfirmed")
+    expect(pane.chat.stopPending).toBe(true)
+    await settleChat(() => refresh.resolve())
+    expect(pane.chat.stopPending).toBe(false)
+    await settleChat(() => pane.chat.stop())
+    expect(apiClient.postOnce).toHaveBeenCalledTimes(2)
+    expect(mocks.stopGeneration).not.toHaveBeenCalled()
+  })
+
   it("cleans only the refused 409 retry and allows a later explicit run", async () => {
     allow()
     const id = "resume-refused-own-operation"
@@ -892,6 +989,8 @@ describe("Solid continuous upstream retry and exact Stop", () => {
     expect(appStore.getState().loadChatHistory).not.toHaveBeenCalled()
     await settleChat(async () => { stopReceipt.resolve() })
     await settleChat()
+    expect(hook.chat.upstreamRetryStatus).toBe("stop_requested")
+    expect(mocks.subscribeToEvents).toHaveBeenCalledTimes(1)
     expect(appStore.getState().loadChatHistory).toHaveBeenCalledTimes(superseded ? 2 : 1)
     expect(appStore.getState().loadChatHistory).toHaveBeenLastCalledWith(target, expect.objectContaining({
       mode: "monotonic", waitForAssistant: true, throwOnError: true,

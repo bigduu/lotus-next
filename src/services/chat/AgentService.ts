@@ -11,6 +11,7 @@ import { debugLog } from "@shared/utils/debugFlags";
  * Handles SSE streaming and AgentEvent processing
  */
 import { apiClient } from "../api";
+import { isApiError } from "../api/errors";
 import { readSessionLoopStatus, type SessionLoopCommand, type SessionLoopStatus } from "./sessionLoop";
 import { isGoalResumeCommand } from "./goalCommand";
 import * as v2Stream from "./v2Stream";
@@ -2597,6 +2598,23 @@ export class AgentClient {
         break;
       default:
         console.warn("Unknown event type:", event);
+    }
+  }
+
+  /** Only a missing exact-only route permits negotiation with an older Bamboo. */
+  async tryStopRun(sessionId: string, runId: string): Promise<"requested" | "unsupported"> {
+    if (!isRetryRunId(runId)) throw new Error("Invalid execution identity");
+    try {
+      const receipt = await apiClient.postOnce<{ success?: unknown; session_id?: unknown; run_id?: unknown } | null>(
+        `sessions/${encodeURIComponent(sessionId)}/runs/stop`, undefined, { headers: { "Bamboo-Run-Id": runId } },
+      );
+      if (receipt?.success !== true || receipt.session_id !== sessionId || receipt.run_id !== runId) {
+        throw new Error("Unconfirmed run Stop");
+      }
+      return "requested";
+    } catch (error) {
+      if (isApiError(error) && (error.status === 404 || error.status === 405)) return "unsupported";
+      throw error;
     }
   }
 
