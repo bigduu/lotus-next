@@ -47,7 +47,8 @@ function HistoryBody(props: Props) {
   const [confirm, setConfirm] = createSignal(false)
   const [unsaved, setUnsaved] = createSignal<string | null>(null)
   const [draft, setDraft] = createSignal<string | null>(null)
-  const locked = () => loading() || saving() || props.running || failed()
+  const unavailable = () => loading() || saving() || failed()
+  const locked = () => unavailable() || props.running
   const date = (iso: string) => new Date(iso).toLocaleString(locale())
   const reload = () => {
     setConfirm(false)
@@ -143,8 +144,8 @@ function HistoryBody(props: Props) {
               <SemanticReview report={review()} content={current().content} disabled={saving()}
                 reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
             }</Show>
-            <Show when={!locked() && data().model_review} keyed>{review =>
-              <ModelReview sessionId={props.sessionId} revision={data().revision} review={review} reload={reload}
+            <Show when={!unavailable() && data().model_review} keyed>{review =>
+              <ModelReview sessionId={props.sessionId} chatRunning={props.running} revision={data().revision} review={review} reload={reload}
                 reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
             }</Show>
             <Show when={data().capabilities.edit}>

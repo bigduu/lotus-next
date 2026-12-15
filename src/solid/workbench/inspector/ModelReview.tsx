@@ -1,6 +1,7 @@
 import { LoaderCircle } from "@lucide/solid"
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, For, onCleanup, Show } from "solid-js"
 import { agentClient, type ModelReviewState } from "@services/chat/AgentService"
+import { createObservableCell } from "../../chat/snapshots"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 
@@ -19,11 +20,14 @@ const errors = {
 } as const
 
 export function ModelReview(props: {
+  chatRunning: boolean
   sessionId: string; revision: string; review: ModelReviewState; reload: () => void; reveal?: (id: string) => void
 }) {
   const text = createUiText()
-  const [busy, setBusy] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
+  // Admit one action synchronously, even before Solid flushes the disabled state.
+  const action = createObservableCell<"ready" | "busy" | "failed">("ready")
+  const busy = () => action.current === "busy"
+  const failed = () => action.current === "failed"
   const running = () => props.review.status === "running"
   const visit = new AbortController()
   onCleanup(() => visit.abort())
@@ -36,11 +40,11 @@ export function ModelReview(props: {
     async function poll(id: string) {
       try {
         const active = await agentClient.summaryReviewRunning(props.sessionId, id, read.signal)
-        if (read.signal.aborted || busy()) return
+        if (read.signal.aborted || action.current !== "ready") return
         if (active) timer = setTimeout(() => void poll(id), 1500)
         else props.reload()
       } catch {
-        if (!read.signal.aborted && !busy()) setFailed(true)
+        if (!read.signal.aborted && action.current === "ready") action.current = "failed"
       }
     }
     timer = setTimeout(() => void poll(attempt), 1200)
@@ -51,21 +55,20 @@ export function ModelReview(props: {
   })
 
   async function act() {
-    if (busy() || failed()) return
-    setBusy(true)
+    if (visit.signal.aborted || action.current !== "ready" || (props.chatRunning && !running())) return
+    action.current = "busy"
     try {
-      if (running() && props.review.attempt) await agentClient.cancelSummaryReview(props.sessionId, props.review.attempt)
-      else await agentClient.startSummaryReview(props.sessionId, props.revision, props.review)
+      if (running()) {
+        if (!props.review.attempt) throw new Error("Missing review attempt")
+        await agentClient.cancelSummaryReview(props.sessionId, props.review.attempt)
+      } else await agentClient.startSummaryReview(props.sessionId, props.revision, props.review)
       if (!visit.signal.aborted) props.reload()
     } catch {
-      if (!visit.signal.aborted) {
-        setBusy(false)
-        setFailed(true)
-      }
+      if (!visit.signal.aborted) action.current = "failed"
     }
   }
 
-  return <section data-model-review="" class="space-y-2 rounded-md border p-3">
+  const controls = () => <section data-model-review="" class="space-y-2 rounded-md border p-3">
     <div class="font-medium">{text("model_review_title")}</div>
     <div class="select-text">{props.review.provider} · {props.review.model}</div>
     <p class="text-muted-foreground">{text("model_review_scope", { count: props.review.sources })}</p>
@@ -103,4 +106,12 @@ export function ModelReview(props: {
       </Button>
     </Show>
   </section>
+
+  // Keep the attempt and pending receipts alive while chat runs. Only an
+  // accepted running attempt may expose controls until history refreshes.
+  const status = () => busy() ? text("model_review_updating") : failed() ? text("model_review_unknown")
+    : props.review.status === "cancelled" ? text("model_review_cancelled") : null
+  return <Show when={!props.chatRunning || running()} fallback={
+    <Show when={status()}>{message => <p role="status">{message()}</p>}</Show>
+  }>{controls()}</Show>
 }
