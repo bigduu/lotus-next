@@ -974,7 +974,10 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   const reveal = examples.getByText("AZURE-517").locator("../..").getByRole("button", { name: f.copy("summary_history_reveal"), exact: true })
   await reveal.click()
   await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
-  if (!f.phone) await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  if (info.project.name === "desktop-chromium") {
+    await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  }
+  await expect(panel).toBeHidden()
   await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("unsent draft")
 })
 
@@ -1038,6 +1041,9 @@ test("optional background model review supports cancel, retry and source navigat
   await page.screenshot({ path: info.outputPath("model-review.png") })
   await review.getByRole("button", { name: f.copy("summary_history_reveal"), exact: true }).click()
   await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
-  if (!f.phone) await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  if (info.project.name === "desktop-chromium") {
+    await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  }
+  await expect(panel).toBeHidden()
   await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("draft during review")
 })
