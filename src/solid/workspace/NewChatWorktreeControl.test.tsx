@@ -108,7 +108,8 @@ describe("NewChatWorktreeControl", () => {
     await open()
     dispatch(() => button("New worktree").click())
     const initial = h.onChange.mock.lastCall![0] as NewChatWorktreeSelection
-    expect(initial).toMatchObject({ repository: "/repo", root: "/external/worktrees" })
+    expect(initial).toMatchObject({ repository: "/repo", root: null })
+    expect(field("Destination root").value).toBe("/external/worktrees")
     expect(initial.name).toMatch(/^chat-\d{8}-[a-z0-9]{6}$/)
     expect(initial.branch).toBe(`chat/${initial.name}`)
     expect(document.body.textContent).toContain("current HEAD of /repo, resolved when creation runs")
@@ -183,7 +184,8 @@ describe("NewChatWorktreeControl", () => {
     await settle(async () => first.resolve(inventory()))
     expect(h.onChange).not.toHaveBeenCalled()
     dispatch(() => button("New worktree").click())
-    expect(h.onChange.mock.lastCall![0]).toMatchObject({ repository: "/second", root: "/project-b-root" })
+    expect(h.onChange.mock.lastCall![0]).toMatchObject({ repository: "/second", root: null })
+    expect(field("Destination root").value).toBe("/project-b-root")
   })
 
   it("cancels closed requests and preserves edited config through refresh and late inventory", async () => {
