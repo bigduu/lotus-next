@@ -69,6 +69,7 @@ export type AgentEventType =
   | "execution_started"
   | "runner_progress"
   | "upstream_retry_scheduled"
+  | "upstream_connection_retry"
   | "goal_status_changed"
   | "complete"
   | "cancelled"
@@ -594,6 +595,8 @@ export interface AgentEvent {
   round_count?: number;
   http_status?: number;
   retry_delay_ms?: number;
+  waiting?: boolean;
+  retry_at?: string | null;
   // SessionTitleUpdated event
   title_version?: number;
   title_generated?: boolean;
@@ -1564,6 +1567,8 @@ export interface AgentEventHandlers {
   onPlanFileUpdated?: (event: AgentEvent) => void;
   onExecutionStarted?: (runId: string, startedAt?: string) => void;
   onRunnerProgress?: (sessionId: string, roundCount: number) => void;
+  onAgentObservationGap?: () => void;
+  onConnectionRetry?: (runId: string, waiting: boolean, retryAt: string | null) => void;
   onUpstreamRetryScheduled?: (httpStatus: number, delayMs: number) => void;
   onGoalStatusChanged?: (event: AgentEvent) => void;
 }
@@ -2493,6 +2498,11 @@ export class AgentClient {
       case "execution_started":
         if (event.session_id !== sessionId) break;
         handlers.onExecutionStarted?.(event.run_id || "", event.started_at);
+        break;
+      case "upstream_connection_retry":
+        if (event.run_id && typeof event.waiting === "boolean") {
+          handlers.onConnectionRetry?.(event.run_id, event.waiting, event.retry_at ?? null);
+        }
         break;
       case "upstream_retry_scheduled":
         if (typeof event.http_status === "number" && Number.isInteger(event.http_status)
