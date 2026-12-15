@@ -14,7 +14,8 @@
  * session still flows through the per-session `agent.<sid>` channel
  * (`agentSubscriptionRunner`); this feed is the cross-session sync channel.
  */
-import { publishSettingsChange } from "../config/settingsChanges";
+import { providerStore } from "@shared/store/appStore/slices/providerState";
+import { observeSettings, publishSettingsChange } from "../config/settingsChanges";
 import { AgentClient, readTaskListDelta, type ChangeEvent, type FeedSubscription } from "./AgentService";
 import { isFeedOpen, onReconnected } from "./v2Stream";
 import { stopAllBackgroundShellObservations, stopObservingBackgroundShells } from "./backgroundShellObservation";
@@ -263,6 +264,28 @@ const applyChange = (change: ChangeEvent, delivery?: "live"): void => {
   }
 };
 
+let stopProviderRefresh: (() => void) | undefined;
+function watchProviders() {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let active = true;
+  const stop = observeSettings(({ type, section }) => {
+    if (section && section !== "providers" && section !== "credentials") return;
+    clearTimeout(timer);
+    if (type === "config.invalid" || providerStore.getState().providerStatus === "idle") return;
+    timer = setTimeout(async () => {
+      try {
+        await providerStore.getState().loadProviderInstances(true);
+        if (!active) return;
+        await providerStore.getState().loadCatalog();
+        if (active) await appStore.getState().fetchModels();
+      } catch {
+        // Keep the last successful snapshot through transient failures.
+      }
+    }, 120);
+  });
+  return () => { active = false; clearTimeout(timer); stop(); };
+}
+
 /**
  * Start the account feed. Idempotent — a second call is a no-op while a
  * connection is live.
@@ -285,6 +308,7 @@ export const startAccountFeed = (): void => {
     for (const sessionId of taskListViewers.keys()) refreshTaskSnapshot(sessionId);
   });
 
+  stopProviderRefresh = watchProviders();
   feedSubscription = client.subscribeToAccountStream(
     {
       onOpen: () => {
@@ -318,6 +342,8 @@ export const startAccountFeed = (): void => {
 
 /** Stop the account feed and tear down the connection. */
 export const stopAccountFeed = (): void => {
+  stopProviderRefresh?.();
+  stopProviderRefresh = undefined;
   stopAllBackgroundShellObservations();
   cancelScheduledRefresh();
   if (offReconnected) {

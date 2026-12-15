@@ -1,4 +1,4 @@
-import { createMemo, createSignal, createUniqueId, onSettled, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, onSettled, Show, untrack } from "solid-js"
 import { ChevronDown, ChevronRight } from "@lucide/solid"
 import {
   getRuntimeModelIds, PROVIDER_KINDS, PROVIDER_LABELS, type DefaultsConfig,
@@ -19,7 +19,7 @@ import { Switch } from "../ui/switch"
 import { Textarea } from "../ui/textarea"
 import { Select } from "../ui/select"
 import { EditableModelCombobox } from "./EditableModelCombobox"
-import { buildPayload, draftFromInstance, redactProviderError, str, type Draft, type InstanceSavePayload } from "./instanceDraft"
+import { buildPayload, instanceEdit, draftFromInstance, redactProviderError, str, type Draft, type InstanceSavePayload } from "./instanceDraft"
 import { RuntimeModelsEditor, type ModelDiscoveryNotice } from "./RuntimeModelsEditor"
 
 const UNSET = "__unset__"
@@ -68,12 +68,22 @@ function Field(props: {
 
 export function InstanceEditor(props: InstanceEditorProps) {
   const text = createUiText()
-  const initial = untrack(() => {
+  let source = untrack(() => props.instance)
+  let initial = untrack(() => {
     const initial = draftFromInstance(props.instance)
     const models = props.initialRuntimeModels
     return models ? { ...initial, runtimeModels: [...models] } : initial
   })
   const [draft, setDraft] = createSignal(initial)
+  createEffect(() => props.instance, (instance) => {
+    if (!instance || instance === source || !source) return
+    // Keep the edit base frozen while there is a draft. Untouched fields
+    // are omitted on save, so a disk change cannot be echoed back.
+    if (JSON.stringify(draft()) !== JSON.stringify(initial)) return
+    source = instance
+    initial = { ...draftFromInstance(instance), runtimeModels: [...(props.initialRuntimeModels ?? getRuntimeModelIds(instance))] }
+    setDraft(initial)
+  })
   watchProviderDraft(() => {
     const current = draft()
     return (Object.keys(current) as (keyof Draft)[]).some((key) => {
@@ -176,10 +186,12 @@ export function InstanceEditor(props: InstanceEditorProps) {
     if ("error" in result) { setError(result.error); return }
     setSaving(true)
     try {
+      if (source) result.payload.edit = instanceEdit(source, initial, result.payload)
       await props.onSave(result.payload)
     } catch (caught) {
       if (caught instanceof ProviderInstanceMutationError) {
-        if (caught.baseUrlIssue) reportBaseUrlIssue(caught.baseUrlIssue)
+        if (caught.conflict) setError(text("settings_field_conflict"))
+        else if (caught.baseUrlIssue) reportBaseUrlIssue(caught.baseUrlIssue)
         else setError(text("provider_save_rejected"))
       } else {
         setError(redactProviderError(caught, [value.apiKey.trim(), instance?.config.api_key]))

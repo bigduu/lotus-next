@@ -144,6 +144,7 @@ export interface CreateProviderInstanceRequest {
  * Request body for updating an existing provider instance.
  */
 export interface UpdateProviderInstanceRequest {
+  base?: { type: ProviderKind; label?: string; enabled?: boolean; config?: Record<string, unknown> };
   label?: string;
   enabled?: boolean;
   config?: ProviderInstanceConfig;

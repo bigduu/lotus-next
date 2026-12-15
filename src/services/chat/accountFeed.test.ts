@@ -4,6 +4,8 @@ import { observeSettings } from "../config/settingsChanges";
 import type { AccountStreamHandlers, ChangeEvent } from "./AgentService";
 
 const mockState = vi.hoisted(() => ({
+  loadProviderInstances: vi.fn(),
+  loadCatalog: vi.fn(),
   handlers: null as unknown,
   options: null as unknown,
   store: null as unknown,
@@ -22,6 +24,16 @@ vi.mock("./AgentService", async (importOriginal) => ({
   AgentClient: {
     getInstance: () => ({
       subscribeToAccountStream: mockState.subscribeToAccountStream,
+    }),
+  },
+}));
+
+vi.mock("@shared/store/appStore/slices/providerState", () => ({
+  providerStore: {
+    getState: () => ({
+      providerStatus: "ready",
+      loadProviderInstances: mockState.loadProviderInstances,
+      loadCatalog: mockState.loadCatalog,
     }),
   },
 }));
@@ -54,6 +66,7 @@ const createStore = () => ({
   chats: [] as Array<{ id: string }>,
   setAgentAvailability: vi.fn(),
   refreshSessionsIndex: vi.fn(async () => {}),
+  fetchModels: vi.fn(async () => {}),
   refreshChatsNow: vi.fn(async () => {}),
   reconcileOpenSession: vi.fn(),
   reconcileClearedConversation: vi.fn(),
@@ -104,6 +117,24 @@ describe("accountFeed cursor and reset lifecycle", () => {
     } finally {
       stop();
     }
+  });
+
+  it("refreshes provider and model data once per valid burst and stops on teardown", async () => {
+    startAccountFeed();
+    const { onChange } = capturedHandlers();
+    onChange(change(11, { type: "config.invalid", section: "providers" }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mockState.loadProviderInstances).not.toHaveBeenCalled();
+    onChange(change(12, { type: "config.recovered", section: "providers" }));
+    onChange(change(13, { type: "config.changed", section: "credentials" }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mockState.loadProviderInstances).toHaveBeenCalledExactlyOnceWith(true);
+    expect(mockState.loadCatalog).toHaveBeenCalledOnce();
+    expect(store.fetchModels).toHaveBeenCalledOnce();
+    onChange(change(14, { type: "config.changed", section: "providers" }));
+    stopAccountFeed();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(mockState.loadProviderInstances).toHaveBeenCalledOnce();
   });
 
   it("routes explicit category clears only to the identified session", () => {

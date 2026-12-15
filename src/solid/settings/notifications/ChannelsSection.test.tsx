@@ -85,3 +85,27 @@ it("ignores an uncertain save completion after leaving the channel editor", asyn
   expect(readChannels).toHaveBeenCalledTimes(1)
   expect(host.textContent).toBe("")
 })
+
+it("follows clean file edits and keeps a conflicting channel draft for review", async () => {
+  let changed!: (invalid: boolean) => void
+  const stop = vi.fn()
+  readChannels.mockResolvedValueOnce(authority(1, "initial"))
+    .mockResolvedValueOnce(authority(2, "disk"))
+    .mockResolvedValueOnce(authority(3, "later"))
+  dispose = render(() => <ChannelsSection observeChanges={(listener) => { changed = listener; return stop }} />, host)
+  await vi.waitFor(() => expect(topic()?.value).toBe("initial"))
+  changed(false)
+  await vi.waitFor(() => expect(topic()?.value).toBe("disk"))
+  const field = topic()!
+  field.value = "draft"
+  field.dispatchEvent(new Event("input", { bubbles: true }))
+  flush()
+  changed(false)
+  await vi.waitFor(() => expect(readChannels).toHaveBeenCalledTimes(3))
+  await vi.waitFor(() => expect(host.textContent).toContain(i18n.t("ui.settings_field_conflict")))
+  expect(topic()?.value).toBe("draft")
+  expect(saveChannels).not.toHaveBeenCalled()
+  dispose()
+  dispose = undefined
+  expect(stop).toHaveBeenCalledOnce()
+})

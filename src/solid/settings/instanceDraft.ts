@@ -1,6 +1,6 @@
 import { getErrorMessage } from "@services/api"
 import type { uiText as translate } from "@shared/i18n/text"
-import { getRuntimeModelIds, PROVIDER_LABELS, type ProviderInstance, type ProviderKind } from "@shared/types/providerConfig"
+import { getRuntimeModelIds, PROVIDER_LABELS, type ProviderInstance, type ProviderKind, type UpdateProviderInstanceRequest } from "@shared/types/providerConfig"
 import { isMaskedSecret } from "@/lib/maskedSettingsValue"
 
 export interface InstanceSavePayload {
@@ -8,6 +8,7 @@ export interface InstanceSavePayload {
   label: string
   enabled: boolean
   config: Record<string, unknown>
+  edit?: UpdateProviderInstanceRequest
 }
 
 export interface Draft {
@@ -150,4 +151,32 @@ export const redactProviderError = (error: unknown, secrets: readonly unknown[])
     message = message.replaceAll(secret, "[REDACTED]")
   }
   return message.replace(/[*.]{4,}/g, "[REDACTED]")
+}
+
+// Values in a form can include inferred defaults and masked credentials.
+// Send only user changes and use the original API representation as the base.
+export function instanceEdit(source: ProviderInstance, initial: Draft, next: InstanceSavePayload): UpdateProviderInstanceRequest {
+  const config: Record<string, unknown> = {}
+  const original: Record<string, unknown> = {}
+  const base: NonNullable<UpdateProviderInstanceRequest["base"]> = { type: source.type, config: original }
+  const patch: UpdateProviderInstanceRequest = { base, config }
+  if (next.label !== initial.label) {
+    patch.label = next.label
+    base.label = source.label
+  }
+  if (next.enabled !== initial.enabled) {
+    patch.enabled = next.enabled
+    base.enabled = source.enabled
+  }
+  for (const [key, value] of Object.entries(next.config)) {
+    if (key === "api_key") { config[key] = value; continue }
+    const before = source.config[key] ?? null
+    const displayed = key === "runtime_models" ? initial.runtimeModels
+      : key === "model_capabilities" ? initial.modelCapabilities
+      : key === "responses_only_models" ? before ?? [] : before
+    if (JSON.stringify(displayed) === JSON.stringify(value)) continue
+    config[key] = value
+    original[key] = before
+  }
+  return patch
 }

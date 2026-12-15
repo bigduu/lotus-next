@@ -45,7 +45,7 @@ export class UnconfirmedProviderCreate extends Error {
 }
 
 export class ProviderInstanceMutationError extends Error {
-  constructor(operation: "create" | "update" | "delete", readonly baseUrlIssue?: ProviderBaseUrlIssue) {
+  constructor(operation: "create" | "update" | "delete", readonly baseUrlIssue?: ProviderBaseUrlIssue, readonly conflict = false) {
     super(`Failed to ${operation} provider instance`);
   }
 }
@@ -132,7 +132,7 @@ export interface ProviderState {
   /** Upstream suggestions awaiting explicit runtime admission. */
   discoveredModelsByProvider: Record<string, ProviderModelDescriptor[]>;
 
-  loadProviderInstances: () => Promise<ProviderInstancesConfig>;
+  loadProviderInstances: (background?: boolean) => Promise<ProviderInstancesConfig>;
   /** Revoke saved authority and all earlier supplementary reads after a configuration import. */
   invalidateProviderState: () => void;
   createProviderInstance: (
@@ -178,7 +178,7 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       // Mutation requests may contain credentials. Never propagate a backend
       // error that could echo the submitted payload into UI state or logs.
       const baseUrlIssue = operation === "update" ? providerBaseUrlIssueFromResponse(error) : undefined;
-      throw new ProviderInstanceMutationError(operation, baseUrlIssue);
+      throw new ProviderInstanceMutationError(operation, baseUrlIssue, isApiError(error) && error.status === 409);
     }
     return get().loadProviderInstances();
   };
@@ -206,12 +206,11 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       });
     },
 
-    loadProviderInstances: async () => {
+    loadProviderInstances: async (background = false) => {
       const revision = ++providerLoadRevision;
-      // Consumers read providerSnapshot directly in several hot paths. Revoke
-      // the previous runtime authority before any reload so a committed CRUD
-      // mutation can never leave stale provider/default references usable.
-      set({
+      // Mutations revoke stale references immediately. Watcher refreshes
+      // keep keyed editors mounted until a validated snapshot arrives.
+      if (!background) set({
         providerSnapshot: null,
         providerRepairSnapshot: null,
         providerRepairIssues: [],
@@ -238,7 +237,7 @@ export const providerStore = createStore<ProviderState>((set, get) => {
       } catch (error) {
         const incompatible = error instanceof ProviderSnapshotValidationError;
         const publicError = incompatible ? error.message : "Provider settings are unavailable";
-        if (revision === providerLoadRevision) {
+        if (!background && revision === providerLoadRevision) {
           set({
             providerSnapshot: null,
             providerRepairSnapshot: null,

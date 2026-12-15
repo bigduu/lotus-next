@@ -235,7 +235,7 @@ describe("Provider Settings authority states", () => {
 
     await click(spareRow?.querySelector('button[role="switch"]') ?? null)
     expect(updateProviderInstance).toHaveBeenCalledWith(spareInstance.id, {
-      enabled: false,
+      enabled: false, base: { type: spareInstance.type, enabled: true },
     })
 
     await click(spareRow?.querySelector('button[aria-label="删除"]') ?? null)
@@ -365,6 +365,21 @@ describe("Provider add and model discovery", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
     await settle()
   }
+
+  it("keeps a pending label while a file edit changes the URL and saves only the label", async () => {
+    const updateProviderInstance = vi.fn().mockResolvedValue(snapshot())
+    setStore({ updateProviderInstance })
+    const container = await mount(() => <SettingsProviders />)
+    await click(container.querySelector('button[aria-label="编辑"]'))
+    await changeInput(field(container, "名称"), "Local edit")
+    const remote = { ...instance, config: { ...instance.config, base_url: "https://example.test/v1" } }
+    await settle(() => providerStore.setState({ providerSnapshot: { ...snapshot(), instances: [remote] } }))
+    expect(field(container, "名称").value).toBe("Local edit")
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
+    expect(updateProviderInstance).toHaveBeenCalledWith(instance.id, {
+      base: { type: "openai", label: instance.label, config: {} }, label: "Local edit", config: {},
+    })
+  })
 
   it("fetches upstream candidates from the open editor without saving or resetting its draft", async () => {
     const candidate = { ...discoveredModel, reference: { provider: instance.id, model: "upstream-model" } }
