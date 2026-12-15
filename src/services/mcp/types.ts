@@ -38,6 +38,8 @@ export interface StreamableHttpTransportConfig {
 export type TransportConfig = StdioTransportConfig | StreamableHttpTransportConfig;
 
 export interface McpServerConfig {
+  /** Credential names present at the start of this edit. Never serialized. */
+  configured?: { env: string[]; headers: string[] };
   id: string;
   name?: string;
   enabled: boolean;

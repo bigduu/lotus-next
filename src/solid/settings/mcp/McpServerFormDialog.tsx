@@ -15,21 +15,15 @@ import { Switch } from "../../ui/switch"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle } from "../../ui/responsive-dialog"
 
 export type McpFormMode = "create" | "edit"
-type Entry = { key: string; value: string; saved?: { key: string; mask: string } }
+type Entry = { key: string; value: string; saved?: string }
 const transports = ["stdio", "streamable_http"] as const
 
-function entry(key: string, value: string): Entry {
-  return isMaskedSecret(value) ? { key, value: "", saved: { key, mask: value } } : { key, value }
+function entry(key: string): Entry {
+  return { key, value: "", saved: key }
 }
 
 function retainsSecret(row: Entry) {
-  return row.saved?.key === row.key.trim()
-}
-
-function credentialValue(row: Entry): string {
-  // The legacy MCP PUT resolves a masked value by existing server, transport
-  // and key. An empty or missing row instead deletes that credential.
-  return row.value || (retainsSecret(row) ? row.saved?.mask ?? "" : "")
+  return row.saved === row.key.trim()
 }
 
 function Field(props: { label: string; children: JSX.Element }) {
@@ -95,10 +89,10 @@ export function McpServerFormDialog(props: {
   const [argsText, setArgsText] = createSignal(transport?.type === "stdio" ? transport.args.join("\n") : "")
   const [cwd, setCwd] = createSignal(transport?.type === "stdio" ? transport.cwd ?? "" : "")
   const [envEntries, setEnvEntries] = createSignal(transport?.type === "stdio"
-    ? Object.entries(transport.env ?? {}).map(([key, value]) => entry(key, value)) : [])
+    ? Object.keys(transport.env ?? {}).map(entry) : [])
   const [url, setUrl] = createSignal(transport?.type === "streamable_http" ? transport.url : "")
   const [headerEntries, setHeaderEntries] = createSignal(transport?.type === "streamable_http"
-    ? transport.headers.map((header) => entry(header.name, header.value)) : [])
+    ? transport.headers.map((header) => entry(header.name)) : [])
   const [error, setError] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
   let saving = false
@@ -117,7 +111,7 @@ export function McpServerFormDialog(props: {
       catch { return text("invalid_url_format_aed7aaa6") }
     }
     const rows = kind() === "stdio" ? envEntries() : headerEntries()
-    if (rows.some((row) => isMaskedSecret(row.value) || row.saved && !retainsSecret(row) && !row.value)) {
+    if (rows.some((row) => isMaskedSecret(row.value) || row.key.trim() && !retainsSecret(row) && !row.value.trim())) {
       return text("could_not_save_please_try_again_f42a1238")
     }
     return null
@@ -130,11 +124,11 @@ export function McpServerFormDialog(props: {
       type: "stdio", command: command().trim(), args: argsText().split("\n").map((arg) => arg.trim()).filter(Boolean),
       cwd: cwd().trim() || undefined,
       env: Object.fromEntries(envEntries().filter((row) => row.key.trim())
-        .map((row) => [row.key.trim(), credentialValue(row)])),
+        .map((row) => [row.key.trim(), row.value])),
       startup_timeout_ms: transport?.type === "stdio" ? transport.startup_timeout_ms : DEFAULT_STDIO_STARTUP_TIMEOUT_MS,
     } : {
       type: "streamable_http", url: url().trim(),
-      headers: headerEntries().filter((row) => row.key.trim()).map((row) => ({ name: row.key.trim(), value: credentialValue(row) })),
+      headers: headerEntries().filter((row) => row.key.trim()).map((row) => ({ name: row.key.trim(), value: row.value })),
       connect_timeout_ms: transport?.type === "streamable_http" ? transport.connect_timeout_ms : DEFAULT_HTTP_CONNECT_TIMEOUT_MS,
     }
     return { ...base, id: serverId, name: name().trim() || undefined, enabled: enabled(), transport: nextTransport }

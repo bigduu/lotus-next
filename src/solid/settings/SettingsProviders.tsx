@@ -1,3 +1,4 @@
+import type { CredentialChange } from "@/lib/maskedSettingsValue"
 import { createEffect, createMemo, createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { Plug, Pencil, Plus, RefreshCw, Trash2 } from "@lucide/solid"
 import { observeSettings } from "@services/config/settingsChanges"
@@ -306,10 +307,18 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     if (unconfirmed.operationId) await checkCreate(unconfirmed)
   }
 
+  // Only legacy servers accept inline keys. Never send both encodings.
+  const writeConfig = (config: Record<string, unknown>) => {
+    if (snapshot()?.provider_credential_actions_v1 || !("credential_change" in config)) return config
+    const { credential_change, ...fields } = config
+    const change = credential_change as CredentialChange
+    if (change.action === "keep") return fields
+    return { ...fields, api_key: change.action === "replace" ? change.value : null }
+  }
   const createInstance = async (value: InstanceSavePayload) => {
     if (value.type === "bodhi" || getBackendStorageScope() !== scope) return
     const request: CreateProviderInstanceRequest = {
-      type: value.type, label: value.label, enabled: value.enabled, config: value.config,
+      type: value.type, label: value.label, enabled: value.enabled, config: writeConfig(value.config),
     }
     const current = restoreProviderCreateAttempt()
     if (current) {
@@ -394,7 +403,7 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
     const blocked = value.enabled ? null : disabledGuidance(id)
     if (blocked) throw new Error(blocked)
     if (!value.edit) throw new Error(text("provider_save_rejected"))
-    await providerStore.getState().updateProviderInstance(id, value.edit)
+    await providerStore.getState().updateProviderInstance(id, { ...value.edit, config: writeConfig(value.edit.config ?? {}) })
     setFetchNotice((notice) => notice?.id === id ? null : notice)
     if (editing() === id) {
       setEditing(null)

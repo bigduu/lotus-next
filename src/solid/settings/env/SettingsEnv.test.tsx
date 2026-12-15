@@ -84,7 +84,7 @@ describe("SettingsEnv", () => {
     expect(post).toHaveBeenCalledExactlyOnceWith("/bamboo/env-vars", {
       expected_revision: 7,
       name: "JEV_API_KEY",
-      value: "private-value",
+      credential_change: { action: "replace", value: "private-value" },
       secret: true,
     })
     expect(document.body.textContent).toContain("已配置 (1)")

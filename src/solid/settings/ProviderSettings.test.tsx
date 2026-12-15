@@ -74,7 +74,7 @@ const instance: ProviderInstance = {
   type: "openai",
   label: "Primary OpenAI",
   enabled: true,
-  config: { api_key: "****...****", base_url: "https://api.openai.com/v1", runtime_models: ["gpt-5.4", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-luna", "new-chat", "new-planning", "new-review"] },
+  config: { api_key_configured: true, base_url: "https://api.openai.com/v1", runtime_models: ["gpt-5.4", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-luna", "new-chat", "new-planning", "new-review"] },
 }
 
 const snapshot = (model = "gpt-5.4"): ProviderInstancesConfig => ({
@@ -330,7 +330,7 @@ describe("Provider add and model discovery", () => {
     type: "anthropic",
     label: "Anthropic",
     enabled: true,
-    config: { api_key: "****...****" },
+    config: { api_key_configured: true },
   }
 
   const arrangeCreate = (fetchCatalogModels: ProviderState["fetchCatalogModels"]) => {
@@ -660,6 +660,7 @@ describe("Provider instance credential handling", () => {
     await settle()
 
     expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave.mock.calls[0]?.[0].config).not.toHaveProperty("credential_change")
     expect(onSave.mock.calls[0]?.[0].config).not.toHaveProperty("api_key")
   })
 
@@ -676,7 +677,7 @@ describe("Provider instance credential handling", () => {
     expect(container.textContent).toContain("[REDACTED]")
     expect(container.textContent).not.toContain(secret)
     expect(container.textContent).not.toContain(mask)
-    expect(onSave.mock.calls[0]?.[0].config.api_key).toBe(secret)
+    expect(onSave.mock.calls[0]?.[0].config.credential_change).toEqual({ action: "replace", value: secret })
   })
 
   it("rejects a mask as a new credential", async () => {

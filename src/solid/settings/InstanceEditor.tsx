@@ -9,7 +9,6 @@ import type { ProviderModelDescriptor } from "@shared/types/providerModelRef"
 import { ProviderInstanceMutationError } from "@shared/store/appStore/slices/providerState"
 import { validateProviderBaseUrl, type ProviderBaseUrlIssue } from "@services/config/providerBaseUrl"
 import { restoreCommandFocus } from "@/lib/commandFocusReturn"
-import { isMaskedSecret } from "@/lib/maskedSettingsValue"
 import { VENDOR_PRESETS } from "@/lib/providerPresets"
 import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
@@ -60,7 +59,7 @@ function Field(props: {
   return (
     <label class="block">
       <span class="mb-1 block text-xs text-muted-foreground">{props.label}</span>
-      <Input type={props.type ?? "text"} value={props.value} placeholder={props.placeholder}
+      <Input type={props.type ?? "text"} autocomplete={props.type === "password" ? "new-password" : undefined} value={props.value} placeholder={props.placeholder}
         onInput={(event) => props.onChange(event.currentTarget.value)} />
     </label>
   )
@@ -127,14 +126,14 @@ export function InstanceEditor(props: InstanceEditorProps) {
       : BASE_URL_PLACEHOLDER[provider]
   }
   const preset = createMemo(() => VENDOR_PRESETS.find((candidate) => candidate.id === presetId()))
-  const hasStoredKey = () => isMaskedSecret(props.instance?.config.api_key)
+  const hasStoredKey = () => props.instance?.config.api_key_configured === true
   const litellmWireTypes = () => props.instance?.experiments?.litellm_wire_types
   const connectionChanged = createMemo(() => {
     const config = props.instance?.config
     const value = draft()
     return !!config && (
       value.baseUrl.trim() !== str(config.base_url).trim() ||
-      (!!value.apiKey.trim() && value.apiKey.trim() !== str(config.api_key).trim()) ||
+      !!value.apiKey.trim() ||
       value.targetProvider !== str(config.target_provider)
     )
   })
@@ -182,6 +181,13 @@ export function InstanceEditor(props: InstanceEditorProps) {
         return
       }
     }
+    if (hasStoredKey() && !value.apiKey.trim() && !value.clearKey && initial.baseUrl.trim() !== value.baseUrl.trim()) {
+      const origin = (url: string) => { try { return new URL(url).origin } catch { return url.trim() } }
+      if (origin(initial.baseUrl) !== origin(value.baseUrl)) {
+        setError(text("provider_origin_key_required"))
+        return
+      }
+    }
     const result = buildPayload(value, edit(), hasStoredKey(), text)
     if ("error" in result) { setError(result.error); return }
     setSaving(true)
@@ -194,7 +200,7 @@ export function InstanceEditor(props: InstanceEditorProps) {
         else if (caught.baseUrlIssue) reportBaseUrlIssue(caught.baseUrlIssue)
         else setError(text("provider_save_rejected"))
       } else {
-        setError(redactProviderError(caught, [value.apiKey.trim(), instance?.config.api_key]))
+        setError(redactProviderError(caught, [value.apiKey.trim()]))
       }
     } finally {
       setSaving(false)
@@ -256,12 +262,19 @@ export function InstanceEditor(props: InstanceEditorProps) {
           <div class="flex items-center justify-between rounded-md border bg-background px-2.5 py-2">
             <span class="text-sm">{text("enable_this_instance_271435c3")}</span>
             <Switch aria-label={text("enable_this_instance_271435c3")} checked={draft().enabled} disabled={locked()}
-              onCheckedChange={(enabled) => patch({ enabled })} />
+              onCheckedChange={(enabled) => patch({ enabled, clearKey: false })} />
           </div>
         </div>
         <div class="connection-fields">
-          <Field label="API Key" type="password" value={draft().apiKey} onChange={(apiKey) => patch({ apiKey })}
-            placeholder={hasStoredKey() ? text("configured_leave_blank_to_keep_f3805ede") : KEY_PLACEHOLDER[type()]} />
+          <Field label="API Key" type="password" value={draft().apiKey} onChange={(apiKey) => patch({ apiKey, clearKey: false })}
+            placeholder={draft().clearKey ? "" : hasStoredKey() ? text("configured_leave_blank_to_keep_f3805ede") : KEY_PLACEHOLDER[type()]} />
+          <Show when={!draft().enabled && hasStoredKey() && !draft().apiKey}>
+            <label class="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={draft().clearKey} disabled={locked()}
+                onChange={(event) => patch({ clearKey: event.currentTarget.checked })} />
+              {text("provider_clear_key")}
+            </label>
+          </Show>
           <div>
             <label class="block">
               <span class="mb-1 block text-xs text-muted-foreground">{text("base_url_optional_0ae73047")}</span>

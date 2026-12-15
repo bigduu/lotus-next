@@ -6,6 +6,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "provider_clear_key": "保存時に登録済みの API キーを削除する",
+    "provider_origin_key_required": "プロトコル、ホスト、またはポートが変わりました。新しいアドレスの API キーを入力してください。",
     "settings_field_conflict": "同じ設定が別の場所で変更されました。下書きは保持されています。再読み込みして確認してください。",
     "settings_invalid_file": "設定ファイルが無効です。直前の有効な設定を使用しています。",
     "settings_discard_reload": "下書きを破棄して再読み込み",

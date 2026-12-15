@@ -1,7 +1,7 @@
 import { getErrorMessage } from "@services/api"
 import type { uiText as translate } from "@shared/i18n/text"
 import { getRuntimeModelIds, PROVIDER_LABELS, type ProviderInstance, type ProviderKind, type UpdateProviderInstanceRequest } from "@shared/types/providerConfig"
-import { isMaskedSecret } from "@/lib/maskedSettingsValue"
+import { credentialChange, isMaskedSecret } from "@/lib/maskedSettingsValue"
 
 export interface InstanceSavePayload {
   type: ProviderKind
@@ -15,6 +15,7 @@ export interface Draft {
   type: ProviderKind
   label: string
   enabled: boolean
+  clearKey: boolean
   apiKey: string
   baseUrl: string
   model: string
@@ -39,6 +40,7 @@ export function draftFromInstance(inst: ProviderInstance | null): Draft {
     label: inst?.label ?? "",
     enabled: inst?.enabled ?? true,
     apiKey: "",
+    clearKey: false,
     baseUrl: str(cfg.base_url),
     model: str(cfg.model),
     fastModel: typeof cfg.fast_model === "string" && cfg.fast_model.trim() ? cfg.fast_model : null,
@@ -82,13 +84,12 @@ export function buildPayload(
   }
 
   const apiKey = draft.apiKey.trim()
-  if (apiKey && isMaskedSecret(apiKey)) {
-    if (!(isEdit && hasStoredApiKey)) {
-      return { error: text("a_masked_api_key_cannot_be_used_2b50d591") }
-    }
+  if (apiKey && isMaskedSecret(apiKey)) return { error: text("a_masked_api_key_cannot_be_used_2b50d591") }
+  if (isEdit && !draft.enabled && draft.clearKey && !apiKey) {
+    config.credential_change = credentialChange("", false)
   } else if (apiKey) {
-    config.api_key = apiKey
-  } else if (!(isEdit && hasStoredApiKey)) {
+    config.credential_change = credentialChange(apiKey, false)
+  } else if (draft.enabled && !(isEdit && hasStoredApiKey)) {
     return { error: text("api_key_is_required_91482829") }
   }
   // Empty while editing a configured instance: omit api_key = keep stored key.
@@ -153,7 +154,7 @@ export const redactProviderError = (error: unknown, secrets: readonly unknown[])
   return message.replace(/[*.]{4,}/g, "[REDACTED]")
 }
 
-// Values in a form can include inferred defaults and masked credentials.
+// Values in a form can include inferred defaults and write-only credentials.
 // Send only user changes and use the original API representation as the base.
 export function instanceEdit(source: ProviderInstance, initial: Draft, next: InstanceSavePayload): UpdateProviderInstanceRequest {
   const config: Record<string, unknown> = {}
@@ -169,7 +170,7 @@ export function instanceEdit(source: ProviderInstance, initial: Draft, next: Ins
     base.enabled = source.enabled
   }
   for (const [key, value] of Object.entries(next.config)) {
-    if (key === "api_key") { config[key] = value; continue }
+    if (key === "credential_change") { config[key] = value; continue }
     const before = source.config[key] ?? null
     const displayed = key === "runtime_models" ? initial.runtimeModels
       : key === "model_capabilities" ? initial.modelCapabilities

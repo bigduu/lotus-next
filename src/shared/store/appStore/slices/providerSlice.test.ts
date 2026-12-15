@@ -413,7 +413,7 @@ describe("provider instance authority", () => {
       type: "openai",
       label: "Created",
       enabled: true,
-      config: { api_key: "****...****" },
+      config: { api_key_configured: true },
     } as const;
     const confirmed = { ...created, enabled: false };
     service.createProviderInstance.mockResolvedValue(created);

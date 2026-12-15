@@ -1,7 +1,7 @@
 import { createMemo, createSignal, onSettled } from "solid-js"
 import { settingsService, type FabricCluster, type FabricNode } from "@services/config/SettingsService"
 import { createUiText } from "../../shell/uiText"
-import { buildNodeRequest, nodeForm, redactNodeCredentials, validateNodeForm, type NodeForm } from "./nodeForm"
+import { buildNodeRequest, nodeForm, validateNodeForm, type NodeForm } from "./nodeForm"
 
 export const ACTION_LABEL = {
   test: "test_6aa8f49c",
@@ -39,6 +39,7 @@ export function createClusterFabric() {
   const [clusterEditor, setClusterEditor] = createSignal<ClusterEditor>()
   const [logs, setLogs] = createSignal<Logs>()
   const [deleteTarget, setDeleteTarget] = createSignal<{ kind: "node" | "cluster"; id: string }>()
+  let revision = 0
   let writing = false
   let mounted = true
   let fetchSequence = 0
@@ -74,7 +75,8 @@ export function createClusterFabric() {
     try {
       const result = await settingsService.listNodes()
       if (!mounted || sequence !== fetchSequence) return
-      setNodes((result.nodes ?? []).map(redactNodeCredentials))
+      revision = result.revision
+      setNodes(result.nodes)
       setClusters(result.clusters ?? [])
       setLoadError(undefined)
     } catch (error) {
@@ -130,15 +132,21 @@ export function createClusterFabric() {
 
   function setNodeField<K extends keyof NodeForm>(field: K, value: NodeForm[K]) {
     if (writing) return
-    setNodeEditor((editor) => editor && { ...editor, form: { ...editor.form, [field]: value } })
+    setNodeEditor((editor) => {
+      if (!editor) return editor
+      const form = { ...editor.form, [field]: value }
+      // SSH can use a path or a pasted key. Never silently discard a paste.
+      if (field === "privateKey" && value) form.privateKeyPath = ""
+      if (field === "privateKeyPath" && value) form.privateKey = ""
+      return { ...editor, form }
+    })
   }
 
   async function saveNode() {
     const editor = nodeEditor()
     if (!editor || writing) return
     const original = editor.original
-    const auth = original?.placement.type === "ssh" ? original.placement.auth : undefined
-    const error = validateNodeForm(editor.form, auth, text)
+    const error = validateNodeForm(editor.form, original, text)
     if (error) {
       setNodeEditor({ ...editor, error })
       return
@@ -146,7 +154,7 @@ export function createClusterFabric() {
     if (!start({ kind: "save-node" })) return
     setNodeEditor({ ...editor, error: undefined })
     try {
-      const payload = buildNodeRequest(editor.form, original)
+      const payload = buildNodeRequest(editor.form, original, revision)
       if (original) await settingsService.updateNode(original.id, payload)
       else await settingsService.createNode(payload)
       if (!mounted) return
@@ -163,7 +171,7 @@ export function createClusterFabric() {
     if (node.enabled === enabled || !start({ kind: "toggle", id: node.id })) return
     try {
       await settingsService.updateNode(node.id, {
-        label: node.label, placement: node.placement, trust_level: node.trust_level, deploy: node.deploy, enabled,
+        ...buildNodeRequest(nodeForm(node), node, revision), deploy: node.deploy, enabled,
       })
       await refresh(true)
     } catch (error) {
@@ -238,7 +246,7 @@ export function createClusterFabric() {
     if (!start({ kind: "save-cluster" })) return
     setClusterEditor({ ...editor, error: undefined })
     try {
-      const payload = { name, description: editor.description.trim() || undefined, node_ids: editor.members }
+      const payload = { expected_revision: revision, name, description: editor.description.trim() || undefined, node_ids: editor.members }
       if (editor.originalName) await settingsService.updateCluster(editor.originalName, payload)
       else await settingsService.createCluster(payload)
       if (!mounted) return
@@ -265,8 +273,8 @@ export function createClusterFabric() {
     if (target?.kind !== kind || target.id !== id) return
     if (!start(kind === "node" ? { kind: "delete-node", id } : { kind: "delete-cluster" })) return
     try {
-      if (kind === "node") await settingsService.deleteNode(id)
-      else await settingsService.deleteCluster(id)
+      if (kind === "node") await settingsService.deleteNode(id, revision)
+      else await settingsService.deleteCluster(id, revision)
       notify("ok", text(kind === "node" ? "node_deleted_ad977456" : "cluster_deleted_member_nodes_kept_58bda9cb"))
       await refresh(true)
     } catch (error) {

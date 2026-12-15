@@ -14,8 +14,6 @@ import { createPermissionModeSlice, type PermissionModeSlice } from "./slices/pe
 import { createProjectSlice, type ProjectSlice } from "./slices/projectSlice";
 import { AgentClient } from "@services/chat/AgentService";
 import { startAccountFeed, isAccountFeedDisconnected } from "@services/chat/accountFeed";
-import { serviceFactory } from "@services/common/ServiceFactory";
-import { readStoredProxyAuth } from "@shared/utils/proxyAuth";
 import { bambooConfigStore } from "@shared/store/bambooConfigState";
 import { providerStore } from "./slices/providerState";
 import type { ChatItem, Message } from "@shared/types/chat";
@@ -216,21 +214,6 @@ export const selectCurrentChat = (state: AppState): ChatItem | null => {
 export const selectCurrentMessages = (state: AppState): Message[] =>
   selectCurrentChat(state)?.messages ?? [];
 
-const applyStoredProxyAuth = async (): Promise<boolean> => {
-  const storedAuth = readStoredProxyAuth();
-  if (!storedAuth) {
-    return false;
-  }
-
-  try {
-    await serviceFactory.setProxyAuth(storedAuth);
-    return true;
-  } catch (error) {
-    console.error("Failed to apply stored proxy auth during startup:", error);
-    return false;
-  }
-};
-
 const bootstrapProxyAuthGate = async (): Promise<boolean> => {
   try {
     const config = await bambooConfigStore.getState().loadConfig();
@@ -240,19 +223,13 @@ const bootstrapProxyAuthGate = async (): Promise<boolean> => {
         : DEFAULT_PROXY_AUTH_MODE;
 
     if (mode !== REQUIRED_PROXY_AUTH_MODE) {
-      await applyStoredProxyAuth();
       return false;
     }
 
-    // If the backend already has proxy auth configured (e.g. loaded from encrypted
-    // config on disk), do not gate startup on localStorage.
+    // Browser storage is shared across backend switches. Never replay a
+    // previous host's credentials when bootstrapping a connection.
     const status = await bambooConfigStore.getState().loadProxyAuthStatus({ force: true });
     if (status?.configured) {
-      return false;
-    }
-
-    const hasAppliedStoredAuth = await applyStoredProxyAuth();
-    if (hasAppliedStoredAuth) {
       return false;
     }
 

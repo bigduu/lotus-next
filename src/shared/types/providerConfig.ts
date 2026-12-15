@@ -186,6 +186,7 @@ export interface ProviderInstancesConfig {
   /** Former exact instance IDs that must remain unresolved. */
   retired_provider_aliases?: string[];
   provider_create_operation_v1?: boolean;
+  provider_credential_actions_v1?: boolean;
   defaults?: DefaultsConfig;
   features?: {
     provider_model_ref?: boolean;
@@ -287,15 +288,18 @@ export const parseProviderInstance = (
   }
   // A response can indicate that a key exists, but can never supply the
   // editor's next key. Discard unexpected plaintext before it reaches state.
-  const mask = "****...****";
-  if ((value.config.api_key === undefined || value.config.api_key === mask) && value.config.api_key_encrypted === undefined) {
+  if (value.config.api_key_configured !== undefined && typeof value.config.api_key_configured !== "boolean") {
+    throw new ProviderSnapshotValidationError(`${context} has invalid credential status`);
+  }
+  if (!["api_key", "api_key_encrypted", "credential_ref", "credential_change"].some((key) => key in (value.config as object))) {
     return value as unknown as ProviderInstance;
   }
   const config = { ...value.config };
-  const configured = typeof config.api_key === "string" && config.api_key.trim() !== "";
+  config.api_key_configured ??= typeof config.api_key === "string" && config.api_key.trim() !== "";
+  delete config.api_key;
   delete config.api_key_encrypted;
-  if (configured) config.api_key = mask;
-  else delete config.api_key;
+  delete config.credential_ref;
+  delete config.credential_change;
   return { ...value, config } as unknown as ProviderInstance;
 };
 
@@ -385,6 +389,7 @@ export const parseProviderInstancesConfig = (value: unknown): ProviderInstancesC
     default_provider_instance_id: defaultId,
     instances,
     ...(retiredAliases.size ? { retired_provider_aliases: [...retiredAliases] } : {}),
+    ...(value.provider_credential_actions_v1 === true ? { provider_credential_actions_v1: true } : {}),
     ...(value.provider_create_operation_v1 !== undefined
       ? { provider_create_operation_v1: value.provider_create_operation_v1 } : {}),
     defaults: assertDefaults(value.defaults),

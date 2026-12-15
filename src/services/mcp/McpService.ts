@@ -1,3 +1,4 @@
+import { credentialChange, type CredentialChange } from "@/lib/maskedSettingsValue";
 import { apiClient, isApiError } from "../api";
 import { isMcpRecord, McpImportFailure, readMcpImportResult } from "./importConfig";
 import {
@@ -70,12 +71,12 @@ const normalizeTransport = (value: unknown, fallback: TransportConfig): Transpor
           .map((item) => {
             if (!item || typeof item !== "object") return null;
             const pair = item as Record<string, unknown>;
-            if (typeof pair.name !== "string" || typeof pair.value !== "string") {
+            if (typeof pair.name !== "string" || (typeof pair.value !== "string" && typeof pair.configured !== "boolean")) {
               return null;
             }
             return {
               name: pair.name,
-              value: pair.value,
+              value: "",
             };
           })
           .filter((item): item is { name: string; value: string } => Boolean(item))
@@ -104,8 +105,8 @@ const normalizeTransport = (value: unknown, fallback: TransportConfig): Transpor
     args,
     cwd: typeof transport.cwd === "string" ? transport.cwd : undefined,
     env: envEntries.reduce<Record<string, string>>((acc, [key, value]) => {
-      if (typeof value === "string") {
-        acc[key] = value;
+      if (value === true || typeof value === "string") {
+        acc[key] = "";
       }
       return acc;
     }, {}),
@@ -160,8 +161,29 @@ const normalizeServerConfig = (
     transport: normalizeTransport(incoming.transport, base.transport),
   };
 
+  const t = merged.transport;
+  merged.configured = {
+    env: t.type === "stdio" ? Object.keys(t.env) : [],
+    headers: t.type === "streamable_http" ? t.headers.map((h) => h.name) : [],
+  };
   return merged;
 };
+
+// Use the original names to distinguish a blank saved row (keep) from
+// a removed row (clear), including when switching transports.
+function serverMutation({ configured, ...config }: McpServerConfig) {
+  const changes = (saved: string[] = [], rows: [string, string][]) => {
+    const actions = new Map<string, CredentialChange>(saved.map((name) => [name, { action: "clear" }]));
+    for (const [name, value] of rows) actions.set(name, credentialChange(value, saved.includes(name)));
+    return Object.fromEntries(actions);
+  };
+  const t = config.transport;
+  const env = changes(configured?.env, t.type === "stdio" ? Object.entries(t.env) : []);
+  const headers = changes(configured?.headers, t.type === "streamable_http" ? t.headers.map((h) => [h.name, h.value]) : []);
+  const transport = t.type === "stdio" ? { ...t, env: {} }
+    : { ...t, headers: t.headers.filter(({ name }) => headers[name]?.action !== "clear").map(({ name }) => ({ name })) };
+  return { config: { ...config, transport }, credential_changes: { env, headers } };
+}
 
 const normalizeRuntime = (record: McpServerApiRecord): RuntimeInfo => {
   const base = createDefaultRuntimeInfo();
@@ -294,10 +316,10 @@ export class McpService {
       if (transport.type === "stdio") {
         if (typeof transport.command !== "string" || (transport.args !== undefined &&
           (!Array.isArray(transport.args) || !transport.args.every((arg) => typeof arg === "string"))) ||
-          (transport.env !== undefined && (!isMcpRecord(transport.env) || !Object.values(transport.env).every((value) => typeof value === "string")))) return false;
+          (transport.env !== undefined && (!isMcpRecord(transport.env) || !Object.values(transport.env).every((value) => typeof value === "string" || value === true)))) return false;
       } else if (["streamablehttp", "streamable_http"].includes(transport.type as string)) {
         if (typeof transport.url !== "string" || (transport.headers !== undefined && (!Array.isArray(transport.headers) ||
-          !transport.headers.every((header) => isMcpRecord(header) && typeof header.name === "string" && typeof header.value === "string")))) return false;
+          !transport.headers.every((header) => isMcpRecord(header) && typeof header.name === "string" && (typeof header.value === "string" || typeof header.configured === "boolean"))))) return false;
       } else return false;
       ids.add(record.id);
       return true;
@@ -306,7 +328,7 @@ export class McpService {
   }
 
   async addServer(config: McpServerConfig): Promise<McpActionResponse> {
-    return apiClient.post<McpActionResponse>("mcp/servers", config);
+    return apiClient.post<McpActionResponse>("mcp/servers", serverMutation(config));
   }
 
   async updateServer(serverId: string, config: McpServerConfig): Promise<McpActionResponse> {
@@ -314,7 +336,7 @@ export class McpService {
       ...config,
       id: serverId,
     };
-    return apiClient.put<McpActionResponse>(serverPath(serverId), payload);
+    return apiClient.put<McpActionResponse>(serverPath(serverId), serverMutation(payload));
   }
 
   async deleteServer(serverId: string): Promise<McpActionResponse> {

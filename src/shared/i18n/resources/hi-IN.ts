@@ -6,6 +6,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "provider_clear_key": "सहेजते समय पुरानी API कुंजी हटाएँ",
+    "provider_origin_key_required": "प्रोटोकॉल, होस्ट या पोर्ट बदल गया है। नए पते के लिए API कुंजी डालें।",
     "settings_field_conflict": "यह सेटिंग कहीं और बदली गई है। आपका ड्राफ़्ट सुरक्षित है। फिर से लोड करके जाँचें।",
     "settings_invalid_file": "कॉन्फ़िगरेशन फ़ाइल अमान्य है। पिछली मान्य सेटिंग इस्तेमाल हो रही हैं।",
     "settings_discard_reload": "ड्राफ़्ट हटाकर फिर से लोड करें",
