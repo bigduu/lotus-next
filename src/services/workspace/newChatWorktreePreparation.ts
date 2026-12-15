@@ -25,13 +25,12 @@ function isBound(project: ProjectManifest, path: string) {
   return project.project_path === path || (project.workspace_bindings ?? []).some((binding) => binding.path === path)
 }
 
-function isValidSelection(selection: Readonly<NewChatWorktreeSelection>) {
-  return [selection.repository, selection.root, selection.name, selection.branch]
-    .every((value) => typeof value === "string" && !!value.trim())
-    && /^[A-Za-z0-9_-]{1,80}$/.test(selection.name)
-    && /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(selection.root)
-    && !["\0", "\r", "\n"].some((character) => selection.root.includes(character))
-    && selection.branch !== "HEAD" && !selection.branch.startsWith("-")
+function isValidSelection({ repository, root, name, branch }: Readonly<NewChatWorktreeSelection>) {
+  return [repository, name, branch].every((value) => typeof value === "string" && !!value.trim())
+    && /^[A-Za-z0-9_-]{1,80}$/.test(name)
+    && (root === null || (typeof root === "string" && /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(root)
+      && !["\0", "\r", "\n"].some((character) => root.includes(character))))
+    && branch !== "HEAD" && !branch.startsWith("-")
 }
 
 /** One draft's side effect ledger. Never infer ownership from a matching name/path. */
@@ -67,18 +66,26 @@ export class NewChatWorktreePreparation {
     this.changed()
   }
 
-  private async projectSelection(project: ProjectManifest, assertCurrent: () => void) {
-    if (project.new_chat_worktree !== true) throw new NewChatWorktreePreparationError("context-changed")
+  private async resolveSelection(project: ProjectManifest, assertCurrent: () => void) {
+    const draft = this.selection
+    if (draft && draft.root !== null) return { ...draft, root: draft.root }
+    if (!draft && project.new_chat_worktree !== true) throw new NewChatWorktreePreparationError("context-changed")
     const inventory = await this.dependencies.list(project.id, { sourcesOnly: true })
     assertCurrent()
     if (inventory.project_id !== project.id) throw new NewChatWorktreePreparationError("invalid")
     if (!inventory.default_root?.trim()) throw new NewChatWorktreePreparationError("missing-root")
+    if (draft) {
+      if (!inventory.repositories.some(repo => repo.path === draft.repository && !repo.error)) {
+        throw new NewChatWorktreePreparationError("source-unavailable")
+      }
+      return { ...draft, root: inventory.default_root }
+    }
     const source = worktreeSource(inventory.repositories, project.project_path)
     if (source?.error) throw new NewChatWorktreePreparationError("source-unavailable")
     if (!source) throw new NewChatWorktreePreparationError(
       inventory.repositories.some(repo => !repo.error) ? "ambiguous-source" : "no-source",
     )
-    return createWorktreeSelection(source.path, inventory.default_root)
+    return { ...createWorktreeSelection(source.path), root: inventory.default_root }
   }
 
   async prepare(isCurrent: () => boolean, automatic = false): Promise<string> {
@@ -107,10 +114,12 @@ export class NewChatWorktreePreparation {
         throw new NewChatWorktreePreparationError("invalid")
       }
       if (!this.path) {
-        const selection = this.selection ?? await this.projectSelection(project, assertCurrent)
+        const selection = await this.resolveSelection(project, assertCurrent)
         assertCurrent()
         if (!isValidSelection(selection)) throw new NewChatWorktreePreparationError("invalid")
+        // The first POST fixes the destination even if its response is lost.
         this.selection = Object.freeze(selection)
+        this.changed()
         try {
           // postOnce: a transport failure is NOT proof that git worktree add failed.
           const created = await this.dependencies.create(this.projectId, { ...selection })

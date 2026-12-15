@@ -6,6 +6,10 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    browser_profile_closed: "目前對話的瀏覽器已關閉",
+    browser_profile_open_clean: "開啟乾淨工作階段",
+    browser_profile_refresh: "重新讀取狀態",
+    browser_writer_exit_unconfirmed: "無法確認上一個瀏覽器程序已結束，共用帳戶已鎖定。工作完成後，請完全結束並重新開啟應用程式，再開啟乾淨工作階段並重新登入。首次復原需至少 1.5 GiB 可用空間，其中 512 MiB 用於獨立儲存。",
     project_bound_folders: "已綁定的工作目錄（{{count}}）",
     project_work_empty_hint: "在專案對話中描述第一項任務，請助理將它加入專案看板。",
     project_work_deadline_as_of: "快照時間",
