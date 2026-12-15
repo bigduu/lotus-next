@@ -98,9 +98,7 @@ export function EnvironmentCard(props: {
     ? props.placement.kind === "local" ? text("local_8a94c4a1") : props.placement.kind
     : text("execution_location_unconfirmed_64b94db6")
   const transition = () => {
-    const motion = environment.floating()
-      ? "opacity 200ms ease-out, transform 200ms ease-out"
-      : "opacity 200ms ease-out, max-height 200ms ease-out, margin-top 200ms ease-out"
+    const motion = "opacity 200ms ease-out, transform 200ms ease-out"
     // Let keyboard focus enter immediately on open, and finish fading before hiding on close.
     return environment.visible() ? motion : `${motion}, visibility 200ms ease-out`
   }
@@ -153,16 +151,14 @@ export function EnvironmentCard(props: {
   })
 
   return <div ref={(element) => { island = element }} data-environment-floating=""
-    data-placement={environment.floating() ? "floating" : "inline"} data-state={environment.visible() ? "open" : "closed"}
+    data-placement={environment.sideBySide() ? "floating" : "overlay"} data-state={environment.visible() ? "open" : "closed"}
     aria-hidden={environment.visible() ? "false" : "true"} inert={!environment.visible()}
-    class={`min-h-0 overflow-y-auto rounded-2xl ${environment.floating()
-      ? "absolute right-3 top-3 z-30 w-80" : "relative mx-3 self-stretch"}`}
+    class="absolute right-3 top-3 z-30 min-h-0 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl"
     style={{
       opacity: environment.visible() ? 1 : 0,
-      transform: environment.floating() && !environment.visible() ? "translateX(0.75rem) scale(0.98)" : undefined,
+      transform: !environment.visible() ? "translateX(0.75rem) scale(0.98)" : undefined,
       "transform-origin": "top right",
-      "max-height": environment.floating() ? "calc(100% - 1.5rem)" : environment.visible() ? "min(36dvh, 16rem)" : "0px",
-      "margin-top": !environment.floating() && environment.visible() ? "0.75rem" : undefined,
+      "max-height": environment.sideBySide() ? "calc(100% - 1.5rem)" : "min(70%, calc(100% - 1.5rem))",
       visibility: environment.visible() ? "visible" : "hidden",
       "pointer-events": environment.visible() ? "auto" : "none",
       transition: transition(),

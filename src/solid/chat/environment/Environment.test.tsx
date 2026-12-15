@@ -11,13 +11,16 @@ vi.mock("@lucide/solid", () => ({ ChevronRight: () => null, File: () => null, Fi
 const cleanups: Array<() => void> = []
 beforeEach(() => localStorage.clear())
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup() })
-function mount(content: (environment: EnvironmentController) => JSX.Element, backend?: Accessor<string>) {
+function mount(content: (environment: EnvironmentController) => JSX.Element, backend?: Accessor<string>, width = 1090) {
   const host = document.body.appendChild(document.createElement("div"))
+  host.getBoundingClientRect = () => new DOMRect(0, 0, width, 800)
   let environment!: EnvironmentController
   const dispose = render(() => {
     environment = createEnvironment({ sessionId: () => "session", pageVisible: () => true, sidePaneOpen: () => false }, backend)
     return content(environment)
   }, host)
+  environment.bindLayout(host)
+  flush()
   environment.toggle()
   flush()
   cleanups.push(() => { dispose(); host.remove() })
@@ -127,6 +130,23 @@ it("restores the same session's manual layout only on the matching Host", () => 
   expect(launcher.getAttribute("aria-expanded")).toBe("true")
   expect(environment.preference()).toBe("open")
   expect(environment.requestsHistory()).toBe(false)
+})
+
+it("keeps overlay toggles local to this visit even with a saved side panel", () => {
+  const backend = "https://first.example/api/v1"
+  const key = sessionLayoutStorageKey("environment", backend, "session")!
+  localStorage.setItem(key, "open")
+  let environment!: EnvironmentController
+  mount((controller) => {
+    environment = controller
+    return <EnvironmentLauncher environment={controller} />
+  }, () => backend, 531)
+  expect(environment.visible()).toBe(true)
+  expect(environment.reservedWidth()).toBe(0)
+  environment.toggle()
+  flush()
+  expect(environment.visible()).toBe(false)
+  expect(localStorage.getItem(key)).toBe("open")
 })
 
 it("returns a manually open panel to auto without continuing its earlier-history request", () => {
