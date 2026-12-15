@@ -76,3 +76,37 @@ it("measures the saved tail during a scroll without adding its height to the rea
     host.remove()
   }
 })
+
+it("measures a newly mounted row immediately after native scrollend", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const [entries, setEntries] = createSignal([{ key: "first" }])
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.historyEntryKey === "second" ? 240 : 100
+  })
+  const dispose = render(() => (
+    <VirtualHistory entries={entries()} estimateSize={() => 100} keepVisibleRowPosition
+      followingLatest={false} renderEntry={entry => entry().key}
+      onScrollElement={element => {
+        if (element) Object.defineProperty(element, "scrollTo", { value: vi.fn() })
+      }} />
+  ), host)
+  try {
+    flush()
+    await Promise.resolve()
+    flush()
+    const viewport = host.querySelector<HTMLElement>("[data-history-viewport]")!
+    viewport.scrollTop = 20
+    viewport.dispatchEvent(new Event("scroll"))
+    flush()
+    viewport.dispatchEvent(new Event("scrollend"))
+    flush()
+    // A reflow can arrive before the debounce fallback would fire.
+    setEntries([{ key: "first" }, { key: "second" }])
+    flush()
+    expect(host.querySelector<HTMLElement>("[data-virtual-history]")!.style.height).toBe("348px")
+  } finally {
+    dispose()
+    height.mockRestore()
+    host.remove()
+  }
+})
