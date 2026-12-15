@@ -327,6 +327,9 @@ export function ContextCompressionNotice(props: {
               })}</span>}
             </Show></div>
           </Show>
+          <Show when={active()?.reused_parts}>{(count) =>
+            <div>{text("compact_status_reused", { count: count() })}</div>}
+          </Show>
           <Show when={active()?.background}><div>{text("compact_background")}</div></Show>
           <Show when={active()?.strategy}>{(strategy) => <div>{text("compact_status_attempt_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
           <Show when={previous()}>{(applied) => <div>{text("compact_status_applied", { strategy: text(strategyLabels[applied().strategy]) })}</div>}</Show>

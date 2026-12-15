@@ -1827,6 +1827,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 featureTools={sessionFeatures()}
                 goalRequest={sectionRequest("goal") ?? sectionRequest("loop") ?? sectionRequest("guide")}
                 usageRequest={sectionRequest("usage")}
+                onRevealSource={(session, id) => {
+                  const visit = sessionView()
+                  if (visit.id !== session || appStore.getState().currentSessionId !== session || !chatPageVisible()) return
+                  if (!docked()) workbench.capture().setField("open", false)
+                  setHistoryReveal({ source: "search", visit, id, token: ++historyRevealToken })
+                }}
                 workspace={displayWorkspace()} fileChangeGroups={fileChanges()} historyStatus={historyStatus()} status={subagentFileStatus()}
                 onIncludeChildren={subagentChanges().deferred ? () => setInspectorHistory(sessionView()) : undefined}
                 onEditWorkspace={openWorkspacePicker} onOpenReview={openReview} onCopySessionId={copySessionId}

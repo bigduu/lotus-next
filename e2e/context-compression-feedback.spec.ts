@@ -26,7 +26,9 @@ function session(id: string, title: string, running: boolean) {
   }
 }
 
-async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks, compactionStatus }: {
+async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks, compactionStatus, history = false, originalMessage }: {
+  originalMessage?: string
+  history?: boolean
   compactionStatus?: () => Promise<object>
   multipleSessions?: boolean
   running?: boolean
@@ -94,7 +96,7 @@ async function prepare(page: Page, info: TestInfo, { multipleSessions = false, r
       const selected = url.searchParams.get("kind") === "child" ? [] : sessions
       return route.fulfill({ json: {
         sessions: selected, total: selected.length, limit: 200, offset: 0,
-        features: compactionStatus ? ["session_compaction_status"] : undefined,
+        features: history ? ["session_compaction_history"] : compactionStatus ? ["session_compaction_status"] : undefined,
       } })
     }
     const selected = sessions.find(({ id }) => path === `/api/v1/sessions/${id}`)
@@ -103,7 +105,7 @@ async function prepare(page: Page, info: TestInfo, { multipleSessions = false, r
       `/api/v1/history/${id}`, `/api/v1/task/${id}`, `/api/v1/respond/${id}/pending`, `/api/v1/actors/${id}/snapshot`,
     ].includes(path))?.id
     if (id && path === `/api/v1/history/${id}`) return route.fulfill({ json: { session_id: id, messages: [
-      { id: `fixture-history-${id}`, role: "user", content: "Synthetic context feedback acceptance", created_at: at },
+      { id: `fixture-history-${id}`, role: "user", content: originalMessage ?? "Synthetic context feedback acceptance", created_at: at },
     ] } })
     if (id && path === `/api/v1/task/${id}`) return route.fulfill({ json: tasks?.get(id) ?? { session_id: id, items: [] } })
     if (id && path === `/api/v1/respond/${id}/pending`) return route.fulfill({ json: { has_pending_question: false } })
@@ -881,4 +883,167 @@ test("terminal failure while the HTTP status endpoint is slow", async ({ page },
   release()
   await expect(f.notice).toHaveText(f.copy("context_compression_notice_empty_summary"))
   await expect(f.notice.locator(".lucide-loader-circle")).toHaveCount(0)
+})
+
+test("summary history edits preserve the composer and use a fresh revision", async ({ page }, info) => {
+  const f = await prepare(page, info, { running: false, history: true })
+  const original = "Release approved\nQA-7 completed"
+  let content = original
+  let revision = "initial"
+  let reads = 0
+  await page.route("**/api/v1/sessions/" + primary + "/compact/history", async route => {
+    if (route.request().method() === "POST") {
+      expect(route.request().postDataJSON()).toEqual({ revision, action: "edit", content: "Do not release" })
+      revision = "revised"
+      content = "Do not release"
+      return route.fulfill({ json: { session_id: primary, status: "updated" } })
+    }
+    reads++
+    return route.fulfill({ json: {
+      session_id: primary, revision, current: { content, tokens: revision === "initial" ? 10 : 6, updated_at: at,
+        info: revision === "initial" ? { number: 1, origin: "generated" } : { number: 2, origin: "edited" } },
+      capabilities: { pin: true, edit: true, reopen: true, rebuild: true, restore: true },
+      review: { goals: 0, constraints: 1, withdrawn: 0, tasks: 1, partial: false, total: revision === "initial" ? 2 : 0,
+        findings: revision === "initial" ? [
+          { kind: "task_conflict", reference: "QA-7", source: null, line: 2 },
+          { kind: "constraint_conflict", reference: "Do not release", source: "fixture-history-" + primary, line: 1 },
+        ] : [] },
+      versions: revision === "initial" ? [] : [{ content: original, tokens: 10, updated_at: at, version: 0, info: { number: 1, origin: "generated" } }],
+      sources: [{ id: "fixture-history-" + primary, role: "user", preview: "Synthetic context feedback acceptance", truncated: false, pinned: false, can_pin: true, event: "event-1" }],
+      events: [{ id: "event-1", strategy: "summary", created_at: at, first: "msg-1", last: "msg-9", messages: 9,
+        projection: { before: 5120, after: 2000 },
+        quality: { sources: 5, retained: 3, recovered: 1, missing: 1, redirected: 2, ambiguous: 1, notes: 1, generated_tokens: 7,
+          examples: [
+            { source: "fixture-history-" + primary, code: "CEDAR-713", outcome: "missing" },
+            { source: "fixture-history-" + primary, code: "AZURE-517", outcome: "recovered" },
+          ] },
+        source_tokens: 3500, summary_tokens: 10, latency_ms: 1300, parts: [
+          { first: "msg-1", last: "msg-5", tokens: 2500, reused: true, key: "part-1" },
+          { first: "msg-6", last: "msg-9", tokens: 1000, reused: false, key: "part-2" },
+        ] }],
+    } })
+  })
+  const composer = page.getByRole("textbox", { name: f.phone ? "消息" : "Messages", exact: true }).first()
+  await composer.fill("unsent draft")
+  await page.getByRole("button", { name: f.copy("open_side_panel_732ea38b"), exact: true }).click()
+  await page.getByRole("button", { name: f.copy("inspector_fc48a7f2") + " " + f.copy("view_current_session_ea4cbea5"), exact: true }).click()
+  const panel = page.locator("[data-summary-history]")
+  expect(reads).toBe(0)
+  await panel.locator(":scope > summary").click()
+  await expect(panel).toContainText(f.copy("summary_history_reused"))
+  await expect(panel).toContainText(f.copy("summary_history_generated"))
+  await panel.getByText(f.copy("summary_history_sources"), { exact: true }).click()
+  await expect(panel.getByText("Synthetic context feedback acceptance")).toBeVisible()
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
+  await page.screenshot({ path: info.outputPath("history.png") })
+  const review = panel.locator("[data-semantic-review]")
+  await expect(review.getByText(f.copy("semantic_task_conflict"))).toBeVisible()
+  await expect(review.locator('[data-semantic-kind="constraint_conflict"]')).toContainText("Release approved")
+  await expect(review.locator('[data-semantic-kind="task_conflict"]')).toContainText("QA-7 completed")
+  await expect(review.getByRole("button", { name: f.copy("summary_history_reveal") })).toHaveCount(1)
+  await review.evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("semantic.png") })
+  await panel.getByRole("button", { name: f.copy("summary_history_edit") }).click()
+  await expect(review).toHaveCount(0)
+  await panel.getByRole("textbox").fill("Do not release")
+  await panel.getByRole("button", { name: f.copy("save_a3030bf8") }).click()
+  await expect(panel.getByText("Do not release", { exact: true })).toBeVisible()
+  await expect(review.locator("[data-semantic-kind]")).toHaveCount(0)
+  await review.locator("summary").click()
+  await expect(review.getByText(f.copy("semantic_clear"))).toBeVisible()
+  await expect(panel.getByText(f.copy("summary_history_unsaved"))).toHaveCount(0)
+  expect(reads).toBe(2)
+  await expect(panel.locator("[data-summary-projection]")).toContainText("3,120")
+  await expect(panel.locator("[data-summary-quality]")).toContainText(f.copy("summary_check_missing") + " 1")
+  await expect(panel).toContainText("v2")
+  await panel.getByText(f.copy("summary_history_earlier"), { exact: true }).click()
+  await panel.getByRole("button", { name: f.copy("summary_diff_show") }).click()
+  const diff = panel.locator("[data-summary-diff]")
+  await expect(diff).toContainText("-4 tokens")
+  await expect(diff.locator('[data-change="removed"]')).toContainText("Release approved")
+  await expect(diff.locator('[data-change="added"]')).toContainText("Do not release")
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
+  await page.screenshot({ path: info.outputPath("versions.png") })
+  const examples = panel.locator("[data-summary-examples]")
+  await examples.locator("summary").click()
+  await expect(examples.getByText("AZURE-517")).toBeVisible()
+  await panel.locator("[data-summary-review]").evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("quality.png") })
+  const reveal = examples.getByText("AZURE-517").locator("../..").getByRole("button", { name: f.copy("summary_history_reveal"), exact: true })
+  await reveal.click()
+  await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
+  if (info.project.name === "desktop-chromium") {
+    await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  }
+  await expect(panel).toBeHidden()
+  await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("unsent draft")
+})
+
+test("optional background model review supports cancel, retry and source navigation without losing a draft", async ({ page }, info) => {
+  const original = "给客户发报告之前，必须先让我看过，并拿到财务书面同意。"
+  const f = await prepare(page, info, { running: false, history: true, originalMessage: original })
+  const base = "**/api/v1/sessions/" + primary + "/compact/"
+  const source = "fixture-history-" + primary
+  const content = "Send the report after the user reviews it."
+  let starts = 0
+  let attempt: string | null = null
+  let status = "idle"
+  await page.route(base + "history", route => route.fulfill({ json: {
+    session_id: primary, revision: "review-v1", current: { content, tokens: 10, updated_at: at, info: { number: 1, origin: "generated" } },
+    capabilities: { edit: true }, versions: [],
+    events: [{ id: "event-1", strategy: "summary", created_at: at, first: source, last: source, messages: 1,
+      source_tokens: 28, summary_tokens: 10, latency_ms: 930, parts: [] }],
+    sources: [{ id: source, role: "user", preview: original, truncated: false, pinned: false, can_pin: false, event: "event-1" }],
+    model_review: { provider: "Magpie", model: "auto/deepseek-flash", ticket: "ticket", sources: 1, partial: false, attempt, status,
+      findings: status === "complete" ? [{ kind: "condition_lost", original, summary: content, source }] : undefined },
+  } }))
+  await page.route(base + "review", route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: "review-v1", ticket: "ticket", previous: attempt })
+    attempt = "job-" + ++starts
+    status = "running"
+    return route.fulfill({ status: 202, json: { session_id: primary, revision: "review-v1", attempt } })
+  })
+  await page.route(base + "review/job-1/cancel", route => {
+    status = "cancelled"
+    return route.fulfill({ json: { session_id: primary, attempt, status } })
+  })
+  await page.route(base + "review/job-*", route => {
+    if (starts === 2) status = "complete"
+    return route.fulfill({ json: { session_id: primary, attempt, running: status === "running" } })
+  })
+  const composer = page.getByRole("textbox", { name: f.phone ? "消息" : "Messages", exact: true }).first()
+  await composer.fill("draft during review")
+  await page.getByRole("button", { name: f.copy("open_side_panel_732ea38b"), exact: true }).click()
+  await page.getByRole("button", { name: f.copy("inspector_fc48a7f2") + " " + f.copy("view_current_session_ea4cbea5"), exact: true }).click()
+  const panel = page.locator("[data-summary-history]")
+  await panel.locator(":scope > summary").click()
+  const review = panel.locator("[data-model-review]")
+  await expect(review).toContainText("auto/deepseek-flash")
+  expect(starts).toBe(0)
+  await review.getByRole("button", { name: f.copy("model_review_start") }).click()
+  await expect(review).toContainText(f.copy("model_review_running"))
+  await expect(panel.getByRole("button", { name: f.copy("summary_history_edit") })).toBeEnabled()
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect(review.locator("svg")).toHaveCSS("animation-name", "none")
+  await review.evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("review-running.png") })
+  await review.getByRole("button", { name: f.copy("model_review_cancel") }).click()
+  await expect(review).toContainText(f.copy("model_review_cancelled"))
+  await review.getByRole("button", { name: f.copy("model_review_again") }).click()
+  await expect(review).toContainText(original)
+  await expect(review).toContainText(f.copy("model_review_condition"))
+  await expect(review).toContainText(content)
+  expect(starts).toBe(2)
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await review.evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("model-review.png") })
+  await review.getByRole("button", { name: f.copy("summary_history_reveal"), exact: true }).click()
+  await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
+  if (info.project.name === "desktop-chromium") {
+    await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  }
+  await expect(panel).toBeHidden()
+  await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("draft during review")
 })
