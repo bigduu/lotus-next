@@ -23,6 +23,9 @@ const MODEL_MAINTENANCE_TIMEOUT_MS = 310_000;
 
 // Agent Event Types (matching Rust backend)
 export type AgentEventType =
+  | "config.changed"
+  | "config.invalid"
+  | "config.recovered"
   | "token"
   | "reasoning_token"
   | "local_chat_snapshot"
@@ -391,6 +394,7 @@ export interface AgentEvent {
   session_id?: string;
   project_id?: string;
   revision?: number;
+  section?: string;
   // Goal status event: full runtime goal state (status, continuation count, eval trail).
   goal_state?: GoalState | null;
   item_id?: string;

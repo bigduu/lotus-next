@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { observeSettings } from "../config/settingsChanges";
 import type { AccountStreamHandlers, ChangeEvent } from "./AgentService";
 
 const mockState = vi.hoisted(() => ({
@@ -83,6 +84,27 @@ const capturedHandlers = (): AccountStreamHandlers =>
 
 describe("accountFeed cursor and reset lifecycle", () => {
   let store: TestStore;
+
+  it("delivers settings events and reconnects without refreshing chat lists", () => {
+    startAccountFeed();
+    const receive = vi.fn();
+    const stop = observeSettings(receive);
+    try {
+      capturedHandlers().onOpen?.();
+      capturedHandlers().onChange(change(8, { type: "config.changed", section: "memory" }));
+      capturedHandlers().onChange(change(9, { type: "config.invalid", section: "core" }));
+      capturedHandlers().onChange(change(10, { type: "config.recovered", section: "core" }));
+      expect(receive.mock.calls).toEqual([
+        [{ type: "resync" }],
+        [{ type: "config.changed", section: "memory" }],
+        [{ type: "config.invalid", section: "core" }],
+        [{ type: "config.recovered", section: "core" }],
+      ]);
+      expect(store.refreshSessionsIndex).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+  });
 
   it("routes explicit category clears only to the identified session", () => {
     startAccountFeed();

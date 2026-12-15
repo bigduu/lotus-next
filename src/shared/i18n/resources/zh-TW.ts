@@ -6,6 +6,9 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    "settings_field_conflict": "此設定已在其他地方變更。已保留草稿，請重新載入並確認。",
+    "settings_invalid_file": "設定檔無效，正在使用上次有效的設定。",
+    "settings_discard_reload": "捨棄草稿並重新載入",
     project_bound_folders: "已綁定的工作目錄（{{count}}）",
     project_work_empty_hint: "在專案對話中描述第一項任務，請助理將它加入專案看板。",
     project_work_deadline_as_of: "快照時間",

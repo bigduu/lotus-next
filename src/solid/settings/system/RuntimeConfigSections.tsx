@@ -1,5 +1,5 @@
 import { RefreshCw } from "@lucide/solid"
-import { createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from "solid-js"
 import { apiClient, getErrorMessage } from "@services/api"
 import type { BambooSubagentsConfig } from "@services/common/ServiceFactory"
 import { createUiText } from "../../shell/uiText"
@@ -8,27 +8,33 @@ import { Input } from "../../ui/input"
 import { Select } from "../../ui/select"
 import { Switch } from "../../ui/switch"
 import type { ContextManagementStrategy, SaveSystemSection, SystemBambooConfig } from "./createSystemConfig"
+import { createField } from "./draft"
 import { createSystemAction, SaveSection, SettingToggle, StatusLine, SystemSection } from "./SystemFields"
 
 type ConfigProps = { config: SystemBambooConfig; saveSection: SaveSystemSection }
 
 export function ProxySettings(props: ConfigProps) {
   const text = createUiText()
-  const [http, setHttp] = createSignal(props.config.http_proxy ?? "")
-  const [https, setHttps] = createSignal(props.config.https_proxy ?? "")
+  const http = createField(() => props.config.http_proxy ?? "")
+  const https = createField(() => props.config.https_proxy ?? "")
   const action = createSystemAction()
   return (
     <SystemSection title={text("agent_5e84ea61")}>
       <label class="block space-y-1 text-xs text-muted-foreground">
         {text("http_proxy_fe51a8c8")}
-        <Input placeholder="http://proxy.example.com:8080" value={http()} onInput={(event) => setHttp(event.currentTarget.value)} />
+        <Input placeholder="http://proxy.example.com:8080" disabled={action.busy()} value={http.value()} onInput={(event) => http.set(event.currentTarget.value)} />
       </label>
       <label class="block space-y-1 text-xs text-muted-foreground">
         {text("https_proxy_67047f31")}
-        <Input placeholder="https://proxy.example.com:8080" value={https()} onInput={(event) => setHttps(event.currentTarget.value)} />
+        <Input placeholder="https://proxy.example.com:8080" disabled={action.busy()} value={https.value()} onInput={(event) => https.set(event.currentTarget.value)} />
       </label>
-      <SaveSection action={action} onSave={() => { void action.run(async () => {
-        await props.saveSection({ http_proxy: http().trim(), https_proxy: https().trim() })
+      <SaveSection action={action} disabled={!http.dirty() && !https.dirty()} onSave={() => { void action.run(async () => {
+        await props.saveSection({
+          ...(http.dirty() && { http_proxy: http.value().trim() }),
+          ...(https.dirty() && { https_proxy: https.value().trim() }),
+        }, { http_proxy: http.base(), https_proxy: https.base() })
+        http.clear()
+        https.clear()
       }) }} />
     </SystemSection>
   )
@@ -53,6 +59,20 @@ export function ContextManagementSettings(props: ConfigProps) {
   const [persisted, setPersisted] = createSignal(initial)
   const [persistedAsyncSummary, setPersistedAsyncSummary] = createSignal(props.config.features?.async_message_summary)
   const [asyncSummary, setAsyncSummary] = createSignal(persistedAsyncSummary() === true)
+  let strategyBase = props.config.context_management
+  createEffect(() => props.config, (snapshot) => {
+    const strategy = readStrategy(snapshot)
+    if (strategy) {
+      if (selected() === persisted() || selected() === strategy) {
+        setSelected(strategy)
+        strategyBase = snapshot.context_management
+      }
+      setPersisted(strategy)
+    }
+    const enabled = snapshot.features?.async_message_summary
+    if (asyncSummary() === (persistedAsyncSummary() === true)) setAsyncSummary(enabled === true)
+    setPersistedAsyncSummary(enabled)
+  })
   const canEditAsyncSummary = () =>
     selected() === "message_summary" && persisted() === "message_summary" && typeof persistedAsyncSummary() === "boolean"
   const asyncSummaryChanged = () => canEditAsyncSummary() && asyncSummary() !== persistedAsyncSummary()
@@ -72,9 +92,10 @@ export function ContextManagementSettings(props: ConfigProps) {
       const context = strategy === "retrieval_window"
         ? { strategy, retrieval_window: { history_tool_required: true, fallback_strategy: "none" as const } }
         : { strategy }
-      const result = await props.saveSection({ context_management: context })
+      const result = await props.saveSection({ context_management: context }, { context_management: strategyBase })
       const confirmed = readStrategy(result)
       if (confirmed !== strategy) throw new Error(text(strategies.find((option) => option.value === strategy)!.unconfirmed))
+      strategyBase = result.context_management
       setPersisted(confirmed)
     }, "compact_status_strategy_saved")
   }
@@ -87,7 +108,11 @@ export function ContextManagementSettings(props: ConfigProps) {
             <input type="radio" name={groupId} value={option.value} checked={selected() === option.value} disabled={action.busy()}
               aria-labelledby={`${groupId}-${option.value}-label`} aria-describedby={`${groupId}-${option.value}-description`}
               class="mt-0.5 size-4 shrink-0" style={{ "accent-color": "var(--primary)" }}
-              onChange={() => { setSelected(option.value); action.setMessage(null) }} />
+              onChange={() => {
+                if (selected() === persisted()) strategyBase = props.config.context_management
+                setSelected(option.value)
+                action.setMessage(null)
+              }} />
             <span class="min-w-0 space-y-1">
               <span id={`${groupId}-${option.value}-label`} class="block text-sm">{text(option.label)}</span>
               <span id={`${groupId}-${option.value}-description`} class="block text-xs leading-relaxed text-muted-foreground">{text(option.description)}</span>
@@ -111,56 +136,67 @@ export function ContextManagementSettings(props: ConfigProps) {
 
 export function MemorySettings(props: ConfigProps) {
   const text = createUiText()
-  const [enabled, setEnabled] = createSignal(props.config.memory?.auto_dream_enabled ?? true)
-  const [seconds, setSeconds] = createSignal(String(props.config.memory?.auto_dream_interval_secs ?? 1800))
+  const enabled = createField(() => props.config.memory?.auto_dream_enabled)
+  const seconds = createField(() => props.config.memory?.auto_dream_interval_secs?.toString())
   const action = createSystemAction()
   const save = () => action.run(async () => {
-    const interval = Number(seconds())
+    const interval = Number(seconds.value() ?? 1800)
     if (!Number.isInteger(interval) || interval < 60) throw new Error(text("interval_must_be_an_integer_of_at_least_60_seconds_2e4fa5c6"))
-    await props.saveSection({ memory: { auto_dream_enabled: enabled(), auto_dream_interval_secs: interval } })
+    await props.saveSection({ memory: {
+      ...(enabled.dirty() && { auto_dream_enabled: enabled.value() }),
+      ...(seconds.dirty() && { auto_dream_interval_secs: interval }),
+    } }, { memory: enabled.base() !== undefined || seconds.base() !== undefined ? {
+      auto_dream_enabled: enabled.base(),
+      auto_dream_interval_secs: seconds.base() === undefined ? undefined : Number(seconds.base()),
+    } : undefined })
+    enabled.clear()
+    seconds.clear()
   })
   return (
     <SystemSection title={text("memory_7a6335b3")}>
       <SettingToggle label={text("automatic_organization_auto_dream_1e2006e6")}
-        description={text("organize_session_memory_periodically_in_the_background_95c196c4")} checked={enabled()} onChange={setEnabled} />
+        description={text("organize_session_memory_periodically_in_the_background_95c196c4")} disabled={action.busy()} checked={enabled.value() ?? true} onChange={enabled.set} />
       <label class="flex items-center justify-between gap-2 text-sm">
         {text("organization_interval_seconds_0a821075")}
-        <Input class="w-28 text-right" inputmode="numeric" placeholder="1800" value={seconds()} onInput={(event) => setSeconds(event.currentTarget.value)} />
+        <Input class="w-28 text-right" inputmode="numeric" placeholder="1800" disabled={action.busy()} value={seconds.value() ?? "1800"} onInput={(event) => seconds.set(event.currentTarget.value)} />
       </label>
-      <SaveSection action={action} onSave={() => { void save() }} />
+      <SaveSection action={action} disabled={!enabled.dirty() && !seconds.dirty()} onSave={() => { void save() }} />
     </SystemSection>
   )
 }
 
 export function SubagentSettings(props: ConfigProps) {
   const text = createUiText()
-  const [concurrency, setConcurrency] = createSignal<string>()
-  const [totalSeconds, setTotalSeconds] = createSignal<string>()
-  const [idleSeconds, setIdleSeconds] = createSignal<string>()
+  const concurrency = createField(() => String(props.config.subagents?.max_concurrent ?? ""))
+  const totalSeconds = createField(() => String(props.config.subagents?.max_total_secs ?? ""))
+  const idleSeconds = createField(() => String(props.config.subagents?.max_idle_secs ?? ""))
   const action = createSystemAction()
   const save = () => action.run(async () => {
     const patch: BambooSubagentsConfig = {}
+    const base: BambooSubagentsConfig = {}
     const edits = [
-      ["max_concurrent", concurrency(), "concurrency_must_be_an_integer_of_at_least_1_9240ee0f"],
-      ["max_total_secs", totalSeconds(), "subagent_time_limit_invalid"],
-      ["max_idle_secs", idleSeconds(), "subagent_time_limit_invalid"],
+      ["max_concurrent", concurrency, "concurrency_must_be_an_integer_of_at_least_1_9240ee0f"],
+      ["max_total_secs", totalSeconds, "subagent_time_limit_invalid"],
+      ["max_idle_secs", idleSeconds, "subagent_time_limit_invalid"],
     ] as const
-    for (const [field, draft, message] of edits) {
-      if (draft === undefined) continue
+    for (const [field, input, message] of edits) {
+      if (!input.dirty()) continue
+      const draft = input.value()
+      base[field] = input.base() ? Number(input.base()) : null
       const value = draft.trim() ? Number(draft) : null
       if (value !== null && (!Number.isSafeInteger(value) || value < 1)) throw new Error(text(message))
       if (value !== (props.config.subagents?.[field] ?? null)) patch[field] = value
     }
     if (Object.keys(patch).length) {
-      const saved = (await props.saveSection({ subagents: patch })).subagents
+      const saved = (await props.saveSection({ subagents: patch }, { subagents: base })).subagents
       const timeFields = ["max_total_secs", "max_idle_secs"] as const
       if (timeFields.some((field) => patch[field] !== undefined && (saved?.[field] ?? null) !== patch[field])) {
         throw new Error(text("subagent_time_limits_unconfirmed"))
       }
     }
-    setConcurrency(undefined)
-    setTotalSeconds(undefined)
-    setIdleSeconds(undefined)
+    concurrency.clear()
+    totalSeconds.clear()
+    idleSeconds.clear()
   })
   return (
     <SystemSection title={text("sub_agent_acd37b4c")}>
@@ -170,24 +206,24 @@ export function SubagentSettings(props: ConfigProps) {
           <div class="text-xs text-muted-foreground">{text("maximum_simultaneous_subagent_processes_leave_blank_for_c6efded8")}</div>
         </div>
         <Input class="w-24 text-right" inputmode="numeric" placeholder="8" disabled={action.busy()}
-          value={concurrency() ?? String(props.config.subagents?.max_concurrent ?? "")}
-          onInput={(event) => setConcurrency(event.currentTarget.value)} />
+          value={concurrency.value()}
+          onInput={(event) => concurrency.set(event.currentTarget.value)} />
       </label>
       <label class="flex items-center justify-between gap-2 text-sm">
         {text("subagent_total_time_seconds")}
         <Input class="w-24 text-right" inputmode="numeric" placeholder="3600" disabled={action.busy()}
-          value={totalSeconds() ?? String(props.config.subagents?.max_total_secs ?? "")}
-          onInput={(event) => setTotalSeconds(event.currentTarget.value)} />
+          value={totalSeconds.value()}
+          onInput={(event) => totalSeconds.set(event.currentTarget.value)} />
       </label>
       <label class="flex items-center justify-between gap-2 text-sm">
         {text("subagent_idle_time_seconds")}
         <Input class="w-24 text-right" inputmode="numeric" placeholder="900" disabled={action.busy()}
-          value={idleSeconds() ?? String(props.config.subagents?.max_idle_secs ?? "")}
-          onInput={(event) => setIdleSeconds(event.currentTarget.value)} />
+          value={idleSeconds.value()}
+          onInput={(event) => idleSeconds.set(event.currentTarget.value)} />
       </label>
       <p class="text-xs text-muted-foreground">{text("subagent_time_limits_defaults")}</p>
       <SaveSection action={action}
-        disabled={concurrency() === undefined && totalSeconds() === undefined && idleSeconds() === undefined}
+        disabled={!concurrency.dirty() && !totalSeconds.dirty() && !idleSeconds.dirty()}
         onSave={() => { void save() }} />
     </SystemSection>
   )
@@ -197,10 +233,10 @@ const normalizeNames = (names: string[]) => [...new Set(names.map((name) => name
 
 export function ToolSettings(props: ConfigProps) {
   const text = createUiText()
-  const initial = normalizeNames((props.config.tools?.disabled ?? []).filter((name): name is string => typeof name === "string"))
+  const edited = createField(() => props.config.tools?.disabled)
   const [available, setAvailable] = createSignal<string[]>([])
-  const [disabled, setDisabled] = createSignal(initial)
-  const [saved, setSaved] = createSignal(initial)
+  const disabled = createMemo(() => normalizeNames(edited.value() ?? []))
+  const saved = createMemo(() => normalizeNames(edited.base() ?? []))
   const [loadError, setLoadError] = createSignal<string | null>(null)
   const [loading, setLoading] = createSignal(false)
   const action = createSystemAction()
@@ -231,12 +267,12 @@ export function ToolSettings(props: ConfigProps) {
     const next = new Set(disabled())
     if (enabled) next.delete(name)
     else next.add(name)
-    setDisabled(normalizeNames([...next]))
+    edited.set(normalizeNames([...next]))
   }
   const save = () => action.run(async () => {
     const requested = disabled()
-    await props.saveSection({ tools: { disabled: requested } })
-    setSaved(requested)
+    await props.saveSection({ tools: { disabled: requested } }, { tools: { disabled: edited.base() } })
+    edited.clear()
   })
 
   return (
@@ -253,7 +289,7 @@ export function ToolSettings(props: ConfigProps) {
           <For each={names()}>{(name) => (
             <li class="flex items-center justify-between gap-2">
               <code class="truncate font-mono text-xs">{name}</code>
-              <Switch aria-label={name} checked={!selected().has(name)} onCheckedChange={(enabled) => toggle(name, enabled)} />
+              <Switch aria-label={name} disabled={action.busy()} checked={!selected().has(name)} onCheckedChange={(enabled) => toggle(name, enabled)} />
             </li>
           )}</For>
         </ul>
@@ -268,8 +304,7 @@ const fallbackMode = (value: string | undefined): FallbackMode => value === "err
 
 export function ImageHookSettings(props: ConfigProps) {
   const text = createUiText()
-  const initial = props.config.hooks?.image_fallback
-  const [state, setState] = createSignal({ enabled: initial?.enabled === true, mode: fallbackMode(initial?.mode) })
+  const state = () => ({ enabled: props.config.hooks?.image_fallback?.enabled === true, mode: fallbackMode(props.config.hooks?.image_fallback?.mode) })
   const action = createSystemAction()
   const options = createMemo(() => [
     { value: "placeholder", label: text("replace_with_placeholder_text_a3640565") },
@@ -278,13 +313,8 @@ export function ImageHookSettings(props: ConfigProps) {
   ])
   const apply = (enabled: boolean, mode: FallbackMode) => action.run(async () => {
     const previous = state()
-    setState({ enabled, mode })
-    try {
-      await props.saveSection({ hooks: { image_fallback: { enabled, mode } } })
-    } catch (error) {
-      setState(previous)
-      throw error
-    }
+    const change = enabled !== previous.enabled ? { enabled } : { mode }
+    await props.saveSection({ hooks: { image_fallback: change } })
   })
   return (
     <SystemSection title="Hooks">

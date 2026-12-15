@@ -71,7 +71,7 @@ describe("ContextManagementSettings", () => {
     expect(document.body.textContent).toContain("会先检查原始历史")
     await click(saveButton())
 
-    expect(save).toHaveBeenCalledWith({
+    expect(save.mock.calls[0]?.[0]).toEqual({
       context_management: {
         strategy: "retrieval_window",
         retrieval_window: {
@@ -106,7 +106,7 @@ describe("ContextManagementSettings", () => {
     expect(document.body.textContent).not.toContain("会先检查原始历史")
     await click(saveButton())
 
-    expect(save).toHaveBeenCalledWith({
+    expect(save.mock.calls[0]?.[0]).toEqual({
       context_management: { strategy: "message_summary" },
     })
     expect(saveButton().disabled).toBe(true)
@@ -120,7 +120,7 @@ describe("ContextManagementSettings", () => {
     await click(choice("summary"))
     await click(saveButton())
 
-    expect(save).toHaveBeenCalledWith({ context_management: { strategy: "summary" } })
+    expect(save.mock.calls[0]?.[0]).toEqual({ context_management: { strategy: "summary" } })
     expect(choice("summary").checked).toBe(true)
     expect(saveButton().disabled).toBe(true)
   })
@@ -202,6 +202,18 @@ describe("ContextManagementSettings", () => {
     expect(saveButton().disabled).toBe(false)
     expect(document.body.textContent).toContain("后端未确认摘要策略")
     expect(document.body.textContent).not.toContain("已保存")
+  })
+
+  it("follows external strategies until edited and saves against the original selection", async () => {
+    const save = vi.fn(async (patch: SystemBambooConfig) => patch)
+    const update = await mount({}, save)
+    await settle(() => update({ context_management: { strategy: "message_summary" } }))
+    expect(choice("message_summary").checked).toBe(true)
+    await click(choice("retrieval_window"))
+    await settle(() => update({ context_management: { strategy: "summary" } }))
+    expect(choice("retrieval_window").checked).toBe(true)
+    await click(saveButton())
+    expect(save).toHaveBeenCalledWith(expect.anything(), { context_management: { strategy: "message_summary" } })
   })
 
   it("preserves an unsaved choice when another settings section refreshes the shared config", async () => {

@@ -14,6 +14,7 @@
  * session still flows through the per-session `agent.<sid>` channel
  * (`agentSubscriptionRunner`); this feed is the cross-session sync channel.
  */
+import { publishSettingsChange } from "../config/settingsChanges";
 import { AgentClient, readTaskListDelta, type ChangeEvent, type FeedSubscription } from "./AgentService";
 import { isFeedOpen, onReconnected } from "./v2Stream";
 import { stopAllBackgroundShellObservations, stopObservingBackgroundShells } from "./backgroundShellObservation";
@@ -142,6 +143,10 @@ const OPEN_SESSION_RECONCILE_TYPES = new Set<string>([
 
 const applyChange = (change: ChangeEvent, delivery?: "live"): void => {
   const { event } = change;
+  if (event.type === "config.changed" || event.type === "config.invalid" || event.type === "config.recovered") {
+    publishSettingsChange({ type: event.type, section: event.section });
+    return;
+  }
   const store = appStore.getState();
   const sessionId = change.session_id ?? event.session_id;
 
@@ -283,6 +288,7 @@ export const startAccountFeed = (): void => {
   feedSubscription = client.subscribeToAccountStream(
     {
       onOpen: () => {
+        publishSettingsChange({ type: "resync" });
         appStore.getState().setAgentAvailability(true);
       },
       onError: () => {
@@ -291,6 +297,7 @@ export const startAccountFeed = (): void => {
         appStore.getState().setAgentAvailability(false);
       },
       onReset: () => {
+        publishSettingsChange({ type: "resync" });
         // Cursor predated the retained window. Clear durable progress first,
         // cancel any stale trailing refresh, then force one authoritative list
         // fetch instead of entering the ordinary throttled refresh path.

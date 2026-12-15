@@ -337,28 +337,17 @@ export class SettingsService {
 
   // ── Env Vars ────────────────────────────────────────────────────
 
-  /**
-   * Read one typed configuration section with its CAS revision.
-   *
-   * The section endpoints are used instead of `POST /bamboo/config` because a
-   * whole-config write rewrites unrelated section files, including
-   * `model_limits.json` when the patch omits `model_limits`.
-   */
+  /** Read the current validated section, including its health. */
   async getTypedSection<T>(section: string): Promise<TypedSectionEnvelope<T>> {
     return apiClient.get<TypedSectionEnvelope<T>>(
       `/bamboo/config/sections/${encodeURIComponent(section)}`,
     );
   }
 
-  /** Persist one typed section, guarded by the revision that was read. */
-  async putTypedSection<T>(
-    section: string,
-    data: T,
-    expectedRevision: number,
-  ): Promise<TypedSectionEnvelope<T>> {
-    return apiClient.put<TypedSectionEnvelope<T>>(
-      `/bamboo/config/sections/${encodeURIComponent(section)}`,
-      { expected_revision: expectedRevision, data },
+  /** The base contains the original values of the edited fields only. */
+  async patchTypedSection<T>(section: string, base: unknown, changes: unknown): Promise<TypedSectionEnvelope<T>> {
+    return apiClient.patch<TypedSectionEnvelope<T>>(
+      `/bamboo/config/sections/${encodeURIComponent(section)}`, { base, changes },
     );
   }
 

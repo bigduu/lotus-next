@@ -6,6 +6,9 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "settings_field_conflict": "यह सेटिंग कहीं और बदली गई है। आपका ड्राफ़्ट सुरक्षित है। फिर से लोड करके जाँचें।",
+    "settings_invalid_file": "कॉन्फ़िगरेशन फ़ाइल अमान्य है। पिछली मान्य सेटिंग इस्तेमाल हो रही हैं।",
+    "settings_discard_reload": "ड्राफ़्ट हटाकर फिर से लोड करें",
     project_bound_folders: "जोड़े गए कार्य फ़ोल्डर ({{count}})",
     project_work_empty_hint: "प्रोजेक्ट की चैट में अपना पहला काम बताएँ और सहायक से उसे इस बोर्ड पर जोड़ने के लिए कहें।",
     project_work_deadline_as_of: "स्नैपशॉट का समय",

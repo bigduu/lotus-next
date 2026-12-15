@@ -6,6 +6,9 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "settings_field_conflict": "Ce réglage a été modifié ailleurs. Votre brouillon est conservé. Rechargez et vérifiez.",
+    "settings_invalid_file": "Fichier de configuration invalide. Les derniers réglages valides restent actifs.",
+    "settings_discard_reload": "Abandonner les brouillons et recharger",
     project_bound_folders: "Dossiers associés ({{count}})",
     project_work_empty_hint: "Décrivez une première tâche dans une discussion du projet et demandez à l’assistant de l’ajouter au tableau.",
     project_work_deadline_as_of: "Heure de l’instantané",

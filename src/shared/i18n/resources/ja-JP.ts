@@ -6,6 +6,9 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "settings_field_conflict": "同じ設定が別の場所で変更されました。下書きは保持されています。再読み込みして確認してください。",
+    "settings_invalid_file": "設定ファイルが無効です。直前の有効な設定を使用しています。",
+    "settings_discard_reload": "下書きを破棄して再読み込み",
     project_bound_folders: "関連付けた作業ディレクトリ（{{count}}）",
     project_work_empty_hint: "プロジェクトのチャットで最初のタスクを説明し、ボードへの追加を依頼してください。",
     project_work_deadline_as_of: "スナップショットの時刻",
