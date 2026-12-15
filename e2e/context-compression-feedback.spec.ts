@@ -26,7 +26,8 @@ function session(id: string, title: string, running: boolean) {
   }
 }
 
-async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks, compactionStatus, history = false }: {
+async function prepare(page: Page, info: TestInfo, { multipleSessions = false, running = true, tasks, compactionStatus, history = false, originalMessage }: {
+  originalMessage?: string
   history?: boolean
   compactionStatus?: () => Promise<object>
   multipleSessions?: boolean
@@ -104,7 +105,7 @@ async function prepare(page: Page, info: TestInfo, { multipleSessions = false, r
       `/api/v1/history/${id}`, `/api/v1/task/${id}`, `/api/v1/respond/${id}/pending`, `/api/v1/actors/${id}/snapshot`,
     ].includes(path))?.id
     if (id && path === `/api/v1/history/${id}`) return route.fulfill({ json: { session_id: id, messages: [
-      { id: `fixture-history-${id}`, role: "user", content: "Synthetic context feedback acceptance", created_at: at },
+      { id: `fixture-history-${id}`, role: "user", content: originalMessage ?? "Synthetic context feedback acceptance", created_at: at },
     ] } })
     if (id && path === `/api/v1/task/${id}`) return route.fulfill({ json: tasks?.get(id) ?? { session_id: id, items: [] } })
     if (id && path === `/api/v1/respond/${id}/pending`) return route.fulfill({ json: { has_pending_question: false } })
@@ -975,4 +976,68 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
   if (!f.phone) await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
   await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("unsent draft")
+})
+
+test("optional background model review supports cancel, retry and source navigation without losing a draft", async ({ page }, info) => {
+  const original = "给客户发报告之前，必须先让我看过，并拿到财务书面同意。"
+  const f = await prepare(page, info, { running: false, history: true, originalMessage: original })
+  const base = "**/api/v1/sessions/" + primary + "/compact/"
+  const source = "fixture-history-" + primary
+  const content = "Send the report after the user reviews it."
+  let starts = 0
+  let attempt: string | null = null
+  let status = "idle"
+  await page.route(base + "history", route => route.fulfill({ json: {
+    session_id: primary, revision: "review-v1", current: { content, tokens: 10, updated_at: at, info: { number: 1, origin: "generated" } },
+    capabilities: { edit: true }, versions: [],
+    events: [{ id: "event-1", strategy: "summary", created_at: at, first: source, last: source, messages: 1,
+      source_tokens: 28, summary_tokens: 10, latency_ms: 930, parts: [] }],
+    sources: [{ id: source, role: "user", preview: original, truncated: false, pinned: false, can_pin: false, event: "event-1" }],
+    model_review: { provider: "Magpie", model: "auto/deepseek-flash", ticket: "ticket", sources: 1, partial: false, attempt, status,
+      findings: status === "complete" ? [{ kind: "condition_lost", original, summary: content, source }] : undefined },
+  } }))
+  await page.route(base + "review", route => {
+    expect(route.request().postDataJSON()).toEqual({ revision: "review-v1", ticket: "ticket", previous: attempt })
+    attempt = "job-" + ++starts
+    status = "running"
+    return route.fulfill({ status: 202, json: { session_id: primary, revision: "review-v1", attempt } })
+  })
+  await page.route(base + "review/job-1/cancel", route => {
+    status = "cancelled"
+    return route.fulfill({ json: { session_id: primary, attempt, status } })
+  })
+  await page.route(base + "review/job-*", route => {
+    if (starts === 2) status = "complete"
+    return route.fulfill({ json: { session_id: primary, attempt, running: status === "running" } })
+  })
+  const composer = page.getByRole("textbox", { name: f.phone ? "消息" : "Messages", exact: true }).first()
+  await composer.fill("draft during review")
+  await page.getByRole("button", { name: f.copy("open_side_panel_732ea38b"), exact: true }).click()
+  await page.getByRole("button", { name: f.copy("inspector_fc48a7f2") + " " + f.copy("view_current_session_ea4cbea5"), exact: true }).click()
+  const panel = page.locator("[data-summary-history]")
+  await panel.locator(":scope > summary").click()
+  const review = panel.locator("[data-model-review]")
+  await expect(review).toContainText("auto/deepseek-flash")
+  expect(starts).toBe(0)
+  await review.getByRole("button", { name: f.copy("model_review_start") }).click()
+  await expect(review).toContainText(f.copy("model_review_running"))
+  await expect(panel.getByRole("button", { name: f.copy("summary_history_edit") })).toBeEnabled()
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect(review.locator("svg")).toHaveCSS("animation-name", "none")
+  await review.evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("review-running.png") })
+  await review.getByRole("button", { name: f.copy("model_review_cancel") }).click()
+  await expect(review).toContainText(f.copy("model_review_cancelled"))
+  await review.getByRole("button", { name: f.copy("model_review_again") }).click()
+  await expect(review).toContainText(original)
+  await expect(review).toContainText(f.copy("model_review_condition"))
+  await expect(review).toContainText(content)
+  expect(starts).toBe(2)
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await review.evaluate(el => el.scrollIntoView({ block: "center" }))
+  await page.screenshot({ path: info.outputPath("model-review.png") })
+  await review.getByRole("button", { name: f.copy("summary_history_reveal"), exact: true }).click()
+  await expect(page.locator('[data-message-row="fixture-history-' + primary + '"]')).toBeFocused()
+  if (!f.phone) await page.getByRole("button", { name: f.copy("collapse_workbench_739b282d"), exact: true }).click()
+  await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("draft during review")
 })

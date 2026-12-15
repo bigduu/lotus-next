@@ -266,7 +266,34 @@ export interface CurrentSummaryReview {
   }>;
 }
 
+const modelKinds = ["goal_missing", "condition_lost", "meaning_changed", "withdrawal_ignored", "completion_overstated"] as const;
+export interface ModelReviewState {
+  provider: string;
+  model: string;
+  ticket: string;
+  sources: number;
+  partial: boolean;
+  attempt: string | null;
+  status: "idle" | "running" | "cancelled" | "failed" | "complete";
+  reason?: "provider" | "invalid" | "incomplete" | "timed_out";
+  findings?: Array<{ kind: typeof modelKinds[number]; source: string; original: string; summary: string | null }>;
+}
+
+function validModelReview(r: ModelReviewState, content?: string) {
+  const string = (v: unknown) => typeof v === "string" && v.trim().length > 0;
+  const quote = (v: string) => string(v) && [...v].length >= 2 && [...v].length <= 180;
+  if (!content || ![r.provider, r.model, r.ticket].every(string)
+    || !Number.isInteger(r.sources) || r.sources < 1 || r.sources > 32 || typeof r.partial !== "boolean"
+    || (r.status === "idle" ? r.attempt !== null : !string(r.attempt))) return false;
+  if (r.status === "failed" ? !["provider", "invalid", "incomplete", "timed_out"].includes(r.reason ?? "") : r.reason !== undefined) return false;
+  if (r.status !== "complete") return ["idle", "running", "cancelled", "failed"].includes(r.status) && r.findings === undefined;
+  return Array.isArray(r.findings) && r.findings.length <= 6 && r.findings.every(f =>
+    modelKinds.includes(f?.kind) && string(f.source) && quote(f.original)
+    && (f.summary === null ? ["goal_missing", "condition_lost"].includes(f.kind) : quote(f.summary) && content.includes(f.summary)));
+}
+
 export interface CompactionHistory {
+  model_review?: ModelReviewState | null;
   review?: CurrentSummaryReview | null;
   session_id: string;
   revision: string;
@@ -325,6 +352,9 @@ function readHistory(value: unknown, id: string): CompactionHistory {
       && e.parts.every(p => [p?.key, p?.first, p?.last].every(string) && nonnegativeFinite(p.tokens) && typeof p.reused === "boolean"))
     && Array.isArray(data.sources) && data.sources.every(s => string(s?.id) && string(s.preview) && string(s.event)
       && ["user", "assistant"].includes(s.role) && [s.pinned, s.can_pin, s.truncated].every(v => typeof v === "boolean"))) {
+    if (data.model_review != null && !validModelReview(data.model_review, data.current?.content)) {
+      return { ...data, model_review: null };
+    }
     return data;
   }
   throw new Error("Invalid compaction history");
@@ -2049,6 +2079,33 @@ export class AgentClient {
       cache: "no-store", signal,
     });
     return readHistory(raw, sessionId);
+  }
+
+  async startSummaryReview(sessionId: string, revision: string, review: ModelReviewState): Promise<void> {
+    const result = await apiClient.postOnce<{ session_id: string; revision: string; attempt: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/review`, { revision, ticket: review.ticket, previous: review.attempt },
+    );
+    if (result?.session_id !== sessionId || result.revision !== revision || typeof result.attempt !== "string"
+      || !result.attempt.trim() || result.attempt === review.attempt) throw new Error("Invalid review receipt");
+  }
+
+  async summaryReviewRunning(sessionId: string, attempt: string, signal: AbortSignal): Promise<boolean> {
+    const result = await apiClient.getOnce<{ session_id: string; attempt: string; running: boolean }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/review/${encodeURIComponent(attempt)}`, { cache: "no-store", signal },
+    );
+    if (result?.session_id !== sessionId || result.attempt !== attempt || typeof result.running !== "boolean") {
+      throw new Error("Invalid review status");
+    }
+    return result.running;
+  }
+
+  async cancelSummaryReview(sessionId: string, attempt: string): Promise<void> {
+    const result = await apiClient.postOnce<{ session_id: string; attempt: string; status: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/review/${encodeURIComponent(attempt)}/cancel`, undefined,
+    );
+    if (result?.session_id !== sessionId || result.attempt !== attempt || result.status !== "cancelled") {
+      throw new Error("Invalid review cancellation");
+    }
   }
 
   async changeCompactionHistory(sessionId: string, revision: string, action: HistoryChange): Promise<void> {

@@ -141,3 +141,38 @@ it("validates the review against its exact summary and distinguishes task IDs fr
     await expect(agentClient.getCompactionHistory(sessionId, signal)).rejects.toThrow(/history/)
   }
 })
+
+it("binds model requests and cancellation to the displayed route, revision and attempt", async () => {
+  const review = { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false, status: "failed" as const, attempt: "old" }
+  const signal = new AbortController().signal
+  const receipt = { session_id: sessionId, revision: "v2", attempt: "job/2" }
+  mock.postOnce.mockResolvedValueOnce(receipt).mockResolvedValueOnce({ ...receipt, status: "cancelled" })
+    .mockResolvedValueOnce({ ...receipt, revision: "old" })
+  mock.getOnce.mockResolvedValueOnce({ ...receipt, running: false }).mockResolvedValueOnce({ ...receipt, running: true, attempt: "other" })
+  await agentClient.startSummaryReview(sessionId, "v2", review)
+  expect(mock.postOnce).toHaveBeenCalledExactlyOnceWith("sessions/fixture%2Fsession/compact/review", {
+    revision: "v2", ticket: "t", previous: "old",
+  })
+  await expect(agentClient.summaryReviewRunning(sessionId, receipt.attempt, signal)).resolves.toBe(false)
+  expect(mock.getOnce).toHaveBeenCalledExactlyOnceWith("sessions/fixture%2Fsession/compact/review/job%2F2", { signal, cache: "no-store" })
+  await expect(agentClient.summaryReviewRunning(sessionId, receipt.attempt, signal)).rejects.toThrow(/status/)
+  await agentClient.cancelSummaryReview(sessionId, receipt.attempt)
+  expect(mock.postOnce).toHaveBeenLastCalledWith("sessions/fixture%2Fsession/compact/review/job%2F2/cancel", undefined)
+  await expect(agentClient.startSummaryReview(sessionId, "v2", review)).rejects.toThrow(/receipt/)
+  expect(mock.postOnce).toHaveBeenCalledTimes(3)
+})
+
+it("omits only the optional review on a bad quote, impossible scope or malformed status", async () => {
+  const signal = new AbortController().signal
+  const finding = { kind: "meaning_changed", source: "msg", original: "wait", summary: "ship" }
+  const review = { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false, status: "complete", attempt: "a", findings: [finding] }
+  const current = { content: "ship now", tokens: 2, updated_at: "2026-10-12T12:03:00Z" }
+  const history = { session_id: sessionId, revision: "r", current, events: [], versions: [], sources: [], capabilities: {} }
+  mock.getOnce.mockResolvedValueOnce({ ...history, model_review: review })
+  expect((await agentClient.getCompactionHistory(sessionId, signal)).model_review).toEqual(review)
+  for (const patch of [{ sources: 33 }, { status: "running" }, { attempt: null }, { status: "unknown" },
+    { findings: [{ ...finding, summary: null }] }, { findings: [{ ...finding, summary: "invented" }] }]) {
+    mock.getOnce.mockResolvedValueOnce({ ...history, model_review: { ...review, ...patch } })
+    await expect(agentClient.getCompactionHistory(sessionId, signal)).resolves.toEqual({ ...history, model_review: null })
+  }
+})

@@ -6,6 +6,7 @@ import { tokenBudgetRevision } from "@shared/store/appStore/slices/tokenBudgetSl
 import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
 import { createExternalSnapshot } from "../../chat/snapshots"
 import { createUiLocale, createUiText } from "../../shell/uiText"
+import { ModelReview } from "./ModelReview"
 import { SemanticReview } from "./SemanticReview"
 import { EarlierVersion, SummaryReview, VersionLabel } from "./SummaryReview"
 import { Button } from "../../ui/button"
@@ -127,6 +128,10 @@ function HistoryBody(props: Props) {
             <p class="max-h-48 overflow-auto whitespace-pre-wrap select-text">{current().content}</p>
             <Show when={!loading() && !failed() && data().review}>{review =>
               <SemanticReview report={review()} content={current().content} disabled={saving()}
+                reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
+            }</Show>
+            <Show when={!locked() && data().model_review} keyed>{review =>
+              <ModelReview sessionId={props.sessionId} revision={data().revision} review={review} reload={reload}
                 reveal={props.onRevealSource ? id => props.onRevealSource?.(props.sessionId, id) : undefined} />
             }</Show>
             <Show when={data().capabilities.edit}>

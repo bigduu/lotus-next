@@ -173,3 +173,62 @@ it("distinguishes no eligible evidence from a clean review and hides stale resul
   await visible("无法确认最新状态")
   expect(host.querySelector("[data-semantic-review]")).toBeNull()
 })
+
+it("never starts a review on read or retries an uncertain request on refresh", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const model = { provider: "demo", model: "m", ticket: "t", sources: 1, partial: true, attempt: null, status: "idle" as const }
+  const read = vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValue({ ...history("a"), model_review: model })
+  const start = vi.spyOn(agentClient, "startSummaryReview").mockRejectedValue(new Error("uncertain"))
+  mount()
+  open()
+  await visible("用模型复核")
+  expect(start).not.toHaveBeenCalled()
+  const button = () => host.querySelector<HTMLButtonElement>("[data-model-review] button")!
+  button().click()
+  await visible("无法确认复核状态")
+  expect(start).toHaveBeenCalledWith("a", "rev-a", model)
+  read.mockResolvedValueOnce({ ...history("a"), model_review: { ...model, status: "failed", reason: "invalid", attempt: "j" } })
+  button().click()
+  await visible("无法核实模型")
+  expect(start).toHaveBeenCalledOnce()
+})
+
+it("stops polling a model review when navigating and discards late receipt state", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const model = { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false, status: "running" as const, attempt: "job" }
+  const read = vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValueOnce({ ...history("a"), model_review: model })
+    .mockResolvedValue(history("b"))
+  let resolve!: (active: boolean) => void
+  const poll = vi.spyOn(agentClient, "summaryReviewRunning").mockImplementation(() => new Promise(done => { resolve = done }))
+  const select = mount()
+  open()
+  await visible("正在后台复核")
+  await vi.waitFor(() => expect(poll).toHaveBeenCalledOnce(), { timeout: 3000 })
+  select("b")
+  await visible("summary-b")
+  expect(poll.mock.calls[0][2].aborted).toBe(true)
+  resolve(false)
+  await Promise.resolve()
+  flush()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(host.querySelector("[data-model-review]")).toBeNull()
+})
+
+it("renders only the checked passages, opens the correct source and hides results during edits", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const reveal = vi.fn()
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValue({ ...history("a"), model_review: {
+    provider: "demo", model: "m", ticket: "t", sources: 2, partial: false, status: "complete", attempt: "job",
+    findings: [{ kind: "condition_lost", source: "source-id", original: "Keep a copy.", summary: null }],
+  } })
+  mount(reveal)
+  open()
+  await visible("Keep a copy.")
+  expect(host.textContent).toContain("未找到对应表述")
+  const button = (name: string) => Array.from(host.querySelectorAll("button")).find(node => node.textContent === name)!
+  button("查看原消息").click()
+  expect(reveal).toHaveBeenCalledWith("a", "source-id")
+  button("修正摘要").click()
+  flush()
+  expect(host.querySelector("[data-model-review]")).toBeNull()
+})
