@@ -19,10 +19,12 @@ const errors = {
 } as const
 
 export function ModelReview(props: {
-  sessionId: string; revision: string; review: ModelReviewState; reload: () => void; reveal?: (id: string) => void
+  chatRunning: boolean
+  busy: boolean
+  submit: () => Promise<void>
+  sessionId: string; review: ModelReviewState; reload: () => void; reveal?: (id: string) => void
 }) {
   const text = createUiText()
-  const [busy, setBusy] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
   const running = () => props.review.status === "running"
   const visit = new AbortController()
@@ -36,11 +38,11 @@ export function ModelReview(props: {
     async function poll(id: string) {
       try {
         const active = await agentClient.summaryReviewRunning(props.sessionId, id, read.signal)
-        if (read.signal.aborted || busy()) return
+        if (read.signal.aborted || props.busy) return
         if (active) timer = setTimeout(() => void poll(id), 1500)
         else props.reload()
       } catch {
-        if (!read.signal.aborted && !busy()) setFailed(true)
+        if (!read.signal.aborted && !props.busy) setFailed(true)
       }
     }
     timer = setTimeout(() => void poll(attempt), 1200)
@@ -51,41 +53,36 @@ export function ModelReview(props: {
   })
 
   async function act() {
-    if (busy() || failed()) return
-    setBusy(true)
+    if (visit.signal.aborted || props.busy || failed()) return
     try {
-      if (running() && props.review.attempt) await agentClient.cancelSummaryReview(props.sessionId, props.review.attempt)
-      else await agentClient.startSummaryReview(props.sessionId, props.revision, props.review)
-      if (!visit.signal.aborted) props.reload()
+      await props.submit()
     } catch {
-      if (!visit.signal.aborted) {
-        setBusy(false)
-        setFailed(true)
-      }
+      if (!visit.signal.aborted) setFailed(true)
     }
   }
 
-  return <section data-model-review="" class="space-y-2 rounded-md border p-3">
+  const findings = () => !failed() && !props.busy ? props.review.findings : undefined
+  const controls = () => <section data-model-review="" class="space-y-2 rounded-md border p-3">
     <div class="font-medium">{text("model_review_title")}</div>
     <div class="select-text">{props.review.provider} · {props.review.model}</div>
     <p class="text-muted-foreground">{text("model_review_scope", { count: props.review.sources })}</p>
     <Show when={props.review.partial}><p>{text("model_review_partial")}</p></Show>
     <div role="status" class="space-y-1">
       <Show when={failed()} fallback={<>
-        <Show when={running() || busy()}>
+        <Show when={running() || props.busy}>
           <div class="flex items-center gap-2">
             <LoaderCircle class="size-4 shrink-0 motion-safe:animate-spin" aria-hidden="true" />
-            {text(busy() ? "model_review_updating" : "model_review_running")}
+            {text(props.busy ? "model_review_updating" : "model_review_running")}
           </div>
         </Show>
         <Show when={props.review.reason}>{reason => <p>{text(errors[reason()])}</p>}</Show>
         <Show when={props.review.status === "cancelled"}>{text("model_review_cancelled")}</Show>
-        <Show when={props.review.findings}>{items =>
+        <Show when={findings()}>{items =>
           items().length ? text("model_review_flags", { count: items().length }) : text("model_review_clear")
         }</Show>
       </>}>{text("model_review_unknown")}</Show>
     </div>
-    <For each={props.review.findings}>{item =>
+    <For each={findings()}>{item =>
       <div class="space-y-1 rounded bg-muted p-2">
         <div class="font-medium">{text(kinds[item.kind])}</div>
         <div class="text-muted-foreground">{text("model_review_original")}</div>
@@ -98,9 +95,17 @@ export function ModelReview(props: {
       </div>
     }</For>
     <Show when={!failed()} fallback={<Button variant="outline" size="sm" onClick={props.reload}>{text("refresh_aee88743")}</Button>}>
-      <Button variant="outline" size="sm" disabled={busy()} onClick={() => void act()}>
+      <Button variant="outline" size="sm" disabled={props.busy} onClick={() => void act()}>
         {text(running() ? "model_review_cancel" : props.review.status === "idle" ? "model_review_start" : "model_review_again")}
       </Button>
     </Show>
   </section>
+
+  // Keep the attempt and pending receipts alive while chat runs. Only an
+  // accepted running attempt may expose controls until history refreshes.
+  const status = () => props.busy ? text("model_review_updating") : failed() ? text("model_review_unknown")
+    : props.review.status === "cancelled" ? text("model_review_cancelled") : null
+  return <Show when={!props.chatRunning || running()} fallback={
+    <Show when={status()}>{message => <p role="status">{message()}</p>}</Show>
+  }>{controls()}</Show>
 }

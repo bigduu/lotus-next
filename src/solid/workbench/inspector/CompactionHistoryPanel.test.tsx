@@ -22,10 +22,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function mount(reveal?: (id: string, message: string) => void) {
+function mount(reveal?: (id: string, message: string) => void, running = () => false) {
   const [id, select] = createSignal("a")
   document.body.append(host)
-  dispose = render(() => <CompactionHistoryPanel sessionId={id()} running={false} onRevealSource={reveal} />, host)
+  dispose = render(() => <CompactionHistoryPanel sessionId={id()} running={running()} onRevealSource={reveal} />, host)
   flush()
   return select
 }
@@ -194,6 +194,116 @@ it("never starts a review on read or retries an uncertain request on refresh", a
   button().click()
   await visible("无法核实模型")
   expect(start).toHaveBeenCalledOnce()
+})
+
+it("follows an accepted start receipt even when chat starts before the response", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const [running, setRunning] = createSignal(false)
+  const model = { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false }
+  vi.spyOn(agentClient, "getCompactionHistory")
+    .mockResolvedValueOnce({ ...history("a"), model_review: { ...model, status: "idle", attempt: null } })
+    .mockResolvedValue({ ...history("a"), model_review: { ...model, status: "running", attempt: "accepted" } })
+  let accept!: () => void
+  const start = vi.spyOn(agentClient, "startSummaryReview").mockImplementation(() => new Promise(done => { accept = done }))
+  mount(undefined, running)
+  open()
+  await visible("用模型复核")
+  host.querySelector<HTMLButtonElement>("[data-model-review] button")!.click()
+  setRunning(true)
+  flush()
+  expect(host.textContent).not.toContain("用模型复核")
+  accept()
+  await visible("取消复核")
+  expect(start).toHaveBeenCalledOnce()
+})
+
+it("keeps the accepted attempt and its poll when chat starts, then cancels only once", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const [running, setRunning] = createSignal(false)
+  const model = { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false, status: "running" as const, attempt: "job" }
+  const read = vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValueOnce({ ...history("a"), model_review: model })
+    .mockResolvedValue({ ...history("a"), model_review: { ...model, status: "cancelled" } })
+  const poll = vi.spyOn(agentClient, "summaryReviewRunning").mockImplementation(() => new Promise(() => {}))
+  const start = vi.spyOn(agentClient, "startSummaryReview")
+  const cancel = vi.spyOn(agentClient, "cancelSummaryReview").mockResolvedValue()
+  mount(undefined, running)
+  open()
+  await visible("正在后台复核")
+  await vi.waitFor(() => expect(poll).toHaveBeenCalledOnce(), { timeout: 3000 })
+  setRunning(true)
+  flush()
+  expect(poll.mock.calls[0][2].aborted).toBe(false)
+  const button = host.querySelector<HTMLButtonElement>("[data-model-review] button")!
+  expect(button.textContent).toBe("取消复核")
+  button.click()
+  button.click()
+  await visible("已取消本次复核")
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(cancel).toHaveBeenCalledExactlyOnceWith("a", "job")
+  expect(start).not.toHaveBeenCalled()
+  expect(host.textContent).not.toContain("重新复核")
+})
+
+it.each(["chat ends", "history reopens"])("waits for a pending cancellation before reading again when %s", async scenario => {
+  setBackendFeatures(["session_compaction_history"])
+  const [running, setRunning] = createSignal(true)
+  let finish!: () => void
+  let cancelled = false
+  const cancel = vi.spyOn(agentClient, "cancelSummaryReview").mockImplementation(() => new Promise<void>(resolve => {
+    finish = () => { cancelled = true; resolve() }
+  }))
+  const read = vi.spyOn(agentClient, "getCompactionHistory").mockImplementation(async () => ({
+    ...history("a"), model_review: { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false,
+      status: cancelled ? "cancelled" : "running", attempt: "job" },
+  }))
+  mount(undefined, running)
+  open()
+  await visible("取消复核")
+  const button = () => host.querySelector<HTMLButtonElement>("[data-model-review] button")
+  button()!.click()
+  flush()
+  const refresh = Array.from(host.querySelectorAll("button")).find(node => node.textContent === "刷新")!
+  expect(refresh.disabled).toBe(true)
+  refresh.click()
+  if (scenario === "chat ends") {
+    setRunning(false)
+    flush()
+  } else {
+    const details = host.querySelector("details")!
+    details.open = false
+    details.dispatchEvent(new Event("toggle"))
+    flush()
+    open()
+  }
+  await Promise.resolve()
+  flush()
+  expect(read).toHaveBeenCalledOnce()
+  button()?.click()
+  expect(cancel).toHaveBeenCalledExactlyOnceWith("a", "job")
+  finish()
+  await visible("已取消本次复核")
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it("hides idle actions and old model findings during chat until history is refreshed", async () => {
+  setBackendFeatures(["session_compaction_history"])
+  const [running, setRunning] = createSignal(false)
+  const model = { provider: "demo", model: "m", ticket: "t", sources: 1, partial: false }
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValueOnce({ ...history("a"), model_review: {
+    ...model, status: "complete", attempt: "old", findings: [{ kind: "goal_missing", original: "Old quote", source: "s", summary: null }],
+  } }).mockResolvedValue({ ...history("a"), model_review: { ...model, status: "idle", attempt: null } })
+  mount(undefined, running)
+  open()
+  await visible("Old quote")
+  setRunning(true)
+  flush()
+  expect(host.querySelector("[data-model-review]")).toBeNull()
+  setRunning(false)
+  await visible("用模型复核")
+  expect(host.textContent).not.toContain("Old quote")
+  setRunning(true)
+  flush()
+  expect(host.querySelector("[data-model-review]")).toBeNull()
 })
 
 it("stops polling a model review when navigating and discards late receipt state", async () => {
