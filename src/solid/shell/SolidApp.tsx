@@ -43,7 +43,8 @@ import { useBambooCapabilities } from "../bootstrap/Root"
 import type { SideChatTurn } from "@services/chat/sideChat"
 import type { WorkflowRunSnapshot } from "@services/workflow/workflowRuns"
 import type { PendingSideChatIntent, SideChatIntent } from "@/lib/sideChatIntent"
-import { FileReviewContext } from "../chat/history/fileReviewContext"
+import type { PreviewRequest } from "@services/workspace/preview"
+import { FileReviewContext, FilePreviewContext } from "../chat/history/fileReviewContext"
 import { ChatViewport } from "../chat/ChatViewport"
 import type { HistoryRevealRequest } from "../chat/history/createHistoryReveal"
 import type { MessageNotice } from "../chat/message-actions/createMessageActions"
@@ -135,6 +136,7 @@ const DiscussionManagementDialog = lazy(() => import("./DiscussionManagementDial
 const DiscussionDialog = lazy(() => import("./DiscussionDialog"), { export: "DiscussionDialog" })
 const DiscussionChannel = lazy(() => import("./DiscussionChannel"), { export: "DiscussionChannel" })
 const RightWorkbench = lazy(() => import("../workbench/RightWorkbench"), { export: "RightWorkbench" })
+const FilePreview = lazy(() => import("../workbench/preview/FilePreview"), { export: "FilePreview" })
 const ReviewPane = lazy(() => import("../workbench/ReviewPane"), { export: "ReviewPane" })
 const ProjectEditDialog = lazy(() => import("../workspace/project-edit/ProjectEditDialog"), { export: "ProjectEditDialog" })
 const CommandPalette = lazy(() => import("./CommandPalette"), { export: "CommandPalette" })
@@ -551,7 +553,33 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const visibleWorkbenchTools = () => workbenchState().tools.filter((tab) =>
     (tab !== "side-chat" || sideChatScope() !== null) && (tab !== "work" || supervisorWorkEnabled()),
   )
+  // A preview belongs to one visit. Leave the persisted tabs and their drafts intact.
+  const [preview, setPreview] = createSignal<{ visit: ReturnType<typeof sessionView>; request: PreviewRequest }>()
+  const currentPreview = () => {
+    const value = preview()
+    const session = chat.currentChat
+    if (!value || value.visit !== sessionView() || !session || session.id !== value.request.session ||
+        session.createdAtExact !== value.request.birth || session.config.workspacePath !== value.request.workspace ||
+        session.config.projectId !== value.request.project) return undefined
+    return value.request
+  }
+  createEffect(currentPreview, current => { if (!current) setPreview(undefined) })
+  const closePreview = () => setPreview(undefined)
+  const showFile = (visit: ReturnType<typeof sessionView>, path: string) => {
+    const session = chat.currentChat
+    if (visit !== sessionView() || !session || session.id !== visit.id) return
+    setFocusVisit(undefined)
+    setEnvironmentHandoff(undefined)
+    setPreview({ visit, request: {
+      session: session.id, birth: session.createdAtExact, path, workspace: session.config.workspacePath,
+      project: session.config.projectId, supported: props.ownerAccess && capabilities.includes("sessions.file_preview.v1"),
+    } })
+  }
+  const renderPreview = () => <Show when={currentPreview()} keyed>{request =>
+    <FilePreview request={request} close={closePreview} />
+  }</Show>
   const visibleWorkbenchTab = () => {
+    if (currentPreview()) return null
     const tab = workbenchState().tab
     if (tab === "browser") return browserEnabled() ? tab : null
     return tab && visibleWorkbenchTools().includes(tab) ? tab : null
@@ -560,6 +588,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const visit = workbench.capture()
     onSettled(() => {
       if (!visit.isCurrent()) return
+      closePreview()
       // Side Chat normally stays mounted even when collapsed. Unmount it too,
       // without discarding its separately stored draft or other sessions' tabs.
       visit.update(state => ({
@@ -589,7 +618,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     })
   }
   const workbenchAvailable = () => !activeDiscussion() && !projectWork() && !environmentFromWorkbench() && !focused()
-  const workbenchVisible = () => workbenchAvailable() && workbenchState().open
+  const paneOpen = () => workbenchState().open || !!currentPreview()
+  const workbenchVisible = () => workbenchAvailable() && paneOpen()
+  const setPaneOpen = (open: boolean) => {
+    if (!open && currentPreview()) { closePreview(); return }
+    workbench.capture().setField("open", open)
+  }
   // Estimate the normal 55:45 split before hiding anything. Feeding measured pane
   // widths back into this choice would make it oscillate near the breakpoint.
   const shareVisit = createMemo(() => {
@@ -706,9 +740,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       () => ({
         ready: chat.booted && !settingsOpen() && !settingsHistory?.active(),
         scope: workbenchAvailable() && !workbenchWidth.canDock() ? workbench.key() : null,
-        open: workbenchState().open,
+        open: paneOpen(),
       }),
-      (open) => workbench.capture().setField("open", open),
+      setPaneOpen,
     )
   }
   const browserEnabled = () => containerWidth() >= 768 && !isPhoneDevice()
@@ -1025,6 +1059,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   })
 
   const openWorkbenchTab = (tab: RightWorkbenchTab | null) => {
+    closePreview()
     if (tab === "side-chat" && !sideChatScope()) return
     if (tab) setFocusVisit(undefined)
     if (tab === "side-chat") {
@@ -1159,6 +1194,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     })
   }
   const openReview = (fileId?: string) => {
+    closePreview()
     setFocusVisit(undefined)
     setReviewRequest((value) => value + 1)
     setEnvironmentHandoff(undefined)
@@ -1741,9 +1777,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           deletion={deletion}
           onError={openError}
         />}
-        workbench={<Show when={!activeDiscussion() && (workbenchState().open || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
+        workbench={<Show when={!activeDiscussion() && (paneOpen() || visibleWorkbenchTools().includes("side-chat"))} fallback={<aside id="right-workbench" hidden />}>
           <Errored fallback={failedWorkbench}><Loading fallback={<aside id="right-workbench" hidden />}>
-            <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={expanded()}
+            <RightWorkbench visible={workbenchVisible()} docked={docked()} expanded={expanded() || !!currentPreview()}
+              preview={currentPreview() ? renderPreview : undefined}
               onShowBesideChat={splitCandidate() && !docked() && !expanded() ? () => setSplitVisit(splitCandidate()) : undefined}
               onToggleExpanded={expansionScope() && visibleWorkbenchTab() !== "task-dag" ? toggleExpanded : undefined}
               pageVisible={!settingsOpen() && !projectWork()} width="100%"
@@ -1796,7 +1833,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 ...state, order: reorderVisibleWorkbenchTabIds(state.order, order),
               }))}
               onRestore={expanded() ? () => setExpandedScope(null) : undefined}
-              onClose={() => workbench.capture().setField("open", false)}
+              onClose={() => setPaneOpen(false)}
               focusScopeKey={workbench.key()} getCurrentFocusScope={workbench.key}
               tabDragRef={tabDrag}
               interactionSuspended={settingsOpen() || paletteOpen()}
@@ -2098,7 +2135,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                   const open = !workbenchVisible()
                   setEnvironmentHandoff(undefined)
                   setProjectWork(null)
-                  workbench.capture().setField("open", open)
+                  setPaneOpen(open)
                 }}>
                 <Show when={workbenchVisible()} fallback={<PanelRightOpen />}><PanelRightClose /></Show>
               </Button>
@@ -2142,6 +2179,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
               onReturnToWorkbench={environmentFromWorkbench() ? returnToWorkbench : undefined} />
           </Show>
           <Show when={sessionView()} keyed>{(session) => (
+            <FilePreviewContext value={path => showFile(session, path)}>
             <FileReviewContext value={(payload) => {
               if (session.id && sessionView() === session) openReview(sessionFileLocation(payload, displayWorkspace() ?? undefined).id)
             }}>
@@ -2218,6 +2256,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 else readingAnchors.delete(session.id)
               }} />
             </FileReviewContext>
+            </FilePreviewContext>
           )}</Show>
           </div>
           </Show>

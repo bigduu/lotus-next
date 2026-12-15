@@ -42,6 +42,23 @@ describe("Solid assistant Markdown parsing", () => {
     expect(elements(nested, "pre")[0]?.properties["data-incomplete"]).toBeUndefined()
   })
 
+  it("keeps explicit file targets out of href and external navigation", () => {
+    const files = new WeakMap<Element, string>()
+    const source = [
+      "[pdf](file:///tmp/a%20b.pdf)", "[drive](file:///C:/docs/code.rs)", "[note](./reports/记录.md)",
+      "[absolute](/project/log.txt)", "[site](https://example.test/x.pdf)", "[heading](#help)",
+      "[normal](guide/start)", "[route](/docs/help)", "[api](/api/files/note.md)",
+      "[shared](file://other/share/f.pdf)", "[invalid](file:///tmp/%00file.md)",
+    ].join(" ")
+    const anchors = elements(parseAssistantMarkdown(source, false, files), "a")
+    expect(anchors.map(a => files.get(a) ?? a.properties.href)).toEqual([
+      "/tmp/a b.pdf", "C:/docs/code.rs", "./reports/记录.md", "/project/log.txt",
+      "https://example.test/x.pdf", "#help", "guide/start", "/docs/help", "/api/files/note.md", undefined, undefined,
+    ])
+    for (const a of anchors.slice(0, 4)) expect(a.properties.href).toBeUndefined()
+    expect(elements(parseAssistantMarkdown(source, false), "a")[0].properties.href).toBeUndefined()
+  })
+
   it("drops raw HTML and denies unsupported href and src schemes", () => {
     const tree = parseAssistantMarkdown([
       '<img src="https://example.test/raw.png">',
