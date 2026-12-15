@@ -114,3 +114,19 @@ it("inspects only the selected Work at the same snapshot, rejecting omitted evid
   vi.mocked(apiClient.post).mockResolvedValue({ ...value, data: [], omitted_count: 1 })
   await expect(projectBoardClient.inspect("A", value.snapshot)).rejects.toThrow()
 })
+
+it("merges actions only within a consistent scoped snapshot and fails closed on mixed pages", async () => {
+  const first = page(), second = page()
+  first.next_cursor = { commit: first.snapshot.commit, offset: 1, query_hash: "q" }
+  second.data.rows[0].ticket.id = "B"
+  const item = { action: "start", target_kind: "ticket" as const, display: "Task", target_id: "A",
+    reason: null, responsible: "user", revision: first.data.rows[0].ticket.record_revision, allowed: true }
+  first.scoped_actions_v2 = { A: [item] }
+  second.scoped_actions_v2 = { B: [{ ...item, target_id: "B" }] }
+  vi.mocked(apiClient.post).mockResolvedValueOnce(second).mockResolvedValueOnce({ ...second, scoped_actions_v2: undefined })
+    .mockResolvedValueOnce({ ...second, scoped_actions_v2: { A: [item] } })
+  const next = () => projectBoardClient.page("project", false, first)
+  expect((await next()).scoped_actions_v2).toEqual({ ...first.scoped_actions_v2, ...second.scoped_actions_v2 })
+  await expect(next()).rejects.toThrow()
+  await expect(next()).rejects.toThrow()
+})

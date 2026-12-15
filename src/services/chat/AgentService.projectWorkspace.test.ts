@@ -32,29 +32,18 @@ beforeEach(() => {
 });
 
 describe("new chat Project admission", () => {
-  it("retries once with Bamboo's authoritative Workspace owner", async () => {
-    const initial = request();
-    const acknowledgement = { session_id: "session-1", status: "started" };
-    api.post.mockRejectedValueOnce(workspaceConflict()).mockResolvedValueOnce(acknowledgement);
-
-    await expect(agentClient.sendMessage(initial)).resolves.toEqual(acknowledgement);
-    expect(api.post).toHaveBeenNthCalledWith(1, "chat", initial);
-    expect(api.post).toHaveBeenNthCalledWith(2, "chat", {
-      ...initial,
-      project_id: "project-zenith",
-    });
-    expect(api.post).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps a stable Actor key when following a typed Project ownership conflict", async () => {
+  it.each([
+    ["legacy owner", {}, { idempotencyKey: "original-key" }, { "Idempotency-Key": "original-key" }],
+    ["shared folder", { owner_project_id: undefined, candidate_project_ids: ["a", "b"] },
+      { localMessageId: "local-key" }, { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": "local-key" }],
+  ] as const)("requires an explicit choice on a %s conflict", async (_label, conflict, transport, headers) => {
+    const error = workspaceConflict(conflict);
+    api.post.mockRejectedValueOnce(error);
     const input = request();
-    api.post.mockRejectedValueOnce(workspaceConflict()).mockResolvedValueOnce({ session_id: "owned", status: "started" });
-    await agentClient.sendMessage({ ...input, idempotencyKey: "original-key" });
-    expect(api.post.mock.calls).toEqual([
-      ["chat", input, { headers: { "Idempotency-Key": "original-key" } }],
-      ["chat", { ...input, project_id: "project-zenith" }, { headers: { "Idempotency-Key": "original-key-project" } }],
-    ]);
+    await expect(agentClient.sendMessage({ ...input, ...transport })).rejects.toBe(error);
+    expect(api.post).toHaveBeenCalledExactlyOnceWith("chat", input, { headers });
   });
+
   it.each([
     ["an existing session", request({ session_id: "session-1" })],
     ["an explicit Project", request({ project_id: "project-other" })],
@@ -83,13 +72,5 @@ describe("new chat Project admission", () => {
 
     await expect(agentClient.sendMessage(initial)).rejects.toBe(error);
     expect(api.post).toHaveBeenCalledExactlyOnceWith("chat", initial);
-  });
-
-  it("propagates a failed owner admission without a third attempt", async () => {
-    const retryFailure = new ApiError("Archived", 409, "Conflict");
-    api.post.mockRejectedValueOnce(workspaceConflict()).mockRejectedValueOnce(retryFailure);
-
-    await expect(agentClient.sendMessage(request())).rejects.toBe(retryFailure);
-    expect(api.post).toHaveBeenCalledTimes(2);
   });
 });

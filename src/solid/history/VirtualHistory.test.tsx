@@ -1,6 +1,6 @@
 import { render } from "@solidjs/web"
-import { flush } from "solid-js"
-import { expect, it } from "vitest"
+import { createSignal, flush } from "solid-js"
+import { expect, it, vi } from "vitest"
 import { VirtualHistory } from "./VirtualHistory"
 
 it("mounts the first row when a short following transcript clamps the bottom seed without a scroll event", async () => {
@@ -34,6 +34,45 @@ it("mounts the first row when a short following transcript clamps the bottom see
     expect(viewport.querySelector('[data-index="11"]')?.textContent).toBe("row-11")
   } finally {
     dispose()
+    host.remove()
+  }
+})
+
+it("measures the saved tail during a scroll without adding its height to the reader's offset", async () => {
+  const host = document.body.appendChild(document.createElement("div"))
+  const [saved, setSaved] = createSignal(false)
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
+    return this.dataset.historyEntryKey === "reply" ? 5000 : 100
+  })
+  const scrollTo = vi.fn()
+  const dispose = render(() => (
+    <VirtualHistory entries={saved() ? [{ key: "user" }, { key: "reply" }] : [{ key: "user" }]}
+      estimateSize={() => 100} keepVisibleRowPosition preserveOnPrepend followingLatest={false}
+      after={<div>{saved() ? "" : "live reply"}</div>} renderEntry={entry => entry().key}
+      onScrollElement={element => {
+        if (element) Object.defineProperties(element, {
+          offsetHeight: { value: 720 }, offsetWidth: { value: 1024 },
+          clientHeight: { value: 720 }, scrollHeight: { value: 5108 },
+          scrollTo: { value: scrollTo },
+        })
+      }} />
+  ), host)
+  try {
+    flush()
+    await Promise.resolve()
+    flush()
+    const viewport = host.querySelector<HTMLElement>("[data-history-viewport]")!
+    viewport.scrollTop = 2500
+    viewport.dispatchEvent(new Event("scroll"))
+    flush()
+    scrollTo.mockClear()
+    setSaved(true)
+    flush()
+    expect(host.querySelector<HTMLElement>("[data-virtual-history]")!.style.height).toBe("5108px")
+    expect(scrollTo).not.toHaveBeenCalled()
+  } finally {
+    dispose()
+    height.mockRestore()
     host.remove()
   }
 })

@@ -36,7 +36,6 @@ export function ProjectManagerModal(props: {
   const projects = createStoreSelector(appStore, (state) => state.projects)
   const projectsLoading = createStoreSelector(appStore, (state) => state.projectsLoading)
   const projectsError = createStoreSelector(appStore, (state) => state.projectsError)
-  const activeProjectId = createStoreSelector(appStore, (state) => state.activeProjectId)
   const [busyId, setBusyId] = createSignal<string | null>(null)
   const [actionError, setActionError] = createSignal<string | null>(null)
   const [bindingFor, setBindingFor] = createSignal<string | null>(null)
@@ -277,7 +276,6 @@ export function ProjectManagerModal(props: {
                 <For each={sorted()} keyed={(project) => project.id}>{(entry) => {
                   const project = entry
                   const archived = () => project().status === "archived"
-                  const isActive = () => activeProjectId() === project().id
                   return (
                     <li class={cn("rounded-xl border bg-card p-4", archived() && "opacity-60")}>
                       <div class="flex items-start gap-2">
@@ -313,17 +311,6 @@ export function ProjectManagerModal(props: {
                       </div>
 
                       <div class="mt-2 flex flex-wrap items-center gap-1.5">
-                        {!archived() ? (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            class="px-2"
-                            disabled={isActive() || !!busyId()}
-                            onClick={() => appStore.getState().setActiveProjectId(project().id)}
-                          >
-                            {isActive() ? text("current_default_f50585ee") : text("set_as_default_35721109")}
-                          </Button>
-                        ) : null}
                         {!archived() ? (
                           <Button
                             size="sm"

@@ -70,6 +70,18 @@ describe("new-chat worktree preparation", () => {
     await expect(context.ledger.prepare(() => true, true)).resolves.toBe(path)
   })
 
+  it("requires a source before preparing an explicit draft even with automatic mode available", async () => {
+    const context = setup("p1", true)
+    context.ledger.select({ ...selection, repository: "", root: "" })
+    await expect(context.ledger.prepare(() => true, true)).rejects.toMatchObject({ kind: "ambiguous-source" })
+    expect(context.getProject).not.toHaveBeenCalled()
+    expect(context.create).not.toHaveBeenCalled()
+    expect(context.bindWorkspace).not.toHaveBeenCalled()
+    expect(context.ledger.locked).toBe(false)
+    context.ledger.select(selection)
+    await expect(context.ledger.prepare(() => true, false)).resolves.toBe(path)
+  })
+
   it("stops before creation if the user leaves during automatic source discovery", async () => {
     const context = setup("p1", true)
     const discovery = deferred<ReturnType<typeof inventory>>()

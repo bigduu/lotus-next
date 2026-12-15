@@ -168,12 +168,10 @@ export function ModelEffortPicker(props: {
         aria-describedby={providerDescription() ? `${pickerId}-provider` : undefined}
         title={selectionLabel()} aria-disabled={!open() && triggerDisabled() ? "true" : undefined}
         class={cn("model-effort-trigger aria-disabled:cursor-not-allowed aria-disabled:opacity-50", composerControlClassName, "gap-1 px-1")}>
-        {/* Reserve one line for effort. Let only the namespace leave the visible
-            line before truncating the model. The title and accessible name stay complete. */}
-        <span class="flex h-4 min-w-0 justify-end overflow-hidden text-left leading-4"
-          style={{ "flex-wrap": "wrap-reverse", "align-content": "flex-end", "font-size": "clamp(.75rem, 3.1vw, .875rem)" }}>
-          <Show when={nameStart()}><span class="shrink-0">{modelText().slice(0, nameStart())}</span></Show>
-          <span data-model-name class="max-w-full truncate">{modelText().slice(nameStart())}</span>
+        {/* Size the button to the visible name. Keep the full identifier in the
+            tooltip, accessible name and model menu. */}
+        <span data-model-name class="truncate leading-4" style={{ "font-size": "clamp(.75rem, 3.1vw, .875rem)" }}>
+          {modelText().slice(nameStart())}
         </span>
         <span class="effort-trigger-label shrink-0 truncate text-xs">{currentLabel()}</span>
         <Show when={providerDescription()}><span id={`${pickerId}-provider`} class="sr-only">{providerDescription()}</span></Show>

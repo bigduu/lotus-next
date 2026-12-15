@@ -242,3 +242,182 @@ it("keeps resumed Worker links and revalidated delivery evidence in separate row
   await settle()
   expect(select).toHaveBeenCalledWith("design", "p")
 })
+
+it("shows independent results without a wait and rechecks authority, target and expiry on navigation", async () => {
+  vi.spyOn(projectBoardClient, "page").mockResolvedValue(page())
+  const items = ["review_result", "review_result", "route_input", "wait_for_change"].map((action, i) => ({
+    action, allowed: i < 2, display: "Job " + i, target_id: "worker-" + i, target_kind: "worker" as const,
+    reason: null, responsible: i < 2 ? "project_manager" : i === 2 ? "authorized_session_user" : "worker",
+    reference: "binding-" + i, expires_at: new Date(Date.now() + 60000).toISOString(),
+  }))
+  const item: Snapshot = { ...delivery("manager"), delivery: null, delivery_status: "untracked",
+    scoped_actions_v2: { project_id: "p", items } }
+  const client = vi.mocked(orchestrationClient.read).mockResolvedValue(item)
+  const select = vi.fn()
+  dispose = render(() => <Organization session={session("manager")} managerProjectId="p" onProjectSession={select} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.querySelectorAll('[data-scoped-action="review_result"]')).toHaveLength(2)
+  expect(area.textContent).toContain("Worker running")
+  expect(area.textContent).toContain("Needs input from the session user")
+  const click = async () => {
+    area.querySelector<HTMLButtonElement>('[data-scoped-action="route_input"] button')!.click()
+    await settle()
+  }
+  await click()
+  expect(select).toHaveBeenCalledWith("worker-2", "p")
+  for (const changed of [
+    { project_id: "foreign", items },
+    { project_id: "p", items: items.map(i => ({ ...i, reference: "replaced" })) },
+    { project_id: "p", items: items.map(i => ({ ...i, expires_at: "2020-01-01T00:00:00Z" })) },
+    { project_id: "p", items: items.map(i => ({ ...i, target_id: "alien" })) },
+  ]) {
+    client.mockResolvedValueOnce({ ...item, scoped_actions_v2: changed })
+    await click()
+    expect(select).toHaveBeenCalledTimes(1)
+  }
+  await changeLocale("zh-CN")
+  await settle()
+  expect(area.textContent).toContain("等待会话用户处理")
+  expect(area.textContent).toContain("目标已变化")
+})
+
+it("keeps the other PR on a shared task visible while one plan is active", async () => {
+  const item = delivery("reader")
+  const request = { ...item.delivery!.request, delivery_task: "ship", delivery: true }
+  const other = { ...request, conditions: [{ kind: "ci_passed", target: "18" }] }
+  const result = { ...item.delivery!, request }
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: result,
+    delivery_targets: [result, { ...result, request: other, observations: ["revision_changed"] }],
+    wait: { reason: "conditions", waited_on: ["17"], elapsed_seconds: 4, until: request } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.textContent).toContain("Revision changed")
+  expect(area.textContent).toContain("18")
+  expect(area.querySelectorAll("li")).toHaveLength(3)
+})
+
+
+it("keeps same-number GitLab instances and the GitHub PR visible and explains missing review evidence", async () => {
+  const item = delivery("reader")
+  const mr = (id: string, instance: string) => ({
+    ...item.delivery!.request, delivery_task: "ship", delivery: true,
+    delivery_v3: { id, revision: 1, source: { provider: "gitlab" as const, instance, project_id: 72 } },
+    conditions: [{ kind: "pr_merged", target: "17" }, { kind: "review_passed", target: "17" }],
+  })
+  const active = mr("first", "gitlab.com")
+  const second = mr("second", "git.example:8443/lab")
+  const pr = { ...item.delivery!.request, delivery_task: "ship", delivery: true,
+    delivery_v3: { id: "third", revision: 1, source: { provider: "github" as const } } }
+  const result = item.delivery!
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: { ...result, request: pr },
+    delivery_targets: [{ ...result, request: active, observed_at: "2026-12-12T10:00:00Z",
+      evidence: { "1": { detail: "pipeline_revision_unproven" } } }, { ...result, request: second,
+      evidence: { "1": { detail: "approval_revision_unproven" } }, observations: ["satisfied", "unavailable"] },
+    { ...result, request: pr }],
+    wait: { reason: "conditions", waited_on: ["17"], elapsed_seconds: 4, until: active } })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.querySelectorAll("[data-delivery-target]")).toHaveLength(3)
+  expect(area.textContent).toContain("gitlab.com")
+  expect(area.textContent).toContain("git.example:8443/lab")
+  expect(area.textContent).toContain("MR !17")
+  expect(area.textContent).toContain("PR #17")
+  expect(area.textContent).toContain("No approval tied to this commit")
+  expect(area.textContent).toContain("Cannot link this pipeline to the requested commit")
+  expect(area.textContent).toContain("Last observation")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(area.textContent).toContain("合并 MR")
+  expect(area.textContent).toContain("无法确认审批对应当前提交")
+})
+
+it("rechecks only a Host-issued requirement reference and preserves the evidence after conflict", async () => {
+  const item = delivery("reader")
+  const request = { ...item.delivery!.request, delivery_task: "ship", delivery: true,
+    delivery_v3: { id: "api", revision: 1, source: { provider: "github" as const } } }
+  const result = { ...item.delivery!, request }
+  const post = vi.spyOn(orchestrationClient, "recheck").mockRejectedValueOnce(new Error("stale"))
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: result, delivery_targets: [result],
+    delivery_refresh_v3: [{ id: "api", delivery_task: "ship", reference: "current" }] })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  Array.from(area.querySelectorAll("button")).find(button => button.textContent === "Recheck evidence")!.click()
+  await settle()
+  expect(post).toHaveBeenCalledWith("reader", "current", expect.any(AbortSignal))
+  expect(area.querySelector('[role="alert"]')).toBeTruthy()
+  expect(area.textContent).toContain("Revision changed")
+})
+
+
+it("shows the historical deployment job and leaves an unproven digest open in both languages", async () => {
+  const item = delivery("reader")
+  const request = { ...item.delivery!.request, base: undefined, delivery: true, delivery_task: "release",
+    delivery_v3: { id: "deploy", revision: 1, source: { provider: "gitlab" as const, instance: "gitlab.com",
+      project_id: 72, environment_id: 81, artifact_sha256: "a".repeat(64) } },
+    conditions: [{ kind: "deployment_succeeded", target: "38" }] }
+  const receipt = { ...item.delivery!, request, satisfied: false, observations: ["unavailable"],
+    evidence: { "0": { detail: "artifact_digest_unproven", deployment: { jobId: 25, finishedAt: "2026-12-12T10:00:00Z" } } } }
+  vi.mocked(orchestrationClient.read).mockResolvedValue({ ...item, delivery: receipt, delivery_targets: [receipt] })
+  dispose = render(() => <Organization session={session("reader")} />, mount())
+  await settle()
+  const area = document.querySelector("[data-orchestration]")!
+  expect(area.textContent).toContain("Environment #81")
+  expect(area.textContent).toContain("Job #25")
+  expect(area.textContent).toContain("Finished")
+  expect(area.textContent).toContain("No artifact digest tied to this deployment")
+  await changeLocale("zh-CN")
+  await settle()
+  expect(area.textContent).toContain("指定部署曾成功")
+  expect(area.textContent).toContain("无法核实该部署使用的制品摘要")
+})
+
+it("reviews the selected revision without copying identifiers, evidence, or accepting a changed graph", async () => {
+  const item = delivery("reader")
+  const process_v1 = { revision: "7", total: 1, valid: true, created_at: item.created_at, steps: [
+    { id: "internal-step", parent: null, group: false, ready: false, status: "completed" as const,
+      completed: true, depends_on: [], held_by: null, phase: "verification", criteria: 2, evidence: 3 },
+  ] }
+  const review_outline = { review_only: true, secret: "omitted", steps: [
+    { step: 1, parent: null, after: [], phase: "verification", criteria_to_define: 2, command: "omitted" },
+  ] }
+  const request = { delivery_task: "internal-step", delivery: true,
+    delivery_v3: { id: "check-export", revision: 1, background: true, source: { provider: "host" as const } },
+    conditions: [{ kind: "process_succeeded", target: "owned-command" }] }
+  const receipt = { ...item.delivery!, request, observations: ["pending"] }
+  const row = { ...item, process_v1, delivery: receipt, delivery_targets: [receipt] }
+  const fresh = structuredClone(row)
+  fresh.process_v1.steps[0].evidence++
+  const changed = structuredClone(row)
+  changed.process_v1.steps[0].criteria++
+  vi.mocked(orchestrationClient.read).mockResolvedValueOnce(row).mockResolvedValueOnce({ ...row, review_outline })
+    .mockResolvedValueOnce(fresh).mockResolvedValueOnce(changed)
+    .mockResolvedValueOnce({ ...row, process_v1: { ...process_v1, revision: "8" }, review_outline })
+  vi.useFakeTimers()
+  try {
+    dispose = render(() => <Organization session={session("reader")} />, mount())
+    await settle()
+    expect(document.querySelector("[data-delivery-target]")?.textContent).toBe("internal-step · check-export")
+    const area = document.querySelector("[data-process-plan]")!
+    expect(area.textContent).toContain("Reported complete")
+    expect(area.querySelector("textarea")).toBeNull()
+    area.querySelector("button")!.click()
+    await settle()
+    const preview = area.querySelector("textarea")!.value
+    expect(preview).toContain("criteria_to_define")
+    expect(preview).not.toMatch(/internal-step|omitted|owned-command/)
+    await vi.advanceTimersByTimeAsync(15000)
+    await settle()
+    expect(area.querySelector("textarea")?.value).toBe(preview)
+    await vi.advanceTimersByTimeAsync(15000)
+    await settle()
+    expect(area.querySelector("textarea")).toBeNull()
+    area.querySelector("button")!.click()
+    await settle()
+    expect(area.querySelector("textarea")).toBeNull()
+    expect(area.textContent).toContain("plan changed")
+  } finally { vi.useRealTimers() }
+})

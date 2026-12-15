@@ -30,7 +30,10 @@ describe("audited dependency floors", () => {
     expect(packageJson.dependencies ?? {}).toEqual({})
     expect(packageJson.devDependencies.mermaid).toBe("^11.16.1")
     expect(packageJson.devDependencies).not.toHaveProperty("dompurify")
-    expect(packageJson.devDependencies).not.toHaveProperty("postcss")
+    // The Settings CSS build now imports the parser directly. Keep its audited
+    // minimum explicit as well as checking every resolved copy below.
+    expect(packageJson.devDependencies.postcss).toBe(`^${safeFloors.postcss}`)
+    expect(packageLock.packages[""].devDependencies.postcss).toBe(packageJson.devDependencies.postcss)
     expect(packageJson.devDependencies).not.toHaveProperty("nanoid")
     expect(packageJson).not.toHaveProperty("overrides")
 

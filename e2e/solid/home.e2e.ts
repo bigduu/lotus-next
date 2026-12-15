@@ -1,9 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
-import { openHomeTool, expectComposerText } from "../support/composer.js"
+import { openHomeTool, expectComposerText, reviewPrefill } from "../support/composer.js"
 
 const at = "2026-09-03T00:00:00.000Z"
-const reviewPrefill = "请审查这个工作区或仓库中的相关代码变更。先概述范围，再列出风险点、关键 diff，以及最值得优先修复的问题。"
 const reviewPrompt = "For this session, operate in code review mode."
 const summary = (id: string, title: string) => ({
   id, title, kind: "root" as "root" | "child", parent_session_id: null as string | null, root_session_id: id,

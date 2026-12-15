@@ -1,6 +1,9 @@
 @import "tailwindcss" source(none);
 @import "../app-styles.css";
 @source "./";
+/* The composer and startup fallback also construct class lists outside Solid. */
+@source "../lib/composer/composerStyles.ts";
+@source "../runtime/browserEntrySupport.ts";
 
 /* Keep room for history and controls above a long draft in short windows. */
 [data-composer-surface] [data-composer-editor] {

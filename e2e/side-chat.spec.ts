@@ -316,4 +316,14 @@ test("reveals a loaded source while the main transcript follows the bottom", asy
   await expect(bottomButton).toBeVisible()
   await expect(earlierMessage).toBeInViewport()
   await expect(latestMessage).not.toBeInViewport()
+
+  // A second reveal can finish without any new row measurements.
+  await bottomButton.click()
+  await expect(latestMessage).toBeInViewport()
+  await expect(bottomButton).toHaveCount(0)
+  const reveal = page.getByRole("button", { name: "定位到主会话原文", exact: true })
+  if (!await reveal.isVisible()) await page.getByRole("button", { name: "打开侧聊", exact: true }).click()
+  await reveal.click()
+  await expect(earlierMessage).toBeInViewport()
+  await expect(bottomButton).toBeVisible()
 })

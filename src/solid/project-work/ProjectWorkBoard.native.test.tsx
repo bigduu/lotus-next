@@ -200,3 +200,28 @@ it("requires an explicit answer for a blocked draft before any dispatch", async 
   expect(updateTicket).toHaveBeenCalledWith(board.data.rows[0].ticket, binding, board.snapshot, { kind: "clarify", resolution: "Linux" }, expect.any(String))
   expect(runInBamboo).not.toHaveBeenCalled()
 })
+
+it("honors only current scoped user decisions even when legacy actions disagree", async () => {
+  const action = { action: "start", allowed: true, responsible: "user", display: "Ticket A", target_id: "A",
+    target_kind: "ticket" as const, revision: 2, reason: null }
+  board.scoped_actions_v2 = { A: [
+    { ...action, allowed: false, reason: "dispatch_blocked" },
+    { ...action, revision: 1 },
+    { ...action, target_id: "other" },
+    { ...action, responsible: "project_manager" },
+  ] }
+  await open()
+  expect(document.querySelector("[data-ticket-action]")?.textContent).toBe("Dispatch blocked")
+  expect(button("Run in Bamboo")).toBeUndefined()
+  expect(runOptions).not.toHaveBeenCalled()
+})
+
+it("uses the current revision for V2 dispatch and leaves confirmation to the owner", async () => {
+  board.owner_actions = {}
+  board.scoped_actions_v2 = { A: [{ action: "start", allowed: true, responsible: "user", display: "Ticket A", target_id: "A",
+    target_kind: "ticket", revision: 2, reason: null }] }
+  await open()
+  await click("Run in Bamboo")
+  expect(runOptions).toHaveBeenCalledWith(expect.objectContaining({ work_id: "A", record_revision: 2 }), expect.any(AbortSignal))
+  expect(runInBamboo).not.toHaveBeenCalled()
+})

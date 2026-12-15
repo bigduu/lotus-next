@@ -15,7 +15,8 @@
 @source not "./**/*.test.tsx";
 /* Browser assertions and fixtures do not contribute application utilities. */
 @source not "../e2e";
-@source not inline("paused");
+/* Event names, state and inline style keys, unused as class names. */
+@source not inline("paused blur filter transform container");
 
 @custom-variant dark (&:is(.dark *));
 
@@ -236,19 +237,9 @@
   }
 
   html,
-  body,
-  #root {
-    height: 100vh;
-    /* Dynamic viewport: fit the visible area on mobile (no content behind the
-       iOS URL bar / home indicator). Falls back to 100vh where unsupported. */
-    height: 100dvh;
-  }
-
-  html,
   body {
-    width: 100%;
-    max-width: 100%;
-    overflow-x: hidden;
+    height: 100%;
+    overflow: clip;
     overscroll-behavior: none;
     -webkit-text-size-adjust: 100%;
   }
@@ -258,13 +249,23 @@
   }
 
   #root {
+    height: 100vh;
+    height: 100dvh;
     display: flex;
     flex-direction: column;
+    /* Keep bootstrap and preview pages scrollable in short windows. */
+    overflow: auto;
     /* Standalone ("Add to Home Screen") app: keep content clear of the
        notch/dynamic-island and home indicator. Zero on desktop/in-browser. */
     padding: env(safe-area-inset-top) env(safe-area-inset-right)
       env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
+}
+
+/* Ignore stale desktop root dimensions after resize. Keep the safe area
+   and dynamic height on touch devices, including those with a trackpad. */
+@media not (any-pointer: coarse) {
+  .chat-layout { position: absolute; inset: 0; }
 }
 
 /* VDI / graphics compatibility mode — toggled in 设置 → 系统 → 应用 and

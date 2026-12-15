@@ -23,14 +23,23 @@ export function DiscussionMenu(props: {
   disabled?: boolean
 }) {
   const text = createUiText()
+  let membersRequested = false
+  const onMenuClosed = () => {
+    props.context?.restoreFocus()
+    if (!membersRequested) return
+    membersRequested = false
+    // The dropdown focuses its trigger after this callback. Give the roster
+    // focus only once that restoration (including the context origin) is done.
+    queueMicrotask(props.onMembers)
+  }
   const label = () => text("discussion_manage_actions") + " · " + props.binding.title
   return <DropdownMenu open={props.context?.open()} onOpenChange={props.context?.setOpen}>
     <DropdownMenuTrigger ref={(element: HTMLButtonElement) => props.context?.triggerRef(element)} aria-label={label()} title={label()} disabled={props.disabled}
       class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground">
       <MoreHorizontal class="size-4" aria-hidden="true" />
     </DropdownMenuTrigger>
-    <DropdownMenuContent onCloseAutoFocus={props.context?.restoreFocus}>
-      <DropdownMenuItem onSelect={() => props.onMembers()}>
+    <DropdownMenuContent onCloseAutoFocus={onMenuClosed}>
+      <DropdownMenuItem onSelect={() => { membersRequested = true }}>
         <UsersRound />{text("discussion_members")}
       </DropdownMenuItem>
       <Show when={props.binding.revision !== undefined && props.actions}>{actions => <>

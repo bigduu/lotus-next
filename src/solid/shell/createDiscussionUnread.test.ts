@@ -105,3 +105,18 @@ it("marks the authorized, already-fetched room tail even while activity is behin
   await settle()
   expect(read.status(binding)?.unread).toBe(true)
 })
+
+it("publishes own-message recency without a new unread flag and ignores a stale poll for that reader", async () => {
+  const service = vi.spyOn(discussionsService, "activity").mockResolvedValue(activity(0))
+  const { read } = await mount()
+  const latest = { ...activity(2, 0)[0]!, last_message_at: "2026-12-08T10:00:00Z" }
+  service.mockResolvedValue([latest])
+  window.dispatchEvent(new Event("online"))
+  await settle()
+  expect(read.status(binding)).toMatchObject({ activity: latest, unread: false })
+  service.mockResolvedValue(activity(1, 0))
+  window.dispatchEvent(new Event("online"))
+  await settle()
+  expect(read.status(binding)?.activity).toEqual(latest)
+  expect(read.status({ ...binding, member: { ...binding.member, id: "other" } })).toBeUndefined()
+})
