@@ -11,7 +11,6 @@ import { debugLog } from "@shared/utils/debugFlags";
  * Handles SSE streaming and AgentEvent processing
  */
 import { apiClient } from "../api";
-import { isApiError } from "../api/errors";
 import { readSessionLoopStatus, type SessionLoopCommand, type SessionLoopStatus } from "./sessionLoop";
 import { isGoalResumeCommand } from "./goalCommand";
 import * as v2Stream from "./v2Stream";
@@ -1493,36 +1492,6 @@ const summarizeStreamControlEvent = (event: AgentEvent): Record<string, unknown>
   tool_call_id: event.tool_call_id ?? null,
 });
 
-const projectOwnerRetryId = (request: ChatRequest, error: unknown): string | null => {
-  if (
-    request.session_id !== undefined ||
-    request.project_id !== undefined ||
-    !request.workspace_path?.trim() ||
-    !isApiError(error) ||
-    error.status !== 409 ||
-    !error.body
-  ) {
-    return null;
-  }
-
-  try {
-    const body = JSON.parse(error.body) as unknown;
-    if (typeof body !== "object" || body === null) return null;
-
-    const conflict = body as Record<string, unknown>;
-    const detail = conflict.error;
-    if (typeof detail !== "object" || detail === null) return null;
-    if ((detail as Record<string, unknown>).code !== "project_workspace_conflict") return null;
-    if (conflict.session_project_id !== "unassigned") return null;
-
-    const ownerProjectId = conflict.owner_project_id;
-    if (typeof ownerProjectId !== "string" || !ownerProjectId.trim()) return null;
-    return ownerProjectId.trim();
-  } catch {
-    return null;
-  }
-};
-
 /**
  * Agent Client - HTTP client for copilot-agent-server
  */
@@ -1556,28 +1525,14 @@ export class AgentClient {
       workspacePath: request.workspace_path ?? null,
       projectId: request.project_id ?? null,
     });
-    let response: ChatResponse;
-    try {
-      const headers: Record<string, string> | undefined = localMessageId
-        ? { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": localMessageId }
-        : idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
-      response = headers
-        ? await apiClient.post<ChatResponse>("chat", request, { headers })
-        : await apiClient.post<ChatResponse>("chat", request);
-    } catch (error) {
-      // Bamboo rejects an Unassigned new session before persistence when its
-      // explicit Workspace is already registered to a Project. The structured
-      // conflict is the authoritative owner lookup: carry that typed Project
-      // identity into one fresh admission attempt without weakening the server
-      // boundary or replaying ambiguous failures.
-      const ownerProjectId = projectOwnerRetryId(request, error);
-      if (!ownerProjectId) throw error;
-      const owned = { ...request, project_id: ownerProjectId };
-      const originalKey = idempotencyKey ?? localMessageId;
-      response = originalKey
-        ? await apiClient.post<ChatResponse>("chat", owned, { headers: { "Idempotency-Key": `${originalKey}-project` } })
-        : await apiClient.post<ChatResponse>("chat", owned);
-    }
+    // A Project conflict requires a fresh user choice, including on older
+    // Hosts that report only a single workspace owner.
+    const headers: Record<string, string> | undefined = localMessageId
+      ? { "Bamboo-Chat-Mode": "local-jsonl", "Bamboo-Chat-Message-Id": localMessageId }
+      : idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined;
+    const response = headers
+      ? await apiClient.post<ChatResponse>("chat", request, { headers })
+      : await apiClient.post<ChatResponse>("chat", request);
     if (response?.status === "local_started" && (
       !localMessageId || response.message_id !== localMessageId
       || response.session_id !== (request.session_id ?? `local-chat-${localMessageId}`)

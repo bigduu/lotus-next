@@ -80,7 +80,7 @@ test("searches next-chat Projects and source checkouts without changing the draf
   await projectSearch.dispatchEvent("compositionstart", { data: "发" })
   await projectSearch.press("Enter")
   await expect(projectSearch).toBeFocused()
-  await expect(project).toHaveText("选择项目")
+  await expect(project).toHaveText("不指定项目")
   expect(inventoryReads).toEqual([])
   await projectSearch.dispatchEvent("compositionend", { data: "发布" })
   await projectSearch.press("Escape")

@@ -117,6 +117,8 @@ export function ComposerPanel(props: {
   const draftKey = () => props.chat.currentSessionId ?? ""
   const useToolsMenu = () => !draftKey() || compactToolbar()
   const prompt = createDraftPrompt()
+  const projects = createStoreSelector(appStore, state => state.projects)
+  const projectsAvailable = createStoreSelector(appStore, state => state.projectsAvailable)
   let toolsButton!: HTMLButtonElement
   let browsing = false
   const browse = (view: Parameters<HomeActions["open"]>[0]) => {
@@ -376,6 +378,11 @@ export function ComposerPanel(props: {
       setCommandNotice({ key, message: text(!intent ? "category_rules" : "quick_choose_project") })
       return
     }
+    if (!key && props.projectId && (projectsAvailable() === false || projects()[props.projectId]?.status !== "active"
+      || projects()[props.projectId]?.project_path_status !== "configured")) {
+      setCommandNotice({ key, message: text("chat_project_unavailable") })
+      return
+    }
     const suppressDraftSubmission = draftRecovery.captureSubmission()
     if (commands.handleSideChat(draft) || commands.handleCompact(draft)) return
     const images = attachments()
@@ -609,6 +616,7 @@ export function ComposerPanel(props: {
             onDismiss={() => setWorktreeNotice(null)} onRestoreFocus={focusEditor} />}
         </Show>
         <ChatRunStatus chat={props.chat} rootUnsafe={props.rootAuthority.unsafe}
+          unassignedWorkspace={!draftKey() && !props.projectId ? props.workspacePath : null}
           retryDisabled={models.busy || submitting() || queue.busy || commands.busy || props.ingress.busy}
           localDraftBusy={Boolean(value() || imageDraft()?.length || interactionBlocked())}
           onEditLocal={(id, content) => {
@@ -684,6 +692,12 @@ export function ComposerPanel(props: {
           {text("chat_worktree_preparing")}
         </span></Show>
         <div class="draft-context flex gap-1.5 overflow-x-auto">
+          <Show when={!props.quick && projectsAvailable() !== false}>
+            <button type="button" class={contextChip} data-new-chat-destination="" onClick={() => setMoreOpen(true)}>
+              <span class="truncate">{text("project_79f326be")} · {props.projectId
+                ? projects()[props.projectId]?.name ?? props.projectId : text("no_project_4fdaa950")}</span>
+            </button>
+          </Show>
           <Show when={mentionWorkspace() && !props.projectId}>
             <button type="button" class={contextChip} onClick={props.onOpenWorkspacePicker} title={mentionWorkspace() ?? undefined}
               aria-label={text("working_directory_3db7b06b") + " · " + workspaceLabel()}>

@@ -111,9 +111,22 @@ export type SubmissionUnconfirmedFailure = {
   message?: string
   rejectionCode?: SubmissionRejectionCode
   rootModeSelectionSubmitted?: boolean
+  workspaceConflict?: { workspace: string; projectIds: string[] }
 }
 
 type SubmissionRejectionCode = "root_orchestration_incompatible_mode" | "root_orchestration_requires_root" | "session_project_running_conflict"
+
+// Older Hosts report a single owner. Neither that owner nor the newer
+// candidate list authorizes changing the destination of a submitted draft.
+function workspaceConflict(error: unknown, workspace: string | null | undefined) {
+  if (!workspace || !isApiError(error) || error.status !== 409 || !error.body) return
+  try {
+    const body = JSON.parse(error.body)
+    if (body?.error?.code !== "project_workspace_conflict" || body.session_project_id !== "unassigned") return
+    const ids: unknown[] = Array.isArray(body.candidate_project_ids) ? body.candidate_project_ids : [body.owner_project_id]
+    return { workspace, projectIds: ids.filter((id): id is string => typeof id === "string" && !!id.trim()) }
+  } catch { return }
+}
 
 const submissionRejectionCode = (error: unknown): SubmissionRejectionCode | null => {
   if (!isApiError(error) || (error.status !== 400 && error.status !== 409) || !error.body) return null
@@ -2869,6 +2882,7 @@ export function createChat(
         console.error("[createChat] message submission was not acknowledged", err)
         const compatibilityConflict = observeSessionExecutionConflict(startSid, err)
         const rejectionCode = submissionRejectionCode(err)
+        const conflict = !startSid && !opts?.projectId && !opts?.quickTask ? workspaceConflict(err, opts?.workspacePath) : undefined
         releaseSubmission()
         if (retryUnconfirmed !== undefined && unconfirmedSend?.operationId !== operation.id)
           return { kind: "blocked", reason: "unconfirmed-request-changed" }
@@ -2883,7 +2897,7 @@ export function createChat(
             kind: "submission-unconfirmed",
             operationId: operation.id,
             sessionId: startSid,
-            message: toFailureMessage(err),
+            ...(conflict ? { workspaceConflict: conflict } : { message: toFailureMessage(err) }),
             ...(rejectionCode ? {
               rejectionCode,
               rootModeSelectionSubmitted: rejectionCode !== "session_project_running_conflict" && typeof opts?.rootOrchestrationOnly === "boolean",

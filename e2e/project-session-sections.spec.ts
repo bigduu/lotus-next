@@ -218,7 +218,7 @@ async function recordNewChatRequests(page: Page, fixtureSessions: SectionBackend
 
 for (const grouping of ["Project", "Recent"]) {
   for (const entry of ["sidebar", "command palette"]) {
-    test(`global New Chat from the ${entry} uses the open Project in ${grouping}`, async ({ page }, info) => {
+    test(`global New Chat from the ${entry} starts unassigned and accepts an explicit Project in ${grouping}`, async ({ page }, info) => {
       const { backend, fixtureSessions, projectWrites, observation } = await installSectionFixture(page)
       Object.assign(fixtureSessions[0]!, { workspace_path: "/worktrees/alpha-source" })
       const requests = await recordNewChatRequests(page, fixtureSessions)
@@ -242,8 +242,15 @@ for (const grouping of ["Project", "Recent"]) {
         await page.getByRole("option", { name: "新建对话", exact: true }).click()
       }
       await expect(page.getByRole("heading", { name: "今天想做什么？", exact: true })).toBeVisible()
-      await revealComposerSettings(page)
-      await expect(page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })).toHaveText("Project Alpha")
+      const destination = page.locator("[data-new-chat-destination]")
+      await expect(destination).toHaveText("项目 · 不指定项目")
+      await destination.click()
+      const picker = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
+      await expect(picker).toHaveText("不指定项目")
+      await picker.click()
+      await page.getByRole("option").filter({ hasText: "/workspace/project-alpha" }).click()
+      await expect(picker).toHaveText("Project Alpha")
+      await expect(destination).toHaveText("项目 · Project Alpha")
       await expect(page.getByText("项目目录 · /workspace/project-alpha", { exact: true })).toBeVisible()
       if (info.project.name !== "tablet-chromium") {
         await info.attach("New Chat destination", {
@@ -296,11 +303,13 @@ for (const destination of ["archived", "missing", "unconfigured", "explicitly un
     await revealComposerSettings(page)
     const picker = page.getByRole("button", { name: /^选择项目(?: · .+)?$/ })
     if (destination === "explicitly unassigned") {
+      await picker.click()
+      await page.getByRole("option").filter({ hasText: "/workspace/project-alpha" }).click()
       await expect(picker).toHaveText("Project Alpha")
       await picker.click()
       await page.getByRole("option", { name: "不指定项目", exact: true }).click()
     }
-    await expect(picker).toHaveText("选择项目")
+    await expect(picker).toHaveText("不指定项目")
     await expect(page.getByText(/^项目目录 · /)).toHaveCount(0)
     if (await page.getByRole("dialog", { name: "更多", exact: true }).isVisible()) await page.keyboard.press("Escape")
     expect(requests).toEqual([])
@@ -1805,6 +1814,25 @@ test("Category drag leaves a narrow sidebar swipe available for normal scrolling
 const taskCapabilities = ["sessions.manual_categories.v1", "sessions.project_category_list.v1",
   "sessions.create_category.v1", "projects.session_category_suggestion.v1"]
 
+test("an ordinary draft accepts an explicit Project even with Quick enabled", async ({ page }) => {
+  const { fixtureSessions } = await installSectionFixture(page, { bootstrapCapabilities: taskCapabilities })
+  const requests = await recordNewChatRequests(page, fixtureSessions)
+  await page.goto(standaloneScenario.entryUrl)
+  await expect(page.locator("header h1")).toContainText("Alpha current")
+  const menu = page.getByRole("button", { name: "菜单", exact: true })
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole("button", { name: "新建会话", exact: true }).click()
+  const destination = page.locator("[data-new-chat-destination]")
+  await expect(destination).toContainText("不指定项目")
+  const editor = page.getByRole("textbox", { name: "消息", exact: true })
+  await editor.fill("Move this draft to Beta")
+  if (await menu.isVisible()) await menu.click()
+  await page.getByRole("button", { name: "在 Project Beta 中新建会话", exact: true }).click()
+  await expect(destination).toContainText("Project Beta", { timeout: 4000 })
+  await expect(editor).toContainText("Move this draft to Beta")
+  expect(requests).toEqual([])
+})
+
 for (const outcome of ["selected", "timeout", "fixed", "recovered"]) {
   test(`Quick task starts with one submission and a bound Project root (${outcome})`, async ({ page }, info) => {
     test.skip(info.project.name === "tablet-chromium", "desktop and phone")
@@ -2155,10 +2183,11 @@ for (const locale of ["en-US", "zh-CN"]) for (const theme of ["light", "dark"] a
     } }))
     await page.goto(standaloneScenario.entryUrl)
     const sidebar = page.locator("#sidebar-panel")
-    expect(await page.locator("html").evaluate(node => node.classList.contains("dark"))).toBe(theme === "dark")
     const now = sidebar.getByRole("region", { name: zh ? "当前" : "Now", exact: true })
     const links = now.locator("[data-sidebar-session-shortcut]")
     await expect(links).toHaveCount(2)
+    // The initial HTML is dark until the application applies the saved theme.
+    expect(await page.locator("html").evaluate(node => node.classList.contains("dark"))).toBe(theme === "dark")
     // Restore a completed, unseen shortcut from this Host's running-session namespace.
     await page.evaluate(({ id, birth }) => {
       const key = Object.keys(localStorage).find(k => k.startsWith("lotus.sidebar.priority.v1.") && k.endsWith(":beta-session"))!

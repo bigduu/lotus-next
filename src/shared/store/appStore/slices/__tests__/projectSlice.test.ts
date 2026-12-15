@@ -55,7 +55,9 @@ describe("projectSlice", () => {
     store = createStore()
   })
 
-  it("loads the project list and auto-selects the only active project", async () => {
+  it("discards a saved default even with a single eligible Project", async () => {
+    localStorage.setItem("lotus_active_project_v1", JSON.stringify({ projectId: "p1" }))
+    store = createStore()
     api.get.mockReturnValueOnce(
       Promise.resolve({
         projects: [summaryOf(manifest("p1")), summaryOf(manifest("p2", { status: "archived" }))],
@@ -65,7 +67,7 @@ describe("projectSlice", () => {
 
     expect(store.getState().projectsAvailable).toBe(true)
     expect(Object.keys(store.getState().projects).sort()).toEqual(["p1", "p2"])
-    expect(store.getState().activeProjectId).toBe("p1")
+    expect(localStorage.getItem("lotus_active_project_v1")).toBeNull()
   })
 
   it("marks the API unavailable on 404 without clearing unknown availability otherwise", async () => {
@@ -74,21 +76,20 @@ describe("projectSlice", () => {
     expect(store.getState().projectsAvailable).toBe(false)
   })
 
-  it("creates a project and selects it as active", async () => {
+  it("creates a Project without assigning future drafts to it", async () => {
     api.post.mockReturnValueOnce(Promise.resolve(manifest("p9")))
     await store.getState().createProject({ name: "New", project_path: "/tmp/p9" })
 
     expect(store.getState().projects["p9"]?.name).toBe("Project p9")
-    expect(store.getState().activeProjectId).toBe("p9")
-    expect(localStorage.getItem("lotus_active_project_v1")).toContain("p9")
+    expect(localStorage.getItem("lotus_active_project_v1")).toBeNull()
   })
 
-  it("archives a project and drops it as the active default", async () => {
+  it("archives a Project without storing a new destination", async () => {
     api.get.mockReturnValueOnce(
       Promise.resolve({ projects: [summaryOf(manifest("p1"))] }),
     )
     await store.getState().loadProjects()
-    expect(store.getState().activeProjectId).toBe("p1")
+    expect(localStorage.getItem("lotus_active_project_v1")).toBeNull()
 
     api.post.mockReturnValueOnce(
       Promise.resolve(manifest("p1", { status: "archived", revision: 2 })),
@@ -96,7 +97,7 @@ describe("projectSlice", () => {
     await store.getState().archiveProject("p1", 1)
 
     expect(store.getState().projects["p1"]?.status).toBe("archived")
-    expect(store.getState().activeProjectId).toBeNull()
+    expect(localStorage.getItem("lotus_active_project_v1")).toBeNull()
   })
 
   it("tombstones projects that 404 in ensureProject", async () => {
