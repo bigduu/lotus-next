@@ -186,6 +186,8 @@ test("Environment follows the actual pane width, session visit and workbench vis
   const workbench = page.locator("#right-workbench")
   await expect(workbench).toBeVisible()
   await expect(floating(page)).toHaveAttribute("data-state", "closed")
+  // The disabled card must not reserve space while the workbench resizes chat.
+  expect(await floating(page).evaluate((element) => element.getBoundingClientRect().height)).toBe(0)
   await expect.poll(() => inset(page)).toBe(0)
   const switchToEnvironment = isMobile
     ? workbench.getByRole("button", { name: "Open Environment", exact: true })

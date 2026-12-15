@@ -150,8 +150,10 @@ export function EnvironmentCard(props: {
     }
   })
 
+  // Hide immediately while the workbench takes over and resizes chat.
   return <div ref={(element) => { island = element }} data-environment-floating=""
     data-placement={environment.sideBySide() ? "floating" : "overlay"} data-state={environment.visible() ? "open" : "closed"}
+    hidden={environment.disabled()}
     aria-hidden={environment.visible() ? "false" : "true"} inert={!environment.visible()}
     class="absolute right-3 top-3 z-30 min-h-0 w-80 max-w-[calc(100%-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl"
     style={{
