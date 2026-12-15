@@ -344,10 +344,13 @@ export function ContextCompressionNotice(props: {
   }, { equals: (previous, next) => previous === next || Boolean(previous && next && previous.sessionId === next.sessionId) })
   const completedResult = createMemo<CompletedResult | null>(() => {
     const ended = status()?.last_attempt
-    if (ended && !active() && !props.manualPending && (!props.feedback || (recovery() && recovery()?.dispatch !== "checking"))) return JSON.stringify([visit().id, ended.id])
+    if (ended && !active() && !props.manualPending && (!props.feedback ||
+      (recovery() && (recovery()?.dispatch !== "checking" || currentObservation()?.checkingExpired)))) return JSON.stringify([visit().id, ended.id])
     const feedback = observedFeedback()
     if (stale() || uncertain() || spinning() || (feedback && feedback.status !== "completed")) return null
-    const saved = previous()
+    // A confirmed exception has its own message, so it is never a
+    // previous-strategy label. Dismiss it by the same durable event ID.
+    const saved = confirmed() && status()?.applied?.compressed_less === true ? status()?.applied : previous()
     return saved ? JSON.stringify([visit().id, saved.id]) : streamCompletion()
   })
   const storageKey = `lotus-next.compression-notice-dismissed.v1.${encodeURIComponent(getBackendStorageScope())}`

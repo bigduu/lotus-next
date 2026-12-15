@@ -402,8 +402,35 @@ it("bounds the fit check without claiming dispatch or blocking the editor", asyn
   })
   await render({ status: "failed", reason: "postcondition" }, "chat")
   expect(host.textContent).toContain(uiText("compact_recovery_checking"))
-  await settleChat(() => vi.advanceTimersByTimeAsync(16_000))
+  await settleChat(() => vi.advanceTimersByTimeAsync(10_000))
   expect(host.textContent).toContain(uiText("compact_recovery_unconfirmed"))
-  expect(host.querySelector("button")).toBeNull()
+  expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(uiText("context_compression_notice_dismiss"))
+  await settleChat(() => vi.advanceTimersByTimeAsync(8_000))
+  expect(host.childElementCount).toBe(0)
   expect(get).toHaveBeenCalledTimes(5)
+})
+
+it.each(["dismiss", "expire"])("clears a confirmed one-turn exception on %s", async mode => {
+  await changeLocale("en-US")
+  vi.useFakeTimers()
+  setBackendFeatures(["session_compaction_status"])
+  const id = "exception-" + mode
+  let status: SessionCompactionStatus = {
+    session_id: "chat", configured_strategy: "summary", applied: null,
+    active: { id, strategy: "summary", phase: "saving", elapsed_ms: 5_000 },
+  }
+  vi.spyOn(agentClient, "getSessionCompactionStatus").mockImplementation(async () => status)
+  await settleChat(() => setProps({ sessionId: "chat", feedback: { status: "running" }, runActive: true }))
+  status = { ...status, active: null, applied: { id, strategy: "summary", compressed_less: true } }
+  await settleChat(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(host.textContent).toContain(uiText("compact_recovery_saved"))
+  await render({ status: "completed", awaitingUsage: false }, "chat")
+  await render(undefined, "chat")
+  const close = host.querySelector("button")
+  expect(close?.getAttribute("aria-label")).toBe(uiText("context_compression_notice_dismiss"))
+  if (mode === "dismiss") await settleChat(() => close?.click())
+  else await settleChat(() => vi.advanceTimersByTimeAsync(8_000))
+  expect(host.childElementCount).toBe(0)
+  await settleChat(() => { window.dispatchEvent(new Event("focus")) })
+  expect(host.childElementCount).toBe(0)
 })
