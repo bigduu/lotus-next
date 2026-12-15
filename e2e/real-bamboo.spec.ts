@@ -955,25 +955,36 @@ test("production notification channels use revisioned authority on real Bamboo",
     await expect(saved).toBeVisible();
 
     await topic.fill("lotus-preserved-draft");
-    const external = await page.request.put(notificationUrl, { data: {
+    const remoteChange = {
       expected_revision: 1,
       data: {
         desktop: { enabled: false },
         ntfy: { enabled: false, base_url: "https://ntfy.sh", topic: "lotus-remote-topic", credential_change: { action: "keep" } },
         bark: { enabled: false, base_url: "https://api.day.app", credential_change: { action: "keep" } },
       },
-    } });
+    };
+    const external = await page.request.put(notificationUrl, { data: remoteChange });
     expect(external.status()).toBe(200);
     expect(await external.json()).toMatchObject({ revision: 2 });
 
-    const conflict = await saveChannels(save, 409);
-    expect(conflict.request).toEqual({ revision: 1, ntfy: "keep", bark: "keep" });
-    expect(conflict.authority).toMatchObject({ error: { code: "config_revision_conflict" } });
-    await expect(channels.getByRole("button", { name: "加载最新设置", exact: true })).toBeFocused();
+    // The live event must surface the conflict before the user tries to save.
+    await expect(channels.getByRole("button", { name: "加载最新设置", exact: true })).toBeVisible();
+    await expect(save).toHaveCount(0);
     await expect(topic).toHaveValue("lotus-preserved-draft");
+    await expect(token).toHaveValue("");
     await expect(testChannels).toBeDisabled();
-    expect(channelRequests("GET")).toHaveLength(2);
-    expect(channelRequests("PUT")).toHaveLength(3);
+    expect(channelRequests("GET").length).toBeGreaterThanOrEqual(2);
+    expect(channelRequests("PUT")).toHaveLength(2);
+
+    // A second client without the event must still get a real HTTP conflict.
+    const stale = await page.request.put(notificationUrl, { data: {
+      ...remoteChange,
+      data: { ...remoteChange.data, ntfy: { ...remoteChange.data.ntfy, topic: "lotus-stale-topic" } },
+    } });
+    expect(stale.status()).toBe(409);
+    const conflict = asRecord(await stale.json());
+    assertRedacted(conflict);
+    expect(conflict).toMatchObject({ error: { code: "config_revision_conflict" } });
     const afterConflict = await readAuthority();
     assertRedacted(afterConflict);
     expect(afterConflict).toMatchObject({ revision: 2, data: { ntfy: { topic: "lotus-remote-topic" } } });
@@ -1002,7 +1013,7 @@ test("production notification channels use revisioned authority on real Bamboo",
     await expect(channels.getByText("未启用任何渠道", { exact: true })).toBeVisible();
 
     await observation.drain();
-    expect(channelRequests("PUT")).toHaveLength(5);
+    expect(channelRequests("PUT")).toHaveLength(4);
     expect(channelRequests("GET", "/api/v1/bamboo/config")).toEqual([]);
     expect(channelRequests("POST", "/api/v1/bamboo/config")).toEqual([]);
     expect(observation.pageErrors).toEqual([]);
@@ -1014,7 +1025,8 @@ test("production notification channels use revisioned authority on real Bamboo",
         bambooRevision: contract.bambooRevision,
         frontendRevision,
         initialAuthority: { status: stringField(initial, "status"), source: stringField(initial, "source") },
-        browserMutations: [first.request, noOp.request, conflict.request, retried.request, cleared.request],
+        browserMutations: [first.request, noOp.request, retried.request, cleared.request],
+        staleClientStatus: stale.status(),
         authorityRevisions: [initial, first.authority, noOp.authority, afterConflict, retried.authority, persisted]
           .map((authority) => numberField(authority, "revision")),
         testDelivery: { path: "/api/v1/notifications/test", attempted: [] },
