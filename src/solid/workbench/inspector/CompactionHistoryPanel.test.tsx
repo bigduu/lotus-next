@@ -3,6 +3,7 @@ import { createSignal, flush } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
 import { agentClient, type CompactionHistory } from "@services/chat/AgentService"
 import { resetBackendFeatures, setBackendFeatures } from "@/lib/backendFeatures"
+import { appStore } from "@shared/store/appStore/state"
 import { CompactionHistoryPanel } from "./CompactionHistoryPanel"
 
 const history = (id: string): CompactionHistory => ({
@@ -10,10 +11,12 @@ const history = (id: string): CompactionHistory => ({
   current: { content: "summary-" + id, updated_at: "2026-10-12T12:03:00Z", tokens: 40 },
   capabilities: { edit: true, reopen: true },
 })
+const initial = appStore.getState()
 const host = document.createElement("div")
 let dispose: () => void
 afterEach(() => {
   dispose?.()
+  appStore.setState(initial, true)
   host.remove()
   resetBackendFeatures()
   vi.restoreAllMocks()
@@ -231,4 +234,42 @@ it("renders only the checked passages, opens the correct source and hides result
   button("修正摘要").click()
   flush()
   expect(host.querySelector("[data-model-review]")).toBeNull()
+})
+
+it.each(["none", "usage", "truncation"])("invalidates history usage snapshots while preserving newer %s events", async newer => {
+  setBackendFeatures(["session_compaction_history"])
+  const old = { totalTokens: 15, systemTokens: 5, summaryTokens: 4, windowTokens: 6, budgetLimit: 30 }
+  const fresh = { ...old, totalTokens: 22, windowTokens: 13 }
+  appStore.setState({
+    chats: ["a", "b"].map(id => ({
+      id, kind: "root" as const, rootSessionId: id, parentSessionId: null, title: id, createdAt: 1, messageCount: 0, messages: [],
+      config: { systemPromptId: "", baseSystemPrompt: "", lastUsedEnhancedPrompt: null, projectId: null,
+        tokenUsage: old, truncationOccurred: true, segmentsRemoved: 4 },
+    })),
+    tokenUsages: { a: old }, truncationOccurred: { a: true }, segmentsRemoved: { a: 4 },
+  })
+  vi.spyOn(agentClient, "getCompactionHistory").mockResolvedValue(history("a"))
+  vi.spyOn(agentClient, "changeCompactionHistory").mockImplementation(async () => {
+    if (newer === "usage") appStore.getState().updateTokenUsage("a", fresh)
+    if (newer === "truncation") appStore.getState().setTruncationInfo("a", true, 8)
+  })
+  mount()
+  open()
+  await visible("summary-a")
+  const button = (name: string) => Array.from(host.querySelectorAll("button")).find(node => node.textContent === name)!
+  button("修正摘要").click()
+  flush()
+  const input = host.querySelector("textarea")!
+  input.value = "revised"
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+  flush()
+  button("保存").click()
+  await visible("摘要已更新")
+  const state = appStore.getState()
+  const config = state.chats[0].config
+  expect(state.tokenUsages.a?.totalTokens).toBe(newer === "usage" ? 22 : undefined)
+  expect(config.tokenUsage).toEqual(state.tokenUsages.a)
+  expect(config.truncationOccurred).toBe(newer === "truncation" ? true : undefined)
+  expect(config.segmentsRemoved).toBe(newer === "truncation" ? 8 : undefined)
+  expect(state.chats[1].config.tokenUsage).toEqual(old)
 })

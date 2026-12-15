@@ -93,6 +93,19 @@ function HistoryBody(props: Props) {
       const after = tokenBudgetRevision(appStore.getState, id)
       if (before.usage === after.usage) appStore.getState().clearTokenUsageValue(id)
       if (before.truncation === after.truncation) appStore.getState().clearTruncationInfo(id)
+      // Composer and Inspector fall back to the loaded snapshot. Mirror only
+      // live values that survived the revision checks, without a metadata PATCH.
+      appStore.setState(state => ({
+        chats: state.chats.map(chat => chat.id !== id ? chat : {
+          ...chat,
+          config: {
+            ...chat.config,
+            tokenUsage: state.tokenUsages[id],
+            truncationOccurred: state.truncationOccurred[id],
+            segmentsRemoved: state.segmentsRemoved[id],
+          },
+        }),
+      }))
       if (change.action === "edit") setUnsaved(null)
       setDraft(null)
       setUpdated(true)
