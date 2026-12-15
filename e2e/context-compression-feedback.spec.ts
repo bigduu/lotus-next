@@ -1102,3 +1102,74 @@ test("optional background model review supports cancel, retry and source navigat
   await expect(panel).toBeHidden()
   await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("draft during review")
 })
+
+test("summary recovery is scoped to one live attempt and preserves the draft", async ({ page }, info) => {
+  const recovery = {
+    strategy: "message_summary", phase: "pre-turn", reason: "above_target", dispatch: "awaiting_choice",
+    estimated_input_tokens: 98000, verified_input_tokens: 85000, trigger_tokens: 80000,
+    input_limit: 96000, target_tokens: 25000, projected_tokens: 45000,
+    retained_tokens: 18000, deferred: false, can_continue: true, can_compress_less: true,
+  }
+  const operation = { id: "live", strategy: "message_summary", elapsed_ms: 9000, background: false, cancellable: false }
+  const idle = { session_id: primary, configured_strategy: "message_summary", active: null, applied: null }
+  let state: object = idle
+  const f = await prepare(page, info, { compactionStatus: async () => state })
+  const composer = page.getByRole("textbox", { name: f.phone ? "消息" : "Messages", exact: true }).first()
+  await composer.fill("Unsent draft")
+  // A host with status support but no recovery extension must not
+  // produce any action or claim the original turn was dispatched.
+  f.status("failed_postcondition:" + privateDetail)
+  await expect(f.notice).toHaveText(f.copy("context_compression_notice_failed_postcondition"))
+  await expect(f.notice.getByRole("button")).toHaveCount(0)
+  const actions: string[] = []
+  await page.route("**/sessions/*/compact/live/recovery", route => {
+    actions.push(route.request().postDataJSON().action)
+    return route.fulfill({ status: 202, json: { status: "accepted", scope: "this_turn" } })
+  })
+  state = { ...idle, active: { ...operation, phase: "summarizing", part: 1, total: 2, can_watch_recovery: true } }
+  f.status("started")
+  await expect.poll(() => actions).toEqual(["watch"])
+  state = { ...idle, active: { ...operation, phase: "validating", recovery } }
+  await expect(f.notice).toContainText(f.copy("compact_recovery_pending"))
+  const button = f.notice.getByRole("button", { name: f.copy("compact_recovery_continue") })
+  await expect(button).toBeVisible()
+  const less = f.notice.getByRole("button", { name: /45,000/ })
+  await expect(less).toBeVisible()
+  for (const control of [button, less]) {
+    const box = await control.boundingBox()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width)
+  }
+  await page.screenshot({ path: info.outputPath("recovery.png") })
+  await (f.phone ? button : less).click()
+  await expect.poll(() => actions).toEqual(["watch", f.phone ? "continue" : "compress_less"])
+  await expect(f.notice.getByRole("button")).toHaveCount(0)
+  if (!f.phone) {
+    state = { ...idle, applied: { id: "live", strategy: "message_summary", compressed_less: true } }
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+    await expect(f.notice).toContainText(f.copy("compact_recovery_saved"))
+  }
+  const ended = { ...recovery, dispatch: "continuing", can_continue: false, can_compress_less: false }
+  state = { ...idle, last_attempt: { id: "next", recovery: ended, outcome: "failed" } }
+  for (let i = 0; i < 4; i++) f.status("failed_postcondition:" + privateDetail)
+  await expect(f.notice).toHaveCount(1)
+  await expect(f.notice).toContainText(f.copy("compact_recovery_continued"))
+  await expect(f.notice).not.toContainText(privateDetail)
+  await expect(composer).toHaveAttribute("aria-busy", "false")
+  await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("Unsent draft")
+  state = { ...idle, last_attempt: { id: "deadline", outcome: "timed_out",
+    recovery: { ...ended, reason: "deadline", projected_tokens: null } } }
+  f.status("failed_summary_deadline")
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(f.notice).toContainText(f.copy("compact_recovery_timeout"))
+  await expect(f.notice).not.toContainText("45,000")
+  state = { ...idle, last_attempt: { id: "limit", outcome: "skipped",
+    recovery: { ...ended, reason: "retained_input", dispatch: "cannot_fit", projected_tokens: null, estimated_input_tokens: 120000 } } }
+  f.status("failed_candidate_plan")
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(f.notice).toContainText(f.copy("compact_recovery_cannot_fit"))
+  await expect(button).toHaveCount(0)
+  await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("Unsent draft")
+  expect(f.requests.filter(request => request.method !== "GET")).toEqual([])
+  expect(actions).toHaveLength(2)
+})

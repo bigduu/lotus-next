@@ -364,7 +364,49 @@ function readHistory(value: unknown, id: string): CompactionHistory {
   throw new Error("Invalid compaction history");
 }
 
+/** Counts only. An ended operation can never authorize a turn decision. */
+export interface SummaryRecovery {
+  strategy: "summary" | "message_summary";
+  phase: string;
+  reason: "deadline" | "retained_input" | "above_target";
+  dispatch: "checking" | "awaiting_choice" | "continuing" | "cannot_fit" | "unconfirmed";
+  estimated_input_tokens: number;
+  verified_input_tokens?: number | null;
+  trigger_tokens?: number;
+  input_limit: number;
+  target_tokens: number;
+  retained_tokens?: number | null;
+  projected_tokens?: number | null;
+  elapsed_ms?: number;
+  deferred: boolean;
+  can_continue: boolean;
+  can_compress_less: boolean;
+}
+
+function validRecovery(value: SummaryRecovery | undefined, active?: ActiveCompaction): boolean {
+  const validCount = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0;
+  if (!value || !["summary", "message_summary"].includes(value.strategy)
+    || !["pre-turn", "mid-turn", "background"].includes(value.phase)
+    || !["deadline", "retained_input", "above_target"].includes(value.reason)
+    || !["checking", "awaiting_choice", "continuing", "cannot_fit", "unconfirmed"].includes(value.dispatch)
+    || ![value.estimated_input_tokens, value.input_limit, value.target_tokens].every(validCount)
+    || value.target_tokens >= value.input_limit || value.target_tokens === 0
+    || ![value.retained_tokens, value.projected_tokens, value.elapsed_ms, value.verified_input_tokens, value.trigger_tokens].every(v => v == null || validCount(v))
+    || ![value.deferred, value.can_continue, value.can_compress_less].every(v => typeof v === "boolean")) return false;
+  if (value.dispatch !== "awaiting_choice") return !value.can_continue && !value.can_compress_less;
+  return active?.phase === "validating" && active.background === false && active.cancellable === false
+    && value.strategy === active.strategy && value.phase === "pre-turn" && !value.deferred
+    && value.verified_input_tokens != null
+    && (!value.can_continue || value.verified_input_tokens <= value.input_limit)
+    && (!value.can_compress_less || (value.reason === "above_target" && value.projected_tokens != null
+      && value.projected_tokens > value.target_tokens && value.projected_tokens < value.input_limit
+      && value.trigger_tokens != null && value.projected_tokens < value.trigger_tokens
+      && value.projected_tokens * 10 <= value.verified_input_tokens * 9));
+}
+
 export type ActiveCompaction = {
+  can_watch_recovery?: boolean;
+  recovery?: SummaryRecovery;
   cancellable?: boolean;
   background?: boolean;
   id: string;
@@ -382,10 +424,12 @@ export interface SessionCompactionStatus {
   active: ActiveCompaction | null;
   last_attempt?: {
     id: string;
+    recovery?: SummaryRecovery;
     outcome: "failed" | "failed_checkpoint" | "reasoning_unsupported" | "timed_out" | "skipped" | "cancelled" | "background_failed";
   } | null;
   applied: {
     id: string;
+    compressed_less?: boolean;
     strategy: CompactionStrategy;
   } | null;
 }
@@ -411,6 +455,10 @@ function readSessionCompactionStatus(value: unknown, sessionId: string): Session
       || (active.strategy !== null && !isCompactionStrategy(active.strategy))) {
       throw new Error("Invalid active compaction");
     }
+    if (active.can_watch_recovery !== true || active.background !== false || active.cancellable !== false) {
+      delete active.can_watch_recovery;
+    }
+    if (!validRecovery(active.recovery, active)) delete active.recovery;
     // Reuse counts are optional diagnostics, never a completion signal.
     if (active.reused_parts !== undefined && (!Number.isSafeInteger(active.reused_parts) || active.reused_parts < 0)) {
       delete active.reused_parts;
@@ -429,6 +477,7 @@ function readSessionCompactionStatus(value: unknown, sessionId: string): Session
         throw new Error("Invalid compaction phase");
     }
   }
+  if (status.last_attempt && !validRecovery(status.last_attempt.recovery)) delete status.last_attempt.recovery;
   if (applied !== null && (!applied?.id || typeof applied.id !== "string"
     || !isCompactionStrategy(applied.strategy))) {
     throw new Error("Invalid applied compaction");
@@ -2088,6 +2137,13 @@ export class AgentClient {
       cache: "no-store", signal,
     });
     return readSessionCompactionStatus(value, sessionId);
+  }
+
+  async respondToCompaction(sessionId: string, attemptId: string, action: "watch" | "continue" | "compress_less"): Promise<void> {
+    const receipt = await apiClient.postOnce<{ status: string; scope: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/compact/${encodeURIComponent(attemptId)}/recovery`, { action },
+    );
+    if (receipt?.status !== "accepted" || receipt.scope !== "this_turn") throw new Error("Unconfirmed turn decision");
   }
 
   async cancelSessionCompaction(sessionId: string, attemptId: string): Promise<void> {
