@@ -843,9 +843,10 @@ test("terminal failure while the HTTP status endpoint is slow", async ({ page },
     id: "current",
     strategy: "message_summary",
     phase: "summarizing",
-    part: 1,
+    part: 2,
     total: 4,
     elapsed_ms: 38000,
+    reused_parts: 1,
   }
   let current: typeof active | null = null,
     reads = 0
@@ -864,7 +865,10 @@ test("terminal failure while the HTTP status endpoint is slow", async ({ page },
   await expect.poll(() => reads).toBeGreaterThan(0)
   current = active
   f.status("started")
-  await expect(f.notice).toContainText("38")
+  await expect(f.notice).toContainText(f.copy("compact_status_elapsed").replace("{{seconds}}", "38"))
+  await expect(f.notice).toContainText(f.copy("compact_status_reused").replace("{{count}}", "1"))
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await expect(f.notice.locator(".lucide-loader-circle")).toHaveCSS("animation-name", "none")
   await expect(page.getByText(f.copy("compressing_context_57b37811"), { exact: true })).toHaveCount(0)
   f.status("map:3/4 input=2048 output=4096 safe=8192 model_limit=16384")
   await f.barrier()
@@ -902,7 +906,7 @@ test("summary history edits preserve the composer and use a fresh revision", asy
     return route.fulfill({ json: {
       session_id: primary, revision, current: { content, tokens: revision === "initial" ? 10 : 6, updated_at: at,
         info: revision === "initial" ? { number: 1, origin: "generated" } : { number: 2, origin: "edited" } },
-      capabilities: { pin: true, edit: true, reopen: true, rebuild: true, restore: true },
+      capabilities: { pin: revision === "initial", edit: true, reopen: true, rebuild: revision === "initial", restore: true },
       review: { goals: 0, constraints: 1, withdrawn: 0, tasks: 1, partial: false, total: revision === "initial" ? 2 : 0,
         findings: revision === "initial" ? [
           { kind: "task_conflict", reference: "QA-7", source: null, line: 2 },
@@ -934,6 +938,10 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await expect(panel).toContainText(f.copy("summary_history_generated"))
   await panel.getByText(f.copy("summary_history_sources"), { exact: true }).click()
   await expect(panel.getByText("Synthetic context feedback acceptance")).toBeVisible()
+  const rebuild = panel.getByRole("button", { name: f.copy("summary_history_retry"), exact: true })
+  const pin = panel.getByRole("button", { name: f.copy("summary_history_pin"), exact: true })
+  await expect(rebuild).toHaveCount(2)
+  await expect(pin).toBeEnabled()
   await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await panel.evaluate(el => el.scrollIntoView({ block: "start" }))
   await page.screenshot({ path: info.outputPath("history.png") })
@@ -954,6 +962,8 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   await expect(review.getByText(f.copy("semantic_clear"))).toBeVisible()
   await expect(panel.getByText(f.copy("summary_history_unsaved"))).toHaveCount(0)
   expect(reads).toBe(2)
+  await expect(rebuild).toHaveCount(0)
+  await expect(panel.getByText(f.copy("summary_history_pin"), { exact: true })).toHaveCount(0)
   await expect(panel.locator("[data-summary-projection]")).toContainText("3,120")
   await expect(panel.locator("[data-summary-quality]")).toContainText(f.copy("summary_check_missing") + " 1")
   await expect(panel).toContainText("v2")
@@ -979,6 +989,51 @@ test("summary history edits preserve the composer and use a fresh revision", asy
   }
   await expect(panel).toBeHidden()
   await expect.poll(() => composer.evaluate(el => el instanceof HTMLTextAreaElement ? el.value : el.textContent)).toBe("unsent draft")
+})
+
+test("an accepted review can be cancelled during chat after reopening history", async ({ page }, info) => {
+  const f = await prepare(page, info, { history: true })
+  const base = "**/api/v1/sessions/" + primary + "/compact/"
+  const attempt = "accepted-1"
+  const writes: string[] = []
+  let status = "running"
+  await page.route(base + "**", route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    if (req.method() === "POST") {
+      writes.push(path)
+      status = "cancelled"
+      return route.fulfill({ json: { session_id: primary, attempt, status } })
+    }
+    if (path.endsWith("/history")) return route.fulfill({ json: {
+      session_id: primary, revision: "v1", current: { content: "Current summary", tokens: 10, updated_at: at },
+      capabilities: { edit: true }, versions: [], events: [], sources: [],
+      model_review: { provider: "demo", model: "test", ticket: "ticket", sources: 1, partial: false, attempt, status },
+    } })
+    if (path.endsWith("/review/" + attempt)) return route.fulfill({ json: { session_id: primary, attempt, running: true } })
+    return route.fallback()
+  })
+  await page.getByRole("button", { name: f.copy("open_side_panel_732ea38b"), exact: true }).click()
+  await page.getByRole("button", { name: f.copy("inspector_fc48a7f2") + " " + f.copy("view_current_session_ea4cbea5"), exact: true }).click()
+  const panel = page.locator("[data-summary-history]")
+  const toggle = panel.locator(":scope > summary")
+  const edit = panel.getByRole("button", { name: f.copy("summary_history_edit") })
+  const review = panel.locator("[data-model-review]")
+  await toggle.click()
+  await expect(edit).toBeDisabled()
+  await expect(review).toContainText(f.copy("model_review_running"))
+  await toggle.click()
+  await expect(review).toHaveCount(0)
+  await toggle.click()
+  await review.getByRole("button", { name: f.copy("model_review_cancel") }).click()
+  await expect.poll(() => writes).toEqual(["/api/v1/sessions/" + primary + "/compact/review/" + attempt + "/cancel"])
+  await expect(panel).toContainText(f.copy("model_review_cancelled"))
+  await expect(review).toHaveCount(0)
+  await expect(edit).toBeDisabled()
+  expect(f.clientFrames.some(frame => frame.type === "stop")).toBe(false)
+  expect(f.channels.has("agent." + primary)).toBe(true)
+  f.emit({ type: "token", content: "Chat still running" })
+  await expect(page.locator(".assistant-streamdown")).toContainText("Chat still running")
 })
 
 test("optional background model review supports cancel, retry and source navigation without losing a draft", async ({ page }, info) => {
