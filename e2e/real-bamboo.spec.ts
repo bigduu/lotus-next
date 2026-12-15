@@ -1737,9 +1737,10 @@ test("production Provider add discovers models, accepts custom IDs, and repairs 
     await expect(modelInput).toHaveValue(customModel);
     await saveModel(modelInput, customModel);
     expect((await readCreatedConfig())?.runtime_models).toEqual([selectedModel, customModel]);
-    expect(stringField(await readCreatedConfig(), "api_key")).toBe(
-      "****...****",
-    );
+    const storedConfig = await readCreatedConfig();
+    expect(storedConfig?.api_key_configured).toBe(true);
+    expect(storedConfig).not.toHaveProperty("api_key");
+    expect(storedConfig).not.toHaveProperty("credential_change");
     expect(await page.locator("body").innerText()).not.toContain(apiKey);
 
     const createdRow = page.locator("li").filter({ hasText: providerLabel });
@@ -2640,15 +2641,13 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
     const afterMerge = await readServers(contract.baseUrl.origin);
     expect(afterMerge.map((server) => server.id)).toEqual(["lotus-import-http", "lotus-import-keep", "lotus-import-map-http", "lotus-import-update"]);
     const updated = asRecord(afterMerge.find((server) => server.id === "lotus-import-update")?.config);
-    expect(asRecord(updated?.transport)?.env).toEqual({ NEW_TOKEN: "****...****" });
+    expect(asRecord(updated?.transport)?.env).toEqual({ NEW_TOKEN: true });
     for (const id of ["lotus-import-map-http", "lotus-import-http"]) {
       const server = afterMerge.find((entry) => entry.id === id)!;
       expect(server.enabled).toBe(false);
       const transport = asRecord(asRecord(server.config)?.transport);
       expect(["streamable_http", "streamablehttp"]).toContain(transport?.type);
-      expect(transport).toMatchObject({
-        headers: [{ name: "Authorization", value: "****...****" }],
-      });
+      expect(transport?.headers).toEqual([{ name: "Authorization", configured: true }]);
     }
     await expect(row(page, settings, "lotus-import-http").getByText(/Streamable HTTP/)).toBeVisible();
     await capture(page, "desktop-merged-runtime");
@@ -2725,7 +2724,7 @@ test("MCP JSON import merges, replaces, rolls back and survives a real restart",
   const restartedServers = await readServers(restart.baseUrl.origin);
   expect(restartedServers.map((server) => server.id)).toEqual(["lotus-import-final"]);
   expect(asRecord(asRecord(restartedServers[0]!.config)?.transport)).toMatchObject({
-    type: "stdio", env: { PERSISTED_TOKEN: "****...****" },
+    type: "stdio", env: { PERSISTED_TOKEN: true },
   });
   const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", colorScheme: "dark" });
   const restartedContract = { ...contract, baseUrl: restart.baseUrl };
