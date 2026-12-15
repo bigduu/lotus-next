@@ -38,7 +38,7 @@ export function draftFromInstance(inst: ProviderInstance | null): Draft {
     type: inst?.type ?? "anthropic",
     label: inst?.label ?? "",
     enabled: inst?.enabled ?? true,
-    apiKey: isMaskedSecret(cfg.api_key) ? "" : str(cfg.api_key),
+    apiKey: "",
     baseUrl: str(cfg.base_url),
     model: str(cfg.model),
     fastModel: typeof cfg.fast_model === "string" && cfg.fast_model.trim() ? cfg.fast_model : null,

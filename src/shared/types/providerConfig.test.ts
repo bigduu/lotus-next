@@ -25,6 +25,15 @@ const validPayload = () => ({
   features: { provider_model_ref: true },
 });
 
+it("keeps only credential presence in provider snapshots", () => {
+  const payload = validPayload();
+  Object.assign(payload.instances[0].config, { api_key: "unexpected-secret", api_key_encrypted: "unexpected-ciphertext" });
+  const snapshot = parseProviderInstancesConfig(payload);
+  expect(snapshot.instances[0].config).toEqual({ api_key: "****...****", reasoning_effort: "high", custom: true });
+  payload.instances[0].config.api_key = "";
+  expect(parseProviderInstancesConfig(payload).instances[0].config).not.toHaveProperty("api_key");
+});
+
 describe("runtime model admission", () => {
   it("admits a Work review model only for its exact saved account", () => {
     const payload = validPayload();

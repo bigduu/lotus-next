@@ -881,3 +881,38 @@ test("direct provider discard focuses the destination so Escape still returns to
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
+
+test("provider editor never prefills or echoes an unexpected credential in a read response", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+  })
+  await installArtifactRuntime(page, standaloneScenario)
+  const provider = {
+    id: "fixture-provider", type: "openai", label: "Saved relay", enabled: true,
+    config: { model: "fixture-model", runtime_models: ["fixture-model"], api_key: "fixture-unmasked-response" },
+  }
+  const endpoint = "**/api/v1/bamboo/settings/provider-instances"
+  await page.route(endpoint, (route) => route.fulfill({ json: {
+    default_provider_instance_id: provider.id, instances: [provider],
+    defaults: { chat: { provider: provider.id, model: provider.config.model } },
+    features: { provider_model_ref: true },
+  } }))
+  const writes: unknown[] = []
+  await page.route(endpoint + "/" + provider.id, (route) => {
+    writes.push(route.request().postDataJSON())
+    provider.label = "Renamed relay"
+    return route.fulfill({ json: provider })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  await openProviders(page)
+  const row = page.locator("li").filter({ hasText: provider.label })
+  await row.getByRole("button", { name: "编辑", exact: true }).click()
+  const field = page.getByLabel("API Key", { exact: true })
+  await expect(field).toHaveValue("")
+  await expect(field).toHaveAttribute("placeholder", "已配置，留空保持不变")
+  await page.getByRole("textbox", { name: "名称", exact: true }).fill("Renamed relay")
+  await settingsSurface(page).getByRole("button", { name: "保存", exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes).toEqual([{ base: { type: provider.type, label: "Saved relay", config: {} }, label: "Renamed relay", config: {} }])
+})

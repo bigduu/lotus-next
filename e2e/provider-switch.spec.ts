@@ -137,7 +137,8 @@ for (const [locale, copy] of Object.entries(locales)) {
     await expect(primarySwitch).toHaveAccessibleDescription(copy.defaultGuard);
     await expect(primarySwitch).toBeFocused();
     await expect(primarySwitch).toBeChecked();
-    expect(writes).toEqual([{ id: "work", body: { enabled: false } }, { id: "work", body: { enabled: false } }]);
+    const disable = { id: "work", body: { base: { type: "openai", enabled: true }, enabled: false } };
+    expect(writes).toEqual([disable, disable]);
 
     await openProviders(page, copy);
     await expect(workSwitch).not.toBeChecked();
@@ -150,7 +151,7 @@ for (const [locale, copy] of Object.entries(locales)) {
     await expect(workSwitch).toBeFocused();
     await workSwitch.press("Space");
     expect(writes).toHaveLength(3);
-    expect(writes[2]).toEqual({ id: "work", body: { enabled: true } });
+    expect(writes[2]).toEqual({ id: "work", body: { base: { type: "openai", enabled: false }, enabled: true } });
 
     allowRecovery = true;
     await settings.getByRole("button", { name: copy.reload, exact: true }).click();

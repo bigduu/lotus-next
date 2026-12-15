@@ -285,7 +285,18 @@ export const parseProviderInstance = (
   ) {
     throw new ProviderSnapshotValidationError(`${context} is invalid`);
   }
-  return value as unknown as ProviderInstance;
+  // A response can indicate that a key exists, but can never supply the
+  // editor's next key. Discard unexpected plaintext before it reaches state.
+  const mask = "****...****";
+  if ((value.config.api_key === undefined || value.config.api_key === mask) && value.config.api_key_encrypted === undefined) {
+    return value as unknown as ProviderInstance;
+  }
+  const config = { ...value.config };
+  const configured = typeof config.api_key === "string" && config.api_key.trim() !== "";
+  delete config.api_key_encrypted;
+  if (configured) config.api_key = mask;
+  else delete config.api_key;
+  return { ...value, config } as unknown as ProviderInstance;
 };
 
 const assertDefaults = (value: unknown): DefaultsConfig | undefined => {
