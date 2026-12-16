@@ -136,23 +136,28 @@ export function SettingsPage(props: {
   const tabs = createMemo(() => authorized().flatMap((group) => group.tabs))
   const current = () => tabs().find((entry) => entry.id === props.tab) ?? groups[0].tabs[0]
   const scope = (tab: Tab) => text(`settings_scope_${props.ownerAccess ? settingsScopes[tab.id] : "device"}`)
-  const action = (tab: Tab) => gated(tab) ? text("settings_reveal_advanced", { section: label(tab) }) : label(tab)
   // Filtering changes only the navigation. Keep the active editor and any unsaved form mounted.
   const [query, setQuery] = createSignal("")
   const normalized = () => normalize(query())
-  const matches = createMemo(() => {
+  const matchesTab = (tab: Tab, group: typeof groups[number]["label"]) => {
     const term = normalized()
-    if (!term) return visible()
+    const names = [label(tab), text(group), text(`settings_hint_${tab.id}`), tab.id]
+    if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
+      text("chat_draft_completion"), text("experience_mode_94057abe"))
+    if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
+    return names.some((name) => normalize(name).includes(term))
+      || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
+  }
+  // System is shared with guests, but its context controls require an owner in Advanced mode.
+  const contextMatch = (tab: Tab) => tab.id === "system" && props.ownerAccess && !!normalized()
+    && settingsSearchTerms.advancedSystem.some((word) => normalize(word).includes(normalized()))
+  const needsAdvanced = (tab: Tab) => gated(tab) || (!advanced() && contextMatch(tab) && !matchesTab(tab, "settings_group_runtime"))
+  const action = (tab: Tab) => needsAdvanced(tab) ? text("settings_reveal_advanced", { section: label(tab) }) : label(tab)
+  const matches = createMemo(() => {
+    if (!normalized()) return visible()
     return authorized().map((group) => ({
       ...group,
-      tabs: group.tabs.filter((tab) => {
-        const names = [label(tab), text(group.label), text(`settings_hint_${tab.id}`), tab.id]
-        if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
-          text("chat_draft_completion"), text("experience_mode_94057abe"))
-        if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
-        return names.some((name) => normalize(name).includes(term))
-          || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
-      }),
+      tabs: group.tabs.filter((tab) => matchesTab(tab, group.label) || contextMatch(tab)),
     })).filter((group) => group.tabs.length)
   })
   let search!: HTMLInputElement
@@ -188,7 +193,7 @@ export function SettingsPage(props: {
   const activate = (next: Tab, task?: SettingsTask) => {
     destination = task
     const filtered = Boolean(query()) || gated(next)
-    if (gated(next)) experienceModeStore.getState().setMode("advanced")
+    if (needsAdvanced(next)) experienceModeStore.getState().setMode("advanced")
     reveal(next.id)
     setQuery("")
     props.onTabChange(next.id)
@@ -231,7 +236,7 @@ export function SettingsPage(props: {
               } else if (event.key === "Enter" && normalized()) {
                 event.preventDefault()
                 const first = matches()[0]?.tabs[0]
-                if (first && gated(first)) search.closest(".settings-navigation")?.querySelector<HTMLButtonElement>(".settings-nav-item")?.focus()
+                if (first && needsAdvanced(first)) search.closest(".settings-navigation")?.querySelector<HTMLButtonElement>(".settings-nav-item")?.focus()
                 else if (first) choose(first.id)
               }
             }} />

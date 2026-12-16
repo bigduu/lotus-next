@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.ts"
+import { settingsSurface } from "./support/settingsNavigation.ts"
 
 test("an owner can share a manually installed MiniLM model and edit retrieval settings", async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
-    localStorage.setItem("lotus_experience_mode_v1", "advanced")
+    if (!localStorage.getItem("lotus_experience_mode_v1")) localStorage.setItem("lotus_experience_mode_v1", "simple")
   })
   const observation = await installArtifactRuntime(page, standaloneScenario)
   const defaults = { min_recent_user_turns: 4, fallback_strategy: "summary" }
@@ -55,7 +55,9 @@ test("an owner can share a manually installed MiniLM model and edit retrieval se
   await page.screenshot({ path: testInfo.outputPath("model.png") })
   ready = true
   await expect(settings.getByText("模型已就绪")).toBeVisible()
-  await selectSettingsCategory(settings, "system", "系统")
+  const search = settings.getByRole("textbox", { name: "搜索设置" })
+  await search.fill("语义恢复")
+  await settings.getByRole("button", { name: /切换到高级模式.*系统/ }).click()
   const section = settings.getByRole("region", { name: "上下文管理" })
   const adaptive = section.getByLabel("自适应检索窗口", { exact: true })
   const semantic = section.getByLabel("语义恢复", { exact: true })

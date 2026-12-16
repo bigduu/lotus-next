@@ -1594,7 +1594,7 @@ export const uiEnUs = {
   "settings_hint_model-limits": "Choose how much the model can read at once and how long it can reply. Automatic settings work for most models.",
   "settings_hint_retry": "Tune automatic retries for transient network failures and slow responses.",
   "settings_hint_mcp": "Connect external tool servers so agents can use their tools.",
-  "settings_hint_plugins": "Install, update and remove extensions that add agent capabilities.",
+  "settings_hint_plugins": "Install, update or remove plugins and download local models shared on this server.",
   "settings_hint_skills": "Manage reusable instructions and resources for your tasks.",
   "settings_hint_permissions": "Choose a default for new sessions and manage additional rules for tool approvals.",
   "settings_hint_env": "Supply environment variables to the backend and tools, with secret values hidden.",

@@ -9,7 +9,7 @@ export const settingsSearchTerms = {
   retry: ["network retry", "网络重试"],
   mcp: ["mcp"],
   clusters: ["clusters", "nodes", "集群", "节点"],
-  plugins: ["plugins", "extensions", "插件", "扩展"],
+  plugins: ["plugins", "extensions", "local models", "MiniLM", "插件", "扩展", "本地模型"],
   skills: ["skills", "技能"],
   prompts: ["prompts", "提示词"],
   schedules: ["scheduled tasks", "schedules", "定时任务", "计划任务"],
@@ -19,4 +19,5 @@ export const settingsSearchTerms = {
   env: ["environment variables", "环境变量"],
   metrics: ["metrics", "statistics", "指标", "统计"],
   system: ["system", "系统"],
+  advancedSystem: ["semantic recovery", "adaptive retrieval window", "语义恢复", "自适应检索窗口"],
 }

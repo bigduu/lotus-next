@@ -1592,7 +1592,7 @@ export const uiZhCn = {
   "settings_hint_model-limits": "控制模型一次能读多少内容、最长能回复多少。通常保留自动设置即可。",
   "settings_hint_retry": "调整网络瞬时故障与慢响应时的自动重试行为。",
   "settings_hint_mcp": "连接外部工具服务，让 Agent 使用它们提供的工具。",
-  "settings_hint_plugins": "安装、更新或移除扩展，为 Agent 增加能力。",
+  "settings_hint_plugins": "安装、更新或移除插件，下载并管理服务器共享的本地模型。",
   "settings_hint_skills": "管理可在任务中复用的指令和资料。",
   "settings_hint_permissions": "设置新会话的默认权限，并管理工具调用的附加审批规则。",
   "settings_hint_env": "提供后端和工具需要的环境变量，秘密值会隐藏显示。",

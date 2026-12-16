@@ -584,6 +584,14 @@ for (const english of [true, false]) {
     const settings = page.locator('[data-slot="settings-page"]')
     const search = settings.locator(".settings-search input")
     const nav = settings.locator(".settings-nav")
+    for (const term of ["本地模型", "MiniLM", "local models"]) {
+      await search.fill(term)
+      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "Plugins" : "插件")
+    }
+    for (const term of ["语义恢复", "自适应检索", "semantic recovery", "adaptive retrieval"]) {
+      await search.fill(term)
+      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "System" : "系统")
+    }
     const provider = english ? "Provider" : "提供方"
     for (const term of ["API key", "API密钥", "模型", "供应商", "model", "PROVIDER"]) {
       await search.fill(term)
@@ -641,13 +649,16 @@ for (const guest of [true, false]) {
       await expect(page).toHaveURL(url + "#settings/general")
       await expect(settings.locator(".settings-navigation")).not.toContainText("集群")
       await expect(reveal).toHaveCount(0)
-      for (const term of ["clusters", "API key", "模型"]) {
+      for (const term of ["clusters", "API key", "模型", "语义恢复", "adaptive retrieval", "MiniLM"]) {
         await search.fill(term)
         await expect(settings.getByText("没有匹配的选项")).toBeVisible()
       }
     } else {
       await expect(reveal).toBeVisible()
       await selectSettingsCategory(settings, "notifications", "通知")
+      await search.fill("语义恢复")
+      await search.press("Enter")
+      await expect(settings.getByRole("button", { name: /切换到高级模式.*系统/ })).toBeFocused()
       await search.fill("Clusters")
       await search.press("Enter")
       await expect(reveal).toBeFocused()
