@@ -17,12 +17,14 @@ export const readPinnedProjectIds = (): Set<string> => {
   }
 }
 
-export const writePinnedProjectIds = (projectIds: ReadonlySet<string>): void => {
+export const writePinnedProjectIds = (projectIds: ReadonlySet<string>): boolean => {
   try {
-    if (typeof localStorage === "undefined") return
+    if (typeof localStorage === "undefined") return false
     localStorage.setItem(PINNED_PROJECTS_STORAGE_KEY, JSON.stringify([...projectIds]))
+    return true
   } catch {
     // Sidebar ordering is a best-effort device preference.
+    return false
   }
 }
 

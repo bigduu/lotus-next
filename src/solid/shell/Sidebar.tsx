@@ -5,6 +5,7 @@ import type { QuickEntry } from "../chat/QuickTaskEntry"
 import type { CategoryDrop } from "./project-drag/categoryDrag"
 import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
+import { revealSidebarChange } from "./sidebarMotion"
 import { DiscussionMenu, type DiscussionActions } from "./DiscussionActions"
 import { createDiscussionDrag } from "./project-drag/createDiscussionDrag"
 import type { DiscussionBinding } from "@services/discussions"
@@ -100,7 +101,7 @@ type Props = {
   onNewChat: () => void
   onNewProjectChat: (projectId: string, sectionId?: string | null) => void
   onMoveToSection: (projectId: string, sessionId: string, sectionId: string | null) => Promise<boolean>
-  onTogglePin: (chat: ChatItem) => void
+  onTogglePin: (chat: ChatItem, onPersisted: () => void) => void
   onRename: (id: string, title: string) => void | Promise<void>
   onRegenerateTitle: (id: string) => void
   titleGenerating?: (id: string) => boolean
@@ -162,10 +163,11 @@ function Disclosure(props: {
       <div class="flex items-center pt-3 pb-1" onContextMenu={props.contextMenu?.onContextMenu}
         onKeyDown={props.contextMenu?.onKeyDown}>
         <button type="button" aria-expanded={props.expanded ? "true" : "false"} aria-controls={id}
+          data-project-disclosure={props.projectId || props.sectionHeader ? "" : undefined}
           data-sidebar-section-header={props.sectionHeader ? "" : undefined}
           disabled={props.disabled} onClick={props.onToggle}
-          class="flex select-none min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground disabled:cursor-default">
-          <ChevronRight aria-hidden="true" class={cn("size-3 shrink-0 feedback-motion transition-transform", props.expanded && "rotate-90")} />
+          class="sidebar-disclosure flex select-none min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground disabled:cursor-default">
+          <ChevronRight aria-hidden="true" class="size-3 shrink-0" />
           <Show when={props.stackedDetail} fallback={<>
             <span title={props.label} class="truncate">{props.label}</span>
             <Show when={props.detail}><span class={cn(props.compact ? "sr-only" : "ml-auto whitespace-nowrap pl-2 font-normal", props.dateGroup && props.expanded && "session-count")}>{props.detail}</span></Show>
@@ -271,12 +273,33 @@ export function Sidebar(props: Props) {
   const [archiveError, setArchiveError] = createSignal<string | null>(null)
   const archiveProject = () => { const id = pendingArchive(); return id ? props.projects[id] : undefined }
 
+  // Resolve the destination after keyed rows move, never during a list render.
+  const sidebarVisible = () => !props.suspended && (props.mobile ? props.open : !props.collapsed)
+  const revealProject = (id: string) => requestAnimationFrame(() => {
+    if (!drawer?.isConnected || !sidebarVisible()) return
+    revealSidebarChange(drawer.querySelector<HTMLElement>(`[data-sidebar-project="${CSS.escape(id)}"] .sidebar-disclosure > span:first-of-type`))
+  })
+  let pinVersion = 0
+  const toggleSessionPin = (chat: ChatItem) => {
+    const version = ++pinVersion
+    const pinned = !chat.pinned
+    props.onTogglePin(chat, () => requestAnimationFrame(() => {
+      if (version !== pinVersion || !drawer?.isConnected || !sidebarVisible()) return
+      const current = appStore.getState().chats.find(item => item.id === chat.id)
+      if (!current || current.pinned !== pinned || sessionBirth(current) !== sessionBirth(chat)) return
+      const id = CSS.escape(chat.id)
+      const shortcut = pinned && drawer.querySelector<HTMLElement>(`[data-sidebar-pinned-session="${id}"] [data-session-title]`)
+      revealSidebarChange(shortcut || drawer.querySelector<HTMLElement>(`[data-sidebar-session="${id}"] [data-session-title]`))
+    }))
+  }
+
   const toggleProjectPin = (projectId: string) => {
     const next = new Set(pinnedProjects())
     if (next.has(projectId)) next.delete(projectId)
     else next.add(projectId)
-    writePinnedProjectIds(next)
+    const saved = writePinnedProjectIds(next)
     setPinnedProjects(next)
+    if (saved) revealProject(projectId)
   }
   const changeArchive = async (id: string, archive: boolean) => {
     if (!props.ownerAccess || archiveBusy()) return
@@ -289,6 +312,7 @@ export function Sidebar(props: Props) {
       const write = archive ? state.archiveProject : state.unarchiveProject
       await write(id, confirmedProjectRevision(project))
       if (archive) setPendingArchive(null)
+      if (appStore.getState().projects[id]?.status === (archive ? "archived" : "active")) revealProject(id)
     } catch (error) {
       if (archive) setArchiveError(getErrorMessage(error))
       else props.onError(error)
@@ -332,8 +356,7 @@ export function Sidebar(props: Props) {
 
   const searchText = createMemo(() => search().trim())
   const query = createMemo(() => searchText().toLowerCase())
-  const searchActive = () => props.booted && !props.suspended && !selecting()
-    && (props.mobile ? props.open : !props.collapsed) && Boolean(query())
+  const searchActive = () => props.booted && sidebarVisible() && !selecting() && Boolean(query())
   const matchesQuery = (chat: ChatItem) => {
     const value = query()
     return !value || chat.title.toLowerCase().includes(value) || chat.id.toLowerCase().includes(value)
@@ -562,7 +585,7 @@ export function Sidebar(props: Props) {
   }
   const emptySearch = () => (
     <Show when={searchActive() && !shownGroups().length && !shownDiscussions(null).length}>
-      <div class="space-y-2 px-2 py-4">
+      <div class="sidebar-search-result space-y-2 px-2 py-4">
         <p role="status" class="break-words text-sm text-muted-foreground">
           {text("sidebar_search_no_conversations", { query: searchText() })}
         </p>
@@ -881,7 +904,7 @@ export function Sidebar(props: Props) {
                 const chat = entry()
                 // The shortcut and its menu disappear together on unpin.
                 if (bucket.disclosureKey === "__pinned") restoreRowFocus(chat.id)
-                props.onTogglePin(chat)
+                toggleSessionPin(chat)
               }}
               onRegenerateTitle={() => props.onRegenerateTitle(entry().id)}
               titleGenerating={props.titleGenerating?.(entry().id)}
@@ -1314,7 +1337,7 @@ export function Sidebar(props: Props) {
           </details>
         )}</Show>
         <div class="px-3 pb-2">
-          <div class="relative">
+          <div class="sidebar-search relative" data-filtering={query() ? "" : undefined}>
             <Search class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input ref={(element) => { searchInput = element }} value={search()}
               onInput={(event) => setSearch(event.currentTarget.value)} onKeyDown={onSearchKeyDown}
@@ -1431,7 +1454,7 @@ export function Sidebar(props: Props) {
             <p class="px-2 py-4 text-xs text-muted-foreground">{text(props.booted ? "no_sessions_yet_69e71f03" : "loading_4927a53b")}</p>
           </Show>
           <Show when={projectMode() && searchActive() && shownGroups().length > 0}>
-            <p role="status" class="px-2 py-1 text-xs text-muted-foreground">{text("sidebar_search_temporary_expansion")}</p>
+            <p role="status" class="sidebar-search-result px-2 py-1 text-xs text-muted-foreground">{text("sidebar_search_temporary_expansion")}</p>
           </Show>
           <Show when={projectDragAvailable()} fallback={<For each={shownGroups()} keyed={(group) => group.key}>{(group) => renderGroup(group)}</For>}>
             <SidebarProjectTree projects={props.projects} chats={rootChats()} preferences={props.sections.preferences()} busy={props.sections.busy()}

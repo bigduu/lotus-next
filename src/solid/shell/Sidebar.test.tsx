@@ -432,7 +432,7 @@ describe("Sidebar date disclosures", () => {
     expect(props.onClose).toHaveBeenCalledOnce()
     expect(props.onRename).toHaveBeenCalledWith("day-0", "Renamed")
     expect(props.onDelete).toHaveBeenCalledWith(props.chats[0])
-    expect(props.onTogglePin).toHaveBeenCalledWith(props.chats[0])
+    expect(props.onTogglePin).toHaveBeenCalledWith(props.chats[0], expect.any(Function))
     expect(props.onCopySessionId).toHaveBeenCalledWith("day-0")
   })
 
@@ -1102,7 +1102,7 @@ describe("Sidebar server sections", () => {
     await clickAndSave("Move pinned to lotus")
     expect(row("pinned")).not.toBeNull()
     click("Pin pinned")
-    expect(props.onTogglePin).toHaveBeenCalledWith(props.chats[3])
+    expect(props.onTogglePin).toHaveBeenCalledWith(props.chats[3], expect.any(Function))
     expect(appStore.getState().projects.p1.section).toBe("Development")
     expect(snapshots.p2).toEqual(originalForeign)
     expect(props.chats[0].config.projectId).toBe("p1")
