@@ -8,6 +8,7 @@ import { Input } from "../../ui/input"
 import { Select } from "../../ui/select"
 import { Switch } from "../../ui/switch"
 import type { ContextManagementStrategy, SaveSystemSection, SystemBambooConfig } from "./createSystemConfig"
+import { createRetrievalWindow, RetrievalWindowSettings } from "./RetrievalWindowSettings"
 import { createField } from "./draft"
 import { createSystemAction, SaveSection, SettingToggle, StatusLine, SystemSection } from "./SystemFields"
 
@@ -59,14 +60,18 @@ export function ContextManagementSettings(props: ConfigProps) {
   const [persisted, setPersisted] = createSignal(initial)
   const [persistedAsyncSummary, setPersistedAsyncSummary] = createSignal(props.config.features?.async_message_summary)
   const [asyncSummary, setAsyncSummary] = createSignal(persistedAsyncSummary() === true)
+  // A hidden retrieval draft still owns the original base across strategy switches.
   let strategyBase = props.config.context_management
+  const retrieval = createRetrievalWindow(strategyBase?.retrieval_window)
+  const editingRetrieval = () => selected() === "retrieval_window" && retrieval.dirty()
   createEffect(() => props.config, (snapshot) => {
     const strategy = readStrategy(snapshot)
     if (strategy) {
-      if (selected() === persisted() || selected() === strategy) {
+      if (!retrieval.dirty() && (selected() === persisted() || selected() === strategy)) {
         setSelected(strategy)
         strategyBase = snapshot.context_management
       }
+      retrieval.setPersisted(snapshot.context_management?.retrieval_window)
       setPersisted(strategy)
     }
     const enabled = snapshot.features?.async_message_summary
@@ -78,6 +83,10 @@ export function ContextManagementSettings(props: ConfigProps) {
   const asyncSummaryChanged = () => canEditAsyncSummary() && asyncSummary() !== persistedAsyncSummary()
   const action = createSystemAction()
 
+  const editContext = () => {
+    if (!retrieval.dirty() && selected() === persisted()) strategyBase = props.config.context_management
+    action.setMessage(null)
+  }
   const save = () => {
     if (asyncSummaryChanged()) {
       const enabled = asyncSummary()
@@ -89,12 +98,14 @@ export function ContextManagementSettings(props: ConfigProps) {
     }
     const strategy = selected()
     return action.run(async () => {
-      const context = strategy === "retrieval_window"
-        ? { strategy, retrieval_window: { history_tool_required: true, fallback_strategy: "none" as const } }
-        : { strategy }
+      const patch = strategy === "retrieval_window" ? retrieval.changes(persisted() !== "retrieval_window") : undefined
+      const context = patch && Object.keys(patch).length ? { strategy, retrieval_window: patch } : { strategy }
       const result = await props.saveSection({ context_management: context }, { context_management: strategyBase })
       const confirmed = readStrategy(result)
       if (confirmed !== strategy) throw new Error(text(strategies.find((option) => option.value === strategy)!.unconfirmed))
+      const saved = result.context_management?.retrieval_window
+      if (patch && !retrieval.confirmed(patch, saved)) throw new Error(text("context_retrieval_unconfirmed"))
+      retrieval.accept(saved)
       strategyBase = result.context_management
       setPersisted(confirmed)
     }, "compact_status_strategy_saved")
@@ -109,9 +120,8 @@ export function ContextManagementSettings(props: ConfigProps) {
               aria-labelledby={`${groupId}-${option.value}-label`} aria-describedby={`${groupId}-${option.value}-description`}
               class="mt-0.5 size-4 shrink-0" style={{ "accent-color": "var(--primary)" }}
               onChange={() => {
-                if (selected() === persisted()) strategyBase = props.config.context_management
+                editContext()
                 setSelected(option.value)
-                action.setMessage(null)
               }} />
             <span class="min-w-0 space-y-1">
               <span id={`${groupId}-${option.value}-label`} class="block text-sm">{text(option.label)}</span>
@@ -127,9 +137,11 @@ export function ContextManagementSettings(props: ConfigProps) {
       </Show>
       <p class="text-xs leading-relaxed text-muted-foreground">{text("no_restart_is_needed_changes_apply_to_the_next_run_acti_24de7c6e")}</p>
       <Show when={selected() === "retrieval_window"}>
+        <RetrievalWindowSettings draft={retrieval} disabled={action.busy()} onEdit={editContext} />
         <p class="rounded-md bg-muted px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">{text("sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0")}</p>
       </Show>
-      <SaveSection action={action} disabled={selected() === persisted() && !asyncSummaryChanged()} onSave={() => { void save() }} />
+      <SaveSection action={action} disabled={(selected() === persisted() && !asyncSummaryChanged() && !editingRetrieval())
+        || (selected() === "retrieval_window" && !retrieval.canSave(persisted() === "retrieval_window"))} onSave={() => { void save() }} />
     </SystemSection>
   )
 }

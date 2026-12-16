@@ -25,6 +25,7 @@ import {
 } from "../../ui/responsive-dialog"
 import { cn } from "@/lib/utils"
 import { PluginFormDialog, type PluginFormMode } from "./PluginFormDialog"
+import { MiniLMPanel } from "./MiniLMPanel"
 import { OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
@@ -433,41 +434,47 @@ export function SettingsPlugins() {
 
   return (
     <div class="space-y-4 [overflow-anchor:none]">
-      <PublisherTrustPanel disabled={loading() || operation() !== null} observedRevision={jiandu()?.trust_action?.expected_revision}
-        onBegin={() => beginOperation("publisher-policy", false)} onEnd={finishOperation} />
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <p class="max-w-xl text-sm leading-relaxed text-muted-foreground">{uiText("plugin_center_description")}</p>
-        <div class="flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading() || operation() !== null} aria-label={uiText("plugin_refresh")}>
-            <RefreshCw class={cn("size-4", loading() && "animate-spin")} />{uiText("refresh_aee88743")}</Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setForm({ mode: "install" })}
-            disabled={!confirmed() || operation() !== null}
-          >
-            <Plus class="size-4" />{uiText("plugin_manual_install")}</Button>
+      <div hidden={tab() === "models"} class="space-y-4">
+        <PublisherTrustPanel disabled={loading() || operation() !== null} observedRevision={jiandu()?.trust_action?.expected_revision}
+          onBegin={() => beginOperation("publisher-policy", false)} onEnd={finishOperation} />
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <p class="max-w-xl text-sm leading-relaxed text-muted-foreground">{uiText("plugin_center_description")}</p>
+          <div class="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" onClick={() => void reload()} disabled={loading() || operation() !== null} aria-label={uiText("plugin_refresh")}>
+              <RefreshCw class={cn("size-4", loading() && "animate-spin")} />{uiText("refresh_aee88743")}</Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setForm({ mode: "install" })}
+              disabled={!confirmed() || operation() !== null}
+            >
+              <Plus class="size-4" />{uiText("plugin_manual_install")}</Button>
+          </div>
         </div>
+
+        {error() ? (
+          <div
+            class="flex items-center justify-between gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs break-all text-destructive"
+            role="alert"
+          >
+            <span>{error()}</span>
+            <Button size="sm" variant="secondary" class="h-7 shrink-0 px-2" onClick={() => void reload()} disabled={loading() || operation() !== null}>
+              {uiText("retry_b8784c8d")}</Button>
+          </div>
+        ) : null}
+
+        {actionError() ? <p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive">{actionError()}</p> : null}
       </div>
 
-      {error() ? (
-        <div
-          class="flex items-center justify-between gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs break-all text-destructive"
-          role="alert"
-        >
-          <span>{error()}</span>
-          <Button size="sm" variant="secondary" class="h-7 shrink-0 px-2" onClick={() => void reload()} disabled={loading() || operation() !== null}>
-            {uiText("retry_b8784c8d")}</Button>
-        </div>
-      ) : null}
-
-      {actionError() ? <p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive">{actionError()}</p> : null}
-
       <Tabs value={tab()} onValueChange={setTab}>
-        <TabsList aria-label={uiText("plugin_center_views")}>
+        <TabsList class="max-w-full justify-start overflow-x-auto" aria-label={uiText("plugin_center_views")}>
           <TabsTrigger value="discover">{uiText("plugin_discover")}</TabsTrigger>
           <TabsTrigger value="installed">{uiText("plugin_installed_view")}{confirmed() ? <span class="ml-1 text-xs text-muted-foreground">{plugins().length}</span> : null}</TabsTrigger>
+          <TabsTrigger value="models">{uiText("plugin_local_models")}</TabsTrigger>
         </TabsList>
+        <TabsContent value="models" class="pt-2">
+          <MiniLMPanel />
+        </TabsContent>
         <TabsContent value="discover" class="pt-2">
           <OfficialPluginCards novaVersion={novaSource().version} nova={plugins().find((plugin) => plugin.id === NOVA_PLUGIN.id)} installing={operation() === "nova-install"}
             disabled={!confirmed() || operation() !== null} onInstallNova={() => void installNova()} onManageNova={() => setTab("installed")} novaSetup={<NovaPanel />} jianduSetup={<JianduPanel />} />

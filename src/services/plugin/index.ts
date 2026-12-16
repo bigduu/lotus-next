@@ -17,3 +17,4 @@ export type {
   PluginStatus,
   RegisteredResources,
 } from "./types";
+export { miniLMService, type MiniLMState } from "./MiniLMService";

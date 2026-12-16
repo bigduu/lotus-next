@@ -13,6 +13,8 @@ export interface ModelLimitOverride {
 export type ContextManagementStrategy = "summary" | "message_summary" | "retrieval_window"
 
 export interface RetrievalWindowConfig {
+  adaptive_remaining_rounds?: number | null
+  semantic_recovery?: boolean
   min_recent_user_turns?: number
   trigger_usage_ratio?: number
   target_usage_ratio?: number
