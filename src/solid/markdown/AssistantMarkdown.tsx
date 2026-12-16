@@ -1,5 +1,6 @@
-import { createEffect, createMemo, createUniqueId, For, Show, untrack } from "solid-js"
-import { ArrowUpRight, Globe } from "@lucide/solid"
+import { createEffect, createMemo, createUniqueId, For, Show, untrack, useContext } from "solid-js"
+import { FilePreviewContext } from "../chat/history/fileReviewContext"
+import { ArrowUpRight, FileText, Globe } from "@lucide/solid"
 import { Dynamic, type JSX } from "@solidjs/web"
 import type { Element, Root, RootContent } from "hast"
 import { markdownTheme } from "@/lib/markdown/theme"
@@ -40,6 +41,8 @@ type MarkdownActions = {
   theme: MermaidTheme
   idPrefix: string
   linkHosts: WeakMap<Element, string>
+  files?: WeakMap<Element, string>
+  previewFile: ((path: string) => void) | null
 }
 
 const DATA_PARTS: Readonly<Record<string, string>> = {
@@ -138,6 +141,7 @@ function collectLinkHosts(tree: Root, hosts: WeakMap<Element, string>) {
 }
 
 function MarkdownLink(props: { node: () => Element; actions: MarkdownActions }) {
+  const path = () => props.actions.files?.get(props.node())
   const href = () => attribute(props.node(), "href")
   const host = () => props.actions.linkHosts.get(props.node())
   const fragment = () => {
@@ -149,17 +153,19 @@ function MarkdownLink(props: { node: () => Element; actions: MarkdownActions }) 
       : value
   }
   const openLink = () => {
+    const file = path()
+    if (file) return props.actions.previewFile?.(file)
     const value = href()
     if (value && !fragment()) props.actions.openLink?.(value)
   }
   return (
-    <Show when={href()} fallback={<MarkdownChildren nodes={props.node().children} actions={props.actions} />}>
+    <Show when={path() || href()} fallback={<MarkdownChildren nodes={props.node().children} actions={props.actions} />}>
       <a
         href={fragment()}
         role="link"
-        tabindex={!fragment() && props.actions.openLink ? 0 : undefined}
-        title={host() ?? attribute(props.node(), "title")}
-        aria-description={host()}
+        tabindex={path() || (!fragment() && props.actions.openLink) ? 0 : undefined}
+        title={path() ?? host() ?? attribute(props.node(), "title")}
+        aria-description={path() ?? host()}
         id={scopedAttribute(props, "id")}
         aria-describedby={scopedAttribute(props, "ariaDescribedBy")}
         aria-label={attribute(props.node(), "ariaLabel")}
@@ -171,6 +177,7 @@ function MarkdownLink(props: { node: () => Element; actions: MarkdownActions }) 
           if (event.key === "Enter" && !fragment()) { event.preventDefault(); openLink() }
         }}
       >
+        <Show when={path()}><FileText aria-hidden="true" class="mr-1 inline size-3.5 align-text-bottom" /></Show>
         <Show when={host()} fallback={<MarkdownChildren nodes={props.node().children} actions={props.actions} />}>
           {(domain) => <>
             <span class="result-icon"><Globe aria-hidden="true" /></span>
@@ -329,9 +336,11 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
   const reveal = createRevealPlugin(idPrefix)
   const seen = new WeakSet<globalThis.Element>()
   let revealHost!: HTMLDivElement
+  const previewFile = useContext(FilePreviewContext)
+  const files = previewFile ? new WeakMap<Element, string>() : undefined
   const linkHosts = new WeakMap<Element, string>()
   const nodes = createMemo(() => {
-    const tree = parseAssistantMarkdown(props.children, !!props.isStreaming)
+    const tree = parseAssistantMarkdown(props.children, !!props.isStreaming, files)
     props.decorateProse?.(tree)
     if (props.isStreaming) reveal.plugin()(tree)
     else if (props.linkCards && props.onOpenLink) collectLinkHosts(tree, linkHosts)
@@ -349,7 +358,7 @@ export function MarkdownProse(props: AssistantMarkdownProps) {
     get theme() { return props.theme ?? "light" },
     text: (key, values) => (props.text ?? englishMarkdownText)(key, values),
     idPrefix,
-    linkHosts,
+    linkHosts, files, previewFile,
   }
 
   return (
