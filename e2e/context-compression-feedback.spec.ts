@@ -223,6 +223,18 @@ test("Session DAG opens in the workbench, fits a large graph and shows live task
   const flow = graph.locator("path.task-flow")
   await expect.poll(halo).toBe("activity-breathe")
   await expect(flow).toHaveCSS("animation-name", "task-flow")
+  await expect(graph.locator("[data-task-lead]")).toHaveAttribute("data-task-id", "lotus")
+  await expect(flow).toHaveCSS("animation-duration", await pulse.evaluate(element => getComputedStyle(element, "::after").animationDuration))
+  await page.evaluate(() => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: true })
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+  await expect(flow).toHaveCSS("animation-play-state", "paused")
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "hidden")
+    document.dispatchEvent(new Event("visibilitychange"))
+  })
+  await expect(flow).toHaveCSS("animation-play-state", "running")
   await expect(flow).toHaveAttribute("d", (await graph.locator("[data-edge-to=lotus]").getAttribute("d"))!)
   await expect(flow).toHaveAttribute("pathLength", "100")
   await page.emulateMedia({ reducedMotion: "reduce" })

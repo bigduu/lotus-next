@@ -77,7 +77,7 @@ export function ContextUsageDetails(props: { usage: TokenUsage; request?: object
     const trigger = pressure && pressure.triggerTokens > 0 ? pressure.triggerTokens / limit * 100 : undefined
     return {
       label: text("usage_estimate", { percent: format(percent) + "%" }),
-      fill: Math.min(100, percent) + "%",
+      fill: Math.min(100, percent) / 100,
       warning: percent >= (trigger ?? 100),
       hint: trigger !== undefined ? text("usage_auto_summary", { percent: format(trigger) }) : undefined,
       trigger: trigger !== undefined && pressure ? text("context_pressure_trigger", {
@@ -95,7 +95,7 @@ export function ContextUsageDetails(props: { usage: TokenUsage; request?: object
       <span class="text-right text-xs font-normal tabular-nums text-muted-foreground">{display()?.label ?? text("usage_no_window")}</span>
       <Show when={display()}>{(meter) =>
         <span class="context-meter" aria-hidden="true">
-          <span class={meter().warning ? "bg-amber-500" : "bg-primary"} style={{ width: meter().fill }} />
+          <span class={meter().warning ? "usage-fill bg-amber-500" : "usage-fill bg-primary"} style={{ "--usage-fill": String(meter().fill) }} />
         </span>
       }</Show>
     </summary>

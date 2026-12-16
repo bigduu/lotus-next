@@ -45,6 +45,20 @@ it("shows the exact current-session cache rate and opens context details", () =>
   expect(view.onClick).toHaveBeenCalledOnce()
 })
 
+it("updates the exact cache label and visual share together, including zero and missing data", () => {
+  const view = mount({ prefixCache })
+  const fill = () => view.badge()?.querySelector<HTMLElement>(".usage-fill")
+  const original = fill()
+  expect(original?.style.getPropertyValue("--usage-fill")).toBe("0.75")
+  view.update({ prefixCache: { ...prefixCache, cacheReadInputTokens: 0 } })
+  expect(view.badge()?.textContent).toBe("Cache 0%")
+  expect(fill()).toBe(original)
+  expect(fill()?.style.getPropertyValue("--usage-fill")).toBe("0")
+  view.update({ cacheReadInputTokens: 50 })
+  expect(view.badge()?.textContent).toBe("Cache --")
+  expect(fill()).toBeNull()
+})
+
 it("keeps the compact badge rate-focused for compatibility payloads", () => {
   const view = mount()
   expect(view.badge()).toBeNull()

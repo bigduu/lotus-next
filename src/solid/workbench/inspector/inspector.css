@@ -114,7 +114,6 @@
 .context-meter > span, .usage-split > span {
   display: block;
   height: 100%;
-  transition: width var(--motion-normal) var(--motion-ease);
 }
 .usage-split { margin-block: .625rem; background: color-mix(in oklab, var(--primary) 30%, var(--background)); }
 .usage-split > span { background: var(--primary); }

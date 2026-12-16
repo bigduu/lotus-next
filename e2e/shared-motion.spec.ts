@@ -71,3 +71,25 @@ test("send and thinking feedback stay still in reduced motion and VDI mode", asy
   await page.emulateMedia({ reducedMotion: "no-preference" })
   expect(await names()).toEqual(["none", "none"])
 })
+
+test("workspace and usage feedback use theme timing without animating layout", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await page.setContent(`<style>${styles}</style>
+    <div class="workbench-tools"></div>
+    <div class="home-welcome"><svg class="home-mark"><path /></svg></div>
+    <div class="usage-fill" style="--usage-fill:.25"></div>
+    <svg><circle class="context-ring" /></svg>`)
+  const bar = page.locator(".usage-fill")
+  await expect(bar).toHaveCSS("transition-property", "transform")
+  await expect(bar).toHaveCSS("transition-duration", "0.22s")
+  await expect(bar).toHaveCSS("transform", "matrix(0.25, 0, 0, 1, 0, 0)")
+  await expect(page.locator(".context-ring")).toHaveCSS("transition-property", "stroke-dashoffset, color")
+  await expect(page.locator(".workbench-tools")).toHaveCSS("transition-property", "translate, opacity")
+  const durations = () => page.locator(".usage-fill, .context-ring, .workbench-tools, .home-mark path")
+    .evaluateAll(nodes => nodes.map(node => getComputedStyle(node).transitionDuration))
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  expect(await durations()).toEqual(["0s", "0s", "0s", "0s"])
+  await page.evaluate(() => { document.body.dataset.vdiSafe = "true" })
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  expect(await durations()).toEqual(["0s", "0s", "0s", "0s"])
+})

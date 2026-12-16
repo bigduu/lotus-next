@@ -1,6 +1,7 @@
 import { ArrowLeft, Check, ChevronDown, Focus, Maximize2, Minimize2, Minus, Plus, Scan, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
+import { motionTiming } from "@shared/theme/motion"
 import { uiList } from "@shared/i18n/text"
 import type { TaskItem } from "@services/chat/AgentService"
 import { layoutSessionTaskDag, relatedTasks, taskArrowLength, taskNodeHeight } from "@/lib/chat/sessionTaskDagLayout"
@@ -37,7 +38,7 @@ function TaskStatus(props: { status: TaskItem["status"]; pulse?: boolean }) {
       { opacity: 0.4, transform: "scale(0.65)" },
       { opacity: 1, transform: "scale(1.18)", offset: 0.65 },
       { opacity: 1, transform: "scale(1)" },
-    ], { duration: 280, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" })
+    ], motionTiming(icon))
     return () => animation?.cancel()
   })
   return (
@@ -120,6 +121,7 @@ function TaskNode(props: {
 }) {
   return (
     <button type="button" title={props.task.description} style={props.style} data-task-id={props.task.id}
+      data-task-lead={props.pulse ? "" : undefined}
       aria-expanded={props.selected ? "true" : "false"}
       aria-controls={props.selected ? props.detailId : undefined}
       onClick={(event) => props.toggle(event.currentTarget)}
@@ -435,15 +437,15 @@ export function SessionTaskDag(props: SessionTaskDagProps) {
                     const highlighted = () => edge().from === selected()?.id || edge().to === selected()?.id
                     return (
                       <path d={edge().path} data-edge-from={edge().from} data-edge-to={edge().to}
-                        opacity={selected() && !highlighted() ? 0.28 : 1} class={highlighted() ? "text-primary" : undefined}
+                        opacity={selected() && !highlighted() ? 0.28 : 1} class={highlighted() ? "task-link text-primary" : "task-link"}
                         fill="none" stroke="currentColor" stroke-width={highlighted() ? 2 : 1.5} stroke-linejoin="round" stroke-linecap="round"
                         stroke-dasharray={edge().kind === "step" ? "4 3" : undefined}
                         marker-end={edge().kind === "dependency" ? `url(#${highlighted() ? selectedArrowId : arrowId})` : undefined} />
                     )
                   }}</For>
                   <For each={flowEdges()} keyed={(edge) => JSON.stringify([edge.from, edge.to])}>{(edge) => (
-                    <path class="task-flow" d={edge().path} pathLength="100" fill="none"
-                      stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="14 100" />
+                    <path class="task-flow text-primary" d={edge().path} pathLength="100" fill="none"
+                      stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="10 100" />
                   )}</For>
                 </svg>
                 <For each={visibleItems()} keyed={(item) => item.id}>{(item) => {
