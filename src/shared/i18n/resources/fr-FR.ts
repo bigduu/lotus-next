@@ -6,6 +6,12 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "plugin_npm_spec": "Paquet npm et version",
+    "plugin_npm_invalid": "Saisissez un nom de paquet et une version exacte, par exemple @scope/plugin@1.2.3.",
+    "plugin_jiandu_description": "Bamboo utilise Jiandu pour enregistrer et retrouver des souvenirs entre les conversations. Les autres clients MCP peuvent partager cette mémoire.",
+    "plugin_jiandu_install_help": "Installez le connecteur pour accéder à la mémoire partagée. Bamboo vérifie automatiquement sa signature.",
+    "plugin_jiandu_unavailable_detail": "Ce serveur Bamboo ne dispose d’aucune version approuvée du connecteur.",
+    "plugin_release_details": "Voir sur npm",
     "provider_clear_key": "Effacer la clé API enregistrée lors de la sauvegarde",
     "provider_origin_key_required": "Le protocole, l’hôte ou le port a changé. Saisissez une clé API pour la nouvelle adresse.",
     "settings_field_conflict": "Ce réglage a été modifié ailleurs. Votre brouillon est conservé. Rechargez et vérifiez.",

@@ -6,6 +6,12 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "plugin_npm_spec": "npm पैकेज और संस्करण",
+    "plugin_npm_invalid": "पैकेज का नाम और सटीक संस्करण लिखें, जैसे @scope/plugin@1.2.3।",
+    "plugin_jiandu_description": "Bamboo अलग-अलग चैट की यादें सहेजने और खोजने के लिए Jiandu का उपयोग करता है। दूसरे MCP क्लाइंट भी यही मेमोरी इस्तेमाल कर सकते हैं।",
+    "plugin_jiandu_install_help": "साझा मेमोरी के लिए कनेक्टर इंस्टॉल करें। Bamboo प्लगइन के हस्ताक्षर की जाँच अपने आप करता है।",
+    "plugin_jiandu_unavailable_detail": "इस Bamboo सर्वर पर कनेक्टर का कोई स्वीकृत संस्करण उपलब्ध नहीं है।",
+    "plugin_release_details": "npm पर देखें",
     "provider_clear_key": "सहेजते समय पुरानी API कुंजी हटाएँ",
     "provider_origin_key_required": "प्रोटोकॉल, होस्ट या पोर्ट बदल गया है। नए पते के लिए API कुंजी डालें।",
     "settings_field_conflict": "यह सेटिंग कहीं और बदली गई है। आपका ड्राफ़्ट सुरक्षित है। फिर से लोड करके जाँचें।",

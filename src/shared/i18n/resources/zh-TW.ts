@@ -6,6 +6,12 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    "plugin_npm_spec": "npm 套件名稱和版本",
+    "plugin_npm_invalid": "請輸入套件名稱和確切版本，例如 @scope/plugin@1.2.3。",
+    "plugin_jiandu_description": "Bamboo 透過 Jiandu 儲存與擷取跨對話記憶。其他 MCP 用戶端也可以共用同一個記憶庫。",
+    "plugin_jiandu_install_help": "安裝後即可使用共用記憶。Bamboo 會自動驗證外掛程式簽章。",
+    "plugin_jiandu_unavailable_detail": "此 Bamboo 伺服器尚無核准的連接器版本。",
+    "plugin_release_details": "在 npm 檢視",
     "provider_clear_key": "儲存時清除已存的 API 金鑰",
     "provider_origin_key_required": "服務位址的通訊協定、主機或連接埠已變更，請輸入新位址的 API 金鑰。",
     "settings_field_conflict": "此設定已在其他地方變更。已保留草稿，請重新載入並確認。",

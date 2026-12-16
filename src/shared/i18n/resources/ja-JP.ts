@@ -6,6 +6,12 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "plugin_npm_spec": "npm パッケージ名とバージョン",
+    "plugin_npm_invalid": "@scope/plugin@1.2.3 のようにパッケージ名と正確なバージョンを入力してください。",
+    "plugin_jiandu_description": "Bamboo は Jiandu を使って会話をまたいでメモリを保存、検索します。他の MCP クライアントとも共有できます。",
+    "plugin_jiandu_install_help": "インストールすると共有メモリを利用できます。Bamboo がプラグインの署名を自動で検証します。",
+    "plugin_jiandu_unavailable_detail": "この Bamboo サーバーには承認済みのコネクタがありません。",
+    "plugin_release_details": "npm で見る",
     "provider_clear_key": "保存時に登録済みの API キーを削除する",
     "provider_origin_key_required": "プロトコル、ホスト、またはポートが変わりました。新しいアドレスの API キーを入力してください。",
     "settings_field_conflict": "同じ設定が別の場所で変更されました。下書きは保持されています。再読み込みして確認してください。",

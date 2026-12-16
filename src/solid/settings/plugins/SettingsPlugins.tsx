@@ -27,7 +27,7 @@ import { PluginFormDialog, type PluginFormMode } from "./PluginFormDialog"
 import { OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
-import { NOVA_PLUGIN } from "@/lib/settings/officialPlugins"
+import { isOfficialSource, jianduReleaseLabel, NOVA_PLUGIN, officialSource } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
 import { copyText } from "@shared/utils/clipboard"
@@ -44,6 +44,8 @@ function sourceSummary(source: PluginSourceSpec, text: ReturnType<typeof createU
       return text("local_directory_9a7b72f1", { v0: source.path })
     case "local_archive":
       return text("local_archive_7e17d5f1", { v0: source.path })
+    case "npm":
+      return `npm · ${source.package}@${source.version}`
     case "url":
       return `URL · ${source.url}`
     default:
@@ -212,11 +214,17 @@ export function SettingsPlugins() {
     return list
   }
 
+  const novaSource = () => officialSource("nova", novaSetup()?.npm_version)
+  const updateSource = (plugin: InstalledPluginView) => {
+    if (!isOfficialSource(plugin)) return plugin.source
+    return plugin.id === "nova" ? novaSource() : officialSource("jiandu", jiandu()?.npm_version)
+  }
+
   const installNova = async () => {
     if (!beginOperation("nova-install")) return
     reconciliationIntent = { type: "install", id: NOVA_PLUGIN.id }
     try {
-      await pluginService.installPlugin(NOVA_PLUGIN.source)
+      await pluginService.installPlugin(novaSource())
     } catch {
       if (mounted) setActionError(uiText("plugin_install_failed"))
     } finally {
@@ -460,7 +468,7 @@ export function SettingsPlugins() {
           <TabsTrigger value="installed">{uiText("plugin_installed_view")}{confirmed() ? <span class="ml-1 text-xs text-muted-foreground">{plugins().length}</span> : null}</TabsTrigger>
         </TabsList>
         <TabsContent value="discover" class="pt-2">
-          <OfficialPluginCards nova={plugins().find((plugin) => plugin.id === NOVA_PLUGIN.id)} installing={operation() === "nova-install"}
+          <OfficialPluginCards novaVersion={novaSource().version} nova={plugins().find((plugin) => plugin.id === NOVA_PLUGIN.id)} installing={operation() === "nova-install"}
             disabled={!confirmed() || operation() !== null} onInstallNova={() => void installNova()} onManageNova={() => setTab("installed")} novaSetup={<NovaPanel />} jianduSetup={<JianduPanel />} />
           <p class="mt-3 text-xs leading-relaxed text-muted-foreground">{uiText("plugin_install_location")}</p>
         </TabsContent>
@@ -481,7 +489,8 @@ export function SettingsPlugins() {
               <ul class="space-y-2">
                 <For each={plugins()} keyed={(plugin) => plugin.id}>{(plugin) => {
                   const chips = createMemo(() => registeredChips(plugin().registered, uiText))
-                  const source = createMemo(() => sourceSummary(plugin().source, uiText))
+                  const source = createMemo(() => isOfficialSource(plugin()) && plugin().source.type === "url"
+                    ? uiText("plugin_official") : sourceSummary(plugin().source, uiText))
                   return (
                     <li class="rounded-xl border bg-card p-4" aria-label={plugin().name || plugin().id}>
                       <div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -525,7 +534,7 @@ export function SettingsPlugins() {
                               mode: "update",
                               pluginId: plugin().id,
                               pluginName: plugin().name,
-                              initialSource: plugin().source,
+                              initialSource: updateSource(plugin()),
                             })
                           }
                         >
@@ -564,7 +573,7 @@ export function SettingsPlugins() {
             <dt class="text-muted-foreground">{uiText("plugin_jiandu_trust_key")}</dt>
             <dd class="break-all font-mono">{jianduTrustReview()?.trust_action?.publisher.public_key}</dd>
             <dt class="text-muted-foreground">{uiText("plugin_jiandu_trust_source")}</dt>
-            <dd class="break-all">{jianduTrustReview()?.release?.manifest_url}</dd>
+            <dd class="break-all">{jianduReleaseLabel(jianduTrustReview()?.release)}</dd>
           </dl>
           <div class="flex flex-wrap justify-end gap-2">
             <Button size="sm" variant="secondary" onClick={() => setJianduTrustReview(null)}>{uiText("cancel_2cd0f3be")}</Button>

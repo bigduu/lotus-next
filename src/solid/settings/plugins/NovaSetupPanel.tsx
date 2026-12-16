@@ -1,9 +1,8 @@
-import { Download, ExternalLink, Play, RotateCw } from "@lucide/solid"
+import { Download, Play, RotateCw } from "@lucide/solid"
 import type { NovaAppSetupReport } from "@services/plugin"
 import { createMemo } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
-import { NOVA_PLUGIN } from "@/lib/settings/officialPlugins"
 
 export type NovaSetupError = "loading" | "legacy" | "unknown" | null
 const reasonKeys: Record<string, Parameters<ReturnType<typeof createUiText>>[0]> = {
@@ -78,9 +77,5 @@ export function NovaSetupPanel(props: {
         </Button>}
       </div>
     </> : null}
-    <a class="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
-      href={NOVA_PLUGIN.setupUrl} target="_blank" rel="noreferrer">
-      {uiText("plugin_setup_guide")}<ExternalLink class="size-3" />
-    </a>
   </div>
 }
