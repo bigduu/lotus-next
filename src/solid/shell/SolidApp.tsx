@@ -2206,7 +2206,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 <Loading fallback={null}>
                   <ConversationWork progressMount={chatPageVisible() ? progressMount() : undefined}
                     tasks={taskList()} changes={fileChangeSummary()} agents={agentCount()}
-                    snapshot={actors.progressSnapshot()} agentsUnconfirmed={actors.unconfirmed()}
+                    snapshot={actors.progressSnapshot()} agentsUnconfirmed={actors.unconfirmed()} agentsMotionReady={actors.motionReady()}
                     sideChat={sideStatus()} pressure={pressure()} workflow={workflow()}
                     watchWorkflow={chatPageVisible() && !workflowSession()}
                     onWorkflowUpdate={(id, run) => {

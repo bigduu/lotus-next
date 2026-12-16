@@ -151,7 +151,7 @@ export function ChatViewport(props: {
     session: () => props.chat.currentChat, chats: () => props.chat.chats, active: () => props.pageVisible !== false,
     history: rendering, live, messages: () => props.chat.messages,
   })
-  const afterProcess = (key: string) => <InlineActorGroup agents={actorStatus.groups().byOrigin.get(key)} onOpen={props.onOpenActor} />
+  const afterProcess = (key: string) => <InlineActorGroup unconfirmed={!actorStatus.motionReady()} agents={actorStatus.groups().byOrigin.get(key)} onOpen={props.onOpenActor} />
   const tailCanFold = createMemo(() => props.chat.historyPrecedesNewTurn || (!props.chat.sending && !wait().yielded && live().length === 0))
   const entries = createMemo(() => buildHistoryEntries(buildDisplayItems(rendering(), tailCanFold())))
   const timestamps = createMemo(() => historyTimestamps(entries()))
