@@ -7,6 +7,7 @@ import type { SessionPlacement } from "@services/chat/AgentService"
 import { compareRfc3339Instants } from "@shared/utils/compareRfc3339Instants"
 
 import { createUiText } from "../../shell/uiText"
+import { createStatusMotion } from "../../ui/statusMotion"
 import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
 import { statusLabel, statusOf } from "./actorStatusLabel"
@@ -35,12 +36,18 @@ function Placement(props: { placement: SessionPlacement }) {
 
 function InlineActorCard(props: {
   id: string
+  unconfirmed?: boolean
   actor: SubAgentCard
   onOpen?: (id: string) => void
 }) {
   const text = createUiText()
   const metadataId = createUniqueId()
   const status = createMemo(() => statusOf(props.actor.status))
+  const bindStatus = createStatusMotion(() => {
+    if (props.unconfirmed || status() === "unknown") return
+    if (status() === "running") return "running"
+    return status() === "done" ? "done" : "waiting"
+  })
   const title = () => props.actor.title || text("sub_agent_acd37b4c")
   return (
     <article data-subagent-id={props.id} data-subagent-status={status()}
@@ -51,11 +58,13 @@ function InlineActorCard(props: {
         aria-describedby={props.onOpen ? metadataId : undefined}
         onClick={() => props.onOpen?.(props.id)}
         class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left enabled:cursor-pointer enabled:hover:bg-accent/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring">
-        <Switch fallback={<AlertCircle class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}>
-          <Match when={status() === "running"}><span class="activity-pulse" aria-hidden="true" /></Match>
-          <Match when={status() === "error"}><AlertCircle class="size-3.5 shrink-0 text-destructive" aria-hidden="true" /></Match>
-          <Match when={status() === "done"}><Check class="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" /></Match>
-        </Switch>
+        <span ref={bindStatus} aria-hidden="true" class="flex size-3.5 shrink-0 items-center justify-center">
+          <Switch fallback={<AlertCircle class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}>
+            <Match when={status() === "running"}><span class="activity-pulse" aria-hidden="true" /></Match>
+            <Match when={status() === "error"}><AlertCircle class="size-3.5 shrink-0 text-destructive" aria-hidden="true" /></Match>
+            <Match when={status() === "done"}><Check class="size-3.5 shrink-0 text-emerald-500" aria-hidden="true" /></Match>
+          </Switch>
+        </span>
         <Bot class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span title={title()} class="actor-title min-w-0 flex-1 truncate text-sm font-medium">{title()}</span>
         <span id={metadataId} class="actor-meta flex shrink-0 items-center gap-2">
@@ -75,6 +84,7 @@ function InlineActorCard(props: {
 export function InlineActorGroup(props: {
   agents?: Record<string, SubAgentCard>
   onOpen?: (id: string) => void
+  unconfirmed?: boolean
   originUnconfirmed?: boolean
 }) {
   const text = createUiText()
@@ -138,7 +148,7 @@ export function InlineActorGroup(props: {
               </Button>
             </nav>
           </Show>
-          <For each={visibleIds()} keyed={(id) => id}>{(id) => <InlineActorCard id={id()} actor={props.agents![id()]} onOpen={props.onOpen} />}</For>
+          <For each={visibleIds()} keyed={(id) => id}>{(id) => <InlineActorCard id={id()} actor={props.agents![id()]} unconfirmed={props.unconfirmed} onOpen={props.onOpen} />}</For>
         </div>
       </div>
     </Show>
@@ -162,10 +172,10 @@ export function InlineActorPrefix(props: { status: InlineActorStatus; onOpen?: (
               {group().hasUnconfirmedAge ? `${text("subagents_76d97a95")}${count()})` : text("cleared_session_subagents", { count: count() })}
             </span>
           </button>
-          <Show when={expanded()}><InlineActorGroup agents={group().folded} onOpen={props.onOpen} originUnconfirmed /></Show>
+          <Show when={expanded()}><InlineActorGroup agents={group().folded} onOpen={props.onOpen} unconfirmed={!props.status.motionReady()} originUnconfirmed /></Show>
         </div>
       </Show>
-      <InlineActorGroup agents={group().unplaced} onOpen={props.onOpen} originUnconfirmed />
+      <InlineActorGroup agents={group().unplaced} onOpen={props.onOpen} unconfirmed={!props.status.motionReady()} originUnconfirmed />
     </div>
   )
 }

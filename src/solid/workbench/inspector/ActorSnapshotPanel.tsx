@@ -22,7 +22,7 @@ export function ActorSnapshotPanel(props: {
   const [collapsed, setCollapsed] = createSignal(props.initiallyCollapsed ?? false)
   const rootId = createMemo(() => props.rootId)
   const active = createMemo(() => props.active && !collapsed())
-  const { state, refresh, showRefresh } = createActorSnapshot(rootId, active,
+  const { state, refresh, showRefresh, motionReady } = createActorSnapshot(rootId, active,
     () => props.selectedActorId, () => props.descendantCountHint)
   createEffect(() => state().error, (error) => { if (error) setCollapsed(false) })
   let previousTree: ActorTreeData | undefined
@@ -63,6 +63,7 @@ export function ActorSnapshotPanel(props: {
       <div id={treeId} hidden={collapsed()}>
         <Show when={rootId()} keyed fallback={<p class="px-3 py-4 text-sm text-muted-foreground">{text("select_a_root_session_to_load_agent_structure_abe1ec98")}</p>}>
           {(_root) => <ActorTree externalHeading topology={tree()} selectedActorId={props.selectedActorId} onSelectActor={props.onSelectActor}
+            unconfirmed={!motionReady()}
             error={state().snapshot ? null : state().error} onRetry={() => void refresh()} retryable={state().retryable} />}
         </Show>
       </div>

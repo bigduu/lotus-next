@@ -76,7 +76,29 @@
   border-radius: .5rem;
   justify-content: center;
 }
-.progress-heading { gap: .375rem; padding-inline: .625rem .25rem; }
+.progress-symbol { display: inline-flex; flex: none; }
+.progress-symbol:empty { display: none; }
+/* Keep the meter out of the inline size and the popover anchor geometry. */
+.progress-track {
+  position: absolute;
+  pointer-events: none;
+  inset: auto .5rem .125rem;
+  height: 2px;
+  border-radius: 1px;
+  overflow: hidden;
+  background: color-mix(in oklab, currentColor 12%, transparent);
+}
+.progress-track > span {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: var(--primary);
+}
+.progress-track[data-complete] > span { background: var(--color-emerald-500); }
+@media (forced-colors: active) {
+  .progress-track { display: none; }
+}
+.progress-heading { position: relative; gap: .375rem; padding-inline: .625rem .25rem; }
 .progress-title, .progress-count > span { text-overflow: ellipsis; overflow: hidden; }
 .progress-count { gap: .25rem; color: var(--foreground); font-weight: 500; overflow: hidden; }
 .progress-count:not(:has(span)) { flex: none; }
@@ -139,6 +161,9 @@
   body:not([data-vdi-safe=true]) [data-progress-card],
   body:not([data-vdi-safe=true]) :is(.conversation-work, [data-composer-progress], .progress-preview) button {
     transition: background-color var(--motion-normal) var(--motion-ease);
+  }
+  body:not([data-vdi-safe=true], [data-motion-paused]) .progress-track > span {
+    transition: transform var(--motion-normal) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease);
   }
   body:not([data-vdi-safe=true]) .progress-toggle svg { transition: transform var(--motion-normal) var(--motion-ease); }
 }
