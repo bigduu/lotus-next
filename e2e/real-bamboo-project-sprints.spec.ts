@@ -86,7 +86,7 @@ test("production Project Sprint keeps a fixed backlog page and separates current
   await page.getByRole("button", { name: "切换为项目视图", exact: true }).click()
   const [all] = await Promise.all([
     json<ProjectBoardPage>(waitForBoard()),
-    page.getByRole("button", { name: `${projectName} 看板`, exact: true }).click(),
+    page.getByRole("button", { name: `${projectName} 工单看板`, exact: true }).click(),
   ])
   expect(all.data).toMatchObject({ project_id: project.id, counts: { total: workCount, todo: workCount } })
   const board = page.getByTestId("project-work-board")
@@ -147,7 +147,7 @@ test("production Project Sprint keeps a fixed backlog page and separates current
   await expect(closeButton).toBeDisabled()
   const destinations = { [original]: { destination: "backlog" }, [moved]: { destination: "backlog" } }
   for (const id of [original, moved]) {
-    await planning.getByRole("combobox", { name: `Work 去向: ${id}`, exact: true }).selectOption("backlog")
+    await planning.getByRole("combobox", { name: `工单去向: ${id}`, exact: true }).selectOption("backlog")
   }
   const [close] = await Promise.all([waitForCommand("close"), closeButton.click()])
   expect(close.request().postDataJSON()).toMatchObject({

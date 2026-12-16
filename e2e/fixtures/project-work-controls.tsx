@@ -20,7 +20,7 @@ export function Fixture() {
   const current: WorkPlanningValue = { priority: "medium", expectedCompletionAt: "2026-10-18T00:00:00+08:00" }
   const note = (value: unknown) => setLog((previous) => [...previous, value])
   return <main style={{ "max-width": "1120px", margin: "0 auto", padding: "20px", display: "grid", gap: "16px" }}>
-    <header><h1 style={{ "font-size": "24px", "font-weight": "600" }}>Project Work · planning and owner controls</h1>
+    <header><h1 style={{ "font-size": "24px", "font-weight": "600" }}>Tickets · planning and owner controls</h1>
       <p style={{ "margin-top": "8px", color: "var(--muted-foreground)", "font-size": "13px" }}>Component fixture with synthetic capabilities. No live Bamboo API, runtime or provider execution. Desired deadline is separate from ETA.</p></header>
     <div style={{ display: "grid", gap: "16px", "grid-template-columns": "repeat(auto-fit, minmax(min(100%, 430px), 1fr))", "align-items": "start" }}>
       <ProjectWorkPlanningControls work={{ id: "synthetic-work-1", generation: 3, recordRevision: 8, state: "active" }}

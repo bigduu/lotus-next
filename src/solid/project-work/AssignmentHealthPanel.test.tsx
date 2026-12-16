@@ -114,6 +114,8 @@ it("navigates only verified exact attempts and retains blocked historical refere
   expect(openSession).toHaveBeenCalledExactlyOnceWith({
     assignment_id: "assignment-current", session_id: "session-current", run_id: "run-current",
   })
+  expect(host.textContent).toContain(copy.executor)
+  expect(content("assignment-history")).not.toContain(copy.executor)
   for (const key of ["sessionDenied", "sessionMissing", "sessionUnknown"] as const) expect(content("assignment-history")).toContain(copy[key])
   for (const text of ["session-denied", "session-missing", copy.reviewer, "Handed off after review"]) {
     expect(content("assignment-history")).toContain(text)

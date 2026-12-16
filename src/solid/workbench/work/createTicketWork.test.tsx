@@ -92,7 +92,7 @@ it.each(["read-only", "saved proposal"])("allows reviewing the oldest pending me
   vi.mocked(ticketClient.inspectIngress).mockResolvedValue({ ...oldest, text: "Hello there" })
   await mount()
   const button = (text: string) => [...container.querySelectorAll("button")].find((node) => node.textContent === text)
-  expect(container.textContent).toContain("2 条消息等待工作处理")
+  expect(container.textContent).toContain("2 条工单消息待处理")
   expect(ticketClient.inspectIngress).not.toHaveBeenCalled()
   await settleWorkTest(async () => button("查看最早的消息")!.click())
   expect(ticketClient.inspectIngress).toHaveBeenCalledExactlyOnceWith("old-chat")
@@ -123,6 +123,9 @@ it.each<[string, Partial<Assignment>, string]>([
   ["admitted receipt", { state: "admitted" }, "已受理"],
   ["missing running receipt", { state: "running", runtime: null }, "执行会话信息尚未确认。"],
   ["missing Run identity", { state: "running", runtime: { session_id: "worker-A", run_id: " " } }, "执行会话信息尚未确认。"],
+  ["unknown assignment state", { state: "future" as Assignment["state"] }, "执行会话信息尚未确认。"],
+  ["malformed Run identity", { state: "running", runtime: { session_id: "worker-A", run_id: 4 as unknown as string } }, "执行会话信息尚未确认。"],
+  ["malformed Session identity", { state: "admitted", runtime: { session_id: 4 as unknown as string, run_id: "ok" } }, "执行会话信息尚未确认。"],
   ["pending intent even with receipt fields", { state: "dispatch_pending" }, "等待派发确认"],
   ["unknown outcome", { state: "outcome_unknown" }, "结果尚未确认"],
   ["stop requested", { state: "cancelling" }, "已请求停止"],
@@ -139,6 +142,12 @@ it.each<[string, Partial<Assignment>, string]>([
   expect(title.parentElement!.querySelector("span")?.textContent).toBe(label)
   expect(title.parentElement!.textContent).not.toContain("执行中")
   expect(container.textContent).toContain("最近快照中的执行状态")
+  const card = container.querySelector('[data-testid="ticket-work-A"]')!
+  if (label === "执行会话信息尚未确认。" || assignment.state === "dispatch_pending") {
+    expect(card.textContent).not.toContain("Worker 执行会话")
+  } else {
+    expect(card.textContent).toContain("Worker 执行会话")
+  }
   expect(ticketClient.respond).not.toHaveBeenCalled()
 })
 
@@ -153,6 +162,7 @@ it("uses the configured English locale for a pending Work badge", async () => {
     await mount()
     const title = [...container.querySelectorAll("strong")].find((node) => node.textContent === view.ticket.contract.title)!
     expect(title.parentElement!.querySelector("span")?.textContent).toBe("Waiting for dispatch confirmation")
+    expect(container.querySelector('[data-testid="ticket-work-A"]')?.textContent).not.toContain("Worker session")
   } finally {
     await settleWorkTest(async () => changeLocale("zh-CN"))
   }
@@ -250,7 +260,7 @@ it("keeps a known answer conflict visible through polling and allows a fresh exp
   await settleWorkTest(async () => { expect(await controller.respond(q, { kind: "question", answer: "答案 E" })).toBe(false) })
   expect(controller.uncertain["q-E"]).toBeUndefined()
   await settleWorkTest(async () => controller.refresh())
-  expect(controller.error).toBe("工作已更新，请核对当前问题后再次提交。")
+  expect(controller.error).toBe("工单已更新，请核对当前问题后再次提交。")
   expect(controller.state!.requests["q-E"].status).toBe("open")
   await settleWorkTest(async () => { expect(await controller.respond(controller.state!.requests["q-E"], { kind: "question", answer: "答案 E" })).toBe(true) })
   expect(ticketClient.respond).toHaveBeenCalledTimes(3)
@@ -409,13 +419,13 @@ it("switches ticket labels and plural counts without changing request data or th
   const input = container.querySelector("input")!
   const rawPrompt = controller.state!.requests["q-E"].prompt
   await settleWorkTest(async () => { await changeLocale("en-US") })
-  expect(container.querySelector('[data-testid="ticket-work-overview"]')?.getAttribute("aria-label")).toBe("Work overview")
+  expect(container.querySelector('[data-testid="ticket-work-overview"]')?.getAttribute("aria-label")).toBe("Ticket overview")
   expect(container.textContent).toContain("unanswered question")
   expect(input.getAttribute("aria-label")).toBe("Answer 报告A")
   expect(container.textContent).toContain(rawPrompt)
   expect(container.querySelector("input")).toBe(input)
   await settleWorkTest(async () => { await changeLocale("zh-CN") })
-  expect(container.querySelector('[data-testid="ticket-work-overview"]')?.getAttribute("aria-label")).toBe("工作总览")
+  expect(container.querySelector('[data-testid="ticket-work-overview"]')?.getAttribute("aria-label")).toBe("工单总览")
   expect(container.textContent).toContain(rawPrompt)
   expect(container.querySelector("input")).toBe(input)
 })
@@ -557,7 +567,7 @@ it("shows ready empty Work and does not infer missing access from zero records",
   await mount()
   expect(controller.availability.kind).toBe("ready")
   expect(controller.canRespond).toBe(true)
-  expect(container.textContent).toContain("此工作范围还没有记录工作")
+  expect(container.textContent).toContain("此范围内还没有工单")
 })
 
 it("clears revoked scope data but retains disconnected data through transient read failures", async () => {
@@ -627,7 +637,7 @@ it.each([true, false])("initializes once, waits for a canonical read and accepts
   const confirmation = offerInitialization()
   await mount()
   expect(controller.canInitialize).toBe(true)
-  expect(container.textContent).toContain("初始化空工作范围")
+  expect(container.textContent).toContain("初始化空工单范围")
   let acknowledge!: () => void
   vi.mocked(ticketClient.initialize).mockReturnValueOnce(new Promise((resolve) => {
     acknowledge = () => resolve({ created, scope: readyTicketScopeV1() })
@@ -662,7 +672,7 @@ it.each(["initialization_conflict", "scope_requires_recovery", "scope_binding_mi
   expect(controller.state).not.toBeNull()
   expect(controller.availability.kind).toBe("ready")
   expect(controller.error).toContain("known refusal")
-  expect(controller.initializationError).toContain("初始化期间工作范围已变化")
+  expect(controller.initializationError).toContain("初始化期间工单范围已变化")
   expect(controller.initializationError).not.toContain("离线")
   expect(controller.canInitialize).toBe(false)
   expect(controller.canRespond).toBe(false)
@@ -850,7 +860,7 @@ it("shows an independent scope error even while Root mode recovery is pending", 
   await mount("root", true, "pending-mode", true)
   expect(controller.availability).toMatchObject({ kind: "error", reasonCode: "scope_io_error" })
   expect(controller.canRefresh).toBe(true)
-  expect(container.textContent).toContain("无法读取工作存储")
+  expect(container.textContent).toContain("无法读取工单存储")
   expect(controller.canInitialize).toBe(false)
 })
 
@@ -942,16 +952,16 @@ it("never promotes an HTTP 403 with a readable or contradictory scope", async ()
 })
 
 it.each([
-  { health: "read_only", mutation: true, expected: "Work storage is read-only.", disabled: false },
-  { health: "read_only", mutation: false, expected: "Work storage is read-only.", disabled: true },
-  { health: "future-health", mutation: true, expected: "Work storage health is unconfirmed.", disabled: false },
+  { health: "read_only", mutation: true, expected: "Ticket storage is read-only.", disabled: false },
+  { health: "read_only", mutation: false, expected: "Ticket storage is read-only.", disabled: true },
+  { health: "future-health", mutation: true, expected: "Ticket storage health is unconfirmed.", disabled: false },
 ])("describes storage health independently of the mutation gate: $health/$mutation", async ({ health, mutation, expected, disabled }) => {
   await settleWorkTest(async () => { await changeLocale("en-US") })
   try {
     snapshot.scope.health = health; snapshot.scope.mutation_enabled = mutation
     await mount()
     expect(container.textContent).toContain(expected)
-    expect(container.textContent?.includes("Work changes are disabled on this service.")).toBe(disabled)
+    expect(container.textContent?.includes("Ticket changes are disabled on this service.")).toBe(disabled)
     expect(controller.canRespond).toBe(false)
   } finally { await settleWorkTest(async () => { await changeLocale("zh-CN") }) }
 })

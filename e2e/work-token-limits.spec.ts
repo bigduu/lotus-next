@@ -3,7 +3,7 @@ import { ticketSnapshot } from "../src/services/tickets/testFixtures.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 const supervisor = "bamboo-default-supervisor"
-const heading = "工作 Token 限额"
+const heading = "工单 Token 限额"
 const routePattern = "**/api/v1/tickets/token-budget"
 
 async function openWork(page: Page) {
@@ -11,7 +11,7 @@ async function openWork(page: Page) {
   await page.locator('button[aria-controls="right-workbench"]').click()
   const workbench = page.locator("#right-workbench")
   await workbench.getByRole("button", { name: "打开工作面板标签页", exact: true }).click()
-  await page.getByRole("menuitem", { name: "工作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "工单", exact: true }).click()
   const overview = workbench.getByTestId("ticket-work-overview")
   await expect(overview.getByTestId("ticket-work-A").getByText("报告A", { exact: true })).toBeVisible()
   const settings = overview.getByRole("button", { name: heading, exact: true })
@@ -117,7 +117,7 @@ test("Work token limits do not expose a form after the Host denies the read", as
     return route.fulfill({ status: 403, json: { error: "scope_denied: verified owner access required" } })
   })
   const dialog = await openWork(page)
-  await expect(dialog.getByText("Bamboo 拒绝访问此工作范围的限额。", { exact: true })).toBeVisible()
+  await expect(dialog.getByText("Bamboo 拒绝访问此工单范围的限额。", { exact: true })).toBeVisible()
   await expect(dialog.getByLabel("每日限额（UTC）", { exact: true })).toHaveCount(0)
   await expect(dialog.getByRole("button", { name: "保存限额", exact: true })).toHaveCount(0)
   expect(methods).toEqual(["GET"])

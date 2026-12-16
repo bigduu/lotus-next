@@ -224,6 +224,11 @@ export interface ChatHistoryWindow {
   invalidated?: true;
 }
 
+/** Creation provenance is a display hint, never authority or live assignment state. */
+export function hasWorkerOrigin(kind: unknown, parentId: unknown, origin: unknown): boolean {
+  return kind === "root" && parentId == null && (origin === "project_manager" || origin === "supervisor");
+}
+
 export interface ChatItem {
   id: string;
   localTextChat?: boolean;

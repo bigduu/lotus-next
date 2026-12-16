@@ -71,7 +71,7 @@ async function open(page: Page, phone: boolean) {
   const row = page.locator("aside").first().getByRole("button", { name: "Supervisor", exact: true }).locator("..")
   const trigger = row.getByRole("button", { name: "会话操作", exact: true })
   await trigger.click(); await page.getByRole("menuitem", { name: "管理会话", exact: true }).click()
-  const dialog = page.getByRole("dialog", { name: "受管会话", exact: true })
+  const dialog = page.getByRole("dialog", { name: "会话", exact: true })
   await expect(dialog.locator('[data-managed-session="root-a"]')).toBeVisible()
   return { dialog, trigger }
 }
@@ -142,6 +142,15 @@ test("opening a cached Work session shows the reasoning effort from its detail",
     title: "Supervisor", title_version: 1, spawn_depth: 0, model: "fixture-model", created_at: at, updated_at: at,
     last_activity_at: at, message_count: 0, pinned: false, has_attachments: false, is_running: false, subagent_count: 1,
     thinking_mode: "standard", root_orchestration_only: false, root_mode_transition_epoch: 0, root_mode_birth_token: "a".repeat(64) }
+  // The directory establishes access, not a delegation. An ordinary
+  // Project session can have the same title as a ticket execution.
+  const ordinary = { ...root, id: "project-chat", root_session_id: "project-chat", title: "Cached Work",
+    project_id: target.project_id, subagent_count: 0 }
+  const delegated = { ...ordinary, id: "project-delegated", root_session_id: "project-delegated", worker_origin: "project_manager" }
+  const projectRows = [ordinary, delegated].map(session => {
+    const identity = { session_id: session.id, kind: "root", root_session_id: session.id, parent_session_id: null }
+    return { ...directory.sessions[0], ...identity, current_user_target: { ...target, ...identity } }
+  })
   const work = { ...root, id, kind: "child", parent_session_id: supervisor.session_id, spawn_depth: 1,
     title: "Cached Work", model: "fixture-work-model", project_id: target.project_id, subagent_count: 0, subagent_type: "worker",
     updated_at: "2026-10-27T00:01:01Z" }
@@ -159,7 +168,7 @@ test("opening a cached Work session shows the reasoning effort from its detail",
       const children = url.searchParams.get("kind") === "child"
       if (children) childListReads += 1
       // The list stays stale even when it is reloaded after the detail read.
-      return route.fulfill({ json: { sessions: children ? [work] : [root], total: 1, limit: 100, offset: 0 } })
+      return route.fulfill({ json: { sessions: children ? [work] : [root, ordinary, delegated], total: children ? 1 : 3, limit: 100, offset: 0 } })
     }
     if (path === `/api/v1/sessions/${id}` && request.method() === "GET") {
       detailReads += 1
@@ -167,7 +176,11 @@ test("opening a cached Work session shows the reasoning effort from its detail",
     }
     if (path === `/api/v1/task/${supervisor.session_id}`) return route.fulfill({ json: { session_id: supervisor.session_id, items: [] } })
     if (path === `/api/v1/sessions/${supervisor.session_id}`) return route.fulfill({ json: { session: root } })
-    if (path === "/api/v1/supervisor/default/sessions") return route.fulfill({ json: directory })
+    if (path === `/api/v1/sessions/${ordinary.id}`) return route.fulfill({ json: { session: ordinary } })
+    if (path === `/api/v1/sessions/${delegated.id}`) return route.fulfill({ json: { session: delegated } })
+    if (path === "/api/v1/supervisor/default/sessions") return route.fulfill({ json: {
+      ...directory, sessions: [...directory.sessions, ...projectRows],
+    } })
     if (path === `/api/v1/supervisor/default/sessions/${id}/history`) return route.fulfill({ json: {
       session_id: id, supervisor, current_user_target: target, history_snapshot_source: "durable", bound_token_usage: null, messages: [],
     } })
@@ -180,8 +193,17 @@ test("opening a cached Work session shows the reasoning effort from its detail",
   await page.getByRole("button", { name: "打开侧边面板", exact: true }).click()
   const workbench = page.locator("#right-workbench")
   await workbench.getByRole("button", { name: /检查器.*查看当前会话/ }).click()
-  const row = workbench.getByTestId("supervisor-managed-panel").locator(`[data-managed-session="${id}"]`)
+  const panel = workbench.getByTestId("supervisor-managed-panel")
+  await expect(panel.getByRole("heading", { name: "会话", exact: true })).toBeVisible()
+  const ordinaryRow = panel.locator(`[data-managed-session="${ordinary.id}"]`)
+  await expect(ordinaryRow).toContainText("Cached Work")
+  await expect(ordinaryRow).not.toContainText("Worker")
+  const delegatedRow = panel.locator(`[data-managed-session="${delegated.id}"]`)
+  await expect(delegatedRow).toContainText("Cached Work")
+  await expect(delegatedRow).toContainText("Worker")
+  const row = panel.locator(`[data-managed-session="${id}"]`)
   await expect(row).toContainText("Cached Work")
+  await expect(row).not.toContainText("Worker")
   const readsBeforeOpen = detailReads
   await row.getByRole("button", { name: "打开", exact: true }).click()
   await expect(page.getByRole("banner")).toContainText("Cached Work")

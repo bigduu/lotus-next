@@ -1016,9 +1016,9 @@ describe("Provider defaults authoritative refresh", () => {
   it("offers an optional Work review purpose with its own model and effort", async () => {
     setStore({})
     const container = await mount(() => <DefaultsEditor />)
-    expect(roleByName("combobox", "工作审查提供方", container)).toBeDefined()
-    expect(roleByName("combobox", "工作审查模型", container)).toBeDefined()
-    expect(roleByName("combobox", "工作审查推理强度", container)).toBeDefined()
+    expect(roleByName("combobox", "工单审查提供方", container)).toBeDefined()
+    expect(roleByName("combobox", "工单审查模型", container)).toBeDefined()
+    expect(roleByName("combobox", "工单审查推理强度", container)).toBeDefined()
     expect(container.textContent).toContain("只回退到已配置的快速模型")
   })
 
@@ -1041,17 +1041,17 @@ describe("Provider defaults authoritative refresh", () => {
     vi.spyOn(apiClient, "get").mockResolvedValue({})
     const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
     const container = await mount(() => <DefaultsEditor />)
-    await chooseSelectOption("工作审查提供方", "Primary OpenAI")
-    await changeInput(roleByName("combobox", "工作审查模型", container) as HTMLInputElement, "new-review")
-    await chooseSelectOption("工作审查推理强度", "关闭")
+    await chooseSelectOption("工单审查提供方", "Primary OpenAI")
+    await changeInput(roleByName("combobox", "工单审查模型", container) as HTMLInputElement, "new-review")
+    await chooseSelectOption("工单审查推理强度", "关闭")
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存偏好") ?? null)
     await settle()
     expect(post).toHaveBeenCalledWith("/bamboo/config", expect.objectContaining({
       defaults: expect.objectContaining({ ...current.defaults, work_review: review }),
     }))
     expect(loadProviderInstances).toHaveBeenCalledOnce()
-    expect((roleByName("combobox", "工作审查模型", container) as HTMLInputElement).value).toBe("new-review")
-    expect(roleByName("combobox", "工作审查推理强度", container).textContent).toBe("关闭")
+    expect((roleByName("combobox", "工单审查模型", container) as HTMLInputElement).value).toBe("new-review")
+    expect(roleByName("combobox", "工单审查推理强度", container).textContent).toBe("关闭")
     expect(container.querySelector(".text-emerald-500")?.textContent).toBe("已保存")
   })
 
@@ -1066,7 +1066,7 @@ describe("Provider defaults authoritative refresh", () => {
     vi.spyOn(apiClient, "get").mockResolvedValue({})
     const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
     const container = await mount(() => <DefaultsEditor />)
-    await chooseSelectOption("工作审查提供方", "未设置")
+    await chooseSelectOption("工单审查提供方", "未设置")
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存偏好") ?? null)
     await settle()
     expect(post).toHaveBeenCalledWith("/bamboo/config", expect.objectContaining({
@@ -1087,7 +1087,7 @@ describe("Provider defaults authoritative refresh", () => {
     expect(advanced?.textContent).toContain("快速")
     expect(advanced?.textContent).toContain("视觉")
     expect(advanced?.textContent).toContain("子代理")
-    expect(advanced?.textContent).toContain("工作审查未设置时只回退到已配置的快速模型")
+    expect(advanced?.textContent).toContain("工单审查未设置时只回退到已配置的快速模型")
     expect(advanced?.textContent).toContain("用于标题生成、Mermaid 修复等轻量任务")
     expect(advanced?.textContent).toContain("视觉回退；未设置时依次回退到快速、对话模型")
     expect(roleByName("combobox", "对话(必填)推理强度", container)).toBeDefined()
@@ -1101,7 +1101,7 @@ describe("Provider defaults authoritative refresh", () => {
     expect(primary?.textContent).not.toContain("代码审查")
     expect(advanced?.open).toBe(false)
     expect(advanced?.querySelector("summary")?.textContent).toContain("按任务选择模型")
-    expect(advanced?.textContent).toContain("工作审查")
+    expect(advanced?.textContent).toContain("工单审查")
   })
 
   it("persists a reasoning effort for each model role", async () => {

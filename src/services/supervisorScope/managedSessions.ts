@@ -1,3 +1,4 @@
+import { hasWorkerOrigin } from "@shared/types/chatMessages"
 import { apiClient, isApiError } from "@services/api"
 import { NetworkRequestError, RequestTimeoutError } from "@services/api/errors"
 import { agentClient, type HistoryPageRequest, type HistoryResponse } from "@services/chat/AgentService"
@@ -57,6 +58,7 @@ export interface SessionCandidate {
   readonly model: string
   readonly is_running: boolean
   readonly last_run_status?: string
+  readonly worker?: true
   /** Display metadata is bound to the observed identity and never grants access. */
   readonly observedTarget?: CurrentUserSessionTarget
 }
@@ -267,6 +269,7 @@ export const managedSessionsClient = {
       if (typeof session.title !== "string" || typeof session.model !== "string" || typeof session.is_running !== "boolean"
         || session.project_id != null && !projectId(session.project_id)) return invalid()
       return { session_id: session.id, title: session.title, project_id: session.project_id ?? null, model: session.model,
+        ...(hasWorkerOrigin(session.kind, session.parent_session_id, session.worker_origin) ? { worker: true as const } : {}),
         is_running: session.is_running, ...(typeof session.last_run_status === "string" ? { last_run_status: session.last_run_status } : {}) }
     })
     return { sessions, nextOffset: page.next_offset ?? null }

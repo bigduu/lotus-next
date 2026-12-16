@@ -79,6 +79,16 @@ async function open(snapshot: TicketSnapshot, connected = true, running = false)
   return { panel: host.querySelector<HTMLElement>('[data-testid="supervisor-overview"]')!, onSelectWork }
 }
 
+it("distinguishes an active Supervisor conversation from ticket execution", async () => {
+  const snapshot = ticketSnapshot()
+  snapshot.views = []
+  Object.assign(snapshot.scope.overview.data, { ticket_count: 0, work_count: 0, states: {}, open_questions: 0 })
+  const { panel } = await open(snapshot, true, true)
+  expect(panel.textContent).toContain("0 张工单")
+  expect(panel.textContent).toContain("Supervisor 会话活跃")
+  expect(panel.textContent).not.toContain("正在处理工单")
+})
+
 it.each([true, false])("does not infer physical dispatch from an active Work, Supervisor running=%s", async (running) => {
   const snapshot = ticketSnapshot()
   const work = snapshot.views[0]
@@ -89,21 +99,21 @@ it.each([true, false])("does not infer physical dispatch from an active Work, Su
   snapshot.scope.overview.data.states = { active: 1, blocked: 4 }
   const { panel } = await open(snapshot, true, running)
   expect(panel.textContent).toContain("等待派发确认")
-  if (running) expect(panel.textContent).toContain("正在处理工作")
+  if (running) expect(panel.textContent).toContain("Supervisor 会话活跃")
   else {
-    expect(panel.textContent).not.toContain("正在处理工作")
-    expect(panel.textContent).toContain("请查看当前工作状态")
+    expect(panel.textContent).not.toContain("Supervisor 会话活跃")
+    expect(panel.textContent).toContain("请查看当前工单状态")
   }
 })
 
 it.each([true, false])("does not claim absence from an unloaded nonempty scope, connected=%s", async (connected) => {
   const snapshot = ticketSnapshot(); snapshot.complete = false; snapshot.views = []
   const { panel, onSelectWork } = await open(snapshot, connected)
-  expect(panel.textContent).toContain("5 项工作")
+  expect(panel.textContent).toContain("5 张工单")
   expect(panel.textContent).toContain("详细信息待更新")
-  expect(panel.textContent).not.toContain("还没有工作")
+  expect(panel.textContent).not.toContain("还没有工单")
   expect(panel.textContent).not.toContain("还没有交付成果")
-  const all = [...panel.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("查看全部工作"))!
+  const all = [...panel.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.includes("查看全部工单"))!
   await settleWorkTest(() => all.click())
   expect(onSelectWork).toHaveBeenCalledExactlyOnceWith(null)
 })

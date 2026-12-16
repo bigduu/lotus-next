@@ -7,7 +7,7 @@ for (const theme of ["light", "dark"]) {
     test(`${theme} ${width}px controlled planning and pending owner controls`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`${fixture}?theme=${theme}`)
-      await expect(page.getByRole("heading", { name: "Work planning", exact: true })).toBeVisible()
+      await expect(page.getByRole("heading", { name: "Ticket planning", exact: true })).toBeVisible()
       await expect(page.getByText("Overdue at this snapshot time.", { exact: true })).toBeVisible()
       await expect(page.getByTestId("work-authoritative-state")).toHaveText("Active")
       await expect(page.getByRole("button", { name: "Accept as User", exact: true })).toBeDisabled()
@@ -56,7 +56,7 @@ test("phone touch request/ACK does not change actual state; CAS conflict only re
   await page.getByRole("button", { name: "Apply authoritative paused prop", exact: true }).tap()
   await expect(owner).toContainText("Active · Paused")
   await page.getByRole("button", { name: "Simulate CAS conflict", exact: true }).tap()
-  await owner.getByRole("button", { name: "Reload Work", exact: true }).tap()
+  await owner.getByRole("button", { name: "Reload ticket", exact: true }).tap()
   const log = JSON.parse(await page.getByTestId("fixture-callback-log").textContent() ?? "[]")
   expect(log).toHaveLength(2)
   expect(log[0].intent).toEqual({ kind: "pause" })

@@ -71,11 +71,11 @@ for (const outcome of ["ready", "new pointer", "session navigation", "hidden pag
       await page.locator("aside").getByRole("button", { name, exact: true }).click()
       await expect(page.getByRole("banner")).toContainText(name)
     }
-    await expect(button).toContainText("5 项工作")
+    await expect(button).toContainText("5 张工单")
     expect(requests).toBe(0)
     await button.click()
     try {
-      await page.getByRole("button", { name: "查看全部工作", exact: true }).click()
+      await page.getByRole("button", { name: "查看全部工单", exact: true }).click()
       await expect.poll(() => requests).toBe(1)
       await expect(overview).toHaveCount(0)
       if (outcome === "new pointer") await heading.click()

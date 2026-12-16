@@ -154,7 +154,7 @@ test("Solid Supervisor Inspector loads current-user scope and auxiliary actors o
   await expect(panel.getByText("Managed target", { exact: true })).toBeVisible()
   const browse = panel.getByRole("button", { name: "浏览 Session", exact: true })
   await browse.click()
-  const directory = page.getByRole("dialog", { name: "受管会话", exact: true })
+  const directory = page.getByRole("dialog", { name: "会话", exact: true })
   await expect(directory).toBeVisible()
   const scopeTrigger = directory.getByRole("button", { name: "Supervisor 管理", exact: true })
   await scopeTrigger.click()
