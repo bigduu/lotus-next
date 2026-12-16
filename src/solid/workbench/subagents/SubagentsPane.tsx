@@ -96,7 +96,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
   const locale = createUiLocale()
   const interestedActor = () => props.selection.view === "messages" && props.selection.childId !== props.rootId
     ? props.selection.childId : null
-  const { state, authorizedActor, refresh, showRefresh } = createActorSnapshot(
+  const { state, authorizedActor, refresh, showRefresh, motionReady } = createActorSnapshot(
     () => props.rootId, () => props.active, interestedActor, () => props.descendantCount,
   )
   const snapshot = createMemo(() => state().snapshot)
@@ -204,6 +204,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
             </div>
           </Show>
           <ActorTree topology={topology()} selectedActorId={child()?.actorId ?? props.rootId}
+            unconfirmed={!motionReady()}
             fillHeight revealSelected={!reading()}
             expansion={{ ids: expandedIds(), update: props.onExpandedChange }}
             onSelectActor={(id) => {

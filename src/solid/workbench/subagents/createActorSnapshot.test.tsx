@@ -92,6 +92,35 @@ const usePanel = (rootId: string | null, selectedActorId: string | null, onSelec
   setFixture({ kind: "panel", panel: { rootId, selectedActorId, onSelectActor, active: true, descendantCountHint: null } })
 
 describe("public Actor interest", () => {
+  it("only carries motion across uninterrupted live reads", async () => {
+    await mount("root")
+    expect(snapshotView.motionReady()).toBe(true)
+    const poll = deferred()
+    vi.mocked(getActorSnapshot).mockReturnValueOnce(poll.promise)
+    flushUpdate(() => { void snapshotView.refresh() })
+    expect(snapshotView.motionReady()).toBe(true)
+    await settle(() => poll.reject(new NetworkRequestError()))
+    expect(snapshotView.state().snapshot).toBeTruthy()
+    expect(snapshotView.motionReady()).toBe(false)
+
+    const retry = deferred()
+    vi.mocked(getActorSnapshot).mockReturnValueOnce(retry.promise)
+    flushUpdate(() => { void snapshotView.refresh() })
+    expect(snapshotView.motionReady()).toBe(false)
+    await settle(() => retry.resolve(actorSnapshotFixture()))
+    expect(snapshotView.motionReady()).toBe(true)
+
+    await mount("root", false)
+    expect(snapshotView.motionReady()).toBe(false)
+    const reopen = deferred()
+    vi.mocked(getActorSnapshot).mockReturnValueOnce(reopen.promise)
+    await mount("root")
+    expect(snapshotView.state().snapshot).toBeTruthy()
+    expect(snapshotView.motionReady()).toBe(false)
+    await settle(() => reopen.resolve(actorSnapshotFixture()))
+    expect(snapshotView.motionReady()).toBe(true)
+  })
+
   it("authorizes a selected child from the exact Root snapshot and coalesces event refreshes", async () => {
     const pending = deferred()
     vi.mocked(getActorSnapshot).mockReturnValueOnce(pending.promise)

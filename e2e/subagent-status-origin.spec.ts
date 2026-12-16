@@ -111,6 +111,10 @@ test("conversation progress follows live work and opens only the chosen task or 
   const draft = page.locator("#lotus-message-input")
   const childReads = () => state.requests.filter(url => /\/(?:sessions\/actor-\d+\/history|history\/actor-\d+)/.test(new URL(url).pathname))
   await expect(tasks.locator(".progress-count")).toHaveText("1 / 4")
+  const fill = tasks.locator(".progress-track > span")
+  await expect(fill).toHaveCSS("transform", "matrix(0.25, 0, 0, 1, 0, 0)")
+  await expect(fill).toHaveCSS("transition-duration", "0.22s, 0.14s")
+  await expect(agents.locator(".progress-track")).not.toHaveAttribute("data-complete")
   await expect(agents.locator(".progress-count")).toHaveText("1 / 3")
   await taskToggle.click()
   await expect(page.locator("[data-progress-task]")).toHaveCount(2)
@@ -142,6 +146,9 @@ test("conversation progress follows live work and opens only the chosen task or 
   state.emit({ type: "task_list_item_progress", session_id: rootId, item_id: "edit", status: "completed", version: 2, tool_calls_count: 1 })
   await expect(selected).toContainText("已完成")
   await expect(tasks.locator(".progress-count")).toHaveText("2 / 4")
+  await expect(fill).toHaveCSS("transform", "matrix(0.5, 0, 0, 1, 0, 0)")
+  await expect(fill).toHaveCSS("transition-duration", "0s")
+  await expect(tasks.locator(".progress-track")).not.toHaveAttribute("data-complete")
   if (info.project.name !== "desktop-chromium") await close.click()
   await taskToggle.click()
   await page.locator("[data-progress-task=verify]").click()
@@ -272,6 +279,10 @@ test("task and agent progress stays centered in one line while previews float ab
   await expect(preview).toHaveCount(0)
   state.emit({ type: "task_list_item_progress", session_id: rootId, item_id: "edit", status: "completed", version: 2, tool_calls_count: 1 })
   await expect(tasks.locator(".progress-count")).toHaveText("2 / 2")
+  await expect(tasks.locator(".progress-track[data-complete] > span")).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)")
+  await expect(tasks.locator(".progress-symbol svg")).toBeVisible()
+  await expect(tasks.locator(".activity-pulse")).toHaveCount(0)
+  expect(await surface.boundingBox()).toEqual(editor)
   await expect(taskToggle).toHaveAttribute("aria-expanded", "false")
   await expect(preview).toHaveCount(0)
   await taskToggle.press("Space")
@@ -313,8 +324,13 @@ test("progress stays in one line beside goal and loop when reading earlier messa
   await expect(group.locator(".progress-count")).toHaveText(["0 / 1", "1 / 3"])
   for (const width of [500, 320]) {
     await page.setViewportSize({ width, height: 740 })
-    const bar = (await group.boundingBox())!, plans = (await features.boundingBox())!
-    const editor = (await page.locator("[data-composer-surface]").boundingBox())!
+    // The desktop sidebar releases its reserved width on the resize notification.
+    // Take one frame's measurements after the chat owns the full narrow viewport.
+    await expect(page.locator("#sidebar-panel")).toHaveCSS("width", "0px")
+    const { bar, plans, editor } = await group.evaluate(element => {
+      const rect = (selector: string) => element.ownerDocument.querySelector(selector)!.getBoundingClientRect().toJSON()
+      return { bar: element.getBoundingClientRect().toJSON(), plans: rect("[data-session-feature-trigger]"), editor: rect("[data-composer-surface]") }
+    })
     expect(bar.x + bar.width).toBeLessThanOrEqual(plans.x)
     expect(bar.y + bar.height / 2).toBeCloseTo(plans.y + plans.height / 2, 0)
     expect(bar.x + plans.x + plans.width).toBeCloseTo(2 * editor.x + editor.width, 0)
