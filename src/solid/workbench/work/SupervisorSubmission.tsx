@@ -21,6 +21,16 @@ export function SupervisorSubmission(props: { view: WorkView; controller: Ticket
     const canAccept = allowed("accept") && proof.processStopped && !proof.unsettledEffects
     const canReject = allowed("reject")
     return canAccept || canReject ? { ticket, proof, canAccept, canReject, snapshot: state.snapshot } : null
+  }, {
+    // The scope poll renews its object even on an unchanged commit. Keep
+    // the pending command anchored to that immutable inspection.
+    equals: (a, b) => a === b || !!a && !!b && a.snapshot.commit === b.snapshot.commit
+      && a.snapshot.seq === b.snapshot.seq && a.snapshot.authority_epoch === b.snapshot.authority_epoch
+      && a.proof.binding.binding_revision === b.proof.binding.binding_revision
+      && a.proof.binding.supervisor_session_id === b.proof.binding.supervisor_session_id
+      && a.proof.binding.scope_id === b.proof.binding.scope_id && a.ticket.id === b.ticket.id
+      && a.ticket.record_revision === b.ticket.record_revision && a.proof.submission.id === b.proof.submission.id
+      && a.canAccept === b.canAccept && a.canReject === b.canReject,
   })
   // Retain edits through a focus refresh or an unrelated Ticket update.
   // A replaced submission, authority or Ticket revision gets fresh controls.

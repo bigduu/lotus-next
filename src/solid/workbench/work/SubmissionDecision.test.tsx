@@ -169,3 +169,15 @@ it("keeps rework feedback on a full refresh, uses the latest sequence, and clear
     expected_seq: 13, operations: [{ op: "reject", work_id: "A", submission_id: "replacement", reason: "Keep the appendix" }],
   }))
 })
+
+it("does not invalidate an in-flight confirmation when polling the same snapshot", async () => {
+  vi.useFakeTimers()
+  await mount()
+  let finish!: () => void
+  vi.mocked(apiClient.getOnce).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(data.scope) }))
+  await settle(() => check().click())
+  await settle(() => accept()!.click())
+  await settle(() => vi.advanceTimersByTimeAsync(2600))
+  await settle(() => finish())
+  expect(apiClient.postOnce).toHaveBeenCalledTimes(1)
+})
