@@ -63,7 +63,7 @@ async function fixture(page: Page, baseURL: string | undefined, options: Options
       offer = false
       return route.fulfill({ json: { session_id: sid, run_id: activeRun, status: "retry_continuing", events_url: `/api/v1/events/${sid}` } })
     }
-    if (path === `/api/v1/stop/${sid}` && req.method() === "POST") {
+    if (path === `/api/v1/sessions/${sid}/runs/stop` && req.method() === "POST") {
       if (req.headers()["bamboo-run-id"] !== activeRun) return route.fulfill({ status: 409, json: { error: "Stale run identity" } })
       cancelledRuns.push(activeRun!); session.last_run_status = "cancelled"; session.is_running = false
       return route.fulfill({ json: { success: true, session_id: sid, run_id: activeRun } })
@@ -97,7 +97,7 @@ test("Solid live bootstrap retries and stops the exact original run", async ({ p
   expect(executeWrites(f.writes)[1]).toEqual({ path: "/api/v1/chat", body: { action: "resume", session_id: sid, execution: { upstream_retry: { mode: "until_cancelled" } } }, run: originalRun })
   await page.getByRole("status").getByRole("button", { name: "Stop generation", exact: true }).click()
   await expect.poll(() => f.cancelledRuns).toEqual([originalRun])
-  expect(f.writes.at(-1)).toEqual({ path: `/api/v1/stop/${sid}`, body: null, run: originalRun })
+  expect(f.writes.at(-1)).toEqual({ path: `/api/v1/sessions/${sid}/runs/stop`, body: null, run: originalRun })
   expect(f.writes.filter((entry) => entry.path === "/api/v1/chat" && !(entry.body as {action?:string})?.action)).toHaveLength(1)
   expect(f.runtime.clientFrames.filter((frame) => !!frame && typeof frame === "object" && "type" in frame && frame.type === "stop")).toEqual([])
   expect(f.runtime.pageErrors).toEqual([])
@@ -185,7 +185,7 @@ test("Solid live bootstrap without the tab receipt cannot guess a run to confirm
   await page.locator("[data-composer-toolbar]").getByRole("button", { name: "Stop generation", exact: true }).click()
   await expect(page.getByText("The execution identity could not be safely stored or recovered.", { exact: false })).toBeVisible()
   expect(executeWrites(f.writes)).toHaveLength(1)
-  expect(f.writes.filter((entry) => entry.path.startsWith("/api/v1/stop/"))).toEqual([])
+  expect(f.writes.filter((entry) => entry.path.includes("/stop"))).toEqual([])
   expect(f.cancelledRuns).toEqual([])
   expect(f.runtime.pageErrors).toEqual([])
 })

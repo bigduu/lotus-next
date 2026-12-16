@@ -1,3 +1,4 @@
+import { observeSettings } from "@services/config/settingsChanges"
 import { Plus, Trash2 } from "@lucide/solid"
 import { createSignal, createUniqueId, For, onSettled, Show } from "solid-js"
 import { settingsService, type EnvVarResponse } from "@services/config/SettingsService"
@@ -27,13 +28,17 @@ export function SettingsEnv() {
     setRevision(snapshot.revision)
   }
 
+  let generation = 0
   const reload = async () => {
+    const request = ++generation
     try {
-      applySnapshot(await settingsService.getEnvVars())
+      const next = await settingsService.getEnvVars()
+      if (!mounted || request !== generation) return false
+      applySnapshot(next)
       if (mounted) setError(null)
       return true
     } catch {
-      if (mounted) {
+      if (mounted && request === generation) {
         setRevision(null)
         setError(text("the_environment_variable_list_could_not_be_confirmed_re_4b274f7c"))
       }
@@ -43,12 +48,18 @@ export function SettingsEnv() {
 
   onSettled(() => {
     void reload().finally(() => { if (mounted) setLoading(false) })
-    return () => { mounted = false }
+    const stop = observeSettings(({ type, section }) => {
+      if (section && section !== "env") return
+      if (type === "config.invalid") setError(text("settings_invalid_file"))
+      else if (!updating && !name() && !value()) void reload()
+    })
+    return () => { mounted = false; stop() }
   })
 
   const mutate = async (kind: "add" | "delete", target: string) => {
     const expected = revision()
     if (!target || expected === null || updating) return
+    ++generation
     updating = true
     setOperation(kind)
     setError(null)

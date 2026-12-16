@@ -349,3 +349,88 @@ it("releases a recovered busy state during a sustained outage and keeps checking
   await settleChat(() => vi.advanceTimersByTimeAsync(10_000))
   expect(host.textContent).toBe(uiText("compact_timeout"))
 })
+
+const turnChoice = {
+  strategy: "summary", phase: "pre-turn", reason: "above_target", dispatch: "awaiting_choice",
+  estimated_input_tokens: 98000, verified_input_tokens: 85000, trigger_tokens: 80000,
+  input_limit: 96000, target_tokens: 25000, projected_tokens: 45000,
+  deferred: false, can_continue: true, can_compress_less: true,
+} as const
+
+it.each(["continue", "compress_less"] as const)("submits only one live %s decision even on a lost acknowledgement", async action => {
+  await changeLocale("en-US")
+  setBackendFeatures(["session_compaction_status"])
+  const submit = vi.spyOn(agentClient, "respondToCompaction").mockRejectedValue(new Error("offline"))
+  vi.spyOn(agentClient, "getSessionCompactionStatus").mockResolvedValue({
+    session_id: "chat", configured_strategy: "summary", applied: null,
+    active: { id: "decision", phase: "validating", elapsed_ms: 3_000, strategy: "summary", recovery: turnChoice },
+  })
+  await settleChat(() => setProps({ sessionId: "chat", runActive: true, feedback: { status: "running" } }))
+  const controls = host.querySelectorAll("button")
+  expect(controls.length).toBe(2)
+  expect(host.textContent).toContain("45,000")
+  const chosen = controls[action === "continue" ? 0 : 1]
+  await settleChat(() => { chosen.click(); chosen.click() })
+  expect(submit).toHaveBeenCalledExactlyOnceWith("chat", "decision", action)
+  expect(host.textContent).toContain(uiText("compact_recovery_unknown"))
+  expect(host.querySelector("button")).toBeNull()
+})
+
+it.each(["cannot_fit", "continuing"] as const)("shows the confirmed %s outcome without offering a duplicate action", async dispatch => {
+  await changeLocale("en-US")
+  setBackendFeatures(["session_compaction_status"])
+  const recovery = { ...turnChoice, reason: "deadline" as const, dispatch, can_continue: false, can_compress_less: false, projected_tokens: null }
+  vi.spyOn(agentClient, "getSessionCompactionStatus").mockResolvedValue({
+    session_id: "chat", configured_strategy: "summary", active: null, applied: null,
+    last_attempt: { id: "timeout", outcome: "timed_out", recovery },
+  })
+  await render({ status: "failed", reason: "deadline" }, "chat")
+  expect(host.textContent).toContain(uiText("compact_recovery_timeout"))
+  expect(host.textContent).toContain(uiText(dispatch === "continuing" ? "compact_recovery_continued" : "compact_recovery_cannot_fit"))
+  expect(host.textContent).not.toContain(uiText("compact_recovery_continue"))
+  expect(host.textContent).not.toContain("45,000")
+})
+
+it("bounds the fit check without claiming dispatch or blocking the editor", async () => {
+  await changeLocale("en-US")
+  vi.useFakeTimers()
+  setBackendFeatures(["session_compaction_status"])
+  const recovery = { ...turnChoice, dispatch: "checking" as const, can_continue: false, can_compress_less: false }
+  const get = vi.spyOn(agentClient, "getSessionCompactionStatus").mockResolvedValue({
+    session_id: "chat", configured_strategy: "summary", active: null, applied: null,
+    last_attempt: { id: "checking", outcome: "skipped", recovery },
+  })
+  await render({ status: "failed", reason: "postcondition" }, "chat")
+  expect(host.textContent).toContain(uiText("compact_recovery_checking"))
+  await settleChat(() => vi.advanceTimersByTimeAsync(10_000))
+  expect(host.textContent).toContain(uiText("compact_recovery_unconfirmed"))
+  expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(uiText("context_compression_notice_dismiss"))
+  await settleChat(() => vi.advanceTimersByTimeAsync(8_000))
+  expect(host.childElementCount).toBe(0)
+  expect(get).toHaveBeenCalledTimes(5)
+})
+
+it.each(["dismiss", "expire"])("clears a confirmed one-turn exception on %s", async mode => {
+  await changeLocale("en-US")
+  vi.useFakeTimers()
+  setBackendFeatures(["session_compaction_status"])
+  const id = "exception-" + mode
+  let status: SessionCompactionStatus = {
+    session_id: "chat", configured_strategy: "summary", applied: null,
+    active: { id, strategy: "summary", phase: "saving", elapsed_ms: 5_000 },
+  }
+  vi.spyOn(agentClient, "getSessionCompactionStatus").mockImplementation(async () => status)
+  await settleChat(() => setProps({ sessionId: "chat", feedback: { status: "running" }, runActive: true }))
+  status = { ...status, active: null, applied: { id, strategy: "summary", compressed_less: true } }
+  await settleChat(() => vi.advanceTimersByTimeAsync(2_000))
+  expect(host.textContent).toContain(uiText("compact_recovery_saved"))
+  await render({ status: "completed", awaitingUsage: false }, "chat")
+  await render(undefined, "chat")
+  const close = host.querySelector("button")
+  expect(close?.getAttribute("aria-label")).toBe(uiText("context_compression_notice_dismiss"))
+  if (mode === "dismiss") await settleChat(() => close?.click())
+  else await settleChat(() => vi.advanceTimersByTimeAsync(8_000))
+  expect(host.childElementCount).toBe(0)
+  await settleChat(() => { window.dispatchEvent(new Event("focus")) })
+  expect(host.childElementCount).toBe(0)
+})

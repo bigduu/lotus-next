@@ -213,16 +213,26 @@ test("owners can save and reset local Sub-agent time limits", async ({ page }, t
   await installArtifactRuntime(page, standaloneScenario);
   let subagents: Record<string, number | null> = { max_concurrent: 6 };
   const writes: Record<string, number | null>[] = [];
-  await page.route("**/api/v1/bamboo/config", async (route) => {
-    if (route.request().method() === "POST") {
-      const { subagents: patch } = route.request().postDataJSON() as { subagents?: Record<string, number | null> };
-      if (patch) {
-        writes.push(patch);
-        subagents = Object.fromEntries(Object.entries({ ...subagents, ...patch })
-          .filter(([, value]) => value !== null));
-      }
-    }
-    await route.fulfill({ json: { subagents } });
+  let memoryConfig = { auto_dream_interval_secs: 1800 };
+  await page.route("**/api/v1/bamboo/config", (route) => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: { subagents, memory: memoryConfig } });
+  });
+  await page.route("**/api/v1/bamboo/config/sections/subagents", (route) => {
+    expect(route.request().method()).toBe("PATCH");
+    const { base, changes } = route.request().postDataJSON();
+    expect(base).toEqual(Object.fromEntries(Object.keys(changes).map((key) => [key, subagents[key] ?? null])));
+    writes.push(changes);
+    subagents = Object.fromEntries(Object.entries({ ...subagents, ...changes })
+      .filter(([, value]) => value !== null)) as Record<string, number | null>;
+    return route.fulfill({ json: { data: subagents, revision: writes.length } });
+  });
+  await page.route("**/api/v1/bamboo/config/sections/memory", (route) => {
+    expect(route.request().method()).toBe("PATCH");
+    const { base, changes } = route.request().postDataJSON();
+    expect(base).toEqual(memoryConfig);
+    memoryConfig = { ...memoryConfig, ...changes };
+    return route.fulfill({ json: { data: memoryConfig, revision: 1 } });
   });
 
   await page.goto(standaloneScenario.entryUrl);
@@ -259,6 +269,7 @@ test("owners can save and reset local Sub-agent time limits", async ({ page }, t
   await total.fill("");
   subagents = { ...subagents, max_concurrent: 9, max_idle_secs: 2400 };
   const memory = settings.getByRole("region", { name: "记忆", exact: true });
+  await memory.getByPlaceholder("1800").fill("2000");
   await memory.getByRole("button", { name: "保存", exact: true }).click();
   await expect(memory.getByRole("status")).toHaveText("已保存");
   await expect(total).toHaveValue("");
@@ -386,11 +397,17 @@ test("model limits show effective windows and preserve automatic and fixed outpu
       model_limits: [{ max_context_tokens: 475_000, max_output_tokens: null, safety_margin: 4_750 }],
     },
   }));
-  await page.route("**/api/v1/bamboo/config", (route) => {
-    if (route.request().method() === "POST") {
-      modelLimits = route.request().postDataJSON().model_limits;
+  let revision = 0;
+  await page.route("**/api/v1/bamboo/config/sections/model-limits", (route) => {
+    if (route.request().method() === "PATCH") {
+      const { base, changes } = route.request().postDataJSON();
+      expect(base).toEqual(modelLimits);
+      modelLimits = changes;
+      revision++;
+    } else {
+      expect(route.request().method()).toBe("GET");
     }
-    return route.fulfill({ json: { proxy_auth_mode: "auto", model_limits: modelLimits } });
+    return route.fulfill({ json: { data: modelLimits, revision } });
   });
   await page.route("**/api/v1/bamboo/model-limits/effective", (route) => {
     const { models } = route.request().postDataJSON() as { models: { model: string; provider?: string }[] };
@@ -609,9 +626,9 @@ for (const guest of [true, false]) {
     })
     const url = standaloneScenario.entryUrl
     let nodeRequests = 0
-    await page.route("**/api/v1/bamboo/settings/nodes", (route) => {
+    await page.route("**/api/v1/bamboo/config/sections/cluster-fabric", (route) => {
       nodeRequests++
-      return route.fulfill({ json: { nodes: [], clusters: [] } })
+      return route.fulfill({ json: { data: { nodes: [], clusters: [], credential_status: {} }, revision: 0 } })
     })
     await page.goto(url + "#settings/clusters")
     const settings = settingsSurface(page)

@@ -1,3 +1,4 @@
+import { observeSettings } from "@services/config/settingsChanges"
 import { createSignal, createUniqueId, For, Match, onSettled, Show, Switch as Conditions } from "solid-js"
 import { ChevronRight, Pencil, Plus, RefreshCw, Trash2, Upload } from "@lucide/solid"
 import { mcpService, ServerStatus, type McpActionResponse, type McpServer, type McpServerConfig, type TransportConfig } from "@services/mcp"
@@ -148,12 +149,19 @@ export function SettingsMcp() {
 
   onSettled(() => {
     void reload()
+    const stop = observeSettings(({ type, section }) => {
+      if (section && section !== "mcp") return
+      if (type === "config.invalid") setError(text("settings_invalid_file"))
+      else if (!mutationInFlight) void reload(true)
+    })
+    // Tool connectivity also changes without a file write.
     const timer = window.setInterval(() => {
       if (!mutationInFlight && readInFlight === null) void reload(true)
     }, POLL_MS)
     return () => {
       mounted = false
       ++readGeneration
+      stop()
       window.clearInterval(timer)
     }
   })
@@ -271,7 +279,10 @@ export function SettingsMcp() {
       if (!current || !mounted) throw new Error("Unconfirmed MCP server list")
       const existing = current.some((server) => server.id === config.id)
       if (target.mode === "edit") {
-        if (!existing || target.initial?.id !== config.id) throw new Error("MCP server changed")
+        const latest = current.find((server) => server.id === config.id)
+        if (!latest || target.initial?.id !== config.id || reconnectConfig(target.initial) !== reconnectConfig({
+          ...latest.config, name: latest.config.name ?? latest.name, enabled: latest.enabled,
+        })) throw new Error(text("settings_field_conflict"))
         confirmedMutation(config.id, await mcpService.updateServer(config.id, config))
       } else {
         if (existing) throw new Error("MCP server already exists")

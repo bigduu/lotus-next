@@ -23,9 +23,9 @@ describe("McpService import/list contract", () => {
     const [server] = await service.getServers();
     const expected = type.startsWith("streamable") ? "streamable_http" : type;
     expect(server.config.transport.type).toBe(expected);
-    if (server.config.transport.type !== "stdio") expect(server.config.transport).toMatchObject({ url: "https://example.test/mcp", connect_timeout_ms: 1234, headers: [{ name: "Authorization", value: "****...****" }] });
+    if (server.config.transport.type !== "stdio") expect(server.config.transport).toMatchObject({ url: "https://example.test/mcp", connect_timeout_ms: 1234, headers: [{ name: "Authorization", value: "" }] });
     await service.updateServer(server.id, server.config);
-    expect(put).toHaveBeenCalledExactlyOnceWith("mcp/servers/remote", expect.objectContaining({ transport: expect.objectContaining({ type: expected }) }));
+    expect(put).toHaveBeenCalledExactlyOnceWith("mcp/servers/remote", expect.objectContaining({ config: expect.objectContaining({ transport: expect.objectContaining({ type: expected }) }) }));
   });
 
   it.each([{}, { servers: null }, { servers: {} }, { servers: [null] }, { servers: [{ id: "x" }] },
@@ -78,4 +78,22 @@ describe("MCP existing server paths", () => {
     await expect(new McpService().connectServer(id)).rejects.toThrow();
     expect(post).not.toHaveBeenCalled();
   });
+});
+
+it("makes credential edits explicit and drops even unexpected secret values from a server response", async () => {
+  const service = new McpService();
+  const incoming = record("stdio");
+  get.mockResolvedValue({ servers: [{
+    ...incoming,
+    config: { ...incoming.config, transport: { ...incoming.config.transport, env: { KEEP: true, REPLACE: "unexpected", DELETE: true } } },
+  }] });
+  const [server] = await service.getServers();
+  expect(JSON.stringify(server)).not.toContain("unexpected");
+  if (server.config.transport.type !== "stdio") throw new Error("expected stdio");
+  server.config.transport.env = { KEEP: "", REPLACE: "test-value" };
+  await service.updateServer(server.id, server.config);
+  expect(put.mock.calls[0][1].credential_changes.env).toEqual({
+    KEEP: { action: "keep" }, REPLACE: { action: "replace", value: "test-value" }, DELETE: { action: "clear" },
+  });
+  expect(put.mock.calls[0][1].config.transport.env).toEqual({});
 });

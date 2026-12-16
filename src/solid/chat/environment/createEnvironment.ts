@@ -1,11 +1,13 @@
 import { createEffect, createMemo, createSignal, createUniqueId, type Accessor } from "solid-js"
 import { sessionLayoutStorageKey } from "@/lib/sessionLayoutStorage"
 import { getBackendStorageScope } from "@services/api"
+import { MIN_DOCKED_CHAT_WIDTH } from "../../ui/resizable-layout"
 
 type Preference = "auto" | "open" | "closed"
 
 const MESSAGE_WORKSPACE_WIDTH = 1152
 const ENVIRONMENT_OCCUPIED_WIDTH = 332
+const SIDE_BY_SIDE_MIN_WIDTH = MIN_DOCKED_CHAT_WIDTH + ENVIRONMENT_OCCUPIED_WIDTH
 const AUTO_SHOW_MIN_WIDTH = MESSAGE_WORKSPACE_WIDTH + ENVIRONMENT_OCCUPIED_WIDTH
 
 export function createEnvironment(options: {
@@ -36,20 +38,26 @@ export function createEnvironment(options: {
     }
     return "auto"
   })
-  const floating = () => width() >= AUTO_SHOW_MIN_WIDTH
+  // A manually opened card can fit beside chat before the pane is wide enough for automatic display.
+  const sideBySide = () => width() >= SIDE_BY_SIDE_MIN_WIDTH
+  const wide = () => width() >= AUTO_SHOW_MIN_WIDTH
   const temporaryOpen = () => options.temporaryOpen?.() === true
-  const open = () => temporaryOpen() || preference() === "open" || (preference() === "auto" && floating())
+  // A saved side panel must not cover messages on a new visit to a narrow pane.
+  const open = () => temporaryOpen() || (preference() === "open"
+    ? sideBySide() || override()?.visit === visit()
+    : preference() === "auto" && wide())
   const disabled = () => !visit().key || !options.pageVisible() || options.sidePaneOpen()
   const visible = () => !disabled() && open() && dismissedVisit() !== visit()
   const visibleVisit = () => visible() ? visit() : null
   // Layout changes do not start or restart a history read.
   const requestsHistory = () => options.pageVisible() && historyVisit() === visit()
-  const reservedWidth = () => visible() && floating() ? ENVIRONMENT_OCCUPIED_WIDTH : 0
+  const reservedWidth = () => visible() && sideBySide() ? ENVIRONMENT_OCCUPIED_WIDTH : 0
 
   createEffect(options.pageVisible, (pageVisible) => {
     if (pageVisible) return
     setHistoryVisit(undefined)
-    setDismissedVisit(undefined)
+    // Returning from Settings must not reopen an overlay the reader dismissed.
+    if (sideBySide()) setDismissedVisit(undefined)
   })
 
   createEffect(layout, (element) => {
@@ -91,7 +99,7 @@ export function createEnvironment(options: {
     const opening = !open()
     const next = opening ? "open" : "closed"
     setOverride({ visit: currentVisit, preference: next })
-    if (currentVisit.key) {
+    if (sideBySide() && currentVisit.key) {
       try { localStorage.setItem(currentVisit.key, next) } catch {
         // Keep the manual choice for this visit when storage is full or disabled.
       }
@@ -118,7 +126,7 @@ export function createEnvironment(options: {
   }
 
   return {
-    controlsId, bindLayout, layoutWidth: width, preference, floating, visible, visibleVisit, disabled,
+    controlsId, bindLayout, layoutWidth: width, preference, sideBySide, wide, visible, visibleVisit, disabled,
     requestsHistory, reservedWidth, toggle, dismiss, clearDismissal, loadEarlier, restoreAutomaticLayout,
   }
 }

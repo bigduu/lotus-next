@@ -65,10 +65,10 @@ async function installProviderFixture(page: Page, options: {
   })
   await page.route(/\/bamboo\/settings\/provider-instances\/created-\d+$/, async (route) => {
     expect(route.request().method()).toBe("PUT")
-    expect(route.request().postDataJSON()).toEqual({ enabled: true })
     const id = new URL(route.request().url()).pathname.split("/").at(-1)
     const instance = instances.find((entry) => entry.id === id)
     expect(instance).toBeDefined()
+    expect(route.request().postDataJSON()).toEqual({ base: { type: instance!.type, enabled: false }, enabled: true })
     instance!.enabled = true
     return route.fulfill({ json: instance })
   })

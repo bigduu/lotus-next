@@ -33,6 +33,12 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
             <Skeleton class="h-24 w-full rounded-lg" />
           </div>
         </Show>
+        <Show when={system.invalid().length}>
+          <p role="alert" class="text-sm text-destructive">{system.invalid().join(", ")} · {text("settings_invalid_file")}</p>
+        </Show>
+        <Show when={system.conflict()}>
+          <Button size="sm" variant="secondary" onClick={() => { void system.reload(true) }}>{text("settings_discard_reload")}</Button>
+        </Show>
         <Show when={system.loadError()}>{(error) => (
           <section class="space-y-2 rounded-lg border p-3">
             <p role="alert" class="text-xs text-destructive">{text("could_not_load_configuration_395e6a71")}{error()}</p>

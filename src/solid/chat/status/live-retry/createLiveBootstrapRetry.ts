@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, onSettled, type Accessor } from "solid-js"
 import { getBackendStorageScope } from "@services/api"
-import { agentClient } from "@services/chat/AgentService"
 import { readContinuousRetryFence } from "@/lib/continuousRetryFence"
 import {
   beginLiveBootstrapConfirmation, confirmLiveBootstrapOffer, finishLiveBootstrapConfirmation,
@@ -16,6 +15,7 @@ interface Options {
   sessionId: Accessor<string | null>
   running: Accessor<boolean>
   root: Accessor<boolean>
+  stopRun: (sessionId: string, runId: string) => Promise<void>
 }
 
 type Context = { sessionId: string | null; running: boolean; root: boolean; scope: string }
@@ -257,14 +257,15 @@ export function createLiveBootstrapRetry(options: Options) {
     }
   }
 
-  function cancelForStop() {
+  function cancelForStop(fromNotice = false) {
     confirmation = null
     stopping = null
     const selected = latestView
     const origin = context()
     if (!selected || !isCurrent(origin) || !ownsRun(origin, selected.runId)) return
     stopFence = { context: origin, runId: selected.runId }
-    update({ ...selected, status: "stopping" }, origin.scope)
+    // A toolbar Stop owns its own notice and reconciliation.
+    update(fromNotice ? { ...selected, status: "stopping" } : null, origin.scope)
   }
 
   async function stop() {
@@ -279,53 +280,19 @@ export function createLiveBootstrapRetry(options: Options) {
       return
     }
 
-    cancelForStop()
+    cancelForStop(true)
     const action = { context: origin, runId: selected.runId }
     stopping = action
     const active = () => isCurrent(origin) && stopping === action && latestView?.sessionId === selected.sessionId
     const owns = () => active() && ownsRun(origin, action.runId)
     const settle = (status: LiveStatus) => { if (owns()) settleOwnedView(scope, selected, status) }
 
-    // Re-observe after a refused or lost exact Stop. A successor can only be
-    // adopted when its own run identity is already confirmed in this tab.
-    const stopSelection = selected
-    async function recover(): Promise<boolean> {
-      const admission = await readLiveBootstrapCapability()
-      if (!admission || !active()) return false
-      const offer = await readLiveBootstrapOffer(stopSelection.sessionId, admission.offerTimeoutMs)
-      if (!active() || offer.kind !== "waiting") return false
-      const saved = readContinuousRetryFence(scope, stopSelection.sessionId)
-      if (saved.kind !== "confirmed" || saved.runId !== offer.runId) return false
-
-      const adopted = { context: origin, runId: offer.runId }
-      stopping = adopted
-      stopFence = adopted
-      let status: LiveStatus = "stop_requested"
-      try {
-        await agentClient.stopGeneration(stopSelection.sessionId, offer.runId)
-      } catch {
-        status = "stop_unconfirmed"
-      }
-      if (isCurrent(origin) && stopping === adopted) {
-        settleOwnedView(scope, { ...stopSelection, runId: offer.runId }, status)
-        stopping = null
-      }
-      return true
-    }
-
+    // The composer owns cancellation and stream detachment. A refusal or
+    // lost receipt leaves Refresh available, never an automatic second Stop.
     try {
-      const admission = await readLiveBootstrapCapability()
-      if (!owns()) return
-      const saved = readContinuousRetryFence(scope, selected.sessionId)
-      if (!admission || saved.kind !== "confirmed" || saved.runId !== selected.runId) {
-        try { if (await recover()) return } catch { /* Keep the current Stop unconfirmed. */ }
-        settle("stop_unconfirmed")
-        return
-      }
-      await agentClient.stopGeneration(selected.sessionId, selected.runId)
+      await options.stopRun(selected.sessionId, selected.runId)
       settle("stop_requested")
     } catch {
-      try { if (await recover()) return } catch { /* Keep the current Stop unconfirmed. */ }
       settle("stop_unconfirmed")
     } finally {
       if (stopping === action) stopping = null

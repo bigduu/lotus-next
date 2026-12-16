@@ -4,6 +4,7 @@
  * Service for managing application settings, including provider configuration.
  */
 
+import { credentialChange, type CredentialChange } from "@/lib/maskedSettingsValue";
 import { apiClient } from "../api";
 import type {
   ProviderInstance,
@@ -88,6 +89,12 @@ export interface UpsertEnvVarRequest {
   description?: string;
 }
 
+function envMutation(entry: UpsertEnvVarRequest) {
+  if (!entry.secret) return entry;
+  const { value, ...metadata } = entry;
+  return { ...metadata, credential_change: credentialChange(value, true) };
+}
+
 export interface ReplaceEnvVarsRequest {
   entries: UpsertEnvVarRequest[];
 }
@@ -110,19 +117,14 @@ export interface DefaultSessionPermissionMode {
 
 // ── Cluster Fabric types ────────────────────────────────────────
 //
-// Mirrors bamboo-config `cluster_fabric`. SSH secrets are redacted in
-// responses (returned as the mask "****...****"); re-sending the mask on an
-// update preserves the stored secret.
-
+// Auth contains public metadata only. The editor reads status separately.
 export type SshAuth =
   | { method: "system_ssh_config" }
-  | { method: "password"; password?: string }
-  | {
-      method: "private_key";
-      private_key?: string;
-      private_key_path?: string;
-      passphrase?: string;
-    };
+  | { method: "password" }
+  | { method: "private_key"; private_key_path?: string };
+
+type SshField = "password" | "private_key" | "passphrase";
+type SshStatus = Record<SshField, { state: "configured" | "from_env" | "missing" | "error" }>;
 
 export type NodePlacement =
   | { type: "local" }
@@ -167,6 +169,7 @@ export interface NodeState {
 }
 
 export interface FabricNode {
+  credentials?: SshStatus;
   id: string;
   label: string;
   placement: NodePlacement;
@@ -183,11 +186,14 @@ export interface FabricCluster {
 }
 
 export interface FabricListResponse {
+  credential_status: Record<string, SshStatus>;
   nodes: FabricNode[];
   clusters: FabricCluster[];
 }
 
 export interface NodeUpsertRequest {
+  expected_revision: number;
+  credential_changes: Record<SshField, CredentialChange>;
   label: string;
   placement: NodePlacement;
   trust_level?: TrustLevel;
@@ -196,6 +202,7 @@ export interface NodeUpsertRequest {
 }
 
 export interface ClusterUpsertRequest {
+  expected_revision: number;
   name: string;
   description?: string;
   node_ids: string[];
@@ -337,28 +344,17 @@ export class SettingsService {
 
   // ── Env Vars ────────────────────────────────────────────────────
 
-  /**
-   * Read one typed configuration section with its CAS revision.
-   *
-   * The section endpoints are used instead of `POST /bamboo/config` because a
-   * whole-config write rewrites unrelated section files, including
-   * `model_limits.json` when the patch omits `model_limits`.
-   */
+  /** Read the current validated section, including its health. */
   async getTypedSection<T>(section: string): Promise<TypedSectionEnvelope<T>> {
     return apiClient.get<TypedSectionEnvelope<T>>(
       `/bamboo/config/sections/${encodeURIComponent(section)}`,
     );
   }
 
-  /** Persist one typed section, guarded by the revision that was read. */
-  async putTypedSection<T>(
-    section: string,
-    data: T,
-    expectedRevision: number,
-  ): Promise<TypedSectionEnvelope<T>> {
-    return apiClient.put<TypedSectionEnvelope<T>>(
-      `/bamboo/config/sections/${encodeURIComponent(section)}`,
-      { expected_revision: expectedRevision, data },
+  /** The base contains the original values of the edited fields only. */
+  async patchTypedSection<T>(section: string, base: unknown, changes: unknown): Promise<TypedSectionEnvelope<T>> {
+    return apiClient.patch<TypedSectionEnvelope<T>>(
+      `/bamboo/config/sections/${encodeURIComponent(section)}`, { base, changes },
     );
   }
 
@@ -378,7 +374,7 @@ export class SettingsService {
   ): Promise<EnvVarsListResponse> {
     return apiClient.post<EnvVarsListResponse>("/bamboo/env-vars", {
       expected_revision: expectedRevision,
-      ...entry,
+      ...envMutation(entry),
     });
   }
 
@@ -400,53 +396,52 @@ export class SettingsService {
   ): Promise<EnvVarsListResponse> {
     return apiClient.post<EnvVarsListResponse>("/bamboo/env-vars/replace", {
       expected_revision: expectedRevision,
-      entries,
+      entries: entries.map(envMutation),
     });
   }
 
   // ── Cluster Fabric ────────────────────────────────────────────
 
-  /** List all nodes (secrets redacted) and clusters. */
-  async listNodes(): Promise<FabricListResponse> {
-    return apiClient.get<FabricListResponse>("/bamboo/settings/nodes");
+  async listNodes() {
+    const { data, revision } = await this.getTypedSection<FabricListResponse>("cluster-fabric");
+    const nodes = data.nodes.map((node): FabricNode => {
+      const target = node.placement;
+      const status = data.credential_status[node.id];
+      if (target.type === "local") return node;
+      // Never retain inline SSH values from a malformed or older response.
+      const auth: SshAuth = target.auth.method === "private_key"
+        ? { method: "private_key", private_key_path: target.auth.private_key_path }
+        : { method: target.auth.method };
+      if (!status || !status.password || !status.passphrase || !status.private_key) {
+        throw new Error("SSH credential status is unavailable");
+      }
+      return { ...node, placement: { ...target, auth }, credentials: status };
+    });
+    return { nodes, clusters: data.clusters, revision };
   }
 
-  /** Create a node. */
-  async createNode(req: NodeUpsertRequest): Promise<FabricNode> {
-    return apiClient.post<FabricNode>("/bamboo/settings/nodes", req);
+  async createNode(req: NodeUpsertRequest): Promise<void> {
+    await apiClient.post("/bamboo/settings/nodes", req);
   }
 
-  /** Update a node (re-send the secret mask to preserve the stored secret). */
-  async updateNode(id: string, req: NodeUpsertRequest): Promise<FabricNode> {
-    return apiClient.put<FabricNode>(`/bamboo/settings/nodes/${encodeURIComponent(id)}`, req);
+  async updateNode(id: string, req: NodeUpsertRequest): Promise<void> {
+    await apiClient.put(`/bamboo/settings/nodes/${encodeURIComponent(id)}`, req);
   }
 
-  /** Delete a node. */
-  async deleteNode(id: string): Promise<void> {
-    await apiClient.delete(`/bamboo/settings/nodes/${encodeURIComponent(id)}`);
+  async deleteNode(id: string, revision: number): Promise<void> {
+    await apiClient.delete(`/bamboo/settings/nodes/${encodeURIComponent(id)}?expected_revision=${revision}`);
   }
 
-  /** Create a cluster. */
-  async createCluster(req: ClusterUpsertRequest): Promise<{ clusters: FabricCluster[] }> {
-    return apiClient.post<{ clusters: FabricCluster[] }>("/bamboo/settings/clusters", req);
+  async createCluster(req: ClusterUpsertRequest): Promise<void> {
+    await apiClient.post("/bamboo/settings/clusters", req);
   }
 
-  /** Update a cluster. */
-  async updateCluster(
-    name: string,
-    req: ClusterUpsertRequest,
-  ): Promise<{ clusters: FabricCluster[] }> {
-    return apiClient.put<{ clusters: FabricCluster[] }>(
-      `/bamboo/settings/clusters/${encodeURIComponent(name)}`,
-      req,
-    );
+  async updateCluster(name: string, req: ClusterUpsertRequest): Promise<void> {
+    await apiClient.put(`/bamboo/settings/clusters/${encodeURIComponent(name)}`, req);
   }
 
-  /** Delete a cluster (member nodes are kept). */
-  async deleteCluster(name: string): Promise<{ clusters: FabricCluster[] }> {
-    return apiClient.delete<{ clusters: FabricCluster[] }>(
-      `/bamboo/settings/clusters/${encodeURIComponent(name)}`,
-    );
+  async deleteCluster(name: string, revision: number): Promise<void> {
+    await apiClient.delete(`/bamboo/settings/clusters/${encodeURIComponent(name)}?expected_revision=${revision}`);
   }
 
   /** Trigger a node lifecycle action (deploy/test/stop). Stubbed 501 until P2. */

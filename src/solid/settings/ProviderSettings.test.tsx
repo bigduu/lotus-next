@@ -74,7 +74,7 @@ const instance: ProviderInstance = {
   type: "openai",
   label: "Primary OpenAI",
   enabled: true,
-  config: { api_key: "****...****", base_url: "https://api.openai.com/v1", runtime_models: ["gpt-5.4", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-luna", "new-chat", "new-planning", "new-review"] },
+  config: { api_key_configured: true, base_url: "https://api.openai.com/v1", runtime_models: ["gpt-5.4", "gpt-5.6", "gpt-5.6-sol", "gpt-5.6-luna", "new-chat", "new-planning", "new-review"] },
 }
 
 const snapshot = (model = "gpt-5.4"): ProviderInstancesConfig => ({
@@ -235,7 +235,7 @@ describe("Provider Settings authority states", () => {
 
     await click(spareRow?.querySelector('button[role="switch"]') ?? null)
     expect(updateProviderInstance).toHaveBeenCalledWith(spareInstance.id, {
-      enabled: false,
+      enabled: false, base: { type: spareInstance.type, enabled: true },
     })
 
     await click(spareRow?.querySelector('button[aria-label="删除"]') ?? null)
@@ -330,7 +330,7 @@ describe("Provider add and model discovery", () => {
     type: "anthropic",
     label: "Anthropic",
     enabled: true,
-    config: { api_key: "****...****" },
+    config: { api_key_configured: true },
   }
 
   const arrangeCreate = (fetchCatalogModels: ProviderState["fetchCatalogModels"]) => {
@@ -365,6 +365,21 @@ describe("Provider add and model discovery", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
     await settle()
   }
+
+  it("keeps a pending label while a file edit changes the URL and saves only the label", async () => {
+    const updateProviderInstance = vi.fn().mockResolvedValue(snapshot())
+    setStore({ updateProviderInstance })
+    const container = await mount(() => <SettingsProviders />)
+    await click(container.querySelector('button[aria-label="编辑"]'))
+    await changeInput(field(container, "名称"), "Local edit")
+    const remote = { ...instance, config: { ...instance.config, base_url: "https://example.test/v1" } }
+    await settle(() => providerStore.setState({ providerSnapshot: { ...snapshot(), instances: [remote] } }))
+    expect(field(container, "名称").value).toBe("Local edit")
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存") ?? null)
+    expect(updateProviderInstance).toHaveBeenCalledWith(instance.id, {
+      base: { type: "openai", label: instance.label, config: {} }, label: "Local edit", config: {},
+    })
+  })
 
   it("fetches upstream candidates from the open editor without saving or resetting its draft", async () => {
     const candidate = { ...discoveredModel, reference: { provider: instance.id, model: "upstream-model" } }
@@ -645,6 +660,7 @@ describe("Provider instance credential handling", () => {
     await settle()
 
     expect(onSave).toHaveBeenCalledTimes(1)
+    expect(onSave.mock.calls[0]?.[0].config).not.toHaveProperty("credential_change")
     expect(onSave.mock.calls[0]?.[0].config).not.toHaveProperty("api_key")
   })
 
@@ -661,7 +677,7 @@ describe("Provider instance credential handling", () => {
     expect(container.textContent).toContain("[REDACTED]")
     expect(container.textContent).not.toContain(secret)
     expect(container.textContent).not.toContain(mask)
-    expect(onSave.mock.calls[0]?.[0].config.api_key).toBe(secret)
+    expect(onSave.mock.calls[0]?.[0].config.credential_change).toEqual({ action: "replace", value: secret })
   })
 
   it("rejects a mask as a new credential", async () => {

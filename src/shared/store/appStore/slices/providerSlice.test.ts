@@ -109,6 +109,29 @@ describe("provider instance authority", () => {
     expect(providerStore.getState().providerSnapshot?.defaults?.chat.model).toBe("reloaded");
   });
 
+  it("settles a pending reload when a newer watcher refresh fails", async () => {
+    let finish!: (value: ProviderInstancesConfig) => void;
+    service.getProviderInstances
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("offline"));
+    const reload = providerStore.getState().loadProviderInstances();
+    await expect(providerStore.getState().loadProviderInstances(true)).rejects.toThrow("Provider settings are unavailable");
+    finish(snapshot());
+    await reload;
+    expect(providerStore.getState()).toMatchObject({
+      providerStatus: "unavailable", providerSnapshot: null, providerError: "Provider settings are unavailable",
+    });
+  });
+
+  it("retains a validated snapshot when a watcher refresh fails", async () => {
+    const current = snapshot();
+    providerStore.setState({ providerSnapshot: current, providerStatus: "ready" });
+    service.getProviderInstances.mockRejectedValueOnce(new Error("offline"));
+    await expect(providerStore.getState().loadProviderInstances(true)).rejects.toThrow("Provider settings are unavailable");
+    expect(providerStore.getState().providerSnapshot).toBe(current);
+    expect(providerStore.getState().providerStatus).toBe("ready");
+  });
+
   it("fails unavailable without retaining stale provider data", async () => {
     providerStore.setState({ providerSnapshot: snapshot(), providerStatus: "ready" });
     service.getProviderInstances.mockRejectedValue(new Error("private backend details"));
@@ -413,7 +436,7 @@ describe("provider instance authority", () => {
       type: "openai",
       label: "Created",
       enabled: true,
-      config: { api_key: "****...****" },
+      config: { api_key_configured: true },
     } as const;
     const confirmed = { ...created, enabled: false };
     service.createProviderInstance.mockResolvedValue(created);

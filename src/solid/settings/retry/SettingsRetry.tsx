@@ -1,5 +1,6 @@
 import { createSignal, For, onSettled, Show } from "solid-js"
-import { apiClient } from "@services/api"
+import { observeSettings } from "@services/config/settingsChanges"
+import { apiClient, isApiError } from "@services/api"
 import { settingsService, type CoreSectionData, type LlmRetryConfig } from "@services/config/SettingsService"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -33,9 +34,8 @@ function validateDraft(draft: Draft): { data: LlmRetryConfig } | { error: string
   return { data }
 }
 
-function validEnvelope(envelope: { data: CoreSectionData; revision: number }) {
+function validEnvelope(envelope: { data: CoreSectionData }) {
   return envelope?.data && typeof envelope.data === "object" && !Array.isArray(envelope.data)
-    && Number.isSafeInteger(envelope.revision) && envelope.revision >= 0
 }
 
 async function readEffectivePolicy(): Promise<Draft | null> {
@@ -56,7 +56,6 @@ export function SettingsRetry() {
   const [effective, setEffective] = createSignal<Draft | null>(null)
   const [savedOverride, setSavedOverride] = createSignal(false)
   const [editedCount, setEditedCount] = createSignal(0)
-  const [revision, setRevision] = createSignal<number | null>(null)
   const [loading, setLoading] = createSignal(true)
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
@@ -68,7 +67,6 @@ export function SettingsRetry() {
     setEffective(policy)
     setSavedOverride(envelope.data.llm_retry != null)
     setDraft(policy ? { ...policy } : null)
-    setRevision(envelope.revision)
     edited.clear()
     setEditedCount(0)
   }
@@ -87,7 +85,6 @@ export function SettingsRetry() {
     } catch {
       if (!active) return false
     }
-    setRevision(null)
     setError(text("retry_load_failed"))
     return false
   }
@@ -108,12 +105,17 @@ export function SettingsRetry() {
 
   onSettled(() => {
     void reload()
-    return () => { active = false }
+    const unsubscribe = observeSettings(({ section, type }) => {
+      if (section && section !== CORE) return
+      if (type === "config.invalid") setError(text("settings_invalid_file"))
+      else if (!edited.size && !busy()) void reload()
+    })
+    return () => { active = false; unsubscribe() }
   })
 
   async function save() {
     const initial = draft()
-    if (!active || !initial || busy() || revision() === null || !edited.size) return
+    if (!active || !initial || busy() || !edited.size) return
     const local = validateDraft(initial)
     if ("error" in local) {
       setError(local.error)
@@ -124,30 +126,25 @@ export function SettingsRetry() {
     setError(null)
     setSaved(false)
     try {
-      const current = await settingsService.getTypedSection<CoreSectionData>(CORE)
-      if (!active) return
-      if (!validEnvelope(current)) throw new Error(text("retry_load_failed"))
-      // CAS is bound to a fresh section. Merge only fields edited in this panel.
-      const merged = { ...(current.data.llm_retry ?? await readEffectivePolicy()) }
-      if (!active) return
-      for (const key of edited) merged[key] = local.data[key]
-      const validated = validateDraft(merged)
-      if ("error" in validated) {
-        setError(validated.error)
-        return
+      const changed: Draft = {}
+      const base: Draft = {}
+      for (const key of edited) {
+        changed[key] = local.data[key]
+        base[key] = effective()?.[key]
       }
-      const response = await settingsService.putTypedSection<CoreSectionData>(
-        CORE, { ...current.data, llm_retry: validated.data }, current.revision,
+      // Materialize the full effective policy only when creating the first
+      // override. Existing policies use sparse field-level preconditions.
+      const response = await settingsService.patchTypedSection<CoreSectionData>(
+        CORE, { llm_retry: savedOverride() ? base : null },
+        { llm_retry: savedOverride() ? changed : local.data },
       )
       if (!active) return
       if (!validEnvelope(response)) throw new Error(text("retry_save_unconfirmed"))
       if (!response.data.llm_retry) throw new Error(text("retry_save_unconfirmed"))
       apply(response, response.data.llm_retry)
       setSaved(true)
-    } catch {
-      if (!active) return
-      const refreshed = await load()
-      if (active) setError(text(refreshed ? "retry_save_unconfirmed" : "retry_save_failed"))
+    } catch (error) {
+      if (active) setError(text(isApiError(error) && error.status === 409 ? "settings_field_conflict" : "retry_save_failed"))
     } finally {
       if (active) setBusy(false)
     }
@@ -196,7 +193,7 @@ export function SettingsRetry() {
           }}</For>
         </div>
         <div class="flex items-center gap-2">
-          <Button size="sm" disabled={busy() || revision() === null || editedCount() === 0} onClick={() => void save()}>{text("save_a3030bf8")}</Button>
+          <Button size="sm" disabled={busy() || editedCount() === 0} onClick={() => void save()}>{text("save_a3030bf8")}</Button>
           <Button size="sm" variant="secondary" disabled={busy()} onClick={() => void reload()}>{text("reload_state_df7392cc")}</Button>
         </div>
         </details>

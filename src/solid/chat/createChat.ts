@@ -248,23 +248,40 @@ const requestLegacyStop = async (sessionId: string, onDispatched?: () => void) =
   return "legacy" as const
 }
 
-const stopExactContinuousRun = async (
-  sessionId: string, runId: string, onDispatched?: () => void, isCurrent?: () => boolean,
-) => {
-  // An older producer may ignore an unfamiliar Stop header. Re-negotiate
-  // support rather than treating a persisted identity as proof of capability.
-  if (!await supportsContinuousUpstreamRetry()) throw new Error("Exact Stop capability unavailable")
-  if (isCurrent && !isCurrent()) throw new Error("Execution identity unavailable")
-  const request = agentClient.stopGeneration(sessionId, runId)
-  onDispatched?.()
-  await request
-  return "exact" as const
+const requestRunStop = async (
+  sessionId: string,
+  runId: string | null | undefined,
+  onDispatched?: () => void,
+  guards?: { isCurrent?: () => boolean; allowLegacy?: () => boolean },
+): Promise<StopDispatchKind> => {
+  if (guards?.isCurrent && !guards.isCurrent()) throw new Error("Execution identity unavailable")
+  if (runId != null) {
+    // The dedicated route requires the exact identity. Dispatch before any
+    // defaults read and release this observer without waiting for a receipt.
+    const request = agentClient.tryStopRun(sessionId, runId)
+    onDispatched?.()
+    if (await request === "requested") return "exact"
+  }
+
+  // Older producers can silently ignore an unfamiliar header on /stop.
+  // Negotiate once, then recheck ownership across the asynchronous reads.
+  const capability = await readUpstreamRetryCapability()
+  if (guards?.isCurrent && !guards.isCurrent()) throw new Error("Execution identity unavailable")
+  if (capability === "unsupported" && guards?.allowLegacy?.())
+    return requestLegacyStop(sessionId, runId == null ? onDispatched : undefined)
+  if (capability !== "supported" || !isRetryRunId(runId)) throw new Error("Exact Stop identity unavailable")
+  await agentClient.stopGeneration(sessionId, runId)
+  return "exact"
 }
 
 const coalesceExactStop = (dispatch: (onDispatched?: () => void) => Promise<StopDispatchKind>) => {
   let pending: Promise<StopDispatchKind> | null = null
   return (onDispatched?: () => void) => {
-    if (pending) return pending
+    if (pending) {
+      // The request is shared across panes, but each owns its subscription.
+      onDispatched?.()
+      return pending
+    }
     const request = dispatch(onDispatched)
     pending = request
     // A failed request may be retried only by another explicit user action.
@@ -488,7 +505,7 @@ export function createChat(
   // A pane that started a run retains that identity even if another pane
   // later starts a successor in the same session.
   const paneStopFencesRef = cell<Map<string, ContinuousStopFence>>(new Map())
-  const stoppingFencesRef = cell(new Set<ContinuousStopFence>())
+  const stoppingFencesRef = createObservableCell(new Set<ContinuousStopFence>())
   const [stoppingBackgroundCommands, setStoppingBackgroundCommands] = createSignal<ReadonlySet<string>>(new Set())
   const [unconfirmedBackgroundStop, setUnconfirmedBackgroundStop] = createSignal<string | null>(null)
   const [upstreamRetryFeedback, setUpstreamRetryFeedback] = createSignal<{
@@ -605,6 +622,9 @@ export function createChat(
   const toolCallsByIdRef = cell<Map<string, LiveToolCall>>(new Map())
   // One-line "what is the agent doing" status (tool running / compacting…),
   // shown while no text is streaming.
+  const [providerConnection, setProviderConnection] = createSignal<{
+    runId: string; retryAt: string | null; unconfirmed: boolean
+  }>()
   const [upstreamRetryNotice, setUpstreamRetryNotice] = createSignal<string | null>(null)
   const [streamStatusState, setStreamStatusState] = createSignal<string | null>(null)
   const streamStatusRef = cell<string | null>(null)
@@ -963,6 +983,7 @@ export function createChat(
   const pushToken = (c: string) => {
       // Text is flowing again — the "running tool…" status line is stale.
       setStreamStatus(null)
+      setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
       recordOutput(c)
       streamBufRef.current += c
@@ -1016,6 +1037,7 @@ export function createChat(
       streamOperationRef.current = null
       setLiveSegmentsState(retainedSegments)
       setStreamStatus(null)
+      setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
       setStreamingText(visibleText)
       setStreamingReasoningText(null)
@@ -1165,16 +1187,15 @@ export function createChat(
     const priorFence = continuousStopFences.get(runSid)
     let restored!: ContinuousStopFence
     restored = { sessionId: runSid, operationId, stop: coalesceExactStop(async (onDispatched) => {
-      const capability = await readUpstreamRetryCapability()
       const current = readOrdinaryRetryFence(backendScope, runSid)
       if (!current || current.operationId !== originalOperationId || !current.started) throw new Error("Execution identity unavailable")
-      if (capability === "unsupported") {
-        if (continuousStopFences.get(runSid) !== priorFence && continuousStopFences.get(runSid) !== restored)
-          throw new Error("Legacy Stop no longer owns this session")
-        return requestLegacyStop(runSid, onDispatched)
-      }
-      if (capability !== "supported" || !isRetryRunId(current.runId)) throw new Error("Exact Stop identity unavailable")
-      return stopExactContinuousRun(runSid, current.runId, onDispatched)
+      return requestRunStop(runSid, current.runId, onDispatched, {
+        isCurrent: () => {
+          const latest = readOrdinaryRetryFence(backendScope, runSid)
+          return latest?.operationId === originalOperationId && latest.started && latest.runId === current.runId
+        },
+        allowLegacy: () => continuousStopFences.get(runSid) === priorFence || continuousStopFences.get(runSid) === restored,
+      })
     }) }
     return restored
   }
@@ -1212,23 +1233,18 @@ export function createChat(
           throw new Error("Execution identity changed")
         const runId = receiptRunId ?? observedRunId
         if (["already_running", "completed", "accepted", "queued"].includes(ack.status) && isRetryRunId(runId)) {
-          return stopExactContinuousRun(runSid, runId, onDispatched, isCurrent)
+          return requestRunStop(runSid, runId, onDispatched, { isCurrent })
         }
         if (priorStop) return priorStop.stop(onDispatched)
         throw new Error("Execution did not start")
       }
-      const capability = await readUpstreamRetryCapability()
-      if (capability === "unsupported") {
+      return requestRunStop(runSid, ack.run_id, onDispatched, { allowLegacy: () => {
         const current = readOrdinaryRetryFence(backendScope, runSid)
         const owns = reservation.kind === "reserved"
           ? current?.operationId === reservation.reservation.operationId && current.started
           : readContinuousRetryFence(backendScope, runSid).kind === "clear"
-        if ((ack.run_id != null && !isRetryRunId(ack.run_id)) || !owns || continuousStopFences.get(runSid) !== ownFence)
-          throw new Error("Legacy Stop no longer owns this session")
-        return requestLegacyStop(runSid, onDispatched)
-      }
-      if (capability !== "supported" || !isRetryRunId(ack.run_id)) throw new Error("Exact Stop identity unavailable")
-      return stopExactContinuousRun(runSid, ack.run_id, onDispatched)
+        return !!owns && continuousStopFences.get(runSid) === ownFence
+      } })
     }) }
     continuousStopFences.set(runSid, ownFence)
     paneStopFencesRef.current.set(runSid, ownFence)
@@ -1279,11 +1295,7 @@ export function createChat(
       && readContinuousRetryFence(backendScope, runSid).kind === "clear"
     return { sessionId: runSid, operationId, observation: true, stop: coalesceExactStop(async (onDispatched) => {
       const observedRunId = getObservedRunId?.()
-      const capability = await readUpstreamRetryCapability()
-      if (!isCurrent()) throw new Error("Execution identity unavailable")
-      if (capability === "unsupported") return requestLegacyStop(runSid, onDispatched)
-      if (capability === "supported" && observedRunId) return stopExactContinuousRun(runSid, observedRunId, onDispatched, isCurrent)
-      throw new Error("Execution identity unavailable")
+      return requestRunStop(runSid, observedRunId, onDispatched, { isCurrent, allowLegacy: isCurrent })
     }) }
   }
 
@@ -1330,7 +1342,7 @@ export function createChat(
         const runId = opts.startedRunId
         paneStopFencesRef.current.set(runSid, {
           sessionId: runSid, operationId,
-          stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, runId, onDispatched)),
+          stop: coalesceExactStop((onDispatched) => requestRunStop(runSid, runId, onDispatched)),
         })
       } else if (opts?.resume && (!paneFence || paneFence.observation)) {
         const existing = continuousStopFences.get(runSid)
@@ -1338,7 +1350,7 @@ export function createChat(
         const saved = readContinuousRetryFence(backendScope, runSid)
         const restored = ordinary?.started ? makeRestoredOrdinaryStopFence(runSid, operationId, ordinary.operationId)
           : saved.kind === "confirmed" ? { sessionId: runSid, operationId,
-            stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, saved.runId, onDispatched)) } : null
+            stop: coalesceExactStop((onDispatched) => requestRunStop(runSid, saved.runId, onDispatched)) } : null
         const recoverable = existing ?? restored
         if (recoverable) paneStopFencesRef.current.set(runSid, recoverable)
         else if (saved.kind === "clear") {
@@ -1399,6 +1411,7 @@ export function createChat(
       toolCallsByIdRef.current.clear()
       setLiveSegmentsState(EMPTY_SEGMENTS)
       setStreamStatus(null)
+      setProviderConnection(undefined)
       setUpstreamRetryNotice(null)
       setStreamingText("")
       setStreamingReasoningText(null)
@@ -1504,7 +1517,7 @@ export function createChat(
           // never falls back to a session-only cancel which could hit a successor.
           ownFence = { sessionId: runSid, operationId, stop: coalesceExactStop((onDispatched) => execution.then(async (ack) => {
             if (ack?.session_id !== runSid || ack.status !== "started" || !isRetryRunId(ack.run_id)) throw new Error("Execution did not start with a valid identity")
-            return stopExactContinuousRun(runSid, ack.run_id, onDispatched)
+            return requestRunStop(runSid, ack.run_id, onDispatched)
           })) }
           previousFence = continuousStopFences.get(runSid)
           previousPaneFence = paneStopFencesRef.current.get(runSid)
@@ -1586,6 +1599,7 @@ export function createChat(
 
       const settleCompleted = (historyReady = false): void => {
         if (!ownsStream() || terminal.settlement) return
+        setProviderConnection(undefined)
         updateCompression(compressionRunEnded)
         setStreamPhaseState("finalizing")
         terminal.settlement = (async () => {
@@ -1668,6 +1682,7 @@ export function createChat(
 
       const settleFailed = (historyReady = false, error?: unknown, diagnostic?: Readonly<PublicRunDiagnostic> | null): void => {
         if (!ownsStream() || terminal.settlement) return
+        setProviderConnection(undefined)
         flushBufferedText()
         updateCompression(compressionRunEnded)
         publishSendFailure({
@@ -1701,6 +1716,7 @@ export function createChat(
 
       const settleCancelled = (historyReady = false): void => {
         if (!ownsStream() || terminal.settlement) return
+        setProviderConnection(undefined)
         flushBufferedText()
         updateCompression((previous) => compressionRunEnded(previous, true))
         terminal.settlement = (async () => {
@@ -1862,7 +1878,7 @@ export function createChat(
         streamInputMessageIdRef.current = runId
         paneStopFencesRef.current.set(runSid, {
           sessionId: runSid, operationId,
-          stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(runSid, runId, onDispatched)),
+          stop: coalesceExactStop((onDispatched) => requestRunStop(runSid, runId, onDispatched)),
         })
       }
       const observation = runBeforeAttachment ? {
@@ -1876,6 +1892,7 @@ export function createChat(
         {
           onExecutionStarted: (runId) => {
             if (!ownsRunEvent() || !isRetryRunId(runId)) return
+            setProviderConnection((current) => current?.runId === runId ? current : undefined)
             if (localTextRun && !opts?.startedRunId) {
               if (startEventRunId && startEventRunId !== runId) {
                 replaceLocalPreview("", "")
@@ -1922,6 +1939,14 @@ export function createChat(
             if (!ownsOutput()) return
             setUpstreamRetryNotice(null)
             pushReasoning(content)
+          },
+          onAgentObservationGap: () => {
+            if (ownsRunEvent()) setProviderConnection((current) => current && { ...current, unconfirmed: true })
+          },
+          onConnectionRetry: (runId, waiting, retryAt) => {
+            if (!ownsRunEvent() || !isRetryRunId(runId) || runId !== getObservedRunId()) return
+            if (waiting) setUpstreamRetryNotice(null)
+            setProviderConnection(waiting ? { runId, retryAt, unconfirmed: false } : undefined)
           },
           onUpstreamRetryScheduled: (status, delayMs) => {
             if (ownsOutput()) setUpstreamRetryNotice(uiText("upstream_retry_scheduled", {
@@ -2259,7 +2284,15 @@ export function createChat(
     const sessionId = sid()
     return sessionId ? selectShouldObserve(sessionId)(state) : false
   })
-  const stoppingInPane = createMemo(() => upstreamRetryFeedback()?.sessionId === sid() && upstreamRetryFeedback()?.status === "stopping")
+  // The receipt can arrive before summary/history. Keep stale running
+  // summaries from reattaching the stream while the checkpoint is loading.
+  const stoppingInPane = createMemo(() => {
+    const sessionId = sid()
+    const feedback = upstreamRetryFeedback()
+    if (!sessionId || feedback?.sessionId !== sessionId) return false
+    const fence = paneStopFencesRef.current.get(sessionId)
+    return !!fence && fence.operationId === feedback.operationId && stoppingFencesRef.current.has(fence)
+  })
   createEffect(
     () => [owned(), sid(), shouldObserve(), summarySuspended(), summaryRunning(), summaryHasWorkWait(), sending(), stoppingInPane()] as const,
     ([active, sessionId, observe, suspended, running, workWait, , stopping]) => untrack(() => {
@@ -3065,10 +3098,11 @@ export function createChat(
     }
   }
 
-  const stop = () => {
+  const stop = (offer?: { sessionId: string; runId: string }) => {
     const displayedSessionId = readSessionId()
     const wait = commandWait()
     if (wait.monitoredCommand) {
+      if (offer) return
       if (displayedSessionId && displayedSessionId === currentChat()?.id) {
         void stopBackgroundCommand(displayedSessionId, wait.execSessionId)
       }
@@ -3077,21 +3111,37 @@ export function createChat(
     const active = activeSendRef.current
     if (active?.phase === "submitting" || active?.phase === "preparing") return
     const targetSessionId = active?.acknowledgedSessionId ?? sid()
+    if (offer && (offer.sessionId !== displayedSessionId || offer.sessionId !== targetSessionId
+        || stoppingInPane() || knownRun() && knownRun() !== offer.runId)) return
     const pendingOperationId = active?.pendingOperationId
     const operationId = active?.id ?? streamOperationRef.current ?? undefined
-    // Continuous retries retain the Execute ACK for an exact-run REST Stop.
-    // Ordinary Stop keeps its existing realtime-first path before detaching.
+    // Reuse the exact receipt across panes. Session-only Stop is reserved for
+    // a confirmed legacy producer while this operation still owns the session.
     let exactStop = targetSessionId
       ? paneStopFencesRef.current.get(targetSessionId) ?? continuousStopFences.get(targetSessionId)
       : undefined
     const persisted = targetSessionId ? readContinuousRetryFence(getBackendStorageScope(), targetSessionId) : { kind: "clear" as const }
     const ordinary = targetSessionId ? readOrdinaryRetryFence(getBackendStorageScope(), targetSessionId) : null
+    if (offer) {
+      // Retry notices must target the identity selected by the click. Never
+      // substitute another pane's run or a later offer after a refused Stop.
+      const { sessionId, runId } = offer
+      const scope = getBackendStorageScope()
+      const isCurrent = () => {
+        const saved = readContinuousRetryFence(scope, sessionId)
+        return mountedRef.current && readSessionId() === sessionId && getBackendStorageScope() === scope
+          && saved.kind === "confirmed" && saved.runId === runId
+      }
+      if (!isCurrent()) return
+      exactStop = { sessionId, operationId: operationId ?? 0,
+        stop: coalesceExactStop((onDispatched) => requestRunStop(sessionId, runId, onDispatched, { isCurrent })) }
+    }
     if (!exactStop && targetSessionId && ordinary?.started)
       exactStop = makeRestoredOrdinaryStopFence(targetSessionId, operationId ?? 0, ordinary.operationId)
     if (!exactStop && targetSessionId && persisted.kind === "confirmed") {
       const sessionId = targetSessionId, runId = persisted.runId
       exactStop = { sessionId, operationId: operationId ?? 0,
-        stop: coalesceExactStop((onDispatched) => stopExactContinuousRun(sessionId, runId, onDispatched)) }
+        stop: coalesceExactStop((onDispatched) => requestRunStop(sessionId, runId, onDispatched)) }
       continuousStopFences.set(sessionId, exactStop)
     }
     if (!exactStop && targetSessionId && persisted.kind !== "clear") {
@@ -3106,6 +3156,7 @@ export function createChat(
       if (stoppingFencesRef.current.has(stopFence)) return
       stoppingFencesRef.current.add(stopFence)
       paneStopFencesRef.current.set(stopFence.sessionId, stopFence)
+      stoppingFencesRef.touch()
     }
     const ownsStopFence = () => !!stopFence
       && paneStopFencesRef.current.get(stopFence.sessionId) === stopFence
@@ -3137,6 +3188,12 @@ export function createChat(
         (kind) => kind ?? "legacy",
         () => null,
       )
+      if (stopFence && mountedRef.current && ownsStopFence()) {
+        // A pane can leave and return during Stop. Settle only its own pending notice.
+        setUpstreamRetryFeedback((current) => current?.status === "stopping"
+          && current.sessionId === stopFence.sessionId && current.operationId === stopFence.operationId
+          ? { ...current, status: dispatched === null ? "stop_unconfirmed" : "stop_requested" } : current)
+      }
       if (dispatched !== "legacy") {
         // A failed Stop or even a successful exact Stop needs reconciliation;
         // a successful legacy Stop retains its existing local behavior.
@@ -3172,14 +3229,16 @@ export function createChat(
         if (stopFence) stoppingFencesRef.current.delete(stopFence)
         if (keepPartialAnswer && mountedRef.current && navigationRef.current.sessionId === targetSessionId
             && abortRef.current === stoppedSubscription && streamOperationRef.current === null) stopStream(null)
-        if (stopFence && mountedRef.current && ownsStopFence()) {
-          // A pane can leave and return during Stop. Settle only its own pending notice.
-          setUpstreamRetryFeedback((current) => current?.status === "stopping"
-            && current.sessionId === stopFence.sessionId && current.operationId === stopFence.operationId
-            ? { ...current, status: dispatched === null ? "stop_unconfirmed" : "stop_requested" } : current)
-        }
+        if (stopFence) stoppingFencesRef.touch()
       }
     })()
+    return stopRequest
+  }
+
+  const stopRetryRun = async (sessionId: string, runId: string) => {
+    const request = stop({ sessionId, runId })
+    if (!request) throw new Error("Execution identity unavailable")
+    await request
   }
 
   const newChat = () => {
@@ -3391,6 +3450,7 @@ export function createChat(
     get liveSegments() { return liveSegments() },
     get transcriptLiveSegments() { return transcriptLiveSegments() },
     get streamStatus() { return streamStatus() },
+    get providerConnection() { return streamSid() === sid() ? providerConnection() : undefined },
     get upstreamRetryNotice() { return streamSid() === sid() ? upstreamRetryNotice() : null },
     get contextCompression() { return contextCompression() },
     get outputRate() { return outputRate() },
@@ -3430,7 +3490,9 @@ export function createChat(
     get submissionPending() { return submissionPending() },
     select,
     send,
-    stop,
+    stop: () => { void stop() },
+    stopRetryRun,
+    get stopPending() { return stoppingInPane() },
     newChat,
     deleteMessage,
     fork,

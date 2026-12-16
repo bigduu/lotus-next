@@ -1,7 +1,11 @@
 import type { FabricNode, NodePlacement, NodeUpsertRequest, SshAuth, TrustLevel } from "@services/config/SettingsService"
+import { credentialChange } from "@/lib/maskedSettingsValue"
 import type { createUiText } from "../../shell/uiText"
 
-const SECRET_MASK = "****...****"
+export function stored(node: FabricNode | undefined, field: keyof NodeUpsertRequest["credential_changes"]) {
+  const state = node?.credentials?.[field]?.state
+  return state === "configured" || state === "from_env"
+}
 
 export interface NodeForm {
   label: string
@@ -48,7 +52,7 @@ export function nodeForm(node?: FabricNode): NodeForm {
   }
 }
 
-export function validateNodeForm(form: NodeForm, originalAuth: SshAuth | undefined, text: ReturnType<typeof createUiText>): string | undefined {
+export function validateNodeForm(form: NodeForm, original: FabricNode | undefined, text: ReturnType<typeof createUiText>): string | undefined {
   if (!form.label.trim()) return text("name_is_required_e8365416")
   if (form.placementType === "local") return undefined
   if (!form.host.trim()) return text("host_is_required_0c6a959b")
@@ -56,11 +60,11 @@ export function validateNodeForm(form: NodeForm, originalAuth: SshAuth | undefin
   const port = Number(form.port)
   if (!Number.isInteger(port) || port < 1 || port > 65535) return text("port_must_be_between_1_and_65535_2cc08f2a")
 
-  if (form.authMethod === "password" && !form.password && !(originalAuth?.method === "password" && originalAuth.password)) {
+  if (form.authMethod === "password" && !form.password && !stored(original, "password")) {
     return text("password_is_required_3aa7a9e0")
   }
   if (form.authMethod === "private_key" && !(form.privateKey.trim() || form.privateKeyPath.trim()) &&
-      !(originalAuth?.method === "private_key" && (originalAuth.private_key || originalAuth.private_key_path))) {
+      !stored(original, "private_key")) {
     return text("provide_private_key_content_or_a_private_key_file_path_e183c9eb")
   }
   return undefined
@@ -69,18 +73,15 @@ export function validateNodeForm(form: NodeForm, originalAuth: SshAuth | undefin
 function placement(form: NodeForm, original: NodePlacement | undefined): NodePlacement {
   if (form.placementType === "local") return { type: "local" }
   const prior = original?.type === "ssh" ? original : undefined
-  const oldAuth = prior?.auth
   let auth: SshAuth
   switch (form.authMethod) {
     case "password":
-      auth = { method: "password", password: form.password || (oldAuth?.method === "password" && oldAuth.password ? SECRET_MASK : "") }
+      auth = { method: "password" }
       break
     case "private_key":
       auth = {
         method: "private_key",
-        private_key: form.privateKey || (oldAuth?.method === "private_key" && oldAuth.private_key ? SECRET_MASK : undefined),
         private_key_path: form.privateKeyPath.trim() || undefined,
-        passphrase: form.passphrase || (oldAuth?.method === "private_key" && oldAuth.passphrase ? SECRET_MASK : undefined),
       }
       break
     case "system_ssh_config":
@@ -95,8 +96,19 @@ function placement(form: NodeForm, original: NodePlacement | undefined): NodePla
   }
 }
 
-export function buildNodeRequest(form: NodeForm, original: FabricNode | undefined): NodeUpsertRequest {
+export function buildNodeRequest(form: NodeForm, original: FabricNode | undefined, revision: number): NodeUpsertRequest {
+  const method = form.placementType === "ssh" ? form.authMethod : undefined
+  const inline = method === "private_key" && !form.privateKeyPath.trim()
+  if (original && Object.values(original.credentials ?? {}).some((field) => field.state === "error")) {
+    throw new Error("SSH credentials unavailable")
+  }
   return {
+    expected_revision: revision,
+    credential_changes: {
+      password: credentialChange(method === "password" ? form.password : "", method === "password" && stored(original, "password")),
+      private_key: credentialChange(inline ? form.privateKey : "", inline && stored(original, "private_key")),
+      passphrase: credentialChange(method === "private_key" ? form.passphrase : "", method === "private_key" && stored(original, "passphrase")),
+    },
     label: form.label.trim(), placement: placement(form, original?.placement), trust_level: form.trustLevel, enabled: form.enabled,
     deploy: {
       artifact_path: form.artifactPath.trim() || undefined,
@@ -108,19 +120,4 @@ export function buildNodeRequest(form: NodeForm, original: FabricNode | undefine
       auto_recover: form.autoRecover,
     },
   }
-}
-
-/** Retain only whether a secret exists, even when a backend response is malformed. */
-export function redactNodeCredentials(node: FabricNode): FabricNode {
-  const target = node.placement
-  if (target.type !== "ssh") return node
-  const auth = target.auth
-  if (auth.method === "system_ssh_config") return node
-  const masked = auth.method === "password" ? {
-    method: auth.method, password: auth.password ? SECRET_MASK : undefined,
-  } : {
-    method: auth.method, private_key_path: auth.private_key_path,
-    private_key: auth.private_key ? SECRET_MASK : undefined, passphrase: auth.passphrase ? SECRET_MASK : undefined,
-  }
-  return { ...node, placement: { ...target, auth: masked } }
 }

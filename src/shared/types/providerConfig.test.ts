@@ -15,7 +15,7 @@ const validPayload = () => ({
       type: "openai",
       label: "Work",
       enabled: true,
-      config: { api_key: "****...****", reasoning_effort: "high", custom: true },
+      config: { api_key_configured: true, reasoning_effort: "high", custom: true },
     },
   ],
   defaults: {
@@ -23,6 +23,15 @@ const validPayload = () => ({
     fast: { provider: "work", model: "gpt-5.6-luna", reasoning_effort: "low" },
   },
   features: { provider_model_ref: true },
+});
+
+it("keeps only credential presence in provider snapshots", () => {
+  const payload = validPayload();
+  Object.assign(payload.instances[0].config, { api_key: "unexpected-secret", api_key_encrypted: "unexpected-ciphertext" });
+  const snapshot = parseProviderInstancesConfig(payload);
+  expect(snapshot.instances[0].config).toEqual({ api_key_configured: true, reasoning_effort: "high", custom: true });
+  Object.assign(payload.instances[0].config, { api_key: "" });
+  expect(parseProviderInstancesConfig(payload).instances[0].config).not.toHaveProperty("api_key");
 });
 
 describe("runtime model admission", () => {
@@ -256,4 +265,14 @@ describe("parseProviderInstancesConfig", () => {
       },
     ]);
   });
+});
+
+it("discards legacy provider keys and write-only changes even when the server echoes them", () => {
+  const payload = validPayload();
+  const item = payload.instances[0];
+  const parsed = parseProviderInstancesConfig({ ...payload, provider_credential_actions_v1: true, instances: [
+    { ...item, config: { api_key: "legacy", credential_ref: "private", credential_change: { action: "replace", value: "unexpected" } } },
+  ] });
+  expect(parsed.provider_credential_actions_v1).toBe(true);
+  expect(parsed.instances[0].config).toEqual({ api_key_configured: true });
 });

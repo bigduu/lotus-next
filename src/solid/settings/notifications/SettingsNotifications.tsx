@@ -1,3 +1,4 @@
+import { observeSettings } from "@services/config/settingsChanges"
 import { createSignal, For, onSettled, Show } from "solid-js"
 import { isNotifyEnabled, notify, notifyPermission, requestNotifyPermission, setNotifyEnabled } from "@/lib/notify"
 import {
@@ -7,6 +8,12 @@ import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 import { Switch } from "../../ui/switch"
 import { ChannelsSection } from "./ChannelsSection"
+
+function observeChannels(listener: (invalid: boolean) => void) {
+  return observeSettings(({ section, type }) => {
+    if (!section || section === "notifications") listener(type === "config.invalid")
+  })
+}
 
 const eventRows = [
   ["onClarification", "when_the_agent_needs_clarification_e088e7d7"],
@@ -150,6 +157,6 @@ export function SettingsNotifications(props: { ownerAccess: boolean }) {
   return <div class="space-y-4" data-settings-notifications="">
     <Show when={props.ownerAccess}><ServerPreferences /></Show>
     <BrowserPreferences />
-    <Show when={props.ownerAccess}><ChannelsSection /></Show>
+    <Show when={props.ownerAccess}><ChannelsSection observeChanges={observeChannels} /></Show>
   </div>
 }

@@ -252,9 +252,12 @@ describe("SettingsMcp JSON import integration", () => {
     expect(button("Streamable HTTP(远程)").getAttribute("aria-pressed")).toBe("true")
     expect([...document.querySelectorAll<HTMLInputElement>("input")].some((input) => input.value === "https://example.test/mcp")).toBe(true)
     await click("保存")
-    expect(put).toHaveBeenCalledExactlyOnceWith("mcp/servers/remote", expect.objectContaining({ transport: {
-      type: "streamable_http", url: "https://example.test/mcp", headers: [{ name: "Authorization", value: "****...****" }], connect_timeout_ms: 5432,
-    } }))
+    expect(put).toHaveBeenCalledExactlyOnceWith("mcp/servers/remote", {
+      config: expect.objectContaining({ transport: {
+        type: "streamable_http", url: "https://example.test/mcp", headers: [{ name: "Authorization" }], connect_timeout_ms: 5432,
+      } }),
+      credential_changes: { env: {}, headers: { Authorization: { action: "keep" } } },
+    })
   })
 });
 

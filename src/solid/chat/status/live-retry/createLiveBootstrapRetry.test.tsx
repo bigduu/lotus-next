@@ -13,7 +13,6 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), postOnce: vi.fn(), stop: vi.fn()
 vi.mock("@services/api", () => ({
   apiClient: { get: mocks.get, postOnce: mocks.postOnce }, getBackendStorageScope: () => "https://fixture.test/api/v1",
 }))
-vi.mock("@services/chat/AgentService", () => ({ agentClient: { stopGeneration: mocks.stop } }))
 vi.mock("@/lib/continuousRetryFence", () => ({ readContinuousRetryFence: mocks.fence }))
 
 const capability = { upstream_retry: { supported_modes: ["bounded", "until_cancelled"] }, live_bootstrap_resume: {
@@ -47,7 +46,7 @@ async function mount(initial: Props, display = false) {
   const [props, update] = createSignal(initial)
   let current!: ReturnType<typeof createLiveBootstrapRetry>
   const dispose = render(() => {
-    current = createLiveBootstrapRetry({ sessionId: () => props().sessionId, running: () => props().running, root: () => props().root })
+    current = createLiveBootstrapRetry({ sessionId: () => props().sessionId, running: () => props().running, root: () => props().root, stopRun: mocks.stop })
     return display ? <LiveBootstrapRetryNotice offer={current.offer} disabled={false}
       onConfirm={() => void current.confirm()} onStop={() => void current.stop()} onRefresh={() => void current.refresh()} /> : null
   }, container)
@@ -238,23 +237,20 @@ it("does not confirm if live capability was withdrawn after the offer appeared",
   expect(mocks.postOnce).not.toHaveBeenCalled()
   expect(hook.current.offer?.status).toBe("unavailable")
 })
-it("does not send Stop if live capability was withdrawn after the offer appeared", async () => {
-  let capabilities = 0
-  mocks.get.mockImplementation(async (path:string) => path === "execute/defaults" ? ++capabilities === 1 ? capability : {} : waiting())
+it("dispatches Stop for the selected run without a live capability read", async () => {
   const hook = await mount({sessionId:"s",running:true,root:true})
+  mocks.get.mockClear().mockReturnValue(new Promise(() => {}))
+  await applyChanges(hook.current.stop)
+  expect(mocks.stop).toHaveBeenCalledExactlyOnceWith("s", "run-a")
+  expect(mocks.get).not.toHaveBeenCalled()
+  expect(hook.current.offer?.status).toBe("stop_requested")
+})
+it("rechecks the owned run before dispatching Stop", async () => {
+  const hook = await mount({sessionId:"s",running:true,root:true})
+  mocks.fence.mockReturnValue({kind:"confirmed",runId:"new-run"})
   await applyChanges(hook.current.stop)
   expect(mocks.stop).not.toHaveBeenCalled()
-  expect(hook.current.offer?.status).toBe("stop_unconfirmed")
-})
-it("rechecks the owned run after capability negotiation before Stop", async () => {
-  const later = deferred<unknown>(); let capabilities = 0
-  mocks.get.mockImplementation((path:string) => path === "execute/defaults" ? ++capabilities === 1 ? Promise.resolve(capability) : later.promise : Promise.resolve(waiting()))
-  const hook = await mount({sessionId:"s",running:true,root:true}); let stopping!: Promise<void>
-  await applyChanges(() => { stopping = hook.current.stop() })
-  mocks.fence.mockReturnValue({kind:"confirmed",runId:"new-run"})
-  await applyChanges(async () => { later.resolve(capability); await stopping })
-  expect(mocks.stop).not.toHaveBeenCalled()
-  expect(hook.current.offer).toBeNull()
+  expect(hook.current.offer?.status).toBe("identity_unavailable")
 })
 it("does not confirm after the originating pane unmounts during the offer recheck", async () => {
   const later = deferred<unknown>(); let reads = 0
@@ -266,13 +262,10 @@ it("does not confirm after the originating pane unmounts during the offer rechec
   await applyChanges(async () => { later.resolve(waiting()); await request })
   expect(mocks.postOnce).not.toHaveBeenCalled()
 })
-it("does not send Stop after unmount during capability recheck", async () => {
-  const later = deferred<unknown>(); let capabilities = 0
-  mocks.get.mockImplementation((path:string) => path === "execute/defaults" ? ++capabilities === 1 ? Promise.resolve(capability) : later.promise : Promise.resolve(waiting()))
-  const hook = await mount({sessionId:"s",running:true,root:true}); let stopping!: Promise<void>
-  await applyChanges(() => { stopping = hook.current.stop() })
+it("does not send Stop after the pane unmounts", async () => {
+  const hook = await mount({sessionId:"s",running:true,root:true})
   hook.unmount()
-  await applyChanges(async () => { later.resolve(capability); await stopping })
+  await applyChanges(hook.current.stop)
   expect(mocks.stop).not.toHaveBeenCalled()
 })
 it("does not confirm an offer that another client is already confirming", async () => {
@@ -439,24 +432,21 @@ it.each(["confirmation", "stop"] as const)("does not claim a %s result when the 
   expect(hook.current.offer).toMatchObject({runId:"run-a",status:"identity_unavailable"})
 })
 
-it("retries the exact Stop once with the rotated run identity after the first Stop is refused", async () => {
+it("requires Refresh and another explicit Stop before targeting a successor after 409", async () => {
   let retryReads = 0
   mocks.get.mockImplementation(async (path:string) => path === "execute/defaults" ? capability
     : ++retryReads === 1 ? waiting("s","run-a") : waiting("s","run-b"))
-  // The fence confirms whichever identity the backend currently offers.
   mocks.fence.mockImplementation(() => ({kind:"confirmed",runId: retryReads === 1 ? "run-a" : "run-b"}))
-  // The server rotated its cancellable owner: the first exact Stop is refused (409).
-  mocks.stop.mockRejectedValueOnce(new Error("409 Requested run is not the current cancellable owner"))
+  mocks.stop.mockRejectedValueOnce(new ApiError("Stale run", 409, "Conflict"))
   const hook = await mount({sessionId:"s",running:true,root:true})
   await applyChanges(hook.current.stop)
-  // Re-observation sees the successor run; the fence confirms it and the exact Stop retries once.
-  expect(mocks.stop).toHaveBeenCalledTimes(2)
-  expect(mocks.stop).toHaveBeenNthCalledWith(1, "s", "run-a")
+  expect(mocks.stop).toHaveBeenCalledExactlyOnceWith("s", "run-a")
+  expect(hook.current.offer).toMatchObject({runId:"run-a",status:"stop_unconfirmed"})
+  await applyChanges(hook.current.refresh)
+  expect(hook.current.offer).toMatchObject({runId:"run-b",status:"waiting"})
+  expect(mocks.stop).toHaveBeenCalledTimes(1)
+  await applyChanges(hook.current.stop)
   expect(mocks.stop).toHaveBeenNthCalledWith(2, "s", "run-b")
-  expect(hook.current.offer).toMatchObject({runId:"run-b",status:"stop_requested"})
-  // The adopted identity is stop-fenced: a later poll of the still-offered
-  // successor must not resurrect actions over the recovered stop state.
-  await applyChanges(async () => { await vi.advanceTimersByTimeAsync(5000) })
   expect(hook.current.offer).toMatchObject({runId:"run-b",status:"stop_requested"})
 })
 
@@ -490,7 +480,7 @@ it("keeps an in-flight Stop settlement when a concurrent Refresh observes the sa
   expect(hook.current.offer).toMatchObject({runId:"run-a",status:"stop_requested"})
 })
 
-it("a poll during the pending recovered Stop neither clears the action nor resurrects actions", async () => {
+it("a poll during the pending explicit Stop neither clears the action nor resurrects actions", async () => {
   let retryReads = 0
   const recoveredStop = deferred<void>()
   mocks.get.mockImplementation(async (path:string) => path === "execute/defaults" ? capability
@@ -503,7 +493,9 @@ it("a poll during the pending recovered Stop neither clears the action nor resur
   const hook = await mount({sessionId:"s",running:true,root:true})
   let stopping!: Promise<void>
   await applyChanges(() => { stopping = hook.current.stop() })
-  expect(mocks.stop).toHaveBeenNthCalledWith(1, "s", "run-a")
+  expect(mocks.stop).toHaveBeenCalledExactlyOnceWith("s", "run-a")
+  await applyChanges(hook.current.refresh)
+  await applyChanges(() => { stopping = hook.current.stop() })
   expect(mocks.stop).toHaveBeenNthCalledWith(2, "s", "run-b")
   // The recovered Stop is pending; a five-second poll must not clear its
   // ownership or publish an actionable view for the still-offered successor.
@@ -515,12 +507,11 @@ it("a poll during the pending recovered Stop neither clears the action nor resur
   expect(hook.current.offer).toMatchObject({runId:"run-b",status:"stop_requested"})
 })
 
-it("Refresh re-offers the same fence-confirmed run after both Stop attempts failed transiently", async () => {
+it("Refresh re-offers the same fence-confirmed run after Stop failed transiently", async () => {
   mocks.stop.mockRejectedValue(new Error("network unreachable"))
   const hook = await mount({sessionId:"s",running:true,root:true}, true)
   await applyChanges(hook.current.stop)
-  // First attempt + recovery retry both failed without reaching the server.
-  expect(mocks.stop).toHaveBeenCalledTimes(2)
+  expect(mocks.stop).toHaveBeenCalledTimes(1)
   expect(hook.current.offer).toMatchObject({runId:"run-a",status:"stop_unconfirmed"})
   // Once connectivity recovers, Refresh observes the same still-waiting run and
   // re-offers an exact Stop for it instead of dead-ending on the stale fence.
@@ -532,17 +523,20 @@ it("Refresh re-offers the same fence-confirmed run after both Stop attempts fail
   expect(hook.current.offer).toMatchObject({runId:"run-a",status:"stop_requested"})
 })
 
-it("settles a doubly-failed recovery on the adopted identity instead of clearing the banner", async () => {
+it("keeps Refresh available after explicitly stopping two successive runs fails", async () => {
   let retryReads = 0
   mocks.get.mockImplementation(async (path:string) => path === "execute/defaults" ? capability
     : ++retryReads === 1 ? waiting("s","run-a") : waiting("s","run-b"))
   mocks.fence.mockImplementation(() => ({kind:"confirmed",runId: retryReads === 1 ? "run-a" : "run-b"}))
-  // Both the original and the recovered exact Stop fail without reaching the server.
+  // Each click owns exactly one attempt.
   mocks.stop.mockRejectedValue(new Error("network unreachable"))
   const hook = await mount({sessionId:"s",running:true,root:true})
   await applyChanges(hook.current.stop)
+  expect(mocks.stop).toHaveBeenCalledExactlyOnceWith("s", "run-a")
+  await applyChanges(hook.current.refresh)
+  await applyChanges(hook.current.stop)
   expect(mocks.stop).toHaveBeenCalledTimes(2)
-  // The banner survives on the adopted successor identity, keeping Refresh available.
+  // The banner survives on the selected successor identity, keeping Refresh available.
   expect(hook.current.offer).toMatchObject({runId:"run-b",status:"stop_unconfirmed"})
   await applyChanges(async () => { await vi.advanceTimersByTimeAsync(5000) })
   expect(hook.current.offer).toMatchObject({runId:"run-b",status:"stop_unconfirmed"})
