@@ -59,7 +59,8 @@ async function fixture(page: Page, expand = true) {
       const publisher = policy.publishers[0]!
       return route.fulfill({ json: {
         plugin_id: "jiandu", host: { os: "linux", arch: "x86_64", libc: "2.35", supported: true, reason: null },
-        release: { version: "0.3.2", manifest_url: "https://fixture.invalid/jiandu.tar.gz", sha256: "a".repeat(64) },
+        npm_version: "0.9.0",
+        release: { version: "0.9.0", manifest_url: "https://registry.npmjs.org/@bigduu/jiandu-plugin/-/jiandu-plugin-0.9.0.tgz", sha256: "a".repeat(64) },
         trust: { trusted: publisher.trusted, reason: publisher.trusted ? null : "publisher_not_trusted" },
         trust_action: { available: !publisher.trusted, reason: publisher.trusted ? "publisher_already_trusted" : null,
           expected_revision: policy.expected_revision, publisher: publisher.key },
@@ -144,11 +145,14 @@ test("plugin source can be pinned, customized and switched back to automatic", a
   const source = panel.getByRole("combobox")
   const save = panel.getByRole("button", { name: "保存", exact: true })
   await expect(source).toHaveValue("auto")
+  await expect(source.getByRole("option", { name: "阿里云（npmmirror）", exact: true })).toHaveCount(1)
+  await expect(panel).toContainText("腾讯云和阿里云")
   await expect(source).toBeInViewport({ ratio: 0.9 })
   await expect(save).toBeDisabled()
   await testInfo.attach("npm-sources", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
   for (const choice of ["tencent", "npm", "npmmirror", "custom", "auto"]) {
-    await source.selectOption(choice)
+    if (choice === "npmmirror") await source.selectOption({ label: "阿里云（npmmirror）" })
+    else await source.selectOption(choice)
     if (choice === "custom") {
       const url = panel.getByRole("textbox")
       await url.fill("https://user:secret@host.invalid")

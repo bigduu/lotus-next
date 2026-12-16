@@ -8,7 +8,7 @@ export function npmLabel(source: NpmSource["source"], text: ReturnType<typeof cr
     case "auto": return text("plugin_npm_auto")
     case "npm": return text("plugin_npm_official")
     case "tencent": return text("plugin_npm_tencent")
-    case "npmmirror": return "npmmirror"
+    case "npmmirror": return text("plugin_npm_aliyun")
     case "custom": return text("plugin_npm_custom")
   }
 }
