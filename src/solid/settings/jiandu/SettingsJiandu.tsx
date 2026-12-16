@@ -4,6 +4,7 @@ import {
   type JianduMemoryOverview, type JianduMemoryOverviewClient,
 } from "@/services/memory/jianduMemoryApi"
 import { Button } from "../../ui/button"
+import { TaskLink } from "../SettingsTasks"
 import { createJianduText } from "./text"
 
 const ProjectMemories = lazy(() => import("./JianduProjectMemories"), { export: "JianduProjectMemories" })
@@ -57,6 +58,7 @@ export function SettingsJiandu(props: { api?: JianduMemoryOverviewClient }) {
           <div class="space-y-1">
             <h2 class="text-lg font-semibold">{t("overview.title")}</h2>
             <p class="text-sm text-muted-foreground">{t("overview.description")}</p>
+            <TaskLink task="dream" />
           </div>
           <Button type="button" variant="outline" disabled={state().status === "loading"} onClick={() => setRefresh((value) => value + 1)}>
             {t("overview.refresh")}

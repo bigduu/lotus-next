@@ -1,5 +1,5 @@
 import { ChevronRight, MessageSquare, SlidersHorizontal } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack, useContext } from "solid-js"
 import type { ReasoningEffort } from "@services/chat/AgentService"
 import { apiClient, getErrorMessage } from "@services/api"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
@@ -11,6 +11,7 @@ import { watchProviderDraft } from "../shell/settingsLeave"
 import { createUiText } from "../shell/uiText"
 import { Button } from "../ui/button"
 import { Select, type SelectOption } from "../ui/select"
+import { SettingsTasks, TaskLink } from "./SettingsTasks"
 import { EditableModelCombobox } from "./EditableModelCombobox"
 import {
   ADVANCED_ROLES,
@@ -138,6 +139,8 @@ type ResolvedFields = Partial<Record<typeof RESOLVED_FIELDS[keyof typeof RESOLVE
 
 export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady?: () => void }) {
   const text = createUiText()
+  const tasks = useContext(SettingsTasks)
+  const openVision = tasks?.destination() === "vision"
   const state = createStoreSelector(providerStore, (value) => value)
   const snapshot = createMemo(() => state().providerSnapshot ?? state().providerRepairSnapshot)
   const canManage = () => state().providerStatus === "ready" || state().providerStatus === "degraded"
@@ -263,8 +266,10 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
     return (
       <div class={cn("rounded-md border border-transparent", !isChat && "py-3", invalid() && "border-amber-500/50 bg-amber-500/5 p-2")}>
         <Show when={!isChat}>
-          <div class="mb-2 text-sm font-medium">{label()}</div>
+          <div class="mb-2 text-sm font-medium" tabindex={role.key === "vision" ? -1 : undefined}
+            ref={(node) => { if (role.key === "vision") tasks?.arrive("vision", node) }}>{label()}</div>
           <p class="mb-2 text-xs leading-relaxed text-muted-foreground">{text(role.description)}</p>
+          <Show when={role.key === "vision"}><TaskLink task="images" /></Show>
         </Show>
         <ModelFields primary={isChat}
           value={value()}
@@ -313,7 +318,7 @@ export function DefaultsEditor(props: { verifyFirstModel?: boolean; onModelReady
         <div role="group" aria-label={text("common_model_purposes_4ad51f49")}>
           {roleEditor(chatPurpose)}
         </div>
-        <details ref={(element) => { routes = element }} open={hasAdvancedIssue()} class="settings-disclosure mt-4 border-t">
+        <details ref={(element) => { routes = element }} open={openVision || hasAdvancedIssue()} class="settings-disclosure mt-4 border-t">
           <summary>
             <SlidersHorizontal aria-hidden="true" />
             {text("provider_by_task")}
