@@ -176,3 +176,35 @@ it("omits only the optional review on a bad quote, impossible scope or malformed
     await expect(agentClient.getCompactionHistory(sessionId, signal)).resolves.toEqual({ ...history, model_review: null })
   }
 })
+
+const offer = {
+  strategy: "message_summary", phase: "pre-turn", reason: "above_target", dispatch: "awaiting_choice",
+  estimated_input_tokens: 98000, verified_input_tokens: 85000, trigger_tokens: 80000,
+  input_limit: 96000, target_tokens: 25000, projected_tokens: 45000,
+  deferred: false, can_continue: true, can_compress_less: true,
+}
+const live = { ...observation.active, phase: "validating", background: false, cancellable: false }
+
+it.each([
+  { reason: "deadline" }, { deferred: true }, { phase: "background" }, { projected_tokens: 102000 },
+  { verified_input_tokens: null }, { verified_input_tokens: 35000 }, { projected_tokens: 78000 },
+  { trigger_tokens: 45000 }, { can_continue: "yes" }, { input_limit: 60000 }, { dispatch: "continuing" }, { strategy: "summary" },
+])("ignores an unsafe or unknown turn choice %#", async (changes) => {
+  mock.getOnce.mockResolvedValue({ ...observation, active: { ...live, recovery: { ...offer, ...changes } } })
+  expect((await agentClient.getSessionCompactionStatus(sessionId)).active).toEqual(live)
+})
+
+it("never promotes a stale decision and posts to the exact active attempt once", async () => {
+  mock.getOnce.mockResolvedValue({
+    ...observation, active: { ...live, recovery: offer },
+    last_attempt: { id: "earlier", outcome: "failed", recovery: offer },
+  })
+  const status = await agentClient.getSessionCompactionStatus(sessionId)
+  expect(status.active?.recovery).toEqual(offer)
+  expect(status.last_attempt?.recovery).toBeUndefined()
+  mock.postOnce.mockResolvedValue({ status: "accepted", scope: "this_turn" })
+  await agentClient.respondToCompaction(sessionId, "the/turn", "compress_less")
+  expect(mock.postOnce).toHaveBeenCalledExactlyOnceWith(
+    "sessions/fixture%2Fsession/compact/the%2Fturn/recovery", { action: "compress_less" },
+  )
+})

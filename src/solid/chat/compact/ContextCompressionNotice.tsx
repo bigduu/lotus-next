@@ -101,6 +101,7 @@ export function ContextCompressionNotice(props: {
     visit: ReturnType<typeof visit>
     status: SessionCompactionStatus
     attemptId?: string
+    checkingExpired?: boolean
   }>()
   const [uncertainty, setUncertainty] = createSignal<{ visit: ReturnType<typeof visit>; failures: number }>()
   const currentObservation = () => {
@@ -116,6 +117,8 @@ export function ContextCompressionNotice(props: {
   const streamRunning = () => props.feedback?.status === "running" || props.feedback?.status === "background"
   const [cancelState, setCancelState] = createSignal<{ id: string; failed: boolean }>()
   const [stopped, setStopped] = createSignal<string>()
+  let watched: string | undefined
+  const [decision, setDecision] = createSignal<{ visit: ReturnType<typeof visit>; id: string; uncertain: boolean }>()
   const readScope = createMemo(() => ({
     visit: visit(),
     awaitingAttempt: props.manualPending === true || (props.runActive === true && streamRunning()),
@@ -146,6 +149,7 @@ export function ContextCompressionNotice(props: {
       let timer: number | undefined
       let reading = false
       let consecutiveFailures = 0
+      let checking = 0
       let shouldPoll = awaitingAttempt || Boolean(untrack(currentObservation)?.status.active)
       const current = () => !controller.signal.aborted && untrack(visit) === origin
 
@@ -160,9 +164,20 @@ export function ContextCompressionNotice(props: {
           const savedId = value.applied?.id
           const savedDuringAttempt = awaitingAttempt && prior && savedId !== prior.status.applied?.id
           const attemptId = value.active?.id ?? value.last_attempt?.id ?? (savedDuringAttempt ? savedId : prior?.attemptId)
-          shouldPoll = awaitingAttempt || value.active !== null
+          // The first read may race the engine's final request-fit check.
+          const pending = value.last_attempt?.recovery?.dispatch === "checking"
+          if (!pending || prior?.attemptId !== attemptId) checking = 0
+          const checkingExpired = pending && checking++ >= 4
+          shouldPoll = awaitingAttempt || value.active !== null || (pending && !checkingExpired)
+          const operation = value.active
+          if (operation?.can_watch_recovery === true && operation.id !== watched && !operation.recovery
+            && untrack(() => props.runActive) && document.visibilityState !== "hidden") {
+            watched = operation.id
+            // Subscribe only. This never approves either choice.
+            void agentClient.respondToCompaction(sessionId, operation.id, "watch").catch(() => {})
+          }
           consecutiveFailures = 0
-          setObservation({ visit: origin, status: value, attemptId })
+          setObservation({ visit: origin, status: value, attemptId, checkingExpired })
           setUncertainty(undefined)
         } catch {
           if (current()) {
@@ -210,7 +225,48 @@ export function ContextCompressionNotice(props: {
   const observedFeedback = () => visit().id && (props.feedback?.status === "completed" || (streamRunning() && status())
     || (props.feedback?.status === "unconfirmed" && confirmed()))
     ? null : props.feedback
-  const spinning = () => !confirmed() && (active() || props.manualPending || observedFeedback()?.status === "running")
+  const recovery = () => {
+    if (uncertain() || stale() || props.manualPending || confirmed()) return
+    if (active()) return active()?.recovery
+    if (status()?.active || streamRunning() || props.feedback?.status === "completed" || props.feedback?.status === "cancelled") return
+    const receipt = status()?.last_attempt?.recovery
+    if (props.feedback?.status === "failed" && (props.feedback.reason === "deadline") !== (receipt?.reason === "deadline")) return
+    return receipt
+  }
+  const offered = () => active() && recovery()?.dispatch === "awaiting_choice"
+  const submitted = () => decision()?.visit === visit() && decision()?.id === active()?.id ? decision() : undefined
+  // Solid batches signals within an event. Claim synchronously before
+  // starting the POST so a second click cannot enqueue another decision.
+  let claimed: { id: string; visit: ReturnType<typeof visit> } | undefined
+  const choose = async (action: "continue" | "compress_less") => {
+    const origin = visit()
+    const id = active()?.id
+    if (!id || !origin.id || submitted() || !offered() || (claimed?.visit === origin && claimed.id === id)) return
+    if (action === "continue" ? !recovery()?.can_continue : !recovery()?.can_compress_less) return
+    claimed = { visit: origin, id }
+    setDecision({ visit: origin, id, uncertain: false })
+    try {
+      await agentClient.respondToCompaction(origin.id, id, action)
+    } catch {
+      // The response may have been lost after acceptance. Poll the current
+      // attempt and never retry a decision or submit a new chat here.
+      if (visit() === origin && active()?.id === id) setDecision({ visit: origin, id, uncertain: true })
+    }
+  }
+  const recoveryText = () => {
+    const info = recovery()
+    if (!info) return
+    if (offered() && submitted()) return text(submitted()?.uncertain ? "compact_recovery_unknown" : "compact_recovery_pending_ack")
+    const reason = text(info.reason === "deadline" ? "compact_recovery_timeout"
+      : info.reason === "retained_input" ? "compact_recovery_floor" : "compact_recovery_above")
+    const next = info.dispatch === "continuing" ? text("compact_recovery_continued")
+      : info.dispatch === "cannot_fit" ? text("compact_recovery_cannot_fit")
+      : info.dispatch === "awaiting_choice" ? text("compact_recovery_pending")
+      : info.dispatch === "checking" && !currentObservation()?.checkingExpired && uncertainty()?.visit !== visit()
+        ? text("compact_recovery_checking") : text("compact_recovery_unconfirmed")
+    return [reason, next, info.deferred && text("compact_recovery_deferred")].filter(Boolean).join(" ")
+  }
+  const spinning = () => !offered() && !confirmed() && (active() || props.manualPending || observedFeedback()?.status === "running")
   const cancelling = () => cancelState()?.id === active()?.id ? cancelState() : undefined
   const [restart, setRestart] = createSignal<{ visit: ReturnType<typeof visit>; id: string; until: number }>()
   // The cancellation POST acknowledges intent. Only the matching idle
@@ -245,6 +301,9 @@ export function ContextCompressionNotice(props: {
     if (props.manualPending && confirmed()) return text("compact_status_saved_pending")
     if (stale()) return text("context_compression_notice_unconfirmed")
     if (uncertain()) return text("compact_status_checking")
+    const result = recoveryText()
+    if (result) return result
+    if (confirmed() && status()?.applied?.compressed_less === true) return text("compact_recovery_saved")
     const current = active()
     if (current) {
       if (cancelling()) return text(cancelling()?.failed ? "compact_cancel_unconfirmed" : "compact_status_cancelling")
@@ -285,10 +344,13 @@ export function ContextCompressionNotice(props: {
   }, { equals: (previous, next) => previous === next || Boolean(previous && next && previous.sessionId === next.sessionId) })
   const completedResult = createMemo<CompletedResult | null>(() => {
     const ended = status()?.last_attempt
-    if (ended && !active() && !props.manualPending && !props.feedback) return JSON.stringify([visit().id, ended.id])
+    if (ended && !active() && !props.manualPending && (!props.feedback ||
+      (recovery() && (recovery()?.dispatch !== "checking" || currentObservation()?.checkingExpired)))) return JSON.stringify([visit().id, ended.id])
     const feedback = observedFeedback()
     if (stale() || uncertain() || spinning() || (feedback && feedback.status !== "completed")) return null
-    const saved = previous()
+    // A confirmed exception has its own message, so it is never a
+    // previous-strategy label. Dismiss it by the same durable event ID.
+    const saved = confirmed() && status()?.applied?.compressed_less === true ? status()?.applied : previous()
     return saved ? JSON.stringify([visit().id, saved.id]) : streamCompletion()
   })
   const storageKey = `lotus-next.compression-notice-dismissed.v1.${encodeURIComponent(getBackendStorageScope())}`
@@ -321,17 +383,47 @@ export function ContextCompressionNotice(props: {
         </Show>
         <div class="min-w-0 break-words">
           <Show when={message()}>
-            <div>{message()}<Show when={active()}>{(attempt) =>
+            <div>{message()}<Show when={!offered() && active()}>{(attempt) =>
               <span aria-hidden="true"> · {text("compact_status_elapsed", {
                 seconds: number().format(Math.floor(attempt().elapsed_ms / 1_000)),
               })}</span>}
             </Show></div>
           </Show>
+          <Show when={recovery()}>{(info) => <>
+            <Show when={offered() && !submitted()}>
+              <div class="mt-2 flex flex-wrap gap-2">
+                <Show when={info().can_continue}>
+                  <Button type="button" size="sm" variant="outline" class="h-auto max-w-full whitespace-normal py-1.5 text-xs"
+                    onClick={() => void choose("continue")}>{text("compact_recovery_continue")}</Button>
+                </Show>
+                <Show when={info().can_compress_less && info().projected_tokens != null}>
+                  <Button type="button" size="sm" class="h-auto max-w-full whitespace-normal py-1.5 text-xs"
+                    onClick={() => void choose("compress_less")}>{text("compact_recovery_less", {
+                      tokens: number().format(info().projected_tokens!),
+                    })}</Button>
+                </Show>
+              </div>
+            </Show>
+            <details class="mt-1">
+              <summary class="cursor-pointer">{text("compact_recovery_details")}</summary>
+              <div>{text("compact_recovery_counts", { input: number().format(info().verified_input_tokens ?? info().estimated_input_tokens),
+                limit: number().format(info().input_limit), target: number().format(info().target_tokens) })}</div>
+              <Show when={info().retained_tokens != null}><div>{text("compact_recovery_floor_count", {
+                tokens: number().format(info().retained_tokens!),
+              })}</div></Show>
+              <Show when={info().projected_tokens != null}><div>{text("compact_recovery_after", {
+                tokens: number().format(info().projected_tokens!),
+              })}</div></Show>
+              <Show when={!active() && info().elapsed_ms != null && !info().deferred}><div>{text("compact_status_elapsed", {
+                seconds: number().format(info().elapsed_ms! / 1_000),
+              })}</div></Show>
+            </details>
+          </>}</Show>
           <Show when={active()?.reused_parts}>{(count) =>
             <div>{text("compact_status_reused", { count: count() })}</div>}
           </Show>
           <Show when={active()?.background}><div>{text("compact_background")}</div></Show>
-          <Show when={active()?.strategy}>{(strategy) => <div>{text("compact_status_attempt_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
+          <Show when={!offered() && active()?.strategy}>{(strategy) => <div>{text("compact_status_attempt_strategy", { strategy: text(strategyLabels[strategy()]) })}</div>}</Show>
           <Show when={previous()}>{(applied) => <div>{text("compact_status_applied", { strategy: text(strategyLabels[applied().strategy]) })}</div>}</Show>
           <Show when={pendingStrategy()}>{(strategy) => <div>
             {text("compact_status_pending_strategy", { strategy: text(strategyLabels[strategy()]) })}
