@@ -95,7 +95,7 @@ async function setup(page: Page, facts: StopFact[], responseMode: "receipt" | "l
     await page.goto(standaloneScenario.entryUrl)
     if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
     await page.getByRole("button", { name: project.name + " 项目操作", exact: true }).click()
-    await page.getByRole("menuitem", { name: "项目工作", exact: true }).click()
+    await page.getByRole("menuitem", { name: "工单", exact: true }).click()
     return page.locator("#project-work-pane")
   }
   return { observation, openBoard, requests, releaseReadback, advance: () => { seq += 1 } }

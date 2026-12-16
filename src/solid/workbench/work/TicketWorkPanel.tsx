@@ -27,7 +27,8 @@ function ExecutionRecord(props: { view: WorkView }) {
     return typeof value === "string" ? value.trim() : ""
   }
   return <dl class="my-2 text-xs text-muted-foreground">
-    <dt>{text("work_execution_session")}</dt>
+    <dt>{text(session() && record().assignment?.runtime?.run_id?.trim()
+      ? "work_execution_worker_session" : "work_execution_session")}</dt>
     <dd class="break-all">{session() || text(record().included && !record().id ? "work_execution_none" : "work_execution_unconfirmed")}</dd>
     <Show when={record().assignment}>{(assignment) => <>
       <dt>{text("work_execution_record")}</dt>

@@ -86,7 +86,7 @@ for (const { interaction, name } of delayedNavigationCases) test(name, async ({ 
   } }))
   await page.goto(entryUrl)
   if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
-  await page.getByRole("button", { name: "Execution history 看板", exact: true }).click()
+  await page.getByRole("button", { name: "Execution history 工单看板", exact: true }).click()
   const board = page.getByTestId("project-work-board")
   const details = board.getByTestId("project-work-details")
   const openHistory = async () => {
@@ -108,7 +108,7 @@ for (const { interaction, name } of delayedNavigationCases) test(name, async ({ 
       await expect(currentWork).toBeVisible()
     } else {
       releasePage.resolve()
-      await expect(board.getByText("正在加载工作…", { exact: true })).toHaveCount(0)
+      await expect(board.getByText("正在加载工单…", { exact: true })).toHaveCount(0)
     }
 
     const released = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/v1/sessions/${recorded.id}`)
@@ -201,7 +201,7 @@ test("Project Work opens from both sidebar groupings and follows submission on t
   if (isMobile) await menu.click()
   const projectRow = page.locator(`[data-sidebar-project="${project.id}"]`)
   const disclosure = projectRow.locator("button[aria-controls]").first()
-  const shortcut = projectRow.getByRole("button", { name: "Fixture project 看板", exact: true })
+  const shortcut = projectRow.getByRole("button", { name: "Fixture project 工单看板", exact: true })
   await expect(shortcut).toBeVisible()
   await expect(disclosure).toHaveAttribute("aria-expanded", "false")
   await disclosure.click()
@@ -213,12 +213,12 @@ test("Project Work opens from both sidebar groupings and follows submission on t
   await info.attach("project-board-sidebar-entry", { body: await page.screenshot(), contentType: "image/png" })
   expect(boardQueries).toEqual([])
   await shortcut.click()
-  const board = page.getByRole("region", { name: "任务看板 · Fixture project" })
+  const board = page.getByRole("region", { name: "工单看板 · Fixture project" })
   await expect(page.getByRole("dialog")).toHaveCount(0)
   if (isMobile) await expect(composer).toBeHidden()
   else await expect(composer).toHaveText("Keep this conversation draft")
   await expect(board.getByRole("button", { name: "看板", exact: true })).toHaveAttribute("aria-pressed", "true")
-  await expect(board.getByText("当前后端不支持 Sprint 规划，仍可查看全部工作。", { exact: true })).toBeVisible()
+  await expect(board.getByText("当前后端不支持 Sprint 规划，仍可查看全部工单。", { exact: true })).toBeVisible()
   await expect(board.getByText("无法读取 Sprint 规划", { exact: false })).toHaveCount(0)
   const card = board.getByRole("region", { name: "待验收", exact: true }).getByRole("button", { name: /Verify this work/ })
   await expect(card).toBeVisible()
@@ -242,7 +242,7 @@ test("Project Work opens from both sidebar groupings and follows submission on t
   await expect(composer).toHaveText("Keep this conversation draft")
   if (isMobile) await menu.click()
   await page.getByRole("button", { name: "切换为最近视图" }).click()
-  const chooser = page.getByRole("button", { name: "项目看板", exact: true })
+  const chooser = page.getByRole("button", { name: "项目工单看板", exact: true })
   await expect(chooser).toBeVisible()
   expect(boardQueries).toHaveLength(2)
   await chooser.click()
@@ -347,12 +347,12 @@ test("Project scan controls live in System Settings and the board shows scoped a
     await page.getByRole("option", { name, exact: true }).click()
     await expect(select).toHaveText(name)
   }
-  const board = page.getByRole("region", { name: `任务看板 · ${project.name}` })
+  const board = page.getByRole("region", { name: `工单看板 · ${project.name}` })
   const scan = board.getByRole("region", { name: "后台扫描", exact: true })
   const openBoardFromSettings = async () => {
     await settings.getByRole("button", { name: "返回聊天", exact: true }).click()
     if (isMobile) await menu.click()
-    await page.getByRole("button", { name: `${project.name} 看板`, exact: true }).click()
+    await page.getByRole("button", { name: `${project.name} 工单看板`, exact: true }).click()
     await expect(scan).toBeVisible()
   }
 
@@ -375,7 +375,7 @@ test("Project scan controls live in System Settings and the board shows scoped a
   await expect(scan.getByRole("status")).toHaveText("已暂停")
   await expect(scan.getByText(/1 次摘要请求 · 输入 101 \/ 输出 23 token/)).toBeVisible()
   await expect(scan.getByRole("button")).toHaveCount(0)
-  await board.getByRole("button", { name: isMobile ? "返回聊天" : "关闭看板", exact: true }).click()
+  await board.getByRole("button", { name: isMobile ? "返回聊天" : "关闭工单看板", exact: true }).click()
   await expect(board).toBeHidden()
 
   await openScanSettings()
@@ -403,7 +403,7 @@ test("Project scan controls live in System Settings and the board shows scoped a
   await expect(scan.getByText(/最近启动的 Worker/)).toHaveCount(0)
   live.result = "starting"
   await refresh.click()
-  await expect(scan.getByText("已选中 Work，等待启动", { exact: true })).toBeVisible()
+  await expect(scan.getByText("等待所选工单启动", { exact: true })).toBeVisible()
   await expect(scan.getByText(/最近启动的 Worker/)).toHaveCount(0)
   live.result = "dispatched"
   live.worker = "fixture-worker-confirmed"
@@ -546,15 +546,15 @@ test("an existing Project conversation can be bound to Work and reopened from it
   await expect(header).toContainText(session.title)
   await expect(page.getByText("Keep the original planning history", { exact: true })).toBeVisible()
   await more.click()
-  await page.getByRole("menuitem", { name: "绑定为 Work 执行会话" }).click()
-  const board = page.getByRole("region", { name: "任务看板 · Binding project" })
-  await expect(board.getByText("选择交给「Existing planning session」执行的 Work。")).toBeVisible()
+  await page.getByRole("menuitem", { name: "绑定为工单执行会话" }).click()
+  const board = page.getByRole("region", { name: "工单看板 · Binding project" })
+  await expect(board.getByText("选择交给「Existing planning session」执行的工单。")).toBeVisible()
   await board.getByRole("button", { name: "加载更多", exact: true }).click()
   await board.getByRole("button", { name: /Review the existing solution/ }).click()
   await board.getByRole("button", { name: "在 Bamboo 绑定并启动", exact: true }).click()
   await expect(board.getByRole("alert")).toContainText("Wait for the original Session to finish")
   await board.getByRole("button", { name: "重试", exact: true }).click()
-  await expect(board.getByRole("alert")).toContainText("Work 已更新")
+  await expect(board.getByRole("alert")).toContainText("工单已更新")
   await board.getByRole("button", { name: "在 Bamboo 绑定并启动", exact: true }).click()
   try {
     await dispatchStarted.promise
@@ -572,22 +572,22 @@ test("an existing Project conversation can be bound to Work and reopened from it
   await expect(board.getByRole("button", { name: "在 Bamboo 打开已核验会话" })).toHaveCount(0)
   await board.getByRole("button", { name: "关闭详情", exact: true }).click()
   await board.getByRole("button", { name: /Another Work/ }).click()
-  await expect(board.getByText("请先重试「Review the existing solution」的绑定，再选择其他 Work。")).toBeVisible()
+  await expect(board.getByText("请先重试「Review the existing solution」的绑定，再选择其他工单。")).toBeVisible()
   await expect(board.getByRole("button", { name: "在 Bamboo 绑定并启动", exact: true })).toHaveCount(0)
   await expect(board.getByRole("button", { name: "重试绑定", exact: true })).toBeVisible()
-  await board.getByRole("button", { name: /^(关闭看板|返回聊天)$/ }).click()
+  await board.getByRole("button", { name: /^(关闭工单看板|返回聊天)$/ }).click()
   await expect(board).toBeHidden()
   await page.reload()
   await expect(header).toContainText(session.title)
   await more.click()
-  await page.getByRole("menuitem", { name: "绑定为 Work 执行会话" }).click()
+  await page.getByRole("menuitem", { name: "绑定为工单执行会话" }).click()
   await expect(board.getByRole("button", { name: /Review the existing solution/ })).toHaveCount(0)
   await board.getByRole("button", { name: "重试绑定", exact: true }).click()
   await expect(board.getByRole("alert")).toContainText("Work was bound but could not confirm the activation")
   await board.getByRole("button", { name: "加载更多", exact: true }).click()
   await board.getByRole("button", { name: /Review the existing solution/ }).click()
   await board.getByRole("button", { name: "重试绑定", exact: true }).click()
-  await expect(board.getByText("Work 已派发到原会话。")).toBeVisible()
+  await expect(board.getByText("工单已派发到原会话。")).toBeVisible()
   expect(requests).toHaveLength(5)
   expect(requests[0]).toMatchObject({
     project_id: project.id, work_id: workId, expected_record_revision: 7,

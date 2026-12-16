@@ -28,7 +28,7 @@ test("five real Worker questions E/B/D/A/C, exact approvals, references and brow
     const openWork = async () => {
       if (!await page.getByTestId("ticket-work-overview").isVisible()) {
         await page.getByTestId("ticket-work-status").click()
-        await page.getByTestId("supervisor-overview").getByRole("button", { name: "查看全部工作", exact: true }).click()
+        await page.getByTestId("supervisor-overview").getByRole("button", { name: "查看全部工单", exact: true }).click()
       }
     }
     await openWork()
@@ -64,7 +64,7 @@ test("five real Worker questions E/B/D/A/C, exact approvals, references and brow
         await expect.poll(async () => {
           const view = await api("/tickets/inspect", { ids: [fixture.works[id]], sections: ["requests"], depth: 0, budget_bytes: 65536 })
           outcome = view.data[0].requests[0].status === "answered" ? "saved"
-            : (await overview.getByRole("alert").allTextContents()).some((text) => text.includes("工作已更新，请核对当前问题后再次提交。")) ? "known_conflict" : "pending"
+            : (await overview.getByRole("alert").allTextContents()).some((text) => text.includes("工单已更新，请核对当前问题后再次提交。")) ? "known_conflict" : "pending"
           return outcome
         }).not.toBe("pending")
         if (outcome === "saved") { saved = true; break }
