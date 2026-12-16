@@ -147,7 +147,7 @@ export function DiscussionMentionInput(props: {
       }} />
     <Show when={suggestions().length}>
       <div id={listId} role="listbox" aria-label={props.suggestionLabel}
-        class="absolute bottom-full left-0 z-20 mb-1 max-h-56 w-full max-w-sm overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
+        class="chat-arrival chat-options absolute bottom-full left-0 z-20 mb-1 max-h-56 w-full max-w-sm overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
         <For each={suggestions()}>{(member, index) =>
           <button type="button" role="option" tabindex={-1} id={optionId(index())}
             aria-selected={selectedIndex() === index() ? "true" : "false"}

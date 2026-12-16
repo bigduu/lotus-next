@@ -1,5 +1,5 @@
 import { createEffect, createMemo } from "solid-js"
-import { motionTiming } from "@shared/theme/motion"
+import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
 
 type Phase = "waiting" | "running" | "done" | undefined
 
@@ -10,10 +10,7 @@ export function createStatusMotion(read: () => Phase) {
     if (!previous || !phase || previous === phase || phase === "waiting") return
     if (phase === "done" && previous !== "running") return
     const target = icon
-    if (!target?.animate || !target.isConnected || target.parentElement?.closest("[hidden], [inert], [aria-hidden=true]")) return
-    const doc = target.ownerDocument
-    if (doc.hidden || doc.body.dataset.vdiSafe === "true" ||
-      doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce), (forced-colors: active)").matches) return
+    if (!canAnimateFeedback(target)) return
     const animation = target.animate(phase === "done" ? [
       { opacity: .45, transform: "scale(.7)" },
       { opacity: 1, transform: "scale(1.14)", offset: .65 },

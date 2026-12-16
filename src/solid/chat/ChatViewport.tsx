@@ -423,7 +423,7 @@ export function ChatViewport(props: {
         )}>
           <Button size="icon" variant="outline" class="pointer-events-auto rounded-full bg-card text-muted-foreground shadow-lg"
             aria-label={text("scroll_to_bottom_2b05ff67")} onClick={sticky.resume}>
-            <ArrowDown />
+            <ArrowDown class="chat-arrival" />
           </Button>
         </div>
       </Show>

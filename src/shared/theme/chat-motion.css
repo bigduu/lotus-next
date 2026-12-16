@@ -1,0 +1,31 @@
+/* The selected option stays readable and stationary through key repeats. */
+.chat-options [role="option"] { position: relative; }
+.chat-options [role="option"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: .1875rem;
+  inset-block: 22%;
+  width: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  pointer-events: none;
+  transform: scaleY(0);
+}
+.chat-options [aria-selected="true"]::before { transform: scaleY(1); }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"], [data-motion-paused]) {
+    .chat-options [role="option"] {
+      transition: background-color var(--motion-fast) var(--motion-ease);
+    }
+    .chat-options [role="option"]::before {
+      transition: transform var(--motion-fast) var(--motion-ease);
+    }
+    /* Only move the content. Scroll and drop targets stay put. */
+    .chat-arrival {
+      transition: opacity var(--motion-fast) var(--motion-ease),
+        translate var(--motion-normal) var(--motion-ease);
+      @starting-style { opacity: .55; translate: 0 4px; }
+    }
+  }
+}

@@ -106,13 +106,13 @@ export function CommandPalette(props: {
               placeholder={text("search_sessions_or_actions_b2a0f9e8")}
               class="w-full bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground" />
           </div>
-          <CommandList label={text("options_c9710c82")} class="max-h-80 p-1">
+          <CommandList label={text("options_c9710c82")} class="chat-options max-h-80 p-1">
             <Show when={!items().length}>
               <p role="status" class="px-3 py-6 text-center text-sm text-muted-foreground">{text("no_matches_7a54f3fc")}</p>
             </Show>
             <For each={items()} keyed={(item) => item.key}>{(item, index) => {
               return <CommandItem position={index()} value={item().key} onSelect={() => { item().run(); props.onClose() }}
-                class="w-full gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-accent/60">
+                class="w-full gap-2.5 rounded-lg px-3 py-2 text-left text-sm hover:bg-accent/60">
                 <Dynamic component={item().icon} class="size-4 shrink-0 text-muted-foreground" />
                 <span class="truncate">{item().label}</span>
                 <Show when={item().detail}>{detail => (
