@@ -132,7 +132,7 @@ for (const method of ["button", "icon", "escape"] as const) {
   const row = page.locator("aside").first().getByRole("button", { name: "Supervisor", exact: true }).locator("..")
   await row.getByRole("button", { name: "会话操作", exact: true }).click()
   await page.getByRole("menuitem", { name: "管理会话", exact: true }).click()
-  const managed = page.getByRole("dialog", { name: "受管会话", exact: true })
+  const managed = page.getByRole("dialog", { name: "会话", exact: true })
   const trigger = managed.getByRole("button", { name: "Supervisor 管理", exact: true })
   await expect(trigger).toBeVisible()
   const viewport = page.viewportSize()!
@@ -187,7 +187,7 @@ for (const moveFocus of [false, true]) {
     const row = page.locator("aside").first().getByRole("button", { name: "Supervisor", exact: true }).locator("..")
     await row.getByRole("button", { name: "会话操作", exact: true }).click()
     await page.getByRole("menuitem", { name: "管理会话", exact: true }).click()
-    const managed = page.getByRole("dialog", { name: "受管会话", exact: true })
+    const managed = page.getByRole("dialog", { name: "会话", exact: true })
     const more = managed.getByRole("button", { name: "加载更多会话", exact: true })
     const focusTarget = managed.getByRole("button", { name: moveFocus ? "Supervisor 管理" : "重新读取", exact: true })
     await expect(more).toBeVisible()

@@ -1,3 +1,4 @@
+import { hasWorkerOrigin } from "@shared/types/chatMessages"
 import { apiClient } from "@services/api"
 import type { ManagedSessionLink, SessionCandidate } from "./managedSessions"
 
@@ -28,6 +29,7 @@ export async function describe(links: readonly ManagedSessionLink[], signal?: Ab
           || typeof session.model !== "string" || typeof session.is_running !== "boolean") continue
         result[position] = { session_id: target.session_id, title: session.title, project_id: target.project_id, model: session.model,
           is_running: session.is_running, ...(typeof session.last_run_status === "string" ? { last_run_status: session.last_run_status } : {}),
+          ...(hasWorkerOrigin(session.kind, session.parent_session_id, session.worker_origin) ? { worker: true } : {}),
           observedTarget: { ...target } }
       } catch { /* Details are optional; the canonical row remains visible. */ }
     }

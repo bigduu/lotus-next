@@ -23,6 +23,26 @@ describe("English UI localization", () => {
   })
 
   it.each([
+    ["en-US", "Sessions", "Tickets", "New Session"],
+    ["zh-CN", "会话", "工单", "新建会话"],
+    ["zh-TW", "對話", "工單", "新增對話"],
+    ["ja-JP", "セッション", "チケット", "新規セッション"],
+    ["fr-FR", "Sessions", "Tickets", "Nouvelle session"],
+    ["hi-IN", "सत्र", "टिकट", "नया सत्र"],
+  ] as const)("distinguishes sessions and tickets in both entry points in %s", async (locale, sessions, tickets, create) => {
+    await changeLocale(locale)
+    expect(uiText("sessions_c980de33")).toBe(sessions)
+    expect(uiText("supervisor_sessions_title")).toBe(sessions)
+    expect(uiText("new_session_58e21b87")).toBe(create)
+    expect(uiText("supervisor_work_tab")).toBe(tickets)
+    expect(uiText("project_work_title")).toBe(tickets)
+    expect(uiText("project_work_open_board", { project: "Zenith" })).toContain("Zenith")
+    expect(uiText("assignment_health_executor")).toBe("Worker")
+    expect(uiText("work_execution_worker_session")).toContain("Worker")
+    expect(uiText("work_execution_session")).not.toContain("Worker")
+  })
+
+  it.each([
     ["en-US", "Quick task", "Move to category…", "Uncategorized"],
     ["zh-CN", "快速任务", "移动到分类…", "未分类"],
     ["zh-TW", "快速任務", "移至分類…", "未分類"],

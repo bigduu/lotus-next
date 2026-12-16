@@ -49,6 +49,8 @@ it("opens only the bound Project's board, distinguishes Worker origin and links 
   await settle()
   expect(load).toHaveBeenCalledWith("p", false, undefined, expect.any(AbortSignal))
   expect(document.body.textContent).toContain("等待用户")
+  const worker = Array.from(document.querySelectorAll("[data-manager-organization] button")).find(button => button.textContent?.includes("design"))
+  expect(worker?.textContent).toContain("Worker")
   expect(document.body.textContent).toContain("Needs a response")
   expect(document.body.textContent).not.toMatch(/unassigned|unrelated|other/)
   const press = (label: string) => Array.from(document.querySelectorAll("button")).find((button) => button.textContent?.includes(label))!.click()

@@ -79,7 +79,7 @@ test("production Project Work filters and edits planning on the authoritative Ho
   await page.getByRole("button", { name: "切换为项目视图", exact: true }).click()
   const [initial] = await Promise.all([
     json<ProjectBoardPage>(responseFor()),
-    page.getByRole("button", { name: `${projectName} 看板`, exact: true }).click(),
+    page.getByRole("button", { name: `${projectName} 工单看板`, exact: true }).click(),
   ])
   expect(initial.data.counts.total).toBe(count)
   const board = page.getByTestId("project-work-board")

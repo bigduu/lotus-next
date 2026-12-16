@@ -63,8 +63,7 @@ function TicketRows(props: {
     const runtime = () => {
       const view = row().view
       if (!view || !view.ticket.active_assignment) return
-      const receipt = workExecutionRecord(view).assignment?.runtime
-      return receipt?.session_id?.trim() && receipt.run_id?.trim() ? receipt : undefined
+      return workExecutionRecord(view).runtime
     }
     return <li><button type="button" class={rowClass} onClick={(event) => props.onSelect(ticket().id, event.currentTarget)}>
       <span class="min-w-0 flex-1">
@@ -116,10 +115,14 @@ function ProjectOrganization(props: OrganizationActions & { id: string, sessionI
       <TicketRows rows={snapshot().data.rows} onSelect={(id, opener) => props.onProjectBoard?.(opener, id)} />
     </>}</Show>
     <Show when={workers().length}>
-      <h4 class="mt-3 text-xs font-semibold">{text("org_project_workers")} · {workers().length}</h4>
+      <div class="mt-3 flex flex-wrap items-center justify-between gap-1 text-xs">
+        <h4 class="font-semibold">{text("sessions_c980de33")}</h4>
+        <span class="text-muted-foreground">{text("session_worker_role")} · {workers().length}</span>
+      </div>
       <ul class="mt-1 max-h-40 overflow-y-auto text-xs"><For each={workers()} keyed={(worker) => worker.id}>{(worker) => (
         <li><button type="button" class={rowClass} onClick={() => props.onProjectSession?.(worker().id, props.id)}>
           <span class="min-w-0 flex-1 truncate">{worker().title || worker().id}</span>
+          <span class="shrink-0 font-medium">{text("session_worker_role")}</span>
           <Show when={activity(worker())}>{(status) => <span class="text-muted-foreground">{text(status())}</span>}</Show>
         </button></li>
       )}</For></ul>
