@@ -55,10 +55,12 @@ export function TicketSubmissionDecision(props: {
   const target = createMemo(() => ({ ticket: props.ticket, snapshot: props.snapshot, online: online(), reload: reloads() }))
   const [read, setRead] = createSignal<{ target: ReturnType<typeof target>; value: WorkAcceptanceRead } | null>(null)
   createEffect(target, (captured) => {
+    // The embedded inspector keys the entire form by the exact review identity.
+    if (props.inspected) return
     setRead(null)
     setReason("")
     setConfirmation(null)
-    if (props.inspected || !captured.online || captured.ticket.state !== "submitted") return
+    if (!captured.online || captured.ticket.state !== "submitted") return
     const controller = new AbortController()
     void projectBoardClient.readAcceptance(captured.ticket, captured.snapshot, controller.signal)
       .then((value) => {

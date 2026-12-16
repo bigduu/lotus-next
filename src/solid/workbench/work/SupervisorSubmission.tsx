@@ -21,11 +21,16 @@ export function SupervisorSubmission(props: { view: WorkView; controller: Ticket
     const canAccept = allowed("accept") && proof.processStopped && !proof.unsettledEffects
     const canReject = allowed("reject")
     return canAccept || canReject ? { ticket, proof, canAccept, canReject, snapshot: state.snapshot } : null
-  }, {
-    // A no-change poll renews the scope object. Preserve an in-progress
-    // review only while the inspected view and revision remain identical.
-    equals: (a, b) => a === b || !!a && !!b && a.snapshot === b.snapshot
-      && a.proof.submission === b.proof.submission && a.canAccept === b.canAccept && a.canReject === b.canReject,
+  })
+  // Retain edits through a focus refresh or an unrelated Ticket update.
+  // A replaced submission, authority or Ticket revision gets fresh controls.
+  const reviewKey = createMemo(() => {
+    const value = decision()
+    if (!value) return null
+    const { ticket, snapshot, proof: { binding, submission } } = value
+    return JSON.stringify([binding.scope_id, binding.supervisor_session_id, binding.binding_revision,
+      snapshot.authority_epoch, ticket.id, ticket.record_revision, ticket.generation, ticket.contract_revision,
+      submission.id, submission.assignment_id, submission.updated_seq, value.canAccept, value.canReject])
   })
   const explanation = () => {
     const view = props.view
@@ -39,15 +44,15 @@ export function SupervisorSubmission(props: { view: WorkView; controller: Ticket
   }
   return <div class="mt-3 min-w-0 space-y-2 rounded-lg bg-muted/50 p-3">
     <p role="status" class="text-sm font-medium">{explanation()}</p>
-    <Show when={decision()}>{(current) => <>
-      <Show when={current().ticket.contract.acceptance.length}>
+    <Show when={reviewKey()} keyed>{(_review) => <>
+      <Show when={decision()!.ticket.contract.acceptance.length}>
         <p class="text-xs font-medium">{text("ticket_decision_criteria")}</p>
         <ul class="list-inside list-disc break-words text-xs">
-          <For each={current().ticket.contract.acceptance}>{(item) => <li>{item}</li>}</For>
+          <For each={decision()!.ticket.contract.acceptance}>{(item) => <li>{item}</li>}</For>
         </ul>
       </Show>
-      <TicketSubmissionDecision ticket={current().ticket} snapshot={current().snapshot} inspected={current().proof}
-        boardBusy={!props.controller.canDecideSubmission} canAccept={current().canAccept} canReject={current().canReject}
+      <TicketSubmissionDecision ticket={decision()!.ticket} snapshot={decision()!.snapshot} inspected={decision()!.proof}
+        boardBusy={!props.controller.canDecideSubmission} canAccept={decision()!.canAccept} canReject={decision()!.canReject}
         onRefresh={() => props.controller.refresh()} />
     </>}</Show>
   </div>

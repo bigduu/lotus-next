@@ -147,3 +147,25 @@ it("does not carry a cached decision into a newer partial overview", async () =>
   expect(button("Read artifact 1")).toBeDefined()
   expect(check()).toBeNull()
 })
+
+it("keeps rework feedback on a full refresh, uses the latest sequence, and clears it on replacement", async () => {
+  await mount()
+  const area = () => document.querySelector<HTMLTextAreaElement>("details textarea")!
+  const enter = () => { area().value = "Keep the appendix"; area().dispatchEvent(new Event("input", { bubbles: true })) }
+  await settle(enter)
+  data.scope.overview.snapshot = { commit: "other-ticket", seq: 12, authority_epoch: 1 }
+  data.scope.overview.index_seq = 12
+  await settle(() => controller.refresh())
+  expect(area().value).toBe("Keep the appendix")
+  data.ticket.current_submission = data.submission.id = data.controls.submission_id = "replacement"
+  data.scope.overview.snapshot = { commit: "new-result", seq: 13, authority_epoch: 1 }
+  data.scope.overview.index_seq = 13
+  await settle(() => controller.refresh())
+  expect(area().value).toBe("")
+  await settle(enter)
+  await settle(() => controller.refresh())
+  await settle(() => button("Return this submission")!.click())
+  expect(apiClient.postOnce).toHaveBeenCalledExactlyOnceWith("tickets/update", expect.objectContaining({
+    expected_seq: 13, operations: [{ op: "reject", work_id: "A", submission_id: "replacement", reason: "Keep the appendix" }],
+  }))
+})
