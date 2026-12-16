@@ -1213,6 +1213,7 @@ export const uiZhCn = {
   "plugin_nova_app_legacy_cli": "当前连接器不支持应用设置。请通过现有「更新」入口手动更新，或按设置说明操作。",
   "plugin_nova_app_artifact_unavailable": "此服务尚无已接受的匹配应用安装包，请查看设置说明。",
   "plugin_nova_app_version_mismatch": "连接器与应用版本不匹配。现有应用将保留，请按设置说明手动处理升级。",
+  "plugin_nova_app_missing_connector_mismatch": "尚未安装 Nova.app。可用安装包与当前连接器的版本不匹配，请先换成匹配的连接器。",
   "plugin_nova_app_location": "现有应用：{{path}} · v{{version}}",
   "plugin_nova_app_local_sign": "这是开发构建，安装时会在本机自签名（ad-hoc）。安装后请打开 Nova.app 并手动授予权限，更新后可能需要重新授权。",
   "plugin_nova_app_install": "安装 Nova.app（本地 ad-hoc）",
