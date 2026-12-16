@@ -59,8 +59,8 @@ async function fixture(page: Page, expand = true) {
       const publisher = policy.publishers[0]!
       return route.fulfill({ json: {
         plugin_id: "jiandu", host: { os: "linux", arch: "x86_64", libc: "2.35", supported: true, reason: null },
-        npm_version: "0.9.0",
-        release: { version: "0.9.0", manifest_url: "https://registry.npmjs.org/@bigduu/jiandu-plugin/-/jiandu-plugin-0.9.0.tgz", sha256: "a".repeat(64) },
+        npm_version: "0.10.0",
+        release: { version: "0.10.0", manifest_url: "https://registry.npmjs.org/@bigduu/jiandu-plugin/-/jiandu-plugin-0.10.0.tgz", sha256: "a".repeat(64) },
         trust: { trusted: publisher.trusted, reason: publisher.trusted ? null : "publisher_not_trusted" },
         trust_action: { available: !publisher.trusted, reason: publisher.trusted ? "publisher_already_trusted" : null,
           expected_revision: policy.expected_revision, publisher: publisher.key },

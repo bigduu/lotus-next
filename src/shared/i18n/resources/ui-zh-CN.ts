@@ -1213,6 +1213,7 @@ export const uiZhCn = {
   "plugin_nova_app_legacy_cli": "当前连接器不支持应用设置。请在「已安装」中更新 Nova 插件。",
   "plugin_nova_app_artifact_unavailable": "此服务尚无已接受的匹配应用安装包，请检查 Bamboo 更新。",
   "plugin_nova_app_version_mismatch": "连接器与应用版本不匹配。现有应用将保留，请手动将 Nova.app 更新到与插件匹配的版本。",
+  "plugin_nova_app_missing_connector_mismatch": "尚未安装 Nova.app。可用安装包与当前连接器的版本不匹配，请先换成匹配的连接器。",
   "plugin_nova_app_location": "现有应用：{{path}} · v{{version}}",
   "plugin_nova_app_local_sign": "这是开发构建，安装时会在本机自签名（ad-hoc）。安装后请打开 Nova.app 并手动授予权限，更新后可能需要重新授权。",
   "plugin_nova_app_install": "安装 Nova.app（本地 ad-hoc）",

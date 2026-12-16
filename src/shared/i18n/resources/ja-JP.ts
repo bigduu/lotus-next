@@ -33,6 +33,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     browser_writer_exit_unconfirmed: "前のブラウザープロセスの終了を確認できないため、共有アカウントをロックしました。タスクの完了後にアプリを完全に終了して起動し直し、クリーンセッションを開いて再度ログインしてください。初回の復旧には専用領域の 512 MiB を含め、1.5 GiB 以上の空き容量が必要です。",
     project_bound_folders: "関連付けた作業ディレクトリ（{{count}}）",
     sessions_c980de33: "セッション",
+    "plugin_nova_app_missing_connector_mismatch": "Nova.app はインストールされていません。利用可能なパッケージと現在のコネクターのバージョンが一致していません。先に対応するコネクターを使用してください。",
     supervisor_sessions_title: "セッション",
     new_session_58e21b87: "新規セッション",
     supervisor_sessions_manage: "セッションを管理",

@@ -1215,6 +1215,7 @@ export const uiEnUs = {
   "plugin_nova_app_legacy_cli": "This connector does not support app setup. Update the Nova plugin in Installed.",
   "plugin_nova_app_artifact_unavailable": "This server has no accepted matching app archive. Check for a Bamboo update.",
   "plugin_nova_app_version_mismatch": "The connector and app versions do not match. The existing app is preserved. Update Nova.app manually to match the plugin version.",
+  "plugin_nova_app_missing_connector_mismatch": "Nova.app is not installed. The available app package does not match the current connector. Use a matching connector before installing Nova.app.",
   "plugin_nova_app_location": "Existing app: {{path}} · v{{version}}",
   "plugin_nova_app_local_sign": "This is a development build, signed locally with ad-hoc signing during installation. Then open Nova.app and grant permissions manually; updates may require authorization again.",
   "plugin_nova_app_install": "Install Nova.app (local ad-hoc)",

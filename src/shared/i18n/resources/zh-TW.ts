@@ -33,6 +33,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     browser_writer_exit_unconfirmed: "無法確認上一個瀏覽器程序已結束，共用帳戶已鎖定。工作完成後，請完全結束並重新開啟應用程式，再開啟乾淨工作階段並重新登入。首次復原需至少 1.5 GiB 可用空間，其中 512 MiB 用於獨立儲存。",
     project_bound_folders: "已綁定的工作目錄（{{count}}）",
     sessions_c980de33: "對話",
+    "plugin_nova_app_missing_connector_mismatch": "尚未安裝 Nova.app。可用的安裝套件與目前的連接器版本不符，請先改用相符的連接器。",
     supervisor_sessions_title: "對話",
     new_session_58e21b87: "新增對話",
     supervisor_sessions_manage: "管理對話",

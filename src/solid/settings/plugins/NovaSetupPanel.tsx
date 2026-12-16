@@ -39,9 +39,11 @@ export function NovaSetupPanel(props: {
     const installed = app?.success && app.state === "installed"
     const localDevelopmentBuild = report?.install.available || (installed && app.signing === "ad_hoc" && app.development === true)
     const reason = report?.host.reason ?? report?.connector.reason ?? report?.capability.reason ?? report?.install.reason
+    const missingWithMismatchedArtifact = app?.success && app.state === "missing" && reason === "connector_version_mismatch"
     const status = props.error === "loading" ? "loading_4927a53b" : props.error === "legacy" ? "plugin_nova_app_legacy_backend" : props.error
       ? "plugin_nova_app_unknown" : installed ? app.connector_compatible ? "plugin_nova_app_installed" : "plugin_nova_app_version_mismatch"
-        : report?.install.available ? "plugin_nova_app_missing" : reasonKeys[reason ?? ""] ?? "plugin_nova_app_unknown"
+        : missingWithMismatchedArtifact ? "plugin_nova_app_missing_connector_mismatch"
+          : report?.install.available ? "plugin_nova_app_missing" : reasonKeys[reason ?? ""] ?? "plugin_nova_app_unknown"
     return { app, installed, localDevelopmentBuild, status } as const
   })
   const mcpLabels: Record<string, Parameters<ReturnType<typeof createUiText>>[0]> = {

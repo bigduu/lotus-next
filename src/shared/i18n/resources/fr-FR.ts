@@ -33,6 +33,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     browser_writer_exit_unconfirmed: "Le processus précédent du navigateur est peut-être encore actif. Le compte partagé est verrouillé. Une fois les tâches terminées, quittez et relancez l’application, puis ouvrez une session vierge et reconnectez-vous. La première récupération exige 1,5 Gio d’espace libre, dont 512 Mio pour le stockage séparé.",
     project_bound_folders: "Dossiers associés ({{count}})",
     sessions_c980de33: "Sessions",
+    "plugin_nova_app_missing_connector_mismatch": "Nova.app n’est pas installée. Le paquet disponible ne correspond pas à la version du connecteur actuel. Utilisez d’abord un connecteur compatible.",
     supervisor_sessions_title: "Sessions",
     new_session_58e21b87: "Nouvelle session",
     supervisor_sessions_manage: "Gérer les sessions",

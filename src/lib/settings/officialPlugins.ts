@@ -2,7 +2,7 @@ import type { InstalledPluginView, JianduSetupReport, PluginSourceNpm } from "@s
 
 // Bamboo owns the reviewed version. The pin is for servers without npm_version.
 export function officialSource(id: "nova" | "jiandu", version?: string | null): PluginSourceNpm {
-  const fallback = id === "nova" ? "0.3.2" : "0.9.0"
+  const fallback = id === "nova" ? "0.3.2" : "0.10.0"
   return { type: "npm", package: `@bigduu/${id}-plugin`, version: version && /^\d+\.\d+\.\d+$/.test(version) ? version : fallback }
 }
 
