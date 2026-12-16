@@ -91,6 +91,7 @@
     "motion": "15.0.2",
     "oxlint": "^1.69.0",
     "pako": "2.2.0",
+    "pdfjs-dist": "5.6.205",
     "postcss": "^8.5.23",
     "rehype-sanitize": "^6.0.0",
     "remark-cjk-friendly": "2.3.1",

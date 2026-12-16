@@ -52,6 +52,7 @@ interface WorkbenchSurfaceProps {
 }
 
 export interface RightWorkbenchProps extends Omit<WorkbenchSurfaceProps, "children"> {
+  preview?: () => JSX.Element
   environmentAction?: JSX.Element
   onShowBesideChat?: () => void
   activeTab: RightWorkbenchTab | null
@@ -732,5 +733,10 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
 }
 
 export function RightWorkbench(props: RightWorkbenchProps) {
-  return <RightWorkbenchSurface {...props}><RightWorkbenchContent {...props} /></RightWorkbenchSurface>
+  return <RightWorkbenchSurface {...props}>
+    <div class={props.preview ? "hidden" : "contents"}>
+      <RightWorkbenchContent {...props} visible={!props.preview && props.visible !== false} />
+    </div>
+    <Show when={props.preview}>{render => render()()}</Show>
+  </RightWorkbenchSurface>
 }
