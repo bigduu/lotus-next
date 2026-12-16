@@ -5,6 +5,7 @@
 @import "./shared/theme/process-activity.css";
 @import "./shared/theme/disclosure-panel.css";
 @import "./shared/theme/confirmation-icon.css";
+@import "./shared/theme/chat-motion.css";
 /* Load tab geometry before docking so WebKit can lay out the separator in the same frame. */
 @import "./solid/workbench/workbench-tabs.css";
 /* Reading typography is loaded with AssistantMarkdown. */

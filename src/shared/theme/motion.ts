@@ -12,3 +12,11 @@ export function motionTiming(element: Element, token: "--motion-fast" | "--motio
     easing: styles.getPropertyValue("--motion-ease").trim() || "cubic-bezier(0.2, 0.8, 0.2, 1)",
   }
 }
+
+/** Guard short, event-driven animations at their point of use. */
+export function canAnimateFeedback(target: HTMLElement | undefined): target is HTMLElement {
+  if (!target?.animate || !target.isConnected || target.parentElement?.closest("[hidden], [inert], [aria-hidden=true]")) return false
+  const doc = target.ownerDocument
+  return !doc.hidden && doc.body.dataset.vdiSafe !== "true" && !doc.body.hasAttribute("data-motion-paused") &&
+    !doc.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce), (forced-colors: active)").matches
+}
