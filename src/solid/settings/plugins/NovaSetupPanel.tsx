@@ -5,6 +5,7 @@ import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 
 export type NovaSetupError = "loading" | "legacy" | "unknown" | null
+const setupActionClass = "h-auto min-h-8 max-w-full whitespace-normal py-1.5"
 const reasonKeys: Record<string, Parameters<ReturnType<typeof createUiText>>[0]> = {
   app_not_required: "plugin_nova_app_not_required",
   unsupported_host: "plugin_nova_app_unsupported",
@@ -68,13 +69,13 @@ export function NovaSetupPanel(props: {
       <p>{uiText("plugin_nova_setup_permissions")}</p>
       {readiness().installed && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
       <div class="flex flex-wrap items-center justify-end gap-2">
-        {readiness().installed && props.report?.start ? <Button size="sm" variant="secondary"
+        {readiness().installed && props.report?.start ? <Button size="sm" class={setupActionClass} variant="secondary"
           disabled={props.disabled || props.error !== null || !props.report.start.available} onClick={props.onStart}>
           <Play class="size-4" />{props.starting ? uiText("plugin_nova_app_starting") : uiText("plugin_nova_app_start")}
         </Button> : null}
-        {readiness().installed ? <Button size="sm" variant="secondary" disabled={props.disabled || !props.canReconnect} onClick={props.onReconnect}>
+        {readiness().installed ? <Button size="sm" class={setupActionClass} variant="secondary" disabled={props.disabled || !props.canReconnect} onClick={props.onReconnect}>
           <RotateCw class="size-4" />{props.reconnecting ? uiText("plugin_nova_app_reconnecting") : uiText("plugin_nova_app_reconnect")}
-        </Button> : <Button size="sm" disabled={props.disabled || props.error !== null || !props.report?.install.available} onClick={props.onInstall}>
+        </Button> : <Button size="sm" class={setupActionClass} disabled={props.disabled || props.error !== null || !props.report?.install.available} onClick={props.onInstall}>
           <Download class="size-4" />{props.installing ? uiText("installing_19658d9f") : uiText("plugin_nova_app_install")}
         </Button>}
       </div>
