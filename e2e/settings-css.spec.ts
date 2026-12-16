@@ -63,12 +63,29 @@ for (const mode of ["light", "dark"] as const) {
       await page.keyboard.press("Shift+Tab")
       await expect(search).toBeFocused()
       await expect(surface.locator(".settings-search")).not.toHaveCSS("box-shadow", "none")
-      await surface.getByRole("button", { name: "返回聊天", exact: true }).click()
+      const back = surface.getByRole("button", { name: "返回聊天", exact: true })
+      await back.click()
       await expect(composer).toBeVisible()
       if (phone && scenario.embedded) await expect(menu).toBeFocused()
       await open()
       await expect(title).toBeFocused()
       await expect(search).toBeVisible()
+      if (phone && scenario.embedded) {
+        // Reopen before the pending Settings return-focus callback runs.
+        await back.evaluate(async button => {
+          // Let Solid commit each inert change before the next action, all
+          // before the browser runs the queued animation frame.
+          button.click()
+          await Promise.resolve()
+          document.querySelector<HTMLButtonElement>('button[aria-controls="sidebar-panel"]')!.click()
+          await Promise.resolve()
+          document.getElementById("sidebar-new-session")!.focus()
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        })
+        await expect(surface.locator("#sidebar-new-session")).toBeFocused()
+        await page.keyboard.press("Escape")
+        await expect(menu).toBeFocused()
+      }
       expect(requests()).toEqual([scenario.origin + scenario.appPath + sheet])
       expect(observation.pageErrors).toEqual([])
       expect(observation.errorResponses).toEqual([])
