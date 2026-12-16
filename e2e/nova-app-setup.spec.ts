@@ -95,7 +95,7 @@ test("Nova explicitly installs the selected app, reconciles a lost response, and
 })
 
 for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linux", "existing-app", "developer-id-app", "missing-artifact", "missing-app-mismatch"]) {
-  test(`Nova ${state} withholds app installation and keeps truthful guidance`, async ({ page }) => {
+  test(`Nova ${state} withholds app installation and keeps truthful guidance`, async ({ page }, testInfo) => {
     await installArtifactRuntime(page, standaloneScenario)
     const report = setup(state === "existing-app" || state === "developer-id-app")
     report.install = { available: false, reason: "artifact_unavailable" }
@@ -138,6 +138,10 @@ for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linu
     if (state === "missing-app-mismatch") {
       await expect(card).not.toContainText("现有应用将保留")
       await expect(card.getByRole("button", { name: "启动 Nova.app", exact: true })).toHaveCount(0)
+      await expect(card.getByRole("button", { name: "重连 Nova 桌面连接" })).toHaveCount(0)
+      await testInfo.attach(`nova-missing-mismatch-${testInfo.project.name}`, {
+        body: await card.screenshot({ animations: "disabled" }), contentType: "image/png",
+      })
     }
     if (state === "developer-id-app") {
       await expect(card).not.toContainText("这是开发构建")
