@@ -1,0 +1,36 @@
+/* Keep selection feedback inside the control, clear of drag and close targets. */
+:is([data-workbench-tab] [role="tab"], [data-review-modes] button) {
+  position: relative;
+}
+:is([data-workbench-tab] [role="tab"], [data-review-modes] button)::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: auto .5rem 1px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+}
+[data-workbench-tab="active"] [role="tab"]::after,
+[data-review-modes] button[aria-pressed="true"]::after {
+  transform: scaleX(1);
+}
+
+details[open] > summary > .file-disclosure { rotate: 90deg; }
+.review-mark[aria-pressed="false"] svg { scale: .85; }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"], [data-motion-paused]) {
+    [data-workbench-tab]:not([data-dragging]) [role="tab"]::after,
+    [data-review-modes] button::after {
+      transition: transform var(--motion-fast) var(--motion-ease);
+    }
+    .file-disclosure { transition: rotate var(--motion-fast) var(--motion-ease); }
+    .review-mark svg { transition: scale var(--motion-normal) var(--motion-ease); }
+    .folder-location {
+      transition: opacity var(--motion-fast) var(--motion-ease), translate var(--motion-normal) var(--motion-ease);
+      @starting-style { opacity: .55; translate: 0 3px; }
+    }
+  }
+}
