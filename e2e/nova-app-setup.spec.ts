@@ -22,22 +22,58 @@ const server = (id: string, enabled: boolean) => ({
   runtime: { status: "stopped", tool_count: 0 },
 })
 async function openPlugins(page: Page) {
-  const settings = page.getByRole("button", { name: "系统设置", exact: true })
+  const settings = page.getByRole("button", { name: /^(?:系统设置|System Settings)$/ })
   const bounds = await settings.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) await page.getByRole("button", { name: /^(?:菜单|Menu)$/ }).click()
   await settings.click()
   const categories = page.locator("#settings-category")
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("plugins")
-  else await page.getByRole("button", { name: "插件", exact: true }).click()
+  else await page.getByRole("button", { name: /^(?:插件|Plugins)$/ }).click()
 }
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    if (!localStorage.getItem("lotus_ui_locale_v1")) localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
     localStorage.setItem("copilot_ui_theme_v1", "light")
   })
 })
+
+for (const [locale, label] of [["zh-CN", "安装 Nova.app（本地 ad-hoc）"], ["en-US", "Install Nova.app (local ad-hoc)"]]) {
+  test(`Nova setup keeps the entire localized action inside its panel (${locale})`, async ({ page }, info) => {
+    await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 740 })
+    await installArtifactRuntime(page, standaloneScenario)
+    const report = setup()
+    report.artifact = null
+    report.install = { available: false, reason: "artifact_unavailable" }
+    await page.route("**/api/v1/plugins**", route => {
+      if (route.request().url().endsWith("/nova/app")) return route.fulfill({ json: report })
+      if (route.request().url().endsWith("/jiandu/setup")) return route.fulfill({ status: 404, json: { error: "Not Found" } })
+      return route.fulfill({ json: { plugins: [plugin] } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.locator("#lotus-message-input")).toBeVisible()
+    await openPlugins(page)
+    const card = page.getByRole("article", { name: "Nova", exact: true })
+    const install = card.getByRole("button", { name: label, exact: true })
+    await expect(install).toBeDisabled()
+    await install.scrollIntoViewIfNeeded()
+    await info.attach(`nova-action-${locale}-${info.project.name}`, {
+      body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    })
+    const bounds = await install.evaluate(button => {
+      const action = button.getBoundingClientRect()
+      const row = button.parentElement!.getBoundingClientRect()
+      return { left: action.left - row.left, right: row.right - action.right,
+        overflowX: button.scrollWidth - button.clientWidth, overflowY: button.scrollHeight - button.clientHeight }
+    })
+    expect(bounds.left).toBeGreaterThanOrEqual(-1)
+    expect(bounds.right).toBeGreaterThanOrEqual(-1)
+    expect(bounds.overflowX).toBeLessThanOrEqual(1)
+    expect(bounds.overflowY).toBeLessThanOrEqual(1)
+  })
+}
 
 test("Nova explicitly installs the selected app, reconciles a lost response, and reconnects only its enabled desktop ID", async ({ page }, testInfo) => {
   const observation = await installArtifactRuntime(page, standaloneScenario)
