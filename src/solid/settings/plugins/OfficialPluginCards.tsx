@@ -17,7 +17,7 @@ export function OfficialPluginCards(props: {
 }) {
   const uiText = createUiText()
   return (
-    <div class="grid gap-3 sm:grid-cols-2">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
       <article aria-label="Nova" class="flex min-w-0 flex-col rounded-xl border bg-card p-4">
         <div class="flex items-start gap-3">
           <div class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Monitor class="size-5" /></div>
