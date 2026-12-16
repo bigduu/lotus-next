@@ -60,13 +60,15 @@ export function SessionContentSearch(props: {
     <section aria-label={text("session_content_search_matches")} class="mb-2">
       <h2 class="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{text("session_content_search_matches")}</h2>
       <Show when={status()}>{(message) => <p role="status" class="px-2 py-1 text-xs text-muted-foreground">{message()}</p>}</Show>
-      <For each={matches()} keyed={(match) => JSON.stringify([match.session_id, match.message_id])}>{(match) => (
-        <button type="button" class="block w-full rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
-          onClick={() => props.onSelect(match())}>
-          <span class="block truncate text-sm font-medium">{match().session_title}</span>
-          <span class="line-clamp-2 break-words text-xs text-muted-foreground">{match().content_preview}</span>
-        </button>
-      )}</For>
+      <Show when={matches().length > 0}><div class="sidebar-search-result">
+        <For each={matches()} keyed={(match) => JSON.stringify([match.session_id, match.message_id])}>{(match) => (
+          <button type="button" class="block w-full rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() => props.onSelect(match())}>
+            <span class="block truncate text-sm font-medium">{match().session_title}</span>
+            <span class="line-clamp-2 break-words text-xs text-muted-foreground">{match().content_preview}</span>
+          </button>
+        )}</For>
+      </div></Show>
     </section>
     <Show when={result() !== undefined && !matches().length}>{props.emptySessions}</Show>
   </>

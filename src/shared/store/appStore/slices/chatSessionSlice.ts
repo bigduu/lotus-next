@@ -402,7 +402,7 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       // `title_version` (and any other authoritative server fields) is not
       // available here. The backend emits SSE events (e.g. `session_title_updated`)
       // that `applyServerTitle` reconciles into local state.
-      agentClient.patchSession(sessionId, patch).catch((e) => {
+      agentClient.patchSession(sessionId, patch).then(options?.onPersisted, (e) => {
         console.warn(`[ChatSlice] Failed to patch session ${sessionId}:`, e);
       });
     }
@@ -567,12 +567,12 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
       };
     }),
 
-  pinSession: (sessionId) => {
-    get().updateSession(sessionId, { pinned: true });
+  pinSession: (sessionId, onPersisted) => {
+    get().updateSession(sessionId, { pinned: true }, { onPersisted });
   },
 
-  unpinSession: (sessionId) => {
-    get().updateSession(sessionId, { pinned: false });
+  unpinSession: (sessionId, onPersisted) => {
+    get().updateSession(sessionId, { pinned: false }, { onPersisted });
   },
 
   setMessages: (sessionId, messages) => {

@@ -93,6 +93,7 @@ import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { discussionProjectId } from "@/lib/discussionProject"
 import { captureWorkbenchFocusReturn } from "@/lib/workbenchFocusReturn"
+import { revealSidebarChange } from "./sidebarMotion"
 import { revealPanel } from "../ui/panelMotion"
 import { ResizableLayout } from "../ui/resizable-layout"
 import { createStoredPanelWidth } from "../ui/createPanelWidth"
@@ -1604,12 +1605,19 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     setPickedWorkspace(intent ? null : matched ? folder : pickedWorkspace())
     setNewSession(intent)
   }
+  const openDraft = () => {
+    chat.newChat()
+    const version = navigationVersion
+    requestAnimationFrame(() => {
+      if (version === navigationVersion && !currentSession() && chatPageVisible()) revealSidebarChange(sessionHeading)
+    })
+  }
   const newChat = (projectId?: string | null, sectionId?: string | null) => {
     beginNewDraft()
     if (!retainDraft() || (projectId && !newSession()?.quick && !chat.submissionPending)) {
       chooseDraftDestination(projectId ? { projectId, sectionId } : null)
     }
-    chat.newChat()
+    openDraft()
   }
   const selectableDraftProject = (projectId?: string | null) => {
     const state = appStore.getState()
@@ -1702,7 +1710,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       setPickedWorkspace(null)
       setPickedWorktree(null)
     }
-    chat.newChat()
+    openDraft()
   }
   const sessionCreated = (sessionId: string, intent: SectionIntent | null, keepDraft: boolean) => {
     if (!intent) return
@@ -1786,10 +1794,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           onRename={(id, title) => appStore.getState().persistSessionTitle(id, title)}
           onRegenerateTitle={(id) => { void regenerateTitle(id) }}
           titleGenerating={(id) => generatingTitles().has(id)}
-          onTogglePin={(entry) => {
+          onTogglePin={(entry, onPersisted) => {
             const state = appStore.getState()
-            if (entry.pinned) state.unpinSession(entry.id)
-            else state.pinSession(entry.id)
+            if (entry.pinned) state.unpinSession(entry.id, onPersisted)
+            else state.pinSession(entry.id, onPersisted)
           }}
           onCopySessionId={copySessionId}
           onClear={setSessionToClear}

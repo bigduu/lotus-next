@@ -1,6 +1,6 @@
 import { DragDropManager, Draggable, Droppable, Feedback, PointerActivationConstraints } from "@dnd-kit/dom"
 import { GripVertical } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, onSettled, type Component } from "solid-js"
+import { createEffect, createMemo, createSignal, onSettled, Show, type Component } from "solid-js"
 import type { ComponentProps } from "@solidjs/web"
 import { appStore } from "@shared/store/appStore/state"
 import {
@@ -11,6 +11,7 @@ import { workbenchDragCancellation } from "@/lib/workbench/workbenchDragCancella
 import { getProjectSections, getSessionSection } from "@/lib/projectSidebarPreferences"
 import { WorkbenchKeyboardSensor, WorkbenchPointerSensor } from "@/lib/workbench/workbenchSensors"
 import { createCategoryDrag, type CategoryDrop } from "./categoryDrag"
+import { revealSidebarChange } from "../sidebarMotion"
 import { createUiText } from "../uiText"
 
 // The keyboard sensor and drag feedback stay anchored to the grip. The same
@@ -266,6 +267,7 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
           element.isConnected && element.getClientRects().length > 0 && !element.closest(HIDDEN),
         )
         handle?.focus()
+        revealSidebarChange(handle?.closest("[data-sidebar-session]")?.querySelector<HTMLElement>("[data-session-title]"))
         setReturnFocus(null)
       })
       return () => cancelAnimationFrame(frame)
@@ -379,7 +381,9 @@ export function SidebarProjectDrag(props: SidebarProjectDragProps) {
   })
 
   return <>
-    {over().line && <div data-sidebar-insertion="" aria-hidden="true" class="pointer-events-none fixed z-50 h-0.5 bg-primary" style={over().line} />}
+    <Show when={over().line}>{line =>
+      <div data-sidebar-insertion="" aria-hidden="true" class="pointer-events-none fixed z-50 h-0.5 bg-primary" style={line()} />
+    }</Show>
     <div role="status" aria-atomic="true" class="pointer-events-none fixed bottom-3 left-2 z-50"
       style={{ width: "min(18rem, 78vw, calc(var(--sidebar-w) - 1rem))" }}>
       {over().hint || rejected() ? (

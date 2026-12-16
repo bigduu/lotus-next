@@ -79,7 +79,10 @@ const noActivation = async (page: Page) => {
 async function openContext(origin: Locator, gesture: "right click" | "ContextMenu" | "Shift+F10" = "right click") {
   await origin.focus()
   if (gesture === "right click") await origin.click({ button: "right" })
-  else await origin.press(gesture)
+  else {
+    await expect(origin).toBeFocused()
+    await origin.press(gesture)
+  }
 }
 
 async function dismiss(page: Page, menu: Locator) {
@@ -109,6 +112,10 @@ test.beforeEach(async ({ page }, info) => {
     const url = new URL(request.url())
     const path = url.pathname
     if (path === "/api/v1/projects") return route.fulfill({ json: { projects: [project] } })
+    if (path === `/api/v1/projects/${projectId}/worktrees`) {
+      return route.fulfill({ json: { project_id: projectId, default_root: null,
+        repositories: [{ path: project.project_path, error: null, worktrees: [] }] } })
+    }
     if (path === `/api/v1/projects/${projectId}`) {
       return route.fulfill({ json: project, headers: { ETag: '"1"' } })
     }
@@ -193,6 +200,72 @@ for (const name of ["priority", "section"] as const) {
     })
   })
 }
+
+async function observeSidebarFeedback(page: Page) {
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  const events = await page.evaluateHandle(() => {
+    const labels: string[] = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args)
+      if (animation.id === "sidebar-change") {
+        if (this.matches("h1")) labels.push("draft")
+        else if (this.closest("[data-sidebar-pinned-session]")) labels.push("shortcut")
+        else if (this.closest("[data-sidebar-session]")) labels.push("original")
+        else if (this.closest(".sidebar-disclosure")) labels.push("project")
+      }
+      return animation
+    }
+    return labels
+  })
+  return () => events.jsonValue()
+}
+
+test("sidebar feedback waits for pin persistence and targets only the destination", async ({ page }) => {
+  const observed = await observeSidebarFeedback(page)
+  const { priority } = sidebarItems(page)
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route(`**/api/v1/sessions/${sessionId}`, async route => {
+    if (route.request().method() === "PATCH") await gate
+    await route.fallback()
+  })
+  const toggle = async (name: string) => {
+    await priority.trigger.click()
+    await page.getByRole("menuitem", { name, exact: true }).click()
+  }
+  await toggle("置顶")
+  await expect(page.locator("[data-sidebar-pinned-session]")).toBeVisible()
+  expect(await observed()).toEqual([])
+  release()
+  await expect.poll(observed).toEqual(["shortcut"])
+  await toggle("取消置顶")
+  await expect.poll(observed).toEqual(["shortcut", "original"])
+  await noActivation(page)
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.getByRole("button", { name: labels.newSectionSession, exact: true }).click()
+  await expect(page.locator("h1[data-session-title]")).not.toHaveText(titles[0])
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+  expect(await observed()).toEqual(["shortcut", "original"])
+})
+
+test("project archive, restore and draft feedback stay on their headings", async ({ page }) => {
+  const observed = await observeSidebarFeedback(page)
+  for (const [action, status, revision] of [["archive", "archived", 2], ["unarchive", "active", 3]] as const) {
+    await page.route(`**/api/v1/projects/${projectId}/${action}`, route =>
+      route.fulfill({ json: { ...project, status, revision }, headers: { ETag: `"${revision}"` } }))
+  }
+  const items = sidebarItems(page)
+  await items.project.trigger.click()
+  await page.getByRole("menuitem", { name: "移除本地项目" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "移除项目" }).click()
+  await expect.poll(observed).toEqual(["project"])
+  await items.project.trigger.click()
+  await page.getByRole("menuitem", { name: "恢复项目" }).click()
+  await expect.poll(observed).toEqual(["project", "project"])
+  await page.getByRole("button", { name: labels.newSectionSession, exact: true }).click()
+  await expect.poll(observed).toEqual(["project", "project", "draft"])
+})
 
 test("Priority actions pin, unpin and rename the same session without opening it", async ({ page }, testInfo) => {
   const { priority, session } = sidebarItems(page)

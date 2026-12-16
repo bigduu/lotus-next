@@ -9,6 +9,7 @@
 /* Load tab geometry before docking so WebKit can lay out the separator in the same frame. */
 @import "./solid/workbench/workbench-tabs.css";
 @import "./solid/workbench/workbench-motion.css";
+@import "./solid/shell/sidebar-motion.css";
 /* Reading typography is loaded with AssistantMarkdown. */
 /* Translation prose is not a source of utility classes. */
 @source not "./shared/i18n";
@@ -284,7 +285,7 @@ body[data-vdi-safe="true"] * {
    Engines without intrinsic-size interpolation simply toggle them. */
 @supports (interpolate-size: allow-keywords) {
   @media (prefers-reduced-motion: no-preference) {
-    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .sidebar-activity, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)::details-content {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)::details-content {
       interpolate-size: allow-keywords;
       overflow: clip;
       block-size: 0;
@@ -292,7 +293,7 @@ body[data-vdi-safe="true"] * {
       transition: block-size var(--motion-normal) var(--motion-ease),
         opacity var(--motion-fast) var(--motion-ease), content-visibility var(--motion-normal) allow-discrete;
     }
-    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .sidebar-activity, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)[open]::details-content {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)[open]::details-content {
       block-size: auto;
       opacity: 1;
     }
