@@ -47,7 +47,7 @@ async function settle(action: () => unknown = () => undefined) {
   flush()
 }
 const nova = (): InstalledPluginView => ({
-  id: "nova", name: "Nova Desktop Automation", version: "0.3.0", status: "installed",
+  id: "nova", name: "Nova Desktop Automation", version: NOVA_PLUGIN.source.version, status: "installed",
   source: NOVA_PLUGIN.source, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
 })
 const server = (enabled = false, status = "stopped") => ({
@@ -229,11 +229,11 @@ describe("official plugin center", () => {
     expect(button("信任 Jiandu 官方发布者")).toBeUndefined()
     expect(post).not.toHaveBeenCalled()
   })
-  it("preserves built-in memory and disables the connector on legacy Bamboo", async () => {
+  it("describes shared memory and disables the connector on legacy Bamboo", async () => {
     await mount()
     const card = document.querySelector('article[aria-label="Jiandu"]')!
-    expect(card.textContent).toContain("基础记忆已内置")
-    expect(card.textContent).toContain("无需安装此连接器")
+    expect(card.textContent).toContain("Bamboo 通过 Jiandu")
+    expect(card.textContent).toContain("其他 MCP 客户端")
     expect(card.querySelector("button")?.disabled).toBe(true)
     expect(card.querySelector("a")).toBeNull()
     expect(card.textContent).toContain("请先更新服务")
@@ -252,7 +252,7 @@ describe("official plugin center", () => {
     expect(button("安装中…").disabled).toBe(true)
     expect(button("高级安装").disabled).toBe(true)
     await click("安装中…")
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/install", { source: NOVA_PLUGIN.source })
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/install", { source: { type: "npm", package: "@bigduu/nova-plugin", version: "0.3.2" } })
     await settle(() => { inventory = [nova()]; pending.resolve(nova()) })
     expect(button("管理已安装插件").disabled).toBe(false)
     expect(document.querySelector('[role="alert"]')).toBeNull()
@@ -444,17 +444,55 @@ describe("official plugin center", () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain("安装结果尚未确认")
   })
 
+  it("uses the server pin for Nova and shows a compact npm receipt", async () => {
+    novaAppSetup = { ...novaAppReport(), npm_version: "0.4.0" }
+    await mount()
+    expect(document.querySelector('a[href*="github.com"]')).toBeNull()
+    await click("安装 Nova 插件")
+    expect(post).toHaveBeenCalledWith("plugins/install", { source: { type: "npm", package: "@bigduu/nova-plugin", version: "0.4.0" } })
+    await installed()
+    expect(document.body.textContent).toContain("npm · @bigduu/nova-plugin@0.3.2")
+  })
+
+  it("offers an exact npm update for a previously recorded official URL", async () => {
+    inventory = [{ ...nova(), version: "0.3.1", source: { type: "url", url: "https://github.com/bigduu/Nova/releases/download/v0.3.1/nova-plugin-v0.3.1.tar.gz" } }]
+    await mount(); await installed(); await click("更新")
+    const spec = document.querySelector<HTMLInputElement>('input[placeholder="@scope/plugin@1.2.3"]')!
+    expect(spec.value).toBe("@bigduu/nova-plugin@0.3.2")
+    expect(document.body.textContent).not.toContain("github.com")
+    const save = () => clickElement([...document.querySelectorAll<HTMLButtonElement>("button")].filter((item) => item.textContent?.trim() === "更新").at(-1)!)
+    await fill(spec, "@bigduu/nova-plugin@latest")
+    await save()
+    expect(post).not.toHaveBeenCalled()
+    await fill(spec, "@bigduu/nova-plugin@0.3.2")
+    await save()
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/update", { source: NOVA_PLUGIN.source })
+  })
+
+  it("shows the exact Jiandu package instead of a tarball link during trust review", async () => {
+    jianduSetup = { ...untrustedJiandu(), release: { version: "0.9.0", sha256: "a".repeat(64),
+      manifest_url: "https://registry.npmjs.org/@bigduu/jiandu-plugin/-/jiandu-plugin-0.9.0.tgz" } }
+    await mount(); await click("信任 Jiandu 官方发布者")
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain("npm · @bigduu/jiandu-plugin@0.9.0")
+    expect(dialog.textContent).not.toContain(".tgz")
+  })
+
   it("keeps advanced URL installation and installed package updates", async () => {
+    post.mockImplementationOnce(async () => {
+      inventory = [{ ...nova(), source: { type: "url", url: "https://example.test/custom.zip" } }]
+      return inventory[0]
+    })
     await mount(); await click("高级安装")
     await fill(document.querySelector<HTMLInputElement>('input[placeholder="https://example.com/plugin.zip"]')!, "https://example.test/custom.zip")
     await click("安装")
     expect(post).toHaveBeenLastCalledWith("plugins/install", { source: { type: "url", url: "https://example.test/custom.zip", sha256: undefined } })
     await click("更新")
     const url = document.querySelector<HTMLInputElement>('input[placeholder="https://example.com/plugin.zip"]')!
-    expect(url.value).toBe(NOVA_PLUGIN.source.url)
+    expect(url.value).toBe("https://example.test/custom.zip")
     await fill(url, "https://example.test/update.zip")
     await clickElement([...document.querySelectorAll<HTMLButtonElement>("button")].filter((item) => item.textContent?.trim() === "更新").at(-1)!)
-    expect(post).toHaveBeenLastCalledWith("plugins/nova/update", { source: { type: "url", url: "https://example.test/update.zip", sha256: NOVA_PLUGIN.source.sha256 } })
+    expect(post).toHaveBeenLastCalledWith("plugins/nova/update", { source: { type: "url", url: "https://example.test/update.zip", sha256: undefined } })
   })
 
   it("removes only the selected package through the existing uninstall endpoint", async () => {
@@ -570,7 +608,7 @@ describe("official plugin center", () => {
     expect(copy).not.toHaveBeenCalled()
     await settle(() => { jianduSetup = jianduReport(true); pending.resolve(nova()) })
     expect(button("复制 MCP 配置").disabled).toBe(false)
-    expect(document.body.textContent).toContain("基础记忆已内置")
+    expect(document.body.textContent).toContain("Bamboo 通过 Jiandu")
     expect(document.body.textContent).toContain("同一台电脑")
     expect(servers).toEqual([])
     const fresh = { ...jianduReport(true), external_client: { command: "/new/jiandu", args: ["--data-dir", "/new/active root"] as ["--data-dir", string] } }
@@ -930,7 +968,7 @@ describe("official plugin center", () => {
   it("localizes discovery and setup guidance in English", async () => {
     await changeLocale("en-US"); await mount()
     expect(button("Install Nova plugin")).toBeDefined()
-    expect(document.body.textContent).toContain("Basic memory is built in")
+    expect(document.body.textContent).toContain("Bamboo uses Jiandu")
     expect(document.body.textContent).toContain("Install and run Nova.app separately")
     expect(document.body.textContent).not.toContain("ui.plugin_")
   })

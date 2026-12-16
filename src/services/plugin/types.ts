@@ -1,3 +1,4 @@
+import type { NpmSource, RegistryName } from "./npmSource"
 /**
  * Plugin system types
  *
@@ -23,6 +24,7 @@ export interface NovaAppReport {
 
 /** Host/connector ownership and passive app status; never a permission probe. */
 export interface NovaAppSetupReport {
+  npm_version?: string | null;
   plugin_id: "nova";
   host: { os: string; arch: string; supported: boolean; reason: string | null };
   connector: { state: "missing" | "installing" | "unverified" | "verified"; version: string | null; reason: string | null };
@@ -49,8 +51,9 @@ export interface NovaAppSetupReport {
   };
 }
 
-/** Host-derived authority for the optional connector; built-in memory is separate. */
+/** The host owns the reviewed memory plugin and its external client settings. */
 export interface JianduSetupReport {
+  npm_version?: string | null;
   plugin_id: "jiandu";
   host: { os: string; arch: string; libc: string | null; supported: boolean; reason: string | null };
   release: { version: string; manifest_url: string; sha256: string } | null;
@@ -81,7 +84,15 @@ export interface PluginSourceUrl {
   sha256?: string;
 }
 
+export interface PluginSourceNpm {
+  registry?: RegistryName;
+  type: "npm";
+  package: string;
+  version: string;
+}
+
 export type PluginSourceSpec =
+  | PluginSourceNpm
   | PluginSourceLocalDir
   | PluginSourceLocalArchive
   | PluginSourceUrl;
@@ -132,6 +143,7 @@ export interface OfficialPublisher {
   revoked: boolean
 }
 export interface PublisherPolicy {
+  npm_source?: NpmSource
   expected_revision: number
   publisher_mode: PublisherMode
   enforcement: "strict" | "off"
@@ -139,5 +151,6 @@ export interface PublisherPolicy {
   publishers: OfficialPublisher[]
 }
 export type PublisherPolicyChange =
+  | { type: "set_npm_source"; npm_source: NpmSource }
   | { type: "set_mode"; publisher_mode: PublisherMode }
   | { type: "revoke" | "trust"; publisher_id: string }

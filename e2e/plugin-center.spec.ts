@@ -5,7 +5,7 @@ import { NOVA_PLUGIN } from "../src/lib/settings/officialPlugins.js"
 // Built-artifact browser acceptance with fixture APIs. This does not certify
 // package downloads, native Nova.app installation or OS permission readiness.
 const nova = {
-  id: "nova", name: "Nova Desktop Automation", version: "0.3.0", status: "installed",
+  id: "nova", name: "Nova Desktop Automation", version: "0.3.2", status: "installed",
   source: NOVA_PLUGIN.source, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
 }
 const openPlugins = async (page: Page) => {
@@ -58,7 +58,7 @@ test("official discovery, retry and installed connection management fit the view
   await expect(novaCard.getByRole("button", { name: "安装 Nova 插件" })).toBeEnabled()
   await expect(novaCard).toContainText("另外安装并运行 Nova.app")
   const jianduCard = page.getByRole("article", { name: "Jiandu", exact: true })
-  await expect(jianduCard).toContainText("基础记忆已内置")
+  await expect(jianduCard).toContainText("Bamboo 通过 Jiandu")
   await expect(jianduCard.getByRole("button")).toBeDisabled()
   await testInfo.attach(`plugin-discover-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
 
@@ -66,10 +66,12 @@ test("official discovery, retry and installed connection management fit the view
   await expect(page.getByRole("alert")).toContainText("可再次安装")
   await novaCard.getByRole("button", { name: "安装 Nova 插件" }).click()
   await expect(novaCard.getByRole("button", { name: "管理已安装插件" })).toBeEnabled()
-  expect(installs).toEqual([{ source: NOVA_PLUGIN.source }, { source: NOVA_PLUGIN.source }])
+  const source = { type: "npm", package: "@bigduu/nova-plugin", version: "0.3.2" }
+  expect(installs).toEqual([{ source }, { source }])
   await novaCard.getByRole("button", { name: "管理已安装插件" }).click()
   const installedCard = page.getByRole("listitem", { name: "Nova Desktop Automation", exact: true })
   const toggle = installedCard.getByRole("switch")
+  await expect(installedCard).toContainText("npm · @bigduu/nova-plugin@0.3.2")
   await expect(toggle).not.toBeChecked()
   await toggle.click()
   await expect(toggle).toBeChecked()
