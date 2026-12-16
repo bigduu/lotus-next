@@ -8,6 +8,7 @@
 @import "./shared/theme/chat-motion.css";
 /* Load tab geometry before docking so WebKit can lay out the separator in the same frame. */
 @import "./solid/workbench/workbench-tabs.css";
+@import "./solid/workbench/workbench-motion.css";
 /* Reading typography is loaded with AssistantMarkdown. */
 /* Translation prose is not a source of utility classes. */
 @source not "./shared/i18n";

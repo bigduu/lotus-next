@@ -289,6 +289,17 @@ test("the active tab keeps its close action on screen as the strip fills and res
     return item.left >= list.left - 1 && item.right <= list.right + 1
   })
   await expect.poll(inside).toBe(true)
+  const marker = () => tab.evaluate(el => getComputedStyle(el, "::after").transitionDuration)
+  await expect.poll(marker).toBe("0.14s")
+  await page.emulateMedia({ forcedColors: "active" })
+  await expect.poll(marker).toBe("0s")
+  await page.emulateMedia({ forcedColors: "none" })
+  for (const name of ["data-vdi-safe", "data-motion-paused"]) {
+    await page.evaluate(attr => document.body.setAttribute(attr, "true"), name)
+    await expect.poll(marker).toBe("0s")
+    await page.evaluate(attr => document.body.removeAttribute(attr), name)
+  }
+  await expect.poll(marker).toBe("0.14s")
   await page.setViewportSize({ width: 320, height: 700 })
   await expect.poll(inside).toBe(true)
   await expect(tab).toHaveAttribute("aria-selected", "true")

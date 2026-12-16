@@ -615,6 +615,39 @@ test("an unconfirmed background command still shows the captured output and erro
   await expect(detail.getByText("确认时间", { exact: true })).toHaveCount(0)
 })
 
+test("a live command confirms a clean exit once without replaying on reopen", async ({ page }) => {
+  await prepare(page, { commandOutput: "script" })
+  const inspect = page.getByRole("button", { name: "查看命令详情 · check-artifact.sh", exact: true })
+  const detail = page.getByRole("dialog", { name: "命令详情" })
+  const icon = detail.locator("[data-command-icon]")
+  const motions = await page.evaluateHandle(() => {
+    const durations: number[] = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args)
+      if (this.hasAttribute("data-command-icon")) durations.push(Number(animation.effect?.getTiming().duration))
+      return animation
+    }
+    return durations
+  })
+  await inspect.click()
+  await expect(icon).toHaveAttribute("data-command-icon", "running")
+  await page.route("**/background-commands/" + monitoredHandle, route => route.fulfill({ json: {
+    schema_version: 1, session_id: primary, session_created_at: at, run_id: monitoredRun,
+    command_id: monitoredHandle, observed_at: at, invocation: scriptInvocation,
+    observation: { status: "completed", exit_code: 0, output: "verified", last_output_at: at,
+      finished_at: at, output_truncated: false, error: null },
+  } }))
+  await expect(icon).toHaveAttribute("data-command-icon", "completed")
+  await expect.poll(() => motions.jsonValue()).toEqual([220])
+  await page.keyboard.press("Escape")
+  await expect(detail).toHaveCount(0)
+  await inspect.click()
+  await expect(icon).toHaveAttribute("data-command-icon", "completed")
+  await expect(detail.locator("[data-background-command-output]")).toHaveText("verified")
+  expect(await motions.jsonValue()).toEqual([220])
+})
+
 test("a background command exposes its saved failure after the reader reconnects and reloads", async ({ page }, info) => {
   if (info.project.name.startsWith("phone")) await page.setViewportSize({ width: 320, height: 740 })
   const f = await prepare(page, { commandOutput: "script" })
@@ -638,6 +671,7 @@ test("a background command exposes its saved failure after the reader reconnects
   f.failCommandWhileAway()
   f.reconnectCommandReader()
   await expect(detail.getByText("退出码 7", { exact: true })).toBeVisible()
+  await expect(detail.locator("[data-command-icon]")).toHaveAttribute("data-command-icon", "failed")
   await expect(detail.getByText(commandFailure, { exact: true })).toBeVisible()
   await expect(page.locator('[role="alert"]').getByText("消息已发送，但生成中断", { exact: true })).toBeVisible()
   await expect(page.getByText("思考中…", { exact: true })).toHaveCount(0)

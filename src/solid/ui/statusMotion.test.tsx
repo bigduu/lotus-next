@@ -13,7 +13,7 @@ afterEach(() => {
 
 function mount() {
   const host = document.body.appendChild(document.createElement("div"))
-  const [phase, setPhase] = createSignal<"waiting" | "running" | "done" | undefined>("done")
+  const [phase, setPhase] = createSignal<"waiting" | "running" | "done" | "ended" | undefined>("done")
   const cancel = vi.fn()
   const animate = vi.fn(() => ({ cancel }))
   const stop = render(() => {
@@ -52,6 +52,17 @@ it("resets after an unconfirmed snapshot and never celebrates waiting or restore
   update("waiting")
   update("done")
   expect(animate).not.toHaveBeenCalled()
+})
+
+it("uses only the short transition for a non-successful end and stays quiet after a gap", () => {
+  const { animate, update } = mount()
+  update("running")
+  animate.mockClear()
+  update("ended")
+  update("ended")
+  update(undefined)
+  update("ended")
+  expect(animate).toHaveBeenCalledExactlyOnceWith(expect.any(Array), expect.objectContaining({ duration: 140 }))
 })
 
 it.each(["VDI", "hidden", "inert", "reduced"] as const)("stays still in %s mode", mode => {
