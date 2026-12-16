@@ -118,7 +118,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  body:not([data-vdi-safe="true"]) :is(.home-suggestion-copy, .home-browser, .home-welcome) {
+  body:not([data-vdi-safe="true"]) :is(.home-suggestion-copy, .home-browser) {
     animation: home-reveal var(--motion-normal) var(--motion-ease);
   }
 }
@@ -178,4 +178,23 @@
 .dark [data-home-view="start"] ~ [data-composer-column] [data-composer-surface]:not(:focus-within) {
   background: color-mix(in oklab, var(--background), white 3%);
   box-shadow: inset 0 1px 0 #ffffff05, 0 8px 24px #0002;
+}
+
+/* Leave room for the editor when the software keyboard is open. */
+@media (max-height: 38rem) {
+  .home-mark { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"]) .home-mark path {
+    transform-origin: center bottom;
+    transform-box: fill-box;
+    transition: transform var(--motion-normal) var(--motion-ease), opacity var(--motion-normal) var(--motion-ease);
+    @starting-style { transform: scale(.82); opacity: 0; }
+  }
+  body:not([data-vdi-safe="true"]) .home-mark path:first-child { transition-delay: var(--motion-fast); }
+  body:not([data-vdi-safe="true"]) .home-mark path:nth-child(2) { transition-delay: calc(var(--motion-fast) / 2); }
+  body:not([data-vdi-safe="true"]) .home-welcome h1 {
+    transition: translate var(--motion-normal) var(--motion-ease), opacity var(--motion-normal) var(--motion-ease);
+    @starting-style { translate: 0 4px; opacity: .6; }
+  }
 }

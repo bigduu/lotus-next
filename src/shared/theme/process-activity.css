@@ -20,11 +20,11 @@
   background: linear-gradient(110deg, var(--foreground) 35%, var(--activity-tone) 45%, var(--activity-shine) 50%, var(--activity-tone) 55%, var(--foreground) 65%) 200% 0 / 240% 100%;
   background-clip: text;
   -webkit-background-clip: text;
-  animation: process-silver-sweep 2s linear infinite;
+  animation: process-silver-sweep var(--motion-cycle) steps(60) infinite;
 }
 .process-activity-content { margin-inline: -14px; }
 .process-activity-content-body { padding: 4px 14px 0; }
-@keyframes process-silver-sweep { to { background-position: -200% 0; } }
+@keyframes process-silver-sweep { 60%, 100% { background-position: -200% 0; } }
 body[data-vdi-safe="true"] .process-activity-icon { transition: none; }
 body[data-vdi-safe="true"] .process-activity-shimmer { color: var(--foreground); background: none; animation: none; }
 @media (prefers-reduced-motion: reduce) {
@@ -46,7 +46,7 @@ body[data-vdi-safe="true"] .process-activity-shimmer { color: var(--foreground);
     border-color: transparent;
     background: radial-gradient(circle at 38% 28%, #fff, #90cdfb 19%, #5265bc 57%, #ad99ef 82%, #63739a) border-box;
     box-shadow: inset 0 0 0 1px #5552;
-    animation: thinking-orbit 2.4s linear infinite;
+    animation: thinking-orbit calc(var(--motion-cycle) * 2 / 3) linear infinite;
   }
 }
 @keyframes thinking-orbit { to { rotate: 1turn; } }
@@ -76,22 +76,43 @@ body[data-vdi-safe="true"] .process-activity-shimmer { color: var(--foreground);
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   body:not([data-vdi-safe="true"]) .activity-pulse::after {
-    animation: activity-breathe 3.6s ease-in-out infinite;
+    animation: activity-breathe var(--motion-cycle) ease-in-out infinite;
   }
   body:not([data-vdi-safe="true"]) .task-flow {
     display: inline;
-    animation: task-flow 3.6s ease-in-out infinite;
+    animation: task-flow var(--motion-cycle) ease-in-out infinite;
   }
   @keyframes activity-breathe {
-    0%, 32%, 100% { opacity: .12; transform: scale(1.55); }
+    0%, 44%, 100% { opacity: .12; transform: scale(1.55); }
     62% { opacity: .24; transform: scale(2.25); }
   }
   @keyframes task-flow {
-    0% { opacity: 0; stroke-dashoffset: 16; }
-    16%, 44% { opacity: .88; }
-    62%, 100% { opacity: 0; stroke-dashoffset: -102; }
+    0% { opacity: 0; stroke-dashoffset: 10; }
+    10%, 50% { opacity: .9; }
+    62%, 100% { opacity: 0; stroke-dashoffset: -100; }
   }
 }
 @media (forced-colors: active) {
   .activity-pulse::before { background: CanvasText; }
+}
+
+/* The incoming trace ends at the active card. Keep its indication in static modes. */
+[data-task-lead]:not([aria-expanded="true"]) {
+  border-color: color-mix(in oklab, var(--primary) 55%, var(--border));
+}
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"]) .task-link {
+    transition: opacity var(--motion-fast) var(--motion-ease), stroke var(--motion-fast) var(--motion-ease);
+  }
+  body:not([data-vdi-safe="true"]) [data-task-lead] {
+    animation: task-activation var(--motion-normal) var(--motion-ease);
+  }
+  @keyframes task-activation {
+    from { background-color: color-mix(in oklab, var(--primary) 15%, var(--card)); }
+  }
+}
+body[data-motion-paused] :is(.thinking-orbit, .process-activity-shimmer, .task-flow),
+body[data-motion-paused] .activity-pulse::after,
+body [inert] .activity-pulse::after, body [inert] :is(.thinking-orbit, .process-activity-shimmer, .task-flow) {
+  animation-play-state: paused;
 }
