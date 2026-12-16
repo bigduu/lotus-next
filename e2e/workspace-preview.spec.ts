@@ -110,6 +110,18 @@ test("an older Host keeps the path available without probing for file contents",
   expect(reads).toEqual([])
 })
 
+test("opening the subagent tree replaces a docked file preview", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "docked header action")
+  await page.setViewportSize({ width: 1680, height: 960 })
+  const { link, panel, reads } = await fixture(page)
+  await link("Notes").click()
+  await expect(panel.locator("pre")).toHaveText(text)
+  await page.getByRole("button", { name: "Open subagent tree", exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(page.locator("#right-workbench [data-subagents-pane]")).toBeVisible()
+  expect(reads).toEqual([note])
+})
+
 test("leaving the originating session discards a late file response", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop-chromium", "docked session switch")
   const { link, panel, endpoint } = await fixture(page)

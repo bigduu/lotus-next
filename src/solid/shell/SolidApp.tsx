@@ -690,10 +690,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   const compactHeader = () => environment.layoutWidth() < 512
   const headerWorkspace = () => environment.layoutWidth() >= 640 ? displayWorkspace() : null
   const agentsInMenu = () => compactHeader() || agentCount() > 0 || taskList().length > 0
-  const openSubagentTree = () => {
+  const prepareSubagentNavigation = () => {
+    closePreview()
     setFocusVisit(undefined)
     setEnvironmentHandoff(undefined)
     setProjectWork(null)
+    browserSelectionVersion += 1
+  }
+  const openSubagentTree = () => {
+    prepareSubagentNavigation()
     workbench.capture().update((state) => ({
       ...activateWorkbenchTab(state, "subagents"), subagents: { ...state.subagents, view: "tree" },
     }))
@@ -1235,10 +1240,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     },
   )
   const selectWorkbenchActor = (id: string) => {
-    setFocusVisit(undefined)
-    setEnvironmentHandoff(undefined)
-    setProjectWork(null)
-    browserSelectionVersion += 1
+    prepareSubagentNavigation()
     const root = id === rootId()
     if (root && id !== currentSession()) {
       const visit = workbench.capture()
