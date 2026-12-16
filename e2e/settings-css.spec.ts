@@ -75,6 +75,7 @@ for (const mode of ["light", "dark"] as const) {
         await back.evaluate(async button => {
           // Let Solid commit each inert change before the next action, all
           // before the browser runs the queued animation frame.
+          if (!(button instanceof HTMLButtonElement)) throw new Error("Expected the return-to-chat button")
           button.click()
           await Promise.resolve()
           document.querySelector<HTMLButtonElement>('button[aria-controls="sidebar-panel"]')!.click()
