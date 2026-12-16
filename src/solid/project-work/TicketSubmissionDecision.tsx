@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, onCleanup, onSettled, Show } fr
 
 import type { WorkAcceptanceConfirmation, WorkCommandContext, WorkOwnerIntent, WorkRequestStatus } from "@/lib/project-work/projectWorkControls"
 import { getErrorMessage, isApiError } from "@services/api"
-import { projectBoardClient, type ProjectBoardTicket, type WorkAcceptanceRead } from "@services/tickets/projectBoard"
+import { projectBoardClient, type OwnerTicket, type WorkAcceptanceRead } from "@services/tickets/projectBoard"
 import { updateTicket } from "@services/tickets/projectRun"
 import type { SnapshotRef } from "@services/tickets/types"
 
@@ -15,18 +15,21 @@ type Rework = { kind: "reject"; submissionId: string; generation: number; contra
 
 const unavailable = { available: false } as const
 
-export function ProjectWorkAcceptance(props: {
-  ticket: ProjectBoardTicket
+export function TicketSubmissionDecision(props: {
+  ticket: OwnerTicket
   snapshot: SnapshotRef
   boardBusy: boolean
   canReject?: boolean
-  canAccept?: boolean
+  canAccept: boolean
+  // Supervisor already inspected this submission at the same pinned commit.
+  inspected?: WorkAcceptanceRead
   onRefresh: () => Promise<void>
 }) {
   const text = createUiText()
   const [returned, setReturned] = createSignal(false)
   const copy = createMemo(() => ({
     ...projectWorkControlsCopy(text),
+    ...(props.inspected ? { acceptanceConfirmation: text("ticket_decision_confirm") } : {}),
     acknowledged: text(returned() ? "project_work_rejected" : "project_work_acceptance_recorded"),
   }))
   const [online, setOnline] = createSignal(navigator.onLine)
@@ -36,6 +39,7 @@ export function ProjectWorkAcceptance(props: {
   const [request, setRequest] = createSignal<WorkRequestStatus>({ phase: "idle" })
   const [sending, setSending] = createSignal(false)
   const [acknowledged, setAcknowledged] = createSignal<(WorkAcceptanceConfirmation & { authorityEpoch: number }) | null>(null)
+  let inFlight = false
   let alive = true
   onCleanup(() => { alive = false })
   onSettled(() => {
@@ -51,6 +55,8 @@ export function ProjectWorkAcceptance(props: {
   const target = createMemo(() => ({ ticket: props.ticket, snapshot: props.snapshot, online: online(), reload: reloads() }))
   const [read, setRead] = createSignal<{ target: ReturnType<typeof target>; value: WorkAcceptanceRead } | null>(null)
   createEffect(target, (captured) => {
+    // The embedded inspector keys the entire form by the exact review identity.
+    if (props.inspected) return
     setRead(null)
     setReason("")
     setConfirmation(null)
@@ -64,12 +70,13 @@ export function ProjectWorkAcceptance(props: {
     return () => controller.abort()
   })
   const current = () => {
+    if (props.inspected) return props.inspected
     const result = read()
     return result?.target === target() ? result.value : null
   }
   const command = createMemo<WorkCommandContext | null>(() => {
     const proof = current()
-    if (!proof || proof.unsettledEffects) return null
+    if (!proof || (proof.unsettledEffects && !props.inspected)) return null
     return {
       operationId: crypto.randomUUID(), workId: props.ticket.id, generation: props.ticket.generation,
       recordRevision: props.ticket.record_revision, binding: proof.binding,
@@ -83,7 +90,7 @@ export function ProjectWorkAcceptance(props: {
     const { submission, unsettledEffects } = proof
     return {
       submissionId: submission.id, generation: submission.generation, contractRevision: submission.contract_revision,
-      stale: submission.stale, stopGuardEnforced: true, processStopped: true,
+      stale: submission.stale, stopGuardEnforced: true, processStopped: proof.processStopped,
       evidence: submission.evidence, unverifiedItems: unsettledEffects ? [text("project_work_acceptance_unsettled")] : [],
     }
   })
@@ -104,19 +111,20 @@ export function ProjectWorkAcceptance(props: {
   }
   const decide = async (intent: WorkOwnerIntent | Rework, context: WorkCommandContext) => {
     const selected = target(), evidence = acceptance()
-    if (!available() || context !== command() || (intent.kind !== "accept" && intent.kind !== "reject") || !evidence
+    if (inFlight || !available() || context !== command() || (intent.kind !== "accept" && intent.kind !== "reject") || !evidence
       || intent.submissionId !== evidence.submissionId || intent.generation !== evidence.generation
       || intent.contractRevision !== evidence.contractRevision) throw new Error(copy().unavailableContext)
     const operationId = intent.kind === "reject" ? crypto.randomUUID() : context.operationId
-    if (intent.kind === "accept" && props.canAccept === false) throw new Error(copy().unavailableContext)
+    if (intent.kind === "accept" && (!props.canAccept || !evidence.processStopped || current()?.unsettledEffects)) throw new Error(copy().unavailableContext)
     const { ticket, snapshot } = selected, refreshBoard = props.onRefresh
     let sent = false
+    inFlight = true
     setSending(true)
     try {
       // Recheck the live binding after the user confirms. The update also uses
       // the inspected sequence and epoch as its atomic compare-and-set fence.
       const binding = await projectBoardClient.acceptanceBinding(ticket.scope_id, snapshot)
-      if (!alive || target() !== selected || props.boardBusy || !online() || binding?.binding_revision !== context.binding.binding_revision
+      if (!alive || target() !== selected || context !== command() || (intent.kind === "accept" && !props.canAccept) || props.boardBusy || !online() || binding?.binding_revision !== context.binding.binding_revision
         || binding.supervisor_session_id !== context.binding.supervisor_session_id) {
         if (alive) setRequest({ phase: "conflict", operationId })
         throw new Error(copy().conflict)
@@ -149,6 +157,7 @@ export function ProjectWorkAcceptance(props: {
       }
       throw failure
     } finally {
+      inFlight = false
       if (alive) setSending(false)
       if (alive || sent) void refreshBoard()
     }
@@ -160,7 +169,7 @@ export function ProjectWorkAcceptance(props: {
     void decide({ kind: "reject", reason: feedback, submissionId: evidence.submissionId, generation: evidence.generation,
       contractRevision: evidence.contractRevision }, context).catch(() => { /* request state carries the failure */ })
   }
-  return <><ProjectWorkOwnerControls acceptanceOnly owner
+  return <><ProjectWorkOwnerControls acceptanceOnly owner embedded={!!props.inspected} showAcceptance={!props.inspected || props.canAccept}
     work={{
       id: props.ticket.id, state: props.ticket.state, generation: props.ticket.generation,
       recordRevision: props.ticket.record_revision, contractRevision: props.ticket.contract_revision,

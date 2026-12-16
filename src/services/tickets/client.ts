@@ -1,3 +1,4 @@
+import { validActions, type ScopedAction } from "@services/scopedActions"
 import { uiText } from "@shared/i18n/text"
 import { apiClient, isApiError } from "@services/api"
 import { TicketScopeUnavailableError, unavailableScope, isTicketInitialization, scopeAvailability } from "./availability"
@@ -70,12 +71,12 @@ export const ticketClient = {
     if (!scope) return null
     const snapshot = scope.overview.snapshot
     sameSnapshot(scope.overview, snapshot)
-    const summaries: { id: string; kind: string }[] = []
+    const summaries: { id: string; kind: string; state?: string }[] = []
     let cursor: Cursor | null = null
     let complete = completeCoverage(scope.overview.coverage) && !scope.overview.truncated
       && scope.overview.omitted_count === 0 && scope.overview.index_seq >= snapshot.seq
     for (let page = 0; page < 10; page++) {
-      const result: ReadEnvelope<{ id: string; kind: string }[]> = await apiClient.post("tickets/search", {
+      const result: ReadEnvelope<{ id: string; kind: string; state?: string }[]> = await apiClient.post("tickets/search", {
         filter: { query: "", kind: null, state: null, updated_after: null, updated_before: null, include_archived: true },
         limit: 100, cursor, fixed_commit: snapshot.commit,
       }, { signal })
@@ -89,22 +90,38 @@ export const ticketClient = {
     const views: WorkView[] = []
     // A complete contract is never silently cut to fit a batch budget.
     for (const row of summaries.filter((row) => row.kind !== "step")) {
-      let result: ReadEnvelope<WorkView[]>
+      const controls = row.kind === "work" && row.state === "submitted" ? ["controls"] : []
+      let result: ReadEnvelope<WorkView[]> & { scoped_actions_v2?: Record<string, ScopedAction[]> }
       const inspect = (sections: string[]) => apiClient.post<ReadEnvelope<WorkView[]>>("tickets/inspect", {
         ids: [row.id], sections, depth: 0, budget_bytes: 65536, fixed_commit: snapshot.commit,
       }, { signal })
       const overBudget = (failure: unknown) => isApiError(failure) && failure.status === 422 && failure.message === "context_budget_exceeded"
-      try { result = await inspect(["assignments", "requests", "submissions"]) }
+      try { result = await inspect(["assignments", "requests", "submissions", ...controls]) }
       catch (failure) {
         if (!overBudget(failure)) throw failure
         // Long execution histories must not hide an otherwise complete Work or
         // its exact decisions. Missing execution metadata stays explicitly unknown.
-        try { result = await inspect(["requests", "submissions"]) }
-        catch (fallback) { if (!overBudget(fallback)) throw fallback; complete = false; continue }
+        try { result = await inspect(["requests", "submissions", ...controls]) }
+        catch (fallback) {
+          if (!overBudget(fallback)) throw fallback
+          if (!controls.length) { complete = false; continue }
+          // Preserve the old read-only result if even control facts exceed the budget.
+          try { result = await inspect(["requests", "submissions"]) }
+          catch (last) { if (!overBudget(last)) throw last; complete = false; continue }
+        }
       }
       sameSnapshot(result, snapshot)
       if (result.truncated || result.omitted_count !== 0 || !completeCoverage(result.coverage)) complete = false
-      views.push(...result.data)
+      // Never carry decisions from retained history, partial views or another revision.
+      const actions = result.scoped_actions_v2?.[row.id]
+      const inspected = result.data[0]?.ticket
+      const usable = controls.length && result.data.length === 1 && inspected?.id === row.id
+        && inspected.scope_id === scope.binding.scope_id && Number.isSafeInteger(inspected.record_revision)
+        && result.truncated === false && result.omitted_count === 0 && result.next_cursor === null
+        && result.index_seq >= snapshot.seq && completeCoverage(result.coverage)
+        && validActions(actions) && new Set(actions.map(item => item.action)).size === actions.length
+        && actions.every(item => item.target_kind === "ticket" && item.target_id === row.id && item.revision === inspected.record_revision)
+      for (const view of result.data) views.push({ ...view, ownerDecisions: usable ? actions : undefined })
     }
     return { scope: { ...scope, binding: scope.binding, overview: scope.overview }, snapshot, views, complete }
   },
