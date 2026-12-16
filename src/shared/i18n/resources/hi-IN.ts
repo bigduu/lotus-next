@@ -17,6 +17,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     browser_writer_exit_unconfirmed: "पिछली ब्राउज़र प्रक्रिया अभी भी चल रही हो सकती है। साझा खाता लॉक है। काम पूरा होने पर ऐप को पूरी तरह बंद करके दोबारा खोलें, क्लीन सत्र शुरू करें और फिर से साइन इन करें। पहली बार रिकवरी के लिए 1.5 GiB खाली जगह चाहिए, जिसमें से 512 MiB अलग स्टोरेज के लिए है।",
     project_bound_folders: "जोड़े गए कार्य फ़ोल्डर ({{count}})",
     sessions_c980de33: "सत्र",
+    "plugin_nova_app_missing_connector_mismatch": "Nova.app इंस्टॉल नहीं है। उपलब्ध ऐप पैकेज और मौजूदा कनेक्टर के संस्करण मेल नहीं खाते। पहले मेल खाने वाला कनेक्टर इस्तेमाल करें।",
     supervisor_sessions_title: "सत्र",
     new_session_58e21b87: "नया सत्र",
     supervisor_sessions_manage: "सत्र प्रबंधित करें",
