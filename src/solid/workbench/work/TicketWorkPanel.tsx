@@ -9,6 +9,7 @@ import { createUiLocale, createUiText } from "../../shell/uiText"
 import { WorkTokenLimitsSettings } from "./WorkTokenLimitsSettings"
 import type { TicketWorkController } from "./createTicketWork"
 
+import { SupervisorSubmission } from "./SupervisorSubmission"
 import { RequestCard } from "./RequestCard"
 
 const executionLabels = {
@@ -211,6 +212,9 @@ function WorkOverview(props: TicketWorkPanelProps & { state: TicketState }) {
               </details>
             </div>
           }</For>
+          <Show when={view().ticket.kind === "work" && view().ticket.state === "submitted" && !isHidden(view().ticket.id)}>
+            <SupervisorSubmission view={view()} controller={props.controller} />
+          </Show>
           <details class="mt-2 text-xs text-muted-foreground">
             <summary class="cursor-pointer">{text("supervisor_work_diagnostics")}</summary>
             <p class="mt-1 break-all font-mono">{view().ticket.id}</p>
