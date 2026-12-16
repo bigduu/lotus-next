@@ -13,7 +13,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "plugin_npm_custom": "自訂鏡像",
     "plugin_npm_url": "請輸入 HTTPS 鏡像網址，不含帳號、密碼、查詢參數或片段。",
     "plugin_npm_aliyun": "阿里雲（npmmirror）",
-    "plugin_npm_auto_hint": "安裝或更新 Nova 和 Jiandu 時，自動比較 npm 官方來源、騰訊雲和 阿里雲 的速度。下載失敗會切換至其他可用來源。",
+    "plugin_npm_auto_hint": "安裝或更新 Nova 和 Jiandu 時，自動比較 npm 官方來源、騰訊雲和阿里雲的速度。下載失敗會切換至其他可用來源。",
     "plugin_npm_fixed_hint": "安裝或更新 Nova 和 Jiandu 時，只使用選定的下載來源。",
     "plugin_npm_unconfirmed": "無法確認下載來源已儲存。請重新整理並檢查設定。",
     "plugin_npm_spec": "npm 套件名稱和版本",

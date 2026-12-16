@@ -1242,7 +1242,7 @@ export const uiZhCn = {
   "plugin_npm_custom": "自定义镜像",
   "plugin_npm_url": "请输入 HTTPS 镜像地址，不含账号、密码、查询参数或片段。",
   "plugin_npm_aliyun": "阿里云（npmmirror）",
-  "plugin_npm_auto_hint": "安装或更新 Nova 和 Jiandu 时，自动比较 npm 官方源、腾讯云和 阿里云 的速度。下载失败会切换到其他可用源。",
+  "plugin_npm_auto_hint": "安装或更新 Nova 和 Jiandu 时，自动比较 npm 官方源、腾讯云和阿里云的速度。下载失败会切换到其他可用源。",
   "plugin_npm_fixed_hint": "安装或更新 Nova 和 Jiandu 时，只使用选定的下载源。",
   "plugin_npm_unconfirmed": "未能确认下载源已保存。请刷新后检查当前设置。",
   "plugin_npm_spec": "npm 包名和版本",
