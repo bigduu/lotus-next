@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { ModelEffortPicker } from "../chat/model/ModelEffortPicker"
 import { CommandPalette } from "../shell/CommandPalette"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
+import * as panelMotion from "../ui/panelMotion"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogTitle, ResponsiveDialogTrigger } from "../ui/responsive-dialog"
 import { RightWorkbench, RightWorkbenchContent, RightWorkbenchSurface, type RightWorkbenchProps, type WorkbenchTabDrag } from "./RightWorkbench"
 
@@ -63,6 +64,23 @@ const browsers = [
   { tab_id: "tab-a", url: "https://a.test", title: "Alpha", active: true },
   { tab_id: "tab-b", url: "https://b.test", title: "Beta", active: false },
 ]
+
+it("reveals the browser panel on selection changes without replaying the fade on state polls", () => {
+  const reveal = vi.spyOn(panelMotion, "revealPanel")
+  const { host, update } = mount({ activeTab: "browser", browserTabs: browsers, activeBrowserTabId: "tab-a" })
+  expect(reveal).toHaveBeenCalledOnce()
+
+  update({ browserTabs: browsers.map(tab => ({ ...tab })) })
+  update({ browserTabs: browsers.map(tab => ({ ...tab, title: tab.title + " updated" })) })
+  expect(button(host, "浏览器标签页 1：Alpha updated")).not.toBeNull()
+  expect(reveal).toHaveBeenCalledOnce()
+
+  update({ activeBrowserTabId: "tab-b", browserTabs: browsers.map(tab => ({ ...tab, active: tab.tab_id === "tab-b" })) })
+  expect(reveal).toHaveBeenCalledTimes(2)
+  update({ pageVisible: false })
+  update({ pageVisible: true })
+  expect(reveal).toHaveBeenCalledTimes(3)
+})
 
 it("keeps the active tool and keyboard focus when docking from the overlay", () => {
   const onClose = vi.fn(), onTabChange = vi.fn(), onShowBesideChat = vi.fn()
