@@ -110,7 +110,7 @@ it("does not read or expose Sprint planning writes outside verified owner access
 it.each([404, 405, 501])("keeps canonical All Work usable when the Sprint route returns %s", async (status) => {
   vi.mocked(sprintClient.list).mockRejectedValue(new ApiError("unsupported", status, "Unsupported"))
   await render()
-  expect(document.body.textContent).toContain("This backend does not support Sprint planning. All Work is still available.")
+  expect(document.body.textContent).toContain("This backend does not support Sprint planning. All tickets are still available.")
   expect(document.querySelector('[data-testid="project-work-work-a"]')?.textContent).toContain("Canonical work-a")
   expect((document.querySelector('[data-testid="project-sprint-filter"]') as HTMLSelectElement).value).toBe("all")
   expect((document.querySelector('option[value="backlog"]') as HTMLOptionElement).disabled).toBe(true)
@@ -182,8 +182,8 @@ it("labels closed Sprint current counts separately from frozen closure and keeps
   await chooseFilter("sprint:sprint-active")
   const current = document.querySelector('[data-testid="project-sprint-current-counts"]')!
   const closure = document.querySelector('[data-testid="project-sprint-closure-counts"]')!
-  expect(current.previousElementSibling?.textContent).toBe("Current Work at this snapshot")
-  expect(closure.previousElementSibling?.textContent).toBe("Work frozen when the Sprint closed")
+  expect(current.previousElementSibling?.textContent).toBe("Current tickets in this snapshot")
+  expect(closure.previousElementSibling?.textContent).toBe("Tickets at Sprint close")
   expect(current.textContent).toContain("Accepted 1")
   expect(current.textContent).toContain("Unfinished 0")
   expect(closure.textContent).toContain("Accepted 0")

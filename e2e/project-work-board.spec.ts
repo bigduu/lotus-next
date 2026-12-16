@@ -49,9 +49,10 @@ test("Project Work retries a failed board asset without reloading or issuing com
   await expect(projectActions).toBeVisible()
   expect(loads).toEqual([])
   await projectActions.click()
-  await page.getByRole("menuitem", { name: "项目工作", exact: true }).click()
+  await expect(page.getByRole("menuitem", { name: "新建会话", exact: true })).toBeVisible()
+  await page.getByRole("menuitem", { name: "工单", exact: true }).click()
   const pane = page.locator("#project-work-pane")
-  await expect(pane.getByRole("alert")).toContainText("无法加载 Work 详情")
+  await expect(pane.getByRole("alert")).toContainText("无法加载工单详情")
   expect(loads).toEqual([workChunk.file])
   expect(boardReads).toEqual([])
   expect(navigations).toBe(1)
@@ -174,7 +175,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     const openWork = async () => {
       if (phone) await page.getByRole("button", { name: "菜单", exact: true }).click()
       await page.getByRole("button", { name: "Project Board 项目操作", exact: true }).click()
-      await page.getByRole("menuitem", { name: "项目工作", exact: true }).click()
+      await page.getByRole("menuitem", { name: "工单", exact: true }).click()
     }
     const pane = page.locator("#project-work-pane")
     const workReads = () => ticketRequests.filter((request) => /tickets\/(project-board|inspect)(?:\?|$)/.test(request.url))

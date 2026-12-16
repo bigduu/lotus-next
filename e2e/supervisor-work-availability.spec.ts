@@ -145,7 +145,7 @@ async function openWork(page: Page) {
   await page.locator('button[aria-controls="right-workbench"]').click()
   const workbench = page.locator("#right-workbench")
   await workbench.getByRole("button", { name: "打开工作面板标签页", exact: true }).click()
-  await page.getByRole("menuitem", { name: "工作", exact: true }).click()
+  await page.getByRole("menuitem", { name: "工单", exact: true }).click()
   await expect(page.getByRole("menu")).toHaveCount(0)
   return workbench
 }
@@ -175,15 +175,15 @@ test("Work panel reviews and marks the exact oldest chat message", async ({ page
     return route.fulfill({ json: { message_id: "old-chat" } })
   })
   const overview = (await openWork(page)).getByTestId("ticket-work-overview")
-  await expect(overview.getByText("1 条消息等待工作处理", { exact: true })).toBeVisible()
+  await expect(overview.getByText("1 条工单消息待处理", { exact: true })).toBeVisible()
   await expect(overview.getByText(preview.text, { exact: true })).toHaveCount(0)
   expect(read).toBe(0)
   await overview.getByRole("button", { name: "查看最早的消息", exact: true }).click()
   await expect(overview.getByText(preview.text, { exact: true })).toBeVisible()
   await overview.screenshot({ path: testInfo.outputPath("pending-work-message.png") })
   await overview.getByRole("button", { name: "标记为聊天", exact: true }).click()
-  await expect(overview.getByText("1 条消息等待工作处理", { exact: true })).toHaveCount(0)
-  await expect(overview).toContainText("此工作范围还没有记录工作")
+  await expect(overview.getByText("1 条工单消息待处理", { exact: true })).toHaveCount(0)
+  await expect(overview).toContainText("此范围内还没有工单")
   expect(read).toBe(1)
   expect(dismissed).toBe(1)
 })
@@ -224,8 +224,8 @@ test("Supervisor settings save Work flags, reasoning, and parallel limit with co
   }
   await openSystemSettings()
   const work = settings.getByRole("region", { name: "Supervisor", exact: true })
-  const mutation = work.getByRole("switch", { name: "启用 Work", exact: true })
-  const dispatch = work.getByRole("switch", { name: "允许工作派发", exact: true })
+  const mutation = work.getByRole("switch", { name: "启用工单", exact: true })
+  const dispatch = work.getByRole("switch", { name: "允许工单派发", exact: true })
   const save = work.getByRole("button", { name: "保存", exact: true })
   await expect(mutation).not.toBeChecked()
   await expect(dispatch).not.toBeChecked()
@@ -233,14 +233,14 @@ test("Supervisor settings save Work flags, reasoning, and parallel limit with co
 
   await mutation.click()
   await save.click()
-  await expect(work).toContainText("服务未确认请求的工作设置。")
+  await expect(work).toContainText("服务未确认请求的工单设置。")
   await save.click()
   await expect(work).toContainText("已保存")
   await expect(dispatch).not.toBeChecked()
 
   await dispatch.click()
-  const reasoning = work.getByRole("combobox", { name: "Work 推理强度", exact: true })
-  const parallel = work.getByRole("textbox", { name: "Work 并行上限", exact: true })
+  const reasoning = work.getByRole("combobox", { name: "工单推理强度", exact: true })
+  const parallel = work.getByRole("textbox", { name: "工单并行上限", exact: true })
   await expect(reasoning).toHaveText("自动")
   await reasoning.click()
   await page.getByRole("option", { name: "最大", exact: true }).click()
@@ -288,15 +288,15 @@ test("Supervisor settings save Work flags, reasoning, and parallel limit with co
 
   const workbench = await openWork(page)
   const overview = workbench.getByTestId("ticket-work-overview")
-  await expect(overview).toContainText("此工作范围还没有记录工作")
-  await expect(overview).not.toContainText("此服务已禁用工作变更")
-  await expect(overview).not.toContainText("此服务已禁用工作派发")
+  await expect(overview).toContainText("此范围内还没有工单")
+  await expect(overview).not.toContainText("此服务已禁用工单变更")
+  await expect(overview).not.toContainText("此服务已禁用工单派发")
 })
 
 for (const [status, message] of [
-  ["uninitialized", "此 Supervisor 尚未初始化工作范围"], ["disabled", "此服务尚未启用工作功能"],
-  ["unbound", "工作面板未绑定到此会话"], ["unsupported", "此服务未提供工作面板所需能力"],
-  ["forbidden", "查看工作需要已验证的所有者访问权限"], ["error", "无法确认工作面板状态"],
+  ["uninitialized", "此 Supervisor 尚未初始化工单范围"], ["disabled", "此服务尚未启用工单功能"],
+  ["unbound", "工单面板未绑定到此会话"], ["unsupported", "此服务未提供工单面板所需能力"],
+  ["forbidden", "查看工单需要已验证的所有者访问权限"], ["error", "无法确认工单面板状态"],
 ] as const) {
   test(`Supervisor Work ${status} retains cause and explicitly re-reads a ready empty scope`, async ({ page }, testInfo) => {
     const runtime = await fixture(page, status)
@@ -307,7 +307,7 @@ for (const [status, message] of [
     const workbench = await openWork(page)
     const availability = workbench.getByTestId("ticket-work-availability")
     await expect(availability).toContainText(message)
-    await expect(workbench).not.toContainText("当前 Supervisor 暂不支持工作面板")
+    await expect(workbench).not.toContainText("当前 Supervisor 暂不支持工单面板")
     if (["uninitialized", "disabled", "forbidden", "error", "unsupported"].includes(status)) {
       await availability.getByText("服务详情", { exact: true }).click()
       if (status === "uninitialized") await expect(availability).toContainText(legacyReason)
@@ -315,7 +315,7 @@ for (const [status, message] of [
     await page.screenshot({ path: testInfo.outputPath(`work-${status}.png`) })
     runtime.setStatus("ready")
     await availability.getByRole("button", { name: "重新读取", exact: true }).click()
-    await expect(workbench.getByTestId("ticket-work-overview")).toContainText("此工作范围还没有记录工作")
+    await expect(workbench.getByTestId("ticket-work-overview")).toContainText("此范围内还没有工单")
     if (status === "uninitialized") await page.screenshot({ path: testInfo.outputPath("work-empty-after-check.png") })
     await workbench.getByRole("button", { name: "收起工作面板", exact: true }).click()
     await expectComposerText(composer, "保留我的任务草稿")
@@ -331,7 +331,7 @@ test("Supervisor Work remains uninitialized across Ultra exit/entry and keeps th
   await composer.fill("模式切换保留草稿")
   await expectComposerText(composer, "模式切换保留草稿")
   const workbench = await openWork(page)
-  await expect(workbench).toContainText("此 Supervisor 尚未初始化工作范围")
+  await expect(workbench).toContainText("此 Supervisor 尚未初始化工单范围")
   await workbench.getByRole("button", { name: "收起工作面板", exact: true }).click()
   await selectEffort(page, "自动")
   await expect(modelEffortPicker(page)).not.toContainText("Ultra")
@@ -339,7 +339,7 @@ test("Supervisor Work remains uninitialized across Ultra exit/entry and keeps th
   await expect(modelEffortPicker(page)).toContainText("Ultra")
   await expectComposerText(composer, "模式切换保留草稿")
   await page.locator('button[aria-controls="right-workbench"]').click()
-  await expect(workbench).toContainText("此 Supervisor 尚未初始化工作范围")
+  await expect(workbench).toContainText("此 Supervisor 尚未初始化工单范围")
   await page.screenshot({ path: testInfo.outputPath("work-uninitialized-after-mode-switch.png") })
   expect(runtime.writes.filter((path) => !path.includes("root-mode-operations"))).toEqual([`/api/v1/sessions/${supervisor}`])
   expect(runtime.ordinaryPatches).toEqual([{ clear_reasoning_effort: true }])
@@ -349,9 +349,9 @@ test("Supervisor Work remains uninitialized across Ultra exit/entry and keeps th
 test("an initialized disabled scope remains readable with no write actions", async ({ page }) => {
   await fixture(page, "read-only")
   const workbench = await openWork(page)
-  await expect(workbench).toContainText("此服务已禁用工作变更")
-  await expect(workbench).toContainText("此服务已禁用工作派发")
-  await expect(workbench).toContainText("此工作范围还没有记录工作")
+  await expect(workbench).toContainText("此服务已禁用工单变更")
+  await expect(workbench).toContainText("此服务已禁用工单派发")
+  await expect(workbench).toContainText("此范围内还没有工单")
 })
 
 for (const outcome of ["created", "existing"] as const) {
@@ -364,16 +364,16 @@ for (const outcome of ["created", "existing"] as const) {
     await composer.fill("显式初始化保留草稿")
     const workbench = await openWork(page)
     await expect(workbench).toContainText("不导入或关联已有历史")
-    const button = workbench.getByRole("button", { name: "初始化空工作范围", exact: true })
+    const button = workbench.getByRole("button", { name: "初始化空工单范围", exact: true })
     if (outcome === "created") await page.screenshot({ path: testInfo.outputPath("work-v1-initialization-offered.png") })
     await button.click()
-    await expect(workbench.getByRole("button", { name: "正在初始化工作…", exact: true })).toBeDisabled()
+    await expect(workbench.getByRole("button", { name: "正在初始化工单…", exact: true })).toBeDisabled()
     await expect.poll(() => runtime.initializeCalls.length).toBe(1)
     releaseInitialize()
     await expect(workbench.getByTestId("ticket-work-overview")).toHaveCount(0)
-    await expect(workbench.getByRole("button", { name: "正在初始化工作…", exact: true })).toBeDisabled()
+    await expect(workbench.getByRole("button", { name: "正在初始化工单…", exact: true })).toBeDisabled()
     releaseRead()
-    await expect(workbench).toContainText("此工作范围还没有记录工作")
+    await expect(workbench).toContainText("此范围内还没有工单")
     if (outcome === "created") await page.screenshot({ path: testInfo.outputPath("work-v1-initialized-empty.png") })
     expect(runtime.initializeCalls).toEqual([{ supervisor_session_id: supervisor, incarnation_id: incarnation, binding_revision: 41 }])
     expect(runtime.writes.every((path) => ["/api/v1/tickets/initialize", "/api/v1/tickets/search", "/api/v1/tickets/changes"].includes(path))).toBe(true)
@@ -384,32 +384,32 @@ for (const outcome of ["created", "existing"] as const) {
 }
 
 for (const [outcome, message, readable] of [
-  ["conflict", "初始化期间工作范围已变化", true], ["stale-readable", "初始化期间工作范围已变化", true],
-  ["recovery", "已有工作存储需要审阅后恢复", false],
-  ["stale", "已有工作绑定与当前身份或版本不匹配", false], ["disabled", "此服务尚未启用工作功能", false],
-  ["denied", "查看工作需要已验证的所有者访问权限", false],
-  ["mode-denied", "此工作范围需要 Supervisor 使用 Ultra 模式", false],
+  ["conflict", "初始化期间工单范围已变化", true], ["stale-readable", "初始化期间工单范围已变化", true],
+  ["recovery", "已有工单存储需要审阅后恢复", false],
+  ["stale", "已有工单绑定与当前身份或版本不匹配", false], ["disabled", "此服务尚未启用工单功能", false],
+  ["denied", "查看工单需要已验证的所有者访问权限", false],
+  ["mode-denied", "此工单范围需要 Supervisor 使用 Ultra 模式", false],
   ["identity-denied", "当前会话与服务确认的 Supervisor 身份不匹配", false],
   ["unknown", "无法确认初始化响应", true], ["malformed", "无法确认初始化响应", true],
 ] as const) {
   test(`v1 initialization ${outcome} preserves refusal and reads canonical state without replay`, async ({ page }) => {
     const runtime = await fixture(page, "v1-uninitialized"); runtime.setInitializeOutcome(outcome)
     const workbench = await openWork(page)
-    await workbench.getByRole("button", { name: "初始化空工作范围", exact: true }).click()
+    await workbench.getByRole("button", { name: "初始化空工单范围", exact: true }).click()
     await expect(workbench).toContainText(message)
     await expect(workbench).not.toContainText("[object Object]")
     if (["conflict", "stale-readable"].includes(outcome)) await expect(workbench).toContainText("another owner initialized this scope")
     if (["recovery", "stale", "disabled"].includes(outcome)) await expect(workbench).toContainText("explicit initialization refusal")
     if (readable) {
-      await expect(workbench).toContainText("此工作范围还没有记录工作")
+      await expect(workbench).toContainText("此范围内还没有工单")
       await expect(workbench).not.toContainText("离线恢复流程")
     }
     else await expect(workbench.getByTestId("ticket-work-overview")).toHaveCount(0)
     if (outcome === "conflict") {
-      await expect(workbench).toContainText("此服务已禁用工作变更")
-      await expect(workbench).toContainText("此服务已禁用工作派发")
+      await expect(workbench).toContainText("此服务已禁用工单变更")
+      await expect(workbench).toContainText("此服务已禁用工单派发")
     }
-    await expect(workbench.getByRole("button", { name: "初始化空工作范围", exact: true })).toHaveCount(0)
+    await expect(workbench.getByRole("button", { name: "初始化空工单范围", exact: true })).toHaveCount(0)
     expect(runtime.initializeCalls).toHaveLength(1)
     expect(runtime.writes.filter((path) => !["/api/v1/tickets/search", "/api/v1/tickets/changes"].includes(path))).toEqual(["/api/v1/tickets/initialize"])
     expect(runtime.observation.pageErrors).toEqual([])
@@ -421,7 +421,7 @@ for (const status of ["v1-no-capability", "v1-uninitialized-ineligible"] as cons
     const runtime = await fixture(page, status)
     const workbench = await openWork(page)
     await expect(workbench).toContainText("服务尚未提供可执行的空范围初始化条件")
-    await expect(workbench.getByRole("button", { name: "初始化空工作范围", exact: true })).toHaveCount(0)
+    await expect(workbench.getByRole("button", { name: "初始化空工单范围", exact: true })).toHaveCount(0)
     expect(runtime.initializeCalls).toEqual([])
   })
 }
@@ -430,28 +430,28 @@ test("v1 mode switching re-reads eligibility and leaves initialized old binding 
   const runtime = await fixture(page, "v1-uninitialized")
   await expect(modelEffortPicker(page)).toContainText("Ultra")
   const workbench = await openWork(page)
-  await expect(workbench.getByRole("button", { name: "初始化空工作范围", exact: true })).toBeEnabled()
+  await expect(workbench.getByRole("button", { name: "初始化空工单范围", exact: true })).toBeEnabled()
   await workbench.getByRole("button", { name: "收起工作面板", exact: true }).click()
   await selectEffort(page, "自动")
   await expect(modelEffortPicker(page)).not.toContainText("Ultra")
   await page.locator('button[aria-controls="right-workbench"]').click()
-  await expect(workbench).toContainText("此工作范围需要 Supervisor 使用 Ultra 模式")
-  await expect(workbench.getByRole("button", { name: "初始化空工作范围", exact: true })).toHaveCount(0)
+  await expect(workbench).toContainText("此工单范围需要 Supervisor 使用 Ultra 模式")
+  await expect(workbench.getByRole("button", { name: "初始化空工单范围", exact: true })).toHaveCount(0)
   await workbench.getByRole("button", { name: "收起工作面板", exact: true }).click()
   await selectEffort(page, "Ultra")
   await expect(modelEffortPicker(page)).toContainText("Ultra")
   await page.locator('button[aria-controls="right-workbench"]').click()
-  await workbench.getByRole("button", { name: "初始化空工作范围", exact: true }).click()
-  await expect(workbench).toContainText("此工作范围还没有记录工作")
+  await workbench.getByRole("button", { name: "初始化空工单范围", exact: true }).click()
+  await expect(workbench).toContainText("此范围内还没有工单")
   expect(runtime.initializeCalls).toEqual([{ supervisor_session_id: supervisor, incarnation_id: incarnation, binding_revision: 43 }])
   await workbench.getByRole("button", { name: "收起工作面板", exact: true }).click()
   await selectEffort(page, "自动"); await expect(modelEffortPicker(page)).not.toContainText("Ultra")
   await selectEffort(page, "Ultra"); await expect(modelEffortPicker(page)).toContainText("Ultra")
   await page.locator('button[aria-controls="right-workbench"]').click()
-  await expect(workbench).toContainText("已有工作绑定与当前身份或版本不匹配")
+  await expect(workbench).toContainText("已有工单绑定与当前身份或版本不匹配")
   await expect(workbench).toContainText("离线恢复流程")
   await page.screenshot({ path: testInfo.outputPath("work-v1-old-binding.png") })
-  await expect(workbench.getByRole("button", { name: "初始化空工作范围", exact: true })).toHaveCount(0)
+  await expect(workbench.getByRole("button", { name: "初始化空工单范围", exact: true })).toHaveCount(0)
   expect(runtime.initializeCalls).toHaveLength(1)
   expect(runtime.observation.pageErrors).toEqual([])
 })
@@ -486,7 +486,7 @@ test("Work detail chunk failure retries in place without writing", async ({ page
     await expect(workbench.getByTestId("ticket-work-loading")).toBeVisible()
     expect(requests).toEqual([original])
     abort()
-    await expect(workbench.getByRole("alert")).toContainText("无法加载 Work 详情，对话仍可使用。")
+    await expect(workbench.getByRole("alert")).toContainText("无法加载工单详情，对话仍可使用。")
     await expectComposerText(composer, "保留缓慢加载中的草稿")
     expect(navigations).toBe(1)
     await workbench.getByRole("button", { name: "重试", exact: true }).click()

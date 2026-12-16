@@ -69,6 +69,21 @@ function sessionDrag() {
   return { event, dataTransfer }
 }
 
+it("shows the Worker role only for explicit delegation, even with the same title", () => {
+  const common = { title: "Build docs", kind: "root", config: { ...chat("root").config, projectId: "p" } } as const
+  const chats = [
+    chat("ordinary", common),
+    chat("manager-worker", { ...common, workerOrigin: "project_manager" }),
+    chat("supervisor-worker", { ...common, workerOrigin: "supervisor" }),
+    chat("child", { ...common, kind: "child", parentSessionId: "ordinary" }),
+  ]
+  const view = mount(() => <For each={chats} keyed={(session) => session.id}>
+    {(session) => <SessionRow chat={session()} active={false} unread={false} {...actions} />}
+  </For>)
+  for (const id of ["ordinary", "child"]) expect(view.row(id).textContent).not.toContain("Worker")
+  for (const id of ["manager-worker", "supervisor-worker"]) expect(view.row(id).textContent).toContain("Worker")
+})
+
 it("marks a session whose last run failed in red and explains the failure", () => {
   const chats = [
     chat("failed", { lastRunStatus: "error", lastRunError: "upstream 502 bad gateway" }),

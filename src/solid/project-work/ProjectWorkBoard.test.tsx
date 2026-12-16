@@ -114,10 +114,10 @@ it("retains an edited deadline after conflict and preserves the newly read prior
     .mockImplementationOnce(async (request) => ({ operationId: request.operation_id, committedSeq: request.expected_seq + 1 }))
 
   await settle(() => savePlanning().click())
-  expect(planningEditor().textContent).toContain("The Work snapshot changed")
+  expect(planningEditor().textContent).toContain("The ticket snapshot changed")
   expect(planningDeadline().value).toBe(deadline)
   expect(savePlanning().disabled).toBe(true)
-  await click("Reload Work")
+  await click("Reload ticket")
   expect(planningDeadline().value).toBe(deadline)
   expect(planningEditor().querySelector("select")?.value).toBe("critical")
   expect(projectBoardClient.setPlanningMetadata).toHaveBeenCalledOnce()
@@ -188,7 +188,7 @@ it("keeps other Work drafts when saving a Work whose details were closed", async
   expect(planningDeadline().value).toBe(secondDeadline)
   await open(0)
   expect(planningDeadline().value).toBe(firstDeadline)
-  expect(document.body.textContent).not.toContain("Reload Work")
+  expect(document.body.textContent).not.toContain("Reload ticket")
   expect(document.body.textContent).toContain("Bamboo saved the planning fields")
 })
 
@@ -209,13 +209,13 @@ it("allows draft review when the same owner scope certifies a replay revision co
   await click("Retry same operation")
   expect(planningEditor().textContent).toContain("Bamboo may have saved this request")
   await click("Retry same operation")
-  expect(planningEditor().textContent).toContain("The Work snapshot changed")
+  expect(planningEditor().textContent).toContain("The ticket snapshot changed")
   expect(projectBoardClient.setPlanningMetadata).toHaveBeenCalledTimes(3)
   expect(projectBoardClient.setPlanningMetadata).toHaveBeenNthCalledWith(2, original)
   expect(projectBoardClient.setPlanningMetadata).toHaveBeenNthCalledWith(3, original)
 
   fixture.publish(structuredClone(concurrent))
-  await click("Reload Work")
+  await click("Reload ticket")
   expect(planningDeadline().value).toBe(deadline)
   expect(savePlanning().disabled).toBe(false)
   expect(projectBoardClient.setPlanningMetadata).toHaveBeenCalledTimes(3)
@@ -229,8 +229,8 @@ it("preserves the snapshot instant and counts without repeating an empty state i
   await render()
   expect(document.querySelectorAll("[data-stage]")).toHaveLength(4)
   expect(document.querySelectorAll("[data-stage] p")).toHaveLength(0)
-  expect(document.body.textContent).toContain("No explicitly linked Work")
-  expect(document.body.textContent).toContain("Describe your first task")
+  expect(document.body.textContent).toContain("No tickets are explicitly linked")
+  expect(document.body.textContent).toContain("Describe the first ticket")
   const instant = document.querySelector<HTMLTimeElement>("time[title]")!
   expect(instant.title).toBe(instant.dateTime)
   expect(instant.textContent).toBe(new Intl.DateTimeFormat("en-US", {
@@ -265,7 +265,7 @@ it("does not fetch without owner access and distinguishes unsupported API from e
   vi.mocked(projectBoardClient.page).mockRejectedValueOnce(new ApiError("missing", 404, "Not Found"))
   await render()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain("does not support")
-  expect(document.body.textContent).not.toContain("No explicitly linked Work")
+  expect(document.body.textContent).not.toContain("No tickets are explicitly linked")
 })
 it("aborts stale project requests so late results cannot replace newer project data", async () => {
   let finish!: (value: ProjectBoardPage) => void

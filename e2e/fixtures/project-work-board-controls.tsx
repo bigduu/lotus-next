@@ -19,7 +19,7 @@ export function Fixture() {
   const [request, setRequest] = createSignal<WorkRequestStatus>({ phase: "idle" })
   const [log, setLog] = createSignal<unknown[]>([])
   return <main style={{ "max-width": "1100px", margin: "0 auto", padding: "12px" }}>
-    <header style={{ padding: "16px" }}><h1 style={{ "font-size": "20px", "font-weight": "600" }}>Controlled Project Work board host</h1>
+    <header style={{ padding: "16px" }}><h1 style={{ "font-size": "20px", "font-weight": "600" }}>Controlled project ticket board host</h1>
       <p style={{ "margin-top": "8px", "font-size": "13px" }}>Mock HTTP + synthetic controlled callbacks. No Bamboo mutation, runtime or provider execution.</p></header>
     <ProjectWorkBoard project={project} ownerAccess onOpenSession={async (sessionId, verifyAccess) => { if (!await verifyAccess()) return false; setLog((items) => [...items, { kind: "open_session", sessionId }]); return true }} controls={{
       planning: { work: { id: "synthetic-work-1", generation: 3, recordRevision: 8, state: "active" },

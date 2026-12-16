@@ -297,7 +297,7 @@ test("opens a project Work board during a held discussion send and keeps it open
     await channel(page).getByRole("button", { name: "发送消息", exact: true }).click()
     await expect.poll(() => fixture.submissions.length).toBe(1)
     await openSidebarIfNeeded(page)
-    await page.getByRole("button", { name: `${project.name} 看板`, exact: true }).click()
+    await page.getByRole("button", { name: `${project.name} 工单看板`, exact: true }).click()
     const board = page.getByTestId("project-work-board")
     await expect(board).toBeVisible()
     const completed = page.waitForEvent("requestfinished", { predicate: request =>
@@ -305,7 +305,7 @@ test("opens a project Work board during a held discussion send and keeps it open
     release("accepted")
     await completed
     await expect(board).toBeVisible()
-    await page.getByRole("button", { name: /返回聊天|关闭看板/ }).click()
+    await page.getByRole("button", { name: /返回聊天|关闭工单看板/ }).click()
     await expect(board).toBeHidden()
     await openDiscussion(page, roomA)
     await expect(composer(page)).toHaveValue("")
