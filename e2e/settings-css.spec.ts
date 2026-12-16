@@ -28,9 +28,24 @@ for (const mode of ["light", "dark"] as const) {
       const surface = scenario.embedded ? page.frameLocator('iframe[title="Lotus Next embedded surface"]') : page
       const title = surface.getByRole("heading", { name: "系统设置", exact: true })
       const composer = surface.getByRole("textbox", { name: "消息", exact: true })
+      const phone = (page.viewportSize()?.width ?? 0) < 768
+      const menu = surface.getByRole("button", { name: "菜单", exact: true })
+      const settings = surface.getByRole("button", { name: "系统设置", exact: true })
       const open = async () => {
-        if ((page.viewportSize()?.width ?? 0) < 768) await surface.getByRole("button", { name: "菜单", exact: true }).click()
-        await surface.getByRole("button", { name: "系统设置", exact: true }).press("Enter")
+        if (phone && scenario.embedded) {
+          // Enter can arrive after a control takes focus but before the drawer's
+          // opening frame finishes. Put focus first in that frame and send the
+          // key to the active element without Locator.press refocusing it.
+          await surface.locator("#sidebar-navigation button").filter({ hasText: "系统设置" }).evaluate(button => {
+            window.addEventListener("click", () => requestAnimationFrame(() => button.focus()), { capture: true, once: true })
+          })
+          await menu.click()
+          await expect(settings).toBeFocused()
+          await page.keyboard.press("Enter")
+        } else {
+          if (phone) await menu.click()
+          await settings.press("Enter")
+        }
       }
       await page.goto(scenario.entryUrl + (scenario.embedded ? "" : "#settings/general"))
       if (scenario.embedded) {
@@ -50,7 +65,9 @@ for (const mode of ["light", "dark"] as const) {
       await expect(surface.locator(".settings-search")).not.toHaveCSS("box-shadow", "none")
       await surface.getByRole("button", { name: "返回聊天", exact: true }).click()
       await expect(composer).toBeVisible()
+      if (phone && scenario.embedded) await expect(menu).toBeFocused()
       await open()
+      await expect(title).toBeFocused()
       await expect(search).toBeVisible()
       expect(requests()).toEqual([scenario.origin + scenario.appPath + sheet])
       expect(observation.pageErrors).toEqual([])

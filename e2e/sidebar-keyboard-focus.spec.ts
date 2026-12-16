@@ -36,6 +36,7 @@ test("phone sidebar is skipped while closed and returns focus after keyboard dis
   await menu.press("Enter")
   await expect(menu).toHaveAttribute("aria-expanded", "true")
   await expect(sidebar).toHaveJSProperty("inert", false)
+  await expect(sidebar).toBeFocused()
   await expect(sidebar).toBeInViewport({ ratio: 0.99 })
   await expect(newSession).toBeInViewport()
   await page.keyboard.press("Tab")
