@@ -92,10 +92,7 @@ test("predicts a follow-up or draft continuation and accepts it with Right Arrow
     await route.fulfill({ json: { suffix: request.draft === "" ? followUp : suffix } })
   })
 
-  const settings = page.getByRole("button", { name: "System Settings", exact: true })
-  const box = await settings.boundingBox()
-  if (!box || box.x < 0) await page.getByRole("button", { name: "Menu", exact: true }).click()
-  await settings.click()
+  await openSettings(page)
   const preference = page.getByRole("switch", { name: "Predict chat messages" })
   await expect(preference).not.toBeChecked()
   await page.getByText("Predict chat messages", { exact: true }).click()
@@ -156,7 +153,7 @@ async function chooseFile(page: Page, editor: Locator, query: string, path: stri
   return mention
 }
 
-async function selectSession(page: Page, title: string) {
+async function revealSidebar(page: Page) {
   const sidebar = page.locator('[data-slot="sidebar"]')
   const menu = page.getByRole("button", { name: "Menu", exact: true })
   const sidebarClosed = /(?:^|\s)-translate-x-full(?:\s|$)/
@@ -164,9 +161,58 @@ async function selectSession(page: Page, title: string) {
   if (await menu.isVisible() && sidebarClosed.test(await sidebar.getAttribute("class") ?? "")) {
     await menu.click()
   }
+  return { sidebar, menu, sidebarClosed }
+}
+
+async function openSettings(page: Page) {
+  await revealSidebar(page)
+  await page.getByRole("button", { name: "System Settings", exact: true }).click()
+}
+
+async function selectSession(page: Page, title: string) {
+  const { sidebar, menu, sidebarClosed } = await revealSidebar(page)
   await sidebar.getByRole("button", { name: title, exact: true }).click()
   if (await menu.isVisible()) await expect(sidebar).toHaveClass(sidebarClosed)
 }
+
+test("command suggestions enter once and keep the editor focused through keyboard changes", async ({ page }) => {
+  const { editor } = await openComposer(page)
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  await page.evaluate(() => {
+    document.addEventListener("transitionrun", event => {
+      if (event.target instanceof HTMLElement && event.target.matches(".chat-options") && event.propertyName === "opacity") {
+        const data = event.target.dataset
+        data.entries = String(Number(data.entries ?? 0) + 1)
+      }
+    })
+  })
+  await editor.pressSequentially("/")
+  const menu = page.locator(".chat-options").filter({ has: page.getByRole("listbox") })
+  await expect(menu).toHaveAttribute("data-entries", "1")
+  await expect(menu).toHaveCSS("transition-duration", "0.14s, 0.22s")
+  await editor.pressSequentially("co")
+  await editor.press("ArrowDown")
+  await expect(editor).toBeFocused()
+  await expect(menu).toHaveAttribute("data-entries", "1")
+  await editor.press("Escape")
+  await expect(menu).toHaveCount(0)
+
+  await editor.fill("")
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await editor.pressSequentially("@")
+  await expect(menu).toHaveCSS("transition-duration", "0s")
+  await page.emulateMedia({ reducedMotion: "no-preference", forcedColors: "active" })
+  await expect(menu).toHaveCSS("transition-duration", "0s")
+  await page.emulateMedia({ forcedColors: "none" })
+  await expect(menu).toHaveCSS("transition-duration", "0.14s, 0.22s")
+  for (const attribute of ["data-vdi-safe", "data-motion-paused"]) {
+    await page.evaluate(name => document.body.setAttribute(name, "true"), attribute)
+    await expect(menu).toHaveCSS("transition-duration", "0s")
+    await page.evaluate(name => document.body.removeAttribute(name), attribute)
+  }
+  await expect(menu).not.toHaveAttribute("data-entries")
+  await expect(editor).toBeFocused()
+})
 
 test("file suggestions expose keyboard selection without submitting or stealing focus", async ({ page }) => {
   const { editor, chats, observation, workspaceReads } = await openComposer(page)
@@ -178,6 +224,7 @@ test("file suggestions expose keyboard selection without submitting or stealing 
   await expect(options.nth(0)).toHaveAttribute("aria-selected", "true")
   await editor.press("ArrowDown")
   await expect(options.nth(1)).toHaveAttribute("aria-selected", "true")
+  await expect.poll(() => options.nth(1).evaluate(el => getComputedStyle(el, "::before").transitionDuration)).toBe("0.14s")
   await expect(editor).toHaveAttribute("aria-activedescendant", await options.nth(1).getAttribute("id") as string)
   await editor.press("Enter")
   await expect(editor.locator('[data-type="mention"]')).toHaveText("@src/alpha.ts")
@@ -400,6 +447,8 @@ test("Chinese composition Enter never sends or selects a file; Shift+Enter remai
   await expect(editor.locator('[data-type="mention"]')).toHaveCount(0)
   expect(chats).toHaveLength(0)
   await editor.dispatchEvent("compositionend", { data: "中" })
+  // The editor releases its IME guard on the next frame. Start a fresh edit after that.
+  await expect(editor).not.toHaveAttribute("data-composing", "true")
   await editor.press("Escape")
   await editor.fill("检查中文输入法")
   await editor.press("Shift+Enter")
@@ -433,10 +482,7 @@ test("session changes and settings remount preserve exact plain-text drafts with
   await expectComposerText(editor, original)
   // Plain-text state restores exact paths; it never guesses atomic spans.
   await expect(editor.locator('code, [data-type="mention"]')).toHaveCount(0)
-  const settings = page.getByRole("button", { name: "System Settings", exact: true })
-  const box = await settings.boundingBox()
-  if (!box || box.x < 0) await page.getByRole("button", { name: "Menu", exact: true }).click()
-  await settings.click()
+  await openSettings(page)
   await page.getByRole("button", { name: "Back to chat", exact: true }).click()
   await expectComposerText(editor, original)
   await selectSession(page, "Other composer draft")
@@ -534,6 +580,70 @@ test("losing local owner access discards saved drafts before another admission",
   await expectComposerText(editor, "")
 })
 
+test("a late image read belongs only to its original new draft", async ({ page }) => {
+  await openComposer(page)
+  await selectSession(page, "New Session")
+  const release = await page.evaluateHandle(() => {
+    const read = FileReader.prototype.readAsDataURL
+    let resume: () => void
+    const done = new Promise<void>(resolve => {
+      FileReader.prototype.readAsDataURL = function (file) {
+        FileReader.prototype.readAsDataURL = read
+        this.addEventListener("loadend", () => resolve(), { once: true })
+        resume = () => read.call(this, file)
+      }
+    })
+    return () => { resume(); return done }
+  })
+  const picker = page.locator('input[type="file"]')
+  await picker.setInputFiles({ name: "late.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
+  await selectSession(page, "New Session")
+  await release.evaluate(run => run())
+  await picker.setInputFiles({ name: "current.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64") })
+  await expect(page.locator("[data-composer-attachments] img")).toHaveAttribute("alt", "current.png")
+})
+
+test("duplicate images keep independent previews and restored drafts do not replay arrivals", async ({ page }) => {
+  await openComposer(page)
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  const arrivals = await page.evaluateHandle(() => {
+    const results: number[] = []
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args)
+      if (this.matches("[data-composer-attachments] img")) results.push(Number(animation.effect?.getTiming().duration))
+      return animation
+    }
+    return results
+  })
+  const picker = page.locator('input[type="file"]')
+  const images = page.locator("[data-composer-attachments] img")
+  const file = { name: "same.png", mimeType: "image/png", buffer: Buffer.from(pixel, "base64") }
+  await picker.setInputFiles([file])
+  await expect(images).toHaveCount(1)
+  await images.first().evaluate(img => img.setAttribute("data-original", ""))
+  await picker.setInputFiles(Array(6).fill(file))
+  await expect(images).toHaveCount(7)
+  await expect(images.first()).toHaveAttribute("data-original", "")
+  await expect.poll(() => arrivals.jsonValue()).toEqual([220, 220, 220, 220, 220])
+  await openSettings(page)
+  await page.getByRole("button", { name: "Back to chat", exact: true }).click()
+  await expect(images.first()).toBeVisible()
+  expect(await arrivals.jsonValue()).toHaveLength(5)
+  await page.locator("[data-composer-attachments]").getByRole("button", { name: "Remove image" }).nth(1).click()
+  await expect(images).toHaveCount(6)
+  await selectSession(page, "Other composer draft")
+  await expect(images).toHaveCount(0)
+  await selectSession(page, "Composer editor acceptance")
+  await expect(images).toHaveCount(6)
+  await expect(images.first()).toBeVisible()
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await picker.setInputFiles([file])
+  await expect(images).toHaveCount(7)
+  await page.emulateMedia({ reducedMotion: "no-preference" })
+  expect(await arrivals.jsonValue()).toHaveLength(5)
+})
+
 test("file picker and image paste retain the draft, remove safely, and submit the remaining attachment", async ({ page }) => {
   const { editor, chats, observation } = await openComposer(page)
   const composer = page.locator("[data-composer-surface]")
@@ -605,6 +715,7 @@ test("dropping an image over history adds it once and Enter submits the image-on
   const feedback = page.getByText("Drop to add images", { exact: true })
   await history.dispatchEvent("dragover", { dataTransfer: transfer })
   await expect(feedback).toBeVisible()
+  await expect(feedback).toHaveCSS("transition-duration", "0.14s, 0.22s")
   await history.dispatchEvent("drop", { dataTransfer: transfer })
   await expect(feedback).toHaveCount(0)
   const draftImage = page.locator("[data-composer-surface]").getByAltText("only-image.png", { exact: true })

@@ -169,6 +169,7 @@ test("keeps the reader in place across multiple pages when a partial tool turn f
   const screenshot = testInfo.outputPath("reading-position-after-final-page.png")
   await scroller.screenshot({ path: screenshot, animations: "disabled" })
   await testInfo.attach("Reading position after the final page", { path: screenshot, contentType: "image/png" })
+  await expect(jumpToLatest.locator("svg")).toHaveCSS("transition-duration", "0.14s, 0.22s")
   await jumpToLatest.click()
   await expect(latest).toBeInViewport()
 })
