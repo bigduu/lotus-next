@@ -374,7 +374,9 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
     ? `browser:${props.activeBrowserTabId}` : "browser-entry"
   const selectedValue = () => props.activeTab === "browser" ? browserValue() : props.activeTab ?? "launcher"
   let tabsRoot!: HTMLElement
-  createEffect(() => visible() && props.pageVisible !== false && selectedValue(), (value) => {
+  // Browser polls replace the tab list. Only a change of visible tab should replay the fade.
+  const visibleSelection = createMemo(() => visible() && props.pageVisible !== false && selectedValue())
+  createEffect(visibleSelection, (value) => {
     if (!value) return
     return revealPanel(tabsRoot?.querySelector<HTMLElement>(':scope > [data-slot="tabs-content"]:not([hidden], .hidden)') ?? null, "fade")
   })
