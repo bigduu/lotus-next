@@ -60,13 +60,14 @@ export function ContextManagementSettings(props: ConfigProps) {
   const [persisted, setPersisted] = createSignal(initial)
   const [persistedAsyncSummary, setPersistedAsyncSummary] = createSignal(props.config.features?.async_message_summary)
   const [asyncSummary, setAsyncSummary] = createSignal(persistedAsyncSummary() === true)
+  // A hidden retrieval draft still owns the original base across strategy switches.
   let strategyBase = props.config.context_management
   const retrieval = createRetrievalWindow(strategyBase?.retrieval_window)
   const editingRetrieval = () => selected() === "retrieval_window" && retrieval.dirty()
   createEffect(() => props.config, (snapshot) => {
     const strategy = readStrategy(snapshot)
     if (strategy) {
-      if (!editingRetrieval() && (selected() === persisted() || selected() === strategy)) {
+      if (!retrieval.dirty() && (selected() === persisted() || selected() === strategy)) {
         setSelected(strategy)
         strategyBase = snapshot.context_management
       }
@@ -83,7 +84,7 @@ export function ContextManagementSettings(props: ConfigProps) {
   const action = createSystemAction()
 
   const editContext = () => {
-    if (!editingRetrieval() && selected() === persisted()) strategyBase = props.config.context_management
+    if (!retrieval.dirty() && selected() === persisted()) strategyBase = props.config.context_management
     action.setMessage(null)
   }
   const save = () => {
@@ -97,7 +98,7 @@ export function ContextManagementSettings(props: ConfigProps) {
     }
     const strategy = selected()
     return action.run(async () => {
-      const patch = strategy === "retrieval_window" ? retrieval.changes() : undefined
+      const patch = strategy === "retrieval_window" ? retrieval.changes(persisted() !== "retrieval_window") : undefined
       const context = patch && Object.keys(patch).length ? { strategy, retrieval_window: patch } : { strategy }
       const result = await props.saveSection({ context_management: context }, { context_management: strategyBase })
       const confirmed = readStrategy(result)

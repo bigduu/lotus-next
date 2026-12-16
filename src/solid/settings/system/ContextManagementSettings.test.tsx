@@ -6,6 +6,7 @@ import i18n from "@shared/i18n/runtime"
 import type { ContextManagementStrategy, SystemBambooConfig } from "@shared/types/systemConfig"
 import type { SaveSystemSection } from "./createSystemConfig"
 import { ContextManagementSettings } from "./RuntimeConfigSections"
+import { sectionEdit } from "./sectionEdits"
 
 vi.mock("../../ui/select", () => ({ Select: () => null }))
 vi.mock("../../ui/switch", () => ({
@@ -260,6 +261,68 @@ describe("adaptive retrieval and semantic recovery", () => {
   })
   const model = (status: string) => ({ status, received_bytes: status === "ready" ? 45053742 : 0, total_bytes: 45053742 })
 
+  it("keeps the original field base across watcher updates and strategy switches", async () => {
+    vi.spyOn(apiClient, "get").mockResolvedValue(model("ready"))
+    const summary = (rounds: number): SystemBambooConfig => ({
+      context_management: { ...snapshot(rounds).context_management, strategy: "summary" },
+    })
+    const save = vi.fn<SaveSystemSection>(async () => snapshot(5))
+    const update = await mount(summary(3), save)
+    await click(choice("retrieval_window"))
+    await fill("5")
+    await settle(() => update(summary(8)))
+    await click(choice("summary"))
+    await click(choice("retrieval_window"))
+    await click(choice("summary"))
+    await settle(() => update(summary(9)))
+    await click(choice("retrieval_window"))
+    expect(rounds().value).toBe("5")
+    await click(saveButton())
+    const [patch, base] = save.mock.calls[0]
+    expect(sectionEdit(base!, patch)).toEqual({
+      section: "core",
+      base: { context_management: { strategy: "summary", retrieval_window: { adaptive_remaining_rounds: 3 } } },
+      changes: { context_management: { strategy: "retrieval_window", retrieval_window: { adaptive_remaining_rounds: 5 } } },
+    })
+  })
+
+  it.each([true, false])("requires history access without resetting the fallback (confirmed=%s)", async (confirmed) => {
+    const dormant = {
+      strategy: "summary", retrieval_window: { history_tool_required: false, fallback_strategy: "summary" },
+    } as const
+    const save = vi.fn<SaveSystemSection>(async () => ({
+      context_management: { strategy: "retrieval_window", retrieval_window: { ...dormant.retrieval_window, history_tool_required: confirmed } },
+    }))
+    await mount({ context_management: dormant }, save)
+    await click(choice("retrieval_window"))
+    await click(saveButton())
+    const [patch, base] = save.mock.calls[0]
+    expect(sectionEdit(base!, patch)).toEqual({
+      section: "core",
+      base: { context_management: { strategy: "summary", retrieval_window: { history_tool_required: false } } },
+      changes: { context_management: { strategy: "retrieval_window", retrieval_window: { history_tool_required: true } } },
+    })
+    expect(saveButton().disabled).toBe(confirmed)
+    if (!confirmed) expect(document.body.textContent).toContain("后端未确认检索窗口设置")
+  })
+
+  it.each([undefined, 0, 6])("guards the expected rounds on opt-in and rejects %s on readback", async (actual) => {
+    vi.spyOn(apiClient, "get").mockResolvedValue(model("ready"))
+    const save = vi.fn<SaveSystemSection>(async () => snapshot(actual, true))
+    await mount(snapshot(3), save)
+    await click(semantic())
+    await click(saveButton())
+    const [patch, base] = save.mock.calls[0]
+    expect(sectionEdit(base!, patch)).toEqual({
+      section: "core",
+      base: { context_management: { strategy: "retrieval_window", retrieval_window: { adaptive_remaining_rounds: 3, semantic_recovery: null } } },
+      changes: { context_management: { strategy: "retrieval_window", retrieval_window: { adaptive_remaining_rounds: 3, semantic_recovery: true } } },
+    })
+    expect(document.body.textContent).toContain("后端未确认检索窗口设置")
+    expect(document.body.textContent).not.toContain("已保存")
+    expect(saveButton().disabled).toBe(false)
+  })
+
   it("waits for an explicit download, preserves the draft and saves only changed fields", async () => {
     const read = vi.spyOn(apiClient, "get").mockResolvedValue(model("missing"))
     const install = vi.spyOn(apiClient, "postOnce").mockResolvedValue(model("ready"))
@@ -337,6 +400,20 @@ describe("adaptive retrieval and semantic recovery", () => {
     expect(save).toHaveBeenCalledWith({
       context_management: { strategy: "retrieval_window", retrieval_window: { adaptive_remaining_rounds: null, semantic_recovery: false } },
     }, snapshot(7, true))
+    expect(document.body.textContent).toContain("后端未确认检索窗口设置")
+    expect(saveButton().disabled).toBe(false)
+  })
+
+  it("also guards existing rounds when activating a dormant semantic configuration", async () => {
+    vi.spyOn(apiClient, "get").mockResolvedValue(model("ready"))
+    const save = vi.fn<SaveSystemSection>(async () => snapshot(undefined, true))
+    const dormant = { ...snapshot(3, true).context_management, strategy: "summary" } as const
+    await mount({ context_management: dormant }, save)
+    await click(choice("retrieval_window"))
+    await click(saveButton())
+    expect(save).toHaveBeenCalledWith({
+      context_management: { strategy: "retrieval_window", retrieval_window: { adaptive_remaining_rounds: 3, semantic_recovery: true } },
+    }, { context_management: dormant })
     expect(document.body.textContent).toContain("后端未确认检索窗口设置")
     expect(saveButton().disabled).toBe(false)
   })
