@@ -1,4 +1,4 @@
-import { ChevronRight, Columns2, FileDiff, LoaderCircle, Rows3, WrapText } from "@lucide/solid"
+import { ChevronRight, Columns2, FileDiff, Rows3, WrapText } from "@lucide/solid"
 import { Dynamic } from "@solidjs/web"
 import { createMemo, createSignal, For, onSettled, Show, untrack, useContext } from "solid-js"
 
@@ -30,7 +30,7 @@ function BackgroundBadge(props: { bashId: string }) {
   const suffix = () => result()?.exitCode == null ? "" : ` · exit ${result()?.exitCode}`
   return (
     <Show when={result()} fallback={
-      <Badge variant="warning"><LoaderCircle class="size-3 animate-spin" />{label("runningInBackground")}</Badge>
+      <Badge variant="warning"><span class="activity-pulse" aria-hidden="true" />{label("runningInBackground")}</Badge>
     }>
       <Show when={result()?.status !== "killed"} fallback={<Badge variant="secondary">{label("backgroundKilled")}</Badge>}>
         <Badge variant={finished() ? "success" : "destructive"}>
@@ -57,7 +57,7 @@ function EntryHeading(props: { entry: Entry; running: boolean; open?: boolean })
     )}</Show>
     <Show when={props.entry.result?.isError}><span class="shrink-0 text-destructive">{text("errors_01ad2bc5")}</span></Show>
     <Show when={props.entry.background}>{(background) => <BackgroundBadge bashId={background().bashId} />}</Show>
-    <Show when={props.running && !messageReceipt()}><span class="shrink-0">{text("running_14d9f2d8")}</span></Show>
+    <Show when={props.running && !messageReceipt()}><span class="shrink-0 font-medium text-primary">{text("running_14d9f2d8")}</span></Show>
     <Show when={props.open !== undefined}>
       <ChevronRight class={cn("size-3 shrink-0 transition-transform", props.open && "rotate-90")} aria-hidden="true" />
     </Show>

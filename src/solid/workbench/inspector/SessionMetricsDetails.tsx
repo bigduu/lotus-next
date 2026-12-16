@@ -52,7 +52,7 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
     const show = (count: number) => count >= 10_000 ? compact().format(count) : format().format(count)
     return {
       input: show(input), output: show(output), total: show(total),
-      share: total > 0 && input + output === total ? (input / total * 100) + "%" : undefined,
+      share: total > 0 && input + output === total ? input / total : undefined,
     }
   })
   const [failed, setFailed] = createSignal(false)
@@ -106,9 +106,9 @@ function SessionMetricsBody(props: { sessionId: string; running: boolean }) {
                   <strong class="text-xl font-semibold tracking-tight">{counts().total}</strong>
                   <span class="text-xs font-medium text-muted-foreground">{text("total_tokens_660bf040")}</span>
                 </div>
-                <Show when={counts().share}>{(width) =>
-                  <div class="usage-split" aria-hidden="true"><span style={{ width: width() }} /></div>
-                }</Show>
+                <Show when={counts().share !== undefined}>
+                  <div class="usage-split" aria-hidden="true"><span class="usage-fill" style={{ "--usage-fill": String(counts().share) }} /></div>
+                </Show>
                 <div class="flex flex-wrap justify-between gap-1 text-xs">
                   <span>{text("usage_input")} <b class="font-medium">{counts().input}</b></span>
                   <span>{text("usage_output")} <b class="font-medium">{counts().output}</b></span>

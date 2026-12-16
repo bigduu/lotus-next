@@ -93,6 +93,7 @@ import { restoreCommandFocus } from "@/lib/commandFocusReturn"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { discussionProjectId } from "@/lib/discussionProject"
 import { captureWorkbenchFocusReturn } from "@/lib/workbenchFocusReturn"
+import { revealPanel } from "../ui/panelMotion"
 import { ResizableLayout } from "../ui/resizable-layout"
 import { createStoredPanelWidth } from "../ui/createPanelWidth"
 import { activateWorkbenchTab } from "@/lib/workbenchState"
@@ -343,6 +344,12 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     return current && history && history.messageCount >= (current.messageCount ?? 0) ? current.id : null
   }
   const openLink = (url: string) => setLink({ url, sessionId: currentSession(), navigation: navigationVersion })
+  // Only the header fades. Virtual rows, scroll anchors and the editor stay put.
+  createEffect(currentSession, (id, previous) => {
+    if (id && id !== previous && chatPageVisible() && sessionHeading) {
+      return revealPanel(sessionHeading.closest("header"), "fade")
+    }
+  })
   createEffect(currentSession, (id) => {
     if (workflowSession()?.id !== id) setWorkflowSession(null)
     if (observedRun()?.session_id !== id) setObservedRun(null)
@@ -1326,7 +1333,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       document.getElementById("root")?.setAttribute("data-vdi-safe", enabled)
     }
     sync()
-    return onVdiSafeModeChange(sync)
+    const unsubscribe = onVdiSafeModeChange(sync)
+    const pause = () => { document.body.toggleAttribute("data-motion-paused", document.hidden) }
+    pause()
+    document.addEventListener("visibilitychange", pause)
+    return () => {
+      unsubscribe()
+      document.removeEventListener("visibilitychange", pause)
+      document.body.removeAttribute("data-motion-paused")
+    }
   })
   createEffect(availability, (available) => {
     if (available === false) {

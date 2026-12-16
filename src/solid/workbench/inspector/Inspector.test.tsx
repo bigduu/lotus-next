@@ -84,7 +84,7 @@ describe("ContextUsageDetails", () => {
     }} />, host)
     flush()
     expect(host.querySelector("summary")?.textContent).toContain("125%")
-    expect(host.querySelector<HTMLElement>(".context-meter span")?.style.width).toBe("100%")
+    expect(host.querySelector<HTMLElement>(".context-meter span")?.style.getPropertyValue("--usage-fill")).toBe("1")
     expect(host.textContent).toContain("自动压缩阈值 80%")
     dispose()
   })
