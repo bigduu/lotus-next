@@ -69,8 +69,8 @@ describe("Settings page controls", () => {
       expect(category?.querySelectorAll("optgroup")).toHaveLength(7)
       expect(Array.from(category!.querySelectorAll("optgroup"), (group) =>
         Array.from(group.querySelectorAll("option"), (option) => option.value))).toEqual([
-        ["general", "notifications"], ["providers", "model-limits", "retry"], ["mcp", "plugins", "skills"],
-        ["prompts", "schedules", "jiandu"], ["permissions", "masking"], ["env", "clusters", "system"], ["config-share", "metrics"],
+        ["general", "notifications"], ["providers", "model-limits", "retry"], ["mcp", "plugins", "skills", "prompts", "schedules"],
+        ["jiandu"], ["permissions", "masking"], ["env", "clusters", "system"], ["config-share", "metrics"],
       ])
       expect(category?.options).toHaveLength(18)
       expect(category?.querySelector('option[value="workflows"]')).toBeNull()

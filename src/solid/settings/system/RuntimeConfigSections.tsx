@@ -317,7 +317,7 @@ export function ImageHookSettings(props: ConfigProps) {
     await props.saveSection({ hooks: { image_fallback: change } })
   })
   return (
-    <SystemSection title="Hooks">
+    <SystemSection hideHeading title={text("image_preflight_fallback_db10bcdd")}>
       <SettingToggle label={text("image_preflight_fallback_db10bcdd")}
         description={text("choose_how_to_handle_images_when_the_model_does_not_sup_91164dd4")} checked={state().enabled}
         disabled={action.busy()} onChange={(enabled) => { void apply(enabled, state().mode) }} />
