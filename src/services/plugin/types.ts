@@ -1,3 +1,4 @@
+import type { NpmSource, RegistryName } from "./npmSource"
 /**
  * Plugin system types
  *
@@ -84,6 +85,7 @@ export interface PluginSourceUrl {
 }
 
 export interface PluginSourceNpm {
+  registry?: RegistryName;
   type: "npm";
   package: string;
   version: string;
@@ -141,6 +143,7 @@ export interface OfficialPublisher {
   revoked: boolean
 }
 export interface PublisherPolicy {
+  npm_source?: NpmSource
   expected_revision: number
   publisher_mode: PublisherMode
   enforcement: "strict" | "off"
@@ -148,5 +151,6 @@ export interface PublisherPolicy {
   publishers: OfficialPublisher[]
 }
 export type PublisherPolicyChange =
+  | { type: "set_npm_source"; npm_source: NpmSource }
   | { type: "set_mode"; publisher_mode: PublisherMode }
   | { type: "revoke" | "trust"; publisher_id: string }

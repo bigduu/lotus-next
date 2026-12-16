@@ -5,6 +5,7 @@
  * parsed defensively (never trust the raw JSON shape), mirroring the
  * normalize* pattern in mcp/McpService.ts.
  */
+import { isRegistryName } from "./npmSource";
 import { apiClient, isApiError } from "../api";
 import type {
   InstalledPluginView,
@@ -53,7 +54,9 @@ const normalizeSource = (value: unknown): PluginSourceSpec => {
       return { type: "local_archive", path: record.path };
     }
     if (record.type === "npm" && nonemptyString(record.package) && nonemptyString(record.version)) {
-      return { type: "npm", package: record.package, version: record.version };
+      const registry = isRecord(record.bundle) ? record.bundle.registry : undefined;
+      return { type: "npm", package: record.package, version: record.version,
+        ...(isRegistryName(registry) ? { registry } : {}) };
     }
     if (record.type === "url" && typeof record.url === "string") {
       return {

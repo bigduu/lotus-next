@@ -1,3 +1,4 @@
+import { parseNpmSource, sameNpmSource } from "./npmSource"
 import { apiClient } from "../api"
 
 import type { OfficialPublisher, PublisherMode, PublisherPolicy, PublisherPolicyChange } from "./types"
@@ -14,6 +15,8 @@ function parsePolicy(value: unknown): PublisherPolicy {
     !["follow_defaults", "explicit"].includes(value.publisher_mode as string) ||
     !["strict", "off"].includes(value.enforcement as string) ||
     !nonnegativeInteger(value.custom_key_count) || !Array.isArray(value.publishers) || !value.publishers.length) return invalid()
+  const npm_source = parseNpmSource(value.npm_source)
+  if (value.npm_source !== undefined && !npm_source) return invalid()
   const ids = new Set<string>()
   const publishers = value.publishers.map((publisher): OfficialPublisher => {
     if (!record(publisher) || typeof publisher.id !== "string" || !/^[a-z0-9_-]{1,64}$/.test(publisher.id) ||
@@ -25,7 +28,7 @@ function parsePolicy(value: unknown): PublisherPolicy {
     return { id: publisher.id, trusted: publisher.trusted, revoked: publisher.revoked,
       key: { label: publisher.key.label, algorithm: "ed25519", public_key: publisher.key.public_key } }
   })
-  return { expected_revision: value.expected_revision, publisher_mode: value.publisher_mode as PublisherMode,
+  return { ...(npm_source ? { npm_source } : {}), expected_revision: value.expected_revision, publisher_mode: value.publisher_mode as PublisherMode,
     enforcement: value.enforcement as PublisherPolicy["enforcement"], custom_key_count: value.custom_key_count, publishers }
 }
 
@@ -38,6 +41,7 @@ export function publisherChangeConfirmed(reviewed: PublisherPolicy, change: Publ
   const actual = catalog(fresh)
   if (fresh.expected_revision <= reviewed.expected_revision || Object.keys(expected).length !== Object.keys(actual).length ||
     Object.entries(expected).some(([id, key]) => actual[id] !== key)) return false
+  if (change.type === "set_npm_source") return sameNpmSource(change.npm_source, fresh.npm_source)
   if (change.type === "set_mode") return fresh.publisher_mode === change.publisher_mode
   const publisher = fresh.publishers.find(({ id }) => id === change.publisher_id)
   return Boolean(publisher && (change.type === "revoke" ? publisher.revoked && !publisher.trusted : publisher.trusted && !publisher.revoked))
@@ -49,16 +53,20 @@ export const publisherPolicyService = {
   },
   async change(reviewed: PublisherPolicy, change: PublisherPolicyChange): Promise<void> {
     const policy = parsePolicy(reviewed)
-    if (!["set_mode", "revoke", "trust"].includes(change.type) ||
-      (change.type === "set_mode" && !["follow_defaults", "explicit"].includes(change.publisher_mode))) {
-      throw new Error("Invalid publisher policy change.")
+    let selected: PublisherPolicyChange
+    if (change.type === "set_npm_source") {
+      const npm_source = parseNpmSource(change.npm_source)
+      if (!policy.npm_source || !npm_source) throw new Error("Invalid npm source.")
+      selected = { type: change.type, npm_source }
+    } else if (change.type === "set_mode") {
+      if (!["follow_defaults", "explicit"].includes(change.publisher_mode)) throw new Error("Invalid publisher policy change.")
+      selected = { type: change.type, publisher_mode: change.publisher_mode }
+    } else {
+      if (!["revoke", "trust"].includes(change.type) || !policy.publishers.some(({ id }) => id === change.publisher_id)) {
+        throw new Error("Publisher is not in the reviewed catalog.")
+      }
+      selected = { type: change.type, publisher_id: change.publisher_id }
     }
-    if (change.type !== "set_mode" && !policy.publishers.some(({ id }) => id === change.publisher_id)) {
-      throw new Error("Publisher is not in the reviewed catalog.")
-    }
-    // Reconstruct the finite change rather than forwarding arbitrary wire keys.
-    const selected = change.type === "set_mode" ? { type: change.type, publisher_mode: change.publisher_mode } :
-      { type: change.type, publisher_id: change.publisher_id }
     await apiClient.post<unknown>("plugins/publishers", {
       expected_revision: policy.expected_revision, expected_publishers: catalog(policy), change: selected,
     })

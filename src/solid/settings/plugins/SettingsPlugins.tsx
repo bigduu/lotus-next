@@ -1,3 +1,4 @@
+import { npmLabel } from "./NpmSourcePicker"
 import { createUiText } from "../../shell/uiText"
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled } from "solid-js"
 import { Blocks, Plus, RefreshCw, RotateCw, Trash2 } from "@lucide/solid"
@@ -45,7 +46,7 @@ function sourceSummary(source: PluginSourceSpec, text: ReturnType<typeof createU
     case "local_archive":
       return text("local_archive_7e17d5f1", { v0: source.path })
     case "npm":
-      return `npm · ${source.package}@${source.version}`
+      return `${source.registry ? npmLabel(source.registry, text) : "npm"} · ${source.package}@${source.version}`
     case "url":
       return `URL · ${source.url}`
     default:
@@ -431,7 +432,7 @@ export function SettingsPlugins() {
     canReconnect={canReconnect()} onInstall={() => void installNovaApp()} onStart={() => void startNovaApp()} onReconnect={() => void reconnectNova()} />
 
   return (
-    <div class="space-y-4">
+    <div class="space-y-4 [overflow-anchor:none]">
       <PublisherTrustPanel disabled={loading() || operation() !== null} observedRevision={jiandu()?.trust_action?.expected_revision}
         onBegin={() => beginOperation("publisher-policy", false)} onEnd={finishOperation} />
       <div class="flex flex-wrap items-start justify-between gap-3">
