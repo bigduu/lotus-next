@@ -683,6 +683,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
   }
   const focusSessionNavigation = (target: "sidebar-navigation" | "sidebar-new-session") => {
     openSidebar()
+    // Sidebar owns initial drawer focus and preserves controls already focused
+    // inside it. Only desktop navigation and explicit shortcuts need a target.
+    if (target === "sidebar-navigation" && mobileSidebar()) return
     requestAnimationFrame(() => {
       if (chatPageVisible() && (desktopSidebar() || sidebarOpen())) {
         document.getElementById(target)?.focus({ preventScroll: true })
@@ -1029,7 +1032,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
     const returnFocus = settingsReturnFocus
     setSettingsOpen(false)
     requestAnimationFrame(() => {
-      if (settingsOpen()) return
+      if (settingsOpen() || (mobileSidebar() && sidebarOpen())) return
       const opener = returnFocus()
       if (opener?.isConnected && opener.getClientRects().length && !opener.closest('[inert]')
         && (desktopSidebar() || !opener.closest('[data-slot="sidebar"]'))) opener.focus({ preventScroll: true })
