@@ -6,12 +6,12 @@ import type { JianduSetupReport } from "../src/services/plugin/types.js"
 // published download, native executable, OS clipboard, or an external MCP host.
 const setup = (ready = false) => ({
   plugin_id: "jiandu", host: { os: "linux", arch: "x86_64", libc: "2.35", supported: true, reason: null as string | null },
-  release: { version: "0.3.2", manifest_url: "https://fixture.invalid/jiandu.tar.gz", sha256: "a".repeat(64) },
+  release: { version: "0.9.0", manifest_url: "https://registry.npmjs.org/@bigduu/jiandu-plugin/-/jiandu-plugin-0.9.0.tgz", sha256: "a".repeat(64) },
   trust: { trusted: true, reason: null as string | null }, install: { available: !ready, reason: ready ? "already_installed" : null },
-  installed: { state: ready ? "ready" : "missing", version: ready ? "0.3.2" : null, reason: null as string | null },
+  installed: { state: ready ? "ready" : "missing", version: ready ? "0.9.0" : null, reason: null as string | null },
   external_client: ready ? { command: "/fixture/jiandu/bin/linux/jiandu", args: ["--data-dir", "/fixture/custom memory"] } : null,
 })
-const plugin = { id: "jiandu", name: "Jiandu Memory Connector", version: "0.3.2", status: "installed", source: { type: "url", url: "https://fixture.invalid/jiandu.tar.gz" }, registered: {} }
+const plugin = { id: "jiandu", name: "Jiandu Memory Connector", version: "0.9.0", status: "installed", source: { type: "npm", package: "@bigduu/jiandu-plugin", version: "0.9.0" }, registered: {} }
 async function openPlugins(page: Page) {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
   const bounds = await settings.boundingBox()
@@ -88,6 +88,8 @@ test("Jiandu reviews publisher adoption, cancels without mutation and enables in
   await card.getByRole("button", { name: "信任 Jiandu 官方发布者" }).click()
   const dialog = page.getByRole("dialog", { name: "信任 Jiandu 官方发布者" })
   await expect(dialog).toContainText(publisherKey)
+  await expect(dialog).toContainText("npm · @bigduu/jiandu-plugin@0.9.0")
+  await expect(dialog).not.toContainText(".tgz")
   await expect(dialog).toContainText("运行 Bamboo 的电脑")
   await expect(dialog).toContainText("签名和哈希校验继续生效")
   await testInfo.attach(`jiandu-publisher-review-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
@@ -148,8 +150,9 @@ test("Jiandu reconciles an uncertain installation and copies the fresh same-host
   await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
   await openPlugins(page)
   const card = page.getByRole("article", { name: "Jiandu", exact: true })
-  await expect(card).toContainText("基础记忆已内置")
-  await expect(card).toContainText("不会向 Bamboo 添加第二个记忆连接")
+  await expect(card).toContainText("Bamboo 通过 Jiandu")
+  await expect(card).toContainText("自动验证插件签名")
+  await expect(card).toContainText("npm · v0.9.0")
   await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeEnabled()
   await testInfo.attach(`jiandu-discover-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
   await card.getByRole("button", { name: "安装 Jiandu 连接器" }).click()
@@ -180,7 +183,7 @@ for (const state of ["legacy", "unsupported", "untrusted", "unverified", "instal
     report.install.available = false
     if (state === "unsupported") report.host = { ...report.host, supported: false, reason: "unsupported_host" }
     if (state === "untrusted") report.trust = { trusted: false, reason: "publisher_not_trusted" }
-    if (state === "unverified" || state === "installing") report.installed = { state, version: "0.3.2", reason: state === "installing" ? "incomplete_install" : "invalid_managed_files" }
+    if (state === "unverified" || state === "installing") report.installed = { state, version: "0.9.0", reason: state === "installing" ? "incomplete_install" : "invalid_managed_files" }
     const posts: string[] = []
     await page.route("**/api/v1/plugins**", async (route) => {
       if (route.request().method() !== "GET") posts.push(route.request().url())
@@ -191,7 +194,7 @@ for (const state of ["legacy", "unsupported", "untrusted", "unverified", "instal
     await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
     await openPlugins(page)
     const card = page.getByRole("article", { name: "Jiandu", exact: true })
-    await expect(card).toContainText("基础记忆已内置")
+    await expect(card).toContainText("Bamboo 通过 Jiandu")
     const messages: Record<string, string> = { legacy: "请先更新服务", unsupported: "不支持此连接器版本", untrusted: "尚未信任", unverified: "尚未通过验证", installing: "安装尚未完成" }
     await expect(card).toContainText(messages[state])
     await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeDisabled()

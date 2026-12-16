@@ -31,7 +31,8 @@ async function mount() {
 }
 const apply = (change: PublisherPolicyChange) => {
   policy.expected_revision += 1
-  if (change.type === "set_mode") policy.publisher_mode = change.publisher_mode
+  if (change.type === "set_npm_source") policy.npm_source = change.npm_source
+  else if (change.type === "set_mode") policy.publisher_mode = change.publisher_mode
   else {
     const publisher = policy.publishers.find(({ id }) => id === change.publisher_id)!
     publisher.trusted = change.type === "trust"

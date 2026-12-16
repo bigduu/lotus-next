@@ -11,6 +11,7 @@ export type {
   PluginListResponse,
   PluginSourceLocalArchive,
   PluginSourceLocalDir,
+  PluginSourceNpm,
   PluginSourceSpec,
   PluginSourceUrl,
   PluginStatus,

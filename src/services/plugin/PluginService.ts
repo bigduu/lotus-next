@@ -5,6 +5,7 @@
  * parsed defensively (never trust the raw JSON shape), mirroring the
  * normalize* pattern in mcp/McpService.ts.
  */
+import { isRegistryName } from "./npmSource";
 import { apiClient, isApiError } from "../api";
 import type {
   InstalledPluginView,
@@ -52,6 +53,11 @@ const normalizeSource = (value: unknown): PluginSourceSpec => {
     if (record.type === "local_archive" && typeof record.path === "string") {
       return { type: "local_archive", path: record.path };
     }
+    if (record.type === "npm" && nonemptyString(record.package) && nonemptyString(record.version)) {
+      const registry = isRecord(record.bundle) ? record.bundle.registry : undefined;
+      return { type: "npm", package: record.package, version: record.version,
+        ...(isRegistryName(registry) ? { registry } : {}) };
+    }
     if (record.type === "url" && typeof record.url === "string") {
       return {
         type: "url",
@@ -81,9 +87,12 @@ const absoluteHostPath = (value: unknown, os: string): value is string =>
   nonemptyString(value) && !value.includes("\0") && !value.includes("\r") && !value.includes("\n") &&
   (os === "windows" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(value) : value.startsWith("/"));
 
+const validNpmVersion = (version: unknown) => version == null || (typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version));
+
 const parseJianduSetup = (value: unknown): JianduSetupReport => {
   const invalid = () => { throw new Error("Jiandu setup could not be verified."); };
   if (!isRecord(value) || value.plugin_id !== "jiandu") return invalid();
+  if (!validNpmVersion(value.npm_version)) return invalid();
   const { host, release, trust, install, installed, external_client: client } = value;
   if (!isRecord(host) || !nonemptyString(host.os) || !nonemptyString(host.arch) ||
     !nullableString(host.libc) || typeof host.supported !== "boolean" || !nullableString(host.reason) ||
@@ -120,6 +129,7 @@ const parseJianduSetup = (value: unknown): JianduSetupReport => {
 const parseNovaAppSetup = (value: unknown): NovaAppSetupReport => {
   const invalid = () => { throw new Error("Nova app setup could not be verified."); };
   if (!isRecord(value) || value.plugin_id !== "nova") return invalid();
+  if (!validNpmVersion(value.npm_version)) return invalid();
   const { host, connector, capability, app, install, artifact, desktop_server_id: desktopId } = value;
   if (!isRecord(host) || !nonemptyString(host.os) || !nonemptyString(host.arch) ||
     typeof host.supported !== "boolean" || !nullableString(host.reason) ||

@@ -15,6 +15,7 @@ import {
 export type PluginFormMode = "install" | "update"
 
 const SOURCE_KINDS = [
+  { value: "npm", label: "npm" },
   { value: "url", label: "URL" },
   { value: "local_dir", label: "local_directory_aeb65d05" },
   { value: "local_archive", label: "local_archive_b6a1a973" },
@@ -50,6 +51,7 @@ export function PluginFormDialog(props: {
 }) {
   const uiText = createUiText()
   const [kind, setKind] = createSignal<SourceKind>("url")
+  const [npmSpec, setNpmSpec] = createSignal("")
   const [url, setUrl] = createSignal("")
   const [sha256, setSha256] = createSignal("")
   const [path, setPath] = createSignal("")
@@ -64,6 +66,7 @@ export function PluginFormDialog(props: {
     if (!scope) return
     const src = scope.source
     setKind(src?.type ?? "url")
+    setNpmSpec(src?.type === "npm" ? `${src.package}@${src.version}` : "")
     setUrl(src?.type === "url" ? src.url : "")
     setSha256(src?.type === "url" ? (src.sha256 ?? "") : "")
     setPath(src && (src.type === "local_dir" || src.type === "local_archive") ? src.path : "")
@@ -72,6 +75,10 @@ export function PluginFormDialog(props: {
   })
 
   const validate = (): string | null => {
+    if (kind() === "npm") {
+      return /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*@\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?(?:\+[0-9a-zA-Z.-]+)?$/.test(npmSpec().trim())
+        ? null : uiText("plugin_npm_invalid")
+    }
     if (kind() === "url") {
       if (!url().trim()) return uiText("url_is_required_b0a85a80")
       try {
@@ -86,6 +93,11 @@ export function PluginFormDialog(props: {
   }
 
   const buildSource = (): PluginSourceSpec => {
+    if (kind() === "npm") {
+      const spec = npmSpec().trim()
+      const separator = spec.lastIndexOf("@")
+      return { type: "npm", package: spec.slice(0, separator), version: spec.slice(separator + 1) }
+    }
     if (kind() === "url") {
       return {
         type: "url",
@@ -136,7 +148,7 @@ export function PluginFormDialog(props: {
         <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           <div>
             <div class="mb-1 text-xs text-muted-foreground">{uiText("source_type_38e1e77b")}</div>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2">
               <For each={SOURCE_KINDS}>{(k) => (
                 <Button
                   type="button"
@@ -145,13 +157,18 @@ export function PluginFormDialog(props: {
                   class="flex-1"
                   onClick={() => setKind(k.value)}
                 >
-                  {k.value === "url" ? k.label : uiText(k.label)}
+                  {k.value === "url" || k.value === "npm" ? k.label : uiText(k.label)}
                 </Button>
               )}</For>
             </div>
           </div>
 
-          {kind() === "url" ? (
+          {kind() === "npm" ? (
+            <Field label={uiText("plugin_npm_spec")}>
+              <Input autocomplete="off" placeholder="@scope/plugin@1.2.3" value={npmSpec()}
+                onInput={(event) => setNpmSpec(event.currentTarget.value)} />
+            </Field>
+          ) : kind() === "url" ? (
             <>
               <Field label="URL">
                 <Input
