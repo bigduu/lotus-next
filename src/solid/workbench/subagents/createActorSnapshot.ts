@@ -300,5 +300,11 @@ export function createActorSnapshot(
     const { rootId, snapshot, error } = visible()
     return !!rootId && (!!snapshot || !error)
   }
-  return { state: visible, authorizedActor, refresh, showRefresh }
+  // The last usable tree can outlive its subscription or a failed read.
+  // Preserve continuity during ordinary polling only, never across a retry.
+  const motionReady = createMemo<boolean>(previous => {
+    const { snapshot, loading, error, gapReason } = visible()
+    return Boolean(active() && snapshot && snapshot === snapshotRef && !error && !gapReason && (!loading || previous))
+  })
+  return { state: visible, authorizedActor, refresh, showRefresh, motionReady }
 }

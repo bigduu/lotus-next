@@ -10,6 +10,7 @@ import type { WorkView } from "@services/tickets/types"
 import type { sessionGoal } from "./status/goalStatusLabel"
 import { createUiLocale, createUiText } from "../shell/uiText"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
+import { createStatusMotion } from "../ui/statusMotion"
 import { revealPanel } from "../ui/panelMotion"
 import { agentProgress, progressLabel, taskProgress, type ConversationProgress } from "./conversationProgress"
 import { ConversationActivity, type ConversationActivityProps } from "./ConversationActivity"
@@ -21,6 +22,7 @@ type OpenDestination = (tab: Destination, event: MouseEvent, id?: string) => voi
 
 function ProgressItem(props: {
   target: "task-dag" | "subagents"
+  motionReady?: boolean
   progress: ConversationProgress
   unconfirmed: boolean
   open: boolean
@@ -37,6 +39,13 @@ function ProgressItem(props: {
     const warning = rows.find(row => row.status === "error" || row.status === "blocked")
     const item = warning ?? rows.find(row => row.status === "running" || row.status === "in_progress")
     return item && { warning: Boolean(warning), label: text(progressLabel[item.status]) }
+  })
+  const finished = () => !props.unconfirmed && props.progress.total > 0 && props.progress.completed === props.progress.total
+  const bindStatus = createStatusMotion(() => {
+    if (props.unconfirmed || props.motionReady === false) return
+    if (finished()) return "done"
+    const activity = activityStatus()
+    return activity && !activity.warning ? "running" : "waiting"
   })
   const title = () => text(tasks ? "session_task_dag_title" : "conversation_agents")
   const toggle = () => text(expanded() ? "collapse_afd4b783" : "expand_00bd3960") + " · " + title()
@@ -59,11 +68,19 @@ function ProgressItem(props: {
           <span class="progress-count">{props.progress.total} <CircleHelp aria-hidden="true" /><span>{text("plugin_connection_unknown")}</span></span>
         }>
           <span class="progress-count">{props.progress.completed} / {props.progress.total}</span>
-          <Show when={activityStatus()}>{activity =>
-            <Show when={activity().warning} fallback={<span class="activity-pulse" aria-hidden="true" />}>
-              <AlertCircle class="text-destructive" aria-hidden="true" />
-            </Show>
-          }</Show>
+          <Show when={props.motionReady !== false}>
+            <span class="progress-track" aria-hidden="true" data-complete={finished() ? "" : undefined}>
+              <span style={{ transform: `scaleX(${props.progress.completed / Math.max(1, props.progress.total)})` }} />
+            </span>
+          </Show>
+          <span ref={bindStatus} class="progress-symbol" aria-hidden="true">
+            <Show when={finished()}><Check class="text-green-700 dark:text-green-400" /></Show>
+            <Show when={activityStatus()}>{activity =>
+              <Show when={activity().warning} fallback={<span class="activity-pulse" aria-hidden="true" />}>
+                <AlertCircle class="text-destructive" aria-hidden="true" />
+              </Show>
+            }</Show>
+          </span>
         </Show>
       </button>
       <Show when={canPreview()}>
@@ -110,6 +127,7 @@ export function ConversationWork(props: ConversationActivityProps & {
   agents: number
   snapshot: ActorSubtreeSnapshot | null
   agentsUnconfirmed: boolean
+  agentsMotionReady: boolean
   goal: ReturnType<typeof sessionGoal>
   work?: WorkView
   selectedWork?: string | null
@@ -145,7 +163,7 @@ export function ConversationWork(props: ConversationActivityProps & {
               open={props.activeTab === "task-dag"} onOpen={props.onOpen} />
           </Show>
           <Show when={agents().total}>
-            <ProgressItem target="subagents" progress={agents()} unconfirmed={!props.snapshot || props.agentsUnconfirmed || props.unconfirmed}
+            <ProgressItem target="subagents" progress={agents()} motionReady={props.agentsMotionReady} unconfirmed={!props.snapshot || props.agentsUnconfirmed || props.unconfirmed}
               open={props.activeTab === "subagents"} onOpen={props.onOpen} />
           </Show>
         </div>
