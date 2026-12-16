@@ -1976,7 +1976,9 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           }}>
           <Show when={sessionDrop.active() || imageDropActive()}>
             <div class="pointer-events-none absolute inset-0 z-[60] m-3 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">
-              {text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")}
+              <span class="chat-arrival rounded-lg bg-background px-3 py-2 shadow-sm">
+                {text(sessionDrop.active() ? "drop_to_open_session" : "drop_to_add_images_6ccb05f2")}
+              </span>
             </div>
           </Show>
           <Show when={focused()}>

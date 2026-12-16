@@ -1,5 +1,7 @@
 import { ArrowUp, BookText, ChevronDown, Ellipsis, FolderOpen, History, LayoutGrid, Lightbulb, LoaderCircle, Paperclip, Play, Plus, Repeat2, Square, Target, X } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, onSettled, Show, untrack } from "solid-js"
+import { canAnimateFeedback, motionTiming } from "@shared/theme/motion"
+import type { Attachment } from "@shared/store/appStore/slices/inputStateSlice"
 import { appStore } from "@shared/store/appStore/state"
 import { newSessionPermissionStore } from "@shared/store/newSessionPermissionState"
 import { createDraftCompletionRequest } from "@services/chat/draftCompletion"
@@ -215,9 +217,28 @@ export function ComposerPanel(props: {
   let active = false
   // Match the text owner even when the sidebar opens a fresh task over a chat with images.
   const imageDraft = createMemo(() => inputs()[draftKey()]?.attachments)
-  const attachments = createMemo(() => (imageDraft() ?? []).map((item) => ({
-    ...item, url: 'data:' + item.type + ';base64,' + item.base64,
-  })))
+  // Reuse the preview and its DOM node across edits. Identical files can share an id.
+  const previews = new WeakMap<Attachment, ChatImageAttachment>()
+  const arriving = new WeakSet<ChatImageAttachment>()
+  const attachments = createMemo(() => (imageDraft() ?? []).map(item => {
+    let preview = previews.get(item)
+    if (!preview) {
+      preview = { ...item, url: `data:${item.type};base64,${item.base64}` }
+      previews.set(item, preview)
+    }
+    return preview
+  }))
+  const revealPreview = (image: HTMLImageElement, attachment: ChatImageAttachment) => {
+    if (!arriving.delete(attachment)) return
+    onSettled(() => {
+      if (props.pageVisible === false || !canAnimateFeedback(image)) return
+      const animation = image.animate([
+        { opacity: .55, transform: "scale(.9)" },
+        { opacity: 1, transform: "scale(1)" },
+      ], motionTiming(image))
+      return () => animation.cancel()
+    })
+  }
   const hasDraft = () => Boolean(value().trim() || attachments().length)
   const unsaved = (key: string) => {
     const draft = inputs()[key]
@@ -293,11 +314,6 @@ export function ComposerPanel(props: {
   const submissionPending = () => submitting() || props.chat.submissionPending || queue.busy || commands.busy
     || models.busy || (props.semantic && props.ingress.busy)
   let filePicker!: HTMLInputElement
-  const changeAttachments = (change: (current: ChatImageAttachment[]) => ChatImageAttachment[]) => {
-    const key = draftKey()
-    appStore.getState().setAttachments(key, change(attachments()).map(({ id, name, base64, size, type }) =>
-      ({ id, name, base64, size, type })))
-  }
   const focusSnapshots = new Map<string, { current: ComposerFocusSnapshot }>()
   const draftIdentity = createMemo<DraftIdentity>(() => ({ key: draftKey() }), {
     equals: (previous, next) => previous?.key === next.key,
@@ -353,11 +369,21 @@ export function ComposerPanel(props: {
 
   const addFiles = async (files: FileList | File[]) => {
     const identity = draftIdentity()
+    const epoch = props.draftEpoch
     const images = Array.from(files).filter((file) => file.type.startsWith("image/"))
     if (!images.length) return
     try {
       const converted = await Promise.all(images.map(fileToAttachment))
-      if (draftIdentity() === identity) changeAttachments((current) => [...current, ...converted])
+      if (draftIdentity() !== identity || (!identity.key && epoch !== props.draftEpoch)) return
+      const additions = converted.map((preview, index) => {
+        const { id, name, base64, size, type } = preview
+        const item = { id, name, base64, size, type }
+        previews.set(item, preview)
+        if (index < 4) arriving.add(preview)
+        return item
+      })
+      const store = appStore.getState()
+      store.setAttachments(identity.key, [...store.getInputState(identity.key).attachments, ...additions])
     } catch (error) {
       console.error("[solid-composer] Could not attach image:", error)
     }
@@ -723,11 +749,13 @@ export function ComposerPanel(props: {
               <div class="relative">
                 <button type="button" onClick={() => props.onPreviewImage(attachment.url)}
                   class="overflow-hidden rounded-lg border">
-                  <img class="size-16 object-cover" src={attachment.url} alt={attachment.name} />
+                  <img ref={element => revealPreview(element, attachment)}
+                    class="size-16 object-cover" src={attachment.url} alt={attachment.name} />
                 </button>
                 <button type="button" aria-label={text("remove_image_86d72aab")}
                   class="absolute right-0 top-0 rounded-full bg-background p-1"
-                  onClick={() => changeAttachments((current) => current.filter((item) => item !== attachment))}>
+                  onClick={() => appStore.getState().setAttachments(draftKey(),
+                    (imageDraft() ?? []).filter(item => previews.get(item) !== attachment))}>
                   <X class="size-3.5" />
                 </button>
               </div>
