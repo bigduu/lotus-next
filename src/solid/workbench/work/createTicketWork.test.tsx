@@ -123,6 +123,9 @@ it.each<[string, Partial<Assignment>, string]>([
   ["admitted receipt", { state: "admitted" }, "已受理"],
   ["missing running receipt", { state: "running", runtime: null }, "执行会话信息尚未确认。"],
   ["missing Run identity", { state: "running", runtime: { session_id: "worker-A", run_id: " " } }, "执行会话信息尚未确认。"],
+  ["unknown assignment state", { state: "future" as Assignment["state"] }, "执行会话信息尚未确认。"],
+  ["malformed Run identity", { state: "running", runtime: { session_id: "worker-A", run_id: 4 as unknown as string } }, "执行会话信息尚未确认。"],
+  ["malformed Session identity", { state: "admitted", runtime: { session_id: 4 as unknown as string, run_id: "ok" } }, "执行会话信息尚未确认。"],
   ["pending intent even with receipt fields", { state: "dispatch_pending" }, "等待派发确认"],
   ["unknown outcome", { state: "outcome_unknown" }, "结果尚未确认"],
   ["stop requested", { state: "cancelling" }, "已请求停止"],
@@ -139,6 +142,12 @@ it.each<[string, Partial<Assignment>, string]>([
   expect(title.parentElement!.querySelector("span")?.textContent).toBe(label)
   expect(title.parentElement!.textContent).not.toContain("执行中")
   expect(container.textContent).toContain("最近快照中的执行状态")
+  const card = container.querySelector('[data-testid="ticket-work-A"]')!
+  if (label === "执行会话信息尚未确认。" || assignment.state === "dispatch_pending") {
+    expect(card.textContent).not.toContain("Worker 执行会话")
+  } else {
+    expect(card.textContent).toContain("Worker 执行会话")
+  }
   expect(ticketClient.respond).not.toHaveBeenCalled()
 })
 

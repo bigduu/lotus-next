@@ -82,10 +82,10 @@ it("preserves unconfirmed failure and old-backend unsupported without another re
 })
 it("pages owner Root summaries without treating index metadata as a management grant", async () => {
   vi.mocked(agentClient.listSessions).mockResolvedValue({ sessions: [
-    { id: "root-a", kind: "root", title: "A", model: "target-model", is_running: true, project_id: "p1", last_run_status: "running", messages: "private" },
+    { id: "root-a", kind: "root", title: "A", model: "target-model", is_running: true, project_id: "p1", last_run_status: "running", worker_origin: "supervisor", messages: "private" },
     { id: "bamboo-default-supervisor", kind: "root", title: "Supervisor" }, { id: "child", kind: "child" },
   ], total: 120, offset: 0, limit: 100, next_offset: 100 } as never)
-  expect(await managedSessionsClient.candidates()).toEqual({ sessions: [{ session_id: "root-a", title: "A", project_id: "p1", model: "target-model", is_running: true, last_run_status: "running" }], nextOffset: 100 })
+  expect(await managedSessionsClient.candidates()).toEqual({ sessions: [{ session_id: "root-a", title: "A", project_id: "p1", model: "target-model", is_running: true, last_run_status: "running", worker: true }], nextOffset: 100 })
   expect(agentClient.listSessions).toHaveBeenCalledExactlyOnceWith({ kind: "root", limit: 100, offset: 0 })
 })
 
@@ -94,12 +94,13 @@ it("uses only exact canonical session detail as a best-effort title", async () =
   const detail = (i: number) => {
     const target = links[i]!.current_user_target!
     return { session: { id: target.session_id, created_at: target.created_at, kind: target.kind, root_session_id: target.root_session_id,
-      parent_session_id: target.parent_session_id, project_id: target.project_id, title: i ? "Child title" : "Root title", model: "display-model", is_running: false } }
+      parent_session_id: target.parent_session_id, project_id: target.project_id, worker_origin: "project_manager", title: i ? "Child title" : "Root title", model: "display-model", is_running: false } }
   }
   vi.mocked(apiClient.get).mockImplementation(async (path) => path.endsWith("root-a") ? detail(0) : detail(1))
   const signal = new AbortController().signal
   const summaries = await managedSessionsClient.describe(links, signal)
   expect(summaries.map((summary) => [summary.session_id, summary.title])).toEqual([["root-a", "Root title"], ["child-a", "Child title"]])
+  expect(summaries.map(summary => summary.worker)).toEqual([true, undefined])
   expect(summaries[0]?.observedTarget).toEqual(links[0]?.current_user_target)
   expect(apiClient.get).toHaveBeenCalledWith("sessions/root-a", { signal, cache: "no-store" })
   expect(apiClient.putOnce).not.toHaveBeenCalled()

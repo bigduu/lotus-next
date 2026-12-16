@@ -104,6 +104,7 @@ function SessionLabel(props: { row: Row }) {
   return <div class="min-w-0 flex-1 [overflow-wrap:anywhere]">
     <p class="text-sm font-medium">{props.row.summary?.title || props.row.session_id}</p>
     <p class="text-xs text-muted-foreground">{text(statusKeys[props.row.status])}{props.row.link?.kind ? ` · ${props.row.link.kind === "root" ? "Root" : "Child"}` : ""}
+      <Show when={props.row.summary?.worker}> · {text("session_worker_role")}</Show>
       {progress() ? ` · ${text("supervisor_sessions_progress", { progress: progress() })}` : ""}</p>
     <Show when={props.row.summary?.model}>{(model) => <p class="text-xs text-muted-foreground">{text("supervisor_sessions_model", { model: model() })}</p>}</Show>
   </div>

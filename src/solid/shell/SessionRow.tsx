@@ -1,7 +1,7 @@
 import { AlertCircle, Check, ShieldQuestionMark, Copy, List, MessageSquare, MoreHorizontal, Pencil, Pin, PinOff, RotateCcw, Sparkles, Trash2 } from "@lucide/solid"
 import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
-import type { ChatItem } from "@shared/types/chatMessages"
+import { hasWorkerOrigin, type ChatItem } from "@shared/types/chatMessages"
 import { sessionRunTitle } from "@/lib/sessionRunTitle"
 import { cn } from "@/lib/utils"
 import type { CheckoutMergeState } from "@/lib/worktreeMergeState"
@@ -233,6 +233,9 @@ export function SessionRow(props: {
           <span class="min-w-0 flex-1">
             <span class="flex items-center gap-1.5">
               <span ref={animateTitle} data-session-title="" class="flex-1 truncate">{runTitle()?.name || props.chat.title || text("new_session_c57c30bc")}</span>
+              <Show when={hasWorkerOrigin(props.chat.kind, props.chat.parentSessionId, props.chat.workerOrigin)}>
+                <span class="shrink-0 rounded border px-1 text-xs font-medium">{text("session_worker_role")}</span>
+              </Show>
               <Show when={runTitle()}>{(run) => (
                 <time datetime={run().datetime} class="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">{run().clock}</time>
               )}</Show>

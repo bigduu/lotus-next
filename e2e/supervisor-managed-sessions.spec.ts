@@ -146,7 +146,11 @@ test("opening a cached Work session shows the reasoning effort from its detail",
   // Project session can have the same title as a ticket execution.
   const ordinary = { ...root, id: "project-chat", root_session_id: "project-chat", title: "Cached Work",
     project_id: target.project_id, subagent_count: 0 }
-  const ordinaryTarget = { ...target, session_id: ordinary.id, kind: "root", root_session_id: ordinary.id, parent_session_id: null }
+  const delegated = { ...ordinary, id: "project-delegated", root_session_id: "project-delegated", worker_origin: "project_manager" }
+  const projectRows = [ordinary, delegated].map(session => {
+    const identity = { session_id: session.id, kind: "root", root_session_id: session.id, parent_session_id: null }
+    return { ...directory.sessions[0], ...identity, current_user_target: { ...target, ...identity } }
+  })
   const work = { ...root, id, kind: "child", parent_session_id: supervisor.session_id, spawn_depth: 1,
     title: "Cached Work", model: "fixture-work-model", project_id: target.project_id, subagent_count: 0, subagent_type: "worker",
     updated_at: "2026-10-27T00:01:01Z" }
@@ -164,7 +168,7 @@ test("opening a cached Work session shows the reasoning effort from its detail",
       const children = url.searchParams.get("kind") === "child"
       if (children) childListReads += 1
       // The list stays stale even when it is reloaded after the detail read.
-      return route.fulfill({ json: { sessions: children ? [work] : [root, ordinary], total: children ? 1 : 2, limit: 100, offset: 0 } })
+      return route.fulfill({ json: { sessions: children ? [work] : [root, ordinary, delegated], total: children ? 1 : 3, limit: 100, offset: 0 } })
     }
     if (path === `/api/v1/sessions/${id}` && request.method() === "GET") {
       detailReads += 1
@@ -173,11 +177,9 @@ test("opening a cached Work session shows the reasoning effort from its detail",
     if (path === `/api/v1/task/${supervisor.session_id}`) return route.fulfill({ json: { session_id: supervisor.session_id, items: [] } })
     if (path === `/api/v1/sessions/${supervisor.session_id}`) return route.fulfill({ json: { session: root } })
     if (path === `/api/v1/sessions/${ordinary.id}`) return route.fulfill({ json: { session: ordinary } })
+    if (path === `/api/v1/sessions/${delegated.id}`) return route.fulfill({ json: { session: delegated } })
     if (path === "/api/v1/supervisor/default/sessions") return route.fulfill({ json: {
-      ...directory, sessions: [...directory.sessions, {
-        ...directory.sessions[0], session_id: ordinary.id, kind: "root", root_session_id: ordinary.id,
-        parent_session_id: null, current_user_target: ordinaryTarget,
-      }],
+      ...directory, sessions: [...directory.sessions, ...projectRows],
     } })
     if (path === `/api/v1/supervisor/default/sessions/${id}/history`) return route.fulfill({ json: {
       session_id: id, supervisor, current_user_target: target, history_snapshot_source: "durable", bound_token_usage: null, messages: [],
@@ -196,8 +198,12 @@ test("opening a cached Work session shows the reasoning effort from its detail",
   const ordinaryRow = panel.locator(`[data-managed-session="${ordinary.id}"]`)
   await expect(ordinaryRow).toContainText("Cached Work")
   await expect(ordinaryRow).not.toContainText("Worker")
+  const delegatedRow = panel.locator(`[data-managed-session="${delegated.id}"]`)
+  await expect(delegatedRow).toContainText("Cached Work")
+  await expect(delegatedRow).toContainText("Worker")
   const row = panel.locator(`[data-managed-session="${id}"]`)
   await expect(row).toContainText("Cached Work")
+  await expect(row).not.toContainText("Worker")
   const readsBeforeOpen = detailReads
   await row.getByRole("button", { name: "打开", exact: true }).click()
   await expect(page.getByRole("banner")).toContainText("Cached Work")
