@@ -5,14 +5,16 @@ import type { Cursor, ReadEnvelope, ScopeBinding, SnapshotRef, Submission, Ticke
 import type { SprintFilter } from "./sprints"
 
 export type BoardStage = "todo" | "doing" | "testing" | "done"
-export interface ProjectBoardTicket extends Work {
+export interface OwnerTicket extends Work {
   scope_id: string
   draft_brief?: { open_questions: string[] } | null
   contract: Work["contract"] & { allowed_tools?: string[] }
   required_new_files?: string[]
   expected_artifact_sha256?: string | null
-  depends_on: string[]
   paused?: boolean
+}
+export interface ProjectBoardTicket extends OwnerTicket {
+  depends_on: string[]
 }
 // Project context is an immutable backend-owned reference, not a second Work state.
 export interface ProjectBoardRow {
@@ -101,18 +103,33 @@ export interface BoardAssignment {
 }
 export interface BoardWorkView extends Omit<WorkView, "assignments"> {
   assignments: BoardAssignment[]
-  controls?: {
-    accept_requires_stopped_assignment: boolean
-    submission_id: string | null
-    assignment_id: string | null
-    process_stopped: boolean | null
-  }
 }
 
 export interface WorkAcceptanceRead {
   binding: ScopeBinding
   submission: Submission
   unsettledEffects: boolean
+  processStopped: boolean
+}
+
+export function submissionProof(ticket: OwnerTicket, binding: ScopeBinding | null,
+  view: Pick<WorkView, "controls" | "sections" | "ticket" | "submissions">): WorkAcceptanceRead | null {
+  const { controls, sections, ticket: inspected } = view
+  const submission = view.submissions.find((item) => item.id === ticket.current_submission)
+  // The active slot can already be clear while the source Assignment is still running.
+  if (!binding || !sections?.includes("controls") || !sections.includes("submissions")
+    || controls?.accept_requires_stopped_assignment !== true || typeof controls.process_stopped !== "boolean"
+    || inspected.id !== ticket.id || inspected.kind !== "work" || inspected.state !== "submitted" || inspected.archived || inspected.active_assignment !== null
+    || inspected.record_revision !== ticket.record_revision || inspected.generation !== ticket.generation
+    || inspected.contract_revision !== ticket.contract_revision || inspected.current_submission !== ticket.current_submission
+    || !submission || submission.stale !== false || submission.work_id !== ticket.id
+    || submission.generation !== ticket.generation || submission.contract_revision !== ticket.contract_revision
+    || controls.submission_id !== submission.id || !submission.assignment_id
+    || controls.assignment_id !== submission.assignment_id || !submission.effects
+    || typeof submission.effects !== "object" || Array.isArray(submission.effects)) return null
+  const unsettledEffects = Object.values(submission.effects).some((effect) =>
+    effect?.state !== "planned" && effect?.state !== "succeeded" && effect?.state !== "failed_before_effect")
+  return { binding, submission, unsettledEffects, processStopped: controls.process_stopped }
 }
 
 function validateSnapshot(actual: SnapshotRef, expected: SnapshotRef) {
@@ -125,7 +142,7 @@ function validateSnapshot(actual: SnapshotRef, expected: SnapshotRef) {
 function ownerBindingAt(scope: TicketScope, scopeId: string, snapshot: SnapshotRef): ScopeBinding | null {
   const binding = scope?.binding
   const observed = scope?.overview?.snapshot
-  if (scope?.available !== true || scope.readable !== true || scope.mutation_enabled !== true
+  if (scope?.available !== true || (scope.health !== undefined && scope.health !== "writable") || scope.readable !== true || scope.mutation_enabled !== true
     || !binding || !scopeId || binding.scope_id !== scopeId || !binding.supervisor_session_id
     || !Number.isSafeInteger(binding.binding_revision) || binding.binding_revision < 1
     || !observed || observed.commit !== snapshot.commit || observed.seq !== snapshot.seq
@@ -231,29 +248,15 @@ export const projectBoardClient = {
     }
     return { operationId: receipt.operation_id, committedSeq: receipt.committed_seq }
   },
-  async readAcceptance(ticket: ProjectBoardTicket, snapshot: SnapshotRef, signal: AbortSignal): Promise<WorkAcceptanceRead | null> {
+  async readAcceptance(ticket: OwnerTicket, snapshot: SnapshotRef, signal: AbortSignal): Promise<WorkAcceptanceRead | null> {
     if (ticket.kind !== "work" || ticket.state !== "submitted" || ticket.archived
       || ticket.active_assignment !== null || !ticket.current_submission) return null
     const [binding, view] = await Promise.all([
       projectBoardClient.acceptanceBinding(ticket.scope_id, snapshot, signal),
       projectBoardClient.inspect(ticket.id, snapshot, signal, ["submissions", "controls"]),
     ])
-    const { controls, sections, ticket: inspected } = view
-    const submission = view.submissions.find((item) => item.id === ticket.current_submission)
-    // The active slot can already be clear while the source Assignment is still running.
-    if (!binding || !sections?.includes("controls") || !sections.includes("submissions")
-      || controls?.accept_requires_stopped_assignment !== true || controls.process_stopped !== true
-      || inspected.kind !== "work" || inspected.state !== "submitted" || inspected.archived || inspected.active_assignment !== null
-      || inspected.record_revision !== ticket.record_revision || inspected.generation !== ticket.generation
-      || inspected.contract_revision !== ticket.contract_revision || inspected.current_submission !== ticket.current_submission
-      || !submission || submission.stale !== false || submission.work_id !== ticket.id
-      || submission.generation !== ticket.generation || submission.contract_revision !== ticket.contract_revision
-      || controls.submission_id !== submission.id || !submission.assignment_id
-      || controls.assignment_id !== submission.assignment_id || !submission.effects
-      || typeof submission.effects !== "object" || Array.isArray(submission.effects)) return null
-    const unsettledEffects = Object.values(submission.effects).some((effect) =>
-      effect?.state !== "planned" && effect?.state !== "succeeded" && effect?.state !== "failed_before_effect")
-    return { binding, submission, unsettledEffects }
+    const proof = submissionProof(ticket, binding, view)
+    return proof?.processStopped ? proof : null
   },
   async acceptSubmission(
     workId: string, submissionId: string, operationId: string, binding: ScopeBinding, snapshot: SnapshotRef,

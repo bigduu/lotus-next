@@ -28,6 +28,7 @@ export const workPriorities = ["low", "medium", "high", "critical"] as const
 export type WorkPriority = typeof workPriorities[number]
 
 export interface Work {
+  scope_id?: string
   id: string; kind: "work" | "goal" | "step"; state: WorkState; generation: number
   record_revision: number; contract_revision: number; updated_seq: number; archived: boolean
   priority?: WorkPriority
@@ -55,6 +56,13 @@ export interface Submission {
   effects?: Record<string, { state: "planned" | "started" | "succeeded" | "failed_before_effect" | "outcome_unknown" }>
 }
 export interface WorkView {
+  controls?: {
+    accept_requires_stopped_assignment: boolean
+    submission_id: string | null
+    assignment_id: string | null
+    process_stopped: boolean | null
+  }
+  ownerDecisions?: import("@services/scopedActions").ScopedAction[]
   ticket: Work; requests: PendingRequest[]; submissions: Submission[]
   assignments?: Assignment[]; sections?: ("assignments" | "requests" | "submissions" | "controls")[]
 }

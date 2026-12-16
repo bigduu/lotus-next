@@ -86,6 +86,8 @@ export interface ProjectWorkOwnerControlsProps {
   work: WorkIdentity & { contractRevision: number; currentSubmissionId: string | null; paused: boolean | null }
   owner: boolean
   acceptanceOnly?: boolean
+  embedded?: boolean
+  showAcceptance?: boolean
   capabilities: Record<WorkOwnerAction, ControlCapability>
   commands: Partial<Record<WorkOwnerAction, WorkCommandContext>>
   request: WorkRequestStatus

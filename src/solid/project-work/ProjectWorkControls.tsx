@@ -277,11 +277,13 @@ export function ProjectWorkOwnerControls(props: ProjectWorkOwnerControlsProps) {
     } : null)
   }
   return (
-    <section aria-labelledby={`${id}-title`} class="min-w-0 space-y-3 rounded-xl border bg-background p-4 text-sm" data-testid="project-work-owner-controls">
+    <section aria-labelledby={`${id}-title`} class={props.embedded ? "min-w-0 text-sm" : "min-w-0 space-y-3 rounded-xl border bg-background p-4 text-sm"} data-testid="project-work-owner-controls">
+      <div class={props.embedded ? "sr-only" : "contents"}>
       <h3 id={`${id}-title`} class="font-semibold">{copy().ownerControls}</h3>
       <p>{copy().actualState}: <strong data-testid="work-authoritative-state">{copy().states[props.work.state]}</strong>{
         !props.acceptanceOnly && (props.work.paused === true ? ` · ${copy().paused}` : props.work.paused === null ? ` · ${copy().pauseUnknown}` : "")
       }</p>
+      </div>
       <Show when={!props.acceptanceOnly}><p class="text-xs text-muted-foreground">{copy().actualStateHelp}</p></Show>
       <Show when={!props.owner}><p role="status">{copy().ownerRequired}</p></Show>
       <Show when={!props.acceptanceOnly}>
@@ -298,8 +300,8 @@ export function ProjectWorkOwnerControls(props: ProjectWorkOwnerControlsProps) {
         </div>
       </Show>
       <div class="min-w-0 space-y-2 border-t pt-3">
-        <Show when={!props.acceptanceOnly || props.work.state !== "accepted"}>
-          <Show when={props.acceptance}>{(current) => (
+        <Show when={props.showAcceptance !== false && (!props.acceptanceOnly || props.work.state !== "accepted")}>
+          <Show when={!props.embedded && props.acceptance}>{(current) => (
             <>
               <p class="break-all">{copy().submission}: {current().submissionId}</p>
               <p class="font-medium">{copy().evidence}</p>
@@ -312,7 +314,7 @@ export function ProjectWorkOwnerControls(props: ProjectWorkOwnerControlsProps) {
               </Show>
             </>
           )}</Show>
-          <p class="text-xs text-muted-foreground">{copy().userAcceptance}</p>
+          <Show when={!props.embedded}><p class="text-xs text-muted-foreground">{copy().userAcceptance}</p></Show>
           <Show when={!acceptanceSafe()}><p role="status" class="text-xs text-muted-foreground">{copy().completionGuard}</p></Show>
           <Show when={!props.acceptanceOnly && !props.capabilities.accept.available}>
             <p role="status" class="text-xs text-muted-foreground">{capabilityReason(props.capabilities.accept, copy().unsupported)}</p>

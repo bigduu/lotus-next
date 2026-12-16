@@ -23,7 +23,7 @@ import { ProjectSprintPanel } from "./ProjectSprintPanel"
 import { ProjectWorkOwnerControls, ProjectWorkPlanningControls, ProjectWorkQueryFields, WorkRequestFeedback, type ProjectWorkOwnerControlsProps, type ProjectWorkPlanningControlsProps } from "./ProjectWorkControls"
 import { ProjectWorkPlanningRead } from "./ProjectWorkPlanningRead"
 import { ProjectTicketActions } from "./ProjectTicketActions"
-import { ProjectWorkAcceptance } from "./ProjectWorkAcceptance"
+import { TicketSubmissionDecision } from "./TicketSubmissionDecision"
 import { projectWorkControlsCopy } from "./projectWorkControlsCopy"
 import { ContextRevision, WorkDetails, type OpenWorkSession } from "./WorkDetails"
 
@@ -564,7 +564,7 @@ export function ProjectWorkBoard(props: ProjectWorkBoardProps) {
             </>
           )}</Show>
           <Show when={acceptanceTarget()} keyed>{(_workId) => (
-            <ProjectWorkAcceptance ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}
+            <TicketSubmissionDecision ticket={selected()!.ticket} snapshot={page()!.snapshot} boardBusy={board.busy()}
               canReject={page()?.ticket_owner_actions_v1 === true && actions().includes("reject")}
               canAccept={legacy() || actions().includes("accept")} onRefresh={refreshAfterCommand()} />
           )}</Show>

@@ -23,7 +23,8 @@ test("Supervisor floating overview opens focused Work details and preserves draf
   const scopeOverview = { snapshot: stamp, index_seq: 10, coverage: "authoritative_scope", truncated: false, omitted_count: 0, next_cursor: null,
     data: { ticket_count: 3, work_count: 3, states: { blocked: 2, accepted: 1 }, open_questions: 1, open_approvals: 1, needs_acceptance: 0 } }
   const snapshot: TicketSnapshot = { snapshot: stamp, views, complete: true, scope: {
-    available: true, mutation_enabled: true, dispatch_enabled: true, health: "writable",
+    available: true, readable: true, can_initialize: false, initialization: null,
+    availability: { kind: "ready", reason_code: "scope_ready" }, mutation_enabled: true, dispatch_enabled: true, health: "writable",
     binding: { scope_id: "scope", supervisor_session_id: supervisor, binding_revision: 1 }, overview: scopeOverview,
     capabilities: { ticket_scope_v1: true, multi_pending_v1: true, precise_request_response_v1: true, message_references_v1: true, semantic_messages_v1: true },
   } }
@@ -86,10 +87,27 @@ test("Supervisor floating overview opens focused Work details and preserves draf
     else if (path === `/api/v1/history/${supervisor}`) await route.fulfill({ json: { session_id: supervisor, messages: history } })
     else if (path === `/api/v1/respond/${supervisor}/pending`) await route.fulfill({ json: { has_pending_question: false } })
     else if (path === "/api/v1/tickets/scope") await route.fulfill({ json: snapshot.scope })
-    else if (path === "/api/v1/tickets/search") await route.fulfill({ json: envelope(snapshot.views.map((v) => ({ id: v.ticket.id, kind: "work" }))) })
+    else if (path === "/api/v1/tickets/search") await route.fulfill({ json: envelope(snapshot.views.map((v) => ({ id: v.ticket.id, kind: "work", state: v.ticket.state }))) })
     else if (path === "/api/v1/tickets/inspect") {
-      expect(request.postDataJSON().sections).toEqual(["assignments", "requests", "submissions"])
-      await route.fulfill({ json: envelope(snapshot.views.filter((v) => request.postDataJSON().ids.includes(v.ticket.id))) })
+      const selected = snapshot.views.filter((v) => request.postDataJSON().ids.includes(v.ticket.id))
+      const current = selected[0].ticket.state === "submitted"
+      expect(request.postDataJSON().sections).toEqual(["assignments", "requests", "submissions", ...(current ? ["controls"] : [])])
+      const actions = ["accept", "reject"].map(action => ({ action, target_kind: "ticket", target_id: "A",
+        display: "报告A", revision: question.ticket.record_revision, responsible: "user", allowed: true, reason: null }))
+      await route.fulfill({ json: { ...envelope(selected), scoped_actions_v2: current ? { A: actions } : undefined } })
+    }
+    else if (path === "/api/v1/tickets/update") {
+      const command = request.postDataJSON()
+      decisions.push(command)
+      expect(command).toMatchObject({ binding: snapshot.scope.binding, expected_seq: stamp.seq, expected_epoch: 1,
+        operations: [{ op: "accept", work_id: "A", submission_id: "submission-A" }] })
+      stamp.seq++
+      stamp.commit = "accepted"
+      snapshot.scope.overview.index_seq = stamp.seq
+      question.ticket.state = "accepted"
+      question.ticket.accepted_submission = "submission-A"
+      snapshot.scope.overview.data.needs_acceptance = 0
+      await route.fulfill({ json: { operation_id: command.operation_id, committed_seq: stamp.seq, principal: "user:owner" } })
     }
     else if (path === "/api/v1/tickets/changes") await route.fulfill({ json: envelope([]) })
     else if (path === `/api/v1/tickets/artifacts/${hash}`) await route.fulfill({ body: "pub fn answer() -> u8 { 42 }\n", contentType: "text/plain" })
@@ -253,4 +271,25 @@ test("Supervisor floating overview opens focused Work details and preserves draf
   expect(decisions).toHaveLength(1)
   expect(observation.httpRequests.filter((request) => request.method === "POST"
     && /\/tickets\/(dispatch|update)$|\/execute\//.test(request.url))).toHaveLength(0)
+
+  Object.assign(question.ticket, { state: "submitted", active_assignment: null, current_submission: "submission-A", scope_id: "scope" })
+  Object.assign(question.assignments![0], { state: "submitted" })
+  question.sections!.push("controls")
+  question.controls = { accept_requires_stopped_assignment: true, process_stopped: true, submission_id: "submission-A", assignment_id: "assignment-A-current" }
+  question.submissions = [{ id: "submission-A", assignment_id: "assignment-A-current", work_id: "A", generation: 2,
+    contract_revision: 1, effects: {}, stale: false, artifacts: [{ uri: "report.txt", sha256: hash }], evidence: ["报告已提交"], updated_seq: stamp.seq + 1 }]
+  snapshot.scope.overview.data.needs_acceptance = 1
+  await refresh()
+  const card = overview.getByTestId("ticket-work-A")
+  const accept = card.getByRole("button", { name: "以用户身份验收" })
+  await expect(accept).toBeDisabled()
+  await card.getByRole("checkbox").check()
+  await expect(accept).toBeEnabled()
+  await accept.scrollIntoViewIfNeeded()
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath("supervisor-submission.png") })
+  await accept.click()
+  await expect(heading).toContainText("已验收")
+  await expect(accept).toHaveCount(0)
+  expect(decisions).toHaveLength(2)
 })

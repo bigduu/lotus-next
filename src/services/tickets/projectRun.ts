@@ -1,6 +1,6 @@
 import { apiClient } from "@services/api"
 import { uiText } from "@shared/i18n/text"
-import type { ProjectBoardTicket } from "./projectBoard"
+import type { OwnerTicket } from "./projectBoard"
 import type { ScopeBinding, SnapshotRef } from "./types"
 
 export interface RunTarget {
@@ -51,7 +51,7 @@ export function validOutputs(files: string[]) {
 
 export type Maintenance = "pause" | "resume" | "cancel" | "reopen"
 type Decision = { kind: "clarify"; resolution: string } | { kind: Maintenance; reason: string } | { kind: "outputs"; files: string[] } | { kind: "reject"; reason: string; submissionId: string }
-export async function updateTicket(ticket: ProjectBoardTicket, binding: ScopeBinding, snapshot: SnapshotRef,
+export async function updateTicket(ticket: OwnerTicket, binding: ScopeBinding, snapshot: SnapshotRef,
   decision: Decision, operationId: string) {
   if (ticket.kind !== "work" || ticket.archived || ticket.scope_id !== binding.scope_id) inconsistent()
   const operations: object[] = []
