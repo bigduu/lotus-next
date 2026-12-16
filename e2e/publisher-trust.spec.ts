@@ -4,14 +4,14 @@ import type { PublisherPolicy, PublisherPolicyChange } from "../src/services/plu
 
 // Built UI with fixture APIs. Backend CAS/migration/signature authority is
 // covered separately in Bamboo; this is not native installation evidence.
-const initial = (): PublisherPolicy => ({ expected_revision: 7, publisher_mode: "follow_defaults", enforcement: "strict", custom_key_count: 1,
+const initial = (): PublisherPolicy => ({ npm_source: { source: "auto" }, expected_revision: 7, publisher_mode: "follow_defaults", enforcement: "strict", custom_key_count: 1,
   publishers: [
     ["jiandu", "bba9d0e5553401125f939bc3d844e891706d579a611fea9215545771d5306676"],
     ["nova", "e3c429e1be50098b12c6f45737abf457189b668535875b5b3e2b4349be86ea59"],
     ["magpie", "47e971c39cd93adb18cff50e097cb387df49e9c4d33b0ed62f693eabbe7fc66e"],
   ].map(([id, key]) => ({ id: id!, key: { label: `${id} (bigduu official)`, algorithm: "ed25519", public_key: key! }, trusted: true, revoked: false })) })
 
-async function openPlugins(page: Page) {
+async function openPlugins(page: Page, expand: boolean) {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
   const bounds = await settings.boundingBox()
   if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? 0)) await page.getByRole("button", { name: "菜单", exact: true }).click()
@@ -20,7 +20,7 @@ async function openPlugins(page: Page) {
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("plugins")
   else await page.getByRole("button", { name: "插件", exact: true }).click()
-  await page.getByRole("button", { name: "发布者信任", exact: true }).click()
+  if (expand) await page.getByRole("button", { name: "发布者信任", exact: true }).click()
 }
 
 test.beforeEach(async ({ page }) => {
@@ -31,7 +31,7 @@ test.beforeEach(async ({ page }) => {
   })
 })
 
-async function fixture(page: Page) {
+async function fixture(page: Page, expand = true) {
   await installArtifactRuntime(page, standaloneScenario)
   const policy = initial()
   const posts: { path: string; body: { expected_revision: number; expected_publishers: Record<string, string>; change: PublisherPolicyChange } }[] = []
@@ -45,7 +45,8 @@ async function fixture(page: Page) {
       if (controls.conflict) return route.fulfill({ status: 409, json: { error: "fixture changed" } })
       const change = body.change as PublisherPolicyChange
       policy.expected_revision += 1
-      if (change.type === "set_mode") policy.publisher_mode = change.publisher_mode
+      if (change.type === "set_npm_source") policy.npm_source = change.npm_source
+      else if (change.type === "set_mode") policy.publisher_mode = change.publisher_mode
       else {
         const publisher = policy.publishers.find(({ id }) => id === change.publisher_id)!
         publisher.trusted = change.type === "trust"
@@ -58,7 +59,8 @@ async function fixture(page: Page) {
       const publisher = policy.publishers[0]!
       return route.fulfill({ json: {
         plugin_id: "jiandu", host: { os: "linux", arch: "x86_64", libc: "2.35", supported: true, reason: null },
-        release: { version: "0.3.2", manifest_url: "https://fixture.invalid/jiandu.tar.gz", sha256: "a".repeat(64) },
+        npm_version: "0.10.0",
+        release: { version: "0.10.0", manifest_url: "https://registry.npmjs.org/@bigduu/jiandu-plugin/-/jiandu-plugin-0.10.0.tgz", sha256: "a".repeat(64) },
         trust: { trusted: publisher.trusted, reason: publisher.trusted ? null : "publisher_not_trusted" },
         trust_action: { available: !publisher.trusted, reason: publisher.trusted ? "publisher_already_trusted" : null,
           expected_revision: policy.expected_revision, publisher: publisher.key },
@@ -71,7 +73,7 @@ async function fixture(page: Page) {
   })
   await page.route("**/api/v1/mcp/servers**", (route) => route.fulfill({ json: { servers: [] } }))
   await page.goto(standaloneScenario.entryUrl)
-  await openPlugins(page)
+  await openPlugins(page, expand)
   return { policy, posts, controls }
 }
 
@@ -135,4 +137,50 @@ test("a fresh policy observation reconciles an uncertain response without anothe
   await expect(panel).toContainText("已撤销")
   await expect(panel.getByRole("alert")).toHaveCount(0)
   expect(posts).toHaveLength(1)
+})
+
+test("plugin source can be pinned, customized and switched back to automatic", async ({ page }, testInfo) => {
+  const { posts } = await fixture(page, false)
+  const panel = page.getByRole("region", { name: "插件下载源" })
+  const source = panel.getByRole("combobox")
+  const save = panel.getByRole("button", { name: "保存", exact: true })
+  await expect(source).toHaveValue("auto")
+  await expect(source.getByRole("option", { name: "阿里云（npmmirror）", exact: true })).toHaveCount(1)
+  await expect(panel).toContainText("腾讯云和阿里云")
+  await expect(source).toBeInViewport({ ratio: 0.9 })
+  await expect(save).toBeDisabled()
+  await testInfo.attach("npm-sources", { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  for (const choice of ["tencent", "npm", "npmmirror", "custom", "auto"]) {
+    if (choice === "npmmirror") await source.selectOption({ label: "阿里云（npmmirror）" })
+    else await source.selectOption(choice)
+    if (choice === "custom") {
+      const url = panel.getByRole("textbox")
+      await url.fill("https://user:secret@host.invalid")
+      await expect(save).toBeDisabled()
+      await url.fill("https://registry.example.org/npm/")
+    }
+    await save.click()
+    await expect(save).toBeDisabled()
+    await expect(source).toBeEnabled()
+    await expect(source).toHaveValue(choice)
+    await expect(panel.getByRole("status")).toHaveText("已保存")
+    expect(posts.at(-1)?.body.change).toEqual({ type: "set_npm_source", npm_source: choice === "custom"
+      ? { source: choice, registry: "https://registry.example.org/npm" } : { source: choice } })
+  }
+  expect(posts.map((post) => post.body.expected_revision)).toEqual([7, 8, 9, 10, 11])
+})
+
+test("a conflicting source save restores the server selection without retrying", async ({ page }) => {
+  const { posts, controls, policy } = await fixture(page, false)
+  const panel = page.getByRole("region", { name: "插件下载源" })
+  await panel.getByRole("combobox").selectOption("tencent")
+  policy.expected_revision += 1
+  policy.npm_source = { source: "npm" }
+  controls.conflict = true
+  await panel.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(page.getByRole("alert").filter({ hasText: "策略在确认后已变化" })).toBeVisible()
+  await expect(panel.getByRole("combobox")).toHaveValue("npm")
+  await expect(panel.getByRole("status")).toBeEmpty()
+  expect(posts).toHaveLength(1)
+  expect(posts[0]!.body.expected_revision).toBe(7)
 })

@@ -265,3 +265,10 @@ describe("official Nova install rejection reasons", () => {
     expect(novaInstallReason(undefined)).toBeNull()
   })
 })
+
+it("displays only a known registry label from an installed npm receipt", async () => {
+  const spec = { type: "npm", package: "@bigduu/nova-plugin", version: "0.3.2" }
+  get.mockResolvedValue({ plugins: ["tencent", "https://private.invalid", undefined].map((registry, id) =>
+    ({ id: String(id), status: "installed", source: { ...spec, bundle: { registry } } })) })
+  expect((await service.listPlugins()).map((plugin) => plugin.source)).toEqual([{ ...spec, registry: "tencent" }, spec, spec])
+})

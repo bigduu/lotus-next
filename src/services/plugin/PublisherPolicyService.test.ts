@@ -34,3 +34,23 @@ describe("publisher policy authority", () => {
     expect(publisherChangeConfirmed(reviewed, { type: "trust", publisher_id: "jiandu" }, fresh)).toBe(false)
   })
 })
+
+describe("npm download preference", () => {
+  const reviewed = { ...policy(), npm_source: { source: "auto" } } as const
+  it("requires the reviewed server to support source selection and verifies the readback", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
+    const change = { type: "set_npm_source", npm_source: { source: "custom", registry: "https://example.org/npm" } } as const
+    await expect(publisherPolicyService.change(policy(), change)).rejects.toThrow()
+    expect(post).not.toHaveBeenCalled()
+    await publisherPolicyService.change(reviewed, change)
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/publishers", expect.objectContaining({ change }))
+    const after = { ...reviewed, expected_revision: 8 }
+    expect(publisherChangeConfirmed(reviewed, change, after)).toBe(false)
+    expect(publisherChangeConfirmed(reviewed, change, { ...after, npm_source: change.npm_source })).toBe(true)
+  })
+  it.each(["http://a.org", "https://user@a.org", "https://a.org?q=x", "https://a.org#x", "https:///a", "file:///tmp/a"])("rejects %s", async (registry) => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
+    await expect(publisherPolicyService.change(reviewed, { type: "set_npm_source", npm_source: { source: "custom", registry } })).rejects.toThrow()
+    expect(post).not.toHaveBeenCalled()
+  })
+})
