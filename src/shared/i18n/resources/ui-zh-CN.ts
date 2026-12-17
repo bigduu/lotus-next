@@ -1244,6 +1244,7 @@ export const uiZhCn = {
   "plugin_nova_setup_title": "仍需完成桌面设置",
   "plugin_nova_setup_macos": "macOS 上，此插件安装 CLI 与连接配置。请另外安装并运行 Nova.app；当前应用发布为开发构建。Windows 使用插件内的 MCP 服务。",
   "plugin_nova_setup_permissions": "macOS 上，请在系统设置中为 Nova 授予辅助功能与屏幕录制权限。此页面无法检查这些权限。",
+  "reply_output_limit": "回答已达到输出上限，可能不完整。你可以让助手继续。",
   "plugin_npm_source": "插件下载源",
   "plugin_npm_auto": "自动测速",
   "plugin_npm_official": "npm 官方源",

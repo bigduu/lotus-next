@@ -10,7 +10,7 @@ import { buildDisplayItems, buildLiveItems, buildRenderItems, renderItemKey } fr
 
 vi.mock("@lucide/solid", () => {
   const Icon = () => <svg aria-hidden="true" />
-  return { Brain: Icon, ChevronRight: Icon, Terminal: Icon }
+  return { Brain: Icon, ChevronRight: Icon, Info: Icon, Terminal: Icon }
 })
 
 const sessionId = "runtime-notice-session"
@@ -45,6 +45,23 @@ function commandWait(messages: Message[], lastRunStatus: string) {
   }
   return transcriptWorkWait({ currentChat, pendingQuestion: null, pendingApproval: null })
 }
+
+it("updates the output limit note when history confirms the same reply text", () => {
+  const [marker, setMarker] = createSignal<unknown>()
+  const row = () => buildRenderItems(mapHistory([{
+    ...final, metadata: marker() === undefined ? undefined : { output_truncated: marker() },
+  }]))[0]!
+  const host = document.createElement("div")
+  const dispose = render(() => <RenderHistoryRow item={row()} theme="light"
+    disclosure={{ isOpen: () => false, toggle: () => {} }} onOpenLink={() => {}} onPreviewImage={() => {}} />, host)
+  try {
+    for (const value of [undefined, true, false, "true", 1]) {
+      setMarker(value)
+      flush()
+      expect(host.querySelector('[role="note"]')?.textContent).toBe(value === true ? uiText("reply_output_limit") : undefined)
+    }
+  } finally { dispose() }
+})
 
 it("maps the exact backend runtime-notice metadata through history loading", () => {
   expect(savedNotice()[0]).toMatchObject({ id: notice.id, metadata: notice.metadata })

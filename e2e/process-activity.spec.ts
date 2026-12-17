@@ -661,6 +661,38 @@ for (const reducedMotion of [false, true]) {
   })
 }
 
+test("output limit notice stays on the partial answer after reload and out of copied text", async ({ page, context }, testInfo) => {
+  const partial = "第一步是打开文件，然后"
+  const history = [
+    { id: "question", role: "user", content: "怎么查看日志？", created_at: at },
+    { id: "partial", role: "assistant", phase: "final_answer", content: partial, created_at: at,
+      metadata: { output_truncated: true, turn_stats: { completed_at: at, total_tokens: 320 } } },
+    { id: "followup", role: "user", content: "继续", created_at: at },
+    { id: "complete", role: "assistant", phase: "final_answer", content: "搜索错误信息。", created_at: at,
+      metadata: { output_truncated: "false" } },
+  ]
+  const observation = await openProcessFixture(page, history, true)
+  await page.goto(standaloneScenario.entryUrl)
+  const row = page.locator('[data-message-row="partial"]')
+  const check = async () => {
+    await expect(row.getByRole("note")).toHaveText("回答已达到输出上限，可能不完整。你可以让助手继续。")
+    await expect(row.getByRole("note")).toBeVisible()
+    await expect(page.locator('[data-message-row="complete"] [role="note"]')).toHaveCount(0)
+    await expect(row.locator("[data-turn-stats]")).toHaveText("320 个 token")
+  }
+  await check()
+  if (testInfo.project.name === "desktop-chromium") {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: standaloneScenario.origin })
+    await row.getByRole("button", { name: "复制", exact: true }).press("Enter")
+    await expect.poll(() => page.evaluate("navigator.clipboard.readText()")).toBe(partial)
+  }
+  await page.reload()
+  await check()
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.consoleErrors).toEqual([])
+  await testInfo.attach("Output limit notice", { body: await page.screenshot(), contentType: "image/png" })
+})
+
 test("user-to-final duration and tokens stay with the completed turn after reload", async ({ page }, testInfo) => {
   const history = [
     { id: "old-user", role: "user", content: "Earlier request", created_at: at },
