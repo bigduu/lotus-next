@@ -55,6 +55,12 @@ async function fixture(page: Page, expand = true) {
       if (controls.uncertain) { controls.unavailable = true; return route.fulfill({ status: 500, json: { error: "fixture lost response" } }) }
       return route.fulfill({ status: 204 })
     }
+    if (path.endsWith("/official/jiandu/release")) {
+      return policy.publishers[0]!.trusted
+        ? route.fulfill({ json: { id: "jiandu", version: "0.10.0" } })
+        : route.fulfill({ status: 403, json: { error: "publisher_not_trusted" } })
+    }
+    if (path.endsWith("/official/nova/release")) return route.fulfill({ status: 404 })
     if (path.endsWith("/jiandu/setup")) {
       const publisher = policy.publishers[0]!
       return route.fulfill({ json: {

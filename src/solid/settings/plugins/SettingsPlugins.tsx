@@ -29,7 +29,7 @@ import { MiniLMPanel } from "./MiniLMPanel"
 import { OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
-import { isOfficialSource, jianduReleaseLabel, NOVA_PLUGIN, officialSource } from "@/lib/settings/officialPlugins"
+import { compareStableTarget, isOfficialSource, jianduReleaseLabel, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
 import { copyText } from "@shared/utils/clipboard"
@@ -89,14 +89,26 @@ function novaInstallMessage(reason: string | null, uiText: ReturnType<typeof cre
 }
 
 type ReconciliationIntent =
-  | { type: "install"; id: string }
-  | { type: "jiandu-install" }
+  | { type: "install"; id: string; version: string }
+  | { type: "delete"; id: string }
+  | { type: "jiandu-install"; version: string }
   | { type: "jiandu-trust"; publicKey: string }
   | { type: "nova-app-install"; artifactId: string; version: string }
   | { type: "toggle"; id: string; enabled: boolean }
 
 export function SettingsPlugins() {
   const uiText = createUiText()
+  const [targets, setTargets] = createSignal<Partial<Record<"nova" | "jiandu", string | null>>>({})
+  let releaseGeneration = 0
+  const discover = () => {
+    const generation = ++releaseGeneration
+    setTargets({})
+    for (const id of ["nova", "jiandu"] as const) {
+      void pluginService.getOfficialVersion(id).catch(() => null).then((version) => {
+        if (mounted && generation === releaseGeneration) setTargets((previous) => ({ ...previous, [id]: version }))
+      })
+    }
+  }
   const [plugins, setPlugins] = createSignal<InstalledPluginView[]>([])
   const [tab, setTab] = createSignal("discover")
   const [confirmed, setConfirmed] = createSignal(false)
@@ -133,7 +145,10 @@ export function SettingsPlugins() {
     if (!mounted) return null
     const generation = ++readGeneration
     reading = true
-    if (!silent) setLoading(true)
+    if (!silent) {
+      setLoading(true)
+      discover()
+    }
     const [list, runtime, setup, novaApp] = await Promise.allSettled([
       pluginService.listPlugins(),
       mcpService.getServers(),
@@ -157,8 +172,9 @@ export function SettingsPlugins() {
     setNovaSetupError(novaApp.status === "fulfilled" ? null : isApiError(novaApp.reason) && novaApp.reason.status === 404 ? "legacy" : "unknown")
     const intent = reconciliationIntent
     if (
-      (intent?.type === "install" && list.status === "fulfilled" && list.value.some((plugin) => plugin.id === intent.id && plugin.status === "installed")) ||
-      (intent?.type === "jiandu-install" && setup.status === "fulfilled" && setup.value.installed.state === "ready") ||
+      (intent?.type === "install" && list.status === "fulfilled" && list.value.some((plugin) => plugin.id === intent.id && plugin.version === intent.version && plugin.status === "installed")) ||
+      (intent?.type === "delete" && list.status === "fulfilled" && !list.value.some((plugin) => plugin.id === intent.id)) ||
+      (intent?.type === "jiandu-install" && setup.status === "fulfilled" && setup.value.installed.version === intent.version && setup.value.installed.state === "ready") ||
       (intent?.type === "jiandu-trust" && setup.status === "fulfilled" && setup.value.trust.trusted &&
         setup.value.trust_action?.publisher.public_key.toLowerCase() === intent.publicKey.toLowerCase()) ||
       (intent?.type === "nova-app-install" && novaApp.status === "fulfilled" &&
@@ -210,28 +226,39 @@ export function SettingsPlugins() {
   const finishOperation = async () => {
     // Reconcile even after a failed response: the backend may have applied it.
     // A late pre-mutation read must never restore the previous inventory.
-    const list = await reload(true)
-    operationLocked = false
-    if (mounted) setOperation(null)
-    return list
+    if (mounted && ["publisher-policy", "jiandu-trust", "delete"].includes(operation() ?? "")) discover()
+    try {
+      return await reload(true)
+    } finally {
+      operationLocked = false
+      if (mounted) setOperation(null)
+    }
   }
 
-  const novaSource = () => officialSource("nova", novaSetup()?.npm_version)
-  const updateSource = (plugin: InstalledPluginView) => {
-    if (!isOfficialSource(plugin)) return plugin.source
-    return plugin.id === "nova" ? novaSource() : officialSource("jiandu", jiandu()?.npm_version)
+  const novaSource = () => officialSource("nova", targets().nova)
+  const availableVersion = (plugin: InstalledPluginView) => plugin.id === "nova" ? targets().nova : targets().jiandu
+  const updateSource = (plugin: InstalledPluginView) => officialUpdate(plugin, availableVersion(plugin))
+  const updateStatus = (plugin: InstalledPluginView) => {
+    const version = availableVersion(plugin)
+    if (version === undefined) return uiText("loading_4927a53b")
+    if (!version) return uiText("plugin_release_unknown")
+    const precedence = compareStableTarget(plugin.version, version)
+    if (precedence === null) return uiText("plugin_release_unknown")
+    if (precedence === 0) return uiText("plugin_current_version")
+    return uiText(precedence > 0 ? "plugin_available_version" : "plugin_older_source", { version })
   }
 
   const installNova = async () => {
-    if (!beginOperation("nova-install")) return
-    reconciliationIntent = { type: "install", id: NOVA_PLUGIN.id }
+    const source = novaSource()
+    if (!source || !beginOperation("nova-install")) return
+    reconciliationIntent = { type: "install", id: "nova", version: source.version }
     try {
-      await pluginService.installPlugin(novaSource())
+      await pluginService.installPlugin(source)
     } catch {
       if (mounted) setActionError(uiText("plugin_install_failed"))
     } finally {
       const list = await finishOperation()
-      if (mounted && list) setActionError(list.some((plugin) => plugin.id === NOVA_PLUGIN.id && plugin.status === "installed") ? null : uiText("plugin_install_failed"))
+      if (mounted && list) setActionError(list.some((plugin) => plugin.id === "nova" && plugin.version === source.version && plugin.status === "installed") ? null : uiText("plugin_install_failed"))
     }
   }
 
@@ -253,10 +280,11 @@ export function SettingsPlugins() {
   }
 
   const installJiandu = async () => {
-    if (!jiandu()?.install.available || !beginOperation("jiandu-install", false)) return
-    reconciliationIntent = { type: "jiandu-install" }
+    const version = targets().jiandu
+    if (!version || !jiandu()?.install.available || !beginOperation("jiandu-install", false)) return
+    reconciliationIntent = { type: "jiandu-install", version }
     try {
-      await pluginService.installOfficialJiandu()
+      await pluginService.installOfficialJiandu(version)
     } catch {
       // A lost response or 409 does not authorize another install or copying.
       // The same fresh setup read reconciles both successful and uncertain POSTs.
@@ -373,33 +401,40 @@ export function SettingsPlugins() {
   const submitForm = async (source: PluginSourceSpec) => {
     const selectedForm = form()
     if (!selectedForm || !beginOperation("manual")) throw new Error(uiText("plugin_inventory_unconfirmed"))
-    // Throws on failure — PluginFormDialog surfaces the error inline and keeps
-    // the dialog open so the user can fix the source and retry.
+    const target = source.type === "npm" && /^@bigduu\/(nova|jiandu)-plugin$/.test(source.package)
+      ? { id: source.package === "@bigduu/nova-plugin" ? "nova" : "jiandu", version: source.version } : null
+    const verifyChange = target && (selectedForm.mode === "install" || selectedForm.pluginId === target.id &&
+      plugins().some((p) => p.id === target.id && p.version !== target.version))
+    if (target && verifyChange) reconciliationIntent = { type: "install", ...target }
+    let failure: string | null = null
     try {
       if (selectedForm.mode === "update" && selectedForm.pluginId) {
         await pluginService.updatePlugin(selectedForm.pluginId, source)
       } else {
         await pluginService.installPlugin(source)
       }
-      if (mounted) {
-        setForm(null)
-        setTab("installed")
-      }
     } catch (e) {
-      // 409 = already installed — steer the user toward Update instead of
-      // just repeating the raw backend error.
-      if (selectedForm.mode === "install" && isApiError(e) && e.status === 409) {
-        throw new Error(uiText("already_installed_use_update_a919ad86", { v0: getErrorMessage(e) }))
-      }
-      throw e
-    } finally {
-      await finishOperation()
+      failure = selectedForm.mode === "install" && isApiError(e) && e.status === 409
+        ? uiText("already_installed_use_update_a919ad86", { v0: getErrorMessage(e) }) : getErrorMessage(e)
     }
+    await finishOperation()
+    if (!mounted) return
+    if (target && verifyChange) {
+      failure = reconciliationIntent ? failure ?? uiText("plugin_change_unconfirmed", target) : null
+    }
+    if (form() !== selectedForm) {
+      setActionError(failure)
+      return
+    }
+    if (failure) throw new Error(failure)
+    setForm(null)
+    setTab("installed")
   }
 
   const confirmDelete = async () => {
     const targetId = deleting()?.id
     if (!targetId || !beginOperation("delete")) return
+    reconciliationIntent = { type: "delete", id: targetId }
     setDeleteBusy(true)
     setDeleteError(null)
     try {
@@ -409,6 +444,7 @@ export function SettingsPlugins() {
     } finally {
       await finishOperation()
       if (mounted) {
+        if (!deleting() && reconciliationIntent) setActionError(deleteError() ?? uiText("plugin_inventory_unconfirmed"))
         setDeleteBusy(false)
       }
     }
@@ -420,7 +456,7 @@ export function SettingsPlugins() {
       && setup.desktop_server_id && serversConfirmed() && servers().some((server) => server.id === setup.desktop_server_id && server.enabled))
   })
   const JianduPanel = () => <JianduSetupPanel report={jiandu()} error={jianduError()}
-    disabled={operation() !== null || loading()} installing={operation() === "jiandu-install"}
+    target={targets().jiandu} disabled={operation() !== null || loading()} installing={operation() === "jiandu-install"}
     copying={operation() === "jiandu-copy"} copiedConfiguration={copiedJianduConfig()} copyError={copyError()}
     onInstall={() => void installJiandu()} onCopy={() => void copyJiandu()}
     onReviewTrust={() => {
@@ -463,6 +499,7 @@ export function SettingsPlugins() {
           </div>
         ) : null}
 
+        {operation() === "manual" || operation() === "delete" ? <p role="status" class="text-xs text-muted-foreground">{uiText("plugin_background_progress")}</p> : null}
         {actionError() ? <p role="alert" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs leading-relaxed text-destructive">{actionError()}</p> : null}
       </div>
 
@@ -476,7 +513,7 @@ export function SettingsPlugins() {
           <MiniLMPanel />
         </TabsContent>
         <TabsContent value="discover" class="pt-2">
-          <OfficialPluginCards novaVersion={novaSource().version} nova={plugins().find((plugin) => plugin.id === NOVA_PLUGIN.id)} installing={operation() === "nova-install"}
+          <OfficialPluginCards novaVersion={targets().nova} nova={plugins().find((plugin) => plugin.id === "nova")} installing={operation() === "nova-install"}
             disabled={!confirmed() || operation() !== null} onInstallNova={() => void installNova()} onManageNova={() => setTab("installed")} novaSetup={<NovaPanel />} jianduSetup={<JianduPanel />} />
           <p class="mt-3 text-xs leading-relaxed text-muted-foreground">{uiText("plugin_install_location")}</p>
         </TabsContent>
@@ -529,14 +566,15 @@ export function SettingsPlugins() {
                       ) : null}
                       <PluginRuntime ids={plugin().registered.mcp_server_ids ?? []} servers={servers()} confirmed={serversConfirmed()}
                         disabled={!confirmed() || operation() !== null || plugin().status === "installing"} onToggle={(server, enabled) => void toggleServer(server, enabled)} />
-                      {plugin().id === NOVA_PLUGIN.id ? <div class="mt-3"><NovaPanel /></div> : null}
+                      {plugin().id === "nova" ? <div class="mt-3"><NovaPanel /></div> : null}
                       {plugin().id === "jiandu" ? <div class="mt-3"><JianduPanel /></div> : null}
+                      {isOfficialSource(plugin()) ? <p class="mt-2 text-xs text-muted-foreground">{updateStatus(plugin())}</p> : null}
                       <div class="mt-2 flex justify-end gap-2">
                         <Button
                           size="sm"
                           variant="secondary"
                           class="h-7 px-2 text-xs"
-                          disabled={!confirmed() || operation() !== null || plugin().status === "installing"}
+                          disabled={!confirmed() || operation() !== null || plugin().status === "installing" || !updateSource(plugin())}
                           onClick={() =>
                             setForm({
                               mode: "update",
@@ -596,17 +634,17 @@ export function SettingsPlugins() {
         pluginId={form()?.pluginId}
         pluginName={form()?.pluginName}
         initialSource={form()?.initialSource}
-        onCancel={() => { if (!operationLocked) setForm(null) }}
+        onCancel={() => setForm(null)}
         onSubmit={submitForm}
       />
 
       <ResponsiveDialog
         open={deleting() !== null}
         onOpenChange={(v) => {
-          if (!v && !operationLocked) setDeleting(null)
+          if (!v) setDeleting(null)
         }}
       >
-        <ResponsiveDialogContent showCloseButton={false} dismissable={!deleteBusy()} class="p-5">
+        <ResponsiveDialogContent showCloseButton={false} class="p-5">
           <ResponsiveDialogTitle>{uiText("delete_plugin_a0c9ae7e")}</ResponsiveDialogTitle>
           <p class="mt-2 text-sm leading-relaxed text-muted-foreground">
             {uiText("delete_72f49a52")}{deleting()?.name || deleting()?.id}{uiText("its_mcp_servers_skills_prompts_and_workflows_will_also__539475bd")}</p>
@@ -616,8 +654,8 @@ export function SettingsPlugins() {
             </p>
           ) : null}
           <div class="mt-5 flex justify-end gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setDeleting(null)} disabled={deleteBusy()}>
-              {uiText("cancel_2cd0f3be")}</Button>
+            <Button size="sm" variant="secondary" onClick={() => setDeleting(null)}>
+              {uiText(deleteBusy() ? "plugin_background_continue" : "cancel_2cd0f3be")}</Button>
             <Button size="sm" variant="destructive" onClick={() => void confirmDelete()} disabled={deleteBusy() || !confirmed()}>
               {deleteBusy() ? uiText("deleting_5e8e7af5") : uiText("delete_2f9daa82")}
             </Button>

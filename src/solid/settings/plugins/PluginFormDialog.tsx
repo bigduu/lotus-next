@@ -138,14 +138,14 @@ export function PluginFormDialog(props: {
         if (!v) props.onCancel()
       }}
     >
-      <ResponsiveDialogContent class="sm:max-w-lg" dismissable={!busy()}>
+      <ResponsiveDialogContent class="sm:max-w-lg">
         <div class="border-b px-4 py-3.5">
           <ResponsiveDialogTitle>
             {props.mode === "update" ? uiText("update_plugin_ccd7d265", { v0: props.pluginName || props.pluginId }) : uiText("install_plugin_edc3f028")}
           </ResponsiveDialogTitle>
         </div>
 
-        <div class="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <fieldset disabled={busy()} class="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto p-4">
           <div>
             <div class="mb-1 text-xs text-muted-foreground">{uiText("source_type_38e1e77b")}</div>
             <div class="flex flex-wrap gap-2">
@@ -207,7 +207,7 @@ export function PluginFormDialog(props: {
               {props.mode === "update" ? uiText("update_3055a035") : uiText("install_e8f88f51")}
               {uiText("plugins_may_register_mcp_servers_or_run_bundled_executa_0c705da8")}</span>
           </div>
-        </div>
+        </fieldset>
 
         <div class="border-t p-3">
           {error() ? (
@@ -216,8 +216,8 @@ export function PluginFormDialog(props: {
             </p>
           ) : null}
           <div class="flex justify-end gap-2">
-            <Button size="sm" variant="secondary" onClick={props.onCancel} disabled={busy()}>
-              {uiText("cancel_2cd0f3be")}</Button>
+            <Button size="sm" variant="secondary" onClick={props.onCancel}>
+              {uiText(busy() ? "plugin_background_continue" : "cancel_2cd0f3be")}</Button>
             <Button size="sm" onClick={() => void save()} disabled={busy()}>
               {busy()
                 ? props.mode === "update"

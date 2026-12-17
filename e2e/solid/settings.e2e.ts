@@ -165,7 +165,7 @@ test("Solid system settings preserve current model limits and require explicit s
   const originalLimits = [{ model_pattern: "fixture-model", max_context_tokens: 80_000 }]
   const currentLimits = [{ model_pattern: "fixture-model", max_context_tokens: 96_000 }]
   let limits = originalLimits
-  const config = { proxy_auth_mode: "auto", features: { ticket_mutation: true, ticket_dispatch: false } }
+  const config = { proxy_auth_mode: "auto", context_management: { strategy: "summary" }, features: { ticket_mutation: true, ticket_dispatch: false } }
   const writes: unknown[] = []
   let stored = config
   await page.route("**/api/v1/bamboo/config", (route) => {
@@ -175,7 +175,7 @@ test("Solid system settings preserve current model limits and require explicit s
   await page.route("**/api/v1/bamboo/config/sections/core", (route) => {
     expect(route.request().method()).toBe("PATCH")
     const { base, changes } = route.request().postDataJSON()
-    expect(base).toEqual({ context_management: null })
+    expect(base).toEqual({ context_management: { strategy: "summary", retrieval_window: null } })
     writes.push(changes)
     // A successful write still needs to be confirmed by a fresh read.
     if (writes.length > 1) stored = { ...stored, ...changes }

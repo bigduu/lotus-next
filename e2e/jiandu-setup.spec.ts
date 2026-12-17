@@ -55,6 +55,7 @@ for (const [reason, guidance] of [
       installed: { state: reason === "artifact_unavailable" ? "missing" : "unverified", version: null, reason: reason === "artifact_unavailable" ? null : reason },
       release: reason === "artifact_unavailable" ? null : adoptionSetup().release }
     await page.route("**/api/v1/plugins**", async (route) => {
+      if (route.request().url().endsWith("/official/jiandu/release")) return route.fulfill({ json: { id: "jiandu", version: plugin.version } })
       expect(route.request().method()).toBe("GET")
       return route.fulfill({ json: route.request().url().endsWith("/jiandu/setup") ? report : { plugins: [] } })
     })
@@ -72,6 +73,7 @@ test("Jiandu reviews publisher adoption, cancels without mutation and enables in
   let report = adoptionSetup()
   const posts: { path: string; body: unknown }[] = []
   await page.route("**/api/v1/plugins**", async (route) => {
+    if (route.request().url().endsWith("/official/jiandu/release")) return route.fulfill({ json: { id: "jiandu", version: plugin.version } })
     const path = new URL(route.request().url()).pathname
     if (path.endsWith("/jiandu/setup")) return route.fulfill({ json: report })
     if (route.request().method() === "GET") return route.fulfill({ json: { plugins: [] } })
@@ -112,6 +114,7 @@ test("Jiandu retains a stale publisher review on conflict and does not auto-retr
   const report = adoptionSetup()
   const posts: unknown[] = []
   await page.route("**/api/v1/plugins**", async (route) => {
+    if (route.request().url().endsWith("/official/jiandu/release")) return route.fulfill({ json: { id: "jiandu", version: plugin.version } })
     if (route.request().url().endsWith("/jiandu/setup")) return route.fulfill({ json: report })
     if (route.request().method() === "GET") return route.fulfill({ json: { plugins: [] } })
     posts.push(route.request().postDataJSON())
@@ -134,6 +137,7 @@ test("Jiandu reconciles an uncertain installation and copies the fresh same-host
   let setupUnavailable = false
   const posts: { path: string; body: unknown }[] = []
   await page.route("**/api/v1/plugins**", async (route) => {
+    if (route.request().url().endsWith("/official/jiandu/release")) return route.fulfill({ json: { id: "jiandu", version: plugin.version } })
     const path = new URL(route.request().url()).pathname
     if (path.endsWith("/jiandu/setup")) {
       // Keep the outage across HTTP retries until the deliberate refresh below.
@@ -167,7 +171,7 @@ test("Jiandu reconciles an uncertain installation and copies the fresh same-host
   await card.getByRole("button", { name: "复制 MCP 配置" }).click()
   await expect(card).toContainText("已复制配置")
   expect(await page.evaluate(() => (globalThis as unknown as { fixtureCopied: string }).fixtureCopied)).toBe(JSON.stringify({ mcpServers: { jiandu: report.external_client } }, null, 2))
-  expect(posts).toEqual([{ path: "/api/v1/plugins/official/jiandu/install", body: {} }])
+  expect(posts).toEqual([{ path: "/api/v1/plugins/official/jiandu/install", body: { version: plugin.version } }])
   await testInfo.attach(`jiandu-config-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
   expect(await page.evaluate(() => {
     const browser = globalThis as unknown as { document: { documentElement: { scrollWidth: number } }; innerWidth: number }
@@ -186,6 +190,7 @@ for (const state of ["legacy", "unsupported", "untrusted", "unverified", "instal
     if (state === "unverified" || state === "installing") report.installed = { state, version: "0.9.0", reason: state === "installing" ? "incomplete_install" : "invalid_managed_files" }
     const posts: string[] = []
     await page.route("**/api/v1/plugins**", async (route) => {
+      if (route.request().url().endsWith("/official/jiandu/release")) return route.fulfill({ json: { id: "jiandu", version: plugin.version } })
       if (route.request().method() !== "GET") posts.push(route.request().url())
       if (route.request().url().endsWith("/jiandu/setup")) return route.fulfill(state === "legacy" ? { status: 404, json: { error: "Not Found" } } : { json: report })
       return route.fulfill({ json: { plugins: [] } })

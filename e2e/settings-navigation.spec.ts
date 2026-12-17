@@ -821,3 +821,58 @@ test("a late settings load cannot pull focus back from a newer task", async ({ p
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   await expect(maintenance).toBeFocused()
 })
+
+for (const task of ["images", "dream"] as const) {
+  for (const stay of [true, false]) {
+    test(`retry from a failed settings shortcut (${task}, stay=${stay})`, async ({ page }) => {
+      const observation = await taskRuntime(page)
+      const writes: string[] = []
+      page.on("request", request => {
+        if (new URL(request.url()).pathname.startsWith("/api/") && !["GET", "HEAD"].includes(request.method())) writes.push(request.url())
+      })
+      await page.goto(standaloneScenario.entryUrl + (task === "images" ? "#settings/providers" : "#settings/jiandu"))
+      const panel = page.locator(".settings-panel")
+      const taskName = task === "images" ? "图片回退" : "Auto Dream"
+      if (task === "images") await panel.locator("summary").filter({ hasText: "按任务选择模型" }).click()
+      let reads = 0
+      let allowRetry = false
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      await page.route("**/api/v1/bamboo/config", async route => {
+        reads += 1
+        if (!allowRetry) return route.fulfill({ status: 503, json: { error: "fixture config unavailable" } })
+        await held
+        return route.fallback()
+      })
+      const destination = panel.getByRole("heading", { name: taskName, exact: true })
+      const maintenance = panel.getByRole("heading", { name: "维护与重置", exact: true })
+      try {
+        await panel.getByRole("button", { name: taskName, exact: true }).press("Enter")
+        const retry = panel.getByRole("button", { name: "重试", exact: true })
+        await expect(retry).toBeVisible()
+        await expect(destination).toHaveCount(0)
+        const priorReads = reads
+        expect(priorReads).toBeGreaterThan(0)
+        allowRetry = true
+        await retry.press("Enter")
+        await expect.poll(() => reads).toBeGreaterThan(priorReads)
+        if (!stay) {
+          await panel.getByRole("button", { name: "维护与重置", exact: true }).press("Enter")
+          await expect(maintenance).toBeFocused()
+        }
+      } finally {
+        release()
+      }
+      await expect(destination).toBeVisible()
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      if (stay) {
+        await expect(destination).toBeFocused()
+        await expect(destination).toBeInViewport()
+      } else {
+        await expect(maintenance).toBeFocused()
+      }
+      expect(writes).toEqual([])
+      expect(observation.pageErrors).toEqual([])
+    })
+  }
+}

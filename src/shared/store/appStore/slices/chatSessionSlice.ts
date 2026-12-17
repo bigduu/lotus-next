@@ -607,6 +607,23 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
     get().updateSession(sessionId, { messages: updatedMessages });
   },
 
+  invalidateHistoryAfterCheckpoint: (sessionId, messageId) => {
+    const chat = get().chats.find((item) => item.id === sessionId);
+    if (!chat) return;
+    historyReads.get(get)?.delete(sessionId);
+    earlierHistoryReads.delete(sessionId);
+    retireHistoryPrefixReads(sessionId);
+    // A shorter snapshot must win even when a feed read supersedes the
+    // immediate reload, or the first read fails and a later one succeeds.
+    replacementRequired.add(sessionId);
+    const retained = chat.messages.findIndex((message) => historyMessageId(message) === messageId);
+    invalidateCompletedAnswers(sessionId, { messages: chat.messages, targetId: chat.messages[retained]?.id ?? null });
+    get().updateSession(sessionId, {
+      historyWindow: chat.historyWindow && { ...chat.historyWindow, invalidated: true },
+      messages: retained < 0 ? chat.messages : chat.messages.slice(0, retained + 1),
+    }, { skipBackendPatch: true });
+  },
+
   invalidateHistoryAfterMessageDelete: (sessionId, messageId) => {
     const chat = get().chats.find((item) => item.id === sessionId);
     if (!chat?.historyWindow) return;
