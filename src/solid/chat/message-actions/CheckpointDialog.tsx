@@ -3,6 +3,10 @@ import { createUiText } from "../../shell/uiText"
 import { ConfirmActionDialog } from "../../ui/confirm-action-dialog"
 import type { createMessageActions } from "./createMessageActions"
 
+// Preserve distinct paths even if they contain whitespace or direction overrides.
+const visiblePath = (path: string) => JSON.stringify(path).slice(1, -1)
+  .replace(/[\p{Cf}\u2028\u2029]/gu, (char) => "\\u{" + char.codePointAt(0)?.toString(16) + "}")
+
 const fileLabel = {
   remove_created: "checkpoint_remove",
   restore_deleted: "checkpoint_recreate",
@@ -36,7 +40,7 @@ export function CheckpointDialog(props: { controller: ReturnType<typeof createMe
                   <h3 class="font-medium">{text("checkpoint_files", { count: preview().files.length })}</h3>
                   <ul class="mt-1 space-y-1">
                     <For each={preview().files}>{(file) =>
-                      <li>{text(fileLabel[file.action])} <code>{file.path}</code></li>
+                      <li>{text(fileLabel[file.action])} <code dir="ltr" class="whitespace-break-spaces [unicode-bidi:isolate]">{visiblePath(file.path)}</code></li>
                     }</For>
                   </ul>
                 </section>

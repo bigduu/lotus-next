@@ -13,7 +13,7 @@ const endpoint = (sessionId: string) => `sessions/${encodeURIComponent(sessionId
 
 // Neither operation may fall back to the older, non-transactional /restore.
 export async function previewCheckpoint(sessionId: string, messageId: string): Promise<CheckpointPreview> {
-  const data = await apiClient.postOnce<CheckpointPreview>(`${endpoint(sessionId)}/preview`, { target_message_id: messageId })
+  const data = await apiClient.postOnce<CheckpointPreview>(`${endpoint(sessionId)}/preview`, { target_message_id: messageId }, { redirect: "error" })
   if (data?.session_id !== sessionId || data.target_message_id !== messageId ||
       !/^[0-9a-f]{64}$/.test(data.preview_token) || typeof data.preview_token !== "string" ||
       !Number.isSafeInteger(data.messages_removed) || data.messages_removed < 1 ||
@@ -30,9 +30,9 @@ export async function previewCheckpoint(sessionId: string, messageId: string): P
 export async function confirmCheckpoint(preview: CheckpointPreview): Promise<void> {
   const { session_id, target_message_id, preview_token } = preview
   const result = await apiClient.postOnce<{
-    success: boolean; session_id: string; target_message_id: string; messages_removed: number; file_errors?: unknown
-  }>(`${endpoint(session_id)}/confirm`, { target_message_id, preview_token })
-  if (result?.success !== true || result.session_id !== session_id || result.target_message_id !== target_message_id ||
+    success: boolean; restore_files: boolean; preview_token: string; session_id: string; target_message_id: string; messages_removed: number; file_errors?: unknown
+  }>(`${endpoint(session_id)}/confirm`, { target_message_id, preview_token }, { redirect: "error" })
+  if (result?.success !== true || result.restore_files !== true || result.preview_token !== preview_token || result.session_id !== session_id || result.target_message_id !== target_message_id ||
       result.messages_removed !== preview.messages_removed || result.file_errors !== undefined) {
     throw new Error("Unconfirmed workspace checkpoint restore")
   }

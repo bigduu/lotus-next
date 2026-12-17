@@ -3270,7 +3270,7 @@ export function createChat(
       throw failure
     }
     if (!sameConversation()) return false
-    invalidateCompletedAnswers(sessionId)
+    appStore.getState().invalidateHistoryAfterCheckpoint(sessionId, preview.target_message_id)
     await appStore.getState().loadChatHistory(sessionId, { mode: "replace", resetHistoryWindow: true,
       throwOnError: true, canApply: sameConversation })
     return sameConversation()

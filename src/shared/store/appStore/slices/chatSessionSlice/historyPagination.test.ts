@@ -499,3 +499,30 @@ it("does not evict a completed answer that has not reconciled with the server", 
   actions.selectSession("other");
   expect(chat().messages.length).toBe(1);
 });
+
+it("retires stale checkpoint history, retaining earlier completed answers until the next replacement", async () => {
+  const { actions, chat } = harness();
+  const delayed = deferredHistory();
+  const before = page(["early", "target", "removed"], 3, 0);
+  vi.spyOn(agentClient, "getHistory").mockResolvedValueOnce(before)
+    .mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(page(["early", "target"], 2, 0));
+  vi.spyOn(agentClient, "getSession").mockResolvedValue({ session: summary(id) });
+  await actions.loadChatHistory(id, { throwOnError: true });
+  for (const [index, anchor] of ["early", "target"].entries()) {
+    retainCompletedAnswer(acquireCompletedAnswerLease(id), {
+      sessionId: id, operationId: index + 1, handoffId: anchor, text: "Local " + anchor,
+      acknowledgedMessageId: anchor, baselineMessageId: null, baselineMessageIds: new Set(), anchorSeen: false,
+    });
+  }
+  const stale = expect(actions.loadChatHistory(id, { throwOnError: true })).rejects.toMatchObject({ name: "AbortError" });
+  actions.invalidateHistoryAfterCheckpoint(id, "target");
+  expect(getCompletedAnswerHandoffs().map((entry) => entry.handoffId)).toEqual(["early"]);
+  expect(chat().historyWindow?.invalidated).toBe(true);
+  expect(chat().messages.map((message) => message.id)).toEqual(["early", "target"]);
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  delayed.resolve(before);
+  await stale;
+  expect(chat().historyWindow?.invalidated).toBeUndefined();
+  expect(chat().config.syncCursor?.messageCount).toBe(2);
+  expect(chat().messages.map((message) => message.id)).not.toContain("removed");
+});

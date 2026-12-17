@@ -233,7 +233,7 @@ it("binds checkpoint confirmation to the saved message, conversation lifetime an
     const target = controller.target(entry.key)!
     await controller.beginCheckpoint(target)
     flush()
-    expect(post).toHaveBeenCalledExactlyOnceWith("sessions/checkpoint-session/checkpoint/preview", { target_message_id: "saved-id" })
+    expect(post).toHaveBeenCalledExactlyOnceWith("sessions/checkpoint-session/checkpoint/preview", { target_message_id: "saved-id" }, { redirect: "error" })
     expect(controller.checkpointAllowed()).toBe(true)
     setRunning(true)
     flush()

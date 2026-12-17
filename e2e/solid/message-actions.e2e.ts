@@ -677,7 +677,7 @@ test("workspace checkpoint previews the retained row and affected tail, cancels 
     }
     expect(route.request().postDataJSON()).toEqual({ target_message_id: input, preview_token: token })
     fixture.messages.splice(1)
-    return route.fulfill({ json: { success: true, session_id: id, target_message_id: input, messages_removed: 1 } })
+    return route.fulfill({ json: { success: true, restore_files: true, preview_token: token, session_id: id, target_message_id: input, messages_removed: 1 } })
   })
   const label = "还原到此检查点"
   const open = async () => (await openMenu(page, input)).getByRole("menuitem", { name: label }).click()
@@ -736,4 +736,33 @@ test("workspace checkpoint reports unsupported Hosts and stale previews without 
   expect(calls).toEqual(["preview", "preview", "confirm"])
   expect(fixture.requests).toEqual([])
   expect(fixture.observation.pageErrors).toEqual([])
+})
+
+test("workspace checkpoint does not forward a preview or confirmation to another route", async ({ page, baseURL }) => {
+  const fixture = await prepare(page, baseURL!)
+  const calls: string[] = []
+  const legacy = `/api/v1/sessions/${id}/restore`
+  await page.route(`**${legacy}`, (route) => { calls.push("legacy"); return route.abort() })
+  await page.route(`**/api/v1/sessions/${id}/checkpoint/*`, (route) => {
+    const operation = route.request().url().split("/").at(-1)!
+    calls.push(operation)
+    if (calls.length === 1) return route.fulfill({ status: 307, headers: { location: legacy } })
+    if (operation === "preview") return route.fulfill({ json: {
+      session_id: id, target_message_id: input, preview_token: "c".repeat(64), messages_removed: 1,
+      later_messages: [{ message_id: answer, role: "assistant", excerpt: raw }], files: [],
+    } })
+    return route.fulfill({ status: 308, headers: { location: legacy } })
+  })
+  const label = "还原到此检查点"
+  const dialog = page.getByRole("dialog", { name: label })
+  const open = async () => (await openMenu(page, input)).getByRole("menuitem", { name: label }).click()
+  await open()
+  await expect(dialog.getByRole("alert")).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
+  await open()
+  await dialog.getByRole("button", { name: label }).click()
+  await expect(dialog.getByRole("alert")).toContainText("无法确认")
+  expect(calls).toEqual(["preview", "preview", "confirm"])
+  expect(fixture.requests).toEqual([])
 })
