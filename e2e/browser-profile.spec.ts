@@ -6,14 +6,15 @@ import { openClosedBrowserExplicitlyClean } from "./support/browserProfile.js"
 const a = "all-surface-session", b = "profile-chat-b"
 type Mode = "shared" | "clean"
 type Scope = { mode: Mode; generation: number; tabs: string[]; epoch: number; viewport: { width: number; height: number } }
-async function fixture(page: Page, { legacy = false, cleanOnly = false, writerLocked = false, delayOpen = 0 }: { legacy?: boolean; cleanOnly?: boolean; writerLocked?: boolean; delayOpen?: number } = {}) {
+async function fixture(page: Page, { native = false, legacy = false, cleanOnly = false, writerLocked = false, delayOpen = 0 }: { native?: boolean; legacy?: boolean; cleanOnly?: boolean; writerLocked?: boolean; delayOpen?: number } = {}) {
   await page.addInitScript(() => { localStorage.setItem("bodhi_onboarded_v1", "1"); localStorage.setItem("lotus_next_last_session", "all-surface-session") })
   const observation = await installArtifactRuntime(page, standaloneScenario)
   const scopes = new Map<string, Scope>()
+  const requests = { frames: 0, viewportWrites: 0 }
   const writes: { id: string; method: string; body: unknown }[] = []
   let generation = 0, refuseClose: string | null = null, conflictOpen = false, emptyOpens = false
   const create = (id: string, mode: Mode) => { const scope: Scope = { mode, generation: ++generation, tabs: emptyOpens ? [] : [`${id}-${generation}`], epoch: 1, viewport: { width: 640, height: 480 } }; scopes.set(id, scope); return scope }
-  const state = (scope: Scope) => ({ ...(legacy ? {} : { profile_mode: scope.mode, storage_shared: scope.mode === "shared" }), page_epoch: scope.epoch, frame_seq: 0,
+  const state = (scope: Scope) => ({ ...(native ? { native_view_id: scope.tabs[0] } : {}), ...(legacy ? {} : { profile_mode: scope.mode, storage_shared: scope.mode === "shared" }), page_epoch: scope.epoch, frame_seq: 0,
     active_tab_id: scope.tabs[0] ?? null, tabs: scope.tabs.map((tab_id) => ({ tab_id, url: "about:blank", title: "Profile page", active: true })),
     url: scope.tabs.length ? "about:blank" : "", title: scope.tabs.length ? "Profile page" : "", viewport: scope.viewport, can_go_back: false, can_go_forward: false })
   const sessions = [a, b].map((id) => ({ id, title: id === a ? "Profile A" : "Profile B", kind: "root", root_session_id: id, parent_session_id: null,
@@ -46,8 +47,9 @@ async function fixture(page: Page, { legacy = false, cleanOnly = false, writerLo
       }
       if (!scope) return failure(404, "browser_not_open")
       if (!suffix && method === "GET") return route.fulfill({ json: state(scope) })
-      if (suffix === "/frame") { await new Promise((resolve) => setTimeout(resolve, 100)); return route.fulfill({ status: 204 }) }
+      if (suffix === "/frame") { requests.frames++; await new Promise((resolve) => setTimeout(resolve, 100)); return route.fulfill({ status: 204 }) }
       if (suffix === "/viewport" && method === "POST") {
+        requests.viewportWrites++
         const body = request.postDataJSON(); expect(body.expected_epoch).toBe(scope.epoch); scope.viewport = { width: body.width, height: body.height }; scope.epoch++
         return route.fulfill({ json: state(scope) })
       }
@@ -73,7 +75,7 @@ async function fixture(page: Page, { legacy = false, cleanOnly = false, writerLo
   const panel = workbenchPanel(page)
   await panel.getByRole("button", { name: /浏览器.*输入网址后打开/ }).click()
   const browser = panel.getByRole("region", { name: "内置浏览器" })
-  return { observation, panel, browser, writes, scopes, refuseClose: (code = "browser_runtime_unavailable") => { refuseClose = code }, conflictOpen: () => { conflictOpen = true }, emptyOpens: () => { emptyOpens = true } }
+  return { observation, panel, browser, writes, scopes, requests, refuseClose: (code = "browser_runtime_unavailable") => { refuseClose = code }, conflictOpen: () => { conflictOpen = true }, emptyOpens: () => { emptyOpens = true } }
 }
 
 test("writer quarantine followed by a closed read offers explicit clean recovery without replay", async ({ page }, testInfo) => {
@@ -280,4 +282,82 @@ test("Browser entry coalesces repeated clicks and opens shared again after an ex
     { id: a, method: "PUT", body: {} },
   ])
   expect(f.observation.pageErrors).toEqual([])
+})
+
+test("Bodhi binds the active shared page to a native slot, suspends for overlays and never forwards selected files", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop native surface")
+  type Request = { action: string; id: string; extension?: string; width?: number }
+  await page.addInitScript(port => {
+    const calls: Request[] = []
+    Object.assign(window, {
+      isTauri: true, __BAMBOO_BACKEND_PORT__: port, browserCalls: calls,
+      __TAURI_INTERNALS__: { invoke: async (command: string, args: { request: Request }) => {
+        if (command !== "plugin:bodhi-browser|browser_surface" && command !== "plugin:bodhi-browser|browser_manage") return null
+        calls.push(args.request)
+        if (command === "plugin:bodhi-browser|browser_surface") return args.request.id !== "unavailable"
+        if (args.request.action === "importCookies") throw new Error("PRIVATE_PATH")
+        return { message: "OK", extensions: args.request.action === "addExtension" ? [{ id: "abc", name: "Map" }] : [] }
+      } },
+    })
+  }, Number(new URL(standaloneScenario.origin).port))
+  const f = await fixture(page, { native: true })
+  const calls = () => page.evaluate(() => (window as unknown as { browserCalls: Request[] }).browserCalls)
+  const lastView = async () => (await calls()).filter(r => r.action === "show" || r.action === "hide").at(-1)
+  await expect(f.browser.locator("[data-browser-native]")).toBeVisible()
+  const id = f.scopes.get(a)!.tabs[0]!
+  await expect.poll(lastView).toMatchObject({ action: "show", id })
+  const slot = await f.browser.locator("[data-browser-viewport]").boundingBox()
+  const size = page.viewportSize()!
+  await expect.poll(lastView).toMatchObject({ ...slot, windowWidth: size.width, windowHeight: size.height })
+  await expect.poll(async () => (await calls()).filter(r => r.action === "show").length).toBeGreaterThanOrEqual(2)
+  await f.browser.getByRole("button", { name: "浏览器工具" }).click()
+  await expect.poll(lastView).toEqual({ action: "hide", id })
+  await f.browser.getByRole("button", { name: "加载已解压的扩展…" }).click()
+  await f.browser.getByRole("button", { name: "移除 Map" }).click()
+  await page.keyboard.press("Escape")
+  await expect.poll(lastView).toMatchObject({ action: "show", id })
+  await f.browser.locator("summary").click()
+  await expect.poll(lastView).toEqual({ action: "hide", id })
+  await f.browser.getByRole("button", { name: "导入 Cookie…" }).click()
+  await expect(f.browser.getByRole("alert")).toContainText("操作失败")
+  await expect(f.browser).not.toContainText("PRIVATE_PATH")
+  expect((await calls()).filter(r => !["show", "hide"].includes(r.action))).toEqual([
+    { action: "listExtensions", id }, { action: "addExtension", id },
+    { action: "removeExtension", id, extension: "abc" }, { action: "importCookies", id },
+  ])
+  await page.keyboard.press("Escape")
+  await expect.poll(lastView).toMatchObject({ action: "show", id })
+  await f.panel.getByRole("button", { name: "打开工作面板标签页" }).click()
+  await expect.poll(lastView).toEqual({ action: "hide", id })
+  await page.keyboard.press("Escape")
+  await expect.poll(lastView).toMatchObject({ action: "show", id })
+  await page.setViewportSize({ width: 1200, height: 780 })
+  await expect.poll(lastView).toMatchObject({ action: "show", windowWidth: 1200, windowHeight: 780 })
+  const scope = f.scopes.get(a)!
+  scope.tabs[0] = "unavailable"
+  scope.epoch++
+  await expect(f.browser.getByRole("alert")).toContainText("无法显示原生浏览器")
+  expect((await calls()).slice(-4)).toContainEqual({ action: "hide", id })
+  scope.tabs[0] = "agent-popup"
+  scope.epoch++
+  await expect.poll(lastView).toMatchObject({ action: "show", id: "agent-popup" })
+  await expect(f.browser.getByRole("alert")).toHaveCount(0)
+  await f.panel.getByRole("button", { name: "收起工作面板" }).click()
+  await expect.poll(lastView).toEqual({ action: "hide", id: "agent-popup" })
+  expect(f.requests).toEqual({ frames: 0, viewportWrites: 0 })
+  expect(f.observation.pageErrors).toEqual([])
+})
+
+test("standalone Lotus ignores native bindings supplied by the server", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "Desktop browser workbench")
+  const f = await fixture(page, { native: true })
+  await expect(f.browser.locator("[data-browser-toolbar]")).toBeVisible()
+  await expect(f.browser.locator("[data-browser-native]")).toHaveCount(0)
+  await expect.poll(() => f.requests.frames).toBeGreaterThan(0)
+  await expect.poll(() => f.requests.viewportWrites).toBeGreaterThan(0)
+  await f.browser.getByRole("button", { name: "浏览器工具" }).click()
+  await expect(f.browser.getByRole("button", { name: "查看 DOM" })).toBeVisible()
+  await expect(f.browser.getByText("加载已解压的扩展…")).toHaveCount(0)
+  await f.browser.locator("summary").click()
+  await expect(f.browser.getByText("导入 Cookie…")).toHaveCount(0)
 })
