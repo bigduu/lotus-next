@@ -5,7 +5,8 @@ import { apiClient, ApiError } from "@services/api"
 import type { InstalledPluginView, JianduSetupReport, NovaAppSetupReport } from "@services/plugin"
 import { changeLocale } from "@shared/i18n/runtime"
 import { SettingsPlugins } from "./SettingsPlugins"
-import { NOVA_PLUGIN } from "@/lib/settings/officialPlugins"
+import { officialSource } from "@/lib/settings/officialPlugins"
+const fixtureSource = officialSource("nova", "0.3.2")!
 
 vi.mock("../../ui/responsive-dialog", () => import("../test/ResponsiveDialog"))
 vi.mock("@lucide/solid", () => {
@@ -47,8 +48,8 @@ async function settle(action: () => unknown = () => undefined) {
   flush()
 }
 const nova = (): InstalledPluginView => ({
-  id: "nova", name: "Nova Desktop Automation", version: NOVA_PLUGIN.source.version, status: "installed",
-  source: NOVA_PLUGIN.source, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
+  id: "nova", name: "Nova Desktop Automation", version: fixtureSource.version, status: "installed",
+  source: fixtureSource, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
 })
 const server = (enabled = false, status = "stopped") => ({
   id: "nova", name: "Nova Desktop Automation", enabled,
@@ -136,6 +137,14 @@ beforeEach(() => {
     return nova()
   })
   remove.mockReset().mockImplementation(async () => { inventory = []; servers = [] })
+  vi.spyOn(apiClient, "getOnce").mockImplementation(async (path) => {
+    const id = path.split("/")[2]
+    return { id, version: id === "nova" ? novaAppSetup?.npm_version ?? "0.3.2" : "0.3.2" }
+  })
+  vi.spyOn(apiClient, "postOnce").mockImplementation(async (path, body, options) => {
+    expect(options).toEqual({ logicalTimeoutMs: 180_000 })
+    return post(path, body)
+  })
   vi.spyOn(apiClient, "get").mockImplementation(get)
   vi.spyOn(apiClient, "post").mockImplementation(post)
   vi.spyOn(apiClient, "delete").mockImplementation(remove)
@@ -362,7 +371,7 @@ describe("official plugin center", () => {
   })
 
   it("keeps MCP runtime failure separate from successful package inventory", async () => {
-    inventory = [nova()]
+    inventory = [{ ...nova(), version: "0.3.1" }]
     get.mockImplementation(async (path) => {
       if (path === "mcp/servers") throw new Error("unavailable")
       return { plugins: inventory }
@@ -454,6 +463,70 @@ describe("official plugin center", () => {
     expect(document.body.textContent).toContain("npm · @bigduu/nova-plugin@0.3.2")
   })
 
+  it.each(["0.3.2", "0.4.0"])("never offers the same or an older release to %s", async (version) => {
+    inventory = [{ ...nova(), version }]
+    await mount(); await installed()
+    expect(button("更新").disabled).toBe(true)
+    expect(document.body.textContent).toContain(version === "0.3.2" ? "已是最新版本" : "当前源仅提供更旧")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("prefills a newer Jiandu version across a minor version boundary and checks the actual receipt", async () => {
+    inventory = [{ ...nova(), id: "jiandu", name: "Jiandu", source: officialSource("jiandu", "0.9.0")!, version: "0.9.0" }]
+    vi.spyOn(apiClient, "getOnce").mockResolvedValue({ id: "jiandu", version: "0.10.0" })
+    await mount(); await installed(); await click("更新")
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector("input")?.value).toBe("@bigduu/jiandu-plugin@0.10.0")
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1)!)
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/jiandu/update", { source: officialSource("jiandu", "0.10.0") })
+    expect(dialog.textContent).toContain("未确认 jiandu v0.10.0")
+  })
+
+  it("does not guess a target when discovery fails for one publisher", async () => {
+    jianduSetup = jianduReport()
+    vi.spyOn(apiClient, "getOnce").mockImplementation(async (path) => {
+      if (path.endsWith("nova/release")) throw new Error("timeout")
+      return { id: "jiandu", version: "2.17.3" }
+    })
+    await mount()
+    expect(button("安装 Nova 插件").disabled).toBe(true)
+    expect(button("安装 Jiandu 连接器").disabled).toBe(false)
+    expect(document.body.textContent).toContain("2.17.3")
+    expect(document.body.textContent).toContain("无法确认最新版本")
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it("lets users dismiss a slow update and reports failure without a second POST", async () => {
+    inventory = [{ ...nova(), version: "0.3.1" }]
+    const pending = deferred<unknown>()
+    post.mockReturnValueOnce(pending.promise)
+    await mount(); await installed(); await click("更新")
+    await clickElement([...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].at(-1)!)
+    await click("在后台继续")
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await clickElement(tab("发现"))
+    expect(document.body.textContent).toContain("正在处理插件")
+    await settle(() => pending.reject(new Error("failed download")))
+    expect(document.body.textContent).toContain("failed download")
+    expect(button("高级安装").disabled).toBe(false)
+    expect(post).toHaveBeenCalledTimes(1)
+  })
+
+  it("allows Escape while removing and reconciles after the user switches tabs", async () => {
+    inventory = [nova()]
+    const pending = deferred<unknown>()
+    remove.mockReturnValueOnce(pending.promise)
+    await mount(); await installed(); await click("删除")
+    const dialog = document.querySelector('[role="dialog"]')!
+    await clickElement([...dialog.querySelectorAll<HTMLButtonElement>("button")].at(-1)!)
+    await settle(() => dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    await clickElement(tab("发现"))
+    await settle(() => { inventory = []; pending.resolve(undefined) })
+    expect(button("安装 Nova 插件").disabled).toBe(false)
+    expect(remove).toHaveBeenCalledTimes(1)
+  })
+
   it("offers an exact npm update for a previously recorded official URL", async () => {
     inventory = [{ ...nova(), version: "0.3.1", source: { type: "url", url: "https://github.com/bigduu/Nova/releases/download/v0.3.1/nova-plugin-v0.3.1.tar.gz" } }]
     await mount(); await installed(); await click("更新")
@@ -466,7 +539,7 @@ describe("official plugin center", () => {
     expect(post).not.toHaveBeenCalled()
     await fill(spec, "@bigduu/nova-plugin@0.3.2")
     await save()
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/update", { source: NOVA_PLUGIN.source })
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/nova/update", { source: fixtureSource })
   })
 
   it("shows the exact Jiandu package instead of a tarball link during trust review", async () => {
@@ -604,7 +677,7 @@ describe("official plugin center", () => {
     post.mockReturnValueOnce(pending.promise)
     await mount(); await click("安装 Jiandu 连接器")
     expect(button("安装中…").disabled).toBe(true)
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", {})
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.3.2" })
     expect(copy).not.toHaveBeenCalled()
     await settle(() => { jianduSetup = jianduReport(true); pending.resolve(nova()) })
     expect(button("复制 MCP 配置").disabled).toBe(false)
@@ -631,7 +704,7 @@ describe("official plugin center", () => {
     expect(button("安装 Nova 插件").disabled).toBe(true)
     expect(button("高级安装").disabled).toBe(true)
     await click("安装 Jiandu 连接器")
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", {})
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.3.2" })
     expect(button("复制 MCP 配置").disabled).toBe(false)
     expect(document.body.textContent).not.toContain("尚未确认 Jiandu")
     expect(servers).toEqual([])
@@ -708,7 +781,7 @@ describe("official plugin center", () => {
     await mount(); await click("安装 Jiandu 连接器")
     expect(button("复制 MCP 配置").disabled).toBe(false)
     expect(document.querySelector('[role="alert"]')).toBeNull()
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", {})
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.3.2" })
   })
 
   it("does not let delayed Jiandu confirmation clear a newer Nova operation error", async () => {

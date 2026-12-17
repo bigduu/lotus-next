@@ -96,9 +96,9 @@ describe("Jiandu setup authority", () => {
   it("preserves the legacy API error and uses only the source-fixed empty-body install action", async () => {
     get.mockRejectedValue(new ApiError("Not Found", 404, "Not Found"))
     await expect(service.getJianduSetup()).rejects.toMatchObject({ status: 404 })
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ id: "jiandu", status: "installed" })
-    await expect(service.installOfficialJiandu()).resolves.toBeUndefined()
-    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", {})
+    const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue({ id: "jiandu", status: "installed" })
+    await expect(service.installOfficialJiandu("0.9.0")).resolves.toBeUndefined()
+    expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/install", { version: "0.9.0" }, { logicalTimeoutMs: 180_000 })
   })
 })
 

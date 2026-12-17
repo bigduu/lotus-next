@@ -1,12 +1,20 @@
 import type { InstalledPluginView, JianduSetupReport, PluginSourceNpm } from "@services/plugin/types"
 
-// Bamboo owns the reviewed version. The pin is for servers without npm_version.
-export function officialSource(id: "nova" | "jiandu", version?: string | null): PluginSourceNpm {
-  const fallback = id === "nova" ? "0.3.2" : "0.10.0"
-  return { type: "npm", package: `@bigduu/${id}-plugin`, version: version && /^\d+\.\d+\.\d+$/.test(version) ? version : fallback }
+// A missing or unverifiable target must never replay an installed version.
+export function officialSource(id: "nova" | "jiandu", version?: string | null): PluginSourceNpm | null {
+  if (!version || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(version)) return null
+  return { type: "npm", package: `@bigduu/${id}-plugin`, version }
 }
 
-export const NOVA_PLUGIN = { id: "nova", source: officialSource("nova") } as const
+export function officialUpdate(plugin: InstalledPluginView, version?: string | null) {
+  if (!isOfficialSource(plugin)) return plugin.source
+  const target = officialSource(plugin.id === "nova" ? "nova" : "jiandu", version)
+  if (!target || !/^\d+\.\d+\.\d+$/.test(plugin.version)) return null
+  const installed = plugin.version.split(".").map(BigInt)
+  const available = target.version.split(".").map(BigInt)
+  const index = available.findIndex((part, i) => part !== installed[i])
+  return index >= 0 && available[index] > installed[index] ? target : null
+}
 
 export function isJianduNpmRelease(release: NonNullable<JianduSetupReport["release"]>) {
   const { version, manifest_url } = release

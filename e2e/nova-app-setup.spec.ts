@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { NovaAppSetupReport } from "../src/services/plugin/types.js"
-import { NOVA_PLUGIN } from "../src/lib/settings/officialPlugins.js"
+import { officialSource } from "../src/lib/settings/officialPlugins.js"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 
 // Built frontend and fixture HTTP responses only. This does not install a
@@ -15,7 +15,7 @@ const setup = (installed = false): NovaAppSetupReport => ({
   artifact: { artifact_id: "fixture-reviewed-app", version: "0.3.1", url: "https://fixture.invalid/app.zip", sha256: "a".repeat(64), signing: "ad_hoc", install_mode: "local_ad_hoc", development: true },
   manual_guidance: "Open Nova.app and grant permissions manually", desktop_server_id: "nova", desktop_readiness: "not_tested",
 })
-const plugin = { id: "nova", name: "Nova Desktop Automation", version: "0.3.1", status: "installed", source: NOVA_PLUGIN.source, registered: { mcp_server_ids: ["nova", "nova-chrome-devtools"] } }
+const plugin = { id: "nova", name: "Nova Desktop Automation", version: "0.3.1", status: "installed", source: officialSource("nova", "0.3.1")!, registered: { mcp_server_ids: ["nova", "nova-chrome-devtools"] } }
 const server = (id: string, enabled: boolean) => ({
   id, name: id === "nova" ? "Nova Desktop Automation" : "Chrome sidecar", enabled,
   config: { id, enabled, transport: { type: "stdio", command: "/fixture/nova", args: ["mcp"], env: {} } },
