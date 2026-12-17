@@ -6,6 +6,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo पहले मूल इतिहास जाँचता है। अगर किसी पुराने सारांश से जुड़े संदेशों की संख्या दर्ज संख्या से अलग है, तो Bamboo सारांश को रखता है और आगे के संदेशों के लिए मूल पाठ की खोज विंडो का उपयोग करता है।",
     "plugin_npm_source": "प्लगइन डाउनलोड स्रोत",
     "plugin_npm_auto": "अपने आप गति जाँचें",
     "plugin_npm_official": "आधिकारिक npm रजिस्ट्री",
