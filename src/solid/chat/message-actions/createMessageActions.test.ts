@@ -196,3 +196,58 @@ it("binds answer retry to its stored message ID and fences a late acknowledgemen
     appStore.setState({ currentSessionId: previous })
   }
 })
+
+it("binds checkpoint confirmation to the saved message, conversation lifetime and idle state", async () => {
+  const { apiClient } = await import("@services/api")
+  const sessionId = "checkpoint-session"
+  const message: AssistantTextMessage = {
+    id: "saved-id_text", role: "assistant", type: "text", phase: "final_answer",
+    content: "retained", createdAt: "2026-11-23T00:00:00Z", metadata: { backendMessageId: "saved-id" },
+  }
+  const previous = appStore.getState().currentSessionId
+  const [entry] = buildHistoryEntries(buildRenderItems([message]))
+  const [running, setRunning] = createSignal(false)
+  const [lifetime, setLifetime] = createSignal(message.createdAt)
+  const restoreCheckpoint = vi.fn(async () => true)
+  const post = vi.spyOn(apiClient, "postOnce").mockResolvedValue({
+    session_id: sessionId, target_message_id: "saved-id", preview_token: "a".repeat(64),
+    messages_removed: 1, later_messages: [], files: [],
+  })
+  type Chat = ReturnType<typeof createChat>
+  const ports: Partial<Chat> = {
+    currentSessionId: sessionId, messages: [message], restoreCheckpoint,
+    get currentChat() { return { id: sessionId, createdAtExact: lifetime(), isRunning: running() } as Chat["currentChat"] },
+    executionCompatibility: { blocked: false, observed: true, loading: false, legacy: false, readError: false,
+      report: null, refresh: async () => {} },
+  }
+  appStore.setState({ currentSessionId: sessionId })
+  const { dispose, controller } = createRoot((cleanup) => ({
+    dispose: cleanup,
+    controller: createMessageActions({
+      chat: ports as Chat, entries: () => [entry], viewport: () => null, rootAuthority: () => undefined,
+      onNotice: () => undefined, onForking: () => undefined,
+    }),
+  }))
+  try {
+    flush()
+    const target = controller.target(entry.key)!
+    await controller.beginCheckpoint(target)
+    flush()
+    expect(post).toHaveBeenCalledExactlyOnceWith("sessions/checkpoint-session/checkpoint/preview", { target_message_id: "saved-id" })
+    expect(controller.checkpointAllowed()).toBe(true)
+    setRunning(true)
+    flush()
+    await controller.confirmCheckpoint()
+    expect(restoreCheckpoint).not.toHaveBeenCalled()
+    setRunning(false)
+    setLifetime("2026-11-24T00:00:00Z")
+    flush()
+    expect(controller.checkpoint).toBeNull()
+    await controller.confirmCheckpoint()
+    expect(restoreCheckpoint).not.toHaveBeenCalled()
+  } finally {
+    post.mockRestore()
+    dispose()
+    appStore.setState({ currentSessionId: previous })
+  }
+})

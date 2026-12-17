@@ -1,4 +1,4 @@
-import { Copy, Ellipsis, GitFork, MessageSquarePlus, MessageSquareText, Pencil, RotateCcw, Trash2 } from "@lucide/solid"
+import { History, Copy, Ellipsis, GitFork, MessageSquarePlus, MessageSquareText, Pencil, RotateCcw, Trash2 } from "@lucide/solid"
 import { createMemo, For, onSettled, Show } from "solid-js"
 import i18n from "@shared/i18n/runtime"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
@@ -126,6 +126,9 @@ export function MessageActions(props: {
           <Show when={user() || props.controller.supportsAnswerRetry(props.target) || props.controller.isRegenerable(props.target.key)}>
             <DropdownMenuSeparator />
           </Show>
+          <DropdownMenuItem onSelect={() => { void props.controller.beginCheckpoint(selected()) }}>
+            <History aria-hidden="true" />{text("checkpoint_revert")}
+          </DropdownMenuItem>
           <DropdownMenuItem variant="destructive" disabled={!props.controller.allows("delete", props.target)}
             onSelect={() => props.controller.beginDelete(selected())}>
             <Trash2 aria-hidden="true" />{text("delete_2f9daa82")}
