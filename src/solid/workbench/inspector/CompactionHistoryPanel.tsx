@@ -16,6 +16,7 @@ const strategies = {
   summary: "context_full_summary_label",
   message_summary: "context_message_summary_label",
   retrieval_window: "context_retrieval_window_label",
+  state_first: "context_state_first_label",
 } as const
 
 type Props = { sessionId: string; running: boolean; onRevealSource?: (session: string, id: string) => void }

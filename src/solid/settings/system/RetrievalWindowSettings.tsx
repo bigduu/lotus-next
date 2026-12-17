@@ -16,13 +16,19 @@ export function createRetrievalWindow(initial?: RetrievalWindowConfig) {
     && Number(rounds.value()) >= 1 && Number(rounds.value()) <= 65535)
   const dirty = () => rounds.dirty() || semantic.dirty()
 
+  function requiredPolicy(): RetrievalWindowConfig {
+    return {
+      ...((!persisted() || persisted()?.history_tool_required === false) && { history_tool_required: true }),
+      ...(!persisted() && { fallback_strategy: "none" as const }),
+    }
+  }
+
   function changes(activating: boolean): RetrievalWindowConfig {
     // Include unchanged rounds on opt-in so the section's base and readback
     // both guard against another client disabling adaptive retrieval.
     const enabling = semantic.value() && (semantic.dirty() || activating)
     return {
-      ...((!persisted() || persisted()?.history_tool_required === false) && { history_tool_required: true }),
-      ...(!persisted() && { fallback_strategy: "none" as const }),
+      ...requiredPolicy(),
       ...((rounds.dirty() || enabling) && { adaptive_remaining_rounds: adaptive() ? Number(rounds.value()) : null }),
       ...((semantic.dirty() || enabling || (rounds.dirty() && !adaptive())) && { semantic_recovery: semantic.value() }),
     }
@@ -33,7 +39,7 @@ export function createRetrievalWindow(initial?: RetrievalWindowConfig) {
       && (patch.semantic_recovery === undefined || patch.semantic_recovery === (result?.semantic_recovery ?? false))
   }
   return {
-    rounds, semantic, adaptive, valid, dirty, ready, setReady, setPersisted, changes, confirmed,
+    rounds, semantic, adaptive, valid, dirty, ready, setReady, setPersisted, requiredPolicy, changes, confirmed,
     canSave: (alreadyActive: boolean) => valid() && (!semantic.value() || (adaptive() && (ready() || (alreadyActive && !semantic.dirty())))),
     accept(result?: RetrievalWindowConfig) {
       setPersisted(result)
