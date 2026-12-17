@@ -483,6 +483,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
     invalidateDom: Invalidation = true,
     invalidateFrame: Invalidation = false,
     markBusy = true,
+    source?: Pick<BrowserState, "page_epoch" | "active_tab_id"> | null,
   ): Promise<BrowserState | null> => {
     const scope = currentScope
     if (!scope || !browserState) return Promise.resolve(null)
@@ -492,6 +493,9 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
       if (currentScope !== scope || scope.controller.signal.aborted) return null
       const currentState = browserState
       if (!currentState || currentState.pending_dialog) return null
+      // A queued resize can change layout before input reaches the front of
+      // the queue. Never stamp old coordinates with a newer page epoch.
+      if (source !== undefined && (!source || !matchesActiveBrowserPage(source, currentState))) return null
       const expectedEpoch = currentState.page_epoch
       const shouldInvalidateDom = typeof invalidateDom === "function" ? invalidateDom(currentState) : invalidateDom
       const shouldInvalidateFrame = typeof invalidateFrame === "function" ? invalidateFrame(currentState) : invalidateFrame
@@ -554,9 +558,13 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
   const history = (direction: BrowserHistoryDirection) =>
     perform((scope, epoch) => browserService.history(scope.sessionId, direction, epoch))
   const viewport = (size: BrowserViewport) =>
-    perform((scope, epoch) => browserService.viewport(scope.sessionId, size, epoch), false, false, false)
+    perform((scope, epoch) => browserService.viewport(scope.sessionId, size, epoch), false, false, false, browserState)
   const input = (event: BrowserInput) =>
-    perform((scope, epoch) => browserService.input(scope.sessionId, event, epoch))
+    perform(
+      (scope, epoch) => browserService.input(scope.sessionId, event, epoch),
+      true, false, true,
+      event.kind === "click" || event.kind === "scroll" ? untrack(frame) : undefined,
+    )
   const createTab = () => perform((scope, epoch) => browserService.createTab(scope.sessionId, epoch), true, true)
   const activateTab = (tabId: string) => perform((scope, epoch) => browserService.activateTab(scope.sessionId, tabId, epoch), true, true)
   const closeTab = (tabId: string) => {
