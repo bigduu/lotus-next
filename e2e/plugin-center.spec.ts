@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
-import { NOVA_PLUGIN } from "../src/lib/settings/officialPlugins.js"
+import { officialSource } from "../src/lib/settings/officialPlugins.js"
 
 // Built-artifact browser acceptance with fixture APIs. This does not certify
 // package downloads, native Nova.app installation or OS permission readiness.
 const nova = {
   id: "nova", name: "Nova Desktop Automation", version: "0.3.2", status: "installed",
-  source: NOVA_PLUGIN.source, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
+  source: officialSource("nova", "0.3.2")!, registered: { mcp_server_ids: ["nova"], skill_dirs: ["nova-grounding"] },
 }
 const openPlugins = async (page: Page) => {
   const settings = page.getByRole("button", { name: "系统设置", exact: true })
@@ -33,6 +33,7 @@ test("official discovery, retry and installed connection management fit the view
   let attempts = 0
   const installs: unknown[] = []
   await page.route("**/api/v1/plugins**", async (route) => {
+    if (route.request().url().endsWith("/official/nova/release")) return route.fulfill({ json: { id: "nova", version: nova.version } })
     if (route.request().method() === "GET") return route.fulfill({ json: { plugins: installed ? [nova] : [] } })
     installs.push(route.request().postDataJSON())
     attempts += 1
