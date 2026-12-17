@@ -3666,7 +3666,7 @@ export const uiZhCn = {
   "generate_rolling_summaries_with_a_background_model_when_b05db783": "达到上下文压力阈值时，用后台模型生成滚动摘要。",
   "off_use_a_retrieval_window_original_messages_remain_in__98aada95": "已关闭：改用检索窗口；原始消息仍保存在会话历史中，模型按需检索。",
   "no_restart_is_needed_changes_apply_to_the_next_run_acti_24de7c6e": "保存后无需重启，从下一次执行开始生效；正在运行的任务会继续使用启动时的策略。",
-  "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "已有摘要的会话会先检查原始历史。旧版服务或缺少原文时，请切回原摘要策略继续对话。",
+  "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "已有摘要的会话会先检查原始历史。若旧摘要关联的消息数量不符，Bamboo 会保留已有摘要，后续消息使用原文检索窗口。",
   "replace_with_placeholder_text_a3640565": "占位文本替换",
   "return_an_error_3d9f8301": "直接报错",
   "extract_text_with_ocr_f28621fc": "OCR 提取文本",
