@@ -820,3 +820,81 @@ test("iPhone landscape workbench has no browser entry or browser session request
     await context.close()
   }
 })
+
+test("a tall streamed pane follows screen density and sends CSS clicks", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "Desktop monitor changes")
+  const cdp = await page.context().newCDPSession(page)
+  const display = (deviceScaleFactor: number) => cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1920, height: 1480, mobile: false, deviceScaleFactor,
+  })
+  await display(2)
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_next_last_session", "all-surface-session")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario)
+  await page.route("**/api/v1/task/all-surface-session", (route) =>
+    route.fulfill({ json: { session_id: "all-surface-session", title: null, items: [] } }),
+  )
+  const url = "https://existing.test/"
+  let epoch = 1
+  let viewport = { width: 640, height: 480 }
+  let density = 1
+  const state = () => ({
+    page_epoch: epoch, frame_seq: epoch, url, title: "Streamed page", viewport,
+    active_tab_id: "a", tabs: [{ tab_id: "a", url, title: "Streamed page", active: true }],
+    device_scale_factor: density, can_go_back: false, can_go_forward: false,
+  })
+  let click: Record<string, unknown> | undefined
+  const sizes: unknown[] = []
+  await page.route("**/api/v1/browser/sessions/all-surface-session**", async (route) => {
+    const request = route.request()
+    const address = new URL(request.url())
+    if (address.pathname.endsWith("/viewport")) {
+      const body = request.postDataJSON()
+      sizes.push(body)
+      viewport = { width: body.width, height: body.height }
+      density = body.device_scale_factor ?? 1
+      epoch += 1
+    } else if (address.pathname.endsWith("/frame")) {
+      const current = state()
+      if (Number(address.searchParams.get("after")) >= epoch) {
+        await new Promise(resolve => setTimeout(resolve, 100))
+        return route.fulfill({ status: 204 })
+      }
+      const jpeg = await page.evaluate(({ width, height }) => {
+        const canvas = document.createElement("canvas")
+        canvas.width = width
+        canvas.height = height
+        return canvas.toDataURL("image/jpeg").split(",")[1]
+      }, { width: viewport.width * density, height: viewport.height * density })
+      return route.fulfill({
+        body: Buffer.from(jpeg!, "base64"), contentType: "image/jpeg",
+        headers: {
+          "X-Page-Epoch": String(current.page_epoch), "X-Frame-Seq": String(current.frame_seq), "X-Tab-Id": "a",
+          "X-Viewport-Width": String(current.viewport.width), "X-Viewport-Height": String(current.viewport.height),
+        },
+      })
+    } else if (address.pathname.endsWith("/input")) click = request.postDataJSON()
+    return route.fulfill({ json: state() })
+  })
+  await page.goto(standaloneScenario.entryUrl, { waitUntil: "domcontentloaded" })
+  await page.getByRole("button", { name: "打开侧边面板" }).click()
+  const panel = workbenchPanel(page)
+  await panel.getByRole("button", { name: /浏览器.*输入网址后打开/ }).click()
+  const area = panel.locator("[data-browser-viewport]")
+  await expect(area).toBeVisible()
+  const size = await area.evaluate(el => ({ width: el.clientWidth, height: el.clientHeight }))
+  expect(size.height).toBeGreaterThan(1000)
+  await expect.poll(() => sizes.at(-1)).toEqual({ ...size, device_scale_factor: 2, expected_epoch: 1 })
+  const image = panel.locator("[data-browser-frame]")
+  const pixels = () => image.evaluate((el: HTMLImageElement) => [el.naturalWidth, el.naturalHeight])
+  await expect.poll(pixels).toEqual([size.width * 2, size.height * 2])
+  const position = { x: size.width - 15, y: size.height - 15 }
+  await image.click({ position })
+  await expect.poll(() => click).toMatchObject({ ...position, kind: "click", expected_epoch: 2 })
+  await display(1)
+  await expect.poll(pixels).toEqual([size.width, size.height])
+  expect(sizes).toHaveLength(2)
+  expect(observation.pageErrors).toEqual([])
+})

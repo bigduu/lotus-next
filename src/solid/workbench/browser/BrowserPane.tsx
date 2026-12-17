@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, Camera, CircleUserRound, Code2, Ellipsis, ArrowU
 import { nativeBrowserId } from "@services/browser/nativeBrowserBridge"
 import { NativeBrowserTools } from "./NativeBrowserTools"
 import { attachBrowserSurface } from "./nativeBrowserSurface"
-import { matchesActiveBrowserPage, pointInBrowserFrame } from "@/lib/browserFrame"
+import { browserViewportForPane, matchesActiveBrowserPage, pointInBrowserFrame } from "@/lib/browserFrame"
 import { normalizeBrowserAddress, playwrightKey } from "@/lib/browserInput"
 import { FileOperationsService } from "@shared/services/FileOperationsService"
 import { createUiText } from "../../shell/uiText"
@@ -94,6 +94,11 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   const pageEpoch = createMemo(() => currentState()?.page_epoch)
   const tabCount = createMemo(() => currentState()?.tabs?.length)
   const viewportWidth = createMemo(() => currentState()?.viewport.width)
+  const viewportDensity = createMemo(() => currentState()?.device_scale_factor)
+  // Some Chromium views change DPR without emitting a media or resize event.
+  // Sample it on the existing state refresh without restarting the debounce on every poll.
+  const displayDensity = createMemo(() => currentState()?.device_scale_factor === undefined
+    ? undefined : viewportElement?.ownerDocument.defaultView?.devicePixelRatio)
   const viewportHeight = createMemo(() => currentState()?.viewport.height)
   const pendingDialog = createMemo(() => currentState()?.pending_dialog)
   const focusedDialogId = createMemo(() => props.active ? pendingDialog()?.dialog_id : undefined)
@@ -194,9 +199,9 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
       sessionId: props.sessionId, active: props.active, entry: props.newTabEntry,
       tab: activeTabId(), tabCount: tabCount(),
       blocked: dialogBlocked() || !!nativeId(), width: viewportWidth(), height: viewportHeight(),
-      sendViewport: browser().viewport,
+      density: viewportDensity(), display: displayDensity(), sendViewport: browser().viewport,
     }),
-    ({ sessionId, active, entry, tabCount, blocked, width, height, sendViewport }) => {
+    ({ sessionId, active, entry, tabCount, blocked, width, height, density, sendViewport }) => {
       const element = viewportElement
       if (!sessionId || !active || entry || tabCount === 0 || blocked || width === undefined || height === undefined || !element) return
       const view = element.ownerDocument.defaultView
@@ -206,20 +211,21 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
         timer = setTimeout(() => {
           const rect = element.getBoundingClientRect()
           if (rect.width < 160 || rect.height < 120) return
-          const nextWidth = Math.min(1200, Math.max(320, Math.round(rect.width)))
-          const nextHeight = Math.min(1000, Math.max(240, Math.round(rect.height)))
-          if (nextWidth !== width || nextHeight !== height) void sendViewport({ width: nextWidth, height: nextHeight })
+          const next = browserViewportForPane(rect, density === undefined ? undefined : view?.devicePixelRatio ?? 1)
+          if (next.width !== width || next.height !== height || next.device_scale_factor !== density) {
+            void sendViewport(next)
+          }
         }, 150)
       }
       measure()
-      const Observer = view?.ResizeObserver
-      if (Observer) {
-        const observer = new Observer(measure)
-        observer.observe(element)
-        return () => { observer.disconnect(); clearTimeout(timer) }
-      }
+      const observer = view?.ResizeObserver && new view.ResizeObserver(measure)
+      observer?.observe(element)
       view?.addEventListener("resize", measure)
-      return () => { view?.removeEventListener("resize", measure); clearTimeout(timer) }
+      return () => {
+        observer?.disconnect()
+        view?.removeEventListener("resize", measure)
+        clearTimeout(timer)
+      }
     },
   )
 
