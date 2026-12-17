@@ -19,6 +19,15 @@ Use the browser interface when you already run Bamboo, or install [Bodhi](https:
 
 These describe the source checkout, not a guarantee that every connected backend or older packaged app has the same capabilities. Settings screens do not themselves supply provider credentials, an MCP server or a running scheduler.
 
+## Browse with your agent
+
+Open **Side panel → Browser** in a chat. On a CEF-enabled macOS Bodhi build connected to its local Bamboo sidecar, both shared and clean tabs display the same Chromium page the agent controls. The tab strip and address bar stay in Lotus. Standalone web clients and remote servers use Bamboo's frame stream when available.
+
+- From **Browser account mode → Import cookies…**, choose a JSON array for the exact current HTTPS host or a loopback test page. Check the host in Bodhi's confirmation. Importing can replace a sign-in for every chat and agent using this shared account.
+- From **Browser tools → Load unpacked extension…**, choose a trusted Manifest V3 folder with explicit site permissions. Use the trash button to remove an extension. Restart Bodhi to apply changes.
+
+These controls appear on native shared pages. Bodhi handles files and confirmation locally. Lotus sends only the requested action and identifiers through the desktop bridge.
+
 ## See a project prepared for a task
 
 ![Lotus Next creates a demo project through Bamboo and selects its workspace for a new task.](docs/demos/project-workspace.gif)

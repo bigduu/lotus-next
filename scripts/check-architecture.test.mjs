@@ -52,6 +52,20 @@ describe("architecture boundary fixtures", () => {
     expect(fixtureMessages(service, `const http = await import("ky");`)).toMatch(/alternate HTTP\/SSE client/);
   });
 
+  it("restricts the desktop browser bridge to its two commands", () => {
+    const file = "src/services/browser/nativeBrowserBridge.ts";
+    const source = `const core = await import("@tauri-apps/api/core");
+      core.invoke("plugin:bodhi-browser|browser_surface", { request });
+      core.invoke("plugin:bodhi-browser|browser_manage", { request });`;
+    expect(fixtureMessages(file, source)).toBe("");
+    expect(fixtureMessages(file, 'core.invoke("browser_surface", {})')).toMatch(/two fixed commands/);
+    expect(fixtureMessages(file, 'core.invoke("plugin:other|browser_manage", {})')).toMatch(/two fixed commands/);
+    expect(fixtureMessages(file, 'core.invoke(action, {})')).toMatch(/two fixed commands/);
+    expect(fixtureMessages(file, 'core.invoke("supervisor_scope_confirm_and_apply")')).toMatch(/two fixed commands/);
+    expect(fixtureMessages(file, 'await import("@tauri-apps/plugin-fs")')).toMatch(/concrete Tauri import/);
+    expect(fixtureMessages("src/services/browser/BrowserService.ts", source)).toMatch(/concrete Tauri import/);
+  });
+
   it("allows the dedicated Project scope native adapter and keeps other native imports denied", () => {
     const file = "src/services/supervisorScope/nativeOwnerBridge.ts";
     const source = `const core = await import("@tauri-apps/api/core");

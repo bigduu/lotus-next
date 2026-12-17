@@ -65,7 +65,13 @@ const runtimeCompositionApiOwners = new Map([
 // #2072 adds one fixed-command native host adapter; prior concrete debts stay frozen.
 const projectScopeNativeAdapter = "src/services/supervisorScope/nativeOwnerBridge.ts";
 const projectScopeNativeCommands = new Set(["supervisor_scope_inspect_availability", "supervisor_scope_confirm_and_apply"]);
+const nativeBrowserAdapter = "src/services/browser/nativeBrowserBridge.ts";
+const nativeAdapterCommands = new Map([
+  [projectScopeNativeAdapter, projectScopeNativeCommands],
+  [nativeBrowserAdapter, new Set(["plugin:bodhi-browser|browser_surface", "plugin:bodhi-browser|browser_manage"])],
+]);
 const tauriDebtOwners = new Set([
+  nativeBrowserAdapter,
   projectScopeNativeAdapter,
   runtimeResolver,
   "src/services/notification/desktopNotification.ts",
@@ -168,6 +174,7 @@ const expectedInventory = {
   },
   "tauri-runtime": {
     [projectScopeNativeAdapter]: 1,
+    [nativeBrowserAdapter]: 1,
     "src/runtime/browserRuntime.ts": 4,
     "src/services/notification/desktopNotification.ts": 2,
     "src/shared/services/FileOperationsService.ts": 3,
@@ -1784,7 +1791,7 @@ const analyzeSource = (file, source) => {
       checkSourceDependencyBoundary(node, moduleName);
       if (moduleName.startsWith("@tauri-apps/")) {
         addCount(inventory, "tauri-runtime", file);
-        if (!tauriDebtOwners.has(file) || (file === projectScopeNativeAdapter && moduleName !== "@tauri-apps/api/core")) {
+        if (!tauriDebtOwners.has(file) || (nativeAdapterCommands.has(file) && moduleName !== "@tauri-apps/api/core")) {
           report(node, "concrete Tauri import is outside the frozen host adapter debt list");
         }
       }
@@ -1807,11 +1814,13 @@ const analyzeSource = (file, source) => {
       }
     }
 
-    if (file === projectScopeNativeAdapter && ts.isCallExpression(node) &&
+    if (nativeAdapterCommands.has(file) && ts.isCallExpression(node) &&
       ((ts.isIdentifier(node.expression) && node.expression.text === "invoke") || accessedPropertyName(node.expression) === "invoke")) {
       const command = node.arguments[0];
-      if (!command || !ts.isStringLiteralLike(command) || !projectScopeNativeCommands.has(command.text)) {
-        report(node, "Project scope native adapter may invoke only its two fixed commands");
+      if (!command || !ts.isStringLiteralLike(command) || !nativeAdapterCommands.get(file).has(command.text)) {
+        report(node, file === projectScopeNativeAdapter
+          ? "Project scope native adapter may invoke only its two fixed commands"
+          : "Browser native adapter may invoke only its two fixed commands");
       }
     }
 
@@ -1848,7 +1857,7 @@ const analyzeSource = (file, source) => {
     }
     if (calledModule?.startsWith("@tauri-apps/")) {
       addCount(inventory, "tauri-runtime", file);
-      if (!tauriDebtOwners.has(file) || (file === projectScopeNativeAdapter && calledModule !== "@tauri-apps/api/core")) {
+      if (!tauriDebtOwners.has(file) || (nativeAdapterCommands.has(file) && calledModule !== "@tauri-apps/api/core")) {
         report(node, "concrete Tauri import is outside the frozen host adapter debt list");
       }
     }
