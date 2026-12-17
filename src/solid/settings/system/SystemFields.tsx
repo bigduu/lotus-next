@@ -39,10 +39,10 @@ export function createSystemAction() {
   return { busy, message, setMessage, run }
 }
 
-export function SystemSection(props: { title: string; children: JSX.Element; class?: string }) {
+export function SystemSection(props: { title: string; children: JSX.Element; class?: string; hideHeading?: boolean }) {
   return (
     <section aria-label={props.title} class={`space-y-2 rounded-lg border p-3 ${props.class ?? ""}`}>
-      <h3 class="text-xs font-medium text-muted-foreground">{props.title}</h3>
+      <Show when={!props.hideHeading}><h3 class="text-xs font-medium text-muted-foreground">{props.title}</h3></Show>
       {props.children}
     </section>
   )

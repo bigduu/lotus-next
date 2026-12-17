@@ -13,6 +13,7 @@ import { createUiLocale } from "../../shell/uiText"
 import { isCommandComposing } from "@/lib/commandComposition"
 import { ConfirmActionDialog } from "../../ui/confirm-action-dialog"
 import { TaskSuggestion, createSuggestionPreference } from "./TaskSuggestion"
+import { BrandMark } from "../../ui/brand-mark"
 import { Button } from "../../ui/button"
 import { Input } from "../../ui/input"
 import "./home.css"
@@ -254,6 +255,7 @@ export function HomeDashboard(props: {
         </div>
       }>
         <div class="home-welcome">
+          <BrandMark class="home-mark size-10" />
           <h1 class="text-center text-2xl font-semibold tracking-tight">{text("start_a_new_task_625aa91a")}</h1>
           <Show when={!tips.dismissed()}>
             <div class="home-suggestion-slot" inert={props.hasDraft} aria-hidden={props.hasDraft ? "true" : undefined}>

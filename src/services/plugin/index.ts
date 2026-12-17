@@ -11,8 +11,10 @@ export type {
   PluginListResponse,
   PluginSourceLocalArchive,
   PluginSourceLocalDir,
+  PluginSourceNpm,
   PluginSourceSpec,
   PluginSourceUrl,
   PluginStatus,
   RegisteredResources,
 } from "./types";
+export { miniLMService, type MiniLMState } from "./MiniLMService";

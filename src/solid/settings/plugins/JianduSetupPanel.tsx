@@ -2,6 +2,8 @@ import { Copy, Download, ShieldCheck } from "@lucide/solid"
 import { createMemo } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import type { JianduSetupReport } from "@services/plugin"
+import { isJianduNpmRelease } from "@/lib/settings/officialPlugins"
+import { Badge } from "../../ui/badge"
 import { Button } from "../../ui/button"
 
 export type JianduSetupError = "loading" | "legacy" | "unknown" | null
@@ -45,14 +47,22 @@ export function JianduSetupPanel(props: {
     const status = props.error === "loading" ? "loading_4927a53b" : props.error === "legacy" ? "plugin_jiandu_legacy" : props.error
       ? "plugin_jiandu_unknown" : ready ? "plugin_jiandu_ready" : memoryRootStatus ?? (report?.installed.state === "installing"
         ? "plugin_jiandu_incomplete" : report?.installed.state === "unverified" ? "plugin_jiandu_unverified"
-          : report?.install.available ? "plugin_jiandu_optional" : reasonKeys[reason ?? ""] ?? "plugin_jiandu_unknown")
+          : report?.install.available ? "plugin_jiandu_install_help" : reasonKeys[reason ?? ""] ?? "plugin_jiandu_unknown")
     return { ready, configuration, status } as const
   })
-  return <div class="space-y-3">
+  const npmVersion = () => {
+    const release = props.report?.release
+    return release && isJianduNpmRelease(release) ? release.version : null
+  }
+  return <div class="flex flex-1 flex-col gap-3">
+    {npmVersion() ? <div class="flex flex-wrap gap-1.5">
+      <Badge variant="secondary">macOS</Badge><Badge variant="secondary">Windows</Badge>
+      <Badge variant="secondary">Linux</Badge><Badge variant="outline">npm · v{npmVersion()}</Badge>
+    </div> : null}
     <p class="text-xs leading-relaxed text-muted-foreground" role="status">{uiText(readiness().status)}</p>
     {props.report ? <p class="text-xs text-muted-foreground">
       {uiText("plugin_jiandu_host", { os: props.report.host.os, arch: props.report.host.arch })}
-      {props.report.release ? ` · v${props.report.release.version}` : null}
+      {props.report.release && !npmVersion() ? ` · v${props.report.release.version}` : null}
     </p> : null}
     {props.report?.trust.reason === "publisher_not_trusted" && !props.report.trust_action ?
       <p class="text-xs text-muted-foreground">{uiText("plugin_jiandu_trust_unsupported")}</p> : null}
@@ -61,7 +71,10 @@ export function JianduSetupPanel(props: {
       <pre aria-label={uiText("plugin_jiandu_config")} class="whitespace-pre-wrap break-all rounded-lg border bg-muted/30 p-3 text-xs">{readiness().configuration}</pre>
     </> : null}
     {props.copyError ? <p role="alert" class="text-xs text-destructive">{props.copyError}</p> : null}
-    <div class="flex flex-wrap items-center justify-end gap-2">
+    <div class="mt-auto flex flex-wrap items-center justify-end gap-2">
+      {npmVersion() ? <a class="mr-auto text-xs text-muted-foreground hover:text-foreground"
+        href={`https://www.npmjs.com/package/@bigduu/jiandu-plugin/v/${encodeURIComponent(npmVersion() ?? "")}`}
+        target="_blank" rel="noreferrer">{uiText("plugin_release_details")}</a> : null}
       {props.report?.trust_action?.available ? <Button size="sm" variant="outline" disabled={props.disabled || props.error !== null} onClick={props.onReviewTrust}>
         <ShieldCheck class="size-4" />{uiText("plugin_jiandu_review_trust")}
       </Button> : null}

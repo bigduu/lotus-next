@@ -12,6 +12,7 @@ import type { ActorTreeData, ActorTreeNode } from "@services/chat/actorTreeView"
 
 import { createElementVirtualizer } from "../../history/createElementVirtualizer"
 import { createUiText } from "../../shell/uiText"
+import { createStatusMotion } from "../../ui/statusMotion"
 import { Button } from "../../ui/button"
 
 import { actorLifecycleLabel, actorTitle } from "./actorLabels"
@@ -173,6 +174,7 @@ export type UpdateExpansion = (previous: ReadonlySet<string>) => ReadonlySet<str
 
 export interface ActorTreeProps {
   topology: ActorTreeData
+  unconfirmed?: boolean
   selectedActorId: string | null
   onSelectActor: (actorId: string) => void
   revealSelected?: boolean
@@ -344,6 +346,7 @@ export function ActorTree(props: ActorTreeProps) {
                 active={activeIndex() === item().index}
                 selected={props.selectedActorId === rows()[item().index]?.node.actorId}
                 expanded={expandedIds()}
+                unconfirmed={props.unconfirmed}
                 runningSubtrees={runningSubtrees()}
                 unreadIds={props.unreadActorIds}
                 onClick={(actorId, disclose) => {
@@ -370,6 +373,7 @@ function ActorRow(props: {
   selected: boolean
   expanded: ReadonlySet<string>
   runningSubtrees: ReadonlySet<string>
+  unconfirmed?: boolean
   unreadIds?: ReadonlySet<string>
   onClick: (actorId: string, disclose: boolean) => void
 }) {
@@ -399,6 +403,13 @@ function ActorRow(props: {
       node().pendingRequestCount !== null && node().pendingRequestCount! > 0 ? text("requests_25082fa5", { v0: node().pendingRequestCount }) : null,
     ].filter(Boolean)
     const inheritsRunning = () => node().lifecycle !== "running" && showsRunning(node(), props.runningSubtrees)
+    // A parent can display a busy descendant without running a task itself.
+    const bindStatus = createStatusMotion(() => {
+      const state = node().lifecycle
+      if (props.unconfirmed || state === "unconfirmed" || state === "unknown") return
+      if (state === "running") return "running"
+      return state === "completed" ? "done" : "waiting"
+    })
     const statusIcon = () => LIFECYCLE_ICON[inheritsRunning() ? "running" : node().lifecycle]
 
     return (
@@ -438,6 +449,7 @@ function ActorRow(props: {
           </Show>
         </span>
         <span
+          ref={bindStatus}
           data-actor-status={node().lifecycle}
           data-inherits-running={inheritsRunning() ? "true" : undefined}
           aria-hidden="true"

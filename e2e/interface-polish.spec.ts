@@ -168,6 +168,10 @@ test("sidebar selection stays put and reduced motion and graphics compatibility 
   const slider = () => view.evaluate((element) => getComputedStyle(element, "::before").transitionDuration)
   await page.emulateMedia({ reducedMotion: "no-preference" })
   await expect.poll(slider).toBe("0.22s")
+  // Measure selection movement only after the drawer's own entrance ends.
+  await page.locator(".sidebar-drawer").evaluate(async drawer => {
+    await Promise.all(drawer.getAnimations().map(animation => animation.finished))
+  })
   const box = await view.boundingBox()
   const project = view.getByRole("button").last()
   await project.press("Enter")

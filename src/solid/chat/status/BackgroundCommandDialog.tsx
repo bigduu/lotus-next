@@ -1,10 +1,11 @@
-import { ChevronRight, CircleAlert, Terminal } from "@lucide/solid"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { Check, ChevronRight, CircleAlert, CircleStop, Terminal } from "@lucide/solid"
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch } from "solid-js"
 import { fetchBackgroundCommand, type BackgroundCommandInvocation, type BackgroundCommandRef, type BackgroundCommandSnapshot, type BackgroundCommandStatus } from "@services/chat/backgroundCommand"
 import { isApiError } from "@services/api"
 import { cn } from "@/lib/utils"
 import { appStore } from "@shared/store/appStore/state"
 import { createStoreSelector } from "../../state/createStoreSelector"
+import { createStatusMotion } from "../../ui/statusMotion"
 import { createUiLocale, createUiText } from "../../shell/uiText"
 import {
   ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle,
@@ -29,6 +30,19 @@ export function BackgroundCommandDialog(props: {
   const [snapshot, setSnapshot] = createSignal<BackgroundCommandSnapshot>()
   const [invocation, setInvocation] = createSignal<BackgroundCommandInvocation>()
   const [unconfirmed, setUnconfirmed] = createSignal(false)
+  // Output refreshes share one status. A lost observation breaks continuity.
+  const status = createMemo(() => {
+    const current = snapshot()
+    if (!current || unconfirmed() || current.status === "unconfirmed") return
+    if (current.status === "completed" && (current.exitCode !== 0 || current.error)) return "ended"
+    return current.status
+  })
+  const bindStatus = createStatusMotion(() => {
+    const state = status()
+    if (!state) return
+    if (state === "running" || state === "finishing") return "running"
+    return state === "completed" ? "done" : "ended"
+  })
   const dateFormat = createMemo(() => new Intl.DateTimeFormat(locale(), { dateStyle: "short", timeStyle: "medium" }))
   const timestamps = createMemo(() => {
     const snapshotValue = snapshot()
@@ -87,8 +101,12 @@ export function BackgroundCommandDialog(props: {
     <ResponsiveDialog open onOpenChange={(open) => { if (!open) props.onClose() }}>
       <ResponsiveDialogContent class="overflow-hidden sm:max-w-lg" data-background-command-dialog="">
         <div class="flex min-w-0 shrink-0 items-center gap-3 border-b border-border/70 px-4 py-3 pr-14 sm:px-5 sm:pr-14">
-          <span class="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground" aria-hidden="true">
-            <Terminal class="size-4" />
+          <span ref={bindStatus} data-command-icon={status()} class="grid size-9 shrink-0 place-items-center rounded-xl bg-muted text-muted-foreground" aria-hidden="true">
+            <Switch fallback={<Terminal class="size-4" />}>
+              <Match when={status() === "completed"}><Check class="size-4 text-green-700 dark:text-green-400" /></Match>
+              <Match when={status() === "failed"}><CircleAlert class="size-4 text-destructive" /></Match>
+              <Match when={status() === "stopped"}><CircleStop class="size-4" /></Match>
+            </Switch>
           </span>
           <ResponsiveDialogTitle class="min-w-0 leading-6 [overflow-wrap:anywhere]">
             {text("background_command_observation_title")}
@@ -135,7 +153,7 @@ export function BackgroundCommandDialog(props: {
           <Show when={invocation()?.script}>{(script) => (
             <details class="group min-w-0 rounded-xl border border-border/70">
               <summary class="flex min-h-10 cursor-pointer list-none items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
-                <ChevronRight class="size-4 shrink-0 text-muted-foreground group-open:rotate-90" aria-hidden="true" />
+                <ChevronRight class="file-disclosure size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 {text("background_command_script_source")}
               </summary>
               <div class="grid min-w-0 gap-2 px-3 pb-3">

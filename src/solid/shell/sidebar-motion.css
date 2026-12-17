@@ -1,0 +1,52 @@
+.sidebar-disclosure[aria-expanded="true"] > svg:first-child { rotate: 90deg; }
+[data-project-disclosure] { position: relative; }
+[data-project-disclosure]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 1px;
+  width: 2px;
+  height: .75rem;
+  border-radius: 1px;
+  background: currentColor;
+  transform: scaleY(0);
+}
+[data-project-disclosure][aria-expanded="true"]:enabled::before { transform: scaleY(1); }
+.sidebar-search[data-filtering] > svg { rotate: -12deg; }
+[data-sidebar-dragging="true"] > svg { scale: 1.2; }
+
+/* A fixed end point marks the insertion line without moving the hit target. */
+[data-sidebar-insertion]::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: inherit;
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"], [data-motion-paused]) {
+    [data-project-disclosure]:enabled::before { transition: transform var(--motion-fast) var(--motion-ease); }
+    .sidebar-disclosure:not(:disabled) > svg:first-child,
+    .sidebar-search > svg { transition: rotate var(--motion-fast) var(--motion-ease); }
+
+    [data-sidebar-drag-handle] > svg { transition: scale var(--motion-fast) var(--motion-ease); }
+    [data-sidebar-insertion]::before {
+      transition: scale var(--motion-fast) var(--motion-ease);
+      @starting-style { scale: .5; }
+    }
+
+    /* Priority shortcuts must accept keyboard focus as soon as details opens. */
+    .sidebar-activity[open] > div {
+      transition: opacity var(--motion-fast) var(--motion-ease);
+      @starting-style { opacity: .65; }
+    }
+
+    /* One entrance for the result, independent of the number of matches. */
+    .sidebar-search-result {
+      transition: opacity var(--motion-fast) var(--motion-ease), translate var(--motion-normal) var(--motion-ease);
+      @starting-style { opacity: .65; translate: 0 3px; }
+    }
+  }
+}

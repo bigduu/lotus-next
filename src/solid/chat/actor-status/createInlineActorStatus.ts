@@ -42,7 +42,7 @@ export function createInlineActorStatus(options: {
   })
   // The transcript needs public topology only. Child content is authorized by
   // the Workbench when the user explicitly opens that conversation.
-  const { state, refresh } = createActorSnapshot(rootId, active, () => null, count)
+  const { state, refresh, motionReady } = createActorSnapshot(rootId, active, () => null, count)
   const lifecycleHint = createMemo(() => JSON.stringify(Object.entries(live())
     .map(([id, child]) => [id, child.status]).sort(([left], [right]) => (left ?? "").localeCompare(right ?? ""))))
   let previousHint: { parentId: string | null; value: string } | undefined
@@ -94,5 +94,5 @@ export function createInlineActorStatus(options: {
   const progressSnapshot = createMemo(() => parentId() === rootId() ? visibleSnapshot() : null)
   const hasChildren = createMemo(() => progressSnapshot()?.nodes.some(node => node.role === "child")
     ?? Boolean(parentId() === rootId() && count()))
-  return { groups, error, refresh, progressSnapshot, hasChildren, unconfirmed: () => Boolean(deferredNotice()) }
+  return { groups, error, refresh, motionReady, progressSnapshot, hasChildren, unconfirmed: () => Boolean(deferredNotice()) }
 }

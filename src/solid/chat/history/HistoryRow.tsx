@@ -2,6 +2,7 @@ import { Brain, ChevronRight, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, onSettled, Show, Switch } from "solid-js"
 
+import { motionTiming } from "@shared/theme/motion"
 import { cn } from "@/lib/utils"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
@@ -87,17 +88,7 @@ function hasCall(part: ToolPart, id: string) {
 }
 
 function canAnimateProcess() {
-  return document.body.dataset.vdiSafe !== "true" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-}
-
-function processMotion(element: HTMLElement, token: "--motion-fast" | "--motion-normal") {
-  const styles = getComputedStyle(element)
-  const time = styles.getPropertyValue(token).trim()
-  const duration = Number.parseFloat(time) * (time.endsWith("ms") ? 1 : 1_000)
-  return {
-    duration: Number.isFinite(duration) ? duration : token === "--motion-fast" ? 140 : 220,
-    easing: styles.getPropertyValue("--motion-ease").trim() || "cubic-bezier(0.2, 0.8, 0.2, 1)",
-  }
+  return !document.hidden && document.body.dataset.vdiSafe !== "true" && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
 }
 
 function ToolHandoff(props: { onFinish: () => void; children: ComponentProps<"div">["children"] }) {
@@ -112,7 +103,7 @@ function ToolHandoff(props: { onFinish: () => void; children: ComponentProps<"di
       { height, opacity: 1, transform: "translateY(0) scale(1)", offset: 0 },
       { height, opacity: 1, transform: "translateY(0) scale(1)", offset: 0.35 },
       { height: "0px", opacity: 0, transform: "translateY(-12px) scale(0.98)" },
-    ], { ...processMotion(element, "--motion-normal"), fill: "forwards" })
+    ], { ...motionTiming(element, "--motion-normal"), fill: "forwards" })
     void animation.finished.then(props.onFinish, () => {})
     return () => animation.cancel()
   })
@@ -154,7 +145,7 @@ function ProcessPreview(props: RowActions & { item: ProcessItem; open: boolean }
           const animation = element.animate([
             { opacity: 0, transform: "translateY(4px)" },
             { opacity: 1, transform: "translateY(0)" },
-          ], processMotion(element, "--motion-fast"))
+          ], motionTiming(element, "--motion-fast"))
           return () => animation.cancel()
         })
         return (
@@ -192,8 +183,8 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferD
         <ChevronRight class="process-activity-icon size-3.5" aria-hidden="true" />
         <Show when={brief() !== label()}><span class="process-activity-label">{label()}</span></Show>
       </Show>
-      <Show when={props.item.active && props.item.thinking}>
-        <span class="thinking-orbit" aria-hidden="true" />
+      <Show when={props.item.active && (props.item.thinking || newestTool())}>
+        <span class={props.item.thinking ? "thinking-orbit" : "activity-pulse text-primary"} aria-hidden="true" />
       </Show>
       <span data-process-brief="" data-process-shimmer={props.item.active && props.item.thinking ? "" : undefined}
         class={cn("process-activity-brief", props.item.active && props.item.thinking && "process-activity-shimmer")}>{brief()}</span>

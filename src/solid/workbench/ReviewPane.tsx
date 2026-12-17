@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronRight, Columns2, FileDiff, MessageSquarePlus, Rows3, WrapText } from "@lucide/solid"
+import { Check, ChevronRight, Columns2, FileDiff, MessageSquarePlus, Rows3, WrapText } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import { reviewExcerpt } from "@/lib/chat/reviewExcerpt"
@@ -122,13 +122,11 @@ function FileChanges(props: {
           <span class="text-green-600 dark:text-green-400">+{props.group.addedLines}</span>{" "}
           <span class="text-red-600 dark:text-red-400">−{props.group.removedLines}</span>
         </span>
-        <Show when={open()} fallback={<ChevronRight class="size-3.5 shrink-0 text-muted-foreground" />}>
-          <ChevronDown class="size-3.5 shrink-0 text-muted-foreground" />
-        </Show>
+        <ChevronRight aria-hidden="true" class="file-disclosure size-3.5 shrink-0 text-muted-foreground" />
       </summary>
       <Show when={open()}>
         <div class="border-t">
-          <div class="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5">
+          <div data-review-modes="" class="flex flex-wrap items-center gap-1 border-b bg-card px-2 py-1.5">
             <Show when={excerpt()}>
               <For each={["before", "after", "diff"] as const}>{item =>
                 <Button size="sm" variant={mode() === item ? "secondary" : "ghost"} class="h-7 px-2 text-xs"
@@ -196,9 +194,9 @@ function FileChanges(props: {
               </Button>
             </Show>
             <Show when={!props.group.truncated}>
-              <Button size="sm" variant={props.reviewed ? "secondary" : "ghost"} class="ml-auto text-xs"
+              <Button size="sm" variant={props.reviewed ? "secondary" : "ghost"} class="review-mark ml-auto text-xs"
                 aria-pressed={props.reviewed ? "true" : "false"} onClick={props.onToggleReviewed}>
-                <Check class="size-3.5" />{text(props.reviewed ? "review_seen" : "review_mark")}
+                <Check class={cn("size-3.5", props.reviewed && "text-green-700 dark:text-green-400")} />{text(props.reviewed ? "review_seen" : "review_mark")}
               </Button>
             </Show>
           </div>

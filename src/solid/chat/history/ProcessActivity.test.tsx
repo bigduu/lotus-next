@@ -78,6 +78,7 @@ it("animates the running step with its motion token, then settles it into the un
   const changes = animations()
   const view = mount(tool("read", "running"))
   const panel = view.find("content")!
+  expect(view.host.querySelectorAll(".activity-pulse")).toHaveLength(1)
   expect(view.find("current")?.textContent).toContain("read.ts")
   expect(panel.getAttribute("aria-hidden")).toBe("true")
   expect(changes[0]?.node).toBe(view.find("current"))
@@ -91,6 +92,8 @@ it("animates the running step with its motion token, then settles it into the un
   view.update(tool("read", "completed"))
   expect(view.find("current")).toBeNull()
   expect(view.find("handoff")?.textContent).toContain("read.ts")
+  expect(view.host.querySelector(".activity-pulse")).toBeNull()
+  expect(view.host.querySelector(".thinking-orbit")).not.toBeNull()
   expect(view.find("shimmer")?.textContent).toBe(uiText("thinking_64088d8c"))
   expect(changes[0].cancel).toHaveBeenCalledTimes(1)
   const handoff = changes.find((entry) => entry.node === view.find("handoff"))!

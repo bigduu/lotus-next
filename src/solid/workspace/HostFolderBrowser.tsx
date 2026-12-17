@@ -160,7 +160,7 @@ function HostFolderBrowser(props: HostFolderBrowserProps) {
           <For each={displayed().trail} keyed={(item) => item.path}>{(item, index) => <>
             <Show when={index() > 0}><span aria-hidden="true">›</span></Show>
             <Show when={index() < displayed().trail.length - 1} fallback={
-              <span class="break-all" aria-current="location">{item().name}</span>
+              <span class="folder-location break-all font-medium text-foreground" aria-current="location">{item().name}</span>
             }>
               <button type="button" class="break-all text-left hover:underline" disabled={!!pending()}
                 onClick={() => goTo(item().path)}>{item().name}</button>

@@ -5,8 +5,11 @@
 @import "./shared/theme/process-activity.css";
 @import "./shared/theme/disclosure-panel.css";
 @import "./shared/theme/confirmation-icon.css";
+@import "./shared/theme/chat-motion.css";
 /* Load tab geometry before docking so WebKit can lay out the separator in the same frame. */
 @import "./solid/workbench/workbench-tabs.css";
+@import "./solid/workbench/workbench-motion.css";
+@import "./solid/shell/sidebar-motion.css";
 /* Reading typography is loaded with AssistantMarkdown. */
 /* Translation prose is not a source of utility classes. */
 @source not "./shared/i18n";
@@ -44,6 +47,7 @@
   --radius: 0.75rem;
   --motion-fast: 140ms;
   --motion-normal: 220ms;
+  --motion-cycle: 3.6s;
   --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --focus-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--focus-ring), 0 0 0 7px var(--focus-halo);
 }
@@ -281,7 +285,7 @@ body[data-vdi-safe="true"] * {
    Engines without intrinsic-size interpolation simply toggle them. */
 @supports (interpolate-size: allow-keywords) {
   @media (prefers-reduced-motion: no-preference) {
-    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .sidebar-activity, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)::details-content {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)::details-content {
       interpolate-size: allow-keywords;
       overflow: clip;
       block-size: 0;
@@ -289,7 +293,7 @@ body[data-vdi-safe="true"] * {
       transition: block-size var(--motion-normal) var(--motion-ease),
         opacity var(--motion-fast) var(--motion-ease), content-visibility var(--motion-normal) allow-discrete;
     }
-    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .sidebar-activity, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)[open]::details-content {
+    body:not([data-vdi-safe="true"]) :is(.sidebar-quick, .inspector-content details, .settings-layout details.settings-color-details, .settings-statistics, .settings-nav-group, .limit-guide)[open]::details-content {
       block-size: auto;
       opacity: 1;
     }
@@ -481,4 +485,31 @@ body[data-vdi-safe="true"] :is(.button-interaction, .sidebar-drawer, .feedback-m
   background: var(--muted);
   color: var(--muted-foreground);
   opacity: 1;
+}
+
+/* Animate the edges of the workspace, never the panel widths or transcript.
+   Mobile navigation already has its own full-distance drawer transition. */
+@media (prefers-reduced-motion: no-preference) {
+  body:not([data-vdi-safe="true"]) .workbench-tools {
+    transition: translate var(--motion-normal) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease);
+    @starting-style { translate: 6px 0; opacity: .6; }
+  }
+  @media (width >= 48rem) {
+    body:not([data-vdi-safe="true"]) .sidebar-drawer {
+      transition: translate var(--motion-normal) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease);
+      @starting-style { translate: -6px 0; opacity: .6; }
+    }
+  }
+}
+
+/* Text always shows the exact reading. Interpolate only the visual fill. */
+.usage-fill { transform: scaleX(var(--usage-fill)); transform-origin: left center; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  body:not([data-vdi-safe="true"], [data-motion-paused]) .usage-fill {
+    transition: transform var(--motion-normal) var(--motion-ease);
+    @starting-style { transform: scaleX(0); }
+  }
+  body:not([data-vdi-safe="true"], [data-motion-paused]) .context-ring {
+    transition: stroke-dashoffset var(--motion-normal) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+  }
 }

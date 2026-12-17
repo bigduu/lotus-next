@@ -1,4 +1,5 @@
 import type { Element, Root, RootContent } from "hast"
+import { workspaceFileLink } from "@/lib/workspaceFileLink"
 import rehypeSanitize from "rehype-sanitize"
 import remend from "remend"
 import remarkCjkFriendly from "remark-cjk-friendly"
@@ -47,8 +48,23 @@ const parser = unified()
   .use(remarkCjkStrikethrough)
   .use(remarkLocalRasterImages)
   .use(remarkRehype, { clobberPrefix: "" })
-  .use(rehypeSanitize)
   .freeze()
+
+const sanitize = unified().use(rehypeSanitize).freeze()
+
+// Carry file identity separately through sanitization. No file URI is ever
+// assigned to an href or passed to the external browser.
+function collectFiles(node: RootContent, paths: Map<number, string>) {
+  if (node.type !== "element") return
+  if (node.tagName === "a" && node.position?.start.offset !== undefined && typeof node.properties.href === "string") {
+    const path = workspaceFileLink(node.properties.href)
+    if (path) {
+      paths.set(node.position.start.offset, path)
+      delete node.properties.href
+    }
+  }
+  node.children.forEach(child => collectFiles(child, paths))
+}
 
 export function contentText(node: Element): string {
   return node.children.map((child) =>
@@ -72,12 +88,19 @@ function endsWithClosingFence(node: Element, source: string): boolean {
     [...tail].every((character) => character === opening[0])
 }
 
-export function parseAssistantMarkdown(source: string, streaming: boolean): Root {
+export function parseAssistantMarkdown(source: string, streaming: boolean, files?: WeakMap<Element, string>): Root {
   const markdown = streaming ? remend(source, { katex: false, linkMode: "text-only" }) : source
-  const tree = parser.runSync(parser.parse(markdown))
+  const raw = parser.runSync(parser.parse(markdown))
+  const paths = new Map<number, string>()
+  if (files) raw.children.forEach(node => collectFiles(node, paths))
+  const tree = sanitize.runSync(raw)
 
   const protect = (node: RootContent): void => {
     if (node.type !== "element") return
+    if (files && node.tagName === "a" && node.position?.start.offset !== undefined) {
+      const path = paths.get(node.position.start.offset)
+      if (path) files.set(node, path)
+    }
     for (const name of ["href", "src"] as const) {
       const value = node.properties[name]
       if (typeof value !== "string") continue

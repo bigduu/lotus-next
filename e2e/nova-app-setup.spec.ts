@@ -22,22 +22,58 @@ const server = (id: string, enabled: boolean) => ({
   runtime: { status: "stopped", tool_count: 0 },
 })
 async function openPlugins(page: Page) {
-  const settings = page.getByRole("button", { name: "系统设置", exact: true })
+  const settings = page.getByRole("button", { name: /^(?:系统设置|System Settings)$/ })
   const bounds = await settings.boundingBox()
-  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) await page.getByRole("button", { name: "菜单", exact: true }).click()
+  if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) await page.getByRole("button", { name: /^(?:菜单|Menu)$/ }).click()
   await settings.click()
   const categories = page.locator("#settings-category")
   await categories.waitFor({ state: "attached" })
   if (await categories.isVisible()) await categories.selectOption("plugins")
-  else await page.getByRole("button", { name: "插件", exact: true }).click()
+  else await page.getByRole("button", { name: /^(?:插件|Plugins)$/ }).click()
 }
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
-    localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
+    if (!localStorage.getItem("lotus_ui_locale_v1")) localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
     localStorage.setItem("copilot_ui_theme_v1", "light")
   })
 })
+
+for (const [locale, label] of [["zh-CN", "安装 Nova.app（本地 ad-hoc）"], ["en-US", "Install Nova.app (local ad-hoc)"]]) {
+  test(`Nova setup keeps the entire localized action inside its panel (${locale})`, async ({ page }, info) => {
+    await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 740 })
+    await installArtifactRuntime(page, standaloneScenario)
+    const report = setup()
+    report.artifact = null
+    report.install = { available: false, reason: "artifact_unavailable" }
+    await page.route("**/api/v1/plugins**", route => {
+      if (route.request().url().endsWith("/nova/app")) return route.fulfill({ json: report })
+      if (route.request().url().endsWith("/jiandu/setup")) return route.fulfill({ status: 404, json: { error: "Not Found" } })
+      return route.fulfill({ json: { plugins: [plugin] } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.locator("#lotus-message-input")).toBeVisible()
+    await openPlugins(page)
+    const card = page.getByRole("article", { name: "Nova", exact: true })
+    const install = card.getByRole("button", { name: label, exact: true })
+    await expect(install).toBeDisabled()
+    await install.scrollIntoViewIfNeeded()
+    await info.attach(`nova-action-${locale}-${info.project.name}`, {
+      body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    })
+    const bounds = await install.evaluate(button => {
+      const action = button.getBoundingClientRect()
+      const row = button.parentElement!.getBoundingClientRect()
+      return { left: action.left - row.left, right: row.right - action.right,
+        overflowX: button.scrollWidth - button.clientWidth, overflowY: button.scrollHeight - button.clientHeight }
+    })
+    expect(bounds.left).toBeGreaterThanOrEqual(-1)
+    expect(bounds.right).toBeGreaterThanOrEqual(-1)
+    expect(bounds.overflowX).toBeLessThanOrEqual(1)
+    expect(bounds.overflowY).toBeLessThanOrEqual(1)
+  })
+}
 
 test("Nova explicitly installs the selected app, reconciles a lost response, and reconnects only its enabled desktop ID", async ({ page }, testInfo) => {
   const observation = await installArtifactRuntime(page, standaloneScenario)
@@ -94,8 +130,8 @@ test("Nova explicitly installs the selected app, reconciles a lost response, and
   expect(observation.pageErrors).toEqual([])
 })
 
-for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linux", "existing-app", "developer-id-app", "missing-artifact"]) {
-  test(`Nova ${state} withholds app installation and keeps truthful guidance`, async ({ page }) => {
+for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linux", "existing-app", "developer-id-app", "missing-artifact", "missing-app-mismatch"]) {
+  test(`Nova ${state} withholds app installation and keeps truthful guidance`, async ({ page }, testInfo) => {
     await installArtifactRuntime(page, standaloneScenario)
     const report = setup(state === "existing-app" || state === "developer-id-app")
     report.install = { available: false, reason: "artifact_unavailable" }
@@ -112,6 +148,10 @@ for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linu
     if (state === "existing-app") report.app = { ...report.app!, version: "0.2.1", connector_compatible: false }
     if (state === "developer-id-app") report.app = { ...report.app!, signing: "developer_id", development: false }
     if (state === "missing-artifact") report.artifact = null
+    if (state === "missing-app-mismatch") {
+      report.artifact = { ...report.artifact!, version: "0.3.2" }
+      report.install.reason = "connector_version_mismatch"
+    }
     const posts: string[] = []
     await page.route("**/api/v1/plugins**", async (route) => {
       if (route.request().method() !== "GET") posts.push(route.request().url())
@@ -123,13 +163,21 @@ for (const state of ["legacy-backend", "legacy-cli", "unknown", "windows", "linu
     await expect(page.getByRole("textbox", { name: "消息", exact: true })).toBeVisible()
     await openPlugins(page)
     const card = page.getByRole("article", { name: "Nova", exact: true })
-    const messages: Record<string, string> = { "legacy-backend": "尚不支持 Nova.app 设置", "legacy-cli": "当前连接器不支持应用设置", unknown: "无法确认 Nova.app 状态", windows: "无需单独安装 Nova.app", linux: "支持运行 macOS", "existing-app": "现有应用将保留", "developer-id-app": "已检测到 Nova.app", "missing-artifact": "尚无已接受的匹配应用安装包" }
+    const messages: Record<string, string> = { "legacy-backend": "尚不支持 Nova.app 设置", "legacy-cli": "当前连接器不支持应用设置", unknown: "无法确认 Nova.app 状态", windows: "无需单独安装 Nova.app", linux: "支持运行 macOS", "existing-app": "现有应用将保留", "developer-id-app": "已检测到 Nova.app", "missing-artifact": "尚无已接受的匹配应用安装包", "missing-app-mismatch": "尚未安装 Nova.app。可用安装包与当前连接器的版本不匹配，请先换成匹配的连接器。" }
     await expect(card).toContainText(messages[state])
     if (["windows", "linux", "existing-app", "developer-id-app"].includes(state)) await expect(card.getByRole("button", { name: "安装 Nova.app（本地 ad-hoc）" })).toHaveCount(0)
     else await expect(card.getByRole("button", { name: "安装 Nova.app（本地 ad-hoc）" })).toBeDisabled()
     if (state === "existing-app") {
       await expect(card).toContainText("v0.2.1")
       await expect(card.getByRole("button", { name: "重连 Nova 桌面连接" })).toBeDisabled()
+    }
+    if (state === "missing-app-mismatch") {
+      await expect(card).not.toContainText("现有应用将保留")
+      await expect(card.getByRole("button", { name: "启动 Nova.app", exact: true })).toHaveCount(0)
+      await expect(card.getByRole("button", { name: "重连 Nova 桌面连接" })).toHaveCount(0)
+      await testInfo.attach(`nova-missing-mismatch-${testInfo.project.name}`, {
+        body: await card.screenshot({ animations: "disabled" }), contentType: "image/png",
+      })
     }
     if (state === "developer-id-app") {
       await expect(card).not.toContainText("这是开发构建")

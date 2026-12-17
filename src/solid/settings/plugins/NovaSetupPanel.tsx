@@ -1,11 +1,11 @@
-import { Download, ExternalLink, Play, RotateCw } from "@lucide/solid"
+import { Download, Play, RotateCw } from "@lucide/solid"
 import type { NovaAppSetupReport } from "@services/plugin"
 import { createMemo } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
-import { NOVA_PLUGIN } from "@/lib/settings/officialPlugins"
 
 export type NovaSetupError = "loading" | "legacy" | "unknown" | null
+const setupActionClass = "h-auto min-h-8 max-w-full whitespace-normal py-1.5"
 const reasonKeys: Record<string, Parameters<ReturnType<typeof createUiText>>[0]> = {
   app_not_required: "plugin_nova_app_not_required",
   unsupported_host: "plugin_nova_app_unsupported",
@@ -40,9 +40,11 @@ export function NovaSetupPanel(props: {
     const installed = app?.success && app.state === "installed"
     const localDevelopmentBuild = report?.install.available || (installed && app.signing === "ad_hoc" && app.development === true)
     const reason = report?.host.reason ?? report?.connector.reason ?? report?.capability.reason ?? report?.install.reason
+    const missingWithMismatchedArtifact = app?.success && app.state === "missing" && reason === "connector_version_mismatch"
     const status = props.error === "loading" ? "loading_4927a53b" : props.error === "legacy" ? "plugin_nova_app_legacy_backend" : props.error
       ? "plugin_nova_app_unknown" : installed ? app.connector_compatible ? "plugin_nova_app_installed" : "plugin_nova_app_version_mismatch"
-        : report?.install.available ? "plugin_nova_app_missing" : reasonKeys[reason ?? ""] ?? "plugin_nova_app_unknown"
+        : missingWithMismatchedArtifact ? "plugin_nova_app_missing_connector_mismatch"
+          : report?.install.available ? "plugin_nova_app_missing" : reasonKeys[reason ?? ""] ?? "plugin_nova_app_unknown"
     return { app, installed, localDevelopmentBuild, status } as const
   })
   const mcpLabels: Record<string, Parameters<ReturnType<typeof createUiText>>[0]> = {
@@ -67,20 +69,16 @@ export function NovaSetupPanel(props: {
       <p>{uiText("plugin_nova_setup_permissions")}</p>
       {readiness().installed && !props.canReconnect ? <p>{uiText("plugin_nova_app_reconnect_unavailable")}</p> : null}
       <div class="flex flex-wrap items-center justify-end gap-2">
-        {readiness().installed && props.report?.start ? <Button size="sm" variant="secondary"
+        {readiness().installed && props.report?.start ? <Button size="sm" class={setupActionClass} variant="secondary"
           disabled={props.disabled || props.error !== null || !props.report.start.available} onClick={props.onStart}>
           <Play class="size-4" />{props.starting ? uiText("plugin_nova_app_starting") : uiText("plugin_nova_app_start")}
         </Button> : null}
-        {readiness().installed ? <Button size="sm" variant="secondary" disabled={props.disabled || !props.canReconnect} onClick={props.onReconnect}>
+        {readiness().installed ? <Button size="sm" class={setupActionClass} variant="secondary" disabled={props.disabled || !props.canReconnect} onClick={props.onReconnect}>
           <RotateCw class="size-4" />{props.reconnecting ? uiText("plugin_nova_app_reconnecting") : uiText("plugin_nova_app_reconnect")}
-        </Button> : <Button size="sm" disabled={props.disabled || props.error !== null || !props.report?.install.available} onClick={props.onInstall}>
+        </Button> : <Button size="sm" class={setupActionClass} disabled={props.disabled || props.error !== null || !props.report?.install.available} onClick={props.onInstall}>
           <Download class="size-4" />{props.installing ? uiText("installing_19658d9f") : uiText("plugin_nova_app_install")}
         </Button>}
       </div>
     </> : null}
-    <a class="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
-      href={NOVA_PLUGIN.setupUrl} target="_blank" rel="noreferrer">
-      {uiText("plugin_setup_guide")}<ExternalLink class="size-3" />
-    </a>
   </div>
 }

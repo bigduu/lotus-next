@@ -50,6 +50,7 @@ export function ContextUsageRing(props: { compact?: boolean; usage?: TokenUsage 
       fill: Math.min(100, Math.max(0, usagePercent)),
       aboveTrigger: triggerPercent === undefined ? pct > 85 : usagePercent >= triggerPercent,
       cacheLabel,
+      cacheFill: typeof exactCache === "number" ? exactCache / 100 : undefined,
       title: [contextTitle, triggerTitle, cacheTitle].filter(Boolean).join(" · "),
       label: cacheLabel === null ? text("context_usage_06d7b2e3") : text("context_usage_cache_0cd3733a", { v0: cacheLabel }),
     }
@@ -63,11 +64,17 @@ export function ContextUsageRing(props: { compact?: boolean; usage?: TokenUsage 
         <circle cx="9" cy="9" r="7" fill="none" stroke-width="2.5" class="stroke-muted" />
         <circle cx="9" cy="9" r="7" fill="none" stroke-width="2.5" stroke-linecap="round"
           stroke-dasharray={String(circumference)} stroke-dashoffset={String(circumference * (1 - entry().fill / 100))}
-          class={cn("stroke-current transition-all", entry().aboveTrigger ? "text-destructive" : entry().pct > 65 ? "text-amber-500" : "text-primary")} />
+          class={cn("stroke-current context-ring", entry().aboveTrigger ? "text-destructive" : entry().pct > 65 ? "text-amber-500" : "text-primary")} />
       </svg>
       <span style={{ display: props.compact ? "none" : undefined }} class="hidden text-sm tabular-nums sm:inline">{entry().pct}%</span>
       <Show when={entry().cacheLabel}>
-        <span data-prefix-cache="" style={{ display: props.compact ? "none" : undefined }} class="hidden text-xs tabular-nums text-muted-foreground sm:inline-flex">Cache {entry().cacheLabel}</span>
+        <span data-prefix-cache="" style={{ display: props.compact ? "none" : undefined }} class="relative hidden text-xs tabular-nums text-muted-foreground sm:inline-flex">
+          Cache {entry().cacheLabel}
+          <Show when={entry().cacheFill !== undefined}>
+            <span aria-hidden="true" class="usage-fill absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-primary/50"
+              style={{ "--usage-fill": String(entry().cacheFill) }} />
+          </Show>
+        </span>
       </Show>
     </button>
   }</Show>

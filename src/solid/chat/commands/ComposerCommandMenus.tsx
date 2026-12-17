@@ -139,7 +139,7 @@ export function ComposerCommandMenus(props: { commands: Commands }) {
       </div>}
     </Show>
     <Show when={entries().length > 0}>
-      <div class="mb-2 w-full overflow-hidden rounded-xl border bg-popover shadow-lg">
+      <div class="chat-arrival chat-options mb-2 w-full overflow-hidden rounded-xl border bg-popover shadow-lg">
         <Show when={!isSlash()}>
           <div class="border-b px-3 py-1.5 text-xs text-muted-foreground">{text("workspace_files_c0c1e416")}</div>
         </Show>
@@ -157,7 +157,7 @@ export function ComposerCommandMenus(props: { commands: Commands }) {
                   aria-selected={active()?.id === entry().id ? "true" : "false"} disabled={Boolean(entry().unavailable)}
                   onMouseDown={(event) => event.preventDefault()} onClick={() => { if (!entry().unavailable) entry().select() }}
                   class={cn(
-                    "w-full rounded-lg px-3 text-left transition-colors hover:bg-accent disabled:opacity-50",
+                    "w-full rounded-lg px-3 text-left hover:bg-accent disabled:opacity-50",
                     entry().kind === "file" ? "block truncate py-1.5 text-sm" : "flex flex-col gap-0.5 py-2",
                     active()?.id === entry().id && "bg-accent",
                   )}>

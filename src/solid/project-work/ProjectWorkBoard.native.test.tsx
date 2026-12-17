@@ -40,7 +40,7 @@ beforeEach(async () => {
       stage: "todo", context: null, adopted_context: null }] } }
   vi.mocked(projectBoardClient.page).mockResolvedValue(board)
   vi.mocked(projectBoardClient.acceptanceBinding).mockResolvedValue(binding)
-  vi.mocked(projectBoardClient.readAcceptance).mockResolvedValue({ binding, submission, unsettledEffects: false })
+  vi.mocked(projectBoardClient.readAcceptance).mockResolvedValue({ binding, submission, unsettledEffects: false, processStopped: true })
   vi.mocked(runOptions).mockImplementation(async (target) => ({ target, project_revision: 3, sections: [],
     worktrees: [{ worktree: "/repo/linked", head: "hash", branch: "topic" }] }))
   vi.mocked(runInBamboo).mockResolvedValue({ assignmentId: "a", launchFailed: false })

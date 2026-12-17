@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js";
 import { closeSettings, selectSettingsCategory, settingsSurface } from "./support/settingsNavigation.ts";
@@ -176,6 +176,7 @@ test("open-access guests can change local settings without loading owner control
   await vdi.check();
   await expect(page.locator("body")).toHaveAttribute("data-vdi-safe", "true");
   await expect(settings.getByRole("button", { name: "重置应用", exact: true })).toHaveCount(0);
+  await expect(settings.locator(".settings-panel")).not.toContainText(/服务器访问|维护与重置|Auto Dream|图片回退/);
   await expect(settings.getByRole("region", { name: "Tailscale 远程访问" })).toHaveCount(0);
 
   await selectSettingsCategory(settings, "notifications", "通知");
@@ -583,6 +584,14 @@ for (const english of [true, false]) {
     const settings = page.locator('[data-slot="settings-page"]')
     const search = settings.locator(".settings-search input")
     const nav = settings.locator(".settings-nav")
+    for (const term of ["本地模型", "MiniLM", "local models"]) {
+      await search.fill(term)
+      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "Plugins" : "插件")
+    }
+    for (const term of ["语义恢复", "自适应检索", "semantic recovery", "adaptive retrieval"]) {
+      await search.fill(term)
+      await expect(nav.getByRole("button").first()).toHaveAccessibleName(english ? "System" : "系统")
+    }
     const provider = english ? "Provider" : "提供方"
     for (const term of ["API key", "API密钥", "模型", "供应商", "model", "PROVIDER"]) {
       await search.fill(term)
@@ -640,13 +649,16 @@ for (const guest of [true, false]) {
       await expect(page).toHaveURL(url + "#settings/general")
       await expect(settings.locator(".settings-navigation")).not.toContainText("集群")
       await expect(reveal).toHaveCount(0)
-      for (const term of ["clusters", "API key", "模型"]) {
+      for (const term of ["clusters", "API key", "模型", "语义恢复", "adaptive retrieval", "MiniLM"]) {
         await search.fill(term)
         await expect(settings.getByText("没有匹配的选项")).toBeVisible()
       }
     } else {
       await expect(reveal).toBeVisible()
       await selectSettingsCategory(settings, "notifications", "通知")
+      await search.fill("语义恢复")
+      await search.press("Enter")
+      await expect(settings.getByRole("button", { name: /切换到高级模式.*系统/ })).toBeFocused()
       await search.fill("Clusters")
       await search.press("Enter")
       await expect(reveal).toBeFocused()
@@ -670,3 +682,142 @@ for (const guest of [true, false]) {
     expect(observation.pageErrors).toEqual([])
   })
 }
+
+async function taskRuntime(page: Page, locale = "zh-CN", mode = "advanced") {
+  await page.addInitScript(({ locale, mode }) => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", locale)
+    localStorage.setItem("lotus_experience_mode_v1", mode)
+  }, { locale, mode })
+  return installArtifactRuntime(page, standaloneScenario)
+}
+
+async function holdConfig(page: Page) {
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/api/v1/bamboo/config", async route => {
+    await held
+    return route.fallback()
+  })
+  return release
+}
+
+for (const english of [true, false]) {
+  test(`task paths connect Vision, memory and Host access without editing settings (${english ? "en" : "zh"})`, async ({ page }, info) => {
+    const observation = await taskRuntime(page, english ? "en-US" : "zh-CN")
+    const writes: string[] = []
+    page.on("request", request => {
+      if (request.method() !== "GET" && /\/bamboo\/(config|settings|access)\b/.test(request.url())) writes.push(request.url())
+    })
+    await page.goto(standaloneScenario.entryUrl + "#settings/providers")
+    const panel = page.locator(".settings-panel")
+    const picker = page.locator("#settings-category")
+    const button = (name: string) => panel.getByRole("button", { name, exact: true })
+    const capture = async (task: string) => info.attach(task, {
+      body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    })
+    await panel.locator("summary").filter({ hasText: english ? "Models by task" : "按任务选择模型" }).click()
+    await expect(panel.getByText(english ? "Vision" : "视觉", { exact: true }).first()).toBeVisible()
+    const fallback = english ? "Image fallback" : "图片回退"
+    await button(fallback).press("Enter")
+    const heading = (name: string) => panel.getByRole("heading", { name, exact: true })
+    await expect(heading(fallback)).toBeFocused()
+    await expect(heading(fallback)).toBeInViewport()
+    await expect(panel.getByRole("switch", { name: /图片预检回退|Image preflight fallback/ })).toBeVisible()
+    await capture("image-fallback")
+    await button(english ? "Vision model" : "视觉模型").click()
+    await expect(panel.getByText(english ? "Vision" : "视觉", { exact: true }).first()).toBeFocused()
+    await selectSettingsCategory(page.locator(".settings-layout"), "jiandu", english ? "Jiandu memory" : "Jiandu 记忆")
+    await button("Auto Dream").click()
+    await expect(heading("Auto Dream")).toBeFocused()
+    await expect(panel.getByRole("switch", { name: /auto.dream/i })).toBeInViewport()
+    await capture("auto-dream")
+    await button(english ? "Jiandu memory" : "Jiandu 记忆").click()
+    await expect(picker).toHaveValue("jiandu")
+    await selectSettingsCategory(page.locator(".settings-layout"), "permissions", english ? "Permission" : "权限")
+    const access = english ? "Server access" : "服务器访问"
+    const release = await holdConfig(page)
+    await button(access).click()
+    try {
+      await expect(heading(access)).toBeVisible()
+    } finally {
+      release()
+    }
+    await expect(heading("Auto Dream")).toBeVisible()
+    await expect(heading(access)).toBeFocused()
+    await expect(heading(access)).toBeInViewport()
+    await capture("server-access")
+    const reset = english ? "Maintenance and reset" : "维护与重置"
+    await button(reset).click()
+    await expect(heading(reset)).toBeFocused()
+    await expect(heading(reset)).toBeInViewport()
+    await expect(panel.getByText(english ? "Server sessions" : "服务器会话", { exact: true })).toBeVisible()
+    await expect(panel.getByText(english ? "Device settings and app reset" : "本机设置与应用重置", { exact: true })).toBeVisible()
+    await expect(page.getByRole("heading", { level: 1 })).toBeInViewport()
+    await capture("maintenance")
+    const groups = await picker.locator("optgroup").evaluateAll(groups => groups.map(group => ({
+      label: group.getAttribute("label"), ids: Array.from(group.querySelectorAll("option"), option => option.value),
+    })))
+    expect(groups).toHaveLength(7)
+    expect(groups[2]).toEqual({ label: english ? "Tools & automation" : "工具与自动化", ids: ["mcp", "plugins", "skills", "prompts", "schedules"] })
+    expect(groups[3]).toEqual({ label: english ? "Memory" : "记忆", ids: ["jiandu"] })
+    expect(groups[5]).toEqual({ label: english ? "Host & maintenance" : "主机与维护", ids: ["env", "clusters", "system"] })
+    expect(groups.map(group => group.label)).toEqual(await page.locator(".settings-nav-heading").allTextContents())
+    expect(writes).toEqual([])
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
+test("task paths keep advanced controls hidden in Simple mode", async ({ page }) => {
+  await taskRuntime(page, "zh-CN", "simple")
+  await page.goto(standaloneScenario.entryUrl + "#settings/providers")
+  const settings = settingsSurface(page)
+  await settings.locator("summary").filter({ hasText: "按任务选择模型" }).click()
+  await expect(settings.getByText("可在高级模式下配置图片回退。")).toBeVisible()
+  await expect(settings.getByRole("button", { name: "图片回退" })).toHaveCount(0)
+  await selectSettingsCategory(settings, "system", "系统")
+  await expect(settings.getByRole("heading", { name: "服务器访问" })).toBeVisible()
+  await expect(settings.locator("#settings-category option")).toHaveCount(12)
+  await expect(settings.locator(".settings-panel")).not.toContainText(/Auto Dream|图片回退|Jiandu/)
+  expect(await page.evaluate(() => localStorage.getItem("lotus_experience_mode_v1"))).toBe("simple")
+})
+
+test("task paths keep the provider draft until explicitly discarded", async ({ page }) => {
+  await taskRuntime(page)
+  await page.goto(standaloneScenario.entryUrl + "#settings/providers")
+  const settings = settingsSurface(page)
+  const model = settings.getByRole("combobox", { name: "对话(必填)模型", exact: true })
+  await model.fill("pending-model-change")
+  await model.press("Escape")
+  await settings.locator("summary").filter({ hasText: "按任务选择模型" }).click()
+  const jump = settings.getByRole("button", { name: "图片回退", exact: true })
+  await jump.click()
+  const dialog = page.getByRole("dialog", { name: "放弃未保存的提供方更改？" })
+  await dialog.getByRole("button", { name: "继续编辑" }).click()
+  await expect(model).toHaveValue("pending-model-change")
+  await expect(jump).toBeFocused()
+  await jump.press("Enter")
+  await dialog.getByRole("button", { name: "放弃更改" }).click()
+  await expect(settings.getByRole("heading", { name: "图片回退", exact: true })).toBeFocused()
+  await expect(page).toHaveURL(standaloneScenario.entryUrl + "#settings/system")
+})
+
+test("a late settings load cannot pull focus back from a newer task", async ({ page }) => {
+  await taskRuntime(page)
+  await page.goto(standaloneScenario.entryUrl + "#settings/permissions")
+  const panel = page.locator(".settings-panel")
+  const access = panel.getByRole("button", { name: "服务器访问" })
+  await expect(access).toBeVisible()
+  const release = await holdConfig(page)
+  const maintenance = panel.getByRole("heading", { name: "维护与重置" })
+  try {
+    await access.click()
+    await panel.getByRole("button", { name: "维护与重置" }).press("Enter")
+    await expect(maintenance).toBeFocused()
+  } finally {
+    release()
+  }
+  await expect(panel.getByRole("heading", { name: "Auto Dream" })).toBeVisible()
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(maintenance).toBeFocused()
+})

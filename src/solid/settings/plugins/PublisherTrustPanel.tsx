@@ -1,3 +1,4 @@
+import { NpmSourcePicker } from "./NpmSourcePicker"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { publisherChangeConfirmed, publisherPolicyService, type PublisherPolicy, type PublisherPolicyChange } from "@services/plugin"
 import { isApiError } from "@services/api"
@@ -23,6 +24,7 @@ export function PublisherTrustPanel(props: Props) {
   const [busy, setBusy] = createSignal(false)
   const [readError, setReadError] = createSignal(false)
   const [message, setMessage] = createSignal<string | null>(null)
+  const [sourceError, setSourceError] = createSignal(false)
   const [review, setReview] = createSignal<Review | null>(null)
   let alive = true
   let generation = 0
@@ -43,6 +45,7 @@ export function PublisherTrustPanel(props: Props) {
       if (intent && publisherChangeConfirmed(intent.policy, intent.change, fresh)) {
         intent = null
         setMessage(null)
+        setSourceError(false)
       }
     } catch (error) {
       if (!alive || current !== generation) return
@@ -56,25 +59,31 @@ export function PublisherTrustPanel(props: Props) {
 
   createEffect(() => props.observedRevision, () => { void load() })
 
-  const confirm = async () => {
-    const selected = review()
+  const confirm = async (selected = review()) => {
     if (!selected || posting || !props.onBegin()) return
     posting = true
     setBusy(true)
     setReview(null)
     generation += 1
     intent = selected
-    let failure = uiText("plugin_publishers_unconfirmed")
+    setSourceError(false)
+    setMessage(null)
+    let failure = uiText(selected.change.type === "set_npm_source" ? "plugin_npm_unconfirmed" : "plugin_publishers_unconfirmed")
     try {
       await publisherPolicyService.change(selected.policy, selected.change)
     } catch (error) {
       if (isApiError(error) && error.status === 409) failure = uiText("plugin_publishers_changed")
     } finally {
-      if (alive) setMessage(failure)
       await load()
       await props.onEnd()
       posting = false
-      if (alive) setBusy(false)
+      if (alive) {
+        if (intent) {
+          setSourceError(selected.change.type === "set_npm_source")
+          setMessage(failure)
+        }
+        setBusy(false)
+      }
     }
   }
 
@@ -89,6 +98,7 @@ export function PublisherTrustPanel(props: Props) {
     if (!selected) return []
     const { change, policy } = selected
     if (change.type === "set_mode") return policy.publishers
+    if (change.type === "set_npm_source") return []
     return policy.publishers.filter(({ id }) => id === change.publisher_id)
   })
   const reviewDescription = () => {
@@ -98,7 +108,18 @@ export function PublisherTrustPanel(props: Props) {
       "plugin_publishers_review_revoke" : "plugin_publishers_review_trust")
   }
 
-  return <Show when={!legacy() || policy()}><section class="rounded-lg border p-3 text-sm" aria-label={uiText("plugin_publishers_title")}>
+  return <Show when={!legacy() || policy()}>
+    <Show when={policy()?.npm_source}>{(current) =>
+      <NpmSourcePicker current={current()} disabled={blocked()} onSave={async (npm_source) => {
+        const observed = policy()
+        if (observed && !blocked()) await confirm({ policy: observed, change: { type: "set_npm_source", npm_source } })
+      }} />
+    }</Show>
+    {sourceError() && message() && <div class="flex flex-wrap items-center gap-2">
+      <p class="text-sm text-destructive" role="alert">{message()}</p>
+      <Button size="sm" variant="outline" onClick={() => void load()} disabled={blocked()}>{uiText("refresh_aee88743")}</Button>
+    </div>}
+    <section class="rounded-lg border p-3 text-sm" aria-label={uiText("plugin_publishers_title")}>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <Button size="sm" variant="ghost" aria-expanded={expanded() ? "true" : "false"} onClick={() => { const opening = !expanded(); setExpanded(opening); if (opening) void load() }} disabled={busy()}>
         {uiText("plugin_publishers_title")}
@@ -108,8 +129,8 @@ export function PublisherTrustPanel(props: Props) {
     {expanded() && <div class="mt-3 space-y-3">
       <p class="text-xs text-muted-foreground">{uiText("plugin_publishers_description")}</p>
       {policy()?.enforcement === "off" && <p class="text-xs text-destructive">{uiText("plugin_publishers_off")}</p>}
+      {!sourceError() && message() && <p role="alert">{message()}</p>}
       {readError() && <p role="alert">{uiText("plugin_publishers_read_failed")}</p>}
-      {message() && <p role="alert">{message()}</p>}
       <div class="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => void load()} disabled={blocked()}>{uiText("plugin_publishers_refresh")}</Button>
         <Show when={policy()}>{(current) => <Button size="sm" variant="outline" disabled={blocked()} onClick={() => select({ type: "set_mode", publisher_mode: current().publisher_mode === "follow_defaults" ? "explicit" : "follow_defaults" })}>

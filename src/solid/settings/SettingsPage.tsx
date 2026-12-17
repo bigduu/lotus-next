@@ -10,6 +10,7 @@ import { isCommandComposing } from "@/lib/commandComposition"
 import { SettingsLeaveContext } from "../shell/settingsLeave"
 import { ConfirmActionDialog } from "../ui/confirm-action-dialog"
 import { createUiText } from "../shell/uiText"
+import { focusTask, SettingsTasks, TaskLink, taskTabs, type SettingsTask } from "./SettingsTasks"
 import { SettingsGeneral } from "./SettingsGeneral"
 import "@/shared/theme/settings.css"
 
@@ -45,10 +46,10 @@ const groups = [
     { id: "mcp", label: "MCP", icon: Plug },
     { id: "plugins", label: "plugins_e806fbbe", icon: Blocks },
     { id: "skills", label: "skills_99aea2f9", icon: BookOpen },
-  ] },
-  { label: "settings_group_tasks", tabs: [
     { id: "prompts", label: "prompts_4b47dbae", icon: FileText },
     { id: "schedules", label: "scheduled_tasks_3c39e9bd", icon: CalendarClock },
+  ] },
+  { label: "settings_group_tasks", tabs: [
     { id: "jiandu", label: "jiandu_memory_6567932c", icon: Database },
   ] },
   { label: "settings_group_safety", tabs: [
@@ -135,23 +136,28 @@ export function SettingsPage(props: {
   const tabs = createMemo(() => authorized().flatMap((group) => group.tabs))
   const current = () => tabs().find((entry) => entry.id === props.tab) ?? groups[0].tabs[0]
   const scope = (tab: Tab) => text(`settings_scope_${props.ownerAccess ? settingsScopes[tab.id] : "device"}`)
-  const action = (tab: Tab) => gated(tab) ? text("settings_reveal_advanced", { section: label(tab) }) : label(tab)
   // Filtering changes only the navigation. Keep the active editor and any unsaved form mounted.
   const [query, setQuery] = createSignal("")
   const normalized = () => normalize(query())
-  const matches = createMemo(() => {
+  const matchesTab = (tab: Tab, group: typeof groups[number]["label"]) => {
     const term = normalized()
-    if (!term) return visible()
+    const names = [label(tab), text(group), text(`settings_hint_${tab.id}`), tab.id]
+    if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
+      text("chat_draft_completion"), text("experience_mode_94057abe"))
+    if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
+    return names.some((name) => normalize(name).includes(term))
+      || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
+  }
+  // System is shared with guests, but its context controls require an owner in Advanced mode.
+  const contextMatch = (tab: Tab) => tab.id === "system" && props.ownerAccess && !!normalized()
+    && settingsSearchTerms.advancedSystem.some((word) => normalize(word).includes(normalized()))
+  const needsAdvanced = (tab: Tab) => gated(tab) || (!advanced() && contextMatch(tab) && !matchesTab(tab, "settings_group_runtime"))
+  const action = (tab: Tab) => needsAdvanced(tab) ? text("settings_reveal_advanced", { section: label(tab) }) : label(tab)
+  const matches = createMemo(() => {
+    if (!normalized()) return visible()
     return authorized().map((group) => ({
       ...group,
-      tabs: group.tabs.filter((tab) => {
-        const names = [label(tab), text(group.label), text(`settings_hint_${tab.id}`), tab.id]
-        if (tab.id === "general") names.push(text("accent_color"), text("bubble_colors"),
-          text("chat_draft_completion"), text("experience_mode_94057abe"))
-        if (tab.id === "providers") names.push(text("default_model_1e2933c6"))
-        return names.some((name) => normalize(name).includes(term))
-          || settingsSearchTerms[tab.id].some((word) => normalize(word).includes(term))
-      }),
+      tabs: group.tabs.filter((tab) => matchesTab(tab, group.label) || contextMatch(tab)),
     })).filter((group) => group.tabs.length)
   })
   let search!: HTMLInputElement
@@ -160,22 +166,38 @@ export function SettingsPage(props: {
     setQuery("")
     search.focus({ preventScroll: true })
   }
-  const choose = (value: string, picker?: HTMLSelectElement) => {
+  // Keep task jumps local to this page. Lazy editors can mount after the category changes.
+  let destination: SettingsTask | undefined
+  const tasks = {
+    advanced,
+    destination: () => destination,
+    open: (task: SettingsTask) => choose(taskTabs[task], undefined, task),
+    arrive: (task: SettingsTask, node: HTMLElement) => {
+      if (destination !== task) return
+      requestAnimationFrame(() => {
+        if (destination !== task || !node.isConnected || current().id !== taskTabs[task]) return
+        destination = undefined
+        focusTask(node)
+      })
+    },
+  }
+  const choose = (value: string, picker?: HTMLSelectElement, task?: SettingsTask) => {
     const next = tabs().find((tab) => tab.id === value)
     if (!next) return
-    if (next.id !== current().id && leave?.defer(() => activate(next))) {
+    if (next.id !== current().id && leave?.defer(() => activate(next, task))) {
       if (picker) picker.value = current().id
       return
     }
-    activate(next)
+    activate(next, task)
   }
-  const activate = (next: Tab) => {
+  const activate = (next: Tab, task?: SettingsTask) => {
+    destination = task
     const filtered = Boolean(query()) || gated(next)
-    if (gated(next)) experienceModeStore.getState().setMode("advanced")
+    if (needsAdvanced(next)) experienceModeStore.getState().setMode("advanced")
     reveal(next.id)
     setQuery("")
     props.onTabChange(next.id)
-    if (filtered) requestAnimationFrame(() => {
+    if (filtered && !task) requestAnimationFrame(() => {
       if (content.isConnected && current().id === next.id && !query()) {
         content.scrollTop = 0
         content.querySelector<HTMLElement>(".settings-title")?.focus({ preventScroll: true })
@@ -183,13 +205,17 @@ export function SettingsPage(props: {
     })
   }
   createEffect(() => current().id, (id) => {
+    if (destination && taskTabs[destination] !== id) destination = undefined
     content.scrollTop = 0
     reveal(id)
     return revealPanel(content.querySelector<HTMLElement>(".settings-panel"), "rise")
   })
 
   return (
-    <div class="settings-layout">
+    <div class="settings-layout" onFocusIn={(event) => {
+      // Discarding a provider draft restores the page heading. Other focus moves supersede the jump.
+      if (event.target.id !== headingId) destination = undefined
+    }}>
       <Show when={leave?.pending()}>
         <ConfirmActionDialog open showCloseButton={false} title={text("provider_discard_title")}
           description={text("provider_discard_hint")} cancelLabel={text("continue_editing_fd4b9e3b")}
@@ -210,7 +236,7 @@ export function SettingsPage(props: {
               } else if (event.key === "Enter" && normalized()) {
                 event.preventDefault()
                 const first = matches()[0]?.tabs[0]
-                if (first && gated(first)) search.closest(".settings-navigation")?.querySelector<HTMLButtonElement>(".settings-nav-item")?.focus()
+                if (first && needsAdvanced(first)) search.closest(".settings-navigation")?.querySelector<HTMLButtonElement>(".settings-nav-item")?.focus()
                 else if (first) choose(first.id)
               }
             }} />
@@ -267,20 +293,23 @@ export function SettingsPage(props: {
         </nav>
       </div>
       <div class="settings-scroll" ref={(node) => { content = node }}>
-        <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
-          <div class="settings-panel-heading">
-            <h2 id={headingId} tabindex={-1} class="settings-title">{label(tab)}</h2>
-            <p class="settings-panel-hint">{text(`settings_hint_${tab.id}`)}</p>
-          </div>
-          <Show when={!gated(tab)} fallback={
-            <button type="button" class="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground"
-              onClick={() => choose(tab.id)}>{action(tab)}</button>
-          }>
-            <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
-              {renderTab[tab.id](props.ownerAccess, props.onModelReady, choose)}
-            </Loading>
-          </Show>
-        </div>}</Show>
+        <SettingsTasks value={props.ownerAccess ? tasks : null}>
+          <Show when={current()} keyed>{(tab) => <div role="region" aria-labelledby={headingId} class={`settings-panel${tab.id === "model-limits" || tab.id === "metrics" ? " settings-panel-wide" : ""}`}>
+            <div class="settings-panel-heading">
+              <h2 ref={(node) => { if (tab.id === "jiandu") tasks.arrive("memory", node) }} id={headingId} tabindex={-1} class="settings-title">{label(tab)}</h2>
+              <p class="settings-panel-hint">{tab.id === "system" && !props.ownerAccess ? text("settings_scope_device") : text(`settings_hint_${tab.id}`)}</p>
+              <Show when={tab.id === "permissions"}><TaskLink task="access" /></Show>
+            </div>
+            <Show when={!gated(tab)} fallback={
+              <button type="button" class="rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground"
+                onClick={() => choose(tab.id)}>{action(tab)}</button>
+            }>
+              <Loading fallback={<p role="status">{text("loading_4927a53b")}</p>}>
+                {renderTab[tab.id](props.ownerAccess, props.onModelReady, choose)}
+              </Loading>
+            </Show>
+          </div>}</Show>
+        </SettingsTasks>
       </div>
     </div>
   )

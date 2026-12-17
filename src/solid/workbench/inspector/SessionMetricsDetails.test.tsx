@@ -77,7 +77,7 @@ it.each([true, false])("keeps exact usage and draws a split only when totals agr
       expect(host.querySelector(".usage-summary")?.textContent).toContain(consistent ? "15万" : "15.1万")
     })
     expect(host.querySelector(".usage-exact")?.textContent).toContain(consistent ? "150,000" : "151,000")
-    expect(host.querySelector<HTMLElement>(".usage-split span")?.style.width).toBe(consistent ? "80%" : undefined)
+    expect(host.querySelector<HTMLElement>(".usage-split span")?.style.getPropertyValue("--usage-fill")).toBe(consistent ? "0.8" : undefined)
   } finally {
     dispose()
     request.mockRestore()
