@@ -108,7 +108,7 @@ const parseJianduSetup = (value: unknown): JianduSetupReport => {
   const action = value.trust_action;
   if (action !== undefined && action !== null) {
     if (!isRecord(action) || typeof action.available !== "boolean" || !nullableString(action.reason) ||
-      !Number.isSafeInteger(action.expected_revision) || (action.expected_revision as number) < 1 ||
+      !Number.isSafeInteger(action.expected_revision) || (action.expected_revision as number) < 0 ||
       !isRecord(action.publisher) || !nonemptyString(action.publisher.label) || action.publisher.algorithm !== "ed25519" ||
       typeof action.publisher.public_key !== "string" || !/^[a-f\d]{64}$/i.test(action.publisher.public_key)) return invalid();
     if (action.available && (action.reason !== null || !host.supported || release === null ||
