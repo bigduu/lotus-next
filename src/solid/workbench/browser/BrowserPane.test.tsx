@@ -11,7 +11,7 @@ vi.mock("@lucide/solid", () => {
   // Vitest externalizes the icon module as server JSX. Keep the DOM fixture
   // on client elements. The built browser cases exercise the real icons.
   const Icon = () => <svg aria-hidden="true" />
-  return { ArrowLeft: Icon, ArrowRight: Icon, Camera: Icon, Code2: Icon, ExternalLink: Icon, Globe2: Icon, LoaderCircle: Icon, RefreshCw: Icon, X: Icon }
+  return { ArrowLeft: Icon, ArrowRight: Icon, Camera: Icon, Code2: Icon, ArrowUpRight: Icon, Ellipsis: Icon, CircleUserRound: Icon, Cookie: Icon, Puzzle: Icon, Trash2: Icon, Globe2: Icon, LoaderCircle: Icon, RefreshCw: Icon, X: Icon }
 })
 
 vi.mock("@services/browser/BrowserService", () => ({
@@ -261,4 +261,14 @@ it("does not present a cached mode as current when the canonical reread fails", 
   expect(host.textContent).not.toContain("当前模式：")
   expect(host.querySelector("select")).toBeNull()
   expect(host.textContent).toContain("暂不能选择")
+})
+
+it("keeps the tools menu open when WebKit transfers focus to the workbench on mouse down", async () => {
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="浏览器工具"]')!
+  await settleBrowser(() => trigger.click())
+  expect(trigger.getAttribute("aria-expanded")).toBe("true")
+  await settleBrowser(() => { host.dispatchEvent(new FocusEvent("focusin", { bubbles: true })) })
+  expect(trigger.getAttribute("aria-expanded")).toBe("true")
+  await settleBrowser(() => host.querySelector<HTMLInputElement>("input")!.focus())
+  expect(trigger.getAttribute("aria-expanded")).toBe("false")
 })

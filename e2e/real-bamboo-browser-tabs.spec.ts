@@ -219,6 +219,7 @@ const exerciseSurface = async (
     expect(betaScreenshot).not.toEqual(alphaScreenshot)
     await expect.poll(() => picture.getAttribute("src")).not.toBe(alphaFrameUrl)
 
+    await pane.getByRole("button", { name: "浏览器工具" }).click()
     await pane.getByRole("button", { name: "查看 DOM" }).click()
     await expect(pane.getByLabel("DOM 快照", { exact: true })).toContainText("Beta fixture")
     await panel.getByRole("tab", { name: "浏览器标签页 1：Alpha fixture" }).click()
@@ -228,6 +229,7 @@ const exerciseSurface = async (
     expect(switched.active_tab_id).toBe(alpha.active_tab_id)
     await assertActiveReads(baseUrl, sessionId, switched, "Alpha fixture")
 
+    await pane.getByRole("button", { name: "浏览器工具" }).click()
     await pane.getByRole("button", { name: "查看 DOM" }).click()
     await expect(pane.getByLabel("DOM 快照", { exact: true })).toContainText("Alpha fixture")
     await requestPopupThroughAgent(page, baseUrl, sessionId, switched.page_epoch)
@@ -241,6 +243,7 @@ const exerciseSurface = async (
     await expect(picture).toBeVisible()
 
     const downloadPromise = page.waitForEvent("download")
+    await pane.getByRole("button", { name: "浏览器工具" }).click()
     await pane.getByRole("button", { name: "保存网页截图" }).click()
     const download = await downloadPromise
     const savedJpeg = await readFile(await download.path())

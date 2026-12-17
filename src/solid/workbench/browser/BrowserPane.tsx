@@ -1,5 +1,8 @@
 import { createEffect, createMemo, createSignal, onSettled, Show, untrack } from "solid-js"
-import { ArrowLeft, ArrowRight, Camera, Code2, ExternalLink, Globe2, LoaderCircle, RefreshCw, X } from "@lucide/solid"
+import { ArrowLeft, ArrowRight, Camera, CircleUserRound, Code2, Ellipsis, ArrowUpRight, Globe2, LoaderCircle, RefreshCw, X } from "@lucide/solid"
+import { nativeBrowserId } from "@services/browser/nativeBrowserBridge"
+import { NativeBrowserTools } from "./NativeBrowserTools"
+import { attachBrowserSurface } from "./nativeBrowserSurface"
 import { matchesActiveBrowserPage, pointInBrowserFrame } from "@/lib/browserFrame"
 import { normalizeBrowserAddress, playwrightKey } from "@/lib/browserInput"
 import { FileOperationsService } from "@shared/services/FileOperationsService"
@@ -96,7 +99,54 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   const focusedDialogId = createMemo(() => props.active ? pendingDialog()?.dialog_id : undefined)
   const dialogBlocked = createMemo(() => Boolean(pendingDialog()))
   const controlsBlocked = () => browser().busy || dialogBlocked()
+  const nativeId = createMemo(() => nativeBrowserId(currentState()))
+  const sharedId = createMemo(() => currentState()?.storage_shared === true ? nativeId() : null)
+  const [nativeUnavailable, setNativeUnavailable] = createSignal(false)
+  const [menu, setMenu] = createSignal<"profile" | "tools" | null>(null)
+  let profile: HTMLDetailsElement | undefined
+  let tools: HTMLDivElement | undefined
+  const dismiss = () => {
+    if (profile) profile.open = false
+    setMenu(null)
+  }
+  createEffect(() => [props.sessionId, props.active, activeTabId(), props.newTabEntry, dialogBlocked()] as const, dismiss)
+  createEffect(menu, (open) => {
+    if (!open) return
+    const root = open === "tools" ? tools : profile
+    if (!root) return
+    const outside = (event: Event) => {
+      const target = event.target as Node
+      // WebKit focuses the nearest focusable ancestor of a clicked button
+      // (the workbench itself) before dispatching click. Keep that action alive.
+      if (event.type === "focusin" && target.contains(root)) return
+      if (!root.contains(target)) dismiss()
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      event.stopPropagation()
+      dismiss()
+      root.querySelector<HTMLElement>("summary,button")?.focus()
+    }
+    const doc = root.ownerDocument
+    doc.addEventListener("pointerdown", outside, true)
+    doc.addEventListener("focusin", outside, true)
+    doc.addEventListener("keydown", escape, true)
+    return () => {
+      doc.removeEventListener("pointerdown", outside, true)
+      doc.removeEventListener("focusin", outside, true)
+      doc.removeEventListener("keydown", escape, true)
+    }
+  })
+  createEffect(
+    () => props.sessionId && props.active && !newTabEntry() && !dialogBlocked() && !browser().dom && !menu() ? nativeId() : null,
+    (id) => {
+      setNativeUnavailable(false)
+      if (id && viewportElement) return attachBrowserSurface(viewportElement, id, setNativeUnavailable)
+    },
+  )
   const visibleFrame = createMemo(() => {
+    if (nativeId()) return null
     const frame = browser().frame
     const dialog = pendingDialog()
     return frame && (matchesActiveBrowserPage(frame, currentState()) || dialog && frame.active_tab_id === dialog.tab_id)
@@ -143,7 +193,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
     () => ({
       sessionId: props.sessionId, active: props.active, entry: props.newTabEntry,
       tab: activeTabId(), tabCount: tabCount(),
-      blocked: dialogBlocked(), width: viewportWidth(), height: viewportHeight(),
+      blocked: dialogBlocked() || !!nativeId(), width: viewportWidth(), height: viewportHeight(),
       sendViewport: browser().viewport,
     }),
     ({ sessionId, active, entry, tabCount, blocked, width, height, sendViewport }) => {
@@ -315,17 +365,80 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
     )}</Show>
   )
 
-  const profileControls = (session: string) => (
-    <details class="w-full shrink-0 border-b p-2 text-sm" open={browser().profilePhase === "closed" ? true : undefined}>
-      <summary class="cursor-pointer text-muted-foreground">{uiText("browser_profile_label")}</summary>
-      <div class="pt-2"><BrowserProfileSelector
+  const profileSelector = (session: string) => (
+    <BrowserProfileSelector
         sessionId={session} profile={browser().profilePhase === "unknown" ? { kind: "unreported" } : browser().profile} phase={browser().profilePhase === "closed" ? "closed" : "active"}
         nextMode={profileDraft.mode(session)}
         onNextModeChange={(mode) => { if (props.sessionId === session) profileDraft.select(session, mode) }}
         pending={browser().busy || browser().loading || dialogBlocked()}
         actions={browser().profilePhase === "unknown" ? undefined : { openDefault: (id) => { void browser().openDefault(id) }, openClean: (id) => { void browser().openClean(id) }, open: (id, mode) => { void browser().openProfile(id, mode) }, close: (id) => { void browser().closeProfile(id) } }}
-      /></div>
+      />
+  )
+  const profileControls = (session: string) => (
+    <details class="w-full shrink-0 border-b p-2 text-sm" open={browser().profilePhase === "closed" ? true : undefined}>
+      <summary class="cursor-pointer text-muted-foreground">{uiText("browser_profile_label")}</summary>
+      <div class="pt-2">{profileSelector(session)}</div>
     </details>
+  )
+
+  const profileBadge = () => {
+    const report = browser().profile
+    return report.kind !== "reported" ? "" : report.mode === "shared" ? uiText("browser_shared_badge") : uiText("browser_clean_badge")
+  }
+  const popup = "absolute right-1 top-[42px] z-20 max-h-[calc(100%-46px)] max-w-[calc(100%-8px)] overflow-auto rounded-lg border bg-popover p-2 text-popover-foreground shadow-lg"
+  const toolbar = (session: string) => (
+    <div class="flex h-[42px] shrink-0 items-center gap-0.5 border-b bg-background px-1 text-sm @sm:px-2" data-browser-toolbar>
+      <Button size="icon" class="size-8" variant="ghost" aria-label={uiText("back_2d1d8c1e")} disabled={!currentState()?.can_go_back || controlsBlocked()} onClick={() => void browser().history("back")}>
+        <ArrowLeft />
+      </Button>
+      <Button size="icon" class="size-8" variant="ghost" aria-label={uiText("forward_d681c6e2")} disabled={!currentState()?.can_go_forward || controlsBlocked()} onClick={() => void browser().history("forward")}>
+        <ArrowRight />
+      </Button>
+      <Button size="icon" class="size-8" variant="ghost" aria-label={uiText("reload_page_9b316d54")} disabled={controlsBlocked()} onClick={() => void browser().history("reload")}>
+        <RefreshCw class={browser().busy ? "animate-spin" : undefined} />
+      </Button>
+      <form class="mx-1 flex h-8 min-w-0 flex-1 items-center rounded-full bg-muted pl-3 focus-within:ring-2 focus-within:ring-ring" onSubmit={navigate}>
+        <input type="text" aria-label={uiText("page_address_eb6f944d")} value={address()} disabled={dialogBlocked()}
+          onInput={(event) => editAddress(event.currentTarget.value)}
+          placeholder={uiText("enter_a_url_abb7b877")} autocomplete="url" spellcheck={false}
+          class="min-w-0 flex-1 bg-transparent text-sm outline-none" />
+        <Button size="icon" class="size-8 rounded-full" variant="ghost" aria-label={uiText("go_to_page_1846b9b9")} disabled={controlsBlocked()} type="submit">
+          <ArrowUpRight />
+        </Button>
+      </form>
+      <details ref={(node) => { profile = node }}
+        onToggle={(event) => {
+          if (event.currentTarget.open) setMenu("profile")
+          else if (menu() === "profile") setMenu(null)
+        }}>
+        <summary class="flex h-8 cursor-pointer list-none items-center justify-center gap-1 rounded-full bg-muted px-2 text-xs font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden"
+          aria-label={uiText("browser_profile_label")} title={uiText("browser_profile_label")}>
+          <CircleUserRound class="size-4" /><span class="hidden @sm:inline">{profileBadge()}</span>
+        </summary>
+        <div class={popup + " w-80 p-3"}>
+          {profileSelector(session)}
+          <Show when={menu() === "profile" && sharedId()} keyed>{id => <NativeBrowserTools id={id} section="cookies" disabled={controlsBlocked()} />}</Show>
+        </div>
+      </details>
+      <div ref={(node) => { tools = node }}>
+        <Button size="icon" class="size-8" variant="ghost" aria-expanded={menu() === "tools" ? "true" : "false"} aria-label={uiText("browser_menu")}
+          title={uiText("browser_menu")} disabled={dialogBlocked()}
+          onClick={() => { const show = menu() !== "tools"; dismiss(); if (show) setMenu("tools") }}>
+          <Ellipsis />
+        </Button>
+        <div class={popup + " w-64"} hidden={menu() !== "tools"}>
+          <Button size="sm" class="w-full justify-start" variant="ghost" disabled={controlsBlocked() || browser().domLoading}
+            onClick={() => { dismiss(); void browser().inspectDom() }} aria-label={uiText("view_dom_9d10b578")}>
+            <Code2 />{uiText("view_dom_9d10b578")}
+          </Button>
+          <Button size="sm" class="w-full justify-start" variant="ghost" disabled={dialogBlocked() || browser().screenshotLoading}
+            aria-label={uiText("save_page_screenshot_d2b54d32")} onClick={() => { dismiss(); void saveScreenshot() }}>
+            <Camera />{uiText("screenshot_c95dc99a")}
+          </Button>
+          <Show when={menu() === "tools" && sharedId()} keyed>{id => <NativeBrowserTools id={id} section="extensions" disabled={controlsBlocked()} />}</Show>
+        </div>
+      </div>
+    </div>
   )
 
   const waiting = (session: string) => (
@@ -386,47 +499,8 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   }
 
   const page = (session: string) => (
-    <section class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label={uiText("built_in_browser_42d6809d")} data-browser-pane="true">
-      {profileControls(session)}
-      <div class="flex shrink-0 items-center gap-1 border-b p-2">
-        <Button size="icon" variant="ghost" aria-label={uiText("back_2d1d8c1e")} disabled={!browser().state?.can_go_back || controlsBlocked()} onClick={() => void browser().history("back")}>
-          <ArrowLeft />
-        </Button>
-        <Button size="icon" variant="ghost" aria-label={uiText("forward_d681c6e2")} disabled={!browser().state?.can_go_forward || controlsBlocked()} onClick={() => void browser().history("forward")}>
-          <ArrowRight />
-        </Button>
-        <Button size="icon" variant="ghost" aria-label={uiText("reload_page_9b316d54")} disabled={!browser().state || controlsBlocked()} onClick={() => void browser().history("reload")}>
-          <RefreshCw class={browser().busy ? "animate-spin" : undefined} />
-        </Button>
-        <form class="flex min-w-0 flex-1 gap-1" onSubmit={navigate}>
-          <input
-            type="text"
-            aria-label={uiText("page_address_eb6f944d")}
-            value={address()}
-            disabled={dialogBlocked()}
-            onInput={(event) => editAddress(event.currentTarget.value)}
-            placeholder={uiText("enter_a_url_abb7b877")}
-            autocomplete="url"
-            spellcheck={false}
-            class="h-9 min-w-0 flex-1 rounded-md border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-          <Button size="icon" variant="ghost" aria-label={uiText("go_to_page_1846b9b9")} disabled={!browser().state || controlsBlocked()} type="submit">
-            <ExternalLink />
-          </Button>
-        </form>
-      </div>
-
-      <div class="flex h-8 shrink-0 items-center gap-1 border-b px-2 text-xs text-muted-foreground">
-        <span class="min-w-0 flex-1 truncate" title={browser().state?.title || browser().state?.url || undefined}>
-          {browser().state?.title || browser().state?.url || uiText("browser_e19c3b9e")}
-        </span>
-        <Button size="sm" variant="ghost" disabled={!browser().state || controlsBlocked() || browser().domLoading} onClick={() => void browser().inspectDom()} aria-label={uiText("view_dom_9d10b578")}>
-          <Code2 /> DOM
-        </Button>
-        <Button size="sm" variant="ghost" disabled={!browser().state || dialogBlocked() || browser().screenshotLoading} aria-label={uiText("save_page_screenshot_d2b54d32")} onClick={() => void saveScreenshot()}>
-          <Camera />{uiText("screenshot_c95dc99a")}</Button>
-      </div>
-
+    <section class="@container relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" aria-label={uiText("built_in_browser_42d6809d")} data-browser-pane="true">
+      {toolbar(session)}
       {addressError() ? <p role="alert" class="shrink-0 px-3 py-1 text-xs text-destructive">{addressError()}</p> : null}
       {saveError() ? <p role="alert" class="shrink-0 px-3 py-1 text-xs text-destructive">{saveError()}</p> : null}
       {browser().error ? (
@@ -437,7 +511,13 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
       ) : null}
 
       <div ref={(element) => { viewportElement = element }} class="relative min-h-0 min-w-0 flex-1 overflow-hidden bg-muted" data-browser-viewport>
-        {visibleFrame() ? (
+        {nativeId() ? (
+          <div class="flex h-full items-center justify-center p-4 text-center text-sm text-muted-foreground" data-browser-native>
+            <Show when={nativeUnavailable()}>
+              <span role="alert">{uiText("browser_native_unavailable")}</span>
+            </Show>
+          </div>
+        ) : visibleFrame() ? (
           <div class="absolute inset-0" onMouseDown={clickFrame} onContextMenu={(event) => event.preventDefault()}>
             <img
               ref={(element) => { imageElement = element }}
@@ -458,7 +538,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
         <textarea
           ref={(element) => { keyboardElement = element }}
           aria-label={uiText("page_keyboard_input_98214c0a")}
-          disabled={dialogBlocked()}
+          disabled={dialogBlocked() || !!nativeId()}
           class="absolute left-0 top-0 size-1 opacity-0"
           autocapitalize="off"
           autocomplete="off"

@@ -1,4 +1,7 @@
 import { createMemo, createSignal, onSettled, type Accessor } from "solid-js"
+import { getBackendStorageScope } from "@services/api"
+import { previewCheckpoint, type CheckpointPreview } from "@services/chat/checkpointRestore"
+import { historyMessageId } from "@shared/store/appStore/slices/chatSessionSlice/historyWindow"
 import { appStore } from "@shared/store/appStore/state"
 import { isDeliveredMessage, type Message } from "@shared/types/chatMessages"
 import { getApiErrorCode, getErrorMessage, isApiError, isRequestError } from "@services/api/errors"
@@ -13,7 +16,7 @@ import type { createRootModeAuthority } from "../model/createRootModeAuthority"
 
 export type MessageTarget = { key: string; message: Message; text: string }
 type EditDraft = { target: MessageTarget; text: string }
-type Action = "edit" | "fork" | "delete" | "regenerate" | "retryAnswer"
+type Action = "restore" | "edit" | "fork" | "delete" | "regenerate" | "retryAnswer"
 type Activity = Action | "openFork"
 export type AnswerRating = "helpful" | "needsImprovement"
 type AnswerRetryDraft = {
@@ -107,6 +110,8 @@ export function createMessageActions(options: {
     if (action === "retryAnswer") return chat.currentChat?.id === id && supportsAnswerRetry(target)
       && !chat.modelSelectionPending && readyToGenerate()
     if (chat.currentChat?.localTextChat) return false
+    if (action === "restore") return readyToGenerate() && !chat.modelSelectionPending &&
+      (message.role === "user" || (message.role === "assistant" && message.type === "text"))
     if (action === "fork" && message.role === "assistant" && message.type === "text" &&
       typeof message.metadata?.backendMessageId === "string" && message.metadata.backendMessageId !== message.id) return false
     if (action === "edit" || action === "regenerate") {
@@ -174,6 +179,79 @@ export function createMessageActions(options: {
     setEditing(null)
     focusRow(draft.target.key)
   }
+  type CheckpointDraft = {
+    origin: ReturnType<typeof session>; target: MessageTarget; scope: string
+    preview?: CheckpointPreview; error?: string
+  }
+  const [checkpointDraft, setCheckpointDraft] = createSignal<CheckpointDraft | null>(null)
+  const checkpoint = () => {
+    const draft = checkpointDraft()
+    return draft && owns(draft.origin) ? draft : null
+  }
+  let previewSequence = 0
+  const checkpointError = (cause: unknown, confirming: boolean) => {
+    if (isApiError(cause)) {
+      if (getApiErrorCode(cause) === "checkpoint_restore_blocked") {
+        const message = JSON.parse(cause.body!).error?.message
+        if (typeof message === "string" && message.trim()) return message
+      }
+      if (!confirming && [404, 405, 501].includes(cause.status)) return text("checkpoint_unsupported")
+    }
+    return text(confirming ? "checkpoint_unconfirmed" : "checkpoint_unavailable")
+  }
+  const beginCheckpoint = async (target: MessageTarget) => {
+    const origin = session()
+    if (!origin.id || !owns(origin) || active !== null) return
+    const draft = { origin, target, scope: getBackendStorageScope() }
+    const sequence = ++previewSequence
+    const messageId = historyMessageId(target.message)
+    if (!messageId || !permits("restore", target)) {
+      setCheckpointDraft({ ...draft, error: text(readyToGenerate() ? "checkpoint_unavailable" : "checkpoint_busy") })
+      return
+    }
+    setCheckpointDraft(draft)
+    try {
+      const preview = await previewCheckpoint(origin.id, messageId)
+      if (sequence === previewSequence && owns(origin)) setCheckpointDraft({ ...draft, preview })
+    } catch (cause) {
+      if (sequence === previewSequence && owns(origin)) setCheckpointDraft({ ...draft, error: checkpointError(cause, false) })
+    }
+  }
+  const cancelCheckpoint = () => {
+    const draft = checkpoint()
+    if (!draft || active === "restore") return
+    previewSequence++
+    setCheckpointDraft(null)
+    focusRow(draft.target.key, true)
+  }
+  const checkpointAllowed = () => {
+    activity()
+    const draft = checkpoint()
+    return Boolean(draft?.preview && draft.scope === getBackendStorageScope() && permits("restore", draft.target) &&
+      historyMessageId(targets().get(draft.target.key)?.message) === draft.preview.target_message_id)
+  }
+  const confirmCheckpoint = async () => {
+    const draft = checkpoint()
+    if (!draft?.preview || !checkpointAllowed()) return
+    active = "restore"
+    setActivity("restore")
+    try {
+      const restored = await chat.restoreCheckpoint(draft.preview, draft.scope)
+      if (!owns(draft.origin)) return
+      if (!restored) {
+        setCheckpointDraft({ ...draft, preview: undefined, error: text("checkpoint_unconfirmed") })
+        return
+      }
+      setCheckpointDraft(null)
+      publish({ text: text("checkpoint_done"), error: false })
+      focusRow(draft.target.key, true)
+    } catch (cause) {
+      if (owns(draft.origin)) setCheckpointDraft({ ...draft, preview: undefined, error: checkpointError(cause, true) })
+    } finally {
+      active = null
+      if (mounted) setActivity(null)
+    }
+  }
   const beginDelete = (target: MessageTarget) => {
     const origin = session()
     if (owns(origin) && permits("delete", target)) setDeleteDraft({ target, origin })
@@ -210,7 +288,7 @@ export function createMessageActions(options: {
   }
   const failAnswerRetry = (failure: NonNullable<AnswerRetryDraft["failure"]>, operationId?: number) =>
     setRetryDraft((draft) => draft ? { ...draft, failure, unconfirmedOperationId: operationId ?? draft.unconfirmedOperationId } : null)
-  const run = async (action: Exclude<Action, "delete">, target: MessageTarget, input = "") => {
+  const run = async (action: Exclude<Action, "delete" | "restore">, target: MessageTarget, input = "") => {
     const origin = session()
     if (!owns(origin) || !permits(action, target)) return
     active = action
@@ -341,6 +419,9 @@ export function createMessageActions(options: {
     cancelEdit,
     saveEdit,
     fork: (target: MessageTarget) => { void run("fork", target) },
+    beginCheckpoint, cancelCheckpoint, confirmCheckpoint, checkpointAllowed,
+    get checkpoint() { return checkpoint() },
+    get restoringCheckpoint() { return activity() === "restore" },
     beginDelete,
     cancelDelete,
     confirmDelete,

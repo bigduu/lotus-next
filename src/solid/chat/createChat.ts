@@ -36,6 +36,7 @@ import { permissionDecisionFor } from "@services/chat/permissionDecision"
 import {
   deliverSessionNotification, observeBackgroundShells, recordBackgroundShellOutcome,
 } from "@services/chat/backgroundShellObservation"
+import { confirmCheckpoint, type CheckpointPreview } from "@services/chat/checkpointRestore"
 import { apiClient, getBackendStorageScope } from "@services/api"
 import { getErrorMessage, isApiError } from "@services/api/errors"
 import { backgroundBashIds, hasSessionWorkWait, parseBackgroundBashLaunch } from "@/lib/sessionBackgroundTasks"
@@ -3252,6 +3253,29 @@ export function createChat(
     appStore.getState().selectSession(null)
   }
 
+  const restoreCheckpoint = async (preview: CheckpointPreview, scope: string) => {
+    const sessionId = preview.session_id
+    const origin = currentChat()?.createdAtExact
+    if (sessionId !== readSessionId() || scope !== getBackendStorageScope() ||
+      isSessionExecutionBlocked(sessionId) || getRootModeFenceState(sessionId) !== "clear") return false
+    const sameConversation = () => scope === getBackendStorageScope() &&
+      appStore.getState().chats.some((chat) => chat.id === sessionId && chat.createdAtExact === origin)
+    try {
+      await confirmCheckpoint(preview)
+    } catch (failure) {
+      if (sameConversation()) {
+        observeSessionExecutionConflict(sessionId, failure)
+        await appStore.getState().loadChatHistory(sessionId, { mode: "replace", resetHistoryWindow: true, canApply: sameConversation }).catch(() => {})
+      }
+      throw failure
+    }
+    if (!sameConversation()) return false
+    appStore.getState().invalidateHistoryAfterCheckpoint(sessionId, preview.target_message_id)
+    await appStore.getState().loadChatHistory(sessionId, { mode: "replace", resetHistoryWindow: true,
+      throwOnError: true, canApply: sameConversation })
+    return sameConversation()
+  }
+
   const deleteMessage = async (messageId: string): Promise<boolean> => {
     const sessionId = readSessionId()
     if (!sessionId || isSessionExecutionBlocked(sessionId) || getRootModeFenceState(sessionId) !== "clear") return false
@@ -3495,6 +3519,7 @@ export function createChat(
     get stopPending() { return stoppingInPane() },
     newChat,
     deleteMessage,
+    restoreCheckpoint,
     fork,
     regenerate,
     retry,
