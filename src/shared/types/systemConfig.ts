@@ -10,7 +10,7 @@ export interface ModelLimitOverride {
   safety_margin?: number | null
 }
 
-export type ContextManagementStrategy = "summary" | "message_summary" | "retrieval_window"
+export type ContextManagementStrategy = "summary" | "message_summary" | "retrieval_window" | "state_first"
 
 export interface RetrievalWindowConfig {
   adaptive_remaining_rounds?: number | null
@@ -44,6 +44,7 @@ export interface WorkExecutionSettings {
  * (the base interface only carries an index signature for them).
  */
 export interface SystemBambooConfig extends BambooConfig {
+  readonly effective_context_strategy?: ContextManagementStrategy
   features?: Partial<WorkFeatureFlags> & { async_message_summary?: boolean }
   memory?: BambooMemoryConfig & { auto_dream_interval_secs?: number }
   hooks?: { image_fallback?: { enabled?: boolean; mode?: string } }

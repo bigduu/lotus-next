@@ -224,7 +224,7 @@ export type SessionCompactionReceipt =
 const nonnegativeFinite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
 
-export type CompactionStrategy = "summary" | "message_summary" | "retrieval_window";
+export type CompactionStrategy = "summary" | "message_summary" | "retrieval_window" | "state_first";
 
 export type HistoryChange =
   | { action: "edit"; content: string }
@@ -435,7 +435,7 @@ export interface SessionCompactionStatus {
 }
 
 const isCompactionStrategy = (value: unknown): value is CompactionStrategy =>
-  value === "summary" || value === "message_summary" || value === "retrieval_window";
+  value === "summary" || value === "message_summary" || value === "retrieval_window" || value === "state_first";
 
 function readSessionCompactionStatus(value: unknown, sessionId: string): SessionCompactionStatus {
   const status = value as SessionCompactionStatus | null;

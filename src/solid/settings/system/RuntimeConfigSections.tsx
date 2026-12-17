@@ -1,5 +1,7 @@
 import { RefreshCw } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onSettled, Show } from "solid-js"
+import { backendSupports, onBackendFeatures } from "@/lib/backendFeatures"
+import { createExternalSnapshot } from "../../chat/snapshots"
 import { apiClient, getErrorMessage } from "@services/api"
 import type { BambooSubagentsConfig } from "@services/common/ServiceFactory"
 import { createUiText } from "../../shell/uiText"
@@ -45,17 +47,20 @@ const strategies = [
   { value: "summary", label: "context_full_summary_label", description: "context_full_summary_description", unconfirmed: "the_backend_has_not_confirmed_the_summary_policy_it_is__a1931a8d" },
   { value: "message_summary", label: "context_message_summary_label", description: "context_message_summary_description", unconfirmed: "context_message_summary_unconfirmed" },
   { value: "retrieval_window", label: "context_retrieval_window_label", description: "context_retrieval_window_description", unconfirmed: "the_backend_has_not_confirmed_the_retrieval_window_poli_f71a7519" },
+  { value: "state_first", label: "context_state_first_label", description: "context_state_first_description", unconfirmed: "context_state_first_unconfirmed" },
 ] as const
 
 const defaultStrategy = "retrieval_window"
 
 function readStrategy(config: SystemBambooConfig) {
-  const value = config.context_management?.strategy
+  const value = config.effective_context_strategy ?? config.context_management?.strategy
   return value === undefined ? defaultStrategy : strategies.find((option) => option.value === value)?.value
 }
 
 export function ContextManagementSettings(props: ConfigProps) {
   const text = createUiText()
+  const supportsStateFirst = createExternalSnapshot(onBackendFeatures, () => backendSupports("context_state_first"))
+  const choices = () => strategies.filter(option => option.value !== "state_first" || supportsStateFirst() || props.config.context_management?.strategy === "state_first")
   const groupId = createUniqueId()
   const initial = readStrategy(props.config) ?? defaultStrategy
   const [selected, setSelected] = createSignal<ContextManagementStrategy>(initial)
@@ -100,11 +105,13 @@ export function ContextManagementSettings(props: ConfigProps) {
     }
     const strategy = selected()
     return action.run(async () => {
-      const patch = strategy === "retrieval_window" ? retrieval.changes(persisted() !== "retrieval_window") : undefined
+      const patch = strategy === "state_first"
+        ? retrieval.requiredPolicy()
+        : strategy === "retrieval_window" ? retrieval.changes(persisted() !== "retrieval_window") : undefined
       const context = patch && Object.keys(patch).length ? { strategy, retrieval_window: patch } : { strategy }
       const result = await props.saveSection({ context_management: context }, { context_management: strategyBase })
       // Missing settings imply the default on load, but cannot confirm a write.
-      const confirmed = result.context_management?.strategy
+      const confirmed = result.effective_context_strategy ?? result.context_management?.strategy
       if (confirmed !== strategy) throw new Error(text(strategies.find((option) => option.value === strategy)!.unconfirmed))
       const saved = result.context_management?.retrieval_window
       if (patch && !retrieval.confirmed(patch, saved)) throw new Error(text("context_retrieval_unconfirmed"))
@@ -117,7 +124,7 @@ export function ContextManagementSettings(props: ConfigProps) {
   return (
     <SystemSection title={text("context_management_29dde6e6")}>
       <div role="radiogroup" aria-label={text("context_management_29dde6e6")} class="space-y-2">
-        <For each={strategies}>{(option) => (
+        <For each={choices()}>{(option) => (
           <label class={`flex cursor-pointer items-start gap-3 rounded-md border p-3 ${selected() === option.value ? "border-primary/40 bg-primary/5" : "border-border"}`}>
             <input type="radio" name={groupId} value={option.value} checked={selected() === option.value} disabled={action.busy()}
               aria-labelledby={`${groupId}-${option.value}-label`} aria-describedby={`${groupId}-${option.value}-description`}
