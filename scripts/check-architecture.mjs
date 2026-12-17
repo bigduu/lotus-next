@@ -68,7 +68,7 @@ const projectScopeNativeCommands = new Set(["supervisor_scope_inspect_availabili
 const nativeBrowserAdapter = "src/services/browser/nativeBrowserBridge.ts";
 const nativeAdapterCommands = new Map([
   [projectScopeNativeAdapter, projectScopeNativeCommands],
-  [nativeBrowserAdapter, new Set(["browser_surface", "browser_manage"])],
+  [nativeBrowserAdapter, new Set(["plugin:bodhi-browser|browser_surface", "plugin:bodhi-browser|browser_manage"])],
 ]);
 const tauriDebtOwners = new Set([
   nativeBrowserAdapter,

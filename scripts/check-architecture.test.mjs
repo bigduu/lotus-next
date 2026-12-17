@@ -55,9 +55,11 @@ describe("architecture boundary fixtures", () => {
   it("restricts the desktop browser bridge to its two commands", () => {
     const file = "src/services/browser/nativeBrowserBridge.ts";
     const source = `const core = await import("@tauri-apps/api/core");
-      core.invoke("browser_surface", { request });
-      core.invoke("browser_manage", { request });`;
+      core.invoke("plugin:bodhi-browser|browser_surface", { request });
+      core.invoke("plugin:bodhi-browser|browser_manage", { request });`;
     expect(fixtureMessages(file, source)).toBe("");
+    expect(fixtureMessages(file, 'core.invoke("browser_surface", {})')).toMatch(/two fixed commands/);
+    expect(fixtureMessages(file, 'core.invoke("plugin:other|browser_manage", {})')).toMatch(/two fixed commands/);
     expect(fixtureMessages(file, 'core.invoke(action, {})')).toMatch(/two fixed commands/);
     expect(fixtureMessages(file, 'core.invoke("supervisor_scope_confirm_and_apply")')).toMatch(/two fixed commands/);
     expect(fixtureMessages(file, 'await import("@tauri-apps/plugin-fs")')).toMatch(/concrete Tauri import/);
