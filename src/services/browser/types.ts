@@ -3,6 +3,7 @@ export type BrowserProfileMode = "shared" | "clean"
 export interface BrowserViewport {
   width: number
   height: number
+  device_scale_factor?: number
 }
 
 /** Bamboo owns every tab in this agent session. */
@@ -34,6 +35,8 @@ export interface BrowserState {
   frame_seq: number
   url: string
   title: string
+  /** Streamed tabs advertise density negotiation and the larger CSS bounds here. */
+  device_scale_factor?: number
   viewport: BrowserViewport
   can_go_back: boolean
   can_go_forward: boolean

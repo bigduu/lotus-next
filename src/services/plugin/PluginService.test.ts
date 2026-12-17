@@ -21,19 +21,27 @@ describe("Jiandu setup authority", () => {
     trust_action: { available: true, reason: null, expected_revision: 7,
       publisher: { label: "jiandu (bigduu official)", algorithm: "ed25519", public_key: "ab".repeat(32) } },
   })
-  it("binds explicit adoption to the reviewed revision and publisher without forwarding other authority", async () => {
-    const value = adoption()
+  it.each([false, true])("accepts default publisher trust at revision zero (ready=%s)", async (ready) => {
+    const value = { ...report(ready), trust_action: {
+      ...adoption().trust_action, available: false, reason: "publisher_already_trusted", expected_revision: 0,
+    } }
     get.mockResolvedValue(value)
+    await expect(service.getJianduSetup()).resolves.toEqual(value)
+  })
+  it.each([0, 7])("binds explicit adoption to reviewed revision %s and publisher", async (revision) => {
+    const value = adoption()
+    get.mockResolvedValue({ ...value, trust_action: { ...value.trust_action, expected_revision: revision } })
     const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
     const observed = await service.getJianduSetup()
     await service.trustOfficialJiandu(observed)
     expect(post).toHaveBeenCalledExactlyOnceWith("plugins/official/jiandu/trust", {
-      expected_revision: 7, expected_public_key: "ab".repeat(32),
+      expected_revision: revision, expected_public_key: "ab".repeat(32),
     })
   })
   it.each([
     ["unsafe revision", { expected_revision: Number.MAX_SAFE_INTEGER + 1 }],
     ["negative revision", { expected_revision: -1 }],
+    ["fractional revision", { expected_revision: 0.5 }],
     ["wrong algorithm", { publisher: { label: "Jiandu", algorithm: "rsa", public_key: "ab".repeat(32) } }],
     ["malformed key", { publisher: { label: "Jiandu", algorithm: "ed25519", public_key: "unknown" } }],
     ["contradictory reason", { reason: "source_not_trusted" }],

@@ -1,3 +1,4 @@
+import { resetBackendFeatures, setBackendFeatures } from "@/lib/backendFeatures"
 import { apiClient } from "@services/api"
 import { render } from "@solidjs/web"
 import { createSignal, flush } from "solid-js"
@@ -53,6 +54,7 @@ beforeAll(async () => { await i18n.changeLanguage("zh-CN") })
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) cleanup()
+  resetBackendFeatures()
   vi.restoreAllMocks()
   await i18n.changeLanguage("zh-CN")
 })
@@ -69,6 +71,21 @@ describe("ContextManagementSettings", () => {
     await settle(() => update({ context_management: {} }))
     expect(choice("retrieval_window").checked).toBe(true)
     expect(save).not.toHaveBeenCalled()
+  })
+
+  it("offers state-first only when supported and requires explicit readback", async () => {
+    const save = vi.fn(async () => ({} as SystemBambooConfig))
+    const update = await mount({ context_management: { strategy: "summary" } }, save)
+    expect(choice("state_first")).toBeNull()
+    await settle(() => setBackendFeatures(["context_state_first"]))
+    await click(choice("state_first"))
+    await click(saveButton())
+    expect(save.mock.calls[0]).toContainEqual({ context_management: {
+      strategy: "state_first", retrieval_window: { history_tool_required: true, fallback_strategy: "none" },
+    } })
+    expect(document.body.textContent).toContain("Bamboo 尚未确认")
+    await settle(() => update({ context_management: { strategy: "state_first" }, effective_context_strategy: "state_first" }))
+    expect(choice("state_first").checked).toBe(true)
   })
 
   it("explicitly switches from full summaries to a fail-closed retrieval window", async () => {
