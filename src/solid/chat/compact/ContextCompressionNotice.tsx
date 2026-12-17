@@ -28,6 +28,7 @@ const strategyLabels = {
   summary: "context_full_summary_label",
   message_summary: "context_message_summary_label",
   retrieval_window: "context_retrieval_window_label",
+  state_first: "context_state_first_label",
 } satisfies Record<CompactionStrategy, Parameters<typeof uiText>[0]>
 
 function compressionMessage(text: typeof uiText, feedback?: ContextCompressionFeedback | null): string | undefined {

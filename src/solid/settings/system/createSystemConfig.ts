@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onSettled } from "solid-js"
+import { backendSupports } from "@/lib/backendFeatures"
 import { apiClient, getErrorMessage, isApiError } from "@services/api"
 import { serviceFactory, type BambooConfig } from "@services/common/ServiceFactory"
 import { settingsService } from "@services/config/SettingsService"
@@ -24,7 +25,8 @@ export function createSystemConfig(owner: () => boolean) {
   let timer: ReturnType<typeof setTimeout> | undefined
 
   const read = (signal?: AbortSignal) =>
-    apiClient.get<SystemBambooConfig>("bamboo/config", { signal, cache: "no-store" })
+    apiClient.get<SystemBambooConfig>(backendSupports("context_state_first")
+      ? "bamboo/config?effective_context_strategy=true" : "bamboo/config", { signal, cache: "no-store" })
 
   const reload = async (discard = false) => {
     if (!active || !owner()) return

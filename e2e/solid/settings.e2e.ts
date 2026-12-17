@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "../support/artifactRuntime.js"
 
-async function installSettingsFixture(page: Page, baseURL: string | undefined) {
+async function installSettingsFixture(page: Page, baseURL: string | undefined, sessionFeatures?: readonly string[]) {
   const entryUrl = new URL("/", baseURL).href
   await page.addInitScript(() => localStorage.setItem("bodhi_onboarded_v1", "1"))
   const observation = await installArtifactRuntime(page, {
     ...standaloneScenario, origin: new URL(entryUrl).origin, entryUrl,
-  }, [], { serveStaticFromLocalServer: true })
+  }, [], { serveStaticFromLocalServer: true, sessionFeatures })
   await page.route("**/api/v1/metrics/summary", (route) => route.fulfill({ json: { total_sessions: 3 } }))
   return { entryUrl, observation }
 }
@@ -157,6 +157,40 @@ test("Solid prompt settings save a custom preset and preserve built-in presets",
   if (isMobile) await page.getByRole("button", { name: "菜单", exact: true }).click()
   await page.getByRole("button", { name: "系统设置", exact: true }).click()
   await expect(enhancement).toHaveValue("Fixture enhancement")
+  expect(observation.pageErrors).toEqual([])
+})
+
+test("state-first selection survives reopening and can be switched off", async ({ page, baseURL, isMobile }) => {
+  const { entryUrl, observation } = await installSettingsFixture(page, baseURL, ["context_state_first"])
+  let strategy = "retrieval_window"
+  const writes: unknown[] = []
+  await page.route("**/api/v1/bamboo/config?effective_context_strategy=true", route => route.fulfill({
+    json: { ...(strategy !== "retrieval_window" && { context_management: { strategy } }), effective_context_strategy: strategy },
+  }))
+  await page.route("**/api/v1/bamboo/config/sections/core", route => {
+    expect(route.request().method()).toBe("PATCH")
+    const { changes } = route.request().postDataJSON()
+    writes.push(changes.context_management)
+    strategy = changes.context_management.strategy
+    return route.fulfill({ json: { data: changes, revision: writes.length } })
+  })
+  async function openContext() {
+    const settings = await openSettings(page, entryUrl, isMobile)
+    if (isMobile) await settings.getByRole("combobox", { name: "系统设置" }).selectOption("system")
+    else await settings.getByRole("button", { name: "系统", exact: true }).click()
+    return settings.locator("section").filter({ has: page.getByRole("radiogroup", { name: "上下文管理", exact: true }) })
+  }
+  for (const [from, to] of [["原文检索窗口", "目的与状态优先"], ["目的与状态优先", "完整对话摘要"]]) {
+    const context = await openContext()
+    await expect(context.getByRole("radio", { name: from, exact: true })).toBeChecked()
+    await context.getByRole("radio", { name: to, exact: true }).check()
+    await context.getByRole("button", { name: "保存", exact: true }).click()
+    await expect(context.getByRole("status")).toContainText("已保存")
+  }
+  await expect((await openContext()).getByRole("radio", { name: "完整对话摘要", exact: true })).toBeChecked()
+  expect(writes).toEqual([
+    { strategy: "state_first", retrieval_window: { history_tool_required: true, fallback_strategy: "none" } }, { strategy: "summary" },
+  ])
   expect(observation.pageErrors).toEqual([])
 })
 
