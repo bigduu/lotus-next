@@ -71,7 +71,7 @@ export function SettingsSystem(props: { ownerAccess: boolean }) {
         <Show when={system.loadError()}>{(error) => (
           <section class="space-y-2 rounded-lg border p-3">
             <p role="alert" class="text-xs text-destructive">{text("could_not_load_configuration_395e6a71")}{error()}</p>
-            <Button size="sm" variant="secondary" onClick={() => { void system.reload() }}>{text("retry_b8784c8d")}</Button>
+            <Button size="sm" variant="secondary" data-settings-task-recovery="" onClick={() => { void system.reload() }}>{text("retry_b8784c8d")}</Button>
           </section>
         )}</Show>
         <div class="flex flex-wrap gap-2">

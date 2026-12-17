@@ -214,7 +214,11 @@ export function SettingsPage(props: {
   return (
     <div class="settings-layout" onFocusIn={(event) => {
       // Discarding a provider draft restores the page heading. Other focus moves supersede the jump.
-      if (event.target.id !== headingId) destination = undefined
+      if (event.target.id === headingId) return
+      // Retrying the System configuration continues the pending task.
+      if ((destination === "images" || destination === "dream")
+        && current().id === "system" && event.target.closest("[data-settings-task-recovery]")) return
+      destination = undefined
     }}>
       <Show when={leave?.pending()}>
         <ConfirmActionDialog open showCloseButton={false} title={text("provider_discard_title")}
