@@ -424,6 +424,7 @@ const exerciseSurface = async ({
       await address.fill(browserFixtureUrl);
       await navigateButton.click();
       await expect(address).toHaveValue(browserFixtureUrl);
+      const displayScale = await page.evaluate(() => Math.min(2, Math.max(1, window.devicePixelRatio)));
       // ResizeObserver can advance the shared page epoch after navigation.
       // Inspect only when Bamboo's viewport matches the rendered pane.
       await expect.poll(async () => {
@@ -434,10 +435,17 @@ const exerciseSurface = async ({
           return response.ok ? await response.json() : null;
         }, `/api/v1/browser/sessions/${encodeURIComponent(sessionId)}`));
         const viewport = asRecord(state?.viewport);
+        const streamed = typeof state?.device_scale_factor === "number";
+        const maxWidth = streamed ? 2048 : 1200;
+        const maxHeight = streamed ? 2048 : 1000;
+        // Both axes scale together when the tablet pane needs a legacy cap.
+        const minimum = Math.max(1, 320 / rect.width, 240 / rect.height);
+        const scale = Math.min(minimum, maxWidth / rect.width, maxHeight / rect.height);
         return (
           state?.url === browserFixtureUrl &&
-          viewport?.width === Math.min(1_200, Math.max(320, Math.round(rect.width))) &&
-          viewport?.height === Math.min(1_000, Math.max(240, Math.round(rect.height)))
+          viewport?.width === Math.max(320, Math.round(rect.width * scale)) &&
+          viewport?.height === Math.max(240, Math.round(rect.height * scale)) &&
+          (!streamed || state.device_scale_factor === displayScale)
         );
       }, { timeout: 15_000 }).toBe(true);
       await expect(pane.getByAltText("网页画面")).toBeVisible();
