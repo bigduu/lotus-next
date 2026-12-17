@@ -483,7 +483,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
     invalidateDom: Invalidation = true,
     invalidateFrame: Invalidation = false,
     markBusy = true,
-    source?: BrowserFrame | BrowserState | null,
+    source?: Pick<BrowserState, "page_epoch" | "active_tab_id"> | null,
   ): Promise<BrowserState | null> => {
     const scope = currentScope
     if (!scope || !browserState) return Promise.resolve(null)

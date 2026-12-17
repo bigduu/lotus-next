@@ -2,7 +2,7 @@ import type { BrowserFrame, BrowserState, BrowserViewport } from "@services/brow
 
 /** Old single-page Bamboo responses omit both tab IDs. New responses must agree. */
 export const matchesActiveBrowserPage = (
-  candidate: { page_epoch: number; active_tab_id?: string },
+  candidate: Pick<BrowserState, "page_epoch" | "active_tab_id">,
   state: BrowserState | null,
 ): boolean => Boolean(
   state && candidate.page_epoch === state.page_epoch &&
