@@ -22,7 +22,7 @@ export function CheckpointDialog(props: { controller: ReturnType<typeof createMe
       <ConfirmActionDialog open title={text("checkpoint_revert")} description={text("checkpoint_description")}
         class="sm:max-w-lg" showCloseButton={false} focusCancelAfterBusy
         details={
-          <div class="mt-3 max-h-[45dvh] space-y-3 overflow-y-auto text-sm [overflow-wrap:anywhere]">
+          <div class="mt-3 max-h-[40dvh] space-y-3 overflow-y-auto text-sm [overflow-wrap:anywhere]">
             <blockquote class="line-clamp-3 rounded-md border bg-muted/50 px-3 py-2">
               {draft().target.text.trim().slice(0, 320) || text("message_delete_image_preview")}
             </blockquote>
@@ -40,7 +40,7 @@ export function CheckpointDialog(props: { controller: ReturnType<typeof createMe
                   <h3 class="font-medium">{text("checkpoint_files", { count: preview().files.length })}</h3>
                   <ul class="mt-1 space-y-1">
                     <For each={preview().files}>{(file) =>
-                      <li>{text(fileLabel[file.action])} <code dir="ltr" class="whitespace-break-spaces [unicode-bidi:isolate]">{visiblePath(file.path)}</code></li>
+                      <li>{text(fileLabel[file.action])} <bdi dir="ltr"><code style={{ "white-space": "break-spaces" }}>{visiblePath(file.path)}</code></bdi></li>
                     }</For>
                   </ul>
                 </section>

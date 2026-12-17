@@ -672,7 +672,7 @@ test("workspace checkpoint previews the retained row and affected tail, cancels 
         session_id: id, target_message_id: input, preview_token: token, messages_removed: 1,
         later_messages: [{ message_id: answer, role: "assistant", excerpt: raw }],
         files: [{ action: "remove_created", path: "new.md" }, { action: "restore_modified", path: "edited.md" },
-          { action: "restore_deleted", path: "removed.md" }],
+          { action: "restore_deleted", path: "removed.md" }, { action: "restore_modified", path: "folder/a  b\u202E.txt" }],
       } })
     }
     expect(route.request().postDataJSON()).toEqual({ target_message_id: input, preview_token: token })
@@ -687,6 +687,10 @@ test("workspace checkpoint previews the retained row and affected tail, cancels 
   for (const item of ["保留 Markdown", "移除新建文件 new.md", "撤销修改 edited.md", "恢复已删除文件 removed.md", "无法撤销 Shell 命令"]) {
     await expect(dialog).toContainText(item)
   }
+  const path = dialog.locator("code").last()
+  expect(await path.textContent()).toBe("folder/a  b\\u{202e}.txt")
+  await expect(path).toHaveCSS("white-space", "break-spaces")
+  await expect(path.locator("..")).toHaveCSS("unicode-bidi", "isolate")
   await dialog.getByRole("button", { name: "取消" }).click()
   await expect(dialog).toBeHidden()
   await expect(actions(page, answer)).toBeVisible()
