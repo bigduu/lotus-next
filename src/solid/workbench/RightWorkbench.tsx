@@ -549,7 +549,10 @@ export function RightWorkbenchContent(props: RightWorkbenchProps) {
   return (
     <Tabs ref={(element: HTMLElement) => { tabsRoot = element }} value={selectedValue()} onValueChange={selectValue} class="min-h-0 flex-1 gap-0">
       <RegisterTabsContext />
-      <div class="workbench-tools flex min-h-14 shrink-0 items-center gap-0.5 border-b border-border/70 bg-background px-2">
+      <div class={cn("workbench-tools flex shrink-0 items-center gap-0.5 border-b border-border/70 px-2",
+        props.activeTab === "browser"
+          ? "min-h-[38px] bg-muted/60 [&_[data-workbench-tab]]:h-8 [&_[data-workbench-tab=active]]:bg-background [&_[data-workbench-tab=active]]:shadow-xs"
+          : "min-h-14 bg-background")}>
         <Show when={hasTabs()} fallback={
           <Show when={props.activeTab === "browser"} fallback={<span class="min-w-0 flex-1 px-2 text-sm text-muted-foreground">{text("workbench_c2730bc7")}</span>}>
             <Button size="sm" variant="ghost" class="min-w-0 flex-1 justify-start" onClick={() => props.onTabChange(null)}>

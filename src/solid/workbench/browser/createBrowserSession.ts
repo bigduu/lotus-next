@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, onSettled, untrack, type Accessor } from "solid-js"
 import { createUiText } from "../../shell/uiText"
 import { isApiError, NetworkRequestError, RequestCancelledError, RequestTimeoutError } from "@services/api"
+import { nativeBrowserId } from "@services/browser/nativeBrowserBridge"
 import { browserService } from "@services/browser/BrowserService"
 import { readBrowserProfileReport, type BrowserProfileReport } from "@services/browser/profileMode"
 import { matchesActiveBrowserPage } from "@/lib/browserFrame"
@@ -105,7 +106,7 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
   const [busy, setBusy] = createSignal(false)
   const [domLoading, setDomLoading] = createSignal(false)
   const [screenshotLoading, setScreenshotLoading] = createSignal(false)
-  const [errorCause, setErrorCause] = createSignal<{ cause: unknown; profileOutcomeUnknown?: boolean; source?: "empty-state-read" } | null>(null)
+  const [errorCause, setErrorCause] = createSignal<{ cause: unknown; profileOutcomeUnknown?: boolean; source?: "state-only-read" } | null>(null)
   const entryActionFailures = new Map<string, unknown>()
   const [retryVersion, setRetryVersion] = createSignal(0)
   const [profile, setProfile] = createSignal<BrowserProfileReport>({ kind: "unreported" })
@@ -156,6 +157,10 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
     ))
     const dialogChanged = previous?.pending_dialog?.dialog_id !== next.pending_dialog?.dialog_id ||
       previous?.pending_dialog?.status !== next.pending_dialog?.status
+    if (previous?.native_view_id !== next.native_view_id) {
+      framePollGeneration += 1
+      setFrame(null)
+    }
     if (pageChanged || dialogChanged) {
       mutationVersion += 1
       setDom(null)
@@ -270,15 +275,15 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
         let observedReset = framePollGeneration
         let lastStateRefresh = Date.now()
         let pendingStateReadFailures = 0
-        let emptyStateReadFailures = 0
+        // Native views render directly. Keep observing tab, URL, title, dialog
+        // and agent changes without paying for a JPEG stream or resizing CEF.
+        const needsStateOnly = () => browserState?.tabs?.length === 0 || nativeBrowserId(browserState) !== null
+        let stateOnlyReadFailures = 0
         while (isCurrent()) {
-          if (browserState?.tabs?.length === 0) {
-            // There is no page to render. An empty /frame response may return
-            // immediately, so watch for agent-created tabs through bounded
-            // state reads instead of spinning on frame requests.
-            await new Promise((resolve) => setTimeout(resolve, Math.min(2000, 500 * (emptyStateReadFailures + 1))))
+          if (needsStateOnly() && !browserState?.pending_dialog) {
+            await new Promise((resolve) => setTimeout(resolve, Math.min(2000, 500 * (stateOnlyReadFailures + 1))))
             if (!isCurrent()) return
-            if (browserState?.tabs?.length !== 0) continue
+            if (!needsStateOnly() || browserState?.pending_dialog) continue
             // The first-tab write publishes its own state. Reading while it
             // changes the host epoch can return a conflict from Bamboo.
             if (actionsByScope.has(scope)) {
@@ -292,21 +297,21 @@ export function createBrowserSession(readSessionId: Accessor<string | null>, rea
             } catch (cause) {
               if (!isCurrent()) return
               if (isTransientStateReadError(cause) || conflictCode(cause) === "stale_epoch") {
-                emptyStateReadFailures += 1
-                if (emptyStateReadFailures >= TRANSIENT_STATE_READ_NOTICE_THRESHOLD) {
-                  setErrorCause({ cause, profileOutcomeUnknown: profileFailures.get(sessionId) instanceof BrowserProfileOutcomeUnknown, source: "empty-state-read" })
+                stateOnlyReadFailures += 1
+                if (stateOnlyReadFailures >= TRANSIENT_STATE_READ_NOTICE_THRESHOLD) {
+                  setErrorCause({ cause, profileOutcomeUnknown: profileFailures.get(sessionId) instanceof BrowserProfileOutcomeUnknown, source: "state-only-read" })
                 }
                 continue
               }
               throw cause
             }
             if (!isCurrent()) return
-            if (emptyStateReadFailures > 0) setErrorCause((current) => {
-              if (current?.source !== "empty-state-read") return current
+            if (stateOnlyReadFailures > 0) setErrorCause((current) => {
+              if (current?.source !== "state-only-read") return current
               const failure = profileFailures.get(sessionId)
               return failure === undefined ? null : { cause: failure }
             })
-            emptyStateReadFailures = 0
+            stateOnlyReadFailures = 0
             if (version === stateVersion) publishState(refreshed)
             lastStateRefresh = Date.now()
             continue

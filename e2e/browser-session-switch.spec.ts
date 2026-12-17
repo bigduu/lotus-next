@@ -129,6 +129,7 @@ test("each chat restores its own browser and workbench tab order while keeping t
   expect(opened).toEqual([])
   await expect.poll(() => pages[sessionB]?.viewport.width).not.toBe(640)
 
+  await browser.getByRole("button", { name: "浏览器工具" }).click()
   await browser.getByRole("button", { name: "查看 DOM" }).click()
   await expect(browser.getByLabel("DOM 快照", { exact: true })).toContainText(sessionB)
   await browser.getByRole("button", { name: "关闭 DOM 快照" }).click()
