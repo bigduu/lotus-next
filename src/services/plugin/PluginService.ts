@@ -200,7 +200,18 @@ export const novaInstallReason = (error: unknown): string | null => {
   }
 };
 
+// Three authorized mirrors can take 110s plus probes and staging. Never replay a POST.
+const installOptions = { logicalTimeoutMs: 180_000 };
+
 export class PluginService {
+  async getOfficialVersion(id: "nova" | "jiandu"): Promise<string> {
+    const result = await apiClient.getOnce<unknown>(`plugins/official/${id}/release`, { cache: "no-store" });
+    if (!isRecord(result) || result.id !== id || typeof result.version !== "string" || !/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/.test(result.version)) {
+      throw new Error("Invalid plugin release");
+    }
+    return result.version;
+  }
+
   async trustOfficialJiandu(report: JianduSetupReport): Promise<void> {
     const action = parseJianduSetup(report).trust_action;
     if (!action?.available) throw new Error("Jiandu publisher trust could not be verified.");
@@ -238,10 +249,10 @@ export class PluginService {
     return parseJianduSetup(await apiClient.get<unknown>("plugins/jiandu/setup"));
   }
 
-  async installOfficialJiandu(): Promise<void> {
+  async installOfficialJiandu(version: string): Promise<void> {
     // The source-fixed installer returns InstalledPluginView (201), not setup.
     // Only a subsequent fresh setup GET can authorize external-client copying.
-    await apiClient.post<unknown>("plugins/official/jiandu/install", {});
+    await apiClient.postOnce<unknown>("plugins/official/jiandu/install", { version }, installOptions);
   }
 
   async listPlugins(): Promise<InstalledPluginView[]> {
@@ -257,14 +268,14 @@ export class PluginService {
   }
 
   async installPlugin(source: PluginSourceSpec): Promise<InstalledPluginView> {
-    const view = await apiClient.post<PluginApiRecord>("plugins/install", { source });
+    const view = await apiClient.postOnce<PluginApiRecord>("plugins/install", { source }, installOptions);
     return normalizePlugin(view ?? {});
   }
 
   async updatePlugin(id: string, source: PluginSourceSpec): Promise<InstalledPluginView> {
-    const view = await apiClient.post<PluginApiRecord>(
+    const view = await apiClient.postOnce<PluginApiRecord>(
       `plugins/${encodeURIComponent(id)}/update`,
-      { source },
+      { source }, installOptions,
     );
     return normalizePlugin(view ?? {});
   }

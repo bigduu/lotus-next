@@ -35,6 +35,8 @@ const runtime = (enabled: boolean) => ({
 test("Solid plugins use confirmed inventory for install, runtime changes, update and deletion", async ({ page, baseURL, isMobile }) => {
   const { entryUrl, observation } = await pluginFixture(page, baseURL)
   let installed = false, enabled = false, available = true
+  let completeUpdate!: () => void
+  const hold = new Promise<void>((resolve) => { completeUpdate = resolve })
   const actions: { path: string; body: unknown }[] = []
   await page.route("**/api/v1/plugins**", async (route) => {
     const request = route.request(), path = new URL(request.url()).pathname
@@ -44,6 +46,7 @@ test("Solid plugins use confirmed inventory for install, runtime changes, update
     if (path === "/api/v1/plugins/install") installed = true
     else if (path === `/api/v1/plugins/${fixturePlugin.id}` && request.method() === "DELETE") installed = false
     else if (path !== `/api/v1/plugins/${fixturePlugin.id}/update`) return route.fulfill({ status: 404, json: {} })
+    if (path.endsWith("/update")) await hold
     actions.push({ path, body: request.postDataJSON() })
     return route.fulfill({ json: fixturePlugin })
   })
@@ -89,7 +92,11 @@ test("Solid plugins use confirmed inventory for install, runtime changes, update
   await edit.getByRole("button", { name: "本地目录", exact: true }).click()
   await edit.getByRole("textbox", { name: "本地目录路径", exact: true }).fill("/fixture/new-plugin")
   await edit.getByRole("button", { name: "更新", exact: true }).click()
+  await edit.getByRole("button", { name: "在后台继续", exact: true }).click()
   await expect(edit).toBeHidden()
+  await expect(settings.getByRole("status").filter({ hasText: "正在处理插件" })).toBeVisible()
+  await expect(update).toBeDisabled()
+  completeUpdate()
   await card.getByRole("button", { name: "删除", exact: true }).click()
   const deletion = page.getByRole("dialog", { name: "删除插件", exact: true })
   await deletion.getByRole("button", { name: "删除", exact: true }).click()
@@ -156,14 +163,15 @@ test("Solid official plugin actions require reviewed host and freshly verified s
   await page.route("**/api/v1/plugins**", async (route) => {
     const request = route.request(), path = new URL(request.url()).pathname
     if (path === "/api/v1/plugins") return route.fulfill({ json: { plugins: [] } })
+    if (path === "/api/v1/plugins/official/jiandu/release") return route.fulfill({ json: { id: "jiandu", version: "1.0.0" } })
     if (path === "/api/v1/plugins/jiandu/setup") {
       const ready = installed && validInstallation
       const publisherReason = trusted ? null : "publisher_not_trusted"
       return route.fulfill({ json: {
         plugin_id: "jiandu", host: { os: "linux", arch: "x86_64", libc: "2.35", supported: true, reason: null },
-        release: { version: "1.0", manifest_url: "https://fixture.invalid/jiandu", sha256: "a".repeat(64) },
+        release: { version: "1.0.0", manifest_url: "https://fixture.invalid/jiandu", sha256: "a".repeat(64) },
         trust: { trusted, reason: publisherReason }, install: { available: trusted && !installed, reason: publisherReason },
-        installed: { state: ready ? "ready" : installed ? "unverified" : "missing", version: ready ? "1.0" : null, reason: null },
+        installed: { state: ready ? "ready" : installed ? "unverified" : "missing", version: ready ? "1.0.0" : null, reason: null },
         trust_action: { available: !trusted, reason: trusted ? "publisher_already_trusted" : null, expected_revision: trusted ? 8 : 7,
           publisher: { label: "Fixture Jiandu", algorithm: "ed25519", public_key: publicKey } },
         external_client: ready ? otherClient : null,
@@ -203,7 +211,7 @@ test("Solid official plugin actions require reviewed host and freshly verified s
   await expect(jiandu.getByText("已复制配置", { exact: true })).toBeVisible()
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("fixture-copied-jiandu")!))).toEqual({ mcpServers: { jiandu: otherClient } })
   expect(writes).toHaveLength(2)
-  expect(writes[1]).toEqual({ path: "/api/v1/plugins/official/jiandu/install", body: {} })
+  expect(writes[1]).toEqual({ path: "/api/v1/plugins/official/jiandu/install", body: { version: "1.0.0" } })
   expect(observation.pageErrors).toEqual([])
 })
 

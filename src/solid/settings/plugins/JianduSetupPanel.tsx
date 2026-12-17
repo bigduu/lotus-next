@@ -26,6 +26,7 @@ export function JianduSetupPanel(props: {
   report: JianduSetupReport | null
   error: JianduSetupError
   disabled: boolean
+  target?: string | null
   installing: boolean
   copying: boolean
   copiedConfiguration: string | null
@@ -51,6 +52,7 @@ export function JianduSetupPanel(props: {
     return { ready, configuration, status } as const
   })
   const npmVersion = () => {
+    if (props.report?.install.available) return props.target
     const release = props.report?.release
     return release && isJianduNpmRelease(release) ? release.version : null
   }
@@ -60,9 +62,10 @@ export function JianduSetupPanel(props: {
       <Badge variant="secondary">Linux</Badge><Badge variant="outline">npm · v{npmVersion()}</Badge>
     </div> : null}
     <p class="text-xs leading-relaxed text-muted-foreground" role="status">{uiText(readiness().status)}</p>
+    {props.report?.install.available && props.target === null ? <p class="text-xs text-muted-foreground">{uiText("plugin_release_unknown")}</p> : null}
     {props.report ? <p class="text-xs text-muted-foreground">
       {uiText("plugin_jiandu_host", { os: props.report.host.os, arch: props.report.host.arch })}
-      {props.report.release && !npmVersion() ? ` · v${props.report.release.version}` : null}
+      {props.report.release && !props.report.install.available && !npmVersion() ? ` · v${props.report.release.version}` : null}
     </p> : null}
     {props.report?.trust.reason === "publisher_not_trusted" && !props.report.trust_action ?
       <p class="text-xs text-muted-foreground">{uiText("plugin_jiandu_trust_unsupported")}</p> : null}
@@ -80,7 +83,7 @@ export function JianduSetupPanel(props: {
       </Button> : null}
       {readiness().configuration && props.copiedConfiguration === readiness().configuration ? <span role="status" class="text-xs text-primary">{uiText("plugin_jiandu_copied")}</span> : null}
       <Button size="sm" variant={readiness().ready ? "secondary" : "default"} onClick={readiness().ready ? props.onCopy : props.onInstall}
-        disabled={props.disabled || props.error !== null || (!readiness().ready && !props.report?.install.available)}>
+        disabled={props.disabled || props.error !== null || (!readiness().ready && (!props.target || !props.report?.install.available))}>
         {readiness().ready ? <Copy class="size-4" /> : <Download class="size-4" />}
         {props.installing ? uiText("installing_19658d9f") : props.copying ? uiText("plugin_jiandu_copying") : readiness().ready ? uiText("plugin_jiandu_copy") : uiText("plugin_jiandu_install")}
       </Button>

@@ -7,7 +7,7 @@ import type { JSX } from "@solidjs/web"
 
 export function OfficialPluginCards(props: {
   nova?: InstalledPluginView
-  novaVersion: string
+  novaVersion?: string | null
   installing: boolean
   disabled: boolean
   onInstallNova: () => void
@@ -27,12 +27,12 @@ export function OfficialPluginCards(props: {
           </div>
         </div>
         <p class="my-4 text-sm leading-relaxed text-muted-foreground">{uiText("plugin_nova_description")}</p>
-        <div class="mb-3 flex flex-wrap gap-1.5"><Badge variant="secondary">macOS</Badge><Badge variant="secondary">Windows</Badge><Badge variant="outline">npm · v{props.novaVersion}</Badge></div>
+        <div class="mb-3 flex flex-wrap gap-1.5"><Badge variant="secondary">macOS</Badge><Badge variant="secondary">Windows</Badge>{props.novaVersion ? <Badge variant="outline">npm · v{props.novaVersion}</Badge> : null}</div>
         {props.novaSetup}
         <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
-          <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-            href={`https://www.npmjs.com/package/@bigduu/nova-plugin/v/${props.novaVersion}`} target="_blank" rel="noreferrer">{uiText("plugin_release_details")}<ExternalLink class="size-3" /></a>
-          <Button size="sm" onClick={props.nova ? props.onManageNova : props.onInstallNova} disabled={props.disabled || props.nova?.status === "installing"}>
+          {props.novaVersion ? <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            href={`https://www.npmjs.com/package/@bigduu/nova-plugin/v/${props.novaVersion}`} target="_blank" rel="noreferrer">{uiText("plugin_release_details")}<ExternalLink class="size-3" /></a> : <span class="text-xs text-muted-foreground">{uiText(props.novaVersion === null ? "plugin_release_unknown" : "loading_4927a53b")}</span>}
+          <Button size="sm" onClick={props.nova ? props.onManageNova : props.onInstallNova} disabled={props.disabled || (!props.nova && !props.novaVersion) || props.nova?.status === "installing"}>
             {props.nova ? <PackageCheck class="size-4" /> : <Download class="size-4" />}
             {props.installing || props.nova?.status === "installing" ? uiText("installing_19658d9f") : props.nova ? uiText("plugin_manage_installed") : uiText("plugin_install_nova")}
           </Button>
