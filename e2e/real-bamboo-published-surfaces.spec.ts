@@ -441,6 +441,7 @@ const exerciseSurface = async ({
         );
       }, { timeout: 15_000 }).toBe(true);
       await expect(pane.getByAltText("网页画面")).toBeVisible();
+      await pane.getByRole("button", { name: "浏览器工具" }).click();
       await pane.getByRole("button", { name: "查看 DOM" }).click();
       await expect(pane.getByLabel("DOM 快照", { exact: true })).toContainText(
         "Alpha fixture",

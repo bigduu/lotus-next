@@ -29,6 +29,8 @@ export interface BrowserPendingDialog {
 
 export interface BrowserState {
   page_epoch: number
+  /** Opaque native view binding issued by the local browser host for this active tab. */
+  native_view_id?: string | null
   frame_seq: number
   url: string
   title: string
