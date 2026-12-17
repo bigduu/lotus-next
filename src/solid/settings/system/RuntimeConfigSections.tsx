@@ -47,15 +47,17 @@ const strategies = [
   { value: "retrieval_window", label: "context_retrieval_window_label", description: "context_retrieval_window_description", unconfirmed: "the_backend_has_not_confirmed_the_retrieval_window_poli_f71a7519" },
 ] as const
 
+const defaultStrategy = "retrieval_window"
+
 function readStrategy(config: SystemBambooConfig) {
   const value = config.context_management?.strategy
-  return value === undefined ? "summary" : strategies.find((option) => option.value === value)?.value
+  return value === undefined ? defaultStrategy : strategies.find((option) => option.value === value)?.value
 }
 
 export function ContextManagementSettings(props: ConfigProps) {
   const text = createUiText()
   const groupId = createUniqueId()
-  const initial = readStrategy(props.config) ?? "summary"
+  const initial = readStrategy(props.config) ?? defaultStrategy
   const [selected, setSelected] = createSignal<ContextManagementStrategy>(initial)
   const [persisted, setPersisted] = createSignal(initial)
   const [persistedAsyncSummary, setPersistedAsyncSummary] = createSignal(props.config.features?.async_message_summary)
@@ -101,7 +103,8 @@ export function ContextManagementSettings(props: ConfigProps) {
       const patch = strategy === "retrieval_window" ? retrieval.changes(persisted() !== "retrieval_window") : undefined
       const context = patch && Object.keys(patch).length ? { strategy, retrieval_window: patch } : { strategy }
       const result = await props.saveSection({ context_management: context }, { context_management: strategyBase })
-      const confirmed = readStrategy(result)
+      // Missing settings imply the default on load, but cannot confirm a write.
+      const confirmed = result.context_management?.strategy
       if (confirmed !== strategy) throw new Error(text(strategies.find((option) => option.value === strategy)!.unconfirmed))
       const saved = result.context_management?.retrieval_window
       if (patch && !retrieval.confirmed(patch, saved)) throw new Error(text("context_retrieval_unconfirmed"))

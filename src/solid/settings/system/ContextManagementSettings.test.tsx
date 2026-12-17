@@ -58,9 +58,22 @@ afterEach(async () => {
 })
 
 describe("ContextManagementSettings", () => {
-  it("defaults to full summaries and explicitly selects a fail-closed retrieval window", async () => {
+  it("defaults to retrieval without writing and follows an externally reset strategy", async () => {
+    const save = vi.fn()
+    const update = await mount({}, save)
+    expect(choice("retrieval_window").checked).toBe(true)
+    expect(saveButton().disabled).toBe(true)
+    expect(document.body.textContent).toContain("保留已有摘要")
+    await settle(() => update({ context_management: { strategy: "summary" } }))
+    expect(choice("summary").checked).toBe(true)
+    await settle(() => update({ context_management: {} }))
+    expect(choice("retrieval_window").checked).toBe(true)
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("explicitly switches from full summaries to a fail-closed retrieval window", async () => {
     const save = vi.fn(async (patch: SystemBambooConfig) => patch)
-    await mount({}, save)
+    await mount({ context_management: { strategy: "summary" } }, save)
 
     expect(choice("summary").checked).toBe(true)
     expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(3)

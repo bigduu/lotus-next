@@ -6,6 +6,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo は元の履歴を確認します。以前の要約に紐づくメッセージ数が記録と異なる場合は、要約を保持し、以降のメッセージには原文検索ウィンドウを使用します。",
     "plugin_npm_source": "プラグインのダウンロード元",
     "plugin_npm_auto": "自動速度テスト",
     "plugin_npm_official": "npm 公式レジストリ",
