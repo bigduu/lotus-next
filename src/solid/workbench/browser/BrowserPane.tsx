@@ -197,7 +197,7 @@ export function BrowserPaneView(props: BrowserPaneViewProps) {
   createEffect(
     () => ({
       sessionId: props.sessionId, active: props.active, entry: props.newTabEntry,
-      tab: activeTabId(), tabCount: tabCount(),
+      tab: activeTabId(), epoch: pageEpoch(), tabCount: tabCount(),
       blocked: dialogBlocked() || !!nativeId(), width: viewportWidth(), height: viewportHeight(),
       density: viewportDensity(), display: displayDensity(), sendViewport: browser().viewport,
     }),

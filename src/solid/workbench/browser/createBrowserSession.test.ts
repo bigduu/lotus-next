@@ -682,3 +682,29 @@ it("updates an existing browser error after switching language without restartin
   expect(browserService.get).toHaveBeenCalledTimes(1)
   expect(cause.message).toContain("raw 后端诊断")
 })
+
+it("drops old-frame clicks and scrolls queued behind a density change", async () => {
+  const initial = { ...tabbedState(7, "tab-a"), device_scale_factor: 1 }
+  const next = { ...initial, page_epoch: 8, device_scale_factor: 2 }
+  vi.mocked(browserService.get).mockResolvedValue(initial)
+  vi.mocked(browserService.frame).mockResolvedValueOnce({
+    blob: new Blob(["old"]), frame_seq: 1, page_epoch: 7, active_tab_id: "tab-a", viewport: initial.viewport,
+  }).mockImplementation(() => new Promise(() => {}))
+  vi.mocked(browserService.input).mockResolvedValue(next)
+  let release!: (state: BrowserState) => void
+  vi.mocked(browserService.viewport).mockImplementation(() => new Promise(resolve => { release = resolve }))
+  await harness.show()
+  expect(browser.frame?.page_epoch).toBe(7)
+  let resized!: Promise<BrowserState | null>
+  await settleBrowser(async () => {
+    resized = browser.viewport({ ...initial.viewport, device_scale_factor: 2 })
+  })
+  await settleBrowser(async () => {
+    const click = browser.input({ kind: "click", x: 40, y: 30 })
+    const scroll = browser.input({ kind: "scroll", x: 40, y: 30, delta_x: 0, delta_y: 40 })
+    release(next)
+    await Promise.all([resized, click, scroll])
+  })
+  expect(browser.state?.page_epoch).toBe(8)
+  expect(browserService.input).not.toHaveBeenCalled()
+})
