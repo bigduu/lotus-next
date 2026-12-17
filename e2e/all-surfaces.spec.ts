@@ -260,7 +260,8 @@ test("system settings save and restore all three context-management strategies",
   const retrieval = section.getByRole("radio", { name: "原文检索窗口", exact: true })
   const background = section.getByRole("switch", { name: "异步生成摘要", exact: true })
   const strategySaved = section.getByText("策略已保存，正在进行的压缩保持原策略。", { exact: true })
-  await expect(summary).toBeChecked()
+  await expect(retrieval).toBeChecked()
+  await expect(section.getByRole("button", { name: "保存", exact: true })).toBeDisabled()
   await expect(background).toHaveCount(0)
   await expect(section.getByText(/从下一次执行开始生效/)).toBeVisible()
 

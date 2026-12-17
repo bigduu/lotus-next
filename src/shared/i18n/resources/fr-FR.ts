@@ -6,6 +6,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo vérifie l’historique d’origine. Si le nombre de messages associés à un ancien résumé diffère du nombre enregistré, Bamboo conserve le résumé et utilise la fenêtre de recherche pour les messages suivants.",
     "plugin_npm_source": "Source des extensions",
     "plugin_npm_auto": "Test de vitesse automatique",
     "plugin_npm_official": "Registre npm officiel",

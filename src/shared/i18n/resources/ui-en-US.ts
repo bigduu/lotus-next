@@ -3675,7 +3675,7 @@ export const uiEnUs = {
   "generate_rolling_summaries_with_a_background_model_when_b05db783": "Generate rolling summaries with a background model when context pressure reaches the threshold.",
   "off_use_a_retrieval_window_original_messages_remain_in__98aada95": "Off: use a retrieval window. Original messages remain in session history for on-demand retrieval.",
   "no_restart_is_needed_changes_apply_to_the_next_run_acti_24de7c6e": "No restart is needed. Changes apply to the next run; active tasks keep their starting policy.",
-  "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Chats with a summary require the original history. If it is missing or your server is older, switch back to the previous summary strategy to continue.",
+  "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo checks the original history first. If the number of messages linked to an earlier summary differs from its recorded count, Bamboo keeps the summary and uses the retrieval window for subsequent messages.",
   "replace_with_placeholder_text_a3640565": "Replace with placeholder text",
   "return_an_error_3d9f8301": "Return an error",
   "extract_text_with_ocr_f28621fc": "Extract text with OCR",
