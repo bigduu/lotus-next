@@ -27,6 +27,7 @@ import type { createChat } from "./createChat"
 import type { createGuidanceQueue } from "./guidance/createGuidanceQueue"
 import { createMessageActions, type MessageNotice } from "./message-actions/createMessageActions"
 import { AnswerRetryDialog } from "./message-actions/AnswerRetryDialog"
+import { CheckpointDialog } from "./message-actions/CheckpointDialog"
 import { MessageDeleteDialog } from "./message-actions/MessageDeleteDialog"
 import type { createRootModeAuthority } from "./model/createRootModeAuthority"
 import { placeTimelineAttachments, type TimelineAttachment, type TimelineHistoryEntry } from "./interactions/timelineAttachments"
@@ -381,6 +382,7 @@ export function ChatViewport(props: {
       />
       <InlineActorNotice status={actorStatus} />
       <AnswerRetryDialog controller={messageActions} />
+      <CheckpointDialog controller={messageActions} />
       <MessageDeleteDialog controller={messageActions} />
       <Show when={selectedCommand()} keyed>{(selection) => (
         <BackgroundCommandDialog reference={selection.reference} onClose={closeCommand} />

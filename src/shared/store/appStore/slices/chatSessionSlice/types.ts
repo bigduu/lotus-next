@@ -94,6 +94,7 @@ export interface ChatSlice {
   setMessages: (sessionId: string, messages: Message[]) => void;
   updateMessage: (sessionId: string, messageId: string, updates: Partial<Message>) => void;
   deleteMessage: (sessionId: string, messageId: string) => Promise<DeleteMessageResult>;
+  invalidateHistoryAfterCheckpoint: (sessionId: string, messageId: string) => void;
   invalidateHistoryAfterMessageDelete: (sessionId: string, messageId: string) => void;
 
   loadChats: (preferredSessionId?: string | null, providerReady?: Promise<unknown>) => Promise<void>;
