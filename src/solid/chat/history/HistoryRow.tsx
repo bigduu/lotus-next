@@ -1,4 +1,4 @@
-import { Brain, ChevronRight, Terminal } from "@lucide/solid"
+import { Brain, ChevronRight, Info, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, onSettled, Show, Switch } from "solid-js"
 
@@ -327,6 +327,11 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
   </Show>
   const runtimeNotice = createMemo(() => messageRuntimeNotice(props.item.m))
+  const outputTruncated = () => {
+    const message = props.item.m
+    return message.role === "assistant" && message.type === "text"
+      && message.metadata?.output_truncated === true && !runtimeNotice()
+  }
   const noticeTitle = () => {
     const summary = runtimeNotice()?.summary
     return summary?.name ?? text(summary?.kind === "test" ? "background_command_test_title"
@@ -387,6 +392,12 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
           </div>
           <Show when={turnTokenCount(props.item.totalTokens, text)}>
             {(detail) => <div data-turn-stats="" class="mt-1 px-3.5 text-xs text-muted-foreground tabular-nums">{detail()}</div>}
+          </Show>
+          <Show when={outputTruncated()}>
+            <p role="note" class="col-span-2 mt-1 flex items-start gap-1.5 px-3.5 text-sm text-muted-foreground">
+              <Info aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
+              {text("reply_output_limit")}
+            </p>
           </Show>
           <Show when={props.resultWorkspace !== undefined && props.item.resultSources}>{(sources) =>
             <Loading fallback={<span data-results-fallback="" />}>

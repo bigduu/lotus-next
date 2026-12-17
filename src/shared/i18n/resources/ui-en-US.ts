@@ -1246,6 +1246,7 @@ export const uiEnUs = {
   "plugin_nova_setup_title": "Desktop setup required",
   "plugin_nova_setup_macos": "On macOS, this plugin installs the CLI and connection settings. Install and run Nova.app separately; the current app release is a development build. Windows uses the packaged MCP server.",
   "plugin_nova_setup_permissions": "On macOS, grant Nova Accessibility and Screen Recording access in System Settings. This page cannot check these permissions.",
+  "reply_output_limit": "This reply reached the output limit and may be incomplete. You can ask the assistant to continue.",
   "plugin_npm_source": "Plugin download source",
   "plugin_npm_auto": "Automatic speed test",
   "plugin_npm_official": "Official npm registry",
