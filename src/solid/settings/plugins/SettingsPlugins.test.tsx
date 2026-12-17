@@ -463,11 +463,17 @@ describe("official plugin center", () => {
     expect(document.body.textContent).toContain("npm · @bigduu/nova-plugin@0.3.2")
   })
 
-  it.each(["0.3.2", "0.4.0"])("never offers the same or an older release to %s", async (version) => {
+  it.each(["0.3.2-beta.1", "0.3.2-rc.2+build.4", "0.3.1+build.1"])("offers stable updates to %s", async (version) => {
+    inventory = [{ ...nova(), version, source: { ...fixtureSource, version } }]
+    await mount(); await installed(); await click("更新")
+    expect(document.querySelector<HTMLInputElement>('[role="dialog"] input')?.value).toBe("@bigduu/nova-plugin@0.3.2")
+  })
+
+  it.each(["0.3.2", "0.3.2+build.1", "0.4.0", "0.4.0-beta.1"])("never offers the same or an older release to %s", async (version) => {
     inventory = [{ ...nova(), version }]
     await mount(); await installed()
     expect(button("更新").disabled).toBe(true)
-    expect(document.body.textContent).toContain(version === "0.3.2" ? "已是最新版本" : "当前源仅提供更旧")
+    expect(document.body.textContent).toContain(version.startsWith("0.3.2") ? "已是最新版本" : "当前源仅提供更旧")
     expect(post).not.toHaveBeenCalled()
   })
 

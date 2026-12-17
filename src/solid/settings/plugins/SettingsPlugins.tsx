@@ -29,7 +29,7 @@ import { MiniLMPanel } from "./MiniLMPanel"
 import { OfficialPluginCards } from "./OfficialPluginCards"
 import { NovaSetupPanel, type NovaSetupError } from "./NovaSetupPanel"
 import { PluginRuntime } from "./PluginRuntime"
-import { isOfficialSource, jianduReleaseLabel, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
+import { compareStableTarget, isOfficialSource, jianduReleaseLabel, officialSource, officialUpdate } from "@/lib/settings/officialPlugins"
 import { JianduSetupPanel, type JianduSetupError } from "./JianduSetupPanel"
 import { PublisherTrustPanel } from "./PublisherTrustPanel"
 import { copyText } from "@shared/utils/clipboard"
@@ -242,8 +242,10 @@ export function SettingsPlugins() {
     const version = availableVersion(plugin)
     if (version === undefined) return uiText("loading_4927a53b")
     if (!version) return uiText("plugin_release_unknown")
-    if (version === plugin.version) return uiText("plugin_current_version")
-    return uiText(updateSource(plugin) ? "plugin_available_version" : "plugin_older_source", { version })
+    const precedence = compareStableTarget(plugin.version, version)
+    if (precedence === null) return uiText("plugin_release_unknown")
+    if (precedence === 0) return uiText("plugin_current_version")
+    return uiText(precedence > 0 ? "plugin_available_version" : "plugin_older_source", { version })
   }
 
   const installNova = async () => {
