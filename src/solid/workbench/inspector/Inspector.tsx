@@ -20,6 +20,7 @@ import type { SessionFeaturePage, SessionFeatureTools } from "../../chat/status/
 import { Organization, type OrganizationActions } from "./Organization"
 import { LazySupervisorManagedSessionsPanel } from "./LazySupervisorManagedSessionsPanel"
 import { CompactionHistoryPanel } from "./CompactionHistoryPanel"
+import { CacheDiagnosticsPanel } from "./CacheDiagnosticsPanel"
 import { SessionMetricsDetails } from "./SessionMetricsDetails"
 import "./inspector.css"
 import { ContextUsageDetails, InspectorRow, PrefixCacheDetails } from "./UsageDetails"
@@ -249,6 +250,9 @@ function InspectorContent(props: InspectorProps) {
       <Show when={sessionId()}>{(id) => (
         <SessionMetricsDetails sessionId={id()} running={runActive() || chat()?.isRunning === true} />
       )}</Show>
+      <Show when={sessionId()} keyed>
+        {id => <CacheDiagnosticsPanel sessionId={id} running={runActive() || chat()?.isRunning === true} />}
+      </Show>
       <Show when={!isSupervisor() && sessionId()} keyed>
         {(id) => <CompactionHistoryPanel sessionId={id} onRevealSource={props.onRevealSource} running={runActive() || chat()?.isRunning === true} />}
       </Show>
