@@ -85,6 +85,19 @@ describe("English UI localization", () => {
     }
   })
 
+  it.each(SUPPORTED_APP_LOCALES)("localizes cache diagnostics and the call count in %s", async locale => {
+    await changeLocale(locale)
+    const keys = (Object.keys(uiEnUs) as Array<keyof typeof uiEnUs>).filter(key => key.startsWith("cache_diag_"))
+    expect(keys).toContain("cache_diag_title")
+    for (const key of keys) {
+      const translated = i18n.getResource(locale, "translation", `ui.${key}`)
+      expect(translated, key).toEqual(expect.any(String))
+      expect(placeholders(translated), key).toEqual(placeholders(uiEnUs[key]))
+      if (locale !== "en-US") expect(translated, key).not.toBe(uiEnUs[key])
+    }
+    expect(uiText("cache_diag_recent", { total: 27 })).toContain("27")
+  })
+
   it("keeps guest guidance and local role presets usable in every supported locale", async () => {
     for (const locale of SUPPORTED_APP_LOCALES) {
       await changeLocale(locale)
