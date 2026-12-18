@@ -1461,13 +1461,24 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 || (previous.turnStats?.totalTokens !== undefined && next.turnStats?.totalTokens === undefined);
               // A page can replace, add or retire saved reasoning without
               // changing either the visible answer or its message ID.
-              const reasoningChanged = previous.deferredReasoning?.reference !== next.deferredReasoning?.reference
-                && previous.content === next.content;
-              if (textEnriched || imagesEnriched || statsEnriched || reasoningChanged) assistantEnriched = true;
+              const wasTruncated = previous.metadata?.output_truncated === true;
+              const truncationChanged = wasTruncated !== (next.metadata?.output_truncated === true);
+              const sameAnswerChanged = previous.content === next.content && (
+                previous.deferredReasoning?.reference !== next.deferredReasoning?.reference || truncationChanged
+              );
+              if (textEnriched || imagesEnriched || statsEnriched || sameAnswerChanged) assistantEnriched = true;
+              // A shorter page may be installed for another row's update. Keep
+              // the notice with the text it describes, not with the stale prefix.
+              let metadata = next.metadata;
+              if (retainText && truncationChanged) {
+                metadata = { ...metadata };
+                if (wasTruncated) metadata.output_truncated = true;
+                else delete metadata.output_truncated;
+              }
               if (retainText || retainImages || retainStats) retainedLocalContent = true;
               return retainText || retainImages || retainStats ? {
                 ...next,
-                ...(retainText ? { content: previous.content } : {}),
+                ...(retainText ? { content: previous.content, metadata } : {}),
                 ...(retainImages ? { images: previous.images } : {}),
                 ...(retainStats ? {
                   phase: "final_answer" as const,
