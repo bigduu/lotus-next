@@ -54,6 +54,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "plugin_npm_tencent": "Tencent Cloud",
     "plugin_npm_custom": "カスタムミラー",
     "plugin_npm_url": "認証情報、クエリ、フラグメントを含まない HTTPS ミラー URL を入力してください。",
+    "plugin_npm_restore_url": "未保存の URL を復元",
     "plugin_npm_aliyun": "Alibaba Cloud（npmmirror）",
     "plugin_npm_auto_hint": "Nova と Jiandu のインストールや更新時に npm、Tencent Cloud、Alibaba Cloud の速度を比較し、失敗時は別の配信元を試します。",
     "plugin_npm_fixed_hint": "Nova と Jiandu のインストールや更新には選択した配信元だけを使用します。",

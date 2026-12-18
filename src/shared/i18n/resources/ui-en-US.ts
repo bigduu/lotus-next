@@ -1296,6 +1296,7 @@ export const uiEnUs = {
   "plugin_npm_tencent": "Tencent Cloud",
   "plugin_npm_custom": "Custom mirror",
   "plugin_npm_url": "Enter an HTTPS mirror URL without credentials, query parameters or a fragment.",
+  "plugin_npm_restore_url": "Restore unsaved URL",
   "plugin_npm_aliyun": "Alibaba Cloud (npmmirror)",
   "plugin_npm_auto_hint": "When installing or updating Nova and Jiandu, compare speeds across npm, Tencent Cloud and Alibaba Cloud. If a download fails, try another available source.",
   "plugin_npm_fixed_hint": "Use only the selected source to install or update Nova and Jiandu.",

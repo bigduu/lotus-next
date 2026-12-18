@@ -32,10 +32,10 @@ test.beforeEach(async ({ page }) => {
 })
 
 async function fixture(page: Page, expand = true) {
-  await installArtifactRuntime(page, standaloneScenario)
+  const runtime = await installArtifactRuntime(page, standaloneScenario)
   const policy = initial()
   const posts: { path: string; body: { expected_revision: number; expected_publishers: Record<string, string>; change: PublisherPolicyChange } }[] = []
-  const controls = { conflict: false, uncertain: false, unavailable: false }
+  const controls = { conflict: false, uncertain: false, unavailable: false, unapplied: false, loseSourceRead: false, loseAppliedSourceAck: false }
   await page.route("**/api/v1/plugins**", async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith("/publishers")) {
@@ -43,6 +43,10 @@ async function fixture(page: Page, expand = true) {
       const body = route.request().postDataJSON()
       posts.push({ path, body })
       if (controls.conflict) return route.fulfill({ status: 409, json: { error: "fixture changed" } })
+      if (controls.unapplied) {
+        controls.unavailable = controls.loseSourceRead
+        return route.fulfill({ status: 500, json: { error: "fixture unconfirmed" } })
+      }
       const change = body.change as PublisherPolicyChange
       policy.expected_revision += 1
       if (change.type === "set_npm_source") policy.npm_source = change.npm_source
@@ -52,6 +56,7 @@ async function fixture(page: Page, expand = true) {
         publisher.trusted = change.type === "trust"
         publisher.revoked = change.type === "revoke"
       }
+      if (controls.loseAppliedSourceAck) return route.fulfill({ status: 500, json: { error: "fixture lost response" } })
       if (controls.uncertain) { controls.unavailable = true; return route.fulfill({ status: 500, json: { error: "fixture lost response" } }) }
       return route.fulfill({ status: 204 })
     }
@@ -80,7 +85,7 @@ async function fixture(page: Page, expand = true) {
   await page.route("**/api/v1/mcp/servers**", (route) => route.fulfill({ json: { servers: [] } }))
   await page.goto(standaloneScenario.entryUrl)
   await openPlugins(page, expand)
-  return { policy, posts, controls }
+  return { policy, posts, controls, runtime }
 }
 
 test("revocation survives reviewed mode changes and restoration refreshes Jiandu setup without installing", async ({ page }, testInfo) => {
@@ -190,3 +195,100 @@ test("a conflicting source save restores the server selection without retrying",
   expect(posts).toHaveLength(1)
   expect(posts[0]!.body.expected_revision).toBe(7)
 })
+
+const attemptedRegistry = "https://retry.example.org/team/npm/"
+const normalizedRegistry = "https://retry.example.org/team/npm"
+
+for (const outcome of ["conflict", "unchanged readback", "unavailable readback"] as const) {
+  test(`custom URL draft survives ${outcome} without changing the effective source`, async ({ page }) => {
+    const { policy, posts, controls, runtime } = await fixture(page, false)
+    const panel = page.getByRole("region", { name: "插件下载源" })
+    const source = panel.getByRole("combobox")
+    const url = panel.getByRole("textbox")
+    const save = panel.getByRole("button", { name: "保存", exact: true })
+    await source.selectOption("custom")
+    await url.fill(attemptedRegistry)
+    if (outcome === "conflict") {
+      controls.conflict = true
+      policy.expected_revision += 1
+      policy.npm_source = { source: "npm" }
+    } else {
+      controls.unapplied = true
+      controls.loseSourceRead = outcome === "unavailable readback"
+    }
+    await save.click()
+    const alert = page.getByRole("alert").filter({ hasText: /策略在确认后已变化|未能确认下载源已保存/ })
+    await expect(alert).toBeVisible()
+    expect(posts).toHaveLength(1)
+    if (outcome === "unavailable readback") {
+      await expect(panel).toHaveCount(0)
+      controls.unavailable = false
+      await alert.locator("..").getByRole("button").click()
+    }
+    await expect(source).toHaveValue(outcome === "conflict" ? "npm" : "auto")
+    await expect(panel.getByRole("status")).toBeEmpty()
+    const restore = panel.getByRole("button", { name: "恢复未保存的网址", exact: true })
+    if (page.viewportSize()!.width > 600) await restore.press("Enter")
+    else await restore.tap()
+    await expect(source).toHaveValue("custom")
+    await expect(url).toHaveValue(attemptedRegistry)
+    await expect(url).toBeFocused()
+    expect(posts).toHaveLength(1)
+    controls.conflict = false
+    controls.unapplied = false
+    await save.click()
+    await expect(panel.getByRole("status")).toHaveText("已保存")
+    await expect(url).toHaveValue(normalizedRegistry)
+    await expect(restore).toHaveCount(0)
+    expect(posts.map((post) => post.body.expected_revision)).toEqual([7, outcome === "conflict" ? 8 : 7])
+    expect(runtime.pageErrors).toEqual([])
+  })
+}
+
+test("a matching policy after a lost source save response confirms it and clears recovery", async ({ page }) => {
+  const { posts, controls } = await fixture(page, false)
+  const panel = page.getByRole("region", { name: "插件下载源" })
+  controls.loseAppliedSourceAck = true
+  await panel.getByRole("combobox").selectOption("custom")
+  await panel.getByRole("textbox").fill(attemptedRegistry)
+  await panel.getByRole("button", { name: "保存", exact: true }).click()
+  await expect(panel.getByRole("status")).toHaveText("已保存")
+  await expect(panel.getByRole("textbox")).toHaveValue(normalizedRegistry)
+  await expect(panel.getByRole("button", { name: "恢复未保存的网址", exact: true })).toHaveCount(0)
+  expect(posts).toHaveLength(1)
+})
+
+for (const mismatch of ["changed publisher key", "unchanged revision"] as const) {
+  test(`a matching URL remains unconfirmed with ${mismatch}`, async ({ page }) => {
+    const { policy, posts, controls } = await fixture(page, false)
+    const panel = page.getByRole("region", { name: "插件下载源" })
+    const url = panel.getByRole("textbox")
+    const restore = panel.getByRole("button", { name: "恢复未保存的网址", exact: true })
+    await panel.getByRole("combobox").selectOption("custom")
+    await url.fill(attemptedRegistry)
+    policy.npm_source = { source: "custom", registry: normalizedRegistry }
+    if (mismatch === "changed publisher key") {
+      controls.conflict = true
+      policy.expected_revision += 1
+      policy.publishers[0]!.key.public_key = "ab".repeat(32)
+    } else {
+      controls.unapplied = true
+    }
+    await panel.getByRole("button", { name: "保存", exact: true }).click()
+    const alert = page.getByRole("alert").filter({ hasText: /策略在确认后已变化|未能确认下载源已保存/ })
+    await expect(alert).toBeVisible()
+    await expect(url).toHaveValue(normalizedRegistry)
+    await expect(panel.getByRole("status")).toBeEmpty()
+    await expect(restore).toBeVisible()
+    if (mismatch === "changed publisher key") {
+      await restore.click()
+      await expect(url).toHaveValue(attemptedRegistry)
+    } else {
+      policy.expected_revision += 1
+      await alert.locator("..").getByRole("button").click()
+      await expect(alert).toHaveCount(0)
+      await expect(restore).toHaveCount(0)
+    }
+    expect(posts).toHaveLength(1)
+  })
+}
