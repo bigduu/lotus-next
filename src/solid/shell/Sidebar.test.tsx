@@ -640,6 +640,53 @@ describe("Sidebar project grouping", () => {
     expect(row(ordinary.id)).toBeNull()
   })
 
+  it("expands Discussion links separately from navigation and keeps room and session focus", async () => {
+    const birth = "2026-12-08T00:00:00Z"
+    const chats = Array.from({ length: 24 }, (_, index) => chat(`linked-${index}`, 5, {
+      kind: "root", createdAtExact: birth, title: `Answer ${index} ${"long ".repeat(20)}`,
+    }))
+    const links = chats.map(({ id }) => ({ session_id: id, session_birth: birth, member_id: `member-${id}` }))
+    const room = (id: string, local_members: typeof links) => ({
+      group_id: id, title: id, member: { id: "one", name: "Owner", role: "Lead" },
+      local_members, can_add_members: false,
+    })
+    const onSelect = vi.fn()
+    const child = chat("unlinked-child", 5, { kind: "child", createdAtExact: birth })
+    const display = (size: number) => render({ chats: [...chats, child], width: 220, discussions: {
+      bindings: [room("Large", links.slice(0, size)), room("One", [links[1], links[1],
+        { ...links[2], session_birth: "old" }, { ...links[3], session_id: "missing" },
+        { ...links[4], session_id: child.id }]),
+        room("Empty", []), room("Unavailable", [{ ...links[0], session_birth: "old" }])],
+      selected: null, onSelect, onCreate: vi.fn(),
+    } })
+    display(23)
+    const toggle = (id: string) => container.querySelector<HTMLButtonElement>(`[data-discussion-links-toggle="${id}"]`)!
+    const children = (id: string) => [...container.querySelectorAll<HTMLButtonElement>(`[data-discussion-links="${id}"] [data-linked-session]`)]
+    expect(toggle("Large")?.getAttribute("aria-expanded")).toBe("false")
+    expect(children("Large")).toHaveLength(0)
+    run(() => toggle("Large").click())
+    expect(children("Large").map(child => child.dataset.linkedSession)).toEqual(["linked-0", "linked-1", "linked-2"])
+    expect(children("Large")[0].classList.contains("truncate")).toBe(true)
+    children("Large")[1].focus()
+    const focused = document.activeElement
+    display(24)
+    expect(document.activeElement).toBe(focused)
+    expect(toggle("Large").getAttribute("aria-expanded")).toBe("true")
+    expect(container.querySelector('[data-discussion-links="Large"]')?.textContent).toContain("24")
+    for (const name of ["One", "Empty", "Unavailable"]) run(() => toggle(name).click())
+    expect(children("One")).toHaveLength(1)
+    expect(children("Large")).toHaveLength(3)
+    expect(container.querySelector('[data-discussion-links="Empty"]')?.textContent).toContain("暂无关联会话")
+    expect(container.querySelector('[data-discussion-links="Unavailable"]')?.textContent).toContain("暂不可用")
+    expect(props.onSelect).not.toHaveBeenCalled()
+    expect(onSelect).not.toHaveBeenCalled()
+    click("Large")
+    expect(onSelect).toHaveBeenCalledOnce()
+    await settle(async () => children("One")[0].click())
+    expect(props.onSelect).toHaveBeenCalledWith("linked-1")
+    expect(props.onNewChat).not.toHaveBeenCalled()
+  })
+
   it("counts Project sessions independently of discussions, filters and rendered shortcuts", () => {
     const birth = "2026-11-07T00:00:00Z"
     const ordinary = projectChat("ordinary", "p1", { createdAtExact: birth, isRunning: true })

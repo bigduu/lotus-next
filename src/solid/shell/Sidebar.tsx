@@ -6,6 +6,7 @@ import type { CategoryDrop } from "./project-drag/categoryDrag"
 import type { ProjectManifest } from "@services/project"
 import { getBackendStorageScope, getErrorMessage } from "@services/api"
 import { revealSidebarChange } from "./sidebarMotion"
+import { DiscussionLinks } from "./DiscussionLinks"
 import { DiscussionMenu, type DiscussionActions } from "./DiscussionActions"
 import { createDiscussionDrag } from "./project-drag/createDiscussionDrag"
 import type { DiscussionBinding } from "@services/discussions"
@@ -375,11 +376,12 @@ export function Sidebar(props: Props) {
     queueMicrotask(() => props.onOpenProjectWork(id))
   }
   const rootChats = createMemo(() => props.chats.filter((chat) => !chat.parentSessionId && !isDefaultSupervisor(chat)))
+  const discussionSessions = createMemo(() => new Map(rootChats().map(chat => [chat.id, chat])))
   const discussionsByProject = createMemo((): Map<string | null, DiscussionBinding[]> => {
     const bindings = props.discussions?.bindings ?? []
     if (!projectMode() || !bindings.length) return new Map([[null, [...bindings]]])
 
-    const sessions = new Map(rootChats().map((chat) => [chat.id, chat]))
+    const sessions = discussionSessions()
     const groups = new Map<string | null, DiscussionBinding[]>()
     for (const binding of bindings) {
       const projectId = discussionProjectId(binding, (id) => sessions.get(id))
@@ -952,36 +954,39 @@ export function Sidebar(props: Props) {
           const unread = () => navigation().isUnread?.(binding())
           const context = createSidebarContextMenu(() => !rowProps.pending && props.ownerAccess && !selecting() && !!navigation().onMembers)
           const draggable = () => !!rowProps.projectId && movableRoom(binding(), rowProps.projectId)
-          return <div data-sidebar-discussion="" role="group" aria-label={text("discussion_title")} class="flex min-w-0 items-center rounded-md hover:bg-sidebar-accent"
-            onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}>
-            <button type="button" data-discussion-row={binding().group_id} title={binding().title}
-            onPointerDown={event => { if (!rowProps.pending) roomDrag.start(event, binding(), rowProps.projectId) }}
-            aria-current={navigation().selected === binding().group_id ? "page" : undefined}
-            aria-describedby={unread() ? unreadId : undefined}
-            onClick={event => { if (!roomDrag.suppress(event)) navigation().onSelect(binding()) }}
-            style={navigation().selected === binding().group_id
-              ? { "background-image": "linear-gradient(to right, var(--sidebar-primary) 3px, transparent 3px)" }
-              : undefined}
-            class={cn("mb-0.5 flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-              navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
-              (navigation().selected === binding().group_id || unread()) && "font-medium")}>
-            <Show when={draggable()}>
-              <GripVertical class={cn("size-3.5 shrink-0 text-muted-foreground", rowProps.pending && "invisible")} aria-hidden="true" />
-            </Show>
-            <span class="relative flex size-3.5 shrink-0 items-center justify-center">
-              <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
-              <Show when={unread()}><SidebarUnreadDot besideIcon /></Show>
-            </span>
-            <span class="min-w-0 flex-1 truncate">{binding().title}</span>
-            <Show when={unread()}>
-              <span id={unreadId} hidden>{text("unread_messages_519491f4")}</span>
-            </Show>
-            </button>
-            <Show when={props.ownerAccess && navigation().onMembers}>{open =>
-              <DiscussionMenu binding={binding()} context={context} disabled={selecting() || rowProps.pending}
-                actions={navigation().actions} onMembers={() => open()(binding())} />
-            }</Show>
-          </div>
+          return <DiscussionLinks room={binding()} sessions={discussionSessions()} current={navigation().selected ? null : props.currentSessionId}
+            disabled={selecting() || !!rowProps.pending} onSelect={id => { void select(id) }}>
+            <div data-sidebar-discussion="" role="group" aria-label={text("discussion_title")} class="flex min-w-0 flex-1 items-center rounded-md hover:bg-sidebar-accent"
+              onContextMenu={context.onContextMenu} onKeyDown={context.onKeyDown}>
+              <button type="button" data-discussion-row={binding().group_id} title={binding().title}
+              onPointerDown={event => { if (!rowProps.pending) roomDrag.start(event, binding(), rowProps.projectId) }}
+              aria-current={navigation().selected === binding().group_id ? "page" : undefined}
+              aria-describedby={unread() ? unreadId : undefined}
+              onClick={event => { if (!roomDrag.suppress(event)) navigation().onSelect(binding()) }}
+              style={navigation().selected === binding().group_id
+                ? { "background-image": "linear-gradient(to right, var(--sidebar-primary) 3px, transparent 3px)" }
+                : undefined}
+              class={cn("mb-0.5 flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-2 text-left text-sm outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                navigation().selected === binding().group_id && "bg-sidebar-accent text-sidebar-accent-foreground",
+                (navigation().selected === binding().group_id || unread()) && "font-medium")}>
+              <Show when={draggable()}>
+                <GripVertical class={cn("size-3.5 shrink-0 text-muted-foreground", rowProps.pending && "invisible")} aria-hidden="true" />
+              </Show>
+              <span class="relative flex size-3.5 shrink-0 items-center justify-center">
+                <Hash aria-hidden="true" class="size-3.5 shrink-0 text-muted-foreground" />
+                <Show when={unread()}><SidebarUnreadDot besideIcon /></Show>
+              </span>
+              <span class="min-w-0 flex-1 truncate">{binding().title}</span>
+              <Show when={unread()}>
+                <span id={unreadId} hidden>{text("unread_messages_519491f4")}</span>
+              </Show>
+              </button>
+              <Show when={props.ownerAccess && navigation().onMembers}>{open =>
+                <DiscussionMenu binding={binding()} context={context} disabled={selecting() || rowProps.pending}
+                  actions={navigation().actions} onMembers={() => open()(binding())} />
+              }</Show>
+            </div>
+          </DiscussionLinks>
         }}
       </For>
     )}</Show>
