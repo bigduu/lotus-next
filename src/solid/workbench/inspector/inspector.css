@@ -125,3 +125,26 @@
 }
 [data-context-usage-details] .usage-exact > p { margin-bottom: .5rem; }
 .usage-exact summary:hover { color: var(--foreground); }
+
+.cache-body { min-width: 0; overflow-wrap: anywhere; }
+.cache-calls { max-height: 13.75rem; overflow-y: auto; overscroll-behavior: contain; }
+.cache-call {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .375rem .625rem;
+  align-items: baseline;
+  width: 100%;
+  padding: .5rem;
+  border-radius: .5rem;
+  cursor: pointer;
+  text-align: start;
+}
+.cache-call:hover, .cache-call:focus-visible { background: var(--accent); }
+.cache-call[aria-pressed=true] { background: color-mix(in oklab, var(--primary) 10%, var(--background)); }
+.cache-call[aria-pressed=true] .cache-event { font-weight: 600; }
+.cache-call time { color: var(--muted-foreground); }
+.cache-meter { grid-column: 1 / -1; height: .25rem; border-radius: .25rem; overflow: hidden; background: var(--border); }
+.cache-meter[data-known=false] { background: none; border-bottom: 1px dashed var(--muted-foreground); }
+.cache-meter > span { display: block; height: 100%; background: var(--primary); }
+.cache-details { margin-block: .625rem; padding: .625rem .5rem; border-block: var(--inspector-line); }
+.cache-details > div { font-size: .75rem; }

@@ -67,6 +67,19 @@ test("Inspector reads cumulative usage for the selected session across reloads",
     } })
   })
 
+  const diagnostics: string[] = []
+  await page.route("**/api/v1/sessions/*/cache-diagnostics", async route => {
+    const id = new URL(route.request().url()).pathname.split("/").at(-2)!
+    diagnostics.push(id)
+    const base = { status: "success", input: 10000, creation: null, write: null, read_drop: null,
+      reset: null, policy_changed: false, effort_changed: false, first_changed_section: null }
+    await route.fulfill({ json: { schema_version: 1, session_id: id, enabled: true, partial: true, calls: [
+      { ...base, ended_at: "2026-11-01T00:00:00Z", transition: "first_observation", read: 0, write: 10000 },
+      { ...base, ended_at: "2026-11-01T00:00:30Z", transition: "unchanged", read: 9000, creation: 1000 },
+      { ...base, ended_at: "2026-11-01T00:01:00Z", transition: "prefix_changed", read: 400, creation: 9500,
+        first_changed_section: "tools", read_drop: 8600 },
+    ] } })
+  })
   await page.goto(standaloneScenario.entryUrl)
   await expect(page.getByRole("heading", { name: session.title, exact: true })).toBeVisible()
   expect(requested).toEqual([])
@@ -85,6 +98,20 @@ test("Inspector reads cumulative usage for the selected session across reloads",
   await expect(usage.getByText("19", { exact: true })).toHaveCount(0)
   await testInfo.attach("Cumulative session usage", { body: await usage.screenshot({ animations: "disabled" }), contentType: "image/png" })
 
+  const panel = page.locator("#right-workbench [data-cache-diagnostics]")
+  expect(diagnostics).toEqual([])
+  await panel.getByText("缓存诊断", { exact: true }).click()
+  await expect(panel.getByText("工具定义", { exact: true })).toBeVisible()
+  await expect(panel.getByText("8,600", { exact: true })).toBeVisible()
+  await expect(panel.getByText("4%", { exact: true })).toBeVisible()
+  await expect(panel.getByText(/部分调用未显示/)).toBeVisible()
+  await testInfo.attach("Cache diagnostics", { body: await panel.screenshot({ animations: "disabled" }), contentType: "image/png" })
+  await panel.getByRole("button", { name: /前缀稳定/ }).click()
+  await expect(panel.getByText("9,000", { exact: true })).toBeVisible()
+  await expect(panel.getByText("工具定义", { exact: true })).toHaveCount(0)
+  await panel.getByRole("button", { name: /首次观测/ }).click()
+  await expect(panel.getByText("0%", { exact: true })).toBeVisible()
+  expect(diagnostics).toEqual([sessionId])
   await page.reload()
   const reopened = await openSessionMetrics(page)
   await expect(reopened.locator(".usage-summary").getByText("1,234", { exact: true })).toBeVisible()
