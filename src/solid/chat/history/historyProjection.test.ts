@@ -2,6 +2,8 @@ import { expect, it } from "vitest"
 import { projectCompletedAnswers } from "@/lib/completedAnswerHandoff"
 import { uiText } from "@shared/i18n/text"
 import { mapHistoryMessagesToUi } from "@shared/store/appStore/slices/chatSessionSlice/messageMapping"
+import { readHistoryWindow } from "@shared/store/appStore/slices/chatSessionSlice/historyWindow"
+import { indexCommittedProgress, projectUncommittedProgress } from "./liveProgress"
 import type { Message } from "@shared/types/chatMessages"
 import {
   buildDisplayItems, buildHistoryEntries, buildLiveItems, buildRenderItems,
@@ -253,4 +255,27 @@ it("suppresses only synthetic thinking while the composer owns foreground compre
     .toMatchObject([{ kind: "msg", streaming: true, m: { content: "answer" } }])
   expect(buildLiveItems([], null, "reasoning", true, null, uiText, undefined, true))
     .toMatchObject([{ kind: "process", active: true, thinking: false, parts: [{ kind: "reasoning", text: "reasoning" }] }])
+})
+
+it("keeps deferred tool reasoning on its absolute history occurrence without replaying the live copy", () => {
+  const reference = "100." + "x".repeat(43)
+  const page = readHistoryWindow("s", {
+    session_id: "s", history_start_index: 100, next_before_message_id: "before", total_message_count: 110,
+    is_delta: false, reasoning_refs: { 100: reference, 102: reference, 103: "103.invalid" },
+    messages: [
+      { id: "same", role: "assistant", content: "", created_at: at,
+        tool_calls: [{ id: "read", type: "function", function: { name: "Read", arguments: "{}" } }] },
+      { id: "result", role: "tool", tool_call_id: "read", content: "ok", created_at: at },
+      { id: "same", role: "assistant", content: "answer", created_at: at },
+      { id: "other", role: "assistant", content: "more", created_at: at },
+    ],
+  })!
+  const parts = buildRenderItems(page.messages).flatMap((item) => item.kind === "process" ? item.parts : [])
+  expect(parts.filter((part) => part.kind === "reasoning")).toEqual([
+    { kind: "reasoning", text: "", createdAt: at, deferred: { sessionId: "s", reference } },
+  ])
+  expect(projectUncommittedProgress([
+    { kind: "text", text: "", reasoning: "live copy" },
+    { kind: "tools", calls: [{ toolName: "Read", toolCallId: "read", output: "ok", status: "completed" }] },
+  ], indexCommittedProgress(page.messages))).toEqual([])
 })

@@ -1363,13 +1363,16 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
             const previousEnd = previous ? previous.startIndex + previous.messageIds.length : 0;
             const previousLastId = previous?.messageIds.at(-1);
             if (previousLastId && paged.window.startIndex >= previousEnd && auxiliaryReadIsCurrent()) {
-              // Catch up a disjoint window in one request when the legacy
-              // forward cursor still identifies the exact preceding record.
-              const response = await readCurrentHistory(undefined, previousLastId);
-              if (!auxiliaryReadIsCurrent()) return discardRead();
-              if (response.session_id !== sessionId) throw new Error("History session mismatch");
-              const latest = get().chats.find((item) => item.id === sessionId);
-              const bridged = latest && extendHistoryWithDelta(latest, paged, response);
+              // Forward deltas include inline reasoning. Stay on the paged
+              // representation when the host supports deferred blocks.
+              let bridged: HistoryPage | undefined;
+              if (!history.reasoning_refs) {
+                const response = await readCurrentHistory(undefined, previousLastId);
+                if (!auxiliaryReadIsCurrent()) return discardRead();
+                if (response.session_id !== sessionId) throw new Error("History session mismatch");
+                const latest = get().chats.find((item) => item.id === sessionId);
+                if (latest) bridged = extendHistoryWithDelta(latest, paged, response);
+              }
               if (bridged) paged = bridged;
               else {
                 // A reused legacy ID can make the forward cursor ambiguous.
@@ -1456,7 +1459,11 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 || (previous.turnStats?.totalTokens === undefined && next.turnStats?.totalTokens !== undefined);
               const retainStats = (previous.turnStats?.completedAt !== undefined && next.turnStats?.completedAt === undefined)
                 || (previous.turnStats?.totalTokens !== undefined && next.turnStats?.totalTokens === undefined);
-              if (textEnriched || imagesEnriched || statsEnriched) assistantEnriched = true;
+              // A page can replace, add or retire saved reasoning without
+              // changing either the visible answer or its message ID.
+              const reasoningChanged = previous.deferredReasoning?.reference !== next.deferredReasoning?.reference
+                && previous.content === next.content;
+              if (textEnriched || imagesEnriched || statsEnriched || reasoningChanged) assistantEnriched = true;
               if (retainText || retainImages || retainStats) retainedLocalContent = true;
               return retainText || retainImages || retainStats ? {
                 ...next,
