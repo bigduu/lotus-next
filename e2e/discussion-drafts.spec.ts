@@ -14,7 +14,7 @@ const draftB = "B 的结论等复核后再发。"
 const channel = (page: Page) => page.locator("[data-discussion-channel]")
 const composer = (page: Page) => channel(page).getByRole("textbox", { name: "讨论消息", exact: true })
 
-async function discussionFixture(page: Page, addRoutes?: () => Promise<void>) {
+async function discussionFixture(page: Page, addRoutes?: () => Promise<void>, links: DiscussionBinding["local_members"] = []) {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")
     localStorage.setItem("lotus_ui_locale_v1", "zh-CN")
@@ -22,7 +22,7 @@ async function discussionFixture(page: Page, addRoutes?: () => Promise<void>) {
   })
   await installArtifactRuntime(page, standaloneScenario, [], { sessionFeatures: ["agent_discussions_v1", "agent_discussion_multi_mentions_v1"] })
   const bindings = [roomA, roomB].map((room): DiscussionBinding => ({ group_id: room.id, title: room.title, member: reader,
-    local_members: [], can_add_members: false, can_manage_members: false }))
+    local_members: room === roomA ? links : [], can_add_members: false, can_manage_members: false }))
   const submissions: { room: string; post: DiscussionPost }[] = []
   const accepted = new Map<string, Map<string, DiscussionMessage>>()
   let holdRead = false
@@ -94,6 +94,64 @@ async function enterDraft(page: Page, text: string, recipient: string) {
   await channel(page).getByRole("listbox").getByRole("option", { name: new RegExp(recipient) }).click()
   await composer(page).fill(text)
 }
+
+test("Discussion shortcuts keep drafts separate and search a bounded list by keyboard", async ({ page }, info) => {
+  const birth = "2026-09-03T00:00:00.000Z"
+  const sessions = Array.from({ length: 24 }, (_, index) => {
+    const id = index ? `linked-${index}` : "all-surface-session"
+    return {
+      id, kind: "root", root_session_id: id, spawn_depth: 0, created_at: birth, updated_at: birth,
+      last_activity_at: birth, message_count: 0, model: "fixture-model",
+      model_ref: { provider: "fixture-provider", model: "fixture-model" },
+      title: index ? `设计复核 ${index} — ${"讨论进度".repeat(10)}` : "All-surface acceptance",
+    }
+  })
+  const links = sessions.map(({ id }, index) => ({
+    member_id: index ? `member-${index}` : reader.id, session_id: id, session_birth: birth,
+  }))
+  await discussionFixture(page, async () => {
+    await page.route(/\/api\/v1\/(?:sessions|history)(?:[/?]|$)/, route => {
+      const url = new URL(route.request().url())
+      if (url.pathname === "/api/v1/sessions" && url.searchParams.get("kind") !== "child") {
+        return route.fulfill({ json: { sessions, total: sessions.length, offset: 0, limit: 200,
+          features: ["agent_discussions_v1", "agent_discussion_multi_mentions_v1"] } })
+      }
+      const target = sessions.find(session => url.pathname === `/api/v1/sessions/${session.id}`)
+      if (target) return route.fulfill({ json: { session: target }, headers: { ETag: '"1"' } })
+      if (url.pathname === "/api/v1/history/linked-23") return route.fulfill({ json: {
+        session_id: "linked-23", messages: [], is_delta: false, total_message_count: 0,
+      } })
+      return route.fallback()
+    })
+  }, links)
+  const chat = page.getByRole("textbox", { name: "消息", exact: true })
+  await chat.fill("会话里的草稿")
+  await openDiscussion(page, roomA)
+  await composer(page).fill(draftA)
+  await openSidebarIfNeeded(page)
+  const toggle = page.locator(`[data-discussion-links-toggle="${roomA.id}"]`)
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await toggle.press("Space")
+  const tree = page.locator(`[data-discussion-links="${roomA.id}"]`)
+  await expect(tree.locator("[data-linked-session]")).toHaveCount(3)
+  expect(await tree.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+  await info.attach("Linked session preview", { body: await tree.screenshot(), contentType: "image/png" })
+  await tree.getByRole("button", { name: /查看全部 24/ }).press("Enter")
+  const search = page.getByRole("combobox", { name: "搜索会话" })
+  await expect(page.getByRole("option")).toHaveCount(5)
+  await search.fill("设计复核 23")
+  await expect(page.getByRole("option")).toHaveCount(1)
+  await search.press("ArrowDown")
+  await search.press("Enter")
+  await expect(page.getByRole("heading", { name: sessions[23].title })).toBeVisible()
+  await expect(chat).toHaveText("")
+  await openDiscussion(page, roomA)
+  await expect(composer(page)).toHaveValue(draftA)
+  await openSidebarIfNeeded(page)
+  if (await toggle.getAttribute("aria-expanded") === "false") await toggle.press("Enter")
+  await tree.locator('[data-linked-session="all-surface-session"]').click()
+  await expect(chat).toContainText("会话里的草稿")
+})
 
 test("restores separate room drafts and mentions while switching discussions", async ({ page }) => {
   const fixture = await discussionFixture(page)

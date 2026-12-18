@@ -527,6 +527,76 @@ it("retires stale checkpoint history, retaining earlier completed answers until 
   expect(chat().messages.map((message) => message.id)).not.toContain("removed");
 });
 
+it("refreshes the output limit notice on an unchanged answer without replacing a no-op refresh", async () => {
+  const { actions, chat } = harness();
+  const answer = { ...message("answer"), role: "assistant" as const };
+  const saved = { ...page(["answer"], 1, 0), messages: [answer], reasoning_refs: {} };
+  const capped = { ...saved, messages: [{ ...answer, metadata: { output_truncated: true } }] };
+  vi.spyOn(agentClient, "getHistory")
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(capped)
+    .mockResolvedValueOnce(capped)
+    .mockResolvedValueOnce(saved);
+  const refresh = () => actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+
+  await actions.loadChatHistory(id, { throwOnError: true });
+  await refresh();
+  const marked = chat().messages[0];
+  expect(marked).toMatchObject({ metadata: { output_truncated: true } });
+  await refresh();
+  expect(chat().messages[0]).toBe(marked);
+  await refresh();
+  expect(chat().messages[0]).not.toHaveProperty("metadata.output_truncated");
+  expect(chat().messages[0]).toMatchObject({ content: answer.content });
+});
+
+it("matches output notices by occurrence and keeps a longer answer's own marker", async () => {
+  const { actions, chat } = harness();
+  const answer = { ...message("repeat"), role: "assistant" as const };
+  const marked = { ...answer, metadata: { output_truncated: true } };
+  const saved = { ...page(["repeat", "repeat"], 2, 0), reasoning_refs: {} };
+  const shorter = { ...answer, content: "Original" };
+  vi.spyOn(agentClient, "getHistory")
+    .mockResolvedValueOnce({ ...saved, messages: [marked, answer] })
+    .mockResolvedValueOnce({ ...saved, messages: [shorter, marked] })
+    .mockResolvedValueOnce({ ...saved, messages: [marked, { ...answer, metadata: { output_truncated: false } }] })
+    .mockResolvedValueOnce({ ...saved, messages: [answer, { ...marked, content: shorter.content }] });
+
+  await actions.loadChatHistory(id, { throwOnError: true });
+  const flags = () => chat().messages.map((item) => item.role === "assistant"
+    && item.type === "text" && item.metadata?.output_truncated === true);
+  expect(flags()).toEqual([true, false]);
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(flags()).toEqual([true, true]);
+  expect(chat().messages[0]).toMatchObject({ content: answer.content });
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(flags()).toEqual([true, false]);
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(flags()).toEqual([false, false]);
+  expect(chat().messages[1]).toMatchObject({ content: answer.content });
+});
+
+it("matches stable unpaged duplicate answers by position when only the first notice changes", async () => {
+  const { actions, chat } = harness();
+  const answer = { ...message("repeat"), role: "assistant" as const };
+  const marked = { ...answer, metadata: { output_truncated: true } };
+  const saved = { session_id: id, messages: [marked, answer], is_delta: false, total_message_count: 2 };
+  vi.spyOn(agentClient, "getHistory")
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce({ ...saved, messages: [answer, answer] });
+  await actions.loadChatHistory(id, { throwOnError: true });
+  const first = chat().messages[0];
+  expect(first).toMatchObject({ metadata: { output_truncated: true } });
+  expect(first.historyIndex).toBeUndefined();
+
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(chat().messages[0]).toBe(first);
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(chat().messages[0]).not.toHaveProperty("metadata.output_truncated");
+  expect(chat().messages[1]).not.toHaveProperty("metadata.output_truncated");
+});
+
 it("replaces inline reasoning and refreshes its reference when the answer stays unchanged", async () => {
   const { actions, chat } = harness();
   const answer = { ...message("answer"), role: "assistant" as const };

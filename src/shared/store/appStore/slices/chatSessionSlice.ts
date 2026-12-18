@@ -1435,11 +1435,18 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
             // newest matching ID, while earlier duplicates use their own row.
             const newestById = paged && unpositionedById.size
               ? new Map(nextMessages.map((message) => [message.id, message])) : undefined;
+            // A complete legacy response has no history indices. If its row
+            // order is stable, a repeated ID must not borrow its last occurrence.
+            const sameUnpagedOrder = !paged && prevMessages.length === nextMessages.length
+              && prevMessages.every((message, index) => message.historyIndex === undefined
+                && message.id === nextMessages[index].id && message.role === nextMessages[index].role);
             let assistantEnriched = false;
-            nextMessages = nextMessages.map((next) => {
+            nextMessages = nextMessages.map((next, index) => {
               const previousLive = next.historyIndex === undefined || newestById?.get(next.id) === next
                 ? unpositionedById.get(next.id) : undefined;
-              const previous = previousLive ?? previousByOccurrence.get(messageOccurrenceKey(next));
+              const previous = sameUnpagedOrder
+                ? prevMessages[index]
+                : previousLive ?? previousByOccurrence.get(messageOccurrenceKey(next));
               if (previous?.role !== "assistant" || previous.type !== "text" || next.role !== "assistant" || next.type !== "text") return next;
               // Message identity/count may stay fixed while final persistence
               // fills an empty or partial body. Monotonic reads admit that
@@ -1461,13 +1468,24 @@ export const createChatSlice: StateCreator<AppState, [], [], ChatSlice> = (set, 
                 || (previous.turnStats?.totalTokens !== undefined && next.turnStats?.totalTokens === undefined);
               // A page can replace, add or retire saved reasoning without
               // changing either the visible answer or its message ID.
-              const reasoningChanged = previous.deferredReasoning?.reference !== next.deferredReasoning?.reference
-                && previous.content === next.content;
-              if (textEnriched || imagesEnriched || statsEnriched || reasoningChanged) assistantEnriched = true;
+              const wasTruncated = previous.metadata?.output_truncated === true;
+              const truncationChanged = wasTruncated !== (next.metadata?.output_truncated === true);
+              const sameAnswerChanged = previous.content === next.content && (
+                previous.deferredReasoning?.reference !== next.deferredReasoning?.reference || truncationChanged
+              );
+              if (textEnriched || imagesEnriched || statsEnriched || sameAnswerChanged) assistantEnriched = true;
+              // A shorter page may be installed for another row's update. Keep
+              // the notice with the text it describes, not with the stale prefix.
+              let metadata = next.metadata;
+              if (retainText && truncationChanged) {
+                metadata = { ...metadata };
+                if (wasTruncated) metadata.output_truncated = true;
+                else delete metadata.output_truncated;
+              }
               if (retainText || retainImages || retainStats) retainedLocalContent = true;
               return retainText || retainImages || retainStats ? {
                 ...next,
-                ...(retainText ? { content: previous.content } : {}),
+                ...(retainText ? { content: previous.content, metadata } : {}),
                 ...(retainImages ? { images: previous.images } : {}),
                 ...(retainStats ? {
                   phase: "final_answer" as const,
