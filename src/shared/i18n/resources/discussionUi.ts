@@ -2,6 +2,7 @@ import type { AppLocale } from "../types"
 import type { uiEnUs } from "./ui-en-US"
 
 type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
+  | `discussion_links_${string}`
   | `discussion_manage_${string}`
   | `discussion_preset_${string}`
   | "discussion_clear_mention"
@@ -19,6 +20,11 @@ type DiscussionUiKey = Extract<keyof typeof uiEnUs, `discussion_guest_${string}`
 
 export const discussionUi = {
   "zh-TW": {
+    "discussion_links_toggle": "{{v0}} 的關聯對話",
+    "discussion_links_count": "關聯對話（{{count}}）",
+    "discussion_links_all": "查看全部 {{count}} 個對話",
+    "discussion_links_empty": "暫無關聯對話",
+    "discussion_links_unavailable": "關聯對話暫時無法使用",
     "discussion_manage_actions": "討論組操作",
     "discussion_manage_new_actions": "更多新增選項",
     "discussion_manage_rename": "重新命名討論組",
@@ -122,6 +128,11 @@ export const discussionUi = {
     "discussion_guest_loading": "正在載入討論…"
   },
   "fr-FR": {
+    "discussion_links_toggle": "Conversations liées à {{v0}}",
+    "discussion_links_count": "Conversations liées ({{count}})",
+    "discussion_links_all": "Tout afficher ({{count}})",
+    "discussion_links_empty": "Aucune conversation liée",
+    "discussion_links_unavailable": "Conversations liées indisponibles",
     "discussion_manage_actions": "Actions de la discussion",
     "discussion_manage_new_actions": "Autres options de création",
     "discussion_manage_rename": "Renommer la discussion",
@@ -225,6 +236,11 @@ export const discussionUi = {
     "discussion_guest_loading": "Chargement de la discussion…"
   },
   "ja-JP": {
+    "discussion_links_toggle": "{{v0}} の関連セッション",
+    "discussion_links_count": "関連セッション（{{count}} 件）",
+    "discussion_links_all": "全 {{count}} 件を表示",
+    "discussion_links_empty": "関連セッションはありません",
+    "discussion_links_unavailable": "関連セッションを表示できません",
     "discussion_manage_actions": "ディスカッションの操作",
     "discussion_manage_new_actions": "その他の作成方法",
     "discussion_manage_rename": "ディスカッション名を変更",
@@ -328,6 +344,11 @@ export const discussionUi = {
     "discussion_guest_loading": "ディスカッションを読み込み中…"
   },
   "hi-IN": {
+    "discussion_links_toggle": "{{v0}} से जुड़े सत्र",
+    "discussion_links_count": "जुड़े सत्र ({{count}})",
+    "discussion_links_all": "सभी {{count}} सत्र देखें",
+    "discussion_links_empty": "कोई सत्र नहीं जुड़ा है",
+    "discussion_links_unavailable": "जुड़े सत्र उपलब्ध नहीं हैं",
     "discussion_manage_actions": "चर्चा की कार्रवाइयाँ",
     "discussion_manage_new_actions": "बनाने के अन्य विकल्प",
     "discussion_manage_rename": "चर्चा का नाम बदलें",
