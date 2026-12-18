@@ -16,6 +16,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "plugin_npm_tencent": "Tencent Cloud",
     "plugin_npm_custom": "Miroir personnalisé",
     "plugin_npm_url": "Saisissez une URL HTTPS sans identifiants, paramètres de requête ni fragment.",
+    "plugin_npm_restore_url": "Récupérer l’URL non enregistrée",
     "plugin_npm_aliyun": "Alibaba Cloud (npmmirror)",
     "plugin_npm_auto_hint": "Pour installer ou mettre à jour Nova et Jiandu, comparer les débits de npm, Tencent Cloud et Alibaba Cloud. En cas d’échec, essayer une autre source disponible.",
     "plugin_npm_fixed_hint": "Utiliser uniquement la source choisie pour installer ou mettre à jour Nova et Jiandu.",

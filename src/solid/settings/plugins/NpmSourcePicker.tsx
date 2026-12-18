@@ -1,4 +1,4 @@
-import { createSignal, Show } from "solid-js"
+import { createSignal, onCleanup, Show } from "solid-js"
 import { parseNpmSource, sameNpmSource, type NpmSource } from "@services/plugin/npmSource"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -16,11 +16,15 @@ export function npmLabel(source: NpmSource["source"], text: ReturnType<typeof cr
 interface Props {
   current: NpmSource
   disabled: boolean
-  onSave: (next: NpmSource) => Promise<void>
+  recoverableRegistry?: string
+  onSave: (next: NpmSource, rawRegistry?: string) => Promise<void>
 }
 
 export function NpmSourcePicker(props: Props) {
   const text = createUiText()
+  let registryInput: HTMLInputElement | undefined
+  let alive = true
+  onCleanup(() => { alive = false })
   const [draft, setDraft] = createSignal<NpmSource>()
   const [saving, setSaving] = createSignal(false)
   const [saved, setSaved] = createSignal<NpmSource>()
@@ -36,13 +40,23 @@ export function NpmSourcePicker(props: Props) {
       setSaving(true)
       setSaved(undefined)
       try {
-        await props.onSave(next)
-        if (sameNpmSource(next, props.current)) setSaved(next)
+        await props.onSave(next, next.source === "custom" ? registry() : undefined)
+        if (alive && sameNpmSource(next, props.current)) setSaved(next)
       } finally {
-        setSaving(false)
-        setDraft(undefined)
+        if (alive) {
+          setSaving(false)
+          setDraft(undefined)
+        }
       }
     }
+  }
+  const restoreRegistry = () => {
+    const registry = props.recoverableRegistry
+    if (registry === undefined || props.disabled || saving()) return
+    setDraft({ source: "custom", registry })
+    queueMicrotask(() => {
+      if (alive && registryInput?.isConnected) registryInput.focus()
+    })
   }
   return <section class="space-y-2 rounded-lg border p-4 text-sm" aria-label={text("plugin_npm_source")}>
     <div class="flex flex-wrap items-center gap-2">
@@ -69,10 +83,15 @@ export function NpmSourcePicker(props: Props) {
       </div>
     </div>
     <Show when={value().source === "custom"}>
-      <input type="url" class="w-full rounded-md border bg-background px-3 py-2" disabled={props.disabled}
+      <input ref={(input) => { registryInput = input }} type="url" class="w-full rounded-md border bg-background px-3 py-2" disabled={props.disabled}
         aria-label={text("plugin_npm_url")} placeholder="https://registry.example.com/npm" spellcheck={false}
         value={registry()} onInput={(event) => setDraft({ source: "custom", registry: event.currentTarget.value })} />
       <p class={registry() && !parsed() ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>{text("plugin_npm_url")}</p>
+    </Show>
+    <Show when={props.recoverableRegistry !== undefined && (!draft() || registry() !== props.recoverableRegistry)}>
+      <Button size="sm" variant="outline" disabled={props.disabled || saving()} onClick={restoreRegistry}>
+        {text("plugin_npm_restore_url")}
+      </Button>
     </Show>
     <p class="text-xs leading-relaxed text-muted-foreground">
       {text(value().source === "auto" ? "plugin_npm_auto_hint" : "plugin_npm_fixed_hint")}

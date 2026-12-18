@@ -16,6 +16,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "plugin_npm_tencent": "Tencent Cloud",
     "plugin_npm_custom": "कस्टम मिरर",
     "plugin_npm_url": "ऐसा HTTPS मिरर URL डालें जिसमें लॉगिन विवरण, क्वेरी पैरामीटर या फ़्रैगमेंट न हों।",
+    "plugin_npm_restore_url": "बिना सहेजा गया URL वापस लाएँ",
     "plugin_npm_aliyun": "Alibaba Cloud (npmmirror)",
     "plugin_npm_auto_hint": "Nova और Jiandu को इंस्टॉल या अपडेट करते समय npm, Tencent Cloud और Alibaba Cloud की गति की तुलना करें। डाउनलोड विफल होने पर दूसरा उपलब्ध स्रोत आज़माएँ।",
     "plugin_npm_fixed_hint": "Nova और Jiandu को इंस्टॉल या अपडेट करने के लिए सिर्फ़ चुना हुआ स्रोत इस्तेमाल करें।",

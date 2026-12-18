@@ -16,6 +16,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "plugin_npm_tencent": "騰訊雲",
     "plugin_npm_custom": "自訂鏡像",
     "plugin_npm_url": "請輸入 HTTPS 鏡像網址，不含帳號、密碼、查詢參數或片段。",
+    "plugin_npm_restore_url": "還原未儲存的網址",
     "plugin_npm_aliyun": "阿里雲（npmmirror）",
     "plugin_npm_auto_hint": "安裝或更新 Nova 和 Jiandu 時，自動比較 npm 官方來源、騰訊雲和阿里雲的速度。下載失敗會切換至其他可用來源。",
     "plugin_npm_fixed_hint": "安裝或更新 Nova 和 Jiandu 時，只使用選定的下載來源。",

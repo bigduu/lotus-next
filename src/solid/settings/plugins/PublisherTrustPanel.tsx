@@ -1,6 +1,7 @@
 import { NpmSourcePicker } from "./NpmSourcePicker"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { publisherChangeConfirmed, publisherPolicyService, type PublisherPolicy, type PublisherPolicyChange } from "@services/plugin"
+import { sameNpmSource, type NpmSource } from "@services/plugin/npmSource"
 import { isApiError } from "@services/api"
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
@@ -8,6 +9,7 @@ import { Badge } from "../../ui/badge"
 import { ResponsiveDialog, ResponsiveDialogContent, ResponsiveDialogDescription, ResponsiveDialogTitle } from "../../ui/responsive-dialog"
 
 interface Review { policy: PublisherPolicy; change: PublisherPolicyChange }
+type CustomSourceAttempt = { source: Extract<NpmSource, { source: "custom" }>; raw: string }
 interface Props {
   disabled: boolean
   observedRevision?: number
@@ -24,6 +26,8 @@ export function PublisherTrustPanel(props: Props) {
   const [busy, setBusy] = createSignal(false)
   const [readError, setReadError] = createSignal(false)
   const [message, setMessage] = createSignal<string | null>(null)
+  // Keep the attempted text separate from the Host observation, including while a failed GET unmounts the picker.
+  const [sourceAttempt, setSourceAttempt] = createSignal<CustomSourceAttempt>()
   const [sourceError, setSourceError] = createSignal(false)
   const [review, setReview] = createSignal<Review | null>(null)
   let alive = true
@@ -39,6 +43,8 @@ export function PublisherTrustPanel(props: Props) {
     try {
       const fresh = await publisherPolicyService.get()
       if (!alive || current !== generation) return
+      const attempted = sourceAttempt()
+      if (attempted && fresh.npm_source && sameNpmSource(fresh.npm_source, attempted.source)) setSourceAttempt(undefined)
       setPolicy(fresh)
       setReadError(false)
       setLegacy(false)
@@ -59,9 +65,13 @@ export function PublisherTrustPanel(props: Props) {
 
   createEffect(() => props.observedRevision, () => { void load() })
 
-  const confirm = async (selected = review()) => {
+  const confirm = async (selected = review(), rawRegistry?: string) => {
     if (!selected || posting || !props.onBegin()) return
     posting = true
+    if (selected.change.type === "set_npm_source" && selected.change.npm_source.source === "custom") {
+      const source = selected.change.npm_source
+      setSourceAttempt({ source, raw: rawRegistry ?? source.registry })
+    }
     setBusy(true)
     setReview(null)
     generation += 1
@@ -110,9 +120,9 @@ export function PublisherTrustPanel(props: Props) {
 
   return <Show when={!legacy() || policy()}>
     <Show when={policy()?.npm_source}>{(current) =>
-      <NpmSourcePicker current={current()} disabled={blocked()} onSave={async (npm_source) => {
+      <NpmSourcePicker current={current()} disabled={blocked()} recoverableRegistry={sourceAttempt()?.raw} onSave={async (npm_source, rawRegistry) => {
         const observed = policy()
-        if (observed && !blocked()) await confirm({ policy: observed, change: { type: "set_npm_source", npm_source } })
+        if (observed && !blocked()) await confirm({ policy: observed, change: { type: "set_npm_source", npm_source } }, rawRegistry)
       }} />
     }</Show>
     {sourceError() && message() && <div class="flex flex-wrap items-center gap-2">
