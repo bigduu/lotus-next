@@ -32,7 +32,7 @@ export function projectUncommittedProgress(
       const firstCall = following?.kind === "tools" ? following.calls[0] : undefined
       const saved = firstCall && committed.textByToolCallId.get(firstCall.toolCallId)
       if (saved && normalizeText(saved.content) === normalizeText(segment.text)
-          && normalizeText(saved.metadata?.reasoning) === normalizeText(segment.reasoning)) {
+          && (saved.deferredReasoning || normalizeText(saved.metadata?.reasoning) === normalizeText(segment.reasoning))) {
         changed = true
         return []
       }

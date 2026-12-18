@@ -22,7 +22,7 @@ export function readHistoryWindow(sessionId: string, history: HistoryResponse): 
   }
   return {
     window: { startIndex: start, messageIds, beforeMessageId: cursor },
-    messages: mapHistoryMessagesToUi(sessionId, history.messages, start),
+    messages: mapHistoryMessagesToUi(sessionId, history.messages, start, history.reasoning_refs),
     total,
   };
 }

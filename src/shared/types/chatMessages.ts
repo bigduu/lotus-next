@@ -125,6 +125,7 @@ export interface AssistantTextMessage extends BaseMessage {
   images?: MessageImage[];
   phase?: "commentary" | "final_answer";
   turnStats?: TurnStats;
+  deferredReasoning?: { sessionId: string; reference: string };
   model?: string;
   finishReason?: "stop" | "length" | "error";
   tokenUsage?: { promptTokens: number; completionTokens: number };

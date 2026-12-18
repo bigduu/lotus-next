@@ -7,6 +7,9 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ui: {
     ...enTranslation.ui,
     "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo पहले मूल इतिहास जाँचता है। अगर किसी पुराने सारांश से जुड़े संदेशों की संख्या दर्ज संख्या से अलग है, तो Bamboo सारांश को रखता है और आगे के संदेशों के लिए मूल पाठ की खोज विंडो का उपयोग करता है।",
+    "reasoning_a62acb18": "तर्क प्रक्रिया",
+    "loading_4927a53b": "लोड हो रहा है…",
+    "reply_output_limit": "जवाब की लंबाई सीमा तक पहुँच गई है। जवाब अधूरा हो सकता है। आप सहायक से आगे जारी रखने के लिए कह सकते हैं।",
     "plugin_npm_source": "प्लगइन डाउनलोड स्रोत",
     "plugin_npm_auto": "अपने आप गति जाँचें",
     "plugin_npm_official": "आधिकारिक npm रजिस्ट्री",

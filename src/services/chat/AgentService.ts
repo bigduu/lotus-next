@@ -1007,6 +1007,8 @@ export interface HistoryResponse {
   session_id: string;
   total_message_count?: number;
   history_start_index?: number;
+  /** Absolute visible ordinals on pages that defer saved reasoning. */
+  reasoning_refs?: Record<number, string>;
   /** Present on an opt-in page. Null means the beginning was reached. */
   next_before_message_id?: string | null;
   /** Present on identity-bound history; null means no persisted token snapshot. */
@@ -2737,12 +2739,26 @@ export class AgentClient {
       : page?.before_message_id ? `limit=${page.limit}&before_message_id=${encodeURIComponent(page.before_message_id)}` : undefined;
     // Keep the initial request on the same route and let older Bamboo versions
     // ignore the new representation preference.
-    const headers = page && !query ? { Accept: `application/json; bamboo-history-limit=${page.limit}` } : undefined;
+    const headers = page && !sinceMessageId ? {
+      Prefer: "bamboo-reasoning=defer",
+      ...(!query ? { Accept: `application/json; bamboo-history-limit=${page.limit}` } : {}),
+    } : undefined;
     const response = await apiClient.get<HistoryResponse>(query ? `${path}?${query}` : path, {
       cache: "no-store", ...(signal ? { signal } : {}), ...(headers ? { headers } : {}),
     });
     debugLog("[AgentClient]", "history.response", summarizeHistoryResponse(response));
     return response;
+  }
+
+  async getHistoryReasoning(sessionId: string, reference: string, signal: AbortSignal): Promise<string> {
+    const result = await apiClient.getOnce<{ reference: string; reasoning: string }>(
+      `sessions/${encodeURIComponent(sessionId)}/history/reasoning/${encodeURIComponent(reference)}`,
+      { signal, cache: "no-store" },
+    );
+    if (result?.reference !== reference || typeof result.reasoning !== "string" || !result.reasoning.trim()) {
+      throw new Error("Invalid history reasoning response");
+    }
+    return result.reasoning;
   }
 
   /** Get the strictly projected user/assistant text history for a child preview. */

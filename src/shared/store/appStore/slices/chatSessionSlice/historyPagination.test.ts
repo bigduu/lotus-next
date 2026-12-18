@@ -526,3 +526,40 @@ it("retires stale checkpoint history, retaining earlier completed answers until 
   expect(chat().config.syncCursor?.messageCount).toBe(2);
   expect(chat().messages.map((message) => message.id)).not.toContain("removed");
 });
+
+it("replaces inline reasoning and refreshes its reference when the answer stays unchanged", async () => {
+  const { actions, chat } = harness();
+  const answer = { ...message("answer"), role: "assistant" as const };
+  const saved = { ...page(["answer"], 1, 0), messages: [answer] };
+  const first = "0." + "a".repeat(43);
+  const second = "0." + "b".repeat(43);
+  vi.spyOn(agentClient, "getHistory")
+    .mockResolvedValueOnce({ ...saved, messages: [{ ...answer, reasoning: "legacy thought" }] })
+    .mockResolvedValueOnce({ ...saved, reasoning_refs: { 0: first } })
+    .mockResolvedValueOnce({ ...saved, reasoning_refs: { 0: second } })
+    .mockResolvedValueOnce({ ...saved, reasoning_refs: {} });
+  await actions.loadChatHistory(id, { throwOnError: true });
+  expect(chat().messages[0]).toMatchObject({ metadata: { reasoning: "legacy thought" } });
+  for (const reference of [first, second]) {
+    await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+    expect(chat().messages[0]).toMatchObject({ deferredReasoning: { sessionId: id, reference } });
+    expect(chat().messages[0]).not.toHaveProperty("metadata.reasoning");
+  }
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(chat().messages[0]).not.toHaveProperty("deferredReasoning");
+});
+
+it("keeps disjoint history on deferred pages even if the latest page has no thoughts", async () => {
+  const { actions, chat } = harness();
+  const reference = "1." + "a".repeat(43);
+  const reader = vi.spyOn(agentClient, "getHistory")
+    .mockResolvedValueOnce({ ...page(["user"], 1, 0), reasoning_refs: {} })
+    .mockResolvedValueOnce({ ...page(["latest"], 3, 2), reasoning_refs: {} })
+    .mockResolvedValueOnce({ ...page(["user", "answer"], 3, 0), reasoning_refs: { 1: reference },
+      messages: [message("user"), { ...message("answer"), role: "assistant" }] });
+  await actions.loadChatHistory(id, { throwOnError: true });
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(reader).toHaveBeenLastCalledWith(id, undefined, undefined, { limit: 100, before_message_id: cursorAt(2) });
+  expect(chat().messages.map((item) => item.id)).toEqual(["user", "answer", "latest"]);
+  expect(chat().messages[1]).toMatchObject({ deferredReasoning: { sessionId: id, reference } });
+});

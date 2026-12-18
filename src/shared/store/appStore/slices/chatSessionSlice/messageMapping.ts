@@ -216,6 +216,7 @@ export const mapHistoryMessagesToUi = (
     created_at: string;
   }>,
   historyStartIndex?: number,
+  reasoningRefs?: Record<number, string>,
 ): Message[] => {
   const toolNameByCallId = new Map<string, string>();
   // Pre-build a map from tool_call_id -> metadata from tool result messages.
@@ -301,11 +302,15 @@ export const mapHistoryMessagesToUi = (
     }
 
     if (msg.role === "assistant") {
+      const reference = reasoningRefs?.[historyIndex];
+      const deferred = typeof reference === "string" && reference.startsWith(`${historyIndex}.`)
+        && /^\d+\.[a-zA-Z0-9_-]{43}$/.test(reference) && !msg.reasoning
+        ? { deferredReasoning: { sessionId, reference } } : {};
       const toolCalls = msg.tool_calls || [];
       if (toolCalls.length > 0) {
         const assistantText = (msg.content || "").trim();
         const hasReasoning = typeof msg.reasoning === "string" && msg.reasoning.trim().length > 0;
-        if (assistantText || hasReasoning) {
+        if (assistantText || hasReasoning || deferred.deferredReasoning) {
           const metadata = hasReasoning
             ? { reasoning: msg.reasoning, backendMessageId: msg.id }
             : { backendMessageId: msg.id };
@@ -313,6 +318,7 @@ export const mapHistoryMessagesToUi = (
             role: "assistant",
             type: "text",
             id: `${msg.id}_text`,
+            ...deferred,
             createdAt,
             content: msg.content || "",
             ...(msg.phase === "commentary" ? { phase: msg.phase } : {}),
@@ -396,6 +402,7 @@ export const mapHistoryMessagesToUi = (
         id: msg.id,
         createdAt,
         content: assistantHistoryText(msg),
+        ...deferred,
         ...(images.length ? { images } : {}),
         ...(msg.phase === "final_answer" || msg.phase === "commentary" ? { phase: msg.phase } : {}),
         ...(turnStats ? { turnStats } : {}),

@@ -67,7 +67,7 @@ function messageReasoning(m: Message): string {
 }
 
 export type ProcessPart =
-  | { kind: "reasoning"; text: string; createdAt?: string }
+  | { kind: "reasoning"; text: string; createdAt?: string; deferred?: AssistantTextMessage["deferredReasoning"] }
   | { kind: "tools"; items: Message[]; runningCallIds?: ReadonlySet<string> }
 export type ProcessItem = {
   kind: "process"
@@ -124,7 +124,10 @@ export function buildRenderItems(messages: readonly Message[]): RenderItem[] {
       appendProcessPart(out, messageOccurrenceKey(m), { kind: "tools", items: [m] })
     } else {
       const reasoning = m.role === "assistant" ? messageReasoning(m) : ""
-      if (reasoning.trim()) appendProcessPart(out, messageOccurrenceKey(m), { kind: "reasoning", text: reasoning, createdAt: m.createdAt })
+      const deferred = m.role === "assistant" && m.type === "text" ? m.deferredReasoning : undefined
+      if (deferred || reasoning.trim()) appendProcessPart(out, messageOccurrenceKey(m), {
+        kind: "reasoning", text: reasoning, createdAt: m.createdAt, ...(deferred ? { deferred } : {}),
+      })
       const images = (m as { images?: unknown[] }).images
       if (messageText(m).trim() || images?.length) out.push({ kind: "msg", m })
     }

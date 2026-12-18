@@ -1,9 +1,10 @@
-import { Brain, ChevronRight, Terminal } from "@lucide/solid"
+import { Brain, ChevronRight, Info, Terminal } from "@lucide/solid"
 import type { ComponentProps, JSX } from "@solidjs/web"
 import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, Loading, Match, omit, onSettled, Show, Switch } from "solid-js"
 
 import { motionTiming } from "@shared/theme/motion"
 import { cn } from "@/lib/utils"
+import { agentClient } from "@services/chat/AgentService"
 import { validBackgroundCommandIdentity } from "@services/chat/backgroundCommand"
 import type { RuntimeNoticeInfo } from "@/lib/chat/runtimeNotices"
 import { isDeliveredMessage } from "@shared/types/chatMessages"
@@ -33,6 +34,7 @@ type RowActions = {
   afterProcess?: (key: string) => JSX.Element
   onInspectBackgroundCommand?: (notice: RuntimeNoticeInfo, trigger: HTMLButtonElement) => void
   revealTurnKey?: string
+  turnExpanded?: boolean
 }
 
 type ReasoningPart = Extract<ProcessPart, { kind: "reasoning" }>
@@ -55,7 +57,32 @@ function DisclosurePanel(props: ComponentProps<"div"> & { expanded: boolean; tri
   )
 }
 
-function Reasoning(props: { part: ReasoningPart; rowKey: string; disclosure: HistoryDisclosure }) {
+// Mount only while every enclosing disclosure is open. A new occurrence
+// gets a fresh request even if the UI reuses the same process row.
+function SavedReasoning(props: { sessionId: string; reference: string }) {
+  const text = createUiText()
+  const [attempt, retry] = createSignal(0)
+  const [content, setContent] = createSignal<string | null>()
+  createEffect(attempt, () => {
+    const controller = new AbortController()
+    const { signal } = controller
+    setContent(undefined)
+    void agentClient.getHistoryReasoning(props.sessionId, props.reference, signal).then(
+      (value) => { if (!signal.aborted) setContent(value) },
+      () => { if (!signal.aborted) setContent(null) },
+    )
+    return () => controller.abort()
+  })
+  return (
+    <Show when={content() !== null} fallback={
+      <button type="button" class="underline" onClick={() => retry((n) => n + 1)}>{text("retry_b8784c8d")}</button>
+    }>
+      {content() ?? text("loading_4927a53b")}
+    </Show>
+  )
+}
+
+function Reasoning(props: { part: ReasoningPart; rowKey: string; disclosure: HistoryDisclosure; visible: boolean }) {
   const text = createUiText()
   const id = createUniqueId()
   const open = () => props.disclosure.isOpen(props.rowKey)
@@ -73,7 +100,9 @@ function Reasoning(props: { part: ReasoningPart; rowKey: string; disclosure: His
       <DisclosurePanel expanded={open()} trigger={() => trigger}>
         <div id={id} tabindex={open() ? 0 : -1} role="region" aria-label={text("reasoning_a62acb18")}
           class="mb-1.5 mt-1 max-h-32 overflow-y-auto overscroll-contain whitespace-pre-wrap border-l-2 border-border pl-2.5 text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
-          {props.part.text}
+          <Show when={props.visible && open() && props.part.deferred?.reference} keyed fallback={props.part.text}>
+            {(reference) => <SavedReasoning sessionId={props.part.deferred!.sessionId} reference={reference} />}
+          </Show>
         </div>
       </DisclosurePanel>
     </div>
@@ -221,7 +250,7 @@ function Process(props: RowActions & { item: ProcessItem; live?: boolean; deferD
                   return (
                     <Switch>
                       <Match when={reasoning()}>{(thought) => (
-                        <Reasoning part={thought()} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
+                        <Reasoning part={thought()} visible={open() && props.turnExpanded !== false} rowKey={`${props.item.key}:reasoning:${index}`} disclosure={props.disclosure} />
                       )}</Match>
                       <Match when={toolDetails()}>{(tools) => (
                         <div data-expansion-key={`tools-${tools().items[0]?.id}`}>
@@ -300,7 +329,7 @@ function FoldedTurn(props: RowActions & { item: TurnCollapseItem }) {
       <DisclosurePanel id={contentId} expanded={open()} trigger={() => trigger} class="turn-collapse-content">
         <Show when={hasOpened()}>
           <div class="flex flex-col gap-2 pt-1">
-            <For each={detailRows()} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} deferProcessDetails />}</For>
+            <For each={detailRows()} keyed={renderItemKey}>{(item) => <RenderHistoryRow {...props} item={item()} turnExpanded={open()} deferProcessDetails />}</For>
           </div>
         </Show>
       </DisclosurePanel>
@@ -327,6 +356,11 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
     {(item) => <MessageActions controller={props.messageActions!} target={item()} sideChat={source()} />}
   </Show>
   const runtimeNotice = createMemo(() => messageRuntimeNotice(props.item.m))
+  const outputTruncated = () => {
+    const message = props.item.m
+    return message.role === "assistant" && message.type === "text"
+      && message.metadata?.output_truncated === true && !runtimeNotice()
+  }
   const noticeTitle = () => {
     const summary = runtimeNotice()?.summary
     return summary?.name ?? text(summary?.kind === "test" ? "background_command_test_title"
@@ -387,6 +421,12 @@ function MessageRow(props: RowActions & { item: Extract<RenderItem, { kind: "msg
           </div>
           <Show when={turnTokenCount(props.item.totalTokens, text)}>
             {(detail) => <div data-turn-stats="" class="mt-1 px-3.5 text-xs text-muted-foreground tabular-nums">{detail()}</div>}
+          </Show>
+          <Show when={outputTruncated()}>
+            <p role="note" class="col-span-2 mt-1 flex items-start gap-1.5 px-3.5 text-sm text-muted-foreground">
+              <Info aria-hidden="true" class="mt-0.5 size-4 shrink-0" />
+              {text("reply_output_limit")}
+            </p>
           </Show>
           <Show when={props.resultWorkspace !== undefined && props.item.resultSources}>{(sources) =>
             <Loading fallback={<span data-results-fallback="" />}>

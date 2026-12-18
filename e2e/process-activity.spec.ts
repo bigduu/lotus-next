@@ -661,6 +661,94 @@ for (const reducedMotion of [false, true]) {
   })
 }
 
+test("history fetches only the expanded reasoning and releases it on collapse", async ({ page }, testInfo) => {
+  const first = "1." + "a".repeat(43)
+  const last = "3." + "b".repeat(43)
+  const history = [
+    { id: "question", role: "user", content: "Inspect both records.", created_at: at },
+    { id: "reused", role: "assistant", content: "", created_at: at,
+      tool_calls: [{ id: "read-1", type: "function", function: { name: "Read", arguments: "{}" } }] },
+    { id: "result", role: "tool", tool_call_id: "read-1", content: "ok", created_at: at },
+    { id: "reused", role: "assistant", content: "Inspection complete.", phase: "final_answer", created_at: at },
+  ]
+  const observation = await openProcessFixture(page, history, true)
+  const reads: string[] = []
+  await page.route(`**/api/v1/history/${sessionId}`, async (route) => {
+    expect(route.request().headers().prefer).toBe("bamboo-reasoning=defer")
+    await route.fulfill({ json: {
+      session_id: sessionId, messages: history, history_start_index: 0, next_before_message_id: null,
+      truncated: false, is_delta: false, total_message_count: history.length, reasoning_refs: { 1: first, 3: last },
+    } })
+  })
+  await page.route(`**/api/v1/sessions/${sessionId}/history/reasoning/*`, async (route) => {
+    const reference = new URL(route.request().url()).pathname.split("/").at(-1)!
+    reads.push(reference)
+    const response = reads.length === 1 ? { reference: last, reasoning: "Wrong occurrence" }
+      : { reference, reasoning: reference === first ? "Inspect the first record." : "Review the result." }
+    await route.fulfill({ json: response })
+  })
+  await page.goto(standaloneScenario.entryUrl)
+  const transcript = page.locator("[data-message-list-content]").first()
+  const turn = transcript.locator("[data-turn-toggle]")
+  await turn.click()
+  const process = transcript.locator("[data-process-toggle]")
+  await process.click()
+  const toggles = transcript.locator("[data-reasoning-toggle]")
+  await expect(toggles).toHaveCount(2)
+  expect(reads).toEqual([])
+  await toggles.first().click()
+  const firstRegion = page.locator(`[id="${await toggles.first().getAttribute("aria-controls")}"]`)
+  await firstRegion.getByRole("button", { name: "重试" }).click()
+  await expect(firstRegion).toHaveText("Inspect the first record.")
+  await expect(transcript).not.toContainText("Wrong occurrence")
+  expect(reads).toEqual([first, first])
+  await toggles.first().click()
+  await expect(firstRegion).toBeEmpty()
+  await toggles.last().click()
+  await expect(transcript.getByText("Review the result.", { exact: true })).toBeVisible()
+  expect(reads).toEqual([first, first, last])
+  await testInfo.attach("Selected reasoning", { body: await page.screenshot({ animations: "disabled", scale: "css" }), contentType: "image/png" })
+  await turn.click()
+  await expect(transcript).not.toContainText("Review the result.")
+  await page.reload()
+  await expect(transcript.getByText("Inspection complete.", { exact: true })).toBeVisible()
+  expect(reads).toHaveLength(3)
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.consoleErrors).toEqual([])
+})
+
+test("output limit notice stays on the partial answer after reload and out of copied text", async ({ page, context }, testInfo) => {
+  const partial = "第一步是打开文件，然后"
+  const history = [
+    { id: "question", role: "user", content: "怎么查看日志？", created_at: at },
+    { id: "partial", role: "assistant", phase: "final_answer", content: partial, created_at: at,
+      metadata: { output_truncated: true, turn_stats: { completed_at: at, total_tokens: 320 } } },
+    { id: "followup", role: "user", content: "继续", created_at: at },
+    { id: "complete", role: "assistant", phase: "final_answer", content: "搜索错误信息。", created_at: at,
+      metadata: { output_truncated: "false" } },
+  ]
+  const observation = await openProcessFixture(page, history, true)
+  await page.goto(standaloneScenario.entryUrl)
+  const row = page.locator('[data-message-row="partial"]')
+  const check = async () => {
+    await expect(row.getByRole("note")).toHaveText("回答已达到输出上限，可能不完整。你可以让助手继续。")
+    await expect(row.getByRole("note")).toBeVisible()
+    await expect(page.locator('[data-message-row="complete"] [role="note"]')).toHaveCount(0)
+    await expect(row.locator("[data-turn-stats]")).toHaveText("320 个 token")
+  }
+  await check()
+  if (testInfo.project.name === "desktop-chromium") {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: standaloneScenario.origin })
+    await row.getByRole("button", { name: "复制", exact: true }).press("Enter")
+    await expect.poll(() => page.evaluate("navigator.clipboard.readText()")).toBe(partial)
+  }
+  await page.reload()
+  await check()
+  expect(observation.pageErrors).toEqual([])
+  expect(observation.consoleErrors).toEqual([])
+  await testInfo.attach("Output limit notice", { body: await page.screenshot(), contentType: "image/png" })
+})
+
 test("user-to-final duration and tokens stay with the completed turn after reload", async ({ page }, testInfo) => {
   const history = [
     { id: "old-user", role: "user", content: "Earlier request", created_at: at },
