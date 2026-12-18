@@ -1,6 +1,7 @@
 import { render, type JSX } from "@solidjs/web"
 import { createSignal, flush } from "solid-js"
 import { afterEach, expect, it, vi } from "vitest"
+import { agentClient } from "@services/chat/AgentService"
 import { RenderHistoryRow } from "./HistoryRow"
 
 vi.mock("@lucide/solid", () => {
@@ -12,10 +13,10 @@ vi.mock("@lucide/solid", () => {
 let cleanup: (() => void) | undefined
 afterEach(() => { cleanup?.() })
 
-function mount(text: string, live = false) {
+function mount(text: string, live = false, reference?: string) {
   vi.stubGlobal("matchMedia", () => ({ matches: true }))
   const host = document.body.appendChild(document.createElement("div"))
-  const [row, setRow] = createSignal({ text, live })
+  const [row, setRow] = createSignal({ text, live, reference })
   const dispose = render(() => {
     const [expanded, setExpanded] = createSignal(new Set<string>())
     const disclosure = {
@@ -28,7 +29,7 @@ function mount(text: string, live = false) {
     }
     return <RenderHistoryRow item={{
       kind: "process", key: "reasoning", active: row().live, thinking: row().live,
-      parts: [{ kind: "reasoning", text: row().text }],
+      parts: [{ kind: "reasoning", text: row().text, deferred: row().reference ? { sessionId: "s", reference: row().reference! } : undefined }],
     }} live={row().live} disclosure={disclosure} theme="light" onOpenLink={() => {}} onPreviewImage={() => {}} />
   }, host)
   cleanup = () => { dispose(); host.remove() }
@@ -40,7 +41,7 @@ function mount(text: string, live = false) {
   const panel = () => region().closest<HTMLElement>('[data-disclosure-panel]')!
   return {
     host, button, panel, click, region,
-    update: (value: string, live = row().live) => { setRow({ text: value, live }); flush() },
+    update: (value: string, live = row().live, reference?: string) => { setRow({ text: value, live, reference }); flush() },
   }
 }
 
@@ -104,4 +105,31 @@ it("keeps the same panel and control relationship through rapid reversals", () =
   expect(view.region()).toBe(region)
   expect(panel.getAttribute("data-state")).toBe("open")
   expect(panel.hasAttribute("inert")).toBe(false)
+})
+
+it("cancels pending reads when a saved occurrence is replaced or collapsed", async () => {
+  const pending: Array<(value: string) => void> = []
+  const read = vi.spyOn(agentClient, "getHistoryReasoning")
+    .mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+  try {
+    const view = mount("", false, "old")
+    expect(read).not.toHaveBeenCalled()
+    view.click(view.button())
+    expect(read).toHaveBeenCalledWith("s", "old", expect.anything())
+    view.update("", false, "new")
+    expect(read.mock.calls[0][2].aborted).toBe(true)
+    expect(read).toHaveBeenLastCalledWith("s", "new", expect.anything())
+    pending[0]("obsolete")
+    await Promise.resolve()
+    flush()
+    expect(view.region().textContent).not.toContain("obsolete")
+    view.click(view.host.querySelector("[data-process-toggle]")!)
+    expect(read.mock.calls[1][2].aborted).toBe(true)
+    pending[1]("hidden")
+    await Promise.resolve()
+    flush()
+    expect(view.host.textContent).not.toContain("hidden")
+  } finally {
+    read.mockRestore()
+  }
 })

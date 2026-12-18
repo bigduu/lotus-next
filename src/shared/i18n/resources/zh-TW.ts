@@ -7,6 +7,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ui: {
     ...zhCnTranslation.ui,
     "sessions_with_existing_summaries_are_not_converted_auto_d1b0f8c0": "Bamboo 會先檢查原始記錄。若舊摘要關聯的訊息數量與記錄不符，Bamboo 會保留已有摘要，後續訊息使用原文檢索視窗。",
+    "reasoning_a62acb18": "思考過程",
+    "loading_4927a53b": "載入中…",
     "reply_output_limit": "回覆已達輸出上限，內容可能不完整。你可以請助理繼續。",
     "plugin_npm_source": "外掛下載來源",
     "plugin_npm_auto": "自動測速",
