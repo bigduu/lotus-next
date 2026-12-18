@@ -9,6 +9,8 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "cache_diag_title": "Diagnostic du cache",
     "cache_diag_recent": "Part en cache des {{total}} derniers appels",
     "cache_diag_share": "Part des entrées lues en cache",
+    "cache_diag_previous": "Appel précédent",
+    "cache_diag_next": "Appel suivant",
     "cache_diag_first": "Première observation",
     "cache_diag_route": "Modèle ou fournisseur modifié",
     "cache_diag_epoch": "Contexte réinitialisé",

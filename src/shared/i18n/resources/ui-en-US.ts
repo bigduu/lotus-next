@@ -3,6 +3,8 @@ export const uiEnUs = {
   "cache_diag_title": "Cache diagnostics",
   "cache_diag_recent": "Last {{total}} calls · input read from cache",
   "cache_diag_share": "Share of input read from cache",
+  "cache_diag_previous": "Previous call",
+  "cache_diag_next": "Next call",
   "cache_diag_first": "First observation",
   "cache_diag_route": "Model or provider changed",
   "cache_diag_epoch": "Context reset",

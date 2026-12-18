@@ -3,6 +3,8 @@ export const uiZhCn = {
   "cache_diag_title": "缓存诊断",
   "cache_diag_recent": "最近 {{total}} 次调用 · 缓存读取占比",
   "cache_diag_share": "输入中从缓存读取的比例",
+  "cache_diag_previous": "上一次调用",
+  "cache_diag_next": "下一次调用",
   "cache_diag_first": "首次观测",
   "cache_diag_route": "模型或服务商变更",
   "cache_diag_epoch": "上下文重置",

@@ -9,6 +9,8 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "cache_diag_title": "कैश निदान",
     "cache_diag_recent": "पिछले {{total}} कॉल में कैश से पढ़ा गया हिस्सा",
     "cache_diag_share": "कैश से पढ़े गए इनपुट का अनुपात",
+    "cache_diag_previous": "पिछली कॉल",
+    "cache_diag_next": "अगली कॉल",
     "cache_diag_first": "पहला अवलोकन",
     "cache_diag_route": "मॉडल या प्रदाता बदला",
     "cache_diag_epoch": "संदर्भ रीसेट",

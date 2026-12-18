@@ -9,6 +9,8 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "cache_diag_title": "快取診斷",
     "cache_diag_recent": "最近 {{total}} 次呼叫 · 快取讀取占比",
     "cache_diag_share": "輸入中從快取讀取的比例",
+    "cache_diag_previous": "上一次呼叫",
+    "cache_diag_next": "下一次呼叫",
     "cache_diag_first": "首次觀測",
     "cache_diag_route": "模型或服務商變更",
     "cache_diag_epoch": "上下文重設",

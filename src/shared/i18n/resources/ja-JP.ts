@@ -9,6 +9,8 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "cache_diag_title": "キャッシュ診断",
     "cache_diag_recent": "直近 {{total}} 回のキャッシュ読取率",
     "cache_diag_share": "入力のキャッシュ読取率",
+    "cache_diag_previous": "前の呼び出し",
+    "cache_diag_next": "次の呼び出し",
     "cache_diag_first": "初回観測",
     "cache_diag_route": "モデルまたはプロバイダー変更",
     "cache_diag_epoch": "コンテキストリセット",

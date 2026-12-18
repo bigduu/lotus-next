@@ -127,24 +127,43 @@
 .usage-exact summary:hover { color: var(--foreground); }
 
 .cache-body { min-width: 0; overflow-wrap: anywhere; }
-.cache-calls { max-height: 13.75rem; overflow-y: auto; overscroll-behavior: contain; }
-.cache-call {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: .375rem .625rem;
-  align-items: baseline;
-  width: 100%;
-  padding: .5rem;
-  border-radius: .5rem;
-  cursor: pointer;
-  text-align: start;
+.cache-body [data-band="zero"] { --segment: #ea7972; }
+.cache-body [data-band="low"] { --segment: #e7a544; }
+.cache-body [data-band="medium"] { --segment: #5a9ded; }
+.cache-body [data-band="high"] { --segment: #30b88c; }
+.cache-body [data-band="unknown"] {
+  --segment: repeating-linear-gradient(135deg, var(--muted-foreground) 0 2px, var(--muted) 2px 4px);
 }
-.cache-call:hover, .cache-call:focus-visible { background: var(--accent); }
-.cache-call[aria-pressed=true] { background: color-mix(in oklab, var(--primary) 10%, var(--background)); }
-.cache-call[aria-pressed=true] .cache-event { font-weight: 600; }
-.cache-call time { color: var(--muted-foreground); }
-.cache-meter { grid-column: 1 / -1; height: .25rem; border-radius: .25rem; overflow: hidden; background: var(--border); }
-.cache-meter[data-known=false] { background: none; border-bottom: 1px dashed var(--muted-foreground); }
-.cache-meter > span { display: block; height: 100%; background: var(--primary); }
+.cache-calls { display: flex; flex: 1; min-width: 0; }
+.cache-call {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 2rem;
+  position: relative;
+  cursor: pointer;
+}
+.cache-call::before, .cache-legend span::before {
+  content: "";
+  display: block;
+  background: var(--segment);
+}
+.cache-call::before { height: .875rem; border-inline-end: 1px solid var(--background); }
+.cache-call:first-child::before { border-radius: .375rem 0 0 .375rem; }
+.cache-call:last-child::before { border-radius: 0 .375rem .375rem 0; border: 0; }
+.cache-call:only-child::before { border-radius: .375rem; }
+.cache-call:is(:hover, :focus-visible)::before { height: 1.125rem; }
+.cache-call[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  margin-inline: auto;
+  width: .5rem;
+  height: .3125rem;
+  background: var(--foreground);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+.cache-legend { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem .75rem; margin-top: .25rem; font-size: .6875rem; }
+.cache-legend span { display: inline-flex; align-items: center; gap: .25rem; }
+.cache-legend span::before { width: .5rem; height: .5rem; border-radius: .125rem; }
 .cache-details { margin-block: .625rem; padding: .625rem .5rem; border-block: var(--inspector-line); }
 .cache-details > div { font-size: .75rem; }

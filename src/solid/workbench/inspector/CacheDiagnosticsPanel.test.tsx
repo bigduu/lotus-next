@@ -86,3 +86,29 @@ it("checks counters and encodes session IDs", async () => {
   expect(request.mock.calls[0]?.[0]).toContain(encodeURIComponent("会 话"))
   expect(response?.calls[0]).toMatchObject({ read: null, creation: null, write: null, read_drop: null })
 })
+
+it("maps calls in order to a single strip with separate zero and unknown states", async () => {
+  const reads = [null, 0, 1, 49, 50, 79, 80, 100]
+  vi.spyOn(apiClient, "getOnce").mockResolvedValueOnce({ ...page, calls: reads.map(read => ({ ...call, read })) })
+  mount().toggle(true)
+  await shows("缓存读取100")
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>(".cache-call")]
+  expect(buttons.map(button => button.dataset.band)).toEqual(["unknown", "zero", "low", "low", "medium", "medium", "high", "high"])
+  expect(buttons.at(-1)?.getAttribute("aria-pressed")).toBe("true")
+  buttons[0]!.click()
+  await shows("缓存读取—")
+  expect(host.querySelector<HTMLButtonElement>('[aria-label="上一次调用"]')?.disabled).toBe(true)
+  host.querySelector<HTMLButtonElement>('[aria-label="下一次调用"]')!.click()
+  await shows("缓存读取0")
+  expect(host.querySelector(".cache-details b")?.textContent).toBe("0%")
+})
+
+it("keeps displayed shares on the same side of a color threshold after rounding", async () => {
+  vi.spyOn(apiClient, "getOnce").mockResolvedValueOnce({
+    ...page, calls: [1, 4999, 7999, 9999].map(read => ({ ...call, input: 10000, read })),
+  })
+  mount().toggle(true)
+  await shows("缓存读取9,999")
+  const labels = [...host.querySelectorAll<HTMLButtonElement>(".cache-call")].map(button => button.title.split(" · ").at(-1))
+  expect(labels).toEqual(["<0.1%", "<50%", "<80%", "<100%"])
+})

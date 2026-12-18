@@ -1,4 +1,4 @@
-import { Database, RefreshCw } from "@lucide/solid"
+import { ChevronLeft, ChevronRight, Database, RefreshCw } from "@lucide/solid"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { getCacheDiagnostics, type CacheCall, type CacheDiagnostics, type CacheEvent, type CacheReset, type CacheSection } from "@services/metrics/cacheDiagnostics"
 import { createUiLocale, createUiText } from "../../shell/uiText"
@@ -76,10 +76,27 @@ function RecentCalls(props: { page: CacheDiagnostics }) {
   const format = createMemo(() => new Intl.NumberFormat(locale()))
   const percent = createMemo(() => new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 }))
   const clock = createMemo(() => new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }))
-  const calls = createMemo(() => [...props.page.calls].reverse())
-  const [selected, select] = createSignal(0)
+  // The API returns calls in completion order, oldest on the left.
+  const calls = props.page.calls
+  const last = calls.length - 1
+  const [selected, select] = createSignal(last)
   const show = (n: number | null) => n === null ? "—" : format().format(n)
   const fraction = (c: CacheCall) => c.input && c.read !== null ? c.read / c.input : null
+  const ratio = (share: number | null) => {
+    if (share === null) return "—"
+    if (share > 0 && share < 0.001) return "<" + percent().format(0.001)
+    // Avoid rounding a nonzero read to zero or into the next color band.
+    for (const boundary of [0.5, 0.8, 1]) {
+      if (share < boundary && percent().format(share) === percent().format(boundary)) return "<" + percent().format(boundary)
+    }
+    return percent().format(share)
+  }
+  const band = (share: number | null) => {
+    if (share === null) return "unknown"
+    if (share === 0) return "zero"
+    if (share < 0.5) return "low"
+    return share < 0.8 ? "medium" : "high"
+  }
   const reason = (c: CacheCall) => {
     if (c.status !== "success") return text(c.status === "error" ? "failed_28384d7a" : "workflow_run_status_cancelled")
     if (c.reset && Object.hasOwn(resets, c.reset)) return text(resets[c.reset])
@@ -87,20 +104,44 @@ function RecentCalls(props: { page: CacheDiagnostics }) {
     return text(Object.hasOwn(events, c.transition) ? events[c.transition] : "cache_diag_unknown")
   }
   return <>
-    <div class="cache-calls tabular-nums" role="group" aria-label={text("cache_diag_share")}>
-      <For each={calls()}>{(item, index) => {
-        const share = () => fraction(item)
-        return <button type="button" class="cache-call" aria-pressed={selected() === index() ? "true" : "false"} onClick={() => select(index())}>
-          <time datetime={item.ended_at}>{clock().format(Date.parse(item.ended_at))}</time>
-          <span class="cache-event">{reason(item)}</span>
-          <b>{share() === null ? "—" : percent().format(share()!)}</b>
-          <span class="cache-meter" aria-hidden="true" data-known={share() !== null}><span style={{ width: String(100 * (share() ?? 0)) + "%" }} /></span>
-        </button>
-      }}</For>
+    <div class="flex items-center gap-1">
+      <Button size="icon" variant="ghost" class="size-8" disabled={selected() === 0}
+        aria-label={text("cache_diag_previous")} onClick={() => select(selected() - 1)}><ChevronLeft aria-hidden="true" /></Button>
+      <div class="cache-calls" role="group" aria-label={text("cache_diag_share")}>
+        <For each={calls}>{(item, index) => {
+          const share = fraction(item)
+          const label = () => `#${index() + 1} · ${clock().format(Date.parse(item.ended_at))} · ${reason(item)} · ${ratio(share)}`
+          return <button type="button" class="cache-call" data-band={band(share)} title={label()} aria-label={label()}
+            aria-pressed={selected() === index() ? "true" : "false"} tabindex={selected() === index() ? 0 : -1}
+            onClick={() => select(index())} onKeyDown={event => {
+              const target = event.key === "ArrowLeft" ? index() - 1 : event.key === "ArrowRight" ? index() + 1
+                : event.key === "Home" ? 0 : event.key === "End" ? last : null
+              if (target === null) return
+              event.preventDefault()
+              if (target < 0 || target > last) return
+              select(target)
+              event.currentTarget.parentElement?.querySelectorAll("button")[target]?.focus()
+            }} />
+        }}</For>
+      </div>
+      <Button size="icon" variant="ghost" class="size-8" disabled={selected() === last}
+        aria-label={text("cache_diag_next")} onClick={() => select(selected() + 1)}><ChevronRight aria-hidden="true" /></Button>
     </div>
-    <Show when={calls()[selected()]}>{call => (
+    <div class="cache-legend text-muted-foreground">
+      <span data-band="zero">{ratio(0)}</span>
+      <span data-band="low">&gt;{ratio(0)}</span>
+      <span data-band="medium">≥{ratio(0.5)}</span>
+      <span data-band="high">≥{ratio(0.8)}</span>
+      <span data-band="unknown">{text("cache_diag_unknown")}</span>
+    </div>
+    <Show when={calls[selected()]}>{call => (
       <div class="cache-details">
-        <p class="mb-1.5 font-medium">{clock().format(Date.parse(call().ended_at))} · {reason(call())}</p>
+        <p class="mb-1.5 flex items-baseline gap-2 font-medium tabular-nums" aria-live="polite">
+          <span class="text-muted-foreground">#{selected() + 1}</span>
+          <time datetime={call().ended_at}>{clock().format(Date.parse(call().ended_at))}</time>
+          <span>{reason(call())}</span>
+          <b class="ms-auto">{ratio(fraction(call()))}</b>
+        </p>
         <Show when={call().first_changed_section}>{section => (
           <InspectorRow label={text("cache_diag_section")} value={text(Object.hasOwn(sections, section()) ? sections[section()] : "cache_diag_unknown")} />
         )}</Show>
