@@ -3,6 +3,7 @@ import { createMemo, createSignal, createUniqueId, For, Show } from "solid-js"
 import type { JSX } from "@solidjs/web"
 import type { DiscussionBinding } from "@services/discussions"
 import type { ChatItem } from "@shared/types/chatMessages"
+import { cn } from "@/lib/utils"
 import { SearchablePicker } from "../ui/searchable-picker"
 import { createUiText } from "./uiText"
 
@@ -58,7 +59,7 @@ export function DiscussionLinks(props: {
     <div class="min-w-0">
       <div class="flex min-w-0 items-center">
         <button type="button" data-discussion-links-toggle={props.room.group_id}
-          class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+          class="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
           aria-label={text("discussion_links_toggle", { v0: props.room.title })}
           aria-expanded={expanded() ? "true" : "false"} aria-controls={listId} disabled={props.disabled}
           onClick={() => setExpanded(!expanded())}>
@@ -70,21 +71,22 @@ export function DiscussionLinks(props: {
       </div>
       <div id={listId} hidden={!expanded()}>
         <Show when={expanded()}>
-          <div data-discussion-links={props.room.group_id} class="mb-1 ms-3.5 min-w-0 border-s border-sidebar-border ps-2">
+          <div data-discussion-links={props.room.group_id} class="mb-1 ml-2 min-w-0 border-l border-border pl-2">
             <p class="px-2 py-1 text-xs text-muted-foreground">
               {summary()}
             </p>
             <For each={preview()} keyed={entry => entry.value}>{entry =>
               <button type="button" data-linked-session={entry().id} title={entry().label}
                 disabled={props.disabled} aria-current={entry().id === props.current ? "page" : undefined}
-                class="block w-full min-w-0 truncate rounded-md px-2 py-1.5 text-start text-sm hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent"
+                class={cn("block w-full min-w-0 truncate rounded-md px-2 py-1.5 text-left text-sm hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                  entry().id === props.current && "bg-sidebar-accent")}
                 onClick={() => select(entry().value)}>{entry().label}</button>
             }</For>
             <Show when={links().length > previewSize}>
               <SearchablePicker label={allLabel()} selectedLabel={allLabel()}
                 searchLabel={text("search_sessions_feb95554")} options={links()} disabled={props.disabled}
                 value={links().find(link => link.id === props.current)?.value ?? ""} onSelect={select}
-                triggerClass="flex w-full min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-start text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring" />
+                triggerClass="flex w-full min-w-0 items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring" />
             </Show>
           </div>
         </Show>
