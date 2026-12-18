@@ -576,6 +576,27 @@ it("matches output notices by occurrence and keeps a longer answer's own marker"
   expect(chat().messages[1]).toMatchObject({ content: answer.content });
 });
 
+it("matches stable unpaged duplicate answers by position when only the first notice changes", async () => {
+  const { actions, chat } = harness();
+  const answer = { ...message("repeat"), role: "assistant" as const };
+  const marked = { ...answer, metadata: { output_truncated: true } };
+  const saved = { session_id: id, messages: [marked, answer], is_delta: false, total_message_count: 2 };
+  vi.spyOn(agentClient, "getHistory")
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce({ ...saved, messages: [answer, answer] });
+  await actions.loadChatHistory(id, { throwOnError: true });
+  const first = chat().messages[0];
+  expect(first).toMatchObject({ metadata: { output_truncated: true } });
+  expect(first.historyIndex).toBeUndefined();
+
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(chat().messages[0]).toBe(first);
+  await actions.loadChatHistory(id, { mode: "monotonic", throwOnError: true });
+  expect(chat().messages[0]).not.toHaveProperty("metadata.output_truncated");
+  expect(chat().messages[1]).not.toHaveProperty("metadata.output_truncated");
+});
+
 it("replaces inline reasoning and refreshes its reference when the answer stays unchanged", async () => {
   const { actions, chat } = harness();
   const answer = { ...message("answer"), role: "assistant" as const };
