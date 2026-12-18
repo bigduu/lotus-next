@@ -257,3 +257,38 @@ test("a matching policy after a lost source save response confirms it and clears
   await expect(panel.getByRole("button", { name: "恢复未保存的网址", exact: true })).toHaveCount(0)
   expect(posts).toHaveLength(1)
 })
+
+for (const mismatch of ["changed publisher key", "unchanged revision"] as const) {
+  test(`a matching URL remains unconfirmed with ${mismatch}`, async ({ page }) => {
+    const { policy, posts, controls } = await fixture(page, false)
+    const panel = page.getByRole("region", { name: "插件下载源" })
+    const url = panel.getByRole("textbox")
+    const restore = panel.getByRole("button", { name: "恢复未保存的网址", exact: true })
+    await panel.getByRole("combobox").selectOption("custom")
+    await url.fill(attemptedRegistry)
+    policy.npm_source = { source: "custom", registry: normalizedRegistry }
+    if (mismatch === "changed publisher key") {
+      controls.conflict = true
+      policy.expected_revision += 1
+      policy.publishers[0]!.key.public_key = "ab".repeat(32)
+    } else {
+      controls.unapplied = true
+    }
+    await panel.getByRole("button", { name: "保存", exact: true }).click()
+    const alert = page.getByRole("alert").filter({ hasText: /策略在确认后已变化|未能确认下载源已保存/ })
+    await expect(alert).toBeVisible()
+    await expect(url).toHaveValue(normalizedRegistry)
+    await expect(panel.getByRole("status")).toBeEmpty()
+    await expect(restore).toBeVisible()
+    if (mismatch === "changed publisher key") {
+      await restore.click()
+      await expect(url).toHaveValue(attemptedRegistry)
+    } else {
+      policy.expected_revision += 1
+      await alert.locator("..").getByRole("button").click()
+      await expect(alert).toHaveCount(0)
+      await expect(restore).toHaveCount(0)
+    }
+    expect(posts).toHaveLength(1)
+  })
+}

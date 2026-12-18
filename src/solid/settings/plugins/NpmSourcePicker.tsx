@@ -17,7 +17,7 @@ interface Props {
   current: NpmSource
   disabled: boolean
   recoverableRegistry?: string
-  onSave: (next: NpmSource, rawRegistry?: string) => Promise<void>
+  onSave: (next: NpmSource, rawRegistry?: string) => Promise<boolean>
 }
 
 export function NpmSourcePicker(props: Props) {
@@ -40,8 +40,8 @@ export function NpmSourcePicker(props: Props) {
       setSaving(true)
       setSaved(undefined)
       try {
-        await props.onSave(next, next.source === "custom" ? registry() : undefined)
-        if (alive && sameNpmSource(next, props.current)) setSaved(next)
+        const confirmed = await props.onSave(next, next.source === "custom" ? registry() : undefined)
+        if (alive && confirmed && sameNpmSource(next, props.current)) setSaved(next)
       } finally {
         if (alive) {
           setSaving(false)
