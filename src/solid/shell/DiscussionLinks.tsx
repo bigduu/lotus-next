@@ -30,6 +30,19 @@ export function DiscussionLinks(props: {
       return [{ id: chat.id, value: JSON.stringify([chat.id, link.session_birth]), label: chat.title || text("new_session_c57c30bc") }]
     })
   })
+  // Keep existing shortcuts in place while expanded, even when a member is prepended.
+  const preview = createMemo<ReturnType<typeof links>>(previous => {
+    const available = new Map(links().map(link => [link.value, link]))
+    const kept = []
+    for (const item of previous ?? []) {
+      const current = available.get(item.value)
+      if (current) {
+        kept.push(current)
+        available.delete(item.value)
+      }
+    }
+    return [...kept, ...available.values()].slice(0, previewSize)
+  })
   const summary = () => {
     const count = links().length
     if (count) return text("discussion_links_count", { count })
@@ -61,7 +74,7 @@ export function DiscussionLinks(props: {
             <p class="px-2 py-1 text-xs text-muted-foreground">
               {summary()}
             </p>
-            <For each={links().slice(0, previewSize)} keyed={entry => entry.value}>{entry =>
+            <For each={preview()} keyed={entry => entry.value}>{entry =>
               <button type="button" data-linked-session={entry().id} title={entry().label}
                 disabled={props.disabled} aria-current={entry().id === props.current ? "page" : undefined}
                 class="block w-full min-w-0 truncate rounded-md px-2 py-1.5 text-start text-sm hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring aria-[current=page]:bg-sidebar-accent"

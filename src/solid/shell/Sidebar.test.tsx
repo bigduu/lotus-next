@@ -652,14 +652,14 @@ describe("Sidebar project grouping", () => {
     })
     const onSelect = vi.fn()
     const child = chat("unlinked-child", 5, { kind: "child", createdAtExact: birth })
-    const display = (size: number) => render({ chats: [...chats, child], width: 220, discussions: {
-      bindings: [room("Large", links.slice(0, size)), room("One", [links[1], links[1],
+    const display = (members: typeof links) => render({ chats: [...chats, child], width: 220, discussions: {
+      bindings: [room("Large", members), room("One", [links[1], links[1],
         { ...links[2], session_birth: "old" }, { ...links[3], session_id: "missing" },
         { ...links[4], session_id: child.id }]),
         room("Empty", []), room("Unavailable", [{ ...links[0], session_birth: "old" }])],
       selected: null, onSelect, onCreate: vi.fn(),
     } })
-    display(23)
+    display(links.slice(0, 23))
     const toggle = (id: string) => container.querySelector<HTMLButtonElement>(`[data-discussion-links-toggle="${id}"]`)!
     const children = (id: string) => [...container.querySelectorAll<HTMLButtonElement>(`[data-discussion-links="${id}"] [data-linked-session]`)]
     expect(toggle("Large")?.getAttribute("aria-expanded")).toBe("false")
@@ -667,12 +667,15 @@ describe("Sidebar project grouping", () => {
     run(() => toggle("Large").click())
     expect(children("Large").map(child => child.dataset.linkedSession)).toEqual(["linked-0", "linked-1", "linked-2"])
     expect(children("Large")[0].classList.contains("truncate")).toBe(true)
-    children("Large")[1].focus()
+    children("Large")[2].focus()
     const focused = document.activeElement
-    display(24)
+    display([links[23], ...links.slice(0, 23)])
     expect(document.activeElement).toBe(focused)
     expect(toggle("Large").getAttribute("aria-expanded")).toBe("true")
     expect(container.querySelector('[data-discussion-links="Large"]')?.textContent).toContain("24")
+    expect(children("Large").map(child => child.dataset.linkedSession)).toEqual(["linked-0", "linked-1", "linked-2"])
+    display(links.slice(1))
+    expect(children("Large").map(child => child.dataset.linkedSession)).toEqual(["linked-1", "linked-2", "linked-3"])
     for (const name of ["One", "Empty", "Unavailable"]) run(() => toggle(name).click())
     expect(children("One")).toHaveLength(1)
     expect(children("Large")).toHaveLength(3)
