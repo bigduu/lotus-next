@@ -75,6 +75,7 @@ export function createConversation(auxiliary = false) {
     draftEffort = signal<OrdinaryEffort>("auto")
   const draftPermission = signal<PermissionMode>("default")
   const permission = () => (selected() ? (info()?.permission ?? null) : draftPermission())
+  const contextOpen = signal(false)
   const projectTab = signal("sessions"),
     showAutomation = signal(false),
     palette = signal(false)
@@ -278,6 +279,7 @@ export function createConversation(auxiliary = false) {
     clearStream()
     const g = ++generation
     batch(() => {
+      contextOpen.set(false)
       showAutomation.set(false)
       selected.set(sid)
       projectId.set(sid ? "" : project)
@@ -386,6 +388,20 @@ export function createConversation(auxiliary = false) {
     if (sid === selected()) enter("")
     ++listRead
     list.update((items) => items.filter((s) => s.id !== sid))
+  }
+  function afterCleanup(ids?: string[]) {
+    if (!base() || destroyed) return
+    if (ids) {
+      const gone = new Set(ids)
+      for (const sid of gone) drafts.delete(base() + "\0" + sid)
+      ++listRead
+      list.update((items) => items.filter((s) => !gone.has(s.id)))
+      if (gone.has(selected())) enter("")
+    } else if (selected()) {
+      remember()
+      enter("")
+      notice.set("清理结果待核实，请从刷新后的列表选择会话")
+    }
   }
   function setWorkspace(project: string, path: string) {
     if (busy() || connecting() || !base()) return
@@ -832,6 +848,7 @@ export function createConversation(auxiliary = false) {
     projectId,
     workspacePath,
     setWorkspace,
+    contextOpen,
     openProjects,
     projectTab,
     showAutomation,
@@ -840,6 +857,7 @@ export function createConversation(auxiliary = false) {
     skillIds,
     prompt,
     reloadSession,
+    afterCleanup,
     forgetSession,
     rename,
     pin,

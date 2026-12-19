@@ -14,7 +14,7 @@ import { focusRing } from "./theme"
 
 interface Props {
   advanced?: boolean
-  onSessionsChanged?: () => Promise<void>
+  onSessionsChanged?: (ids?: string[]) => Promise<void>
   tab: string
   base: string
   owner: boolean

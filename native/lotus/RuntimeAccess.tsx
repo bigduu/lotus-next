@@ -118,7 +118,7 @@ function passwordChange(base: string, before: Access, disable: boolean, active: 
   }
 }
 const cleanupModes = { empty: "空会话", children: "子会话", all: "全部会话" } as const
-function maintenance(base: string, notify: () => Promise<void>, allowed: () => boolean): Command {
+function maintenance(base: string, notify: (ids?: string[]) => Promise<void>, allowed: () => boolean): Command {
   return {
     id: "cleanup",
     title: "批量清理会话",
@@ -150,7 +150,7 @@ function maintenance(base: string, notify: () => Promise<void>, allowed: () => b
     },
     async apply(v) {
       ensure(allowed())
-      let count: number | undefined
+      let count: number | undefined, deleted: string[] | undefined
       try {
         const response = await post(
           base,
@@ -167,8 +167,9 @@ function maintenance(base: string, notify: () => Promise<void>, allowed: () => b
           unconfirmed,
         )
         count = response.deleted_count
+        deleted = response.deleted_session_ids as string[]
       } finally {
-        if (allowed()) await notify()
+        if (allowed()) await notify(deleted)
       }
       return "已删除 " + count + " 个会话。"
     },
@@ -178,7 +179,7 @@ export function RuntimeAccess(props: {
   base: string
   disabled: boolean
   advanced?: boolean
-  onSessionsChanged?: () => Promise<void>
+  onSessionsChanged?: (ids?: string[]) => Promise<void>
   onDirty?: (v: boolean) => void
   onWriting?: (v: boolean) => void
 }) {

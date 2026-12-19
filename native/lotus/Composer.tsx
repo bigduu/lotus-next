@@ -1,3 +1,4 @@
+import { ContextChips, DraftOptions } from "./DraftContext"
 import { ContextRing } from "./ContextRing"
 import { AttachmentStrip } from "./AttachmentStrip"
 import { fileLimit } from "./attachments"
@@ -98,6 +99,10 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
     <View class="mx-auto w-full max-w-[856px] px-3 pb-3 pt-2">
       <View testID="composer" class="rounded-2xl border border-input bg-card p-1.5 shadow-sm">
         <AttachmentStrip chat={c} />
+        <ContextChips chat={c} />
+        <If when={c.contextOpen()}>
+          <DraftOptions chat={c} close={() => c.contextOpen.set(false)} />
+        </If>
         <Input
           testID="message-input"
           pasteMaxSize={fileLimit}

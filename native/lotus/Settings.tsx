@@ -122,7 +122,7 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
   )
 }
 
-export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
+export function Settings(props: { chat: Conversation; secondary?: Conversation; initial: SettingsTab }) {
   const c = props.chat
   const tab = signal<SettingsTab>(props.initial),
     query = signal(""),
@@ -428,6 +428,18 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                   </If>
                   <If when={runtime.includes(current())}>
                     <RuntimeSettings
+                      advanced={advanced()}
+                      onSessionsChanged={async (ids) => {
+                        const origin = c.base()
+                        if (!origin) return
+                        await Promise.all(
+                          [c, props.secondary].map(async (pane) => {
+                            if (!pane || pane.base() !== origin) return
+                            pane.afterCleanup(ids)
+                            await pane.refreshList()
+                          }),
+                        )
+                      }}
                       onSaved={c.reloadSettings}
                       onWriting={writing.set}
                       supportsStateFirst={c.supportsStateFirst()}

@@ -166,6 +166,7 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
   const options = (): Choice[] => [
     { id: "search", label: "搜索会话和命令    ⌘K" },
     { id: "new", label: "新建会话    ⌘N", disabled: !c.base() || locked() },
+    { id: "context", label: "技能与提示词", disabled: !c.owner() || locked() },
     { id: "projects", label: "项目与工作区", disabled: !c.base() || locked() },
     ...(c.owner() && c.features().includes(roomFeature) ? [{ id: "discussions", label: "讨论组" }] : []),
     {
@@ -196,7 +197,7 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     exporting.set(true)
     try {
       c.notice.set("正在准备导出…")
-      const rows=await c.exportRows()
+      const rows = await c.exportRows()
       const ok = await saveTranscript(c.info()?.title || "Lotus", rows, kind, same)
       if (same()) c.notice.set(ok ? "已导出对话" : "")
     } catch (e) {
@@ -217,6 +218,9 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
         break
       case "split":
         p.toggleSplit()
+        break
+      case "context":
+        c.contextOpen.set(true)
         break
       case "projects":
         c.openProjects()

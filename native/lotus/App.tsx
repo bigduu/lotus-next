@@ -9,6 +9,7 @@ import { createConversation, type Conversation } from "./conversation"
 import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
 import { IconButton } from "./Icons"
+import { EnvironmentMenu } from "./DraftContext"
 import { WorkspaceHeader } from "./WorkspaceHeader"
 import { Navigation } from "./Navigation"
 import { SidePanel } from "./SidePanel"
@@ -38,6 +39,7 @@ function App() {
               else={<Chat chat={c} secondary={secondary} split={split} collapsed={collapsed} />}
             >
               <Settings
+                secondary={secondary}
                 chat={c}
                 initial={c.panel() === "connection" ? "system" : c.panel() === "providers" ? "providers" : "general"}
               />
@@ -174,12 +176,19 @@ function Chat(props: {
               }}
             />
           </If>
-          <IconButton
-            id="show-settings"
-            label={tr("system_settings_68ea5dd4")}
-            icon="settings"
-            onPress={() => c.openPanel("settings")}
-          />
+          <If
+            when={docked() && !!c.selected() && !!c.base()}
+            else={
+              <IconButton
+                id="show-settings"
+                label={tr("system_settings_68ea5dd4")}
+                icon="settings"
+                onPress={() => c.openPanel("settings")}
+              />
+            }
+          >
+            <EnvironmentMenu chat={c} />
+          </If>
           <If when={desktop() && !!c.selected() && c.panel() !== "session" && !split()}>
             <IconButton id="actors" label="子代理" icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
