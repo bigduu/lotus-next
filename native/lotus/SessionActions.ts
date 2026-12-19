@@ -363,7 +363,8 @@ export function sessionActions(target: Connection, active: () => boolean) {
       saved?.objective === text &&
         saved.enabled === enabled &&
         saved.config?.auto_continue_enabled === auto &&
-        saved.config?.auto_answer_enabled === autoAnswer,
+        saved.config?.auto_answer_enabled === autoAnswer &&
+        (saved.config?.post_round_evaluation_enabled === true) === (before?.config?.post_round_evaluation_enabled === true),
     )
   }
   async function configureGoal(

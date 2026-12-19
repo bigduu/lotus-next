@@ -51,11 +51,13 @@ npm run dev -- --host 127.0.0.1
 
 ### macOS 原生预览
 
-[Lotus Native](native/README.md) 使用 NSH 0.10.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native/lotus` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.10.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
+Lotus Native 使用 NSH 0.10.1 和 AppKit。客户端不依赖 Node、npm 包、前端服务器或 WebView。保留仓库中的 `native/lotus` 和 `src`，安装 [NSH 和配套的 macOS 运行库](https://github.com/longbridge/nsh/releases/tag/v0.10.1)，在 `native/lotus` 目录运行 `nsh run --target macos`。点「设置服务地址」，连接单独运行的 Bamboo。可使用 localhost、127.0.0.1 或受信任的 HTTPS 服务。登录密码和设备令牌只在内存中使用。
 
 支持流式会话、原生菜单和弹窗、图片附件、已有会话切换 Ultra、工具过程和审批、侧聊、搜索、分屏、项目、工作树、讨论和工作台。设置沿用 Lotus 的 7 个分组、18 个入口。修改提供方、权限、MCP、插件或导入配置会影响连接的服务。开启输入预测后，Bamboo 可将草稿与会话上下文发送给 Fast 模型。
 
-可用功能取决于 Bamboo 能力和当前权限。浏览器面板显示 Bamboo 主机提供的画面流。部分控件仍固定为中文。替换已有安装前请参考[验证方法与差异](native/README.md)。npm 包继续发布网页客户端。
+在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos` 验证。执行 `nsh package --target macos --sign -` 生成本地签名的预览应用。它独立于 Bodhi 安装包。npm 包继续发布网页客户端。
+
+可用功能取决于 Bamboo 和当前权限。浏览器面板显示主机画面流，不管理扩展或导入 Cookie。讨论组支持房主管理。未发送的草稿随本次应用进程保留。配置导出不包含凭据，部分控件仍固定为中文。删除会话前会重新核实身份和状态，但主机接口无法阻止并发更改。
 
 ### Solid 2 组件预览
 

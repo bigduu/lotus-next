@@ -1,4 +1,5 @@
 import { cleanup, signal, Text, View } from "nsh"
+import { pendingImports as pending } from "./PendingImports"
 import { Input } from "nsh/base"
 import { sendRequest } from "./BambooSession"
 import { Button, Modal } from "./ui"
@@ -142,7 +143,6 @@ function importForm(report: SharePreviewResponse): ImportForm {
 }
 
 // Keep only the operation id across tab changes. No share code, passphrase or credentials.
-const pending = new Map<string, string>()
 export function RuntimeImport(props: {
   base: string
   disabled: boolean

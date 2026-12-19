@@ -130,7 +130,12 @@ export function SidePanel(props: { chat: Conversation; width: number }) {
                   <Actors chat={c} />
                 </If>
                 <If when={c.inspectorTab() === "files"}>
-                  <Files chat={c} />
+                  <Each
+                    of={[JSON.stringify([c.info()?.created, c.info()?.projectId, c.info()?.workspace, c.owner()])]}
+                    key={(key) => key}
+                  >
+                    {() => <Files chat={c} />}
+                  </Each>
                 </If>
                 <If when={c.inspectorTab() === "workflows"}>
                   <WorkflowPanel chat={c} />

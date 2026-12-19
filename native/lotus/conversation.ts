@@ -1,3 +1,4 @@
+import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
 import { signIn, signOut, type SignIn } from "./Transport"
 import { imageDraft, type Attachment } from "./attachments"
@@ -102,7 +103,8 @@ export function createConversation(auxiliary = false) {
   const projectId = signal(""),
     workspacePath = signal(""),
     features = signal<string[]>([])
-  const routingStale = signal(false)
+  const routingInvalid = signal(false)
+  const routingStale = () => routingInvalid() || pendingImports.has(base())
   const owner = signal(false),
     capabilities = signal<string[]>([])
   const sideQuestion = signal(""),
@@ -648,7 +650,7 @@ export function createConversation(auxiliary = false) {
         features.set(page.features)
         supportsStateFirst.set(page.supportsStateFirst)
         groups.set(catalog)
-        routingStale.set(false)
+        routingInvalid.set(false)
         panel.set(null)
         enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
@@ -703,12 +705,12 @@ export function createConversation(auxiliary = false) {
   }
   function invalidateRouting() {
     ++defaultsRead
-    routingStale.set(true)
+    routingInvalid.set(true)
     groups.set([])
     peer()?.invalidateRouting()
   }
   function restoreRouting() {
-    routingStale.set(false)
+    routingInvalid.set(false)
     peer()?.restoreRouting()
   }
   async function reloadSettings() {

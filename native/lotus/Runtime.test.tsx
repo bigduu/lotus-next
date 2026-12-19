@@ -569,6 +569,79 @@ test("uncertain import receipts are queried by operation id without submitting t
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
 
+test("pending imports suspend model completion, side chat and both panes, including a new split", async () => {
+  const origin = base.slice(0, -8)
+  const session = {
+    id: "one",
+    kind: "root",
+    title: "核实配置",
+    activity: "idle",
+    permission_mode: "default",
+    is_running: false,
+    has_pending_question: false,
+    execution_compatibility: { execution_allowed: true },
+    root_orchestration_only: false,
+    thinking_mode: "standard",
+  }
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": origin,
+      ["lotus.session." + origin]: "one",
+      "lotus.preferences.v1": JSON.stringify({ completion: true, advanced: true }),
+    },
+    network: {
+      ...importNetwork,
+      [base + "bootstrap"]: {
+        body: {
+          schema_version: 1,
+          api: { canonical_base_path: "/api/v1" },
+          server: { product: "bamboo" },
+          auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+        },
+      },
+      [base + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [session], total: 1 } },
+      [base + "sessions/one"]: { headers: { etag: '"2"' }, body: { session } },
+      [base + "sessions/one/side-chat"]: { body: { source_generation: "g", side_chat: null } },
+      [base + "history/one"]: {
+        body: { session_id: "one", messages: [], total_message_count: 0, truncated: false, is_delta: false },
+      },
+      [origin + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
+      [base + "execute/defaults"]: { body: { provider: "local", model: "alpha" } },
+      ["POST " + sharePath + "apply"]: (r) => ({
+        body: { state: "pending", operation_id: JSON.parse(r.body!).operation_id },
+      }),
+    },
+  })
+  await app.waitUntil(() => app.enabled("id:permission"))
+  await app.press("id:settings")
+  await app.type("id:settings-search", "configuration sharing")
+  await app.press("id:tab-config-share")
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-field-choice-0")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:runtime-import-status")
+  await app.waitUntil(() => app.enabled("id:settings-back"))
+  await app.press("id:settings-back")
+  await app.waitFor("id:pending-import")
+  await app.type("id:message-input", "请勿发送")
+  await app.wait(900)
+  expect(app.requests().some((r) => r.url.endsWith("/chat/draft-completion"))).toBe(false)
+  await app.press("id:side-chat")
+  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.type("id:side-question", "请勿发送")
+  expect(app.enabled("id:side-send")).toBe(false)
+  await app.press("id:close-panel")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-split")
+  await app.waitUntil(() => app.count("id:pending-import") === 2)
+})
 const fabricPath = base + "bamboo/config/sections/cluster-fabric"
 const settingsPath = base + "bamboo/settings/"
 const localNode = {

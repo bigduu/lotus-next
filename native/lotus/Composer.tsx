@@ -104,7 +104,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
     <View class="mx-auto w-full max-w-[856px] px-3 pb-3 pt-2">
       <If when={c.routingStale()}>
         <Text testID="pending-import" class="p-2 text-sm text-muted-foreground">
-          模型配置待核实。请在配置分享中查询导入进度，或重新连接 Bamboo。
+          模型配置待核实，发送和补全已暂停。请在配置分享中查询导入进度。
         </Text>
       </If>
       <View testID="composer" class="rounded-2xl border border-input bg-card p-1.5 shadow-sm">

@@ -159,12 +159,13 @@ function Chat(props: {
     } else props.split.set(false)
   }
   const desktop = () => windowSize().width >= 768
-  const docked = () => desktop() && !collapsed() && (!split() || windowSize().width >= 1280)
+  const canDockNav = () => desktop() && (!split() || windowSize().width >= 1280)
+  const docked = () => canDockNav() && !collapsed()
   const canDock = () => windowSize().width - (docked() ? 289 : 0) >= 800
   const paneWidth = () => Math.min(c.inspectorTab() === "details" ? 402 : 474, windowSize().width)
   const closeNav = () => nav.set(false)
   const toggle = () => {
-    if (desktop()) collapsed.set(!collapsed())
+    if (canDockNav()) collapsed.set(!collapsed())
     else {
       c.panel.set(null)
       nav.set(!nav())
@@ -269,7 +270,7 @@ function Chat(props: {
           <SidePanel chat={c} width={paneWidth()} />
         </View>
       </If>
-      <If when={!desktop() && nav()}>
+      <If when={!canDockNav() && nav()}>
         <View class="absolute inset-0 flex-row">
           <View role="button" accessibilityLabel="关闭会话栏" onPress={closeNav} class="absolute inset-0 bg-black/25" />
           <Navigation chat={c} close={closeNav} collapse={closeNav} />

@@ -58,6 +58,7 @@ function goal(data: Record<string, unknown>): Goal | undefined {
         "enabled",
         "auto_answer_enabled",
         "auto_continue_enabled",
+        "post_round_evaluation_enabled",
         "resume_after_restart",
         "model_name",
         "goal",

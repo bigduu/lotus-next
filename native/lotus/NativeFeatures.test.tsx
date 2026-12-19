@@ -199,6 +199,64 @@ test("the workbench binds a preview to the observed workspace, project and sessi
   })
 })
 
+test("a workspace panel left open across selection reloads once the new workspace arrives", async () => {
+  const two = { ...snap, id: "two", title: "第二会话" }
+  const app = await opened({
+    [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [snap, two], total: 2 } },
+    [session]: { headers: { etag: '"2"' }, body: { session: { ...snap, workspace_path: "/one" } } },
+    [api + "sessions/two"]: { body: { session: { ...two, workspace_path: "/two" } } },
+    ["POST " + api + "workspace/files"]: (r) => {
+      const path = JSON.parse(r.body!).path
+      return { body: [{ path: path + "/README.md", name: "README.md", is_directory: false }] }
+    },
+  })
+  await app.press("id:workspace-files")
+  await app.press("id:workspace-files-open")
+  await app.waitFor("id:file-/one/README.md")
+  await app.press("id:session-two")
+  await app.waitFor("id:file-/two/README.md")
+  expect(app.shows("id:file-/one/README.md")).toBe(false)
+})
+test("web prompts retain the full default until edited and distinguish an explicit empty answer", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const prompt = {
+    dialog_id: "one",
+    status: "pending",
+    type: "prompt",
+    message: "保留默认值",
+    url: "https://example.org/private?q=hidden",
+    default_value: "only the preview",
+    default_value_truncated: true,
+    page_epoch: 1,
+    tab_id: "t",
+  }
+  const page = { url: "https://example.org/", page_epoch: 1, active_tab_id: "t", profile_mode: "clean", storage_shared: false }
+  const replies: { text?: string }[] = []
+  const snapshot = () => ({
+    body: { ...page, pending_dialog: replies.length > 1 ? null : { ...prompt, dialog_id: String(replies.length) } },
+  })
+  const app = await opened({
+    [endpoint]: snapshot,
+    ["PUT " + endpoint]: snapshot,
+    [endpoint + "/frame?after=0&wait_ms=1500"]: { status: 204 },
+    ["POST " + endpoint + "/dialog"]: (r) => {
+      replies.push(JSON.parse(r.body!))
+      return snapshot()
+    },
+  })
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.press("id:browser-clean")
+  await app.waitFor("id:browser-dialog-input")
+  expect(app.texts().some((v) => v.includes("q=hidden"))).toBe(false)
+  await app.press("id:confirm")
+  await app.waitUntil(() => replies.length === 1 && app.enabled("id:browser-dialog-input"))
+  expect("text" in replies[0]).toBe(false)
+  await app.clear("id:browser-dialog-input")
+  await app.press("id:confirm")
+  await app.waitUntil(() => replies.length === 2)
+  expect(replies[1].text).toBe("")
+})
 test("a lost side-chat reply is reconciled on reopen and never sent twice", async () => {
   const endpoint = session + "/side-chat"
   let id = ""
@@ -235,6 +293,31 @@ test("a lost side-chat reply is reconciled on reopen and never sent twice", asyn
     expected_chat_id: null,
     previous_turn_id: null,
   })
+})
+test("stopping a side chat reads back its state after an empty accepted response", async () => {
+  const endpoint = session + "/side-chat"
+  let stopped = false
+  const app = await opened({
+    [endpoint]: () => ({
+      body: {
+        source_generation: "gen",
+        side_chat: {
+          id: "side",
+          turns: [{ id: "turn", message: "one question", answer: "", status: stopped ? "cancelled" : "running" }],
+        },
+      },
+    }),
+    ["POST " + endpoint + "/runs/turn/stop"]: () => {
+      stopped = true
+      return { status: 202 }
+    },
+  })
+  await app.press("id:side-chat")
+  await app.waitUntil(() => app.enabled("id:side-send"))
+  await app.press("id:side-send")
+  await app.waitFor("text:cancelled")
+  expect(app.enabled("id:side-question")).toBe(true)
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
 test("full text search uses the bootstrap feature and dismisses on selection", async () => {
   const app = await opened(
@@ -311,6 +394,10 @@ test("closing and reopening split retains a separate draft and inspector for the
   await app.press("id:more-chat")
   await app.press("id:chat-menu-split")
   await app.waitUntil(() => app.enabled("id:second-inspector"))
+  await app.press("id:toggle-nav")
+  await app.waitFor("id:navigation")
+  await app.press("id:collapse")
+  await app.waitUntil(() => !app.shows("id:navigation"))
   await app.press("id:second-inspector")
   await app.waitFor("id:workbench-tab")
   await app.press("id:close-panel")

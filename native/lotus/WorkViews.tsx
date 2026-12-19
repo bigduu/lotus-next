@@ -356,7 +356,7 @@ export function SideChat(p: { chat: Conversation }) {
       const s = source(),
         text = question().trim(),
         row = selected()
-      if (!s || writing() || !text) return
+      if (!s || writing() || !text || p.chat.routingStale()) return
       const encoder = new TextEncoder()
       if (encoder.encode(text).length > 4096 || (row && encoder.encode(row.content).length > 4096))
         throw Error("提问和引用各不能超过 4096 字节")
@@ -404,7 +404,8 @@ export function SideChat(p: { chat: Conversation }) {
       const chat = source()?.side_chat,
         turn = last()
       if (!chat || !turn || !writing()) return
-      await io.read(endpoint + "/runs/" + safeId(turn.id) + "/stop", jsonBody({ chat_id: chat.id }))
+      const receipt = await io.send(endpoint + "/runs/" + safeId(turn.id) + "/stop", jsonBody({ chat_id: chat.id }))
+      requireRecord(receipt.status === 202 || receipt.status === 204)
       await read()
     })
   void load()
@@ -456,7 +457,7 @@ export function SideChat(p: { chat: Conversation }) {
           id="side-send"
           label={writing() ? "停止" : "发送"}
           variant="primary"
-          disabled={!source() || io.pending() || (!writing() && !question().trim())}
+          disabled={!source() || io.pending() || (!writing() && (!question().trim() || p.chat.routingStale()))}
           onPress={() => void (writing() ? stop() : send())}
         />
       </View>

@@ -32,13 +32,17 @@ export function withPanel(chat: Conversation) {
   })
   const root = ref.base + "/api/v1/"
   const url = sessionURL(ref)
-  async function read<T>(path: string, init?: RequestInit): Promise<T> {
+  async function send(path: string, init?: RequestInit) {
     if (!alive()) throw Error("已离开当前会话")
     const result = await request(path, {
       ...init,
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(init?.signal ? [init.signal] : [])]),
     })
     if (!alive()) throw Error("已离开当前会话")
+    return result
+  }
+  async function read<T>(path: string, init?: RequestInit): Promise<T> {
+    const result = await send(path, init)
     return result.status === 204 ? (undefined as T) : result.json()
   }
   async function run(work: () => Promise<void>) {
@@ -53,7 +57,7 @@ export function withPanel(chat: Conversation) {
       if (alive()) pending.set(false)
     }
   }
-  return { ref, root, url, read, run, alive, pending, error }
+  return { ref, root, url, read, send, run, alive, pending, error }
 }
 export function PaneHeading(p: { label: string; refresh?: () => void; pending: boolean; error: string }) {
   return (

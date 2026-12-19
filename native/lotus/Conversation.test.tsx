@@ -402,6 +402,23 @@ test("goal configuration carries the visible revision, requires readback and nev
   expect(new Headers(writes[0].headers).get("if-match")).toBe('"8"')
   expect(app.requests().filter((r) => r.url === history).length).toBe(3)
 })
+test("editing an automatic goal preserves its per-round evaluation setting", async () => {
+  let gold = { enabled: true, goal: "原始目标", auto_continue_enabled: true, post_round_evaluation_enabled: true }
+  const app = await run({
+    [history]: () => ({ body: { ...page(), gold_config: gold } }),
+    ["PATCH " + path]: (req) => {
+      gold = JSON.parse(req.body!).gold_config
+      return { body: { session: root } }
+    },
+  })
+  await app.waitFor("text:目标 · 已启用")
+  await app.press("id:goal-edit")
+  await app.type("id:goal-text", "核对每轮结果")
+  await app.press("id:confirm")
+  await app.waitFor("text:refresh 1")
+  expect(gold.goal.includes("核对每轮结果")).toBe(true)
+  expect(gold.post_round_evaluation_enabled).toBe(true)
+})
 test("first turn edits create a default-permission draft without a chat submission", async () => {
   const app = await run({ ["POST " + api + "sessions"]: { body: { session: { id: "new-draft" } } } })
   await app.waitFor("id:message-actions-u")

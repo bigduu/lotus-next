@@ -12,6 +12,7 @@ export function createDraftCompletion(chat: Conversation) {
   let input: InputRef | undefined
   const active = () =>
     !chat.localText?.() &&
+    !chat.routingStale?.() &&
     !paused() &&
     chat.preferences.prefs().completion &&
     focused() &&
@@ -40,6 +41,7 @@ export function createDraftCompletion(chat: Conversation) {
     const abort = new AbortController()
     let timeout: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(async () => {
+      if (abort.signal.aborted || !active()) return
       timeout = setTimeout(() => abort.abort(), 7500)
       try {
         const response = await sendRequest(base + "/api/v1/chat/draft-completion", {

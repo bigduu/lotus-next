@@ -1,5 +1,6 @@
 import { cleanup, Image, lifecycle, Scroll, signal, Text, View } from "nsh"
 import { Input } from "nsh/base"
+import { dialogSourceOrigin, limitPromptText } from "../../src/lib/browserDialog"
 import type { BrowserState, BrowserInput } from "../../src/services/browser/types"
 import { readBrowserProfileReport } from "../../src/services/browser/profileMode"
 import type { Conversation } from "./conversation"
@@ -53,7 +54,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
     width = signal(360),
     editing = signal(false),
     shared = signal(false)
-  const prompt = signal(""),
+  const prompt = signal<{ id: string; value: string } | undefined>(undefined),
     confirmClose = signal(false),
     frameError = signal("")
   let nextStateRead = 0
@@ -85,8 +86,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
       clear()
       typing.set("")
     }
-    if (old?.pending_dialog?.dialog_id !== next.pending_dialog?.dialog_id)
-      prompt.set(next.pending_dialog?.default_value ?? "")
+    if (old?.pending_dialog?.dialog_id !== next.pending_dialog?.dialog_id) prompt.set(undefined)
     if (!editing()) address.set(next.url)
     state.set(next)
   }
@@ -231,7 +231,11 @@ export function BrowserPanel(p: { chat: Conversation }) {
   const respond = (accept: boolean) => {
     const d = dialog()
     if (d && d.status === "pending" && d.page_epoch === state()?.page_epoch && d.tab_id === state()?.active_tab_id)
-      act("dialog", { dialog_id: d.dialog_id, accept, text: accept && d.type === "prompt" ? prompt() : undefined })
+      act("dialog", {
+        dialog_id: d.dialog_id,
+        accept,
+        text: accept && d.type === "prompt" && prompt()?.id === d.dialog_id ? prompt()?.value : undefined,
+      })
   }
   const profile = () => readBrowserProfileReport(state())
   return (
@@ -402,7 +406,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
         </View>
         <If when={dialog()?.status === "pending"}>
           <Modal
-            title={dialog()?.url ?? "网页提示"}
+            title={dialogSourceOrigin(dialog()?.url ?? "", "网页提示")}
             description={dialog()?.message}
             action="确定"
             cancel={() => respond(false)}
@@ -416,12 +420,24 @@ export function BrowserPanel(p: { chat: Conversation }) {
               disabled={io.pending()}
               onPress={() => void refresh()}
             />
+            <If when={!!dialog()?.message_truncated}>
+              <Text class={muted}>网页提示过长，当前仅显示部分内容。</Text>
+            </If>
             <If when={dialog()?.type === "prompt"}>
               <Input
-                class="h-9 rounded-lg border border-input px-2 text-foreground"
-                value={prompt()}
-                onChange={(e) => prompt.set(e.value)}
+                testID="browser-dialog-input"
+                multiline
+                disabled={io.pending()}
+                class="h-20 rounded-lg border border-input p-2 text-foreground"
+                value={prompt()?.value ?? dialog()?.default_value ?? ""}
+                onChange={(e) => {
+                  const d = dialog()
+                  if (d?.type === "prompt") prompt.set({ id: d.dialog_id, value: limitPromptText(e.value) })
+                }}
               />
+              <If when={!!dialog()?.default_value_truncated}>
+                <Text class={muted}>仅显示前 4096 个字符。不修改即可保留完整原值。</Text>
+              </If>
             </If>
           </Modal>
         </If>

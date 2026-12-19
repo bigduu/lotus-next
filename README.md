@@ -53,11 +53,13 @@ The explicit host option keeps this development server on loopback; the reposito
 
 ### macOS native preview
 
-[Lotus Native](native/README.md) uses NSH 0.10.1 and AppKit. It runs without Node, npm packages, a frontend server or a WebView. Keep both `native/lotus` and `src` in the checkout, install [NSH and its matching macOS runtime](https://github.com/longbridge/nsh/releases/tag/v0.10.1), then run `nsh run --target macos` from `native/lotus`. Choose **设置服务地址** to connect to your separately running Bamboo server. Use localhost, 127.0.0.1 or a trusted HTTPS server. Passwords and device tokens stay in memory.
+Lotus Native uses NSH 0.10.1 and AppKit. It runs without Node, npm packages, a frontend server or a WebView. Keep both `native/lotus` and `src` in the checkout, install [NSH and its matching macOS runtime](https://github.com/longbridge/nsh/releases/tag/v0.10.1), then run `nsh run --target macos` from `native/lotus`. Choose **设置服务地址** to connect to your separately running Bamboo server. Use localhost, 127.0.0.1 or a trusted HTTPS server. Passwords and device tokens stay in memory.
 
 The preview includes streamed conversations, native menus and dialogs, image attachments, existing-session Ultra switching, tool activity and approvals, side chat, search, split views, projects, worktrees, discussions and a workbench. The seven settings groups contain the same 18 destinations as Lotus. Changes to providers, permissions, MCP, plugins or configuration sharing can modify the connected server. Enabling draft prediction lets Bamboo send draft text and session context to its Fast model.
 
-Availability depends on Bamboo and your access. The native browser panel uses the host's frame stream. Some controls are still in Chinese. See the [verification steps and remaining differences](native/README.md) before replacing an existing installation. The npm package continues to ship the web client.
+Run `nsh check`, `nsh test` and `nsh test --target macos` in the same directory. Use `nsh package --target macos --sign -` to create a locally signed preview app. The app is separate from the Bodhi installer. The npm package continues to ship the web client.
+
+Availability depends on Bamboo and your access. The browser panel uses the host's frame stream without managing extensions or importing cookies. Discussion rooms support owner access. Drafts stay in memory until you quit. Configuration exports omit credentials. Some controls are still in Chinese. The client rechecks identity and status before deleting a session, but the host API cannot prevent concurrent changes.
 
 ### Solid 2 component gallery
 
