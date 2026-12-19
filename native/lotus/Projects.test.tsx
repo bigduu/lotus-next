@@ -1108,11 +1108,13 @@ async function openBoard(width = 1180, failNext = false) {
 test("project board and list share one snapshot and keep local search", async () => {
   const { app, queries } = await openBoard()
   for (const lane of ["todo", "doing", "testing", "done"]) expect(app.count("id:work-lane-" + lane)).toBe(1)
+  expect(app.count("id:overdue-ticket")).toBe(1)
   await app.type("id:work-search", "弹窗")
   await app.press("id:work-list")
   await app.waitUntil(() => !app.count("id:work-lane-todo"))
   expect(app.count("id:ticket-ticket")).toBe(1)
   expect(app.value("id:work-search")).toBe("弹窗")
+  expect(app.count("id:overdue-ticket")).toBe(1)
   await app.press("id:work-board")
   await app.waitFor("id:work-lane-todo")
   await app.type("id:work-search", "未匹配")

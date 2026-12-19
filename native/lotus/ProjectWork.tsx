@@ -163,6 +163,7 @@ export function ProjectWork(props: Props) {
   async function load(more = false) {
     if (!more) {
       hideBoard()
+      board.asOf.set(board.criteria().overdueAsOf ?? new Date().toISOString())
       notice.set("")
       const status = await api.call<TicketScope>("tickets/scope")
       if (!alive) return

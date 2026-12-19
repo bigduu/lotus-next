@@ -1,6 +1,7 @@
 import {
   workPriorities,
   type WorkPriority,
+  type WorkState,
   type WorkView,
   type TicketScope as Scope,
 } from "../../src/services/tickets/types"
@@ -44,7 +45,7 @@ export type Ticket = {
   contract_revision: number
   archived: boolean
   paused?: boolean
-  state: string
+  state: WorkState
   blocked?: { reason: string } | null
   active_assignment: string | null
   current_submission: string | null

@@ -6,6 +6,7 @@ import { SelectField } from "./SelectField"
 import { Button } from "./ui"
 import { focusRing } from "./theme"
 import { settingsField } from "./settingsStyle"
+import { workDeadlineStatus } from "../../src/lib/project-work/workDeadline"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import type { ProjectManifest } from "./ProjectService"
 import type { BoardPage, BoardQuery, Ticket } from "./ProjectTickets"
@@ -48,6 +49,7 @@ const phase = { active: "进行中", planned: "已计划", closed: "已结束" }
 // Only the host's query is sent on each page of the same snapshot.
 export function boardView() {
   const criteria = signal<BoardQuery>({ includeCancelled: false })
+  const asOf = signal(new Date().toISOString())
   const mode = signal("board"),
     search = signal(""),
     status = signal(""),
@@ -56,7 +58,7 @@ export function boardView() {
     search.set("")
     status.set("")
   }
-  return { criteria, mode, search, status, context, reset }
+  return { criteria, asOf, mode, search, status, context, reset }
 }
 
 type Props = {
@@ -75,8 +77,15 @@ function localTime(value?: string | null) {
   return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : "—"
 }
 
-function TicketCard(props: { ticket: Ticket; column: boolean; disabled: boolean; inspect: (id: string) => void }) {
+function TicketCard(props: {
+  ticket: Ticket
+  asOf: string
+  column: boolean
+  disabled: boolean
+  inspect: (id: string) => void
+}) {
   const t = () => props.ticket
+  const deadline = computed(() => workDeadlineStatus(t().expected_completion_at, props.asOf, t().state))
   return (
     <View
       testID={"ticket-" + t().id}
@@ -109,7 +118,14 @@ function TicketCard(props: { ticket: Ticket; column: boolean; disabled: boolean;
         </Text>
       </View>
       <If when={!!t().expected_completion_at}>
-        <Text class={muted}>{"预期 " + localTime(t().expected_completion_at)}</Text>
+        <Text class={muted}>
+          {deadline() === "invalid" ? "预期时间无效" : "预期 " + localTime(t().expected_completion_at)}
+        </Text>
+        <If when={deadline() === "overdue"}>
+          <Text testID={"overdue-" + t().id} class="text-xs font-medium text-destructive">
+            已逾期
+          </Text>
+        </If>
       </If>
       <If when={!!t().blocked?.reason}>
         <Text class="text-xs text-destructive">{t().blocked?.reason}</Text>
@@ -347,15 +363,21 @@ export function ProjectBoard(props: Props) {
             />
           </View>
         </View>
-        <If when={!!criteria().overdueAsOf}>
-          <Text class={muted}>{"逾期判断时间 · " + localTime(criteria().overdueAsOf)}</Text>
-        </If>
+        <Text class={muted}>{"快照时间 · " + localTime(view.asOf())}</Text>
       </If>
       <If
         when={view.mode() === "board"}
         else={
           <Each of={rows()} key={(r) => r.ticket.id}>
-            {(r) => <TicketCard ticket={r().ticket} column={false} disabled={props.disabled} inspect={props.inspect} />}
+            {(r) => (
+              <TicketCard
+                ticket={r().ticket}
+                asOf={view.asOf()}
+                column={false}
+                disabled={props.disabled}
+                inspect={props.inspect}
+              />
+            )}
           </Each>
         }
       >
@@ -376,7 +398,15 @@ export function ProjectBoard(props: Props) {
                     <Text class={muted}>{String(count())}</Text>
                   </View>
                   <Each of={items()} key={(r) => r.ticket.id}>
-                    {(r) => <TicketCard ticket={r().ticket} column disabled={props.disabled} inspect={props.inspect} />}
+                    {(r) => (
+                      <TicketCard
+                        ticket={r().ticket}
+                        asOf={view.asOf()}
+                        column
+                        disabled={props.disabled}
+                        inspect={props.inspect}
+                      />
+                    )}
                   </Each>
                   <If when={rows().length > 0 && !items().length}>
                     <Text class="text-center text-xs text-muted-foreground py-4">
@@ -391,7 +421,15 @@ export function ProjectBoard(props: Props) {
         <If when={!!unplaced().length}>
           <Text class={muted}>未分栏工单</Text>
           <Each of={unplaced()} key={(r) => r.ticket.id}>
-            {(r) => <TicketCard ticket={r().ticket} column={false} disabled={props.disabled} inspect={props.inspect} />}
+            {(r) => (
+              <TicketCard
+                ticket={r().ticket}
+                asOf={view.asOf()}
+                column={false}
+                disabled={props.disabled}
+                inspect={props.inspect}
+              />
+            )}
           </Each>
         </If>
       </If>
