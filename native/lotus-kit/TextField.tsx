@@ -15,16 +15,27 @@ const variants = {
 export interface TextFieldProps extends InputProps {
   /** Multiline fields default to textarea. Use plain inside a decorated container. */
   variant?: keyof typeof variants
+  /** Preserve typed code and JSON. Disable system substitutions at the input, without rewriting user text. */
+  verbatim?: boolean
 }
 
 /** Keep NSH's live props, input ref, selection and composition events on the native editor. */
 export function TextField(props: TextFieldProps) {
-  const [appearance, input] = split(props, ["variant", "class", "multiline"])
+  const [appearance, input] = split(props, [
+    "variant",
+    "class",
+    "multiline",
+    "verbatim",
+    "autoCorrect",
+    "autoCapitalize",
+  ])
   const variant = () => appearance.variant ?? (appearance.multiline ? "textarea" : "default")
   return (
     <Input
       {...input}
       multiline={appearance.multiline ?? variant() === "textarea"}
+      autoCorrect={appearance.verbatim ? false : appearance.autoCorrect}
+      autoCapitalize={appearance.verbatim ? "none" : appearance.autoCapitalize}
       class={variants[variant()] + (appearance.class ? " " + appearance.class : "")}
     />
   )

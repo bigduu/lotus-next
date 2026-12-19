@@ -1,4 +1,5 @@
 import { Button, Card, Icon, IconButton, SelectField, TextField } from "../lotus-kit"
+import { ProjectSections } from "./ProjectSections"
 import { SupervisorDirectory } from "./SupervisorDirectory"
 import { ProjectRoots } from "./ProjectRoots"
 import { Scroll, Text, View, signal, computed, cleanup, untracked, windowSize } from "nsh"
@@ -23,6 +24,7 @@ interface ProjectHost {
   selected(): string
   features(): string[]
   projectTab?(): string
+  refreshList?(): unknown
   projectId(): string
   workspacePath(): string
   info?(): { projectId?: string } | null
@@ -36,6 +38,7 @@ interface ProjectHost {
 const tabs = [
   { value: "sessions", label: "会话" },
   { value: "work", label: "工单" },
+  { value: "sections", label: "分组" },
   { value: "folders", label: "工作区" },
   { value: "trees", label: "工作树" },
   { value: "resources", label: "资源" },
@@ -66,11 +69,12 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   const current = () => alive && c.base() === base && !c.connecting()
   const api = projectClient(base, current)
   const id = signal(
-      c.projectTab?.() === "supervisor" || c.selected() === "bamboo-default-supervisor"
+      c.projectTab?.() === "supervisor" ||
+        (c.selected() === "bamboo-default-supervisor" && c.projectTab?.() !== "sections")
         ? "@supervisor"
         : c.list().find((s) => s.id === c.selected())?.project_id || c.info?.()?.projectId || c.projectId(),
     ),
-    tab = signal(c.projectTab?.() === "supervisor" ? "sessions" : c.projectTab?.() ?? "sessions")
+    tab = signal(c.projectTab?.() === "supervisor" ? "sessions" : (c.projectTab?.() ?? "sessions"))
   const projects = signal<ProjectSummary[]>([]),
     project = signal<ProjectManifest | null>(null),
     dialog = signal<ProjectPrompt | null>(null)
@@ -140,7 +144,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
     return task(async () => {
       project.set(null)
       id.set(next)
-      tab.set("sessions")
+      if (tab() !== "sections") tab.set("sessions")
       reset()
       if (next !== "@supervisor") project.set(await api.manifest(next))
     })
@@ -522,6 +526,23 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     )}
                   </Each>
                 </View>
+                <If when={tab() === "sections"}>
+                  <Each of={[id() + ":" + epoch()]} key={(key) => key}>
+                    {() => (
+                      <ProjectSections
+                        api={api}
+                        project={project()!}
+                        disabled={sessionBusy()}
+                        lock={busy.set}
+                        saved={(updated) => {
+                          project.set(updated)
+                          void c.refreshList?.()
+                          projects.set(projects().map((p) => (p.id === updated.id ? updated : p)))
+                        }}
+                      />
+                    )}
+                  </Each>
+                </If>
                 <If when={tab() === "sessions"}>
                   <View class={desktop() ? "flex-row items-center gap-3" : "gap-2"}>
                     <View class={desktop() ? "min-w-0 flex-1" : ""}>

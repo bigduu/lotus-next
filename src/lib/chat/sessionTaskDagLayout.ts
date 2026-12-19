@@ -1,4 +1,9 @@
-import type { TaskItem } from "@services/chat/AgentService"
+// The web and native renderers both consume this layout. Keep it independent of the transport.
+interface TaskNode {
+  id: string
+  parent_id?: string | null
+  depends_on: string[]
+}
 
 export const taskNodeWidth = 188
 export const taskNodeHeight = 80
@@ -41,7 +46,7 @@ function rankTasks(ids: readonly string[], edges: readonly TaskEdge[]) {
 }
 
 /** Keep only direct relationships, in plan order. Do not infer edges across hidden tasks. */
-export function relatedTasks(items: readonly TaskItem[], task: TaskItem) {
+export function relatedTasks<T extends TaskNode>(items: readonly T[], task: T) {
   const ids = new Set(task.depends_on)
   ids.add(task.id)
   if (task.parent_id) ids.add(task.parent_id)
@@ -49,7 +54,7 @@ export function relatedTasks(items: readonly TaskItem[], task: TaskItem) {
     ids.has(item.id) || item.parent_id === task.id || item.depends_on?.includes(task.id))
 }
 
-export function layoutSessionTaskDag(items: readonly TaskItem[], availableWidth = Infinity) {
+export function layoutSessionTaskDag<T extends TaskNode>(items: readonly T[], availableWidth = Infinity) {
   const ids = items.map((item) => item.id)
   const prerequisites = new Map(items.map((item) => [item.id, new Set(item.depends_on)]))
   const dependencies: TaskEdge[] = []

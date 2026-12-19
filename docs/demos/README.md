@@ -83,13 +83,14 @@ export function SortField() {
 | Actions | `Button`, `IconButton`, `Checkbox`, `Toggle`, `ToggleRow`, `Segments` |
 | Input and layout | `TextField`, `SelectField`, `Field`, `FieldGroup`, `Card`, `SettingRow`, `PaneHeading` |
 | Overlays | `hint`, `Floating`, `Menu`, `DialogFrame`, `Modal` |
-| Content | `Icon`, `glyphNames`, `Markdown`, `TrendChart` |
+| Content | `Icon`, `glyphNames`, `Markdown`, `TrendChart`, `InlineImage`, `ImageViewer`, `ImageDialog`, `Diagram`, `PDFViewer` |
+| Workbench | `ResizeHandle`, `Tabs`, `GraphView`, `DiffViewer`, `LinkDialog` |
 
-- The host owns requests, persistence, link handling and display data. Markdown reports link taps, disables HTML and skips remote images. Pass finite, nonnegative chart values in series order.
+- The host owns requests, persistence, link handling and display data. Markdown reports link taps and disables HTML. Remote images require the caller's `allowImages` opt-in and a separate user action for each image. Use `setMediaRenderer` to provide cancellable document and diagram renderers. The [native adapter](../../native/lotus/MediaRenderer.ts) supplies these when the [packager](../../native/package-macos.py) installs both helpers. Without an adapter, diagrams retain their source and PDF files remain downloadable. Pass finite, nonnegative chart values in series order.
 - Use the host's NSH theme. The [shared palette adapter](../../native/lotus-theme.ts) maps Lotus colors for both apps. `focusRing()` and `typography` are available to custom views.
 - Call `setKitLabels` with the active translations when changing locale. It replaces the shared strings for the current runtime. Omitted keys revert to Chinese defaults.
 - Mount dialogs conditionally and remove them on dismissal. A destructive `Modal` initially focuses Cancel. Put focusable controls in the trigger of a popover and keep selection in the host.
 
 Run `nsh check`, `nsh test` and `nsh test --target macos` from the gallery and the client separately.
 The repository test suite also checks imports across the Kit boundary. The client and gallery
-build and run with NSH alone.
+build and run with NSH alone. Packaged media uses PDFKit and Rust.

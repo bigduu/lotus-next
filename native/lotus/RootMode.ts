@@ -4,7 +4,9 @@ import { readSession, sendRequest, sessionURL, type Connection, type SessionSnap
 // A mode switch is a separately versioned operation, never a second chat
 // message. Keep the operation durable until Bamboo proves it has settled.
 type Operation = { id: string; birth: string; epoch: number; enabled: boolean }
-const pendingKey = (ref: Connection) => "lotus.mode.v1." + sessionURL(ref)
+const legacyKey = (ref: Connection) => "lotus.mode.v1." + sessionURL(ref)
+const pendingKey = (ref: Connection) =>
+  "lotus.mode.v2." + crypto.createHash("sha256").update(legacyKey(ref)).digest("hex")
 const active = new Map<string, Promise<SessionSnapshot>>()
 const valid = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0
 
@@ -80,7 +82,8 @@ function exclusive(ref: Connection, change?: { proof: NonNullable<SessionSnapsho
   const inFlight = active.get(key)
   if (inFlight) return change ? Promise.reject<SessionSnapshot>(Error("会话有待确认的推理模式")) : inFlight
   const pending = (async () => {
-    const saved = await Storage.getItem(key)
+    const stored = await Storage.getItem(key)
+    const saved = stored ?? (await Storage.getItem(legacyKey(ref)))
     if (saved !== null) {
       const op: Operation = JSON.parse(saved)
       if (
@@ -93,6 +96,9 @@ function exclusive(ref: Connection, change?: { proof: NonNullable<SessionSnapsho
         typeof op.enabled !== "boolean"
       )
         throw Error("推理模式操作记录无效")
+      // Copy first. A crash at either step must still leave a recoverable operation.
+      if (stored === null) await Storage.setItem(key, saved)
+      await Storage.removeItem(legacyKey(ref))
       const state = await settle(ref, op, true)
       if (change) throw Error("已恢复上次操作，请确认模式后重试")
       return state
@@ -109,6 +115,11 @@ export const readConfirmedSession = (ref: Connection) => exclusive(ref)
 export async function changeRootMode(ref: Connection, seen: SessionSnapshot, enabled: boolean) {
   if (!seen.rootMode || !seen.editable || !seen.mode) throw Error("当前会话不支持切换推理模式")
   const result = await exclusive(ref, { proof: seen.rootMode, enabled })
-  if (result.mode !== (enabled ? "ultra" : "standard")) throw Error("推理模式已变化，请核对会话")
+  if (
+    result.birth !== seen.birth ||
+    result.created !== seen.created ||
+    result.mode !== (enabled ? "ultra" : "standard")
+  )
+    throw Error("推理模式已变化，请核对会话")
   return result
 }

@@ -1,0 +1,113 @@
+import { LinkedMarkdown } from "./LinkActions"
+import { cleanup, computed, signal, View, Text } from "nsh"
+import { PaneHeading, typography } from "../lotus-kit"
+import { watchMessages } from "./BambooChat"
+import type { Conversation } from "./conversation"
+import {
+  applyMessageChannelControl,
+  applyMessageChannelEvent,
+  applyMessageHistory,
+  emptyMessageTranscript,
+  messageTranscriptToUi,
+  parseMessageHistory,
+} from "./messageProjection"
+import { withPanel, safeId } from "./WorkbenchParts"
+import { localize as l, text as tr } from "./preferences"
+
+/** Mounted only for a child in the current Root's validated actor tree. */
+export function ChildTranscript(p: { chat: Conversation; id: string; title: string }) {
+  const io = withPanel(p.chat),
+    session = p.id
+  const state = signal(emptyMessageTranscript()),
+    truncated = signal(false),
+    status = signal("")
+  const rows = computed(() => messageTranscriptToUi(state()))
+  let again = false,
+    disposed = false
+  const alive = () => !disposed && io.alive() && p.id === session
+  async function reload() {
+    if (!alive()) return
+    if (io.pending()) {
+      again = true
+      return
+    }
+    do {
+      again = false
+      await io.run(async () => {
+        const rev = state().reconcileRevision
+        const raw = await io.read<unknown>(io.root + "sessions/" + safeId(session) + "/history?projection=messages", {
+          cache: "no-store",
+        })
+        if (!alive()) return
+        const page = parseMessageHistory(session, raw)
+        state.update((s) => applyMessageHistory(s, page, rev))
+        truncated.set(page.truncated)
+        if (state().needsReconcile) again = true
+      })
+    } while (alive() && again)
+  }
+  const unsubscribe = watchMessages(
+    { ...io.ref, session },
+    {
+      event: (e) => {
+        if (!alive() || e.type === "activity") return
+        state.update((s) => applyMessageChannelEvent(s, e))
+        if (state().needsReconcile) void reload()
+      },
+      control: (c) => {
+        if (alive()) {
+          state.update((s) => applyMessageChannelControl(s, c))
+          if (c.type !== "gap" || !io.pending()) void reload()
+        }
+      },
+      status: (_ready, notice) => {
+        if (alive()) status.set(notice)
+      },
+      resync: () => void reload(),
+    },
+    false,
+  )
+  cleanup(() => {
+    disposed = true
+    unsubscribe()
+  })
+  void reload()
+  return (
+    <View class="gap-2 rounded-xl border border-border p-3">
+      <PaneHeading
+        label={p.title}
+        refresh={() => void reload()}
+        pending={io.pending()}
+        error={io.error() || status()}
+      />
+      <If when={truncated()}>
+        <Text class={typography.muted}>
+          {l(
+            "仅显示最近的消息",
+            "Recent messages only",
+            "僅顯示近期訊息",
+            "最近のメッセージのみ",
+            "Messages récents uniquement",
+            "केवल हाल के संदेश",
+          )}
+        </Text>
+      </If>
+      <If when={!rows().length && !io.pending() && !io.error()}>
+        <Text class={typography.muted}>{tr("discussion_guest_empty")}</Text>
+      </If>
+      <Each of={rows()} key={(row) => row.id}>
+        {(row) => (
+          <View class="gap-1 border-t border-border pt-2">
+            <Text class={typography.muted}>{row().role === "user" ? tr("workflow_picker_source_user") : p.title}</Text>
+            <LinkedMarkdown
+              id={"child-" + row().id}
+              chat={p.chat}
+              content={row().content}
+              streaming={state().live.some((m) => m.id === row().id)}
+            />
+          </View>
+        )}
+      </Each>
+    </View>
+  )
+}

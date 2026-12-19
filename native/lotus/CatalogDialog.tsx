@@ -117,6 +117,7 @@ export function CatalogDialog(props: {
                             value={values()[f().key]}
                             multiline={f().multiline}
                             masked={f().masked}
+                            verbatim={f().verbatim}
                             readonly={busy()}
                             placeholder={f().placeholder}
                             onChange={(e) => edit(f().key, e.value)}

@@ -1,4 +1,6 @@
 import { sendRequest } from "./BambooSession"
+import { text } from "./preferences"
+import { openAiProtocol, type OpenAiProtocol } from "../../src/lib/providerProtocol"
 import { ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
 
@@ -38,16 +40,36 @@ export async function section(base: string, name: "core" | "model-limits", edit?
 }
 
 export const purposes = {
-  chat: zh.chat_required_e8946535,
-  fast: zh.fast_db945cfe,
-  vision: zh.vision_209c47b5,
-  sub_agent: zh.sub_agent_acd37b4c,
-  task_summary: zh.task_summary_6c36c26b,
-  memory_background: zh.memory_background_86e700b0,
-  planning: zh.planning_29d38fc5,
-  search: zh.search_44ce7ae9,
-  code_review: zh.code_review_1fa3244c,
-  work_review: zh.work_review_model_purpose,
+  get chat() {
+    return text("chat_required_e8946535")
+  },
+  get fast() {
+    return text("fast_db945cfe")
+  },
+  get vision() {
+    return text("vision_209c47b5")
+  },
+  get sub_agent() {
+    return text("sub_agent_acd37b4c")
+  },
+  get task_summary() {
+    return text("task_summary_6c36c26b")
+  },
+  get memory_background() {
+    return text("memory_background_86e700b0")
+  },
+  get planning() {
+    return text("planning_29d38fc5")
+  },
+  get search() {
+    return text("search_44ce7ae9")
+  },
+  get code_review() {
+    return text("code_review_1fa3244c")
+  },
+  get work_review() {
+    return text("work_review_model_purpose")
+  },
 }
 export type Route = { provider: string; model: string; effort: OrdinaryEffort }
 export type Instance = {
@@ -57,6 +79,7 @@ export type Instance = {
   enabled: boolean
   models: string[]
   configured: boolean
+  protocol: OpenAiProtocol | null
   fields: Record<string, string | string[]>
   hiddenOrigin: boolean
   visionSupport: Record<string, boolean | null>
@@ -187,11 +210,13 @@ export function parseSnapshot(raw: unknown): Snapshot {
         enabled: item.enabled,
         models: [...new Set(ids.map((v: string) => v.trim()))],
         ...instanceFields(cfg),
+        protocol: openAiProtocol(cfg.openai_wire_protocol),
         visionSupport,
         liteLLM,
         overridesConfigured: cfg.request_overrides != null,
       }
       originals.set(instance, {
+        openai_wire_protocol: cfg.openai_wire_protocol,
         model_capabilities: cfg.model_capabilities,
         litellm_wire_types: cfg.litellm_wire_types,
         request_overrides: cfg.request_overrides,
@@ -257,7 +282,18 @@ export function buildDefaultsEdit(original: Snapshot, draft: Defaults) {
   }
 }
 
-export async function saveDefaults(base: string, original: Snapshot, draft: Defaults, active: () => boolean) {
+export async function supportsModelSetup(base: string) {
+  const setup = await api(base, "bamboo/setup/status").catch(() => null)
+  return object(setup) && setup.model_setup_in_app === true
+}
+
+export async function saveDefaults(
+  base: string,
+  original: Snapshot,
+  draft: Defaults,
+  active: () => boolean,
+  probe?: (base: string, item: Instance, model: string) => Promise<void>,
+) {
   // The root settings API has no revision parameter. Preflight the projection,
   // write only edited fields and verify the canonical readback after the write.
   const current = await loadSnapshot(base)
@@ -265,7 +301,7 @@ export async function saveDefaults(base: string, original: Snapshot, draft: Defa
   const changed = Object.entries(draft.routes).filter(([key, value]) => !sameRoute(value, original.routes[key]))
   const ultraChanged = original.ultra !== draft.ultra
   const moved = !sameRoute(original.routes.chat, current.routes.chat)
-  if (moved && sameRoute(draft.routes.chat, original.routes.chat)) {
+  if (!probe && moved && sameRoute(draft.routes.chat, original.routes.chat)) {
     // Following may add a provider and move both defaults. Preserve that new
     // binding, but keep the precondition on the user's edited settings.
     for (const [key] of changed) ensure(sameRoute(original.routes[key], current.routes[key]), conflict)
@@ -277,6 +313,16 @@ export async function saveDefaults(base: string, original: Snapshot, draft: Defa
     routes: { ...current.routes, ...Object.fromEntries(changed) },
     ultra: ultraChanged ? draft.ultra : current.ultra,
   })
+  if (probe) {
+    const chat = draft.routes.chat
+    const provider = current.instances.find((item) => item.id === chat.provider)
+    ensure(provider && !current.routes.chat.model, conflict)
+    await probe(base, provider, chat.model)
+    // A probe can take long enough for a different operator to edit defaults.
+    ensure(active(), conflict)
+    const afterProbe = await loadSnapshot(base)
+    ensure(active() && JSON.stringify(original) === JSON.stringify(afterProbe), conflict)
+  }
   if (Object.keys(edit).length) await api(base, "bamboo/config", "POST", edit)
   ensure(active(), unconfirmed)
   const fresh = await loadSnapshot(base)

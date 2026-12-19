@@ -1,3 +1,4 @@
+import { localize as l, text as tr } from "./preferences"
 import { localRequest, localReceipt, isLocalTextChatId } from "./LocalChat"
 import { streamSocket, type StreamSocket } from "./Transport"
 import type { Attachment } from "./attachments"
@@ -24,6 +25,8 @@ export interface SessionItem {
   workspace_path?: string | null
   pinned?: boolean
   is_running?: boolean
+  message_count?: number
+  activity?: string
   last_activity_at?: string
   updated_at?: string
   last_run_status?: string
@@ -33,6 +36,7 @@ export interface SessionItem {
   created_at?: string
 }
 export interface SendOptions {
+  reference?: { work_id: string; id: string }
   localText?: boolean
   model?: PickerModelRef
   effort: OrdinaryEffort
@@ -48,7 +52,10 @@ export interface SendOptions {
 export interface TaskItem {
   id: string
   description: string
-  status: string
+  status: "pending" | "in_progress" | "completed" | "blocked"
+  parent_id?: string | null
+  depends_on: string[]
+  notes: string
 }
 
 export function backendOrigin(address: string, remote = false) {
@@ -85,11 +92,31 @@ export { readHistory as history } from "./ConversationHistory"
 export async function tasks(target: Connection): Promise<TaskItem[]> {
   const result = await (await request(target.base + "/api/v1/task/" + encodeURIComponent(target.session))).json()
   if (result.session_id !== target.session || !Array.isArray(result.items)) throw new Error("无法确认会话待办")
-  return result.items.map((item: { id: string; description: string; status: string }) => ({
-    id: item.id,
-    description: item.description,
-    status: item.status,
-  }))
+  const seen = new Set<string>()
+  return result.items.map((item: TaskItem) => {
+    if (
+      !item ||
+      typeof item.id !== "string" ||
+      !item.id ||
+      seen.has(item.id) ||
+      typeof item.description !== "string" ||
+      !["pending", "in_progress", "completed", "blocked"].includes(item.status) ||
+      (item.notes != null && typeof item.notes !== "string") ||
+      (item.parent_id != null && typeof item.parent_id !== "string") ||
+      (item.depends_on != null &&
+        (!Array.isArray(item.depends_on) || item.depends_on.some((id) => typeof id !== "string")))
+    )
+      throw Error("无效的会话待办")
+    seen.add(item.id)
+    return {
+      id: item.id,
+      description: item.description,
+      status: item.status,
+      parent_id: item.parent_id,
+      depends_on: item.depends_on ?? [],
+      notes: typeof item.notes === "string" ? item.notes : "",
+    }
+  })
 }
 export async function submit(
   base: string,
@@ -123,6 +150,13 @@ export async function submit(
             session_id: session,
             message,
             message_id: id,
+            ...(session && options.reference
+              ? {
+                  thread_id: options.reference.work_id,
+                  in_reply_to: options.reference.id,
+                  correlation_id: id,
+                }
+              : {}),
             ...profile,
             selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
             system_prompt: options.prompt || undefined,
@@ -133,6 +167,24 @@ export async function submit(
         },
   )
   const receipt = await response.json()
+  if (
+    options.reference &&
+    (!session ||
+      receipt?.session_id !== session ||
+      receipt?.message_id !== id ||
+      !Number.isSafeInteger(receipt.ingress_seq) ||
+      receipt.ingress_seq < 1)
+  )
+    throw Error(
+      l(
+        "工单回复尚未确认，请核对会话后使用同一草稿重试",
+        "The work item reply is unconfirmed. Check the session and retry with the same draft.",
+        "尚未確認工單回覆，請核對工作階段後使用同一份草稿重試。",
+        "チケットへの返信を確認できません。セッションを確認し、同じ下書きで再試行してください。",
+        "La réponse au ticket reste à confirmer. Vérifiez la session et réessayez avec le même brouillon.",
+        "वर्क आइटम के जवाब की पुष्टि नहीं हुई। सत्र जाँचें और उसी ड्राफ़्ट के साथ फिर कोशिश करें।",
+      ),
+    )
   if (
     options.localText &&
     (session ||
@@ -192,13 +244,13 @@ interface StreamHandlers {
 }
 
 /** One subscription belongs to one selected session. A reconnect starts with a fresh projection snapshot. */
-export function watchMessages(target: Connection, handlers: StreamHandlers) {
+export function watchMessages(target: Connection, handlers: StreamHandlers, includeActivity = true) {
   const agentChannel = "agent." + target.session
   let activity = blankActivity(),
     subscribed = false,
     hello = false
   function resumeActivity() {
-    if (socket && hello && !disposed && !subscribed) {
+    if (includeActivity && socket && hello && !disposed && !subscribed) {
       socket.send(JSON.stringify({ type: "subscribe", ch: agentChannel }))
       subscribed = true
     }
@@ -219,7 +271,7 @@ export function watchMessages(target: Connection, handlers: StreamHandlers) {
   }
   const reconnect = () => {
     if (disposed) return
-    handlers.status(false, "实时连接中断，正在重连")
+    handlers.status(false, tr("connection_lost_reconnecting_7ea3f97f"))
     retry = setTimeout(connect, Math.min(8000, 400 * 2 ** Math.min(attempts++, 5)))
   }
   function connect() {
@@ -257,7 +309,7 @@ export function watchMessages(target: Connection, handlers: StreamHandlers) {
         resumeActivity()
         return
       }
-      if (frame.ch === agentChannel) {
+      if (includeActivity && frame.ch === agentChannel) {
         const next = projectActivity(target.session, activity, frame)
         if (next !== activity) {
           const changed = next.revision !== activity.revision

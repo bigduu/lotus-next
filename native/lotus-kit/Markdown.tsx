@@ -1,3 +1,4 @@
+import { InlineImage, Diagram } from "./Media"
 import { Text, View, token } from "nsh"
 import { TextView, type TextViewCodeBlock } from "nsh/base"
 import { labels } from "./labels"
@@ -31,10 +32,11 @@ export interface MarkdownProps {
   id?: string
   content: string
   streaming?: boolean
+  allowImages?: boolean
   onLink?: (url: string) => void
 }
 
-/** Links are only reported back to the application. No network or HTML rendering. */
+/** No HTML. Remote image loads require an explicit choice in an enabled context. */
 export function Markdown(props: MarkdownProps) {
   return (
     <TextView
@@ -42,7 +44,7 @@ export function Markdown(props: MarkdownProps) {
       class="w-full min-w-0"
       selectable
       markdown={props.content}
-      options={{ streaming: !!props.streaming, html: false, images: false }}
+      options={{ streaming: !!props.streaming, html: false, images: !!props.allowImages }}
       links="report"
       onLinkPress={(e) => props.onLink?.(e.url)}
       classes={{
@@ -56,7 +58,14 @@ export function Markdown(props: MarkdownProps) {
         codeBlockCode: "font-mono text-sm",
         blockquote: "border-l-2 border-border pl-3 text-muted-foreground",
       }}
-      renderCodeBlock={(block) => <FencedCode block={block} />}
+      renderImage={(image) => <InlineImage src={image.src} alt={image.alt} />}
+      renderCodeBlock={(block) =>
+        block.language?.toLowerCase() === "mermaid" ? (
+          <Diagram code={block.code} streaming={props.streaming} fallback={() => <FencedCode block={block} />} />
+        ) : (
+          <FencedCode block={block} />
+        )
+      }
     />
   )
 }

@@ -218,8 +218,10 @@ export function sessionActions(target: Connection, active: () => boolean) {
   async function pending(workspace?: string) {
     return pendingQuestion(sid, await call(respondPath + "/pending"), workspace)
   }
-  async function answer(question: Question, answer: string, birth?: string) {
+  async function answer(question: Question, answer: string, birth?: string, expectedCreated?: string) {
     const { session } = await verify(birth)
+    if (expectedCreated)
+      check(session.created_at === expectedCreated && session.kind === "root" && !session.parent_session_id)
     const fresh = await pending(key(session.workspace_path) ? session.workspace_path : undefined)
     check(fresh && JSON.stringify(question) === JSON.stringify(fresh))
     const p = question.permission
@@ -254,12 +256,7 @@ export function sessionActions(target: Connection, active: () => boolean) {
         (receipt.matcher_id ?? undefined) === matcher &&
         (receipt.confirm_global == null || receipt.confirm_global === false),
     )
-    check(
-      receipt.expected_policy_revision == null ||
-        (typeof receipt.expected_policy_revision === "number" &&
-          Number.isSafeInteger(receipt.expected_policy_revision) &&
-          receipt.expected_policy_revision >= 0),
-    )
+    check(receipt.expected_policy_revision == null || receipt.expected_policy_revision === p.revision)
     return (
       (result.replayed === true && result.resume == null && result.auto_resume_status == null) ||
       (isRecord(result.resume) &&
@@ -371,7 +368,8 @@ export function sessionActions(target: Connection, active: () => boolean) {
         saved.enabled === enabled &&
         saved.config?.auto_continue_enabled === auto &&
         saved.config?.auto_answer_enabled === autoAnswer &&
-        (saved.config?.post_round_evaluation_enabled === true) === (before?.config?.post_round_evaluation_enabled === true),
+        (saved.config?.post_round_evaluation_enabled === true) ===
+          (before?.config?.post_round_evaluation_enabled === true),
     )
   }
   async function configureGoal(

@@ -1,3 +1,6 @@
+import { providerValidation } from "./ProviderLabels"
+import { text } from "./preferences"
+import { openAiProtocol } from "../../src/lib/providerProtocol"
 import { isMaskedSecret } from "../../src/lib/maskedSettingsValue"
 import { ORDINARY_EFFORTS } from "./modelEffort"
 import {
@@ -40,6 +43,7 @@ export const blankProvider = (item?: Instance) => {
     liteLLM: item?.liteLLM,
     overrides: "",
     overrideMode: "keep",
+    protocol: item ? item.protocol : ("legacy" as const),
     responses: Array.isArray(fields.responses_only_models) ? fields.responses_only_models.join("\n") : "",
   }
 }
@@ -67,7 +71,7 @@ export async function discover(base: string, item: Instance) {
   const result = reply.fetched.find((entry) => object(entry) && entry.provider === item.id)
   ensure(
     object(result) && !result.error && !result.error_code && Array.isArray(result.models),
-    "未能连接上游服务，请检查已保存的地址和凭据。",
+    providerValidation.upstream(),
   )
   const models = new Set<string>()
   for (const value of result.models) {
@@ -81,8 +85,20 @@ export async function discover(base: string, item: Instance) {
 
 export async function verifyModel(base: string, item: Instance, model: string) {
   ensure(item.enabled && item.models.includes(model))
-  const result = await api(base, instancePath(item) + "/probe", "POST", { model })
-  ensure(object(result) && result.status === "ready", "模型未通过验证，请检查提供方配置。")
+  const result = await api(base, instancePath(item) + "/probe", "POST", { model }).catch(() => null)
+  const status = object(result) ? result.status : undefined
+  ensure(
+    status === "ready",
+    text(
+      status === "authentication_failed"
+        ? "model_probe_auth_failed"
+        : status === "model_unavailable"
+          ? "model_probe_unavailable"
+          : status === "timed_out"
+            ? "model_probe_timed_out"
+            : "model_probe_request_failed",
+    ),
+  )
 }
 
 export function providerEdit(
@@ -90,45 +106,46 @@ export function providerEdit(
   item: Instance | undefined,
   draft: ProviderDraft,
   operationId?: string,
+  protocolSupported = false,
 ) {
   const initial = blankProvider(item)
   const label = draft.label.trim() || kinds.find((k) => k.value === draft.type)?.label
   ensure(
     label && (!item ? kinds.some((k) => k.value === draft.type) : item.type === draft.type),
-    "请填写名称并选择提供方类型。",
+    providerValidation.identity(),
   )
   const endpoint = draft.endpoint.trim()
-  ensure(!endpoint || safeEndpoint(endpoint), "地址需为 HTTP 或 HTTPS，且不含账号、密码、查询参数或片段。")
+  ensure(!endpoint || safeEndpoint(endpoint), providerValidation.endpoint())
   const key = draft.key.trim()
-  ensure(!key || (!isMaskedSecret(key) && !/^•+$/.test(key)), "无法使用掩码作为 API Key。")
-  ensure(!draft.clear || (!!item?.configured && !draft.enabled && !key), "停用实例后才能移除密钥。")
-  ensure(!draft.enabled || key || item?.configured, "启用实例需要 API Key。")
+  ensure(!key || (!isMaskedSecret(key) && !/^•+$/.test(key)), providerValidation.maskedKey())
+  ensure(!draft.clear || (!!item?.configured && !draft.enabled && !key), providerValidation.clearKey())
+  ensure(!draft.enabled || key || item?.configured, providerValidation.keyRequired())
   ensure(
     !item?.hiddenOrigin || (!key && !endpoint && draft.overrideMode !== "replace"),
-    "无法安全显示当前地址，请勿更改连接或密钥。",
+    providerValidation.unsafeEndpoint(),
   )
   if (item?.overridesConfigured && draft.overrideMode === "keep" && endpoint !== initial.endpoint)
     ensure(
       endpoint && initial.endpoint && new URL(endpoint).origin === new URL(initial.endpoint).origin,
-      "更换服务地址前请替换或清除请求覆盖配置。",
+      providerValidation.resetOverrides(),
     )
   if (item?.configured && endpoint !== initial.endpoint && !key && !draft.clear) {
     ensure(
       endpoint && initial.endpoint && new URL(endpoint).origin === new URL(initial.endpoint).origin,
-      "更换服务地址需要重新输入 API Key。",
+      providerValidation.reenterKey(),
     )
   }
   ensure(!draft.effort || ORDINARY_EFFORTS.some((e) => e === draft.effort && e !== "auto"))
   const models = [...new Set(draft.models.map((m) => m.trim()).filter(Boolean))]
   for (const model of [draft.model, draft.fast, draft.vision]) {
-    ensure(!model || models.includes(model), "请先调整此实例的模型选择，再移除对应模型。")
+    ensure(!model || models.includes(model), providerValidation.switchModel())
   }
   if (item) {
     const used = Object.values(snapshot.routes).filter((r) => r.provider === item.id)
-    ensure(draft.enabled || (!used.length && snapshot.primary !== item.id), "请先切换默认模型，再停用此提供方。")
+    ensure(draft.enabled || (!used.length && snapshot.primary !== item.id), providerValidation.disableDefault())
     ensure(
       used.every((r) => models.includes(r.model)),
-      "请先切换任务的默认模型，再移除对应模型。",
+      providerValidation.taskModel(),
     )
   }
   const config: Record<string, unknown> = {}
@@ -165,13 +182,13 @@ export function providerEdit(
     try {
       data = JSON.parse(draft.overrides)
     } catch {
-      throw new SettingError("请求覆盖配置需为有效的 JSON 对象。")
+      throw new SettingError(providerValidation.jsonObject())
     }
     ensure(
       object(data) &&
         Object.keys(data).length &&
         Object.keys(data).every((k) => ["common", "endpoints", "rules"].includes(k)),
-      "请检查请求覆盖配置的字段。",
+      providerValidation.overrideFields(),
     )
     advanced("request_overrides", data)
   }
@@ -181,12 +198,22 @@ export function providerEdit(
   field("vision_model", draft.vision || null)
   field("reasoning_effort", draft.effort || null)
   field("runtime_models", models, initial.models)
-  if (draft.type === "openai")
-    field(
-      "responses_only_models",
-      draft.responses.split(/[\s,]+/).filter(Boolean),
-      item?.fields.responses_only_models ?? [],
-    )
+  if (draft.type === "openai") {
+    const confirmed = protocolSupported && initial.protocol !== null
+    if (draft.protocol !== initial.protocol) {
+      ensure(
+        confirmed && draft.protocol && openAiProtocol(draft.protocol) === draft.protocol,
+        text("provider_protocol_unconfirmed"),
+      )
+      advanced("openai_wire_protocol", draft.protocol)
+    }
+    // A label edit must preserve the original rules byte-for-byte, even for an unknown protocol.
+    if (draft.responses !== initial.responses) {
+      ensure(confirmed || initial.protocol === "legacy", text("provider_protocol_unconfirmed"))
+      const patterns = draft.responses.split(/[\s,]+/).filter(Boolean)
+      if (item || patterns.length) field("responses_only_models", patterns, item?.fields.responses_only_models ?? [])
+    }
+  }
   // Headers can reference credentials too. Bind either replacement to
   // the confirmed endpoint even when the user kept the original URL.
   if (item && (key || draft.overrideMode === "replace")) {
@@ -244,8 +271,9 @@ export async function saveProvider(
   draft: ProviderDraft,
   operationId: string,
   active: () => boolean,
+  protocolSupported = false,
 ) {
-  const edit = providerEdit(state, item, draft, operationId)
+  const edit = providerEdit(state, item, draft, operationId, protocolSupported)
   let id = item?.id
   if (item) {
     ensure(state.instances.includes(item))
@@ -278,6 +306,10 @@ export async function saveProvider(
   ensure(!((draft.key.trim() && !found.configured) || (draft.clear && found.configured)), unconfirmed)
   for (const [name, value] of Object.entries(edit.config)) {
     if (["credential_change", "api_key"].includes(name)) continue
+    if (name === "openai_wire_protocol") {
+      ensure(found.protocol === value, unconfirmed)
+      continue
+    }
     if (name === "model_capabilities" && object(value)) {
       ensure(
         Object.entries(value).every(

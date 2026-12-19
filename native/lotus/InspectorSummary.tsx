@@ -2,7 +2,7 @@ import { Button, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { Text, View, signal, computed, cleanup, untracked } from "nsh"
 import { summaryDiff } from "../../src/solid/workbench/inspector/summaryDiff"
 import type { CompactionHistory } from "../../src/services/chat/compactionProtocol"
-import { text } from "./preferences"
+import { localize as l, text } from "./preferences"
 import { inspectorError, type HistoryAction, type InspectorClient, type InspectorHost } from "./InspectorService"
 
 const muted = "text-xs text-muted-foreground",
@@ -22,11 +22,63 @@ const errors = {
   incomplete: "model_review_incomplete",
   timed_out: "model_review_timeout",
 } as const
-const strategyNames = {
-  summary: "完整摘要",
-  message_summary: "消息摘要",
-  retrieval_window: "检索窗口",
-  state_first: "状态优先",
+export const shortStrategy = {
+  summary: () => l("完整摘要", "Full summary", "完整摘要", "全体の要約", "Résumé complet", "पूरा सारांश"),
+  message_summary: () =>
+    l("消息摘要", "Message summary", "訊息摘要", "メッセージの要約", "Résumé des messages", "संदेश सारांश"),
+  retrieval_window: () =>
+    l("检索窗口", "Retrieval window", "檢索視窗", "検索ウィンドウ", "Fenêtre de recherche", "खोज विंडो"),
+  state_first: () => l("状态优先", "State first", "狀態優先", "状態優先", "État prioritaire", "पहले स्थिति"),
+}
+export function inspectorMessage(error: unknown, write = false) {
+  const original = inspectorError(error, write)
+  switch (error instanceof Error ? error.message : "") {
+    case "conflict":
+      return l(
+        original,
+        "State changed. Refresh before continuing.",
+        "目前狀態已變更，請重新整理後再操作。",
+        "状態が変わりました。更新してから操作してください。",
+        "L’état a changé. Actualisez avant de poursuivre.",
+        "स्थिति बदल गई है। आगे बढ़ने से पहले रीफ़्रेश करें।",
+      )
+    case "denied":
+      return l(
+        original,
+        "Access denied. Reconnect to continue.",
+        "此連線無存取權，請重新連線。",
+        "アクセスできません。再接続してください。",
+        "Accès refusé. Reconnectez-vous.",
+        "ऐक्सेस नहीं है। फिर से कनेक्ट करें।",
+      )
+    case "unavailable":
+      return l(
+        original,
+        "This session or Bamboo version does not support this feature.",
+        "目前工作階段或 Bamboo 版本不支援此功能。",
+        "このセッションまたは Bamboo のバージョンでは利用できません。",
+        "Fonction indisponible pour cette session ou cette version de Bamboo.",
+        "यह सत्र या Bamboo संस्करण इस सुविधा का समर्थन नहीं करता।",
+      )
+    default:
+      return write
+        ? l(
+            original,
+            "Result unconfirmed. Refresh to verify.",
+            "結果未確認，請重新整理核對。",
+            "結果を確認できません。更新して確認してください。",
+            "Résultat non confirmé. Actualisez pour vérifier.",
+            "परिणाम की पुष्टि नहीं हुई। रीफ़्रेश करके जाँचें।",
+          )
+        : l(
+            original,
+            "Could not load. Check your connection and refresh.",
+            "讀取失敗，請檢查連線後重新整理。",
+            "読み込めません。接続を確認して更新してください。",
+            "Échec du chargement. Vérifiez la connexion et actualisez.",
+            "लोड नहीं हुआ। कनेक्शन जाँचें और रीफ़्रेश करें।",
+          )
+  }
 }
 const format = (s: string) => new Date(s).toLocaleString()
 export function InspectorSummary(props: { chat: InspectorHost; api: InspectorClient }) {
@@ -58,10 +110,37 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
   const locked = () => blocked() || !api.idle() || review()?.status === "running"
   const modelInfo = () => text("model_review_scope").replace("{{count}}", String(review()?.sources ?? 0))
   const tabs = computed(() => [
-    { value: "current", label: "当前摘要" },
-    ...(semantic() || review() ? [{ value: "review", label: "摘要核对与模型复核" }] : []),
+    {
+      value: "current",
+      label: l("当前摘要", "Current summary", "目前摘要", "現在の要約", "Résumé actuel", "वर्तमान सारांश"),
+    },
+    ...(semantic() || review()
+      ? [
+          {
+            value: "review",
+            label: l(
+              "摘要核对与模型复核",
+              "Summary checks and model review",
+              "摘要核對與模型複核",
+              "要約の確認とモデルによる再確認",
+              "Vérification du résumé et revue par le modèle",
+              "सारांश जाँच और मॉडल समीक्षा",
+            ),
+          },
+        ]
+      : []),
     ...(profile() && history()?.versions.length ? [{ value: "earlier", label: text("summary_history_earlier") }] : []),
-    { value: "events", label: "压缩记录与来源" },
+    {
+      value: "events",
+      label: l(
+        "压缩记录与来源",
+        "Compaction history and sources",
+        "壓縮記錄與來源",
+        "圧縮履歴と出典",
+        "Historique de compression et sources",
+        "संपीड़न इतिहास और स्रोत",
+      ),
+    },
   ])
   let live = true,
     polling = false,
@@ -90,7 +169,7 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
     } catch (e) {
       if (current()) {
         history.set(null)
-        error.set(inspectorError(e))
+        error.set(inspectorMessage(e))
       }
     } finally {
       if (live) busy.set(false)
@@ -136,7 +215,14 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
   const detail = () => {
     switch (pending()?.action) {
       case "edit":
-        return "仅修改当前上下文摘要，保留原始会话记录。"
+        return l(
+          "仅修改当前上下文摘要，保留原始会话记录。",
+          "Edit only the current summary. Original messages are kept.",
+          "僅修改目前的上下文摘要，保留原始工作階段記錄。",
+          "現在の要約だけを編集し、元の会話記録を残します。",
+          "Modifier uniquement le résumé actuel. Les messages d’origine sont conservés.",
+          "केवल वर्तमान सारांश बदलें। मूल बातचीत सुरक्षित रहेगी।",
+        )
       case "reopen":
         return text("summary_history_confirm")
       case "pin":
@@ -146,9 +232,23 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
       case "stop-review":
         return text("model_review_running")
       case "restore":
-        return "用已选择的先前版本替换当前摘要。"
+        return l(
+          "用已选择的先前版本替换当前摘要。",
+          "Replace the current summary with the selected earlier version.",
+          "用已選取的先前版本取代目前摘要。",
+          "現在の要約を選択した以前のバージョンで置き換えます。",
+          "Remplacer le résumé actuel par la version précédente sélectionnée.",
+          "वर्तमान सारांश को चुने गए पिछले संस्करण से बदलें।",
+        )
       case "rebuild":
-        return "使用原始消息重新生成此段，可能消耗模型额度。"
+        return l(
+          "使用原始消息重新生成此段，可能消耗模型额度。",
+          "Regenerate this section from the original messages. This may use model credits.",
+          "使用原始訊息重新產生此段，可能消耗模型額度。",
+          "元のメッセージからこの部分を再生成します。モデルの利用枠を消費する場合があります。",
+          "Recréer ce passage à partir des messages d’origine. Cela peut consommer des crédits du modèle.",
+          "मूल संदेशों से यह भाग फिर बनाएँ। इसमें मॉडल क्रेडिट लग सकते हैं।",
+        )
       default:
         return ""
     }
@@ -183,11 +283,20 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
       adopt(next)
       if (!reviewing)
         notice.set(
-          next.revision !== observed.revision ? text("summary_history_changed") : "操作已提交，请核对当前版本。",
+          next.revision !== observed.revision
+            ? text("summary_history_changed")
+            : l(
+                "操作已提交，请核对当前版本。",
+                "Submitted. Check the current version.",
+                "操作已提交，請核對目前版本。",
+                "送信しました。現在のバージョンを確認してください。",
+                "Demande envoyée. Vérifiez la version actuelle.",
+                "अनुरोध भेजा गया। वर्तमान संस्करण जाँचें।",
+              ),
         )
     } catch (e) {
       if (current()) {
-        error.set(inspectorError(e, true))
+        error.set(inspectorMessage(e, true))
         if (!editing) pending.set(null)
         if (e instanceof Error && e.message === "denied") {
           history.set(null)
@@ -206,7 +315,14 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
           <SelectField
             id="summary-tab"
             compact
-            label="查看摘要详情"
+            label={l(
+              "查看摘要详情",
+              "View summary details",
+              "檢視摘要詳情",
+              "要約の詳細を表示",
+              "Afficher le détail du résumé",
+              "सारांश का विवरण देखें",
+            )}
             options={tabs()}
             value={section()}
             disabled={busy() || !history()}
@@ -215,14 +331,23 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
         </View>
         <IconButton
           id="summary-refresh"
-          label="刷新摘要历史"
+          label={l(
+            "刷新摘要历史",
+            "Refresh summary history",
+            "重新整理摘要歷史",
+            "要約履歴を更新",
+            "Actualiser l’historique des résumés",
+            "सारांश इतिहास रीफ़्रेश करें",
+          )}
           icon="refresh"
           disabled={busy()}
           onPress={() => void load()}
         />
       </View>
       <If when={busy()}>
-        <Text class={muted}>请稍候…</Text>
+        <Text class={muted}>
+          {l("请稍候…", "Please wait…", "請稍候…", "お待ちください…", "Veuillez patienter…", "कृपया प्रतीक्षा करें…")}
+        </Text>
       </If>
       <If when={!!error()}>
         <Text testID="summary-error" class="text-xs text-destructive">
@@ -236,7 +361,21 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
       </If>
       <If when={!!history()}>
         <If when={section() === "current"}>
-          <If when={!!profile()} else={<Text class={muted}>暂无当前摘要</Text>}>
+          <If
+            when={!!profile()}
+            else={
+              <Text class={muted}>
+                {l(
+                  "暂无当前摘要",
+                  "No current summary",
+                  "暫無目前摘要",
+                  "現在の要約はありません",
+                  "Aucun résumé actuel",
+                  "अभी कोई सारांश नहीं है",
+                )}
+              </Text>
+            }
+          >
             <Text class={muted}>
               {(profile()?.info ? "v" + profile()!.info!.number + " · " : "") +
                 profile()?.tokens +
@@ -272,14 +411,11 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
           <If when={!!semantic()}>
             <Text class={title}>{text("semantic_title")}</Text>
             <Text class={muted}>
-              {"目标 " +
-                semantic()?.goals +
-                " · 约束 " +
-                semantic()?.constraints +
-                " · 撤销 " +
-                semantic()?.withdrawn +
-                " · 任务 " +
-                semantic()?.tasks}
+              {text("semantic_scope")
+                .replace("{{goals}}", String(semantic()?.goals))
+                .replace("{{constraints}}", String(semantic()?.constraints))
+                .replace("{{withdrawn}}", String(semantic()?.withdrawn))
+                .replace("{{tasks}}", String(semantic()?.tasks))}
             </Text>
             <If when={semantic()?.partial}>
               <Text class={muted}>{text("semantic_partial")}</Text>
@@ -303,7 +439,9 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
                   <Text class={body}>{f().reference}</Text>
                   <If when={!!f().line}>
                     <Text class={muted}>
-                      {"摘要第 " + f().line + " 行 · " + profile()?.content.split("\n")[f().line! - 1]}
+                      {text("semantic_line").replace("{{number}}", String(f().line)) +
+                        " · " +
+                        profile()?.content.split("\n")[f().line! - 1]}
                     </Text>
                   </If>
                 </View>
@@ -351,7 +489,7 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
           <SelectField
             id="summary-version"
             compact
-            label="版本"
+            label={l("版本", "Version", "版本", "バージョン", "Version", "संस्करण")}
             value={version()}
             onChange={version.set}
             options={
@@ -361,7 +499,16 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
               })) ?? []
             }
           />
-          <Text class={muted}>红色为先前版本内容，绿色为当前新增内容。</Text>
+          <Text class={muted}>
+            {l(
+              "红色为先前版本内容，绿色为当前新增内容。",
+              "Red shows the previous text. Green shows additions.",
+              "紅色為先前版本內容，綠色為目前新增內容。",
+              "以前の内容は赤、追加部分は緑で表示されます。",
+              "Le texte précédent est en rouge, les ajouts en vert.",
+              "पुराना पाठ लाल और नया पाठ हरे रंग में है।",
+            )}
+          </Text>
           <Each of={diff()?.blocks ?? []} key={(_, i) => String(i)}>
             {(block) => (
               <Text
@@ -392,7 +539,14 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
             <SelectField
               compact
               id="summary-event"
-              label="压缩记录"
+              label={l(
+                "压缩记录",
+                "Compaction history",
+                "壓縮記錄",
+                "圧縮履歴",
+                "Historique de compression",
+                "संपीड़न इतिहास",
+              )}
               value={eventId()}
               onChange={(v) => {
                 eventId.set(v)
@@ -401,13 +555,15 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
               options={
                 history()?.events.map((e) => ({
                   value: e.id,
-                  label: strategyNames[e.strategy] + " · " + format(e.created_at),
+                  label: shortStrategy[e.strategy]() + " · " + format(e.created_at),
                 })) ?? []
               }
             />
             <Text class={muted}>
               {event()?.messages +
-                " 条消息 · " +
+                " " +
+                l("条消息", "messages", "則訊息", "件のメッセージ", "messages", "संदेश") +
+                " · " +
                 event()?.source_tokens +
                 " → " +
                 event()?.summary_tokens +
@@ -417,18 +573,30 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
             </Text>
             <If when={!!event()?.quality}>
               <Text class={muted}>
-                {"保留 " +
+                {text("summary_check_retained") +
+                  " " +
                   event()?.quality?.retained +
-                  " · 恢复 " +
+                  " · " +
+                  l("恢复", "Recovered", "復原", "復元済み", "Récupérés", "बहाल") +
+                  " " +
                   event()?.quality?.recovered +
-                  " · 缺失 " +
+                  " · " +
+                  text("summary_check_missing") +
+                  " " +
                   event()?.quality?.missing}
               </Text>
             </If>
             <Each of={event()?.parts ?? []} key={(p) => p.key}>
               {(part) => (
                 <View class="gap-1.5 rounded-lg bg-muted p-2">
-                  <Text class={body}>{(part().reused ? "已复用" : "新生成") + " · " + part().tokens + " tokens"}</Text>
+                  <Text class={body}>
+                    {(part().reused
+                      ? text("summary_history_reused")
+                      : l("新生成", "New", "新產生", "新規生成", "Nouveau", "नया")) +
+                      " · " +
+                      part().tokens +
+                      " tokens"}
+                  </Text>
                   <Text class={muted}>{part().first + " → " + part().last}</Text>
                   <If when={!!event()?.first && history()?.events[0]?.id === eventId() && cap()?.rebuild}>
                     <Button
@@ -447,12 +615,13 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
               <SelectField
                 id="summary-source"
                 compact
-                label="来源"
+                label={text("environment_sources")}
                 value={source()}
                 onChange={source.set}
                 options={excerpt().map((s, i) => ({
                   value: s.id,
-                  label: i + 1 + " · " + (s.role === "user" ? "用户" : "助手") + " · " + s.id,
+                  label:
+                    i + 1 + " · " + text(s.role === "user" ? "user_0d0e1a86" : "assistant_e5ce5f6d") + " · " + s.id,
                 }))}
               />
               <Text class={body}>{preview()?.preview + (preview()?.truncated ? "…" : "")}</Text>
@@ -474,7 +643,7 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
           title={label()}
           description={detail()}
           compact
-          action={pending()?.action === "edit" ? "保存" : label()}
+          action={pending()?.action === "edit" ? text("save_a3030bf8") : label()}
           danger={pending()?.action === "reopen"}
           disabled={invalid()}
           cancel={() => {
@@ -488,7 +657,14 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
           <If when={pending()?.action === "edit"}>
             <TextField
               testID="summary-editor"
-              accessibilityLabel="摘要内容"
+              accessibilityLabel={l(
+                "摘要内容",
+                "Summary text",
+                "摘要內容",
+                "要約の内容",
+                "Texte du résumé",
+                "सारांश का पाठ",
+              )}
               variant="textarea"
               readonly={busy() || !!error()}
               value={draft()}

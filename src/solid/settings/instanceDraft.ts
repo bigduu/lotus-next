@@ -2,6 +2,9 @@ import { getErrorMessage } from "@services/api"
 import type { uiText as translate } from "@shared/i18n/text"
 import { getRuntimeModelIds, PROVIDER_LABELS, type ProviderInstance, type ProviderKind, type UpdateProviderInstanceRequest } from "@shared/types/providerConfig"
 import { credentialChange, isMaskedSecret } from "@/lib/maskedSettingsValue"
+import { openAiProtocol, type OpenAiProtocol } from "@/lib/providerProtocol"
+
+export { openAiProtocol, openAiProtocolCapability, openAiProtocols, protocolLabel } from "@/lib/providerProtocol"
 
 export interface InstanceSavePayload {
   type: ProviderKind
@@ -9,20 +12,6 @@ export interface InstanceSavePayload {
   enabled: boolean
   config: Record<string, unknown>
   edit?: UpdateProviderInstanceRequest
-}
-
-export const openAiProtocolCapability = "providers.openai_wire_protocol.v1"
-export const openAiProtocols = ["legacy", "chat_completions", "responses"] as const
-type OpenAiProtocol = (typeof openAiProtocols)[number]
-
-export function openAiProtocol(value: unknown): OpenAiProtocol | null {
-  if (value == null) return "legacy"
-  return openAiProtocols.find((mode) => mode === value) ?? null
-}
-
-export function protocolLabel(mode: OpenAiProtocol, text: typeof translate) {
-  if (mode === "legacy") return text("provider_protocol_legacy")
-  return mode === "chat_completions" ? "Chat Completions" : "Responses"
 }
 
 export interface Draft {

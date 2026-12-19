@@ -1,3 +1,5 @@
+import { nativeText } from "./locales/native"
+import { text } from "./preferences"
 import { Button, Card, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
 import { pendingImports } from "./PendingImports"
@@ -10,6 +12,7 @@ import { CurrentSession } from "./RuntimeMaintenance"
 import { ProjectScan } from "./RuntimeScan"
 import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
+import { RuntimeNodeLogs } from "./RuntimeNodeLogs"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
 import { CatalogDialog } from "./CatalogDialog"
 import type { Values } from "./CatalogActions"
@@ -175,7 +178,7 @@ function Remote(props: Props) {
     issue = signal("")
   const compact = () => windowSize().width < 850
   const options = computed(() => [
-    { value: "", label: "全部分类" },
+    { value: "", label: nativeText("allCategories") },
     ...Array.from(new Set(snapshot().rows.map((r) => r.kind))).map((kind) => ({ value: kind, label: kind })),
   ])
   const matching = computed(() =>
@@ -381,11 +384,13 @@ function Remote(props: Props) {
   return (
     <View class="gap-3">
       <View class="flex-row items-center gap-2">
-        <Text class="min-w-0 flex-1 text-sm text-muted-foreground">{descriptions[tab]}</Text>
+        <Text class="min-w-0 flex-1 text-sm text-muted-foreground">
+          {tab === "clusters" ? nativeText("manageNodes") : descriptions[tab]}
+        </Text>
         <Button
           id="runtime-refresh"
           compact
-          label={busy() ? "请稍候…" : "刷新"}
+          label={busy() ? text("loading_4927a53b") : text("refresh_aee88743")}
           disabled={busy()}
           onPress={() => void run()}
         />
@@ -489,8 +494,8 @@ function Remote(props: Props) {
       <View class={compact() ? "gap-2" : "flex-row items-center gap-2"}>
         <TextField
           testID="runtime-query"
-          accessibilityLabel="搜索当前设置"
-          placeholder={tab === "metrics" ? "搜索模型、会话或日期" : "搜索当前设置"}
+          accessibilityLabel={text("settings_search")}
+          placeholder={tab === "metrics" ? "搜索模型、会话或日期" : text("settings_search")}
           value={query()}
           onChange={(e) => {
             query.set(e.value)
@@ -500,7 +505,7 @@ function Remote(props: Props) {
         />
         <SelectField
           id="runtime-filter"
-          label="分类"
+          label={nativeText("category")}
           width={compact() ? undefined : 142}
           options={options()}
           value={filter()}
@@ -563,7 +568,7 @@ function Remote(props: Props) {
               : query() || filter()
                 ? "没有匹配的结果"
                 : tab === "clusters"
-                  ? "尚未配置节点或集群"
+                  ? text("no_nodes_yet_281309d3")
                   : tab === "env"
                     ? "尚未添加环境变量"
                     : "暂无数据"}
@@ -596,6 +601,9 @@ function Remote(props: Props) {
                           />
                         )}
                       </Each>
+                      <If when={snapshot().fabric?.nodes.some((node) => node.id === row().id)}>
+                        <RuntimeNodeLogs base={base} id={row().id} label={row().name} disabled={busy()} />
+                      </If>
                     </View>
                   </If>
                   <If when={tab === "metrics" && row().kind === "会话"}>

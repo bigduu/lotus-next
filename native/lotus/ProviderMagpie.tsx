@@ -42,6 +42,7 @@ export function ProviderMagpie(props: {
   base: string
   latest?: MagpieHandoff | null
   disabled: boolean
+  initialReview?: boolean
   apply: (action: (base: string, active: () => boolean) => Promise<Snapshot>) => Promise<void>
 }) {
   const base = props.base,
@@ -63,12 +64,46 @@ export function ProviderMagpie(props: {
   const blocked = () => !active() || reading() || props.disabled
   const followStatus = () => magpieFollowStatus(review())
   let observed: MagpieHandoff | null | undefined
+  let confirmed: { host: string; receipt: MagpieReceipt } | undefined
   effect(() => {
     const current = props.latest
-    if (observed === current || blocked() || decision()) return
+    if (observed === current || blocked()) return
     observed = current
-    if (error() || (review() && !followStatus())) return
+    if (confirmed && current?.host_incarnation === confirmed.host) {
+      const { receipt } = confirmed
+      // A poll started before this write must not undo the receipt. Only a
+      // matching bound provider can acknowledge following at the same revision.
+      if (current.provider_revision < receipt.revision) return
+      if (
+        current.provider_revision === receipt.revision &&
+        (receipt.chat_binding !== "bound" || current.active_provider_instance_id !== receipt.provider_instance_id)
+      )
+        return
+    }
+    const previous = review()
+    if (previous) {
+      if (JSON.stringify(current) === JSON.stringify(previous)) return
+      if (
+        current &&
+        current.host_incarnation === previous.host_incarnation &&
+        current.provider_revision < previous.provider_revision
+      )
+        return
+      // A confirmation or manual selection is bound to the exact reviewed
+      // witness. A different proposal requires a fresh review and consent.
+      if (decision() || !followStatus()) {
+        decision.set(null)
+        review.set(null)
+        chat.set(false)
+        choose("")
+        status.set("")
+        error.set(text("magpie_stale_review"))
+        return
+      }
+    }
+    if (error()) return
     if (magpieFollowStatus(current)) {
+      confirmed = undefined
       review.set(current ?? null)
       status.set("")
     } else if (followStatus()) review.set(null)
@@ -91,7 +126,10 @@ export function ProviderMagpie(props: {
   }
   async function read() {
     if (blocked()) return
+    observed = props.latest
+    confirmed = undefined
     reading.set(true)
+    decision.set(null)
     review.set(null)
     chat.set(false)
     status.set("")
@@ -109,6 +147,12 @@ export function ProviderMagpie(props: {
       if (active()) reading.set(false)
     }
   }
+  let requested = props.initialReview
+  effect(() => {
+    if (!requested || blocked()) return
+    requested = false
+    void read()
+  })
   function ready() {
     return (
       !blocked() &&
@@ -180,6 +224,10 @@ export function ProviderMagpie(props: {
         ensure(valid, text("magpie_apply_unconfirmed"))
         receipt = value
         ensure(active() && current())
+        confirmed = {
+          host: ("apply" in change ? change.apply : change.disconnect).host_incarnation,
+          receipt: value,
+        }
         const snapshot = await loadSnapshot(origin)
         if ("apply" in change) {
           ensure(snapshot.instances.some((item) => item.id === value.provider_instance_id))

@@ -87,6 +87,42 @@ test("cluster list excludes credentials and tolerates absent empty groups", asyn
   await app.waitFor("text:本地节点")
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
+test("node logs load only on request, redact secrets, recheck node and clear on access loss", async () => {
+  const logs = base + "bamboo/settings/nodes/demo/logs?lines=200"
+  let count = 0
+  const app = await openTab("clusters", {
+    [base + "bamboo/config/sections/cluster-fabric"]: {
+      body: {
+        revision: 3,
+        data: { nodes: [{ id: "demo", label: "Demo", enabled: true, placement: { type: "local" } }] },
+      },
+    },
+    [logs]: () => ({
+      body: {
+        id: ++count === 1 ? "demo" : "wrong",
+        logs:
+          count === 1
+            ? "\u001b[32mhealthy\u001b[0m\nAuth\u0000orization: Bearer never-render\n-----BEGIN PRIVATE KEY-----\nnever-render\n-----END PRIVATE KEY-----"
+            : "never-render",
+        error: "never-render",
+      },
+    }),
+  })
+  await app.waitFor("id:node-logs-demo")
+  expect(count).toBe(0)
+  await app.press("id:node-logs-demo")
+  await app.waitUntil(() => app.texts().join().includes("healthy"))
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(app.texts().join().includes("[32m")).toBe(false)
+  await app.press("id:node-log-refresh")
+  await app.waitFor("text:读取日志失败")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(app.texts().join().includes("healthy")).toBe(false)
+  await app.press("id:node-log-close")
+  await app.press("id:owner")
+  expect(app.count("id:node-logs-demo")).toBe(0)
+  expect(count).toBe(2)
+})
 test("notification write preserves unrelated choices and rechecks authority", async () => {
   const p = base + "notifications/preferences"
   let prefs = {

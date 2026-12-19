@@ -30,27 +30,29 @@ export function text(key: LabelKey) {
   return dictionary()[key] ?? zhCnTranslation.translation.ui[key]
 }
 
+const language = signal<AppLocale>("zh-CN")
+
+/** Native-only copy. Shared strings should use text() and the Lotus dictionary. */
+export function localize(zh: string, en: string, tw = en, ja = en, fr = en, hi = en): string {
+  const variants: Record<AppLocale, string> = {
+    "zh-CN": zh,
+    "en-US": en,
+    "zh-TW": tw,
+    "ja-JP": ja,
+    "fr-FR": fr,
+    "hi-IN": hi,
+  }
+  return variants[language()]
+}
+
 function applyLocale(locale: AppLocale) {
+  language.set(locale)
   setLocale(locale)
   const strings = localizers[locale]()
   dictionary.set(strings)
-  const label = (key: LabelKey) => strings[key] ?? zhCnTranslation.translation.ui[key]
-  setKitLabels({
-    search: label("search_44ce7ae9"),
-    searchPlaceholder: label("search_a249f60c"),
-    empty: label("no_matching_options_e4a57cc0"),
-    cancel: label("cancel_2cd0f3be"),
-    close: label("close_3fd47edc"),
-    refresh: label("refresh_aee88743"),
-    refreshing: label("syncing_954ec984"),
-    ...(locale === "zh-CN"
-      ? {}
-      : {
-          choose: label("select_4aea6b5f"),
-          copyCode: label("copy_63d90d97"),
-          editablePlaceholder: label("search_44ce7ae9") + " / " + label("customize_4eafa9e9"),
-        }),
-  })
+  // The app dictionary falls back to another language for missing entries.
+  // Let Kit use its complete locale instead of overwriting it with those fallbacks.
+  setKitLabels({}, locale)
 }
 
 type Preferences = {
@@ -113,7 +115,17 @@ export function createPreferences() {
       if (!gone && !revision) apply(decode(raw))
     })
     .catch(() => {
-      if (!gone && !revision) error.set("未能读取本机偏好")
+      if (!gone && !revision)
+        error.set(
+          localize(
+            "未能读取本机偏好",
+            "Could not read preferences on this Mac.",
+            "無法讀取本機偏好設定",
+            "この Mac の設定を読み込めませんでした。",
+            "Impossible de lire les préférences de ce Mac.",
+            "इस Mac की प्राथमिकताएँ नहीं पढ़ी जा सकीं।",
+          ),
+        )
     })
   function change(patch: Partial<Preferences>) {
     const seq = ++revision
@@ -126,7 +138,17 @@ export function createPreferences() {
         await Storage.setItem(storageKey, JSON.stringify(next))
       })
       .catch(() => {
-        if (!gone && seq === revision) error.set("偏好仅在本次生效，无法写入本机存储")
+        if (!gone && seq === revision)
+          error.set(
+            localize(
+              "偏好仅在本次生效，无法写入本机存储",
+              "Preferences apply to this session only. They could not be saved on this Mac.",
+              "偏好設定只在本次生效，無法儲存到本機。",
+              "設定を保存できないため、今回のみ適用します。",
+              "Enregistrement impossible. Ces préférences s’appliquent à la session en cours.",
+              "प्राथमिकताएँ सहेजी नहीं जा सकीं। वे केवल इस सत्र में लागू होंगी।",
+            ),
+          )
       })
   }
   return { prefs, change, error }

@@ -351,6 +351,7 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
       fields.push({
         key: "args-" + candidateId(entry),
         label: "工作流参数（JSON）",
+        verbatim: true,
         value: "{}",
         multiline: true,
         hint: (keys ? "参数 · " + keys + "。" : "") + "参数会保存在 Bamboo，请勿填写明文密钥。",

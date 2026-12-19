@@ -1,32 +1,31 @@
+import { nativeText } from "./locales/native"
 import { Button, Card, Modal, PaneHeading, SelectField, TextField, typography } from "../lotus-kit"
-import { cleanup, signal, Text, View } from "nsh"
+import { computed, signal, Text, View } from "nsh"
 import {
   workflowCatalogClient,
   type WorkflowTransport,
   type WorkflowText,
   type WorkflowCatalogEntry,
 } from "../../src/services/workflow/catalogProtocol"
-import { workflowRunClient, type WorkflowRunSnapshot } from "../../src/services/workflow/runProtocol"
+import { workflowRunClient } from "../../src/services/workflow/runProtocol"
 import {
+  SKILL_CURATOR_ID,
   workflowProposalClient,
   type WorkflowProposal,
   type WorkflowDraftProposal,
 } from "../../src/services/workflow/proposalProtocol"
+import { createWorkflowHistory, statusLabel, WorkflowHistory } from "./WorkflowHistory"
 import { text, type LabelKey } from "./preferences"
 import type { Conversation } from "./conversation"
 import { withPanel, jsonBody } from "./WorkbenchParts"
+import { sensitive } from "./ConversationHistory"
 
 const tr: WorkflowText = (key, values) =>
   text(key as LabelKey).replace(/{{\s*(\w+)\s*}}/g, (_, k: string) => String(values?.[k] ?? ""))
-const status: Record<string, string> = {
-  queued: "排队中",
-  running: "运行中",
-  suspended: "已暂停",
-  succeeded: "已完成",
-  failed: "失败",
-  cancelled: "已取消",
-  skipped: "已跳过",
-}
+const keyOf = (entry: WorkflowCatalogEntry) => JSON.stringify([entry.source, entry.id, entry.revision])
+const entryLabel = (entry: WorkflowCatalogEntry) =>
+  entry.name + "  ·  " + text(("workflow_picker_source_" + entry.source) as LabelKey) + " · r" + entry.revision
+
 export function reviewProposal(value: WorkflowDraftProposal) {
   const previous = value.base
   const next = value.definition
@@ -36,16 +35,22 @@ export function reviewProposal(value: WorkflowDraftProposal) {
   const changed = next.steps.filter((s) => before.has(s.id) && JSON.stringify(s) !== JSON.stringify(before.get(s.id)))
   const added = next.steps.filter((s) => !before.has(s.id))
   const parts = [
-    added.length ? "新增步骤  " + added.map((s) => s.id).join("、") : "",
-    changed.length ? "修改步骤  " + changed.map((s) => s.id).join("、") : "",
-    removed.length ? "删除步骤  " + removed.join("、") : "",
-    "拟保存的定义\n" + value.description + "\n" + JSON.stringify(next, null, 2),
-    previous ? "当前定义\n" + previous.description + "\n" + JSON.stringify(previous.definition, null, 2) : "",
+    added.length ? nativeText("stepsAdded") + "  " + added.map((s) => s.id).join("、") : "",
+    changed.length ? nativeText("stepsChanged") + "  " + changed.map((s) => s.id).join("、") : "",
+    removed.length ? nativeText("stepsRemoved") + "  " + removed.join("、") : "",
+    nativeText("proposedDefinition") + "\n" + value.description + "\n" + JSON.stringify(next, null, 2),
+    previous
+      ? nativeText("currentDefinition") +
+        "\n" +
+        previous.description +
+        "\n" +
+        JSON.stringify(previous.definition, null, 2)
+      : "",
   ]
   return parts.filter(Boolean).join("\n\n")
 }
 
-export function WorkflowPanel(p: { chat: Conversation }) {
+export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) {
   const io = withPanel(p.chat),
     sid = io.ref.session
   const route = (path: string) => io.root + path.replace(/^\//, "")
@@ -55,66 +60,77 @@ export function WorkflowPanel(p: { chat: Conversation }) {
     putOnce: (path, data) => io.read(route(path), jsonBody(data, "PUT")),
   }
   const { getWorkflowCatalog } = workflowCatalogClient(port, tr)
-  const {
-    workflowRuns: api,
-    workflowRunUnavailableReason: reason,
-    prepareWorkflowRun,
-    isWorkflowRunTerminal,
-  } = workflowRunClient(port, tr)
+  const client = workflowRunClient(port, tr)
+  const { workflowRuns: api, workflowRunUnavailableReason: reason, prepareWorkflowRun } = client
   const { workflowProposals: proposals } = workflowProposalClient(port, tr)
-  const catalog = signal<WorkflowCatalogEntry[]>([]),
-    runs = signal<WorkflowRunSnapshot[]>([])
-  const selected = signal(""),
-    args = signal("{}"),
-    author = signal(""),
+  const catalog = signal<WorkflowCatalogEntry[]>([])
+  const selected = signal<WorkflowCatalogEntry | null>(null)
+  // In-memory drafts live only for this panel and session. Another revision or
+  // another source of a workflow must not inherit its input, even invalid JSON.
+  const argumentsByVersion = signal(new Map<string, string>())
+  const args = () => (selected() ? (argumentsByVersion().get(keyOf(selected()!)) ?? "{}") : "{}")
+  const author = signal(""),
     proposal = signal<WorkflowProposal | null>(null)
-  const current = () => catalog().find((entry) => entry.id === selected())
+  const current = () => (selected() ? catalog().find((e) => keyOf(e) === keyOf(selected()!)) : undefined)
+  const options = () => {
+    const entries = catalog().map((e) => ({ value: keyOf(e), label: entryLabel(e), disabled: !!reason(e) }))
+    if (selected() && !current())
+      entries.unshift({ value: keyOf(selected()!), label: entryLabel(selected()!), disabled: true })
+    return entries
+  }
+  const validation = computed(() => {
+    if (!selected()) return ""
+    const entry = current()
+    if (!entry) return text("workflow_run_revision_unavailable")
+    try {
+      prepareWorkflowRun({ entry, argsText: args() })
+      return ""
+    } catch (error) {
+      return error instanceof Error ? error.message : text("workflow_run_rejected")
+    }
+  })
   const saved = signal(""),
     ask = signal<{ message: string; action: string; detail?: string; commit: () => Promise<void> } | null>(null)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  cleanup(() => clearTimeout(timer))
-  const schedule = () => {
-    clearTimeout(timer)
-    if (io.alive() && runs().some((r) => !isWorkflowRunTerminal(r))) timer = setTimeout(poll, 4500)
-  }
-  function poll() {
-    if (!io.alive()) return
-    if (ask() || io.pending()) return schedule()
-    void io.run(readRuns).finally(schedule)
-  }
-  const readRuns = async () => {
-    const list = await api.list(sid)
-    runs.set(list)
-    schedule()
-  }
-  const readCatalog = async () => {
-    const { entries } = await getWorkflowCatalog(sid)
-    catalog.set(entries.filter((e) => !reason(e)))
+  const history = createWorkflowHistory(io, client, () => !!ask(), p.initialRunId)
+  async function readCatalog() {
+    try {
+      const { entries } = await getWorkflowCatalog(sid)
+      if (!io.alive()) return
+      const visible = entries.filter((e) => e.kind === "orchestration" && e.id !== SKILL_CURATOR_ID)
+      if (new Set(visible.map(keyOf)).size !== visible.length) throw Error()
+      catalog.set(visible)
+    } catch {
+      if (io.alive()) catalog.set([])
+      throw Error(text("workflow_run_catalog_unavailable"))
+    }
   }
   const refresh = () =>
     io.run(async () => {
-      const result = await Promise.allSettled([readRuns(), readCatalog()])
-      for (const outcome of result) if (outcome.status === "rejected") throw outcome.reason
+      const [catalogResult] = await Promise.allSettled([readCatalog(), history.refresh()])
+      if (catalogResult.status === "rejected") throw catalogResult.reason
     })
   const start = () => {
     const entry = current()
-    if (!entry) return
+    if (!entry || validation()) return
     const draft = { entry, argsText: args() }
-    try {
-      prepareWorkflowRun(draft)
-    } catch (err) {
-      io.error.set(err instanceof Error ? err.message : "请检查参数")
-      return
-    }
     ask.set({
-      message: "将使用当前会话运行 " + entry.name + "  ·  v" + entry.revision + "，可能调用工具或派生子代理。",
-      action: "开始运行",
-      detail: "运行参数\n" + draft.argsText,
+      message: entryLabel(entry) + " · " + nativeText("workflowRunHint"),
+      action: text("workflow_run_start"),
+      // Keep secret handles and credential fields out of secondary UI surfaces.
+      detail:
+        text("workflow_run_arguments") +
+        "\n" +
+        JSON.stringify(
+          prepareWorkflowRun(draft).args,
+          (key, value) =>
+            sensitive.test(key) || (typeof value === "string" && sensitive.test(value)) ? "[redacted]" : value,
+          2,
+        ),
       commit: async () => {
         const run = await api.start(sid, draft)
-        runs.set([run, ...runs().filter((item) => item.run_id !== run.run_id)])
-        args.set("{}")
-        await readRuns()
+        if (!io.alive()) return
+        history.adopt(run)
+        await history.refresh()
       },
     })
   }
@@ -127,22 +143,30 @@ export function WorkflowPanel(p: { chat: Conversation }) {
     return result?.decision === "clarify"
       ? result.question
       : result?.decision === "no_change"
-        ? "没有需要变更的内容"
+        ? text("workflow_authoring_no_change")
         : ""
   }
   const publish = () => {
     const value = draft()
     if (!value || value.project_id !== p.chat.info()?.projectId) return
     ask.set({
-      action: "保存工作流",
+      action: text("workflow_authoring_save"),
       detail: reviewProposal(value),
       message:
-        "将工作流 " + value.definition.id + " v" + value.definition.revision + " 保存到项目 " + value.project_id + "。",
+        value.definition.id +
+        " · r" +
+        value.definition.revision +
+        "\n" +
+        tr("workflow_authoring_project", { v0: value.project_id }),
       commit: async () => {
-        if (value.project_id !== p.chat.info()?.projectId) throw Error("会话所属项目已变化")
+        if (value.project_id !== p.chat.info()?.projectId) throw Error(text("workflow_authoring_conflict"))
         const result = await proposals.publish(sid, value)
         proposal.set(null)
-        saved.set(result.catalogAvailable ? "已保存工作流" : "工作流已保存，目录暂不可用")
+        saved.set(
+          tr(result.catalogAvailable ? "workflow_authoring_saved" : "workflow_authoring_saved_refresh", {
+            v0: value.definition.revision,
+          }),
+        )
         await readCatalog()
       },
     })
@@ -150,50 +174,75 @@ export function WorkflowPanel(p: { chat: Conversation }) {
   void refresh()
   return (
     <View class="gap-3">
-      <PaneHeading label="工作流" refresh={refresh} pending={io.pending()} error={io.error()} />
+      <PaneHeading label={text("workflow_run_title")} refresh={refresh} pending={io.pending()} error={io.error()} />
       <If when={!!saved()}>
         <Text class={typography.body}>{saved()}</Text>
       </If>
       <Card variant="panel">
-        <Text class={typography.subtitle}>运行工作流</Text>
+        <Text class={typography.subtitle}>{text("workflow_run_start_section")}</Text>
         <SelectField
           id="choose-workflow"
-          label="选择工作流"
+          label={text("workflow_run_choose")}
           searchable
-          value={selected()}
-          placeholder={catalog().length ? "选择工作流" : "暂无可运行的工作流"}
+          value={selected() ? keyOf(selected()!) : ""}
+          placeholder={catalog().length ? text("workflow_run_choose") : text("workflow_run_no_definitions")}
           disabled={!catalog().length || io.pending()}
-          onChange={(v) => {
-            selected.set(v)
-            args.set("{}")
+          onChange={(key) => {
+            const entry = catalog().find((item) => keyOf(item) === key)
+            if (entry && !reason(entry)) selected.set(entry)
           }}
-          options={catalog().map((e) => ({ value: e.id, label: e.name + "  ·  v" + e.revision }))}
+          options={options()}
         />
-        <If when={!!current()}>
-          <Text class={typography.muted}>{current()?.description}</Text>
+        <If when={!!selected()}>
+          <Text class={typography.muted}>{(current() ?? selected())?.description}</Text>
           <Text class={typography.muted}>
-            {"参数  ·  " + Object.keys((current()?.argument_schema?.properties ?? {}) as object).join("、")}
+            {text("workflow_run_arguments") +
+              "  ·  " +
+              Object.keys(((current() ?? selected())?.argument_schema?.properties ?? {}) as object).join("、")}
           </Text>
           <TextField
             testID="workflow-args"
-            accessibilityLabel="工作流 JSON 参数"
+            verbatim
+            accessibilityLabel={text("workflow_run_arguments")}
             variant="textarea"
             value={args()}
             class="h-20 px-2 py-1 font-mono"
-            onChange={(e) => args.set(e.value)}
+            onChange={(e) => {
+              const entry = selected()
+              if (entry) argumentsByVersion.set(new Map(argumentsByVersion()).set(keyOf(entry), e.value))
+            }}
             disabled={io.pending()}
           />
-          <Button id="start-workflow" label="运行" variant="primary" disabled={io.pending()} onPress={start} />
+          <If when={!!validation()}>
+            <Text testID="workflow-args-error" class="text-sm text-destructive">
+              {validation()}
+            </Text>
+          </If>
+          <View class="flex-row flex-wrap gap-2">
+            <Button
+              id="clear-workflow"
+              label={text("workflow_authoring_new")}
+              disabled={io.pending()}
+              onPress={() => selected.set(null)}
+            />
+            <Button
+              id="start-workflow"
+              label={text("workflow_run_start")}
+              variant="primary"
+              disabled={!!validation() || io.pending()}
+              onPress={start}
+            />
+          </View>
         </If>
       </Card>
       <If when={!!p.chat.info()?.projectId && p.chat.owner()}>
         <Card variant="panel">
-          <Text class={typography.subtitle}>编写项目工作流</Text>
+          <Text class={typography.subtitle}>{text("workflow_authoring_title")}</Text>
           <TextField
             testID="workflow-instruction"
             variant="textarea"
             class="h-16 p-2"
-            placeholder="描述任务、输入和步骤…"
+            placeholder={text("workflow_authoring_instruction")}
             value={author()}
             disabled={io.pending()}
             onChange={(e) => author.set(e.value)}
@@ -201,8 +250,10 @@ export function WorkflowPanel(p: { chat: Conversation }) {
           <Button
             id="workflow-draft"
             compact
-            label={current() ? "建议修改已选工作流" : "生成草案"}
-            disabled={!author().trim() || io.pending()}
+            label={current() ? text("workflow_authoring_edit") : text("workflow_authoring_generate")}
+            disabled={
+              !author().trim() || io.pending() || (!!selected() && (!current() || current()?.source !== "project"))
+            }
             onPress={() =>
               void io.run(async () => {
                 saved.set("")
@@ -214,7 +265,7 @@ export function WorkflowPanel(p: { chat: Conversation }) {
             <Button
               id="workflow-result"
               compact
-              label={"查看草案  ·  " + status[proposal()?.status ?? ""]}
+              label={text("workflow_authoring_review") + "  ·  " + (proposal() ? statusLabel(proposal()!.status) : "")}
               disabled={io.pending()}
               onPress={() =>
                 void io.run(async () => {
@@ -224,12 +275,16 @@ export function WorkflowPanel(p: { chat: Conversation }) {
             />
             <Text class={typography.muted}>{question() || draft()?.description}</Text>
             <Each of={draft()?.definition.steps ?? []} key={(s) => s.id}>
-              {(s) => <Text class={typography.body}>{[s().id, s().type, s().tool, s().agent].filter(Boolean).join("  ·  ")}</Text>}
+              {(s) => (
+                <Text class={typography.body}>
+                  {[s().id, s().type, s().tool, s().agent].filter(Boolean).join("  ·  ")}
+                </Text>
+              )}
             </Each>
             <If when={!!draft()}>
               <Button
                 id="publish-workflow"
-                label="保存工作流"
+                label={text("workflow_authoring_save")}
                 disabled={io.pending() || p.chat.info()?.projectId !== draft()?.project_id}
                 onPress={publish}
               />
@@ -237,46 +292,28 @@ export function WorkflowPanel(p: { chat: Conversation }) {
           </If>
         </Card>
       </If>
-      <Text class={typography.subtitle}>运行记录</Text>
-      <If when={!runs().length && !io.pending()}>
-        <Text class={typography.muted}>暂无运行记录</Text>
-      </If>
-      <Each of={runs()} key={(r) => r.run_id}>
-        {(r) => (
-          <Card variant="panel">
-            <Text class={typography.subtitle}>{r().workflow_id + "   ·   " + status[r().status]}</Text>
-            <Text class={typography.muted}>
-              {"步骤 " + r().usage.steps + " / " + r().budget.max_steps + "  ·  " + r().usage.tokens + " tokens"}
-            </Text>
-            <Each of={r().steps} key={(s) => s.id}>
-              {(s) => (
-                <Text class={typography.body}>
-                  {s().id + "   " + status[s().status] + (s().failure ? " · " + s().failure?.code : "")}
-                </Text>
-              )}
-            </Each>
-            <If when={r().can_cancel}>
-              <Button
-                id={"stop-workflow-" + r().run_id}
-                compact
-                label="取消运行"
-                disabled={io.pending()}
-                onPress={() => {
-                  const item = r()
-                  ask.set({
-                    action: "取消运行",
-                    message: "确定停止 " + item.workflow_id + " 的当前运行？",
-                    commit: async () => {
-                      await api.cancel(sid, item.run_id)
-                      await readRuns()
-                    },
-                  })
-                }}
-              />
-            </If>
-          </Card>
-        )}
-      </Each>
+      <WorkflowHistory
+        history={history}
+        busy={io.pending()}
+        canReview={!!p.chat.info()?.projectId && p.chat.owner()}
+        review={(id) =>
+          void io.run(async () => {
+            proposal.set(await proposals.read(sid, id))
+          })
+        }
+        cancel={(item) =>
+          ask.set({
+            action: text("workflow_run_cancel"),
+            message: item.workflow_id + " · r" + item.workflow_revision + " · " + item.run_id,
+            commit: async () => {
+              const result = await api.cancel(sid, item.run_id)
+              if (!io.alive()) return
+              history.adopt(result)
+              await history.refresh()
+            },
+          })
+        }
+      />
       <If when={!!ask()}>
         <Modal
           title={ask()?.action ?? ""}
@@ -290,7 +327,7 @@ export function WorkflowPanel(p: { chat: Conversation }) {
             const choice = ask()
             if (!choice || io.pending() || !io.alive()) return
             ask.set(null)
-            void io.run(choice.commit).finally(schedule)
+            void io.run(choice.commit)
           }}
         />
       </If>
