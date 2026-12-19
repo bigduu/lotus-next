@@ -56,6 +56,7 @@ export function ProjectWork(props: Props) {
   const board = boardView()
   const sprintClient = projectSprintClient(api)
   const sprints = signal<SprintPage | null>(null)
+  const sprintError = signal("")
   const busy = signal(false),
     session = signal<ProjectSession | null>(null)
   const commands = computed(() => {
@@ -146,6 +147,7 @@ export function ProjectWork(props: Props) {
     page.set(null)
     scope.set(null)
     sprints.set(null)
+    sprintError.set("")
   }
   async function loadSprints(snapshot: BoardPage["snapshot"], more = false) {
     try {
@@ -155,6 +157,7 @@ export function ProjectWork(props: Props) {
       // Older hosts may have a board without Sprints. Never publish a board
       // following an access denial or an unverifiable Sprint selection.
       if (more || board.criteria().sprintFilter || (e instanceof Error && e.message === "forbidden")) throw e
+      if (alive) sprintError.set(projectError(e))
     }
   }
   async function load(more = false) {
@@ -468,10 +471,8 @@ export function ProjectWork(props: Props) {
           scope={scope()!}
           board={page()!}
           initial={sprints()}
-          forbidden={() => {
-            hideBoard()
-            error.set(projectError(Error("forbidden")))
-          }}
+          initialError={sprintError()}
+          read={(work) => void run(work)}
           project={p}
           disabled={disabled()}
           write={(work) =>
