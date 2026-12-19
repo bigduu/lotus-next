@@ -2,7 +2,7 @@ import { request, type PermissionMode } from "./BambooSession"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 
-type Data = Record<string, unknown>
+export type Data = Record<string, unknown>
 type Rule = { pattern: string; match_type: string; enabled: boolean }
 type Policy = { revision: number; mode: PermissionMode; handoff?: boolean }
 export type Entry = {
@@ -84,7 +84,7 @@ function date(value: unknown) {
   check(Number.isFinite(d.getTime()))
   return d.toLocaleString()
 }
-async function get(base: string, path: string) {
+export async function get(base: string, path: string) {
   return object(await (await request(url(base, path), { cache: "no-store" })).json())
 }
 async function write(base: string, path: string, method: string, body?: unknown) {
@@ -271,9 +271,109 @@ function promptPage(data: Data): Page {
 // Keep the private launch arguments out of renderable entries. Do not connect
 // a replacement command or URL that appeared while the dialog was open.
 const launchTargets = new WeakMap<Entry, string>()
+// Editing data stays out of list rows, accessibility labels and search.
+const originals = new WeakMap<Entry, Data>()
+export function original(row: Entry) {
+  const raw = originals.get(row)
+  check(raw)
+  return raw
+}
+function editData(tab: string, item: Data): Data {
+  if (tab === "prompts") return { name: item.name, content: item.content, description: item.description }
+  if (tab === "schedules") {
+    const {
+      name,
+      enabled,
+      trigger,
+      timezone,
+      start_at,
+      end_at,
+      misfire_policy,
+      overlap_policy,
+      updated_at,
+      run_config,
+    } = item
+    return {
+      name,
+      enabled,
+      trigger,
+      timezone,
+      start_at,
+      end_at,
+      misfire_policy,
+      overlap_policy,
+      updated_at,
+      run_config,
+    }
+  }
+  if (tab === "plugins") {
+    const { type, package: pkg, version } = object(item.source)
+    return {
+      id: item.id,
+      version: item.version,
+      status: item.status,
+      installed_at: item.installed_at,
+      source: { type, package: pkg, version },
+      registered: item.registered,
+    }
+  }
+  const config = object(item.config),
+    transport = object(config.transport)
+  const {
+    id,
+    name,
+    enabled,
+    request_timeout_ms,
+    healthcheck_interval_ms,
+    reconnect,
+    allowed_tools,
+    denied_tools,
+    task_tools,
+  } = config
+  const { command, args, cwd, url, connect_timeout_ms, startup_timeout_ms } = transport
+  const keys =
+    transport.type === "stdio"
+      ? Object.keys(object(transport.env ?? {}))
+      : list(transport.headers ?? []).map((h) => string(object(h).name))
+  return {
+    id: id ?? item.id,
+    name: name ?? item.name,
+    enabled: enabled ?? item.enabled,
+    request_timeout_ms,
+    healthcheck_interval_ms,
+    reconnect,
+    allowed_tools,
+    denied_tools,
+    task_tools,
+    transport: {
+      type: transport.type,
+      command,
+      args,
+      cwd,
+      url,
+      connect_timeout_ms,
+      startup_timeout_ms,
+      keys: keys.sort(),
+    },
+  }
+}
 export async function loadCatalog(base: string, tab: string): Promise<Page> {
   check(base && Object.prototype.hasOwnProperty.call(endpoints, tab))
   const data = await get(base, endpoints[tab])
+  const page = await readCatalog(base, tab, data)
+  const inventory: Record<string, string> = {
+    mcp: "servers",
+    plugins: "plugins",
+    prompts: "prompts",
+    schedules: "schedules",
+  }
+  if (inventory[tab]) {
+    const records = list(data[inventory[tab]])
+    page.rows.forEach((row, index) => originals.set(row, editData(tab, object(records[index]))))
+  }
+  return page
+}
+async function readCatalog(base: string, tab: string, data: Data): Promise<Page> {
   switch (tab) {
     case "mcp":
       return {
@@ -448,7 +548,7 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
 }
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-function pathId(id: string) {
+export function pathId(id: string) {
   check(id !== "." && id !== ".." && !/[\\/]/.test(id) && !Array.from(id).some((c) => c.charCodeAt(0) < 32))
   return encodeURIComponent(id)
 }

@@ -362,3 +362,173 @@ test("two changed private titles do not authorize renaming a different revision"
   await app.waitFor("id:catalog-error")
   expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
 })
+
+test("MCP add refuses a duplicate before Bamboo's upsert and creates only after confirmation", async () => {
+  const network = routes()
+  let created = false
+  const next = {
+    ...server(false),
+    id: "second",
+    name: "Secondary",
+    config: { transport: { type: "stdio", command: "fixture", args: [], env: { EXAMPLE: true } } },
+  }
+  network[mcp] = () => ({ body: { servers: created ? [server(false), next] : [server(false)] } })
+  network["POST " + mcp] = (r) => {
+    const { config, credential_changes } = JSON.parse(r.body!)
+    expect([config.id, config.enabled, config.transport.command, config.transport.env]).toEqual([
+      "second",
+      false,
+      "fixture",
+      {},
+    ])
+    expect(credential_changes).toEqual({ headers: {}, env: { EXAMPLE: { action: "replace", value: "mock-value" } } })
+    created = true
+    return { body: { server_id: "second" } }
+  }
+  const app = await start(network)
+  await app.press("id:catalog-create")
+  await app.waitFor("id:catalog-field-id")
+  await app.type("id:catalog-field-id", "local")
+  await app.type("id:catalog-field-command", "fixture")
+  await app.type("id:catalog-field-name", "Secondary")
+  await app.type("id:catalog-field-keys", '{"EXAMPLE":"mock-value"}')
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:cancel")
+  await app.clear("id:catalog-field-id")
+  await app.type("id:catalog-field-id", "second")
+  await app.press("id:confirm")
+  expect(app.texts().join("").includes("mock-value")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:Secondary")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})
+
+test("MCP retained credentials cannot follow a different executable", async () => {
+  const app = await start()
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-action-edit")
+  await app.waitFor("id:catalog-field-command")
+  await app.type("id:catalog-field-command", "-other")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+
+test("manual plugin install uses a pinned source once and verifies uninstall", async () => {
+  const network = routes()
+  const plugin = {
+    id: "demo",
+    version: "1.2.3",
+    status: "installed",
+    source: { type: "npm", package: "example-plugin", version: "1.2.3" },
+  }
+  let present = false
+  network[api + "plugins"] = () => ({ body: { plugins: present ? [plugin] : [] } })
+  network["POST " + api + "plugins/install"] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({ source: plugin.source })
+    present = true
+    return { body: plugin }
+  }
+  network["DELETE " + api + "plugins/demo"] = () => {
+    present = false
+    return { body: { id: "demo", removed: true } }
+  }
+  const app = await start(network)
+  await app.press("id:tab-plugins")
+  await app.waitFor("id:catalog-empty")
+  await app.press("id:catalog-create")
+  await app.type("id:catalog-field-package", "example-plugin")
+  await app.type("id:catalog-field-version", "1.2.3")
+  await app.press("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:demo")
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-action-remove")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-empty")
+  expect(app.requests().filter((r) => r.method === "POST" || r.method === "DELETE").length).toBe(2)
+})
+
+test("Jiandu refuses a publisher change between review and confirmation", async () => {
+  const network = routes()
+  let reads = 0
+  network[api + "plugins/jiandu/setup"] = () => ({
+    body: {
+      plugin_id: "jiandu",
+      host: { os: "macos", arch: "arm64", libc: null, supported: true, reason: null },
+      release: { version: "1.2.3", manifest_url: "https://example.test/mock", sha256: "2".repeat(64) },
+      installed: { state: "missing", version: null, reason: null },
+      install: { available: false, reason: "untrusted" },
+      trust: { trusted: false, reason: "publisher_not_trusted" },
+      external_client: null,
+      trust_action: {
+        available: true,
+        reason: null,
+        expected_revision: 1,
+        publisher: { algorithm: "ed25519", label: "Fixture", public_key: (++reads === 1 ? "b" : "c").repeat(64) },
+      },
+    },
+  })
+  const app = await start(network)
+  await app.press("id:tab-jiandu")
+  await app.waitFor("id:catalog-setup-jiandu")
+  await app.press("id:catalog-setup-jiandu")
+  await app.waitFor("id:catalog-jiandu-trust")
+  await app.press("id:catalog-jiandu-trust")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("new schedules are previewed before approval and sent as paused by default", async () => {
+  const network = routes()
+  let stored: unknown
+  const path = api + "schedules"
+  network[path] = () => ({ body: { schedules: stored ? [stored] : [] } })
+  network["POST " + path + "/preview"] = () => ({ body: { timezone: "UTC", next_fire_at: "2027-06-06T09:00:00Z" } })
+  network["POST " + path] = (r) => {
+    const data = JSON.parse(r.body!)
+    expect(data.enabled).toBe(false)
+    expect(data.trigger).toEqual({ type: "daily", hour: 9, minute: 0, second: 0 })
+    stored = { ...task(false), ...data }
+    return { body: stored }
+  }
+  const app = await start(network)
+  await app.press("id:tab-schedules")
+  await app.waitFor("id:catalog-empty")
+  await app.press("id:catalog-create")
+  await app.type("id:catalog-field-name", "Test schedule")
+  await app.press("id:catalog-preview")
+  await app.waitFor("id:catalog-preview-result")
+  expect(app.requests().some((r) => r.method === "POST" && r.url === path)).toBe(false)
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:Test schedule")
+})
+
+test("removal of a permission rule compares the observed revision and preserves other rules", async () => {
+  const network = routes()
+  let rev = 1,
+    rules = ["Read(*)", "Write(*)"]
+  const path = api + "bamboo/permission/ask-rules"
+  network[policyPath] = () => ({ body: { mode: "bypass", revision: rev } })
+  network[path] = () => ({ body: { rules, revision: rev } })
+  network["PUT " + path] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({ rules: ["Write(*)"], expected_revision: 1 })
+    rules = ["Write(*)"]
+    rev++
+    return { body: { rules, revision: rev } }
+  }
+  const app = await start(network)
+  await app.press("id:tab-permissions")
+  await app.waitFor("text:Read")
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-action-remove")
+  await app.press("id:confirm")
+  await app.waitFor("text:策略更新 1")
+  expect(app.shows("text:Read")).toBe(false)
+})

@@ -1,0 +1,101 @@
+import type { JianduSetupReport, NovaAppSetupReport } from "./types";
+
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const nullableString = (value: unknown) => value === null || typeof value === "string";
+const nonemptyString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const absoluteHostPath = (value: unknown, os: string): value is string =>
+  nonemptyString(value) && !value.includes("\0") && !value.includes("\r") && !value.includes("\n") &&
+  (os === "windows" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(value) : value.startsWith("/"));
+
+const validNpmVersion = (version: unknown) => version == null || (typeof version === "string" && /^\d+\.\d+\.\d+$/.test(version));
+
+export const parseJianduSetup = (value: unknown): JianduSetupReport => {
+  const invalid = () => { throw new Error("Jiandu setup could not be verified."); };
+  if (!isRecord(value) || value.plugin_id !== "jiandu") return invalid();
+  if (!validNpmVersion(value.npm_version)) return invalid();
+  const { host, release, trust, install, installed, external_client: client } = value;
+  if (!isRecord(host) || !nonemptyString(host.os) || !nonemptyString(host.arch) ||
+    !nullableString(host.libc) || typeof host.supported !== "boolean" || !nullableString(host.reason) ||
+    !isRecord(trust) || typeof trust.trusted !== "boolean" || !nullableString(trust.reason) ||
+    !isRecord(install) || typeof install.available !== "boolean" || !nullableString(install.reason) ||
+    !isRecord(installed) || typeof installed.state !== "string" || !["missing", "installing", "ready", "unverified"].includes(installed.state) ||
+    !nullableString(installed.version) || !nullableString(installed.reason)) return invalid();
+  if (release !== null && (!isRecord(release) || !nonemptyString(release.version) ||
+    !nonemptyString(release.manifest_url) || typeof release.sha256 !== "string" || !/^[a-f\d]{64}$/i.test(release.sha256))) return invalid();
+  if (client !== null && (!isRecord(client) || !absoluteHostPath(client.command, host.os) ||
+    !Array.isArray(client.args) || client.args.length !== 2 || client.args[0] !== "--data-dir" ||
+    !absoluteHostPath(client.args[1], host.os))) return invalid();
+  const action = value.trust_action;
+  if (action !== undefined && action !== null) {
+    if (!isRecord(action) || typeof action.available !== "boolean" || !nullableString(action.reason) ||
+      !Number.isSafeInteger(action.expected_revision) || (action.expected_revision as number) < 0 ||
+      !isRecord(action.publisher) || !nonemptyString(action.publisher.label) || action.publisher.algorithm !== "ed25519" ||
+      typeof action.publisher.public_key !== "string" || !/^[a-f\d]{64}$/i.test(action.publisher.public_key)) return invalid();
+    if (action.available && (action.reason !== null || !host.supported || release === null ||
+      trust.trusted || trust.reason !== "publisher_not_trusted" || installed.state === "installing")) return invalid();
+  }
+  const eligible = host.supported && trust.trusted && release !== null;
+  if (install.available && (!eligible || installed.state !== "missing")) return invalid();
+  if ((installed.state === "ready") !== (client !== null) ||
+    (installed.state === "ready" && (!eligible || installed.version !== (release as Record<string, unknown>).version))) return invalid();
+  // Export only the reviewed command/args fields; never pass through optional
+  // transport settings or arbitrary extra wire keys into another MCP client.
+  return { ...value, external_client: client === null ? null : {
+    command: (client as Record<string, unknown>).command,
+    args: (client as Record<string, unknown>).args,
+  } } as unknown as JianduSetupReport;
+};
+
+export const parseNovaAppSetup = (value: unknown): NovaAppSetupReport => {
+  const invalid = () => { throw new Error("Nova app setup could not be verified."); };
+  if (!isRecord(value) || value.plugin_id !== "nova") return invalid();
+  if (!validNpmVersion(value.npm_version)) return invalid();
+  const { host, connector, capability, app, install, artifact, desktop_server_id: desktopId } = value;
+  if (!isRecord(host) || !nonemptyString(host.os) || !nonemptyString(host.arch) ||
+    typeof host.supported !== "boolean" || !nullableString(host.reason) ||
+    !isRecord(connector) || typeof connector.state !== "string" || !["missing", "installing", "unverified", "verified"].includes(connector.state) ||
+    !nullableString(connector.version) || !nullableString(connector.reason) ||
+    !isRecord(capability) || typeof capability.supported !== "boolean" || !nullableString(capability.reason) ||
+    !isRecord(install) || typeof install.available !== "boolean" || !nullableString(install.reason) ||
+    !nonemptyString(value.manual_guidance) || value.desktop_readiness !== "not_tested" ||
+    (desktopId !== null && (typeof desktopId !== "string" || !/^[a-zA-Z0-9_-]+$/.test(desktopId) || connector.state !== "verified"))) return invalid();
+  if (artifact !== null && (!isRecord(artifact) || !nonemptyString(artifact.artifact_id) ||
+    !nonemptyString(artifact.version) || !nonemptyString(artifact.url) || typeof artifact.sha256 !== "string" ||
+    !/^[a-f\d]{64}$/i.test(artifact.sha256) || artifact.signing !== "ad_hoc" ||
+    artifact.install_mode !== "local_ad_hoc" || artifact.development !== true)) return invalid();
+  if (app !== null) {
+    if (!isRecord(app) || typeof app.success !== "boolean" ||
+      typeof app.state !== "string" || !["missing", "installed", "already_installed", "unsupported", "error"].includes(app.state) ||
+      !nonemptyString(app.message) || !nonemptyString(app.next_action) ||
+      (app.path !== undefined && !absoluteHostPath(app.path, host.os)) ||
+      (app.version !== undefined && !nonemptyString(app.version)) ||
+      (app.signing !== undefined && (typeof app.signing !== "string" || !["ad_hoc", "developer_id", "other"].includes(app.signing))) ||
+      (app.development !== undefined && typeof app.development !== "boolean") ||
+      (app.connector_compatible !== undefined && typeof app.connector_compatible !== "boolean") ||
+      app.success !== (app.state === "missing" || app.state === "installed") ||
+      (app.state === "installed" && (app.path === undefined || app.version === undefined || app.signing === undefined ||
+        app.development === undefined || app.connector_compatible === undefined)) ||
+      !host.supported || connector.state !== "verified") return invalid();
+  }
+  if (capability.supported !== (app !== null)) return invalid();
+  if (install.available && (host.os !== "macos" || !["aarch64", "x86_64"].includes(host.arch) || !host.supported ||
+    connector.state !== "verified" || !capability.supported || !isRecord(app) || app.state !== "missing" || !app.success ||
+    !isRecord(artifact) || connector.version !== artifact.version || install.reason !== null)) return invalid();
+  if (value.start !== undefined || value.observation !== undefined) {
+    const { start, observation } = value;
+    if (!isRecord(start) || typeof start.available !== "boolean" || !nullableString(start.reason) ||
+      !isRecord(observation) || observation.schema_version !== 1 || !nonemptyString(observation.observed_at) ||
+      !Number.isFinite(Date.parse(observation.observed_at)) || observation.app_runtime !== "not_verified" ||
+      observation.permissions !== "not_verified" || !isRecord(observation.mcp)) return invalid();
+    const mcp = observation.mcp;
+    if (!nullableString(mcp.server_id) || (mcp.server_id !== null && mcp.server_id !== desktopId) ||
+      typeof mcp.state !== "string" || !["not_observed", "connecting", "ready", "degraded", "stopped", "error"].includes(mcp.state) ||
+      typeof mcp.tool_count !== "number" || !Number.isSafeInteger(mcp.tool_count) || mcp.tool_count < 0 ||
+      mcp.configuration_applied !== "not_verified" || (mcp.server_id === null && mcp.state !== "not_observed")) return invalid();
+    if (start.available && (!host.supported || !capability.supported || connector.state !== "verified" ||
+      !isRecord(app) || app.state !== "installed" || !app.success || app.connector_compatible !== true ||
+      app.version !== connector.version || start.reason !== null)) return invalid();
+  }
+  return value as unknown as NovaAppSetupReport;
+};
