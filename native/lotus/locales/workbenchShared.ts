@@ -2,7 +2,7 @@ import type { LabelKey } from "../preferences"
 import { inspectorTranslations } from "./inspectorShared"
 import { workflowTranslations } from "./workflowShared"
 
-export const galleryShared = {
+export const workbenchShared = {
   ...inspectorTranslations,
   ...workflowTranslations,
   workspace_files_c0c1e416: [

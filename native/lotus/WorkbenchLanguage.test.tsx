@@ -1,16 +1,24 @@
 import { expect, open, test } from "nsh/test"
-import { galleryShared } from "./locales/galleryShared"
+import { shellShared } from "./locales/shellShared"
+import { workbenchShared } from "./locales/workbenchShared"
+import { projectShared } from "./locales/projectShared"
 import { zhCnTranslation } from "../../src/shared/i18n/resources/zh-CN"
 import { enUsTranslation } from "../../src/shared/i18n/resources/en-US"
 
-test("workbench translations retain every placeholder and both original dictionaries", () => {
+test("native supplements use distinct keys and retain every placeholder in both original dictionaries", () => {
+  const labels = { ...shellShared, ...projectShared, ...workbenchShared }
+  const expected = [shellShared, projectShared, workbenchShared].reduce(
+    (count, sheet) => count + Object.keys(sheet).length,
+    0,
+  )
+  expect(Object.keys(labels).length).toBe(expected)
   const slots = (value: string) => (value.match(/{{\w+}}/g) ?? []).sort()
-  for (const key of Object.keys(galleryShared) as (keyof typeof galleryShared)[]) {
+  for (const key of Object.keys(labels) as (keyof typeof labels)[]) {
     const base = zhCnTranslation.translation.ui[key]
     const english = enUsTranslation.translation.ui[key]
     expect(slots(english)).toEqual(slots(base))
-    expect(galleryShared[key].length).toBe(4)
-    for (const value of galleryShared[key]) {
+    expect(labels[key].length).toBe(4)
+    for (const value of labels[key]) {
       expect(!!value.trim()).toBe(true)
       expect(slots(value)).toEqual(slots(base))
     }

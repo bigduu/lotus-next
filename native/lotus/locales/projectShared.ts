@@ -1,7 +1,7 @@
 import type { LabelKey } from "../preferences"
 
 // Project labels missing from the traditional Chinese, Japanese, French and Hindi Lotus dictionaries.
-export const layoutShared = {
+export const projectShared = {
   project_work_controls_priorities_critical: ["緊急", "緊急", "Critique", "अत्यावश्यक"],
   project_work_order_default: ["預設順序", "既定の順序", "Ordre par défaut", "डिफ़ॉल्ट क्रम"],
   project_work_controls_order_updated: ["最近更新", "更新日時が新しい順", "Mis à jour récemment", "हाल में अपडेट हुए"],
@@ -43,7 +43,12 @@ export const layoutShared = {
     "Filtrer par échéance",
     "समय सीमा फ़िल्टर",
   ],
-  project_work_controls_any_deadline: ["全部預計完成時間", "すべての完了予定", "Toutes les échéances", "सभी समय सीमाएँ"],
+  project_work_controls_any_deadline: [
+    "全部預計完成時間",
+    "すべての完了予定",
+    "Toutes les échéances",
+    "सभी समय सीमाएँ",
+  ],
   project_work_controls_as_of: ["快照時間", "スナップショット日時", "Date de l’instantané", "स्नैपशॉट का समय"],
   project_work_approval: ["待審核", "承認待ち", "Approbation attendue", "अनुमोदन बाकी"],
   edit_project_577feeef: ["編輯專案", "プロジェクトを編集", "Modifier le projet", "प्रोजेक्ट बदलें"],
@@ -96,7 +101,12 @@ export const layoutShared = {
   ],
   project_sprint_owner_create: ["建立 Sprint", "スプリントを作成", "Créer un sprint", "स्प्रिंट बनाएँ"],
   project_sprint_owner_remove: ["移出工單", "チケットを外す", "Retirer un ticket", "टिकट हटाएँ"],
-  project_sprint_more: ["載入更多 Sprint", "スプリントをさらに読み込む", "Charger d’autres sprints", "और स्प्रिंट लोड करें"],
+  project_sprint_more: [
+    "載入更多 Sprint",
+    "スプリントをさらに読み込む",
+    "Charger d’autres sprints",
+    "और स्प्रिंट लोड करें",
+  ],
   project_sprint_owner_name: ["Sprint 名稱", "スプリント名", "Nom du sprint", "स्प्रिंट का नाम"],
   project_work_controls_submission: ["提交", "提出内容", "Soumission", "सबमिशन"],
 } as const satisfies Partial<Record<LabelKey, readonly [tw: string, ja: string, fr: string, hi: string]>>
