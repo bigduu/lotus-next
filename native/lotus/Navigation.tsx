@@ -127,6 +127,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
               { id: "project", label: "选择项目和目录", disabled: blocked() },
               { id: "task", label: "项目快速任务", disabled: blocked() },
               { id: "discussion", label: "讨论组", disabled: blocked() },
+              { id: "guest", label: "以访客身份加入讨论组" },
               { id: "refresh", label: "刷新会话", disabled: blocked() },
             ]}
             choose={(id) => {
@@ -138,7 +139,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
               else if (id === "refresh") void c.refreshList()
               else {
                 props.close()
-                c.panel.set("discussions")
+                c.panel.set(id === "guest" ? "discussionGuest" : "discussions")
               }
             }}
           />
