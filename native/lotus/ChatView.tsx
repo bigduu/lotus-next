@@ -1,3 +1,4 @@
+import { text as localized } from "./preferences"
 import { MessageActions, ResumeTurn } from "./MessageActions"
 import {
   Scroll,
@@ -152,6 +153,14 @@ function Row(props: { chat: InteractiveConversation; row: TranscriptRow; live: b
           <Each of={props.row.tools || []} key={(t) => t.id}>
             {(tool) => <ToolCard call={tool()} />}
           </Each>
+          <If when={props.row.totalTokens !== undefined && !props.live}>
+            <Text class="text-xs text-muted-foreground" testID={"tokens-" + props.row.id}>
+              {localized("turn_token_count").replace(
+                "{{count, number}}",
+                props.row.totalTokens?.toLocaleString() ?? "",
+              )}
+            </Text>
+          </If>
         </View>
       }
     >

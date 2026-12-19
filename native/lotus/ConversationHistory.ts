@@ -1,3 +1,4 @@
+import { runtimeNoticeFromMetadata } from "../../src/lib/chat/runtimeNotices"
 import { request, sessionURL, type Connection } from "./BambooSession"
 import {
   isRecord,
@@ -133,6 +134,15 @@ export function parseConversationHistory(target: Connection, raw: unknown): Hist
       row.delivered = source.kind !== "user_input" || !isRecord(source.source) || source.source.type !== "user"
     }
     if (m.role === "assistant") {
+      if (
+        m.phase === "final_answer" &&
+        isRecord(m.metadata) &&
+        isRecord(m.metadata.turn_stats) &&
+        count(m.metadata.turn_stats.total_tokens) &&
+        !runtimeNoticeFromMetadata(m.metadata, text) &&
+        (!Array.isArray(m.tool_calls) || m.tool_calls.length === 0)
+      )
+        row.totalTokens = m.metadata.turn_stats.total_tokens
       const ref = refs[historyIndex]
       if (nonempty(m.reasoning)) row.reasoning = m.reasoning
       else if (nonempty(ref) && ref.startsWith(historyIndex + ".") && /^\d+\.[a-zA-Z0-9_-]{43}$/.test(ref))

@@ -4,12 +4,14 @@ import type { Conversation } from "./conversation"
 
 /** Restrict predictions to a focused, committed draft at the insertion point. */
 export function createDraftCompletion(chat: Conversation) {
-  const focused = signal(false),
+  const paused = signal(false),
+    focused = signal(false),
     composing = signal(false)
   const cursor = signal(-1)
   const suffix = signal("")
   let input: InputRef | undefined
   const active = () =>
+    !paused() &&
     chat.preferences.prefs().completion &&
     focused() &&
     !composing() &&
@@ -86,6 +88,7 @@ export function createDraftCompletion(chat: Conversation) {
       )
   })
   return {
+    paused,
     suffix,
     accept,
     focused,

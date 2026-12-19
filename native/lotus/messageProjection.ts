@@ -16,6 +16,7 @@ export interface ToolActivity {
 export interface TranscriptRow extends Message {
   role: "user" | "assistant"
   delivered?: boolean
+  totalTokens?: number
   historyIndex?: number
   images?: string[]
   reasoning?: string
