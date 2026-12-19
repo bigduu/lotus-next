@@ -1,3 +1,4 @@
+import { initialization, initializeScope } from "./ProjectScope"
 import { ProjectSprints } from "./ProjectSprints"
 import { approval, reviewable, type RequestDecision } from "./ProjectReview"
 import { Text, View, signal, computed, cleanup, untracked } from "nsh"
@@ -634,6 +635,28 @@ function Supervisor(props: Props) {
   const scope = signal<TicketScope | null>(null),
     loading = signal(true),
     error = signal("")
+  const eligible = signal<ReturnType<typeof initialization>>(null),
+    confirm = signal(false)
+  async function initialize() {
+    const proof = eligible()
+    if (!proof || loading() || props.locked || !confirm()) return
+    confirm.set(false)
+    eligible.set(null)
+    loading.set(true)
+    props.lock(true)
+    error.set("")
+    try {
+      const verified = await initializeScope(props.api, proof)
+      if (alive) scope.set(verified)
+    } catch (e) {
+      if (alive) error.set(projectError(e, true))
+    } finally {
+      if (alive) {
+        props.lock(false)
+        loading.set(false)
+      }
+    }
+  }
   const stats = () => scope()?.overview?.data
   let alive = true
   cleanup(() => {
@@ -665,7 +688,10 @@ function Supervisor(props: Props) {
             !s.overview.omitted_count
           )
             scope.set(s)
-          else error.set(workUnavailable(s) || "工单概览不完整，请刷新。")
+          else {
+            eligible.set(initialization(s))
+            error.set(eligible() ? "Supervisor 尚未初始化工单范围。" : workUnavailable(s) || "工单概览不完整，请刷新。")
+          }
         })
         .catch((e) => {
           if (alive) error.set(projectError(e))
@@ -690,6 +716,28 @@ function Supervisor(props: Props) {
         </Each>
       </If>
       <Text class={title}>工单概览</Text>
+      <If when={!!eligible()}>
+        <Button
+          id="scope-initialize"
+          label="初始化工单范围"
+          disabled={loading() || props.locked}
+          onPress={() => confirm.set(true)}
+        />
+        <If when={confirm()}>
+          <Modal
+            title="初始化 Supervisor 工单范围"
+            description="将在当前 Bamboo 主机上为此 Supervisor 创建并绑定工单范围，供所有项目共用。不会导入历史记录，也不会更改调度设置。"
+            action="确认初始化"
+            danger
+            cancel={() => confirm.set(false)}
+            confirm={() => void initialize()}
+            disabled={loading() || props.locked}
+          >
+            <Text class={muted}>{"Supervisor 实例 · " + eligible()?.incarnation_id}</Text>
+            <Text class={muted}>{"绑定版本 · " + eligible()?.binding_revision}</Text>
+          </Modal>
+        </If>
+      </If>
       <If when={!!stats()} else={<Text class={muted}>{loading() ? "正在加载…" : error()}</Text>}>
         <Text class={muted}>{"工单 " + stats()?.work_count + " · 待验收 " + stats()?.needs_acceptance}</Text>
         <Text class={muted}>{"待答复 " + stats()?.open_questions + " · 待审批 " + stats()?.open_approvals}</Text>

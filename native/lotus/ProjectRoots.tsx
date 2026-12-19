@@ -181,3 +181,41 @@ export function ProjectRoots(props: {
     </View>
   )
 }
+
+export async function bindDraftWorktree(
+  api: ProjectClient,
+  p: ProjectManifest,
+  repository: string,
+  root: string,
+  name: string,
+  branch: string,
+  created: string,
+) {
+  const separator = root.startsWith("/") ? "/" : "\\"
+  const expected = root.replace(/[/\\]+$/, "") + separator + name
+  ensure(created === expected)
+  const current = await api.manifest(p.id)
+  if (current.status !== "active" || !current.new_chat_worktree || current.revision !== p.revision)
+    throw Error("conflict")
+  const inventory = await api.inventory(p.id)
+  const checkout = inventory.repositories
+    .find((r) => r.path === repository && !r.error)
+    ?.worktrees.find((t) => t.path === created && t.branch === branch)
+  ensure(
+    checkout &&
+      checkout.path_encoding !== "escaped" &&
+      checkout.openable !== false &&
+      !checkout.error &&
+      !checkout.locked &&
+      !checkout.prunable &&
+      checkout.occupied === false,
+  )
+  if (
+    checkout.project_owned === true ||
+    current.project_path === created ||
+    current.workspace_bindings.some((w) => w.path === created)
+  )
+    return
+  const result = await api.mutate({ type: "bind", project: current, path: created })
+  ensure(result.status === "active" && result.workspace_bindings.some((w) => w.path === created))
+}

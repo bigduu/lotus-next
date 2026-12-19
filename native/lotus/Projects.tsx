@@ -175,6 +175,31 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
     c.setWorkspace(projectId, path)
     c.panel.set(null)
   }
+  function newTreeDraft() {
+    const p = project()
+    if (!p?.new_chat_worktree || !canDraft()) return
+    void task(async () => {
+      const trees = await api.inventory(p.id)
+      if (!current() || id() !== p.id) return
+      if (!trees.repositories.some((r) => !r.error && hostPath(r.path)) || !trees.default_root) {
+        tab.set("trees")
+        inventory.set(trees)
+        notice.set(
+          !trees.default_root
+            ? "请先设置工作树根目录，或选择现有工作树。"
+            : "没有可用的源仓库，请检查项目的 Git 目录。",
+        )
+        return
+      }
+      dialog.set({
+        type: "tree",
+        newDraft: true,
+        project: p,
+        inventory: trees,
+        validation: c.features().includes("worktree_root_validation"),
+      })
+    })
+  }
   function start(path: string, tree = false) {
     if (!canDraft() || !hostPath(path)) return
     if (project()?.new_chat_worktree && !tree) dialog.set({ type: "chat", project: project()!, path })
@@ -448,11 +473,11 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     <View class="mt-1 flex-row flex-wrap gap-2">
                       <Button
                         id="project-chat"
-                        label={project()?.new_chat_worktree ? "选择工作树" : text("new_session_58e21b87")}
+                        label={project()?.new_chat_worktree ? "新建工作树会话" : text("new_session_58e21b87")}
                         variant="primary"
                         disabled={sessionBusy() || !canDraft()}
                         onPress={() =>
-                          project()?.new_chat_worktree ? choose("trees") : start(project()!.project_path!)
+                          project()?.new_chat_worktree ? newTreeDraft() : start(project()!.project_path!)
                         }
                       />
                       <Button

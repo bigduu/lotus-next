@@ -1,4 +1,4 @@
-import { checkRoot } from "./ProjectRoots"
+import { bindDraftWorktree, checkRoot } from "./ProjectRoots"
 import { Scroll, Text, View, signal } from "nsh"
 import { Input } from "nsh/base"
 import { SelectField } from "./SelectField"
@@ -21,6 +21,7 @@ export type ProjectPrompt = {
   path?: string
   inventory?: Inventory
   validation?: boolean
+  newDraft?: boolean
 }
 const titles = {
   create: "新建项目",
@@ -50,7 +51,11 @@ export function ProjectDialog(props: {
   const repo = signal(
     repos.find((r) => r.value === p?.project_path)?.value ?? (repos.length === 1 ? repos[0].value : ""),
   )
-  const name = signal(type === "edit" ? p?.name || "" : ""),
+  const auto = !!props.prompt.newDraft
+  const generated = auto
+    ? "chat-" + new Date().toISOString().slice(0, 10).replaceAll("-", "") + "-" + crypto.randomUUID().slice(0, 6)
+    : ""
+  const name = signal(type === "edit" ? p?.name || "" : generated),
     section = signal(p?.section ?? ""),
     notes = signal(p?.description ?? "")
   const path = signal(
@@ -59,7 +64,8 @@ export function ProjectDialog(props: {
   const treeMode = signal(p?.new_chat_worktree ? "tree" : "root"),
     preview = signal(""),
     submitted = signal(false)
-  const branch = signal(""),
+  let created = ""
+  const branch = signal(auto ? "chat/" + generated : ""),
     error = signal(""),
     busy = signal(false),
     folder = signal<BrowseFolderResponse | null>(null)
@@ -128,7 +134,11 @@ export function ProjectDialog(props: {
         const latest = await props.client.inventory(p!.id)
         if (!latest.repositories.some((r) => r.path === repo() && !r.error)) throw Error("conflict")
         submitted.set(true)
-        props.created(await props.client.createTree(p!, repo(), preview(), title, branch().trim()))
+        created = await props.client.createTree(p!, repo(), preview(), title, branch().trim())
+        if (auto) {
+          await bindDraftWorktree(props.client, p!, repo(), preview(), title, branch().trim(), created)
+          props.draft(p!.id, created)
+        } else props.created(created)
         return
       }
       let action: ProjectEvent
@@ -153,9 +163,11 @@ export function ProjectDialog(props: {
       props.updated(await props.client.mutate(action))
     } catch (e) {
       error.set(
-        submitted()
-          ? "未确认工作树创建结果，请关闭窗口并刷新工作树列表，检查目录和分支。"
-          : projectError(e, type !== "workspace" && type !== "tree"),
+        created
+          ? "工作树已创建，但未确认项目绑定。请关闭窗口并检查工作树列表 · " + created
+          : submitted()
+            ? "未确认工作树创建结果，请关闭窗口并刷新工作树列表，检查目录和分支。"
+            : projectError(e, type !== "workspace" && type !== "tree"),
       )
     } finally {
       busy.set(false)
@@ -165,7 +177,7 @@ export function ProjectDialog(props: {
     <Modal
       compact
       width={496}
-      title={chooser() ? "选择主机目录" : titles[type]}
+      title={chooser() ? "选择主机目录" : auto ? "新建工作树会话" : titles[type]}
       danger={!!preview() || type === "archive" || type === "unbind"}
       cancel={close}
       confirm={() => void perform()}
@@ -177,11 +189,13 @@ export function ProjectDialog(props: {
             ? "使用此目录"
             : type === "tree" && !preview()
               ? "检查工作树"
-              : type === "edit"
-                ? "保存"
-                : type === "workspace" || type === "chat"
-                  ? "新建会话"
-                  : titles[type]
+              : auto
+                ? "创建工作树并新建会话"
+                : type === "edit"
+                  ? "保存"
+                  : type === "workspace" || type === "chat"
+                    ? "新建会话"
+                    : titles[type]
       }
     >
       <Scroll class="min-h-0 shrink">
@@ -207,6 +221,11 @@ export function ProjectDialog(props: {
                 </If>
                 <If when={!!preview()}>
                   <Text class="text-sm text-foreground">将在以下仓库创建新分支和独立 Git 工作树。</Text>
+                  <If when={auto}>
+                    <Text class="text-sm text-foreground">
+                      创建后会验证工作树，必要时绑定至当前项目，并打开空白会话。即使没有发送消息，工作树和分支也会保留。
+                    </Text>
+                  </If>
                   <Text class="text-sm text-muted-foreground">{"源仓库 · " + repo()}</Text>
                   <Text class="text-sm text-muted-foreground">{"分支 · " + branch().trim()}</Text>
                   <Text class="text-sm text-muted-foreground">{"根目录 · " + preview()}</Text>

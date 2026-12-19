@@ -64,6 +64,8 @@ interface Inspection extends Pick<WorkView, "requests" | "submissions" | "contro
   assignments: { id: string; state: string; runtime?: { session_id: string } | null }[]
 }
 export interface TicketScope {
+  can_initialize?: boolean
+  initialization?: Scope["initialization"]
   availability?: { kind: string; reason_code: string }
   available: boolean
   readable: boolean
@@ -79,7 +81,8 @@ export function workUnavailable(s: TicketScope) {
   if (s.available === false && s.readable === false) {
     if (a?.kind === "disabled" && a.reason_code === "ticket_mutation_disabled")
       return "Bamboo 未启用工单功能。请在服务端启用后刷新。"
-    if (a?.kind === "uninitialized" && a.reason_code === "scope_uninitialized") return "Supervisor 尚未初始化工单范围。"
+    if (a?.kind === "uninitialized" && a.reason_code === "scope_uninitialized")
+      return "Supervisor 尚未初始化工单范围。请前往 Supervisor 检查初始化条件。"
     if (a?.kind === "forbidden") return "当前 Supervisor 无权访问此工单范围。"
     if (a?.reason_code === "scope_requires_recovery") return "工单范围需要恢复，请先在 Bamboo 上检查数据。"
     if (a?.reason_code === "scope_io_error") return "Bamboo 无法读取工单数据，请检查服务端存储后刷新。"

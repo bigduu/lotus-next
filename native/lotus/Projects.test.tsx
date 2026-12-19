@@ -728,3 +728,118 @@ test("new chat worktree preference saves only the project flag", async () => {
   expect(writes.length).toBe(1)
   expect(JSON.parse(writes[0].body!)).toEqual({ new_chat_worktree: true })
 })
+const uninitialized = {
+  availability: { kind: "uninitialized", reason_code: "scope_uninitialized" },
+  available: false,
+  readable: false,
+  mutation_enabled: true,
+  dispatch_enabled: false,
+  capabilities: { ticket_scope_v1: true, scope_initialize_v1: true },
+  can_initialize: true,
+  initialization: {
+    supervisor_session_id: "bamboo-default-supervisor",
+    binding_revision: 3,
+    incarnation_id: "12345678-aaaa-bbbb-cccc-112233445566",
+  },
+}
+test("Supervisor initializes a confirmed scope exactly once and checks the resulting binding", async () => {
+  const ready = {
+    ...scope,
+    availability: { kind: "ready", reason_code: "scope_ready" },
+    binding: {
+      ...scope.binding,
+      binding_revision: 3,
+      scope_id: "supervisor/" + uninitialized.initialization.incarnation_id,
+    },
+    overview: { ...envelope, data: { work_count: 0, needs_acceptance: 0, open_questions: 0, open_approvals: 0 } },
+  }
+  let saved = false
+  const app = await start({
+    [base + "supervisor/default/approvals"]: { body: { approvals: [] } },
+    [work + "scope"]: () => ({ body: saved ? ready : uninitialized }),
+    ["POST " + work + "initialize"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual(uninitialized.initialization)
+      saved = true
+      return { body: { created: true, scope: ready } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitFor("id:scope-initialize")
+  await app.press("id:scope-initialize")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:工单 0 · 待验收 0")
+  expect(app.requests().filter((r) => r.url === work + "initialize").length).toBe(1)
+  expect(app.requests().filter((r) => r.url === work + "scope").length).toBe(3)
+})
+test("Supervisor initialization refuses a changed incarnation", async () => {
+  let reads = 0
+  const app = await start({
+    [base + "supervisor/default/approvals"]: { body: { approvals: [] } },
+    [work + "scope"]: () => ({
+      body:
+        reads++ === 0
+          ? uninitialized
+          : {
+              ...uninitialized,
+              initialization: {
+                ...uninitialized.initialization,
+                incarnation_id: "99999999-aaaa-bbbb-cccc-112233445566",
+              },
+            },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitFor("id:scope-initialize")
+  await app.press("id:scope-initialize")
+  await app.press("id:confirm")
+  await app.waitFor("text:数据已变更或路径冲突，请刷新后核对。")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("default Git chat opens only after explicit creation and verified CAS binding", async () => {
+  let created = "",
+    branch = ""
+  const project = { ...initial, new_chat_worktree: true }
+  const app = await start({
+    ...gitRoutes,
+    [item]: { body: project },
+    [item + "/worktrees"]: () => ({
+      body: {
+        project_id: "p1",
+        default_root: "/tmp/trees",
+        repositories: [
+          {
+            path: "/repo",
+            worktrees: created
+              ? [{ path: created, branch, openable: true, occupied: false, project_owned: false }]
+              : [],
+          },
+        ],
+      },
+    }),
+    ["POST " + item + "/worktrees"]: (r) => {
+      const body = JSON.parse(r.body!)
+      created = body.root + "/" + body.name
+      branch = body.branch
+      return { body: { path: created } }
+    },
+    ["POST " + base + "workspace/validate"]: () => ({ body: { path: created, is_valid: true } }),
+    ["POST " + item + "/workspaces"]: () => ({
+      body: { ...project, workspace_bindings: [{ path: created }], revision: 4 },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-chat")
+  await app.waitFor("id:tree-branch")
+  await app.press("id:confirm")
+  await app.waitFor("text:创建工作树并新建会话")
+  expect(created).toBe("")
+  await app.press("id:confirm")
+  await app.waitUntil(() => !!created)
+  await app.waitFor("text:chat p1 " + created)
+  expect(branch.startsWith("chat/chat-")).toBe(true)
+  expect(app.requests().filter((r) => r.url === item + "/workspaces").length).toBe(1)
+  expect(app.requests().filter((r) => r.method === "POST" && r.url === item + "/worktrees").length).toBe(1)
+})
