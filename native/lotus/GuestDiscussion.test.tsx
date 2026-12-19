@@ -28,10 +28,11 @@ const page = {
   last_sequence: 1,
 }
 type Network = Exclude<OpenOptions["network"], string | undefined | null>
-function start(network: Network = {}, width = 900) {
+function start(network: Network = {}, width = 900, clipboard = link) {
   return open("./GuestFixture.tsx", {
     platform: "macos",
     width,
+    clipboard,
     height: 720,
     network: {
       [joinPath]: { status: 201, body: { ...profile, token } },
@@ -43,12 +44,13 @@ function start(network: Network = {}, width = 900) {
   })
 }
 type App = Awaited<ReturnType<typeof start>>
-async function prepare(app: App, value = link) {
-  await app.type("id:guest-link", value)
+async function prepare(app: App) {
+  await app.press("id:guest-link")
+  await app.waitFor("text:重新粘贴邀请链接")
   await app.type("id:guest-name", "新来宾")
 }
-async function join(app: App, value = link) {
-  await prepare(app, value)
+async function join(app: App) {
+  await prepare(app)
   await app.press("id:guest-join")
   await app.waitFor("id:confirm")
   await app.press("id:confirm")
@@ -91,33 +93,34 @@ test("guest join confirms just the origin and cannot inherit owner credentials, 
   await app.press("id:confirm")
   await app.waitFor("text:已离开")
 })
-test("guest invitation rejects ambiguous links before any request", async () => {
-  const app = await start()
-  await app.type("id:guest-name", "新来宾")
-  for (const bad of [
-    link.replace("https", "http"),
-    link.replace(host, "https://evil.test@service.test"),
-    link + "&code=" + code,
-    link.replace("#", "&"),
-    link.replace(group, "not-a-room"),
-    link + "\nother",
-    link.replace(code, "bad"),
-    link.replace(host, host + "/extra"),
-  ]) {
-    await app.paste("id:guest-link", { text: bad })
+for (const [reason, bad] of Object.entries({
+  insecure: link.replace("https", "http"),
+  user: link.replace(host, "https://evil.test@service.test"),
+  duplicate: link + "&code=" + code,
+  query: link.replace("#", "&"),
+  room: link.replace(group, "not-a-room"),
+  multiline: link + "\nother",
+  short: link.replace(code, "bad"),
+  path: link.replace(host, host + "/extra"),
+})) {
+  test("guest invitation rejects ambiguous paste before any request: " + reason, async () => {
+    const app = await start({}, 900, bad)
+    await app.type("id:guest-name", "新来宾")
+    await app.press("id:guest-link")
+    await app.waitFor("id:guest-error")
     expect(app.enabled("id:guest-join")).toBe(false)
-    expect(app.shows("id:guest-error")).toBe(true)
-  }
-  await app.paste("id:guest-link", { text: link })
-  expect(app.enabled("id:guest-join")).toBe(true)
-  await app.paste("id:guest-link", { text: link + "\nother" })
-  expect(app.enabled("id:guest-join")).toBe(false)
-  expect(app.requests().length).toBe(0)
-})
+    expect(app.texts().join("").includes(code)).toBe(false)
+    expect(app.requests().length).toBe(0)
+  })
+}
 test("guest join accepts loopback and rejects a response for another discussion", async () => {
   const local = "http://127.0.0.1:19562"
-  const app = await start({ [joinPath.replace(host, local)]: { body: { ...profile, group_id: "other", token } } }, 480)
-  await join(app, link.replace(host, local))
+  const app = await start(
+    { [joinPath.replace(host, local)]: { body: { ...profile, group_id: "other", token } } },
+    480,
+    link.replace(host, local),
+  )
+  await join(app)
   await app.waitFor("id:guest-error")
   expect(app.requests().length).toBe(1)
   expect(app.count("id:guest-body")).toBe(0)
@@ -147,7 +150,7 @@ test("guest read changes immediately hide messages and recipients, then revoke a
   profileStatus = 2
   await app.press("id:guest-refresh")
   await app.waitFor("id:guest-link")
-  expect(app.value("id:guest-link")).toBe("")
+  expect(app.shows("text:粘贴邀请链接")).toBe(true)
   expect(app.count("id:guest-body")).toBe(0)
 })
 test("guest retries preserve the operation and selected recipient until a matching receipt", async () => {
@@ -230,11 +233,11 @@ test("guest membership replacement cannot inherit history or credentials", async
   await app.press("id:guest-refresh")
   await app.waitFor("id:guest-link")
   expect(app.count("text:消息 1")).toBe(0)
-  expect(app.value("id:guest-link")).toBe("")
+  expect(app.shows("text:粘贴邀请链接")).toBe(true)
 })
 test("guest declines IPv6 loopback confirmation without consuming the invite", async () => {
-  const app = await start()
-  await prepare(app, link.replace(host, "http://[::1]:9562"))
+  const app = await start({}, 900, link.replace(host, "http://[::1]:9562"))
+  await prepare(app)
   expect(app.enabled("id:guest-join")).toBe(true)
   await app.press("id:guest-join")
   await app.press("id:cancel")

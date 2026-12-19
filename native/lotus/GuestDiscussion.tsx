@@ -105,6 +105,24 @@ export function GuestDiscussion(props: { close: () => void }) {
             : text("discussion_guest_error"),
     )
   }
+  async function pasteInvitation() {
+    if (busy() || dialog() || room()) return
+    // A single-line secure field can truncate a multiline invitation on macOS.
+    // Read only on an explicit paste and never display the one-time code.
+    busy.set(true)
+    link.set("")
+    error.set("")
+    try {
+      const value = await Clipboard.readText()
+      if (!live) return
+      if (invitation(value)) link.set(value)
+      else error.set("请单独复制一条完整的 HTTPS 或本机回环邀请链接。")
+    } catch {
+      if (live) error.set("无法读取剪贴板，请检查粘贴权限后重试。")
+    } finally {
+      if (live) busy.set(false)
+    }
+  }
   async function history(older = false) {
     const start = first()
     const cursor = older ? Math.max(0, start - 33) : loaded() ? (messages().at(-1)?.sequence ?? 0) : undefined
@@ -295,34 +313,14 @@ export function GuestDiscussion(props: { close: () => void }) {
                 <Text class="text-xl font-semibold text-foreground">{"#  " + text("discussion_guest_join")}</Text>
                 <Text class={muted}>{text("discussion_guest_join_hint")}</Text>
                 <Text class="text-sm font-medium text-foreground">{text("discussion_guest_link")}</Text>
-                <Input
-                  masked
-                  autoComplete="off"
+                <Button
+                  id="guest-link"
                   disabled={busy()}
-                  testID="guest-link"
-                  pasteBehavior="report"
-                  onPaste={(event) => {
-                    // AppKit single-line fields can drop everything after the first line.
-                    // Validate the original paste before a one-use invitation becomes actionable.
-                    if (busy()) return
-                    const value = event.text ?? ""
-                    const valid = !!invitation(value)
-                    link.set(valid ? value : "")
-                    error.set(valid ? "" : "请单独粘贴完整的一条邀请链接。")
-                  }}
-                  accessibilityLabel={text("discussion_guest_link")}
-                  placeholder="粘贴一次性邀请链接"
-                  value={link()}
-                  class={settingsField}
-                  onChange={(e) => {
-                    link.set(e.value)
-                    error.set("")
-                  }}
+                  label={destination() ? "重新粘贴邀请链接" : "粘贴邀请链接"}
+                  onPress={pasteInvitation}
                 />
-                <If when={!!link()}>
-                  <Text class={destination() ? muted : "text-sm text-destructive"}>
-                    {destination() || "需要完整的 HTTPS 或本机回环邀请链接。"}
-                  </Text>
+                <If when={!!destination()}>
+                  <Text class={muted}>{destination()}</Text>
                 </If>
                 <Text class="text-sm font-medium text-foreground">{text("discussion_guest_display_name")}</Text>
                 <Input
