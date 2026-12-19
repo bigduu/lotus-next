@@ -1,3 +1,5 @@
+import { ProviderMagpie } from "./ProviderMagpie"
+import { localMagpieOrigin } from "../../src/services/config/magpieProtocol"
 import { ProviderForm } from "./ProviderForm"
 import { removeProvider } from "./ProviderOperations"
 import { Icon, IconButton } from "./Icons"
@@ -35,6 +37,7 @@ import {
 } from "./ModelSettings"
 
 type Props = {
+  magpie?: boolean
   tab: string
   base: string
   onSaved: (provider?: Snapshot) => void
@@ -302,6 +305,9 @@ function Providers(props: Props) {
             onPress={() => editing.set({})}
           />
         </View>
+        <If when={props.magpie === true && localMagpieOrigin(props.base, true)}>
+          <ProviderMagpie base={props.base} disabled={form.busy() || form.dirty() || !!editing()} apply={form.apply} />
+        </If>
         <View class={settingsCard + " px-4"}>
           <If when={!form.current().instances.length}>
             <Text class="text-sm text-muted-foreground">尚未配置提供方实例。</Text>

@@ -20,6 +20,7 @@ function Fixture() {
       </View>
       <Scroll class="flex-1">
         <ProviderSettings
+          magpie
           tab={tab()}
           base="http://127.0.0.1:19329"
           onDirty={(value) => dirty.set(value)}

@@ -1,3 +1,4 @@
+import { localMagpieOrigin } from "../../src/services/config/magpieProtocol"
 import { blankProvider, providerEdit } from "./ProviderOperations"
 import { expect, open, test, type OpenOptions } from "nsh/test"
 import { buildDefaultsEdit, conflict, parseSnapshot, SettingError } from "./ProviderAPI"
@@ -477,4 +478,98 @@ test("request overrides remain write-only, provider experiments require support 
     base: { type: "openai", config: { litellm_wire_types: null } },
     config: { litellm_wire_types: true },
   })
+})
+
+const handoff = api + "bamboo/settings/magpie/handoff"
+const reviewed = {
+  host_incarnation: "opaque-host",
+  provider_revision: 42,
+  available: true,
+  model: "alpha",
+  gateway: "http://127.0.0.1:18400",
+  native_protocols: ["responses"],
+  handoff_digest: "a".repeat(64),
+  api_key: "never-show",
+}
+
+test("Magpie gates settings on loopback and rejects gateway lookalikes", () => {
+  expect(localMagpieOrigin("http://localhost:8989", true)).toBe(true)
+  expect(localMagpieOrigin("http://[::1]:8989", true)).toBe(true)
+  expect(localMagpieOrigin("http://127.evil.example:8989", true)).toBe(false)
+  expect(localMagpieOrigin("https://127.0.0.1@somewhere.com", true)).toBe(false)
+  expect(localMagpieOrigin("https://192.168.0.5:8443", true)).toBe(false)
+})
+
+test("Magpie translation, cap and default binding need separate consent and one confirmed write", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: reviewed },
+    ["POST " + handoff + "/apply"]: { body: { revision: 43, provider_instance_id: "local", chat_binding: "bound" } },
+  })
+  await app.waitFor("id:magpie-review")
+  expect(app.requests().length).toBe(1)
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-protocol")
+  await app.press("id:magpie-protocol")
+  await app.press("text:Anthropic Messages（需转换）")
+  await app.waitFor("id:magpie-cap")
+  expect(app.enabled("id:magpie-apply")).toBe(false)
+  await app.type("id:magpie-cap", "4096")
+  expect(app.enabled("id:magpie-apply")).toBe(false)
+  await app.press("id:magpie-translate")
+  await app.press("id:magpie-chat")
+  await app.press("id:magpie-apply")
+  await app.waitFor("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  expect(app.texts().join("").includes("never-show")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  const posts = app.requests().filter((r) => r.method === "POST")
+  expect(posts.length).toBe(1)
+  expect(JSON.parse(posts[0].body!)).toEqual({
+    host_incarnation: reviewed.host_incarnation,
+    expected_revision: 42,
+    handoff_digest: reviewed.handoff_digest,
+    protocol: "anthropic",
+    max_output_tokens: 4096,
+    use_for_chat: true,
+    allow_translation: true,
+  })
+})
+
+test("Magpie can disconnect an old binding even without a current selection", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: { ...reviewed, available: false, active_provider_instance_id: "old" } },
+    ["POST " + handoff + "/disconnect"]: { body: { revision: 43, provider_instance_id: "old", chat_binding: "restored" } },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-disconnect")
+  await app.press("id:magpie-disconnect")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)).toEqual({
+    host_incarnation: reviewed.host_incarnation,
+    expected_revision: 42,
+    provider_instance_id: "old",
+  })
+})
+
+test("Magpie revision conflicts consume the approval without retrying or showing diagnostics", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: reviewed },
+    ["POST " + handoff + "/apply"]: { status: 409, body: { error: "never-show" } },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-apply")
+  await app.press("id:magpie-apply")
+  await app.press("id:confirm")
+  await app.waitFor("id:settings-error")
+  expect(app.texts().join("").includes("never-show")).toBe(false)
+  expect(app.texts().join("").includes("重新核对")).toBe(true)
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
