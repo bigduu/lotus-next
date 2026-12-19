@@ -4,7 +4,7 @@ import { SelectField } from "./SelectField"
 import { Button, Modal } from "./ui"
 import type { ActionContext } from "./ConversationActions"
 import type { Goal } from "./messageProjection"
-import { canResumeGoal, type GoalReview } from "./GoalReview"
+import { canResumeGoal, type GoalResumeBinding, type GoalReview } from "./GoalReview"
 import { validRevision } from "./BambooSession"
 import {
   parseSessionLoopCommand,
@@ -100,14 +100,13 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
   const canResume = () => canResumeGoal(goal(), info()?.birth ? review()?.needsReverification : undefined)
   const resumeDialog = () => (complete() ? "reverify-goal" : "resume-goal")
   let observedGoal: Goal | undefined, etag: string | null, observedLoop: SessionLoopStatus["loop"]
-  let observedCreated: string | undefined, observedBirth: string | undefined
+  let binding: GoalResumeBinding = {}
   let pendingGoal: { id: string; text: string } | undefined
   const noExtras = () => !c.prompt?.() && !c.skillIds?.().length && !c.images?.items().length && !c.images?.loading()
   function open(dialog: Dialog, command = "") {
     sourceDraft.set(command)
     observedGoal = goal()
-    observedCreated = created()
-    observedBirth = info()?.birth
+    binding = { created: created(), birth: info()?.birth, observedAt: review()?.observedAt }
     if (dialog === "goal" && complete()) void updateReview()
     autoAnswer.set(observedGoal?.config?.auto_answer_enabled === true)
     etag = info()?.etag ?? null
@@ -201,8 +200,8 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
       case "reverify-goal":
         return (
           canResume() &&
-          observedBirth === info()?.birth &&
-          observedCreated === created() &&
+          binding.birth === info()?.birth &&
+          binding.created === created() &&
           JSON.stringify(observedGoal) === JSON.stringify(goal())
         )
       case "goal":
@@ -248,7 +247,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
         await api.configureGoal(observedGoal, dialog, "/goal " + text.trim().slice(5).trim(), pendingGoal.id, birth)
         pendingGoal = undefined
       } else if (dialog === "resume-goal" || dialog === "reverify-goal") {
-        const resumed = await api.resumeGoal(observedGoal, observedBirth, observedCreated)
+        const resumed = await api.resumeGoal(observedGoal, binding)
         if (active() && !resumed) c.notice.set("交付证据已更新，无需继续运行。")
       } else {
         if (JSON.stringify(observedLoop) !== JSON.stringify(await api.loop())) throw Error()

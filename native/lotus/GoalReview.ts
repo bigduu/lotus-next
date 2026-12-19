@@ -1,8 +1,16 @@
+import { compareRfc3339Instants } from "../../src/shared/utils/compareRfc3339Instants"
 import { isRecord, type Goal } from "./messageProjection"
 
 export interface GoalReview {
   needsReverification?: boolean
+  observedAt?: string
   guardian?: { verdict: "approved" | "rejected"; findingCount: number }
+}
+
+export interface GoalResumeBinding {
+  birth?: string
+  created?: string
+  observedAt?: string
 }
 
 // The orchestration response can contain private evidence and task details.
@@ -18,7 +26,7 @@ export function goalReview(sid: string, created: string, raw: unknown, updatedAt
     delivery.checkpoint_status === "complete" &&
     updatedAt &&
     typeof raw.observed_at === "string" &&
-    Date.parse(raw.observed_at) >= Date.parse(updatedAt)
+    compareRfc3339Instants(raw.observed_at, updatedAt) >= 0
   ) {
     const status = raw.delivery_status
     if (
@@ -28,6 +36,7 @@ export function goalReview(sid: string, created: string, raw: unknown, updatedAt
       result.needsReverification = true
     if (delivery.needs_reverification === false && (status === "verified" || status === "untracked"))
       result.needsReverification = false
+    if (result.needsReverification !== undefined) result.observedAt = raw.observed_at
   }
   const review = raw.guardian_review_v1
   if (isRecord(review)) {

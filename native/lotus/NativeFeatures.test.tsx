@@ -625,7 +625,7 @@ test("workflow confirmation discloses arguments, removed steps and budget differ
 })
 
 const created = "2026-12-19T05:06:07.123456789Z"
-const updated = "2026-12-19T05:07:00Z"
+const updated = "2026-12-19T05:07:00.123456789+00:00"
 const orchestration = session + "/orchestration"
 const resume = session + "/goal/resume"
 const history = api + "history/one"
@@ -633,7 +633,7 @@ const objective = "验证交付结果"
 const review = {
   session_id: "one",
   created_at: created,
-  observed_at: "2026-12-19T05:08:00Z",
+  observed_at: "2026-12-19T05:08:00.123456789Z",
   delivery_status: "completed_with_open_loops",
   goal_delivery_v1: { checkpoint_status: "complete", needs_reverification: true },
   guardian_review_v1: {
@@ -654,6 +654,7 @@ test("Goal review reads only compatible, session-bound delivery and public revie
   const summary = (row: unknown) => goalReview("one", created, row, updated)
   expect(summary(review)).toEqual({
     needsReverification: true,
+    observedAt: review.observed_at,
     guardian: { verdict: "approved", findingCount: 0 },
   })
   for (const data of [
@@ -670,8 +671,17 @@ test("Goal review reads only compatible, session-bound delivery and public revie
     { last_verdict: "approved", last_finding_count: -1 },
     { last_verdict: "rejected", last_finding_count: 1.5 },
   ])
-    expect(summary({ ...review, guardian_review_v1: invalid })).toEqual({ needsReverification: true })
+    expect(summary({ ...review, guardian_review_v1: invalid })).toEqual({
+      needsReverification: true,
+      observedAt: review.observed_at,
+    })
   expect(summary({ ...review, delivery_status: "verified" }).needsReverification).toBe(undefined)
+})
+test("Goal review retains nanosecond precision across the two Bamboo timestamp formats", () => {
+  const compare = (observed_at: string) =>
+    goalReview("one", created, { ...review, observed_at }, updated).needsReverification
+  expect(compare("2026-12-19T05:07:00.123456788Z")).toBe(undefined)
+  expect(compare("2026-12-19T05:07:00.123456789Z")).toBe(true)
 })
 function goalScenario() {
   const current = {
@@ -800,6 +810,8 @@ const duringConfirmation: Record<string, GoalChange> = {
   verified: (state) => (state.status = verified),
   missing: (state) => (state.status = undefined),
   "older observation": (state) => (state.status = { ...review, observed_at: "2026-12-19T05:06:30Z" }),
+  "older than confirmation by one nanosecond": (state) =>
+    (state.status = { ...review, observed_at: "2026-12-19T05:08:00.123456788Z" }),
   "other session": (state) => (state.status = { ...review, session_id: "two" }),
   recreated: (state) => (state.session.created_at = "2026-12-19T05:12:00Z"),
   "new birth": (state) => (state.session.root_mode_birth_token = "42".repeat(32)),

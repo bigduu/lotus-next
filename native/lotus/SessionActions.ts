@@ -1,6 +1,7 @@
 import { request, sessionURL, validRevision, type Connection } from "./BambooSession"
 import { attachment, readHistory, sensitive } from "./ConversationHistory"
-import { canResumeGoal, goalReview } from "./GoalReview"
+import { canResumeGoal, goalReview, type GoalResumeBinding } from "./GoalReview"
+import { compareRfc3339Instants } from "../../src/shared/utils/compareRfc3339Instants"
 import { isRecord, type Goal } from "./messageProjection"
 import {
   readSessionLoopStatus,
@@ -390,14 +391,16 @@ export function sessionActions(target: Connection, active: () => boolean) {
   async function readGoalReview(created: string, updatedAt?: string) {
     return goalReview(sid, created, await call(path + "/orchestration"), updatedAt)
   }
-  async function resumeGoal(current: Goal | undefined, birth?: string, created?: string) {
+  async function resumeGoal(current: Goal | undefined, { birth, created, observedAt }: GoalResumeBinding) {
     // A checkout or Ticket can change without a session metadata write.
     // Read delivery first, then recheck the saved checkpoint and all session gates.
     const complete = current?.status === "complete"
     let needsReverification: boolean | undefined
     if (complete) {
-      check(birth && created)
-      needsReverification = (await readGoalReview(created, current.updatedAt)).needsReverification
+      check(birth && created && observedAt)
+      const fresh = await readGoalReview(created, current.updatedAt)
+      check(fresh.observedAt && compareRfc3339Instants(fresh.observedAt, observedAt) >= 0)
+      needsReverification = fresh.needsReverification
     }
     check(canResumeGoal(current, needsReverification))
     check(JSON.stringify((await readHistory(target)).goal) === JSON.stringify(current))
