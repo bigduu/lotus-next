@@ -279,7 +279,7 @@ export function watchMessages(target: Connection, handlers: StreamHandlers) {
       if (socket === ws && !disposed) {
         clearTimeout(watchdog)
         clearInterval(heartbeat)
-        if (activity.children.length || activity.tools.length || activity.reasoning) {
+        if (activity.run || activity.approvalRevision || activity.tools.length || activity.reasoning) {
           activity = blankActivity(activity.revision + 1)
           handlers.event({ type: "activity", activity })
         }

@@ -6,6 +6,8 @@ import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
 import type { InteractiveConversation } from "./ChatView"
 import {
   sessionActions,
+  childKey,
+  hiddenChild,
   type Choice,
   type Timing,
   type ChildRequest,
@@ -51,7 +53,10 @@ function context(c: InteractiveConversation) {
     }
   }
   const changed = computed(() => [revision(), c.running(), info()?.waiting, c.lines().activity?.revision].join("/"))
-  return { c, target, active, info, api, disabled, refresh, write, error, changed }
+  const approvalsChanged = computed(() =>
+    [revision(), c.online?.(), c.lines().activity?.approvalRevision ?? 0].join("/"),
+  )
+  return { c, target, active, info, api, disabled, refresh, write, error, changed, approvalsChanged }
 }
 export type ActionContext = ReturnType<typeof context>
 const labels = { allow_once: "允许一次", allow_session: "本会话允许", deny_once: "拒绝" }
@@ -68,26 +73,52 @@ function Questions(props: { ctx: ActionContext }) {
   const pending = signal<Question | null>(null),
     draft = signal(""),
     confirmation = signal<Approval | null>(null),
-    answered = signal<string[]>([]),
+    children = signal<ChildRequest[]>([]),
+    unavailable = signal(false),
     failed = signal(false)
   const submitted = new Set<string>()
   const waiting = () => info()?.waiting || info()?.planStatus === "awaiting_approval"
-  const children = computed(() =>
-    (c.lines().activity?.children ?? []).filter((x) => !answered().includes(JSON.stringify(x))),
-  )
+  let childEpoch = 0
+  effect(() => {
+    props.ctx.approvalsChanged()
+    const version = ++childEpoch
+    untracked(() => {
+      if (!active()) return
+      // An older response cannot restore a resolved approval after a stream
+      // update. No event carries sufficient authority to approve on its own.
+      void api
+        .children()
+        .then((items) => {
+          if (!active() || version !== childEpoch) return
+          const open = confirmation()
+          if (open && "child" in open && !items.some((x) => JSON.stringify(x) === JSON.stringify(open.child)))
+            confirmation.set(null)
+          unavailable.set(false)
+          children.set(items.filter((x) => !submitted.has(JSON.stringify(x))))
+        })
+        .catch(() => {
+          if (!active() || version !== childEpoch) return
+          const open = confirmation()
+          if (open && "child" in open) confirmation.set(null)
+          if (children().length || c.lines().activity?.approvalRevision) unavailable.set(true)
+          children.set([])
+        })
+    })
+  })
   let epoch = 0
   effect(() => {
     changed()
     const version = ++epoch
     if (!waiting() && !untracked(() => c.lines().activity?.revision)) {
       pending.set(null)
-      confirmation.set(null)
+      const open = untracked(confirmation)
+      if (open && "question" in open) confirmation.set(null)
       return
     }
     untracked(() => {
       if (!active()) return
       void api
-        .pending()
+        .pending(info()?.workspace)
         .then((question) => {
           if (!active() || version !== epoch) return
           failed.set(false)
@@ -95,7 +126,8 @@ function Questions(props: { ctx: ActionContext }) {
           if (JSON.stringify(question) !== JSON.stringify(pending())) {
             pending.set(question)
             draft.set("")
-            confirmation.set(null)
+            const open = confirmation()
+            if (open && "question" in open) confirmation.set(null)
           }
         })
         .catch(() => {
@@ -122,22 +154,32 @@ function Questions(props: { ctx: ActionContext }) {
     if (!item) return
     confirmation.set(null)
     if ("question" in item && pending() === item.question) answer(item.question, item.decision)
-    else if ("child" in item && children().includes(item.child)) {
+    else if ("child" in item && children().some((x) => JSON.stringify(x) === JSON.stringify(item.child))) {
       void write(async () => {
         await api.child(item.child, item.approved, info()?.birth)
-        if (active()) answered.update((items) => [...items, JSON.stringify(item.child)])
+        if (active()) {
+          submitted.add(JSON.stringify(item.child))
+          children.update((items) => items.filter((x) => childKey(x) !== childKey(item.child)))
+        }
       })
     }
+  }
+  function childDescription(item: ChildRequest) {
+    const details = hiddenChild(item)
+      ? ["敏感操作详情已隐藏，仅可拒绝。"]
+      : [item.tool, item.permission, "授权资源 · " + item.resource]
+    return ["子任务 · " + item.session + " · 第 " + item.attempt + " 次尝试", ...details].join("\n")
   }
   function description() {
     const item = confirmation()
     if (!item) return ""
-    if ("child" in item) return [item.child.tool, item.child.permission, item.child.resource].join("\n")
+    if ("child" in item) return childDescription(item.child)
     const p = item.question.permission
     return [
       p?.tool,
       p?.operation,
-      p?.resource,
+      p?.workdir ? "工作目录 · " + p.workdir : "",
+      p?.resource ? "授权资源 · " + p.resource : "",
       item.decision === "allow_session" ? "本会话中与该资源完全匹配的后续请求将获准执行。" : "",
     ]
       .filter(Boolean)
@@ -212,8 +254,11 @@ function Questions(props: { ctx: ActionContext }) {
               <View selectable class="gap-2">
                 <Text class="text-sm text-foreground">{q().permission?.tool}</Text>
                 <Text class="font-mono text-xs text-foreground">{q().permission?.operation}</Text>
+                <If when={!!q().permission?.workdir}>
+                  <Text class="text-xs text-muted-foreground">{"工作目录 · " + q().permission?.workdir}</Text>
+                </If>
                 <If when={!!q().permission?.resource}>
-                  <Text class="text-xs text-muted-foreground">{q().permission?.resource}</Text>
+                  <Text class="text-xs text-muted-foreground">{"授权资源 · " + q().permission?.resource}</Text>
                 </If>
               </View>
               <View class="flex-row flex-wrap gap-2">
@@ -233,21 +278,27 @@ function Questions(props: { ctx: ActionContext }) {
           </View>
         )}
       </Each>
-      <Each of={children()} key={(child) => JSON.stringify(child)}>
+      <If when={unavailable()}>
+        <View class="flex-row items-center gap-2">
+          <Text class="text-sm text-muted-foreground">无法读取子任务审批</Text>
+          <Button id="check-children" compact label="重新读取" onPress={refresh} />
+        </View>
+      </If>
+      <Each of={children()} key={childKey}>
         {(child) => (
           <View class="gap-2 rounded-xl border border-border bg-card p-3">
-            <Text class="text-sm font-medium text-foreground">{"子任务审批 · " + child().tool}</Text>
-            <Text class="text-xs text-muted-foreground">{child().resource}</Text>
+            <Text class="text-sm font-medium text-foreground">子任务审批</Text>
+            <Text class="text-xs text-muted-foreground">{childDescription(child())}</Text>
             <View class="flex-row gap-2">
               <Button
-                id={"approve-" + child().id}
+                id={"approve-" + childKey(child())}
                 label="允许一次"
                 compact
-                disabled={disabled()}
+                disabled={disabled() || hiddenChild(child())}
                 onPress={() => confirmation.set({ child: child(), approved: true })}
               />
               <Button
-                id={"decline-" + child().id}
+                id={"decline-" + childKey(child())}
                 label="拒绝"
                 compact
                 disabled={disabled()}

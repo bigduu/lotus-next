@@ -8,7 +8,7 @@ import {
   messageTranscriptToUi,
 } from "./messageProjection"
 import { projectActivity, blankActivity } from "./ChatActivity"
-import { pendingQuestion } from "./SessionActions"
+import { pendingQuestion, pendingChildren } from "./SessionActions"
 import { checkedPreview } from "./MessageOperations"
 const target = { base: "http://127.0.0.1:19321", session: "one" }
 const api = target.base + "/api/v1/",
@@ -82,6 +82,7 @@ function run(routes: Network = {}, session = {}) {
     network: {
       [path]: { headers: { etag: '"8"' }, body: { session: { ...root, ...session } } },
       [api + "bootstrap"]: { body: { server: { version: "2026.12.14" } } },
+      [api + "subagents/snapshot"]: { body: { schema_version: 1, approvals: [] } },
       [path + "/loop"]: { body: { session_id: "one", loop: null } },
       [path + "/guidance"]: { body: { messages: [] } },
       [history]: { body: page() },
@@ -527,4 +528,134 @@ test("references are bound to absolute occurrences and legacy duplicate rows rem
   expect(pageData.messages.length).toBe(3)
   expect(pageData.messages.filter((m) => m.reasoningRef).length).toBe(1)
   expect(pageData.messages[1].reasoningRef).toBe(ref)
+})
+
+const childRow = {
+  parent_session_id: "one",
+  child_session_id: "child",
+  request_id: "request",
+  child_attempt: 2,
+  version: 1723523446572134,
+  tool_name: "Write",
+  permission: "edit",
+  resource: "result.txt",
+  state: "pending",
+}
+const childSnapshot = api + "subagents/snapshot"
+const childId = JSON.stringify(["one", "child", 2, "request"])
+const snapshot = (...approvals: unknown[]) => ({ body: { schema_version: 1, approvals } })
+test("child approvals require unique pending authority and complete identity", () => {
+  const rows = [
+    childRow,
+    { ...childRow, parent_session_id: "other" },
+    { ...childRow, state: "decision_recorded" },
+    { ...childRow, state: "delivered" },
+  ]
+  expect(pendingChildren("one", snapshot(...rows).body).length).toBe(1)
+  for (const invalid of [
+    { version: 0 },
+    { child_attempt: -1 },
+    { child_attempt: 2 ** 32 },
+    { version: 2 ** 54 },
+    { request_id: null },
+    { approved: true },
+  ])
+    fails(() => pendingChildren("one", snapshot({ ...childRow, ...invalid }).body))
+  fails(() => pendingChildren("one", snapshot(childRow, childRow).body))
+  fails(() => pendingChildren("one", { schema_version: 1, children: [childRow] }))
+})
+for (const approved of [false, true])
+  test("child approval restored on mount and posted with exact durable identity, approved=" + approved, async () => {
+    const app = await run({
+      [childSnapshot]: snapshot(childRow),
+      ["POST " + api + "child-approval/child"]: { body: { delivered: true } },
+    })
+    const id = "id:" + (approved ? "approve-" : "decline-") + childId
+    await app.waitFor(id)
+    await app.press(id)
+    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+    await app.press("id:confirm")
+    await app.waitFor("text:refresh 1")
+    const writes = app.requests().filter((r) => r.method === "POST")
+    expect(writes.length).toBe(1)
+    expect(JSON.parse(writes[0].body!)).toEqual({
+      parent_session_id: "one",
+      child_attempt: 2,
+      request_id: "request",
+      expected_version: childRow.version,
+      approved,
+    })
+    expect(app.count(id)).toBe(0)
+  })
+for (const change of [
+  { state: "decision_recorded" },
+  { child_attempt: 3 },
+  { version: 42 },
+  { tool_name: "Other" },
+  { resource: "different" },
+  { permission: "execute" },
+  { parent_session_id: "other" },
+  { child_session_id: "two" },
+  { request_id: "replacement" },
+])
+  test("child approval blocks stale " + Object.keys(change)[0], async () => {
+    let edited = false
+    const app = await run({ [childSnapshot]: () => snapshot(edited ? { ...childRow, ...change } : childRow) })
+    const id = "id:approve-" + childId
+    await app.waitFor(id)
+    await app.press(id)
+    edited = true
+    await app.press("id:confirm")
+    await app.waitFor("text:refresh 1")
+    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  })
+test("child stream requests only invalidate the snapshot and changes dismiss resolved decisions", async () => {
+  let rows: unknown[] = []
+  const app = await run({ [childSnapshot]: () => snapshot(...rows) })
+  await app.waitFor("id:user-u")
+  rows = [childRow]
+  await app.press("id:child-request")
+  const id = "id:approve-" + childId
+  await app.waitFor(id)
+  expect(app.texts().join(" ").includes("untrusted")).toBe(false)
+  await app.press("id:child-change")
+  await app.press(id)
+  await app.waitFor("id:confirm")
+  rows = [{ ...childRow, state: "delivered" }]
+  await app.waitUntil(() => !app.shows(id))
+  expect(app.count("id:confirm")).toBe(0)
+  expect(app.count(id)).toBe(0)
+})
+test("child approvals with concealed resources cannot be granted", async () => {
+  const app = await run({ [childSnapshot]: snapshot({ ...childRow, resource: "api_key=" + hidden }) })
+  const id = "id:approve-" + childId
+  await app.waitFor(id)
+  expect(app.texts().join("").includes(hidden)).toBe(false)
+  expect(app.enabled(id)).toBe(false)
+  expect(app.count("id:confirm")).toBe(0)
+})
+test("shell permission displays command, directory and exact resource, and detects resource-only changes", async () => {
+  let resource = "shell:exact:git-status"
+  const app = await run(
+    {
+      [pending]: () => ({
+        body: {
+          ...permission,
+          tool_arguments: { cmd: "git status", workdir: "/work" },
+          permission_request: { ...permission.permission_request, tool_name: "exec_command", resource },
+        },
+      }),
+    },
+    { has_pending_question: true },
+  )
+  await app.waitFor("id:permission-allow_session")
+  expect(app.texts().includes("git status")).toBe(true)
+  expect(app.texts().includes("工作目录 · /work")).toBe(true)
+  expect(app.texts().includes("授权资源 · " + resource)).toBe(true)
+  await app.press("id:permission-allow_session")
+  expect(app.texts().filter((t) => t.includes(resource)).length).toBe(2)
+  resource = "shell:other"
+  await app.press("id:confirm")
+  await app.waitFor("text:refresh 1")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
 })

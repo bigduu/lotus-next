@@ -2,6 +2,7 @@ import { computed, mount, signal, Text, View } from "nsh"
 import { Transcript, type InteractiveConversation } from "./ChatView"
 import { readHistory } from "./ConversationHistory"
 import { applyMessageHistory, emptyMessageTranscript, messageTranscriptToUi, prependHistory } from "./messageProjection"
+import { blankActivity, projectActivity } from "./ChatActivity"
 import { readSession } from "./BambooSession"
 import { Input } from "nsh/base"
 import { Button } from "./ui"
@@ -50,6 +51,24 @@ function Fixture() {
     running.set(snapshot.running)
     info.set({ ...snapshot, birth: "original", executionAllowed: true })
   }
+  function event(type: string) {
+    state.update((old) => ({
+      ...old,
+      activity: projectActivity("one", old.activity ?? blankActivity(), {
+        ch: "agent.one",
+        seq: 1,
+        event: {
+          type,
+          parent_session_id: "one",
+          child_session_id: "child",
+          request_id: "request",
+          tool_name: "untrusted",
+          permission: "write",
+          resource: "untrusted",
+        },
+      }),
+    }))
+  }
   void init().catch(() => notice.set("fixture error"))
   return (
     <View class="flex-1">
@@ -76,6 +95,14 @@ function Fixture() {
         onPress={() => info.set({ ...(info() as object), resumeInterrupted: true })}
       />
       <Text>{"images " + images().length}</Text>
+      <View class="flex-row">
+        <Button id="child-request" label="子任务请求" onPress={() => event("child_approval_requested")} />
+        <Button
+          id="child-change"
+          label="子任务变化"
+          onPress={() => setTimeout(() => event("child_approval_changed"), 900)}
+        />
+      </View>
       <Button id="leave" label="离开" onPress={() => selected.set("")} />
       <If when={selected() === "one"} else={<Text>{"selected " + selected()}</Text>}>
         <Transcript chat={c} />

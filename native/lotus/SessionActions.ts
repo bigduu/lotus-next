@@ -13,6 +13,7 @@ type Permission = {
   revision: number
   tool: string
   operation: string
+  workdir?: string
   resource: string
   choices: Choice[]
 }
@@ -20,7 +21,63 @@ export type Question = { id: string; question: string; options: string[]; custom
 export type Timing = "after_round" | "after_run"
 export type GuidanceUpload = { name: string; base64: string; type: string; size: number }
 export type Guidance = { id: string; text: string; mode: Timing; images: string[] }
-export type ChildRequest = { session: string; id: string; tool: string; resource: string; permission: string }
+export type ChildRequest = {
+  parent: string
+  session: string
+  id: string
+  attempt: number
+  version: number
+  tool: string
+  resource: string
+  permission: string
+}
+export function hiddenChild(item: ChildRequest) {
+  return sensitive.test([item.tool, item.permission, item.resource].join(" ")) || /\[redacted\]/i.test(item.resource)
+}
+export function childKey(item: ChildRequest) {
+  return JSON.stringify([item.parent, item.session, item.attempt, item.id])
+}
+// Scope the account snapshot to this parent before projecting anything. Event
+// payloads may omit attempt/version and must never authorize a decision.
+export function pendingChildren(sid: string, data: unknown): ChildRequest[] {
+  check(isRecord(data) && data.schema_version === 1 && Array.isArray(data.approvals))
+  const seen = new Set<string>(),
+    items: ChildRequest[] = []
+  for (const row of data.approvals) {
+    if (!isRecord(row) || row.parent_session_id !== sid || row.state !== "pending") continue
+    check(
+      key(row.child_session_id) &&
+        row.child_session_id !== sid &&
+        key(row.request_id) &&
+        typeof row.child_attempt === "number" &&
+        Number.isSafeInteger(row.child_attempt) &&
+        row.child_attempt >= 0 &&
+        row.child_attempt <= 0xffffffff &&
+        typeof row.version === "number" &&
+        Number.isSafeInteger(row.version) &&
+        row.version > 0 &&
+        key(row.tool_name) &&
+        key(row.permission) &&
+        key(row.resource) &&
+        row.approved == null,
+    )
+    const item = {
+      parent: sid,
+      session: row.child_session_id,
+      id: row.request_id,
+      attempt: row.child_attempt,
+      version: row.version,
+      tool: row.tool_name,
+      permission: row.permission,
+      resource: row.resource,
+    }
+    const id = childKey(item)
+    check(!seen.has(id))
+    seen.add(id)
+    items.push(item)
+  }
+  return items
+}
 function check(ok: unknown): asserts ok {
   if (!ok) throw Error("操作未确认")
 }
@@ -28,7 +85,7 @@ const key = (v: unknown): v is string => typeof v === "string" && !!v.trim() && 
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string")
 const continued = (v: unknown) => v === "started" || v === "already_running" || v === "completed"
 
-export function pendingQuestion(sid: string, data: unknown): Question | null {
+export function pendingQuestion(sid: string, data: unknown, workspace?: string): Question | null {
   check(isRecord(data))
   if (data.has_pending_question === false && data.permission_request == null && data.interaction_kind == null)
     return null
@@ -66,10 +123,18 @@ export function pendingQuestion(sid: string, data: unknown): Question | null {
   )
   const shell = p.tool_name === "exec_command" || p.tool_name === "Bash"
   const args = isRecord(data.tool_arguments) ? data.tool_arguments : null
-  const operation = shell ? (key(args?.cmd) ? args.cmd : p.resource) : p.operation_summary
-  const resource = shell && key(args?.workdir) ? args.workdir : p.resource
+  const present = (v: unknown): v is string => typeof v === "string" && !!v.trim()
+  const operation = shell ? (present(args?.cmd) ? args.cmd : p.resource) : p.operation_summary
+  const resource = p.resource
+  const workdir = shell
+    ? present(args?.workdir)
+      ? args.workdir
+      : present(p.workspace_path)
+        ? p.workspace_path
+        : workspace || undefined
+    : undefined
   const privateOperation = sensitive.test(
-    operation + " " + resource + " " + p.resource + " " + p.tool_name + " " + p.operation_summary,
+    operation + " " + resource + " " + (workdir ?? "") + " " + p.tool_name + " " + p.operation_summary,
   )
   const exact =
     Array.isArray(p.suggested_matchers) &&
@@ -77,7 +142,7 @@ export function pendingQuestion(sid: string, data: unknown): Question | null {
   const choices: Choice[] = []
   if (!privateOperation && operation.trim()) {
     if (p.allowed_decisions.includes("allow_once")) choices.push("allow_once")
-    if (exact && p.allowed_decisions.includes("allow_session")) choices.push("allow_session")
+    if (exact && resource.trim() && p.allowed_decisions.includes("allow_session")) choices.push("allow_session")
   }
   if (p.allowed_decisions.includes("deny_once")) choices.push("deny_once")
   return {
@@ -90,6 +155,7 @@ export function pendingQuestion(sid: string, data: unknown): Question | null {
       revision: p.policy_revision,
       tool: p.tool_name,
       operation: privateOperation ? "敏感操作详情已隐藏，请在受信任的审批界面核对。" : operation,
+      workdir: privateOperation ? undefined : workdir,
       resource: privateOperation ? "" : resource,
       choices,
     },
@@ -142,12 +208,12 @@ export function sessionActions(target: Connection, active: () => boolean) {
     return s
   }
   const respondPath = api + "respond/" + encodeURIComponent(sid)
-  async function pending() {
-    return pendingQuestion(sid, await call(respondPath + "/pending"))
+  async function pending(workspace?: string) {
+    return pendingQuestion(sid, await call(respondPath + "/pending"), workspace)
   }
   async function answer(question: Question, answer: string, birth?: string) {
-    await verify(birth)
-    const fresh = await pending()
+    const session = await verify(birth)
+    const fresh = await pending(key(session.workspace_path) ? session.workspace_path : undefined)
     check(fresh && JSON.stringify(question) === JSON.stringify(fresh))
     const p = question.permission
     if (!p) {
@@ -195,19 +261,18 @@ export function sessionActions(target: Connection, active: () => boolean) {
         result.resume.auto_resume_status === result.auto_resume_status)
     )
   }
+  async function children() {
+    return pendingChildren(sid, await call(api + "subagents/snapshot"))
+  }
   async function child(item: ChildRequest, approved: boolean, birth?: string) {
+    check(item.parent === sid && (!approved || !hiddenChild(item)))
     await verify(birth)
-    check(key(item.session) && key(item.id))
-    const child = await call(sessionURL({ ...target, session: item.session }))
-    check(
-      isRecord(child) &&
-        isRecord(child.session) &&
-        child.session.id === item.session &&
-        child.session.parent_session_id === sid &&
-        isRecord(child.session.execution_compatibility) &&
-        child.session.execution_compatibility.execution_allowed === true,
-    )
+    const fresh = (await children()).find((candidate) => childKey(candidate) === childKey(item))
+    check(fresh && JSON.stringify(fresh) === JSON.stringify(item))
     const reply = await call(api + "child-approval/" + encodeURIComponent(item.session), "POST", {
+      parent_session_id: sid,
+      child_attempt: item.attempt,
+      expected_version: item.version,
       request_id: item.id,
       approved,
     })
@@ -338,5 +403,18 @@ export function sessionActions(target: Connection, active: () => boolean) {
         result.status === "accepted",
     )
   }
-  return { pending, answer, child, queue, guide, withdraw, loop, hasLoop, saveGoal, resumeGoal, configureGoal }
+  return {
+    pending,
+    answer,
+    children,
+    child,
+    queue,
+    guide,
+    withdraw,
+    loop,
+    hasLoop,
+    saveGoal,
+    resumeGoal,
+    configureGoal,
+  }
 }
