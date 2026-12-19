@@ -1,5 +1,7 @@
-import { Button, Icon, IconButton, SelectField } from "../lotus-kit"
-import { text as tr } from "./preferences"
+import { installRenderers } from "./MediaRenderer"
+import { EngineNotice, managed, startDesktop } from "./DesktopEngine"
+import { ResizeHandle, Button, Icon, IconButton, SelectField } from "../lotus-kit"
+import { text as tr, localize as l } from "./preferences"
 import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
 import { Commands } from "./CommandPalette"
 import { Projects } from "./Projects"
@@ -15,9 +17,13 @@ import { Navigation } from "./Navigation"
 import { SidePanel } from "./SidePanel"
 import { installTheme } from "../lotus-theme"
 
+import { panelPreferences, clampWidth } from "./WorkbenchLayout"
+import { SetupNotices } from "./SetupNotices"
 function App() {
-  const c = createConversation()
-  const collapsed = signal(false),
+  installRenderers()
+  const c = createConversation(false, !managed())
+  const service = startDesktop(c)
+  const preferences = panelPreferences(),
     split = signal(false)
   const secondary = createConversation(true)
   c.mirror(secondary)
@@ -39,7 +45,7 @@ function App() {
           else={
             <If
               when={c.panel() === "settings" || c.panel() === "connection" || c.panel() === "providers"}
-              else={<Chat chat={c} secondary={secondary} split={split} collapsed={collapsed} />}
+              else={<Chat chat={c} secondary={secondary} split={split} preferences={preferences} service={service} />}
             >
               <Settings
                 secondary={secondary}
@@ -72,14 +78,18 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
         <View class="min-w-0 flex-1">
           <SelectField
             id="second-session"
-            label="分屏对话"
+            label={l("分屏对话", "Split chat")}
             searchable
             value={c.selected() || "_draft"}
             options={[
-              { value: "_draft", label: "新建会话" },
+              { value: "_draft", label: tr("discussion_new_session") },
               ...c
                 .list()
-                .map((s) => ({ value: s.id, label: s.title || "未命名会话", disabled: s.id === p.primary.selected() })),
+                .map((s) => ({
+                  value: s.id,
+                  label: s.title || l("未命名会话", "Untitled session"),
+                  disabled: s.id === p.primary.selected(),
+                })),
             ]}
             onChange={(v) => c.select(v === "_draft" ? "" : v)}
             disabled={c.connecting() || c.busy()}
@@ -87,19 +97,19 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
         </View>
         <IconButton
           id="split-more"
-          label="加载更多会话"
+          label={tr("supervisor_sessions_more")}
           icon="list"
           disabled={!c.base() || c.list().length >= c.total()}
           onPress={() => void c.refreshList(true)}
         />
         <IconButton
           id="second-inspector"
-          label="打开分屏工作台"
+          label={l("打开分屏工作台", "Open split workbench")}
           disabled={c.localText() || !c.selected() || c.selected() === p.primary.selected()}
           icon="right"
           onPress={() => c.inspect()}
         />
-        <IconButton id="close-split" label="收起分屏" icon="close" onPress={p.close} />
+        <IconButton id="close-split" label={l("收起分屏", "Close split view")} icon="close" onPress={p.close} />
       </View>
       <If
         when={!c.base()}
@@ -108,7 +118,9 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
             when={!c.selected() || c.selected() !== p.primary.selected()}
             else={
               <View class="flex-1 items-center justify-center">
-                <Text class="text-sm text-muted-foreground">请从上方选择另一个会话</Text>
+                <Text class="text-sm text-muted-foreground">
+                  {l("请从上方选择另一个会话", "Choose another session above")}
+                </Text>
               </View>
             }
           >
@@ -116,7 +128,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
               when={!!c.selected()}
               else={
                 <View class="flex-1 items-center justify-center">
-                  <Text class="text-xl font-semibold text-foreground">新建会话</Text>
+                  <Text class="text-xl font-semibold text-foreground">{tr("discussion_new_session")}</Text>
                 </View>
               }
             >
@@ -129,7 +141,9 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
           </If>
         }
       >
-        <Text class="p-4 text-sm text-muted-foreground">{c.connecting() ? "正在连接…" : c.notice()}</Text>
+        <Text class="p-4 text-sm text-muted-foreground">
+          {c.connecting() ? l("正在连接…", "Connecting…") : c.notice()}
+        </Text>
       </If>
       <If when={c.panel() === "session" && !!c.selected() && c.selected() !== p.primary.selected()}>
         <View class="absolute inset-0 bg-background">
@@ -143,11 +157,13 @@ function Chat(props: {
   chat: Conversation
   secondary: Conversation
   split: ReturnType<typeof signal<boolean>>
-  collapsed: ReturnType<typeof signal<boolean>>
+  service: ReturnType<typeof startDesktop>
+  preferences: ReturnType<typeof panelPreferences>
 }) {
   const c = props.chat,
     nav = signal(false),
-    collapsed = props.collapsed
+    prefs = props.preferences,
+    collapsed = prefs.collapsed
   const split = () => !!props.split() && windowSize().width >= 900 && c.panel() !== "session"
   const welcome = () =>
     !!c.base() && !c.selected() && !c.localText() && !split() && c.panel() !== "session" && windowSize().height >= 580
@@ -164,12 +180,25 @@ function Chat(props: {
   const desktop = () => windowSize().width >= 768
   const canDockNav = () => desktop() && (!split() || windowSize().width >= 1280)
   const docked = () => canDockNav() && !collapsed()
-  const canDock = () => windowSize().width - (docked() ? 289 : 0) >= 800
-  const paneWidth = () => Math.min(c.inspectorTab() === "details" ? 402 : 474, windowSize().width)
+  const expanded = () => c.dock.state().expanded
+  const leftMax = () => Math.min(560, windowSize().width - (split() ? 880 : 480))
+  const left = () => clampWidth(prefs.left(), 208, leftMax())
+  const available = () => windowSize().width - (docked() ? left() + 4 : 0)
+  const canDock = () => available() >= 800 && !expanded()
+  const preferred = () =>
+    c.inspectorTab() === "work"
+      ? Math.min(820, Math.round(windowSize().width / 2))
+      : c.inspectorTab() === "details"
+        ? 402
+        : 474
+  const rightMax = () => (canDock() ? available() - 412 : windowSize().width)
+  const paneWidth = () => (expanded() ? windowSize().width : clampWidth(prefs.right() || preferred(), 340, rightMax()))
   const closeNav = () => nav.set(false)
   const toggle = () => {
-    if (canDockNav()) collapsed.set(!collapsed())
-    else {
+    if (canDockNav()) {
+      collapsed.set(!collapsed())
+      prefs.commit()
+    } else {
       c.panel.set(null)
       nav.set(!nav())
     }
@@ -177,7 +206,16 @@ function Chat(props: {
   return (
     <View class="relative flex-1 flex-row bg-background">
       <If when={docked()}>
-        <Navigation chat={c} close={closeNav} collapse={toggle} />
+        <Navigation chat={c} close={closeNav} collapse={toggle} width={left()} />
+        <ResizeHandle
+          id="nav-resize"
+          label={l("调整会话栏宽度", "Resize sidebar")}
+          width={left()}
+          edge="right"
+          initial={289}
+          onResize={(v) => prefs.left.set(clampWidth(v, 208, leftMax()))}
+          onCommit={prefs.commit}
+        />
       </If>
       <View testID="main" class="min-w-0 flex-1">
         <View
@@ -188,7 +226,7 @@ function Chat(props: {
           }
         >
           <If when={!docked()}>
-            <IconButton id="toggle-nav" label="打开侧栏" icon="panel" onPress={toggle} />
+            <IconButton id="toggle-nav" label={l("打开侧栏", "Open sidebar")} icon="panel" onPress={toggle} />
           </If>
           <Text
             testID="chat-title"
@@ -200,7 +238,7 @@ function Chat(props: {
           >
             {c.info()?.title ||
               c.list().find((s) => s.id === c.selected())?.title ||
-              (c.localText() ? "新建本机快速对话" : tr("new_session_c57c30bc"))}
+              (c.localText() ? l("新建本机快速对话", "New local quick chat") : tr("new_session_c57c30bc"))}
           </Text>
           <If when={!welcome() && desktop() && !!c.base() && !c.localText() && c.panel() !== "session" && !split()}>
             <WorkspaceHeader chat={c} />
@@ -230,7 +268,7 @@ function Chat(props: {
             <EnvironmentMenu chat={c} />
           </If>
           <If when={desktop() && !!c.selected() && !c.localText() && c.panel() !== "session" && !split()}>
-            <IconButton id="actors" label="子代理" icon="cpu" onPress={() => c.inspect("actors")} />
+            <IconButton id="actors" label={tr("org_child")} icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
           <Commands chat={c} split={split()} toggleSplit={toggleSplit} />
           <IconButton
@@ -238,9 +276,11 @@ function Chat(props: {
             disabled={c.localText()}
             label={tr("inspector_fc48a7f2")}
             icon="right"
-            onPress={() => c.openPanel("session")}
+            onPress={() => (c.panel() === "session" ? c.dock.close() : c.openPanel("session"))}
           />
         </View>
+        <EngineNotice chat={c} service={props.service} />
+        <SetupNotices chat={c} />
         <If
           when={Boolean(c.selected())}
           else={
@@ -259,13 +299,17 @@ function Chat(props: {
                   welcome() ? "text-[26px] font-semibold text-foreground" : "text-2xl font-semibold text-foreground"
                 }
               >
-                {welcome() ? "今天想做什么？" : c.base() ? "有什么可以帮你？" : "连接 Bamboo"}
+                {welcome()
+                  ? tr("start_a_new_task_625aa91a")
+                  : c.base()
+                    ? l("有什么可以帮你？", "How can I help?")
+                    : l("连接 Bamboo", "Connect to Bamboo")}
               </Text>
               <If when={!c.base()}>
                 <Button
                   variant="primary"
                   id="open-connection"
-                  label="设置服务地址"
+                  label={l("设置服务地址", "Set server address")}
                   onPress={() => c.panel.set("connection")}
                 />
               </If>
@@ -276,7 +320,7 @@ function Chat(props: {
         </If>
         <If when={Boolean(c.notice() || c.streamNotice() || c.info()?.waiting)}>
           <Text testID="chat-notice" class="px-5 text-sm text-muted-foreground">
-            {c.notice() || c.streamNotice() || "会话等待处理交互请求"}
+            {c.notice() || c.streamNotice() || l("会话等待处理交互请求", "This session needs your input")}
           </Text>
         </If>
         <If when={welcome()}>
@@ -293,15 +337,31 @@ function Chat(props: {
         <SecondPane primary={c} chat={props.secondary} close={() => props.split.set(false)} />
       </If>
       <If when={c.panel() === "session" && canDock()}>
+        <ResizeHandle
+          id="tools-resize"
+          label={l("调整工作台宽度", "Resize workbench")}
+          width={paneWidth()}
+          edge="left"
+          initial={preferred()}
+          onResize={(v) => prefs.right.set(clampWidth(v, 340, rightMax()))}
+          onCommit={prefs.commit}
+        />
         <SidePanel chat={c} width={paneWidth()} />
       </If>
       <If when={c.panel() === "session" && !canDock()}>
         <View class="absolute inset-0 flex-row justify-end">
           <View
             testID="panel-backdrop"
-            accessibilityLabel="关闭侧栏"
+            accessibilityLabel={l(
+              "关闭侧栏",
+              "Close panel",
+              "關閉側欄",
+              "パネルを閉じる",
+              "Fermer le panneau",
+              "पैनल बंद करें",
+            )}
             role="button"
-            onPress={() => c.panel.set(null)}
+            onPress={c.dock.close}
             class="absolute inset-0 bg-black/25"
           />
           <SidePanel chat={c} width={paneWidth()} />
@@ -309,7 +369,12 @@ function Chat(props: {
       </If>
       <If when={!canDockNav() && nav()}>
         <View class="absolute inset-0 flex-row">
-          <View role="button" accessibilityLabel="关闭会话栏" onPress={closeNav} class="absolute inset-0 bg-black/25" />
+          <View
+            role="button"
+            accessibilityLabel={l("关闭会话栏", "Close sidebar")}
+            onPress={closeNav}
+            class="absolute inset-0 bg-black/25"
+          />
           <Navigation chat={c} close={closeNav} collapse={closeNav} />
         </View>
       </If>

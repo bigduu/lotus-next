@@ -1,3 +1,4 @@
+import type { RuntimeNoticeInfo } from "../../src/lib/chat/runtimeNotices"
 import type { Activity } from "./ChatActivity"
 interface Message {
   id: string
@@ -16,6 +17,9 @@ export interface ToolActivity {
 export interface TranscriptRow extends Message {
   role: "user" | "assistant"
   delivered?: boolean
+  submittedByUser?: boolean
+  isError?: boolean
+  runtimeNotice?: RuntimeNoticeInfo
   totalTokens?: number
   historyIndex?: number
   images?: string[]

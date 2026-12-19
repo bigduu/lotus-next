@@ -29,40 +29,52 @@ export function magpieService(base: string) {
   })
 }
 
+// Pollers are replaced on wake. Keep only the last successfully synchronized
+// binding for this connection, even when a new connection uses the same URL.
+export type MagpieConnection = { readonly origin: string; reconciled?: MagpieHandoff }
+
 // Only the primary, local owner connection observes Bamboo. The Host applies
 // eligible switches. No review response can trigger a client-side mutation.
 export function watchMagpie(
-  base: string,
+  connection: MagpieConnection,
   onReview: (review: MagpieHandoff | null) => void,
   onBinding: (snapshot: Snapshot) => void,
+  defaultsRevision: () => number,
 ) {
+  const base = connection.origin
   const api = magpieService(base)
   let timer: ReturnType<typeof setTimeout> | undefined
-  let live = true
-  let reconciled: MagpieHandoff | undefined
+  const controller = new AbortController()
+  let interval = 15000
   async function poll() {
     try {
-      const review = await api.review(AbortSignal.timeout(10000))
-      if (!live || !review.follow_supported) return
+      const review = await api.review(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
+      if (controller.signal.aborted) return
+      // Legacy hosts still supply setup notices, but never opt into following.
+      interval = review.follow_supported ? 5000 : 15000
       onReview(review)
-      if (magpieBindingChanged(reconciled, review)) {
+      if (magpieBindingChanged(connection.reconciled, review)) {
+        const revision = defaultsRevision()
         const snapshot = await loadSnapshot(base)
-        if (!live) return
-        onBinding(snapshot)
-      }
-      reconciled = review
+        if (controller.signal.aborted) return
+        // Retry on the next poll if settings changed during this read.
+        if (revision === defaultsRevision()) {
+          onBinding(snapshot)
+          connection.reconciled = review
+        }
+      } else connection.reconciled = review
     } catch (error) {
       if (error instanceof Unavailable) {
-        if (live) onReview(null)
+        if (!controller.signal.aborted) onReview(null)
         return
       }
       // Preserve the last verified defaults and retry transient read failures.
     }
-    if (live) timer = setTimeout(() => void poll(), 5000)
+    if (!controller.signal.aborted) timer = setTimeout(() => void poll(), interval)
   }
   void poll()
   return () => {
-    live = false
+    controller.abort()
     clearTimeout(timer)
   }
 }

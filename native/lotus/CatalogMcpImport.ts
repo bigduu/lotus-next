@@ -37,6 +37,7 @@ export function mcpImport(ctx: Context): Action {
       {
         key: "json",
         label: "完整 JSON 配置",
+        verbatim: true,
         masked: true,
         placeholder: '{"mcpServers":{…}}',
         hint: "最多 1 MiB，包含凭据时请确认当前 Bamboo 主机可信。",

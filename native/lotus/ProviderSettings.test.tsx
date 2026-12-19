@@ -496,6 +496,37 @@ test("a preset suggests models without silently granting runtime model access", 
   expect(app.shows("id:instance-remove-0")).toBe(false)
   expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
 })
+test("masked provider JSON keeps exact punctuation through confirmation and never renders its contents", async () => {
+  const item = payload.instances[0]
+  const overrides = { common: { headers: { "X-Example": "don't--alter" } } }
+  let changed = false
+  const app = await fixture("providers", {
+    [providers]: () => {
+      const config = { ...item.config, api_key_configured: true, ...(changed ? { request_overrides: overrides } : {}) }
+      return { body: { ...payload, instances: [{ ...item, config }] } }
+    },
+    ["PUT " + providers + "/local"]: (request) => {
+      expect(JSON.parse(request.body!).config.request_overrides).toEqual(overrides)
+      changed = true
+      return { body: item }
+    },
+  })
+  await app.waitFor("id:instance-edit-local")
+  await app.press("id:instance-edit-local")
+  await app.press("id:instance-advanced")
+  await app.press("id:instance-overrides")
+  await app.press("role:option[设置 JSON]")
+  await app.type("id:instance-overrides-json", JSON.stringify(overrides))
+  expect(app.texts().join("").includes("X-Example")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:确认连接设置")
+  expect(app.texts().join("").includes("X-Example")).toBe(false)
+  expect(changed).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(changed).toBe(true)
+})
+
 test("request overrides remain write-only, provider experiments require support and origin changes are guarded", () => {
   const first = payload.instances[0]
   const state = parseSnapshot({
@@ -596,7 +627,9 @@ test("Magpie can disconnect an old binding even without a current selection", as
   const app = await fixture("providers", {
     [providers]: { body: payload },
     [handoff]: { body: { ...reviewed, available: false, active_provider_instance_id: "old" } },
-    ["POST " + handoff + "/disconnect"]: { body: { revision: 43, provider_instance_id: "old", chat_binding: "restored" } },
+    ["POST " + handoff + "/disconnect"]: {
+      body: { revision: 43, provider_instance_id: "old", chat_binding: "restored" },
+    },
   })
   await app.waitFor("id:magpie-review")
   await app.press("id:magpie-review")
@@ -674,3 +707,43 @@ test("Magpie revision conflicts consume the approval without retrying or showing
   expect(app.texts().join("").includes("重新核对")).toBe(true)
   expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
+
+for (const probe of ["ready", "authentication_failed", "stale"]) {
+  test("first model probes explicitly, then saves and returns only after verification: " + probe, async () => {
+    const initial = {
+      instances: [{ ...payload.instances[0], config: { runtime_models: ["alpha"] } }],
+    }
+    const selected = {
+      ...initial,
+      defaults: { chat: { provider: "local", model: "alpha" } },
+      default_provider_instance_id: "local",
+    }
+    let current: typeof initial = initial
+    const app = await fixture("providers", {
+      [providers]: () => ({ body: current }),
+      [api + "bamboo/setup/status"]: { body: { model_setup_in_app: true } },
+      ["POST " + providers + "/local/probe"]: (req) => {
+        expect(JSON.parse(req.body!)).toEqual({ model: "alpha" })
+        if (probe === "stale") current = selected
+        return { body: { status: probe === "stale" ? "ready" : probe, message: "secret-response" } }
+      },
+      ["POST " + api + "bamboo/config"]: () => {
+        current = selected
+        return { body: {} }
+      },
+    })
+    await app.waitFor("id:first-model-hint")
+    expect(app.requests().filter((r) => r.method === "POST").length).toBe(0)
+    expect(app.enabled("id:provider-save")).toBe(true)
+    await app.press("id:provider-save")
+    await app.waitFor(probe === "ready" ? "text:model-ready" : "id:settings-error")
+    expect(
+      app
+        .requests()
+        .filter((r) => r.method === "POST")
+        .map((r) => r.url),
+    ).toEqual([providers + "/local/probe", ...(probe === "ready" ? [api + "bamboo/config"] : [])])
+    expect(app.texts().join("").includes("secret-response")).toBe(false)
+    expect(app.count("text:model-ready")).toBe(probe === "ready" ? 1 : 0)
+  })
+}

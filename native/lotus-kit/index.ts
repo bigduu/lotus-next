@@ -12,7 +12,7 @@ export { DialogFrame, Modal, type DialogFrameProps, type ModalProps } from "./Di
 export { Markdown, type MarkdownProps } from "./Markdown"
 export { PaneHeading, type PaneHeadingProps } from "./PaneHeading"
 export { focusRing, typography } from "./tokens"
-export { setKitLabels, type KitLabels } from "./labels"
+export { getKitLabels, setKitLabels, type KitLabels, type KitLocale } from "./labels"
 export {
   Card,
   SettingRow,
@@ -25,3 +25,9 @@ export {
 } from "./Layout"
 export { Toggle, ToggleRow, type ToggleProps, type ToggleRowProps } from "./Toggle"
 export { TextField, type TextFieldProps } from "./TextField"
+export { ResizeHandle, Tabs, moveTab, type ResizeHandleProps, type TabsProps, type TabItem } from "./Panels"
+export { GraphView, type GraphViewProps, type GraphLayout } from "./GraphView"
+export { LinkDialog, type LinkDialogProps } from "./LinkDialog"
+export { DiffViewer, diffRows, type DiffViewerProps } from "./DiffViewer"
+export { ImageViewer, ImageDialog, type ImageViewerProps } from "./ImageViewer"
+export { PDFViewer, Diagram, InlineImage, safeImageURL, setMediaRenderer, type MediaRenderer } from "./Media"

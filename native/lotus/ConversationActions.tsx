@@ -324,7 +324,10 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   const { c, info, active, api, disabled, write, refresh, changed, target } = props.ctx
   const extras = () =>
     Boolean(
-      c.prompt?.() || c.skillIds?.().length || /^\/(?:goal|loop|side|compact|workflow)(?:\s|$)/i.test(c.draft().trim()),
+      c.workReference?.() ||
+      c.prompt?.() ||
+      c.skillIds?.().length ||
+      /^\/(?:goal|loop|side|compact|workflow)(?:\s|$)/i.test(c.draft().trim()),
     )
   const cache = retries.get(c) ?? new Map<string, { id: string; signature: string }>()
   retries.set(c, cache)

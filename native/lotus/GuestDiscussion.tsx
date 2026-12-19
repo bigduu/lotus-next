@@ -1,8 +1,10 @@
+import { DiscussionInput } from "./DiscussionInput"
+import { LinkedMarkdown } from "./LinkActions"
 import { Button, Card, IconButton, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
 import { Clipboard, Scroll, Text, View, cleanup, computed, signal, type ScrollRef } from "nsh"
 import { fits, postFor, targets, type Member, type Post, type RoomMessage } from "./DiscussionService"
 import { guestService, GuestRefusal, invitation, validName, type Membership } from "./GuestService"
-import { text } from "./preferences"
+import { text, localize as l } from "./preferences"
 
 const muted = "text-sm text-muted-foreground"
 export function GuestDiscussion(props: { close: () => void }) {
@@ -285,7 +287,7 @@ export function GuestDiscussion(props: { close: () => void }) {
           <IconButton
             id="guest-refresh"
             icon="refresh"
-            label="刷新"
+            label={text("refresh_aee88743")}
             disabled={busy()}
             onPress={() => void run(refresh)}
           />
@@ -370,7 +372,7 @@ export function GuestDiscussion(props: { close: () => void }) {
                       compact
                       id="guest-older"
                       disabled={busy()}
-                      label="加载更早的消息"
+                      label={text("load_earlier_messages")}
                       onPress={() => void run(() => history(true))}
                     />
                   </If>
@@ -397,20 +399,21 @@ export function GuestDiscussion(props: { close: () => void }) {
                                   (m().mention_members?.find((v) => v.id === id)?.name ||
                                     m().mention_name ||
                                     toName(id) ||
-                                    "已离开成员"),
+                                    l(
+                                      "已离开成员",
+                                      "Former member",
+                                      "已離開的成員",
+                                      "退出したメンバー",
+                                      "Ancien membre",
+                                      "पूर्व सदस्य",
+                                    )),
                               )
                               .join(" ")}
                           </Text>
                         </If>
-                        <Text
-                          class={
-                            m().author.id === room()?.member.id
-                              ? "rounded-2xl bg-muted px-3 py-2 text-sm leading-5 text-foreground"
-                              : "text-sm leading-5 text-foreground"
-                          }
-                        >
-                          {m().post.text}
-                        </Text>
+                        <View class={m().author.id === room()?.member.id ? "rounded-2xl bg-muted px-3 py-2" : "w-full"}>
+                          <LinkedMarkdown id={"guest-message-" + m().sequence} content={m().post.text} />
+                        </View>
                       </View>
                     )}
                   </Each>
@@ -445,7 +448,19 @@ export function GuestDiscussion(props: { close: () => void }) {
                         compact
                         id={"guest-remove-" + id()}
                         disabled={busy()}
-                        label={"@" + (toName(id()) || "已离开成员") + " ×"}
+                        label={
+                          "@" +
+                          (toName(id()) ||
+                            l(
+                              "已离开成员",
+                              "Former member",
+                              "已離開的成員",
+                              "退出したメンバー",
+                              "Ancien membre",
+                              "पूर्व सदस्य",
+                            )) +
+                          " ×"
+                        }
                         onPress={() => {
                           ids.set(ids().filter((i) => i !== id()))
                           pending.set(undefined)
@@ -455,21 +470,21 @@ export function GuestDiscussion(props: { close: () => void }) {
                   </Each>
                 </View>
               </If>
-              <TextField
-                testID="guest-body"
-                multiline
-                readonly={busy()}
-                variant="plain"
-                class="h-16"
-                value={draft()}
+              <DiscussionInput
+                id="guest-body"
+                label={text("discussion_guest_message")}
                 placeholder={text("discussion_guest_message")}
-                accessibilityLabel={text("discussion_guest_message")}
-                onChange={(e) => {
-                  if (e.value !== draft()) {
-                    draft.set(e.value)
-                    pending.set(undefined)
-                  }
+                readonly={busy()}
+                value={draft()}
+                selected={ids()}
+                multiple={!!room()?.multi_mentions}
+                members={canRead() ? members().filter((m) => m.id !== room()?.member.id) : []}
+                onChange={(value, recipients) => {
+                  draft.set(value)
+                  ids.set(recipients)
+                  pending.set(undefined)
                 }}
+                send={send}
               />
               <View class="flex-row items-center gap-2">
                 <If when={canRead()}>
@@ -479,7 +494,7 @@ export function GuestDiscussion(props: { close: () => void }) {
                     id="guest-mention"
                     width={144}
                     label={text("discussion_guest_mention")}
-                    placeholder="@ 成员"
+                    placeholder={l("@ 成员", "@ Member", "@ 成員", "@ メンバー", "@ Membre", "@ सदस्य")}
                     value=""
                     disabled={busy() || ids().length >= 24}
                     options={members()
@@ -492,13 +507,22 @@ export function GuestDiscussion(props: { close: () => void }) {
                   />
                 </If>
                 <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-                  {fits(draft().trim(), 4096) ? "" : "超过 4,096 字节"}
+                  {fits(draft().trim(), 4096)
+                    ? ""
+                    : l(
+                        "超过 4,096 字节",
+                        "Over 4,096 bytes",
+                        "超過 4,096 位元組",
+                        "4,096 バイトを超えています",
+                        "Plus de 4 096 octets",
+                        "4,096 बाइट से ज़्यादा",
+                      )}
                 </Text>
                 <Button
                   compact
                   variant="primary"
                   id="guest-send"
-                  label={pending() ? "重试" : text("discussion_guest_post")}
+                  label={pending() ? text("retry_b8784c8d") : text("discussion_guest_post")}
                   disabled={!canSend()}
                   onPress={send}
                 />

@@ -1,5 +1,5 @@
-import { DialogFrame, IconButton } from "../lotus-kit"
-import { Image, Scroll, Text, View, signal, windowSize } from "nsh"
+import { ImageDialog, IconButton } from "../lotus-kit"
+import { Image, Scroll, Text, View, signal } from "nsh"
 import { attachmentSource } from "./attachments"
 import type { Conversation } from "./conversation"
 
@@ -61,19 +61,11 @@ export function AttachmentStrip(props: { chat: Conversation }) {
         </Scroll>
       </If>
       <If when={!!active()}>
-        <DialogFrame title="图片预览" variant="preview" onDismiss={() => preview.set("")}>
-          <View testID="image-preview" class="gap-2 rounded-2xl border border-border bg-background p-3 shadow-lg">
-            <View class="flex-row items-center pl-2">
-              <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{active()?.name}</Text>
-              <IconButton icon="close" id="close-preview" label="关闭预览" onPress={() => preview.set("")} />
-            </View>
-            <Image
-              src={active() ? attachmentSource(active()!) : ""}
-              class="w-full rounded-xl"
-              style={{ height: windowSize().height * 0.68, objectFit: "contain" }}
-            />
-          </View>
-        </DialogFrame>
+        <ImageDialog
+          title={active()?.name ?? "图片预览"}
+          src={active() ? attachmentSource(active()!) : ""}
+          close={() => preview.set("")}
+        />
       </If>
     </View>
   )

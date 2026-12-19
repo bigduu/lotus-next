@@ -1,3 +1,5 @@
+import { nativeText } from "./locales/native"
+import { openAiProtocolCapability, protocolLabel } from "../../src/lib/providerProtocol"
 import {
   Button,
   Card,
@@ -14,9 +16,9 @@ import {
 import { ProviderMagpie } from "./ProviderMagpie"
 import { localMagpieOrigin, magpieBindingChanged, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { ProviderForm } from "./ProviderForm"
-import { removeProvider } from "./ProviderOperations"
+import { text } from "./preferences"
+import { removeProvider, verifyModel } from "./ProviderOperations"
 import { cleanup, effect, signal, Text, View, type JSX } from "nsh"
-import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { effortLabels, ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import {
   emptyRoute,
@@ -24,6 +26,7 @@ import {
   purposes,
   renameInstance,
   saveDefaults,
+  supportsModelSetup,
   SettingError,
   toggleInstance,
   unconfirmed,
@@ -45,7 +48,10 @@ import {
 } from "./ModelSettings"
 
 type Props = {
+  capabilities?: readonly string[]
   magpie?: boolean
+  reviewMagpie?: boolean
+  onModelReady?: () => void
   magpieReview?: MagpieHandoff | null
   tab: string
   base: string
@@ -89,7 +95,13 @@ function editor<S, D>(
       saved.set(write)
     } catch (failure) {
       if (!active()) return
-      error.set(failure instanceof SettingError ? failure.message : write ? unconfirmed : "暂时无法读取 Bamboo 设置。")
+      error.set(
+        failure instanceof SettingError
+          ? failure.message
+          : write
+            ? unconfirmed
+            : text("provider_settings_are_currently_unavailable_b04506b2"),
+      )
     } finally {
       if (active()) {
         busy.set(false)
@@ -119,8 +131,10 @@ function editor<S, D>(
     ready: () => state() !== null,
     current: () => state()!,
     draft: () => draft()!,
-    submit: () => {
-      if (dirty()) void run(() => save(base, state()!, draft()!, active), true)
+    submit: async (verifyFirst = false) => {
+      if (busy() || !state() || (!dirty() && !verifyFirst)) return
+      await run(() => save(base, state()!, draft()!, active), true)
+      if (active() && verifyFirst && saved()) props.onModelReady?.()
     },
     apply: async (action: (base: string, active: () => boolean) => Promise<S>, done?: (success: boolean) => void) => {
       if (dirty() || busy()) return
@@ -132,6 +146,8 @@ function editor<S, D>(
 
 function Form(props: {
   form: Pick<ReturnType<typeof editor>, "dirty" | "busy" | "saved" | "error" | "ready" | "reload" | "submit">
+  firstSetup?: boolean
+  hasModel?: boolean
   children?: JSX.Element
 }) {
   const f = props.form
@@ -146,27 +162,35 @@ function Form(props: {
       </If>
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-          {f.busy() ? "处理中…" : f.saved() ? "已保存" : f.dirty() ? "尚未保存" : ""}
+          {f.busy()
+            ? text("processing_d3d21191")
+            : f.saved()
+              ? text("saved_1bd91a7d")
+              : f.dirty()
+                ? nativeText("unsaved")
+                : ""}
         </Text>
         <Button
           id="provider-reload"
-          label="重新加载"
+          label={text("reload_7bdd5ce1")}
           disabled={f.busy()}
           onPress={() => (f.dirty() ? discard.set(true) : f.reload())}
         />
         <Button
           id="provider-save"
-          label="保存"
+          label={
+            props.firstSetup ? text(f.busy() ? "model_probe_verifying" : "model_probe_and_use") : text("save_a3030bf8")
+          }
           variant="primary"
-          disabled={f.busy() || !f.dirty()}
-          onPress={f.submit}
+          disabled={f.busy() || (props.firstSetup ? !props.hasModel : !f.dirty())}
+          onPress={() => void f.submit(props.firstSetup)}
         />
       </View>
       <If when={discard()}>
         <Modal
-          title="放弃未保存的更改？"
-          description="重新加载将从 Bamboo 读取最新设置。"
-          action="重新加载"
+          title={text("provider_discard_title")}
+          description={nativeText("reloadHint")}
+          action={text("reload_7bdd5ce1")}
           danger
           cancel={() => discard.set(false)}
           confirm={() => {
@@ -180,8 +204,10 @@ function Form(props: {
 }
 
 const choices = (values: string[]) => values.map((value) => ({ value, label: value }))
-const efforts = ORDINARY_EFFORTS.map((value) => ({ value, label: zh[effortLabels[value]] }))
-const chatEfforts = [...efforts, { value: "ultra", label: zh[effortLabels.ultra] }]
+const efforts = (chat: boolean) => [
+  ...ORDINARY_EFFORTS.map((value) => ({ value, label: text(effortLabels[value]) })),
+  ...(chat ? [{ value: "ultra", label: text(effortLabels.ultra) }] : []),
+]
 
 function Role(props: {
   name: string
@@ -194,7 +220,7 @@ function Role(props: {
   const chat = props.name === "chat"
   const label = purposes[props.name as keyof typeof purposes] ?? props.name.slice("subagent:".length)
   const providers = () => [
-    ...(chat || props.name.startsWith("subagent:") ? [] : [{ value: "", label: "跟随默认" }]),
+    ...(chat || props.name.startsWith("subagent:") ? [] : [{ value: "", label: text("follow_defaults_a44f9f9f") }]),
     ...props.instances.map((i) => ({ value: i.id, label: i.label || i.type, disabled: !i.enabled })),
   ]
   const models = (provider: string) => props.instances.find((i) => i.id === provider && i.enabled)?.models ?? []
@@ -208,36 +234,36 @@ function Role(props: {
         <Text class="text-sm font-medium text-foreground">{label}</Text>
       </If>
       <FieldGroup>
-        <Field label="提供方">
+        <Field label={text("provider_9e218722")}>
           <SelectField
             compact
             id={props.name + "-provider"}
-            label={label + "提供方"}
+            label={label + text("provider_9e218722")}
             options={providers()}
             value={props.value.provider}
             disabled={props.disabled}
             onChange={choose}
           />
         </Field>
-        <Field label="模型">
+        <Field label={text("model_c98e118e")}>
           <SelectField
             compact
             id={props.name + "-model"}
-            label={label + "模型"}
+            label={label + text("model_c98e118e")}
             searchable
             options={choices(models(props.value.provider))}
             value={props.value.model}
             disabled={props.disabled || !models(props.value.provider).length}
-            placeholder={props.value.provider ? "选择模型" : "跟随默认"}
+            placeholder={props.value.provider ? text("select_a_model_1afed6a8") : text("follow_defaults_a44f9f9f")}
             onChange={(model) => props.change({ ...props.value, model })}
           />
         </Field>
-        <Field compact label="推理强度">
+        <Field compact label={text("reasoning_level_c8c14507")}>
           <SelectField
             compact
             id={props.name + "-effort"}
-            label={label + "推理强度"}
-            options={chat ? chatEfforts : efforts}
+            label={label + text("reasoning_level_c8c14507")}
+            options={efforts(chat)}
             value={chat && props.ultra ? "ultra" : props.value.effort}
             disabled={props.disabled || !props.value.model}
             onChange={(value) =>
@@ -254,13 +280,35 @@ function Role(props: {
 }
 
 function Providers(props: Props) {
+  const protocolSupported = () => props.capabilities?.includes(openAiProtocolCapability) === true
+  function protocolSummary(item: Instance) {
+    if (item.type !== "openai") return ""
+    if (protocolSupported() && item.protocol) return " · " + protocolLabel(item.protocol, text)
+    return item.protocol === "legacy" ? "" : " · " + text("provider_protocol_unknown")
+  }
+  const supportsSetup = signal(false)
+  const firstSetup = (snapshot: Snapshot) => supportsSetup() && !snapshot.routes.chat.model
   const form = editor(
     props,
-    loadSnapshot,
-    (state: Snapshot): Defaults => ({ routes: state.routes, ultra: state.ultra }),
-    saveDefaults,
+    async (base) => {
+      const snapshot = await loadSnapshot(base)
+      supportsSetup.set(!snapshot.routes.chat.model && (await supportsModelSetup(base)))
+      return snapshot
+    },
+    (state: Snapshot): Defaults => {
+      const { routes, ultra } = state
+      if (!firstSetup(state)) return { routes, ultra }
+      const choices = state.instances
+        .filter((item) => item.enabled)
+        .flatMap((item) => item.models.map((model) => ({ ...emptyRoute(), provider: item.id, model })))
+      // A sole available model is a suggestion. No probe or save until explicit consent.
+      return { routes: choices.length === 1 ? { ...routes, chat: choices[0] } : routes, ultra }
+    },
+    (base, state, draft, active) =>
+      saveDefaults(base, state, draft, active, firstSetup(state) ? verifyModel : undefined),
     (snapshot) => snapshot,
   )
+  const verifying = () => form.ready() && firstSetup(form.current())
   const editing = signal<{ item?: Instance } | null>(null)
   const removing = signal<Instance | null>(null)
   const advanced = signal(false)
@@ -294,46 +342,53 @@ function Providers(props: Props) {
     form.edit({ routes: { ...draft.routes, [key]: value }, ultra: ultra ?? draft.ultra })
   }
   return (
-    <Form form={form}>
+    <Form form={form} firstSetup={verifying()} hasModel={form.ready() && !!form.draft().routes.chat.model}>
       <If when={form.ready()}>
         <View class="h-8 flex-row items-center gap-2 px-4">
           <Icon name="plug" />
-          <Text class="flex-1 text-sm font-semibold text-foreground">模型连接</Text>
+          <Text class="flex-1 text-sm font-semibold text-foreground">{text("provider_connections")}</Text>
           <Button
             id="instance-add"
-            label="添加提供方"
+            label={nativeText("addProvider")}
             compact
             disabled={form.busy() || form.dirty()}
             onPress={() => editing.set({})}
           />
         </View>
         <If when={props.magpie === true && localMagpieOrigin(props.base, true)}>
-          <ProviderMagpie base={props.base} latest={props.magpieReview}
-            disabled={form.busy() || form.dirty() || !!editing()} apply={form.apply} />
+          <ProviderMagpie
+            latest={props.magpieReview}
+            initialReview={props.reviewMagpie}
+            base={props.base}
+            disabled={form.busy() || form.dirty() || !!editing()}
+            apply={form.apply}
+          />
         </If>
         <Card horizontal>
           <If when={!form.current().instances.length}>
-            <Text class="text-sm text-muted-foreground">尚未配置提供方实例。</Text>
+            <Text class="text-sm text-muted-foreground">{nativeText("noProviders")}</Text>
           </If>
           <Each of={form.current().instances} key={(i) => i.id}>
             {(item) => (
               <View class="flex-row items-center gap-2 py-3">
                 <View class="min-w-0 flex-1 gap-1">
                   <Text class="truncate text-sm font-medium text-foreground">{item().label || item().type}</Text>
-                  <Text class="truncate text-xs text-muted-foreground">
-                    {item().type +
+                  <Text testID={"instance-summary-" + item().id} class="truncate text-xs text-muted-foreground">
+                    {({ openai: "OpenAI", anthropic: "Anthropic", gemini: "Gemini", bodhi: "Bodhi" }[item().type] ??
+                      item().type) +
+                      protocolSummary(item()) +
                       " · " +
                       item().models.length +
-                      " 个模型" +
-                      (item().id === form.current().primary ? " · 默认" : "") +
-                      (item().enabled ? "" : " · 已停用")}
+                      nativeText(item().models.length === 1 ? "oneModelSuffix" : "modelSuffix") +
+                      (item().id === form.current().primary ? nativeText("defaultSuffix") : "") +
+                      (item().enabled ? "" : nativeText("disabledSuffix"))}
                   </Text>
                 </View>
-                <View tooltip={hint("先更改引用此提供方的默认模型，再停用。", !item().enabled || !inUse(item().id))}>
+                <View tooltip={hint(nativeText("providerInUse"), !item().enabled || !inUse(item().id))}>
                   <Toggle
                     compact
                     id={"toggle-" + item().id}
-                    label={(item().enabled ? "停用" : "启用") + item().label}
+                    label={(item().enabled ? text("disable_4e6fd0e2") : text("enable_action")) + item().label}
                     value={item().enabled}
                     disabled={form.busy() || form.dirty() || (item().enabled && inUse(item().id))}
                     change={() => toggle.set(item())}
@@ -342,14 +397,14 @@ function Providers(props: Props) {
                 <Button
                   compact
                   id={"instance-edit-" + item().id}
-                  label="编辑"
+                  label={text("edit_05183656")}
                   disabled={form.busy() || form.dirty()}
                   onPress={() => editing.set({ item: item() })}
                 />
                 <IconButton
                   icon="edit"
                   id={"rename-" + item().id}
-                  label="重命名"
+                  label={text("rename_0d0cbac2")}
                   disabled={form.busy() || form.dirty()}
                   onPress={() => {
                     title.set(item().label)
@@ -359,7 +414,7 @@ function Providers(props: Props) {
                 <IconButton
                   icon="trash"
                   id={"instance-delete-" + item().id}
-                  label="删除提供方"
+                  label={nativeText("deleteProvider")}
                   disabled={
                     form.busy() ||
                     form.dirty() ||
@@ -374,8 +429,13 @@ function Providers(props: Props) {
         <Card>
           <View class="flex-row items-center gap-2">
             <Icon name="chat" />
-            <Text class="text-sm font-semibold text-foreground">{zh.default_model_preferences_acdce210}</Text>
+            <Text class="text-sm font-semibold text-foreground">{text("default_model_preferences_acdce210")}</Text>
           </View>
+          <If when={verifying()}>
+            <Text testID="first-model-hint" class="text-sm text-muted-foreground">
+              {text("model_probe_description")}
+            </Text>
+          </If>
           <Each of={names()} key={(key) => key}>
             {(key) => (
               <Role
@@ -394,20 +454,23 @@ function Providers(props: Props) {
               role="button"
               accessible
               focusable
-              accessibilityLabel="按任务选择模型"
+              accessibilityLabel={text("provider_by_task")}
               accessibilityState={{ expanded: advanced() }}
               class="h-10 flex-row items-center gap-2 rounded-lg hover:bg-accent"
               onPress={() => advanced.set(!advanced())}
             >
               <Icon name="tune" />
-              <Text class="text-sm text-muted-foreground">按任务选择模型</Text>
-              <Text class="flex-1 text-xs text-muted-foreground">{"·  已配置 " + configured() + " 项"}</Text>
+              <Text class="text-sm text-muted-foreground">{text("provider_by_task")}</Text>
+              <Text class="flex-1 text-xs text-muted-foreground">
+                {"·  " + nativeText("configured") + " " + configured()}
+              </Text>
               <Icon name={advanced() ? "down" : "next"} />
             </View>
           </View>
         </Card>
         <If when={!!editing()}>
           <ProviderForm
+            protocolSupported={protocolSupported()}
             base={props.base}
             state={form.current()}
             item={editing()?.item}
@@ -420,10 +483,10 @@ function Providers(props: Props) {
         </If>
         <If when={!!removing()}>
           <Modal
-            title="删除提供方？"
+            title={nativeText("deleteProviderTitle")}
             subject={removing()?.label}
-            description="同时移除存储在 Bamboo 中的凭据。此操作无法撤销。"
-            action="删除"
+            description={nativeText("deleteProviderWarning")}
+            action={text("delete_2f9daa82")}
             danger
             cancel={() => removing.set(null)}
             confirm={() => {
@@ -435,8 +498,8 @@ function Providers(props: Props) {
         </If>
         <If when={!!renaming()}>
           <Modal
-            title="重命名提供方"
-            action="保存"
+            title={nativeText("renameProvider")}
+            action={text("save_a3030bf8")}
             disabled={!title().trim() || title().trim() === renaming()?.label || form.busy()}
             cancel={closeName}
             confirm={() => {
@@ -454,7 +517,7 @@ function Providers(props: Props) {
               testID="provider-name"
               disabled={form.busy()}
               value={title()}
-              accessibilityLabel="提供方名称"
+              accessibilityLabel={nativeText("providerName")}
               onChange={(event) => {
                 title.set(event.value)
                 props.onDirty?.(event.value !== renaming()?.label)
@@ -468,10 +531,10 @@ function Providers(props: Props) {
         </If>
         <If when={!!toggle()}>
           <Modal
-            title={toggle()?.enabled ? "停用提供方？" : "启用提供方？"}
+            title={toggle()?.enabled ? nativeText("disableProvider") : nativeText("enableProvider")}
             description={toggle()?.label}
             danger={toggle()?.enabled}
-            action={toggle()?.enabled ? "停用" : "启用"}
+            action={toggle()?.enabled ? text("disable_4e6fd0e2") : text("enable_action")}
             cancel={() => toggle.set(null)}
             confirm={() => {
               const item = toggle()!
@@ -491,7 +554,7 @@ function Retry(props: Props) {
   const open = () => expanded() ?? form.current().custom
   const summary = () => {
     const state = form.current()
-    return (state.custom ? zh.retry_effective_custom : zh.retry_effective_default)
+    return (state.custom ? text("retry_effective_custom") : text("retry_effective_default"))
       .replace("{{v0}}", state.draft.max_attempts)
       .replace("{{v1}}", String(Number(state.draft.total_budget_ms) / 1000))
   }
@@ -503,11 +566,11 @@ function Retry(props: Props) {
       <If when={form.ready()}>
         <Card gap={4}>
           <Text class="text-base font-semibold text-foreground">{summary()}</Text>
-          <Text class="text-sm text-muted-foreground">{zh.retry_description}</Text>
+          <Text class="text-sm text-muted-foreground">{text("retry_description")}</Text>
           <Button
             compact
             id="retry-advanced"
-            label={open() ? "收起高级设置" : "高级设置"}
+            label={open() ? nativeText("hideAdvanced") : text("advanced_settings_44455611")}
             onPress={() => expanded.set(!open())}
           />
           <If when={open()}>
@@ -535,7 +598,10 @@ function Retry(props: Props) {
 }
 
 const contexts = choices(["16K", "32K", "64K", "128K", "200K", "256K", "258K", "400K", "1M", "2M"])
-const outputs = [{ value: "", label: "自动" }, ...choices(["4K", "8K", "16K", "32K", "64K", "128K"])]
+const outputs = () => [
+  { value: "", label: text("automatic_model_limit") },
+  ...choices(["4K", "8K", "16K", "32K", "64K", "128K"]),
+]
 function Limits(props: Props) {
   const form = editor(props, loadLimits, (state) => state.draft, saveLimits)
   const reset = signal(false)
@@ -556,14 +622,17 @@ function Limits(props: Props) {
   })
   function status(row: LimitRow) {
     const saved = form.current().draft.find((r) => r.id === row.id)
-    if (!saved || row.pattern !== saved.pattern) return zh.model_limits_unsaved_draft
+    if (!saved || row.pattern !== saved.pattern) return text("model_limits_unsaved_draft")
     const value = windows().get(row.pattern)
     const edited = JSON.stringify(row) !== JSON.stringify(saved)
     return value
-      ? (edited ? zh.model_limits_current_context : zh.model_limits_effective_context).replace("{{tokens}}", value)
+      ? (edited ? text("model_limits_current_context") : text("model_limits_effective_context")).replace(
+          "{{tokens}}",
+          value,
+        )
       : edited
-        ? zh.model_limits_unsaved_draft
-        : zh.model_limits_saved_unverified
+        ? text("model_limits_unsaved_draft")
+        : text("model_limits_saved_unverified")
   }
   function update(id: number, change: Partial<LimitRow>) {
     form.edit(form.draft().map((r) => (r.id === id ? { ...r, ...change } : r)))
@@ -576,11 +645,13 @@ function Limits(props: Props) {
     <Form form={form}>
       <If when={form.ready()}>
         <Card gap={2}>
-          <Text class="text-sm text-foreground">{zh.limits_plain}</Text>
+          <Text class="text-sm text-foreground">{text("limits_plain")}</Text>
           <If when={!!form.current().fallback}>
-            <Text class="text-xs text-muted-foreground">{"默认对话容量 · " + form.current().fallback}</Text>
+            <Text class="text-xs text-muted-foreground">
+              {text("model_limits_compatibility_fallback") + " · " + form.current().fallback}
+            </Text>
           </If>
-          <Text class="text-xs text-muted-foreground">{zh.limits_reserve_hint}</Text>
+          <Text class="text-xs text-muted-foreground">{text("limits_reserve_hint")}</Text>
         </Card>
         <Each of={form.draft()} key={(r) => r.id}>
           {(row) => (
@@ -590,17 +661,17 @@ function Limits(props: Props) {
                   <SelectField
                     id={"pattern-" + row().id}
                     value={row().pattern}
-                    label="模型名称"
+                    label={nativeText("modelName")}
                     editable
                     options={choices(form.current().models)}
-                    placeholder="选择或输入模型名称"
+                    placeholder={nativeText("chooseModel")}
                     disabled={form.busy()}
                     onChange={(pattern) => update(row().id, { pattern })}
                   />
                 </View>
                 <Button
                   compact
-                  label="移除"
+                  label={text("remove_6135d415")}
                   id={"remove-" + row().id}
                   disabled={form.busy()}
                   onPress={() => form.edit(form.draft().filter((r) => r.id !== row().id))}
@@ -608,10 +679,10 @@ function Limits(props: Props) {
               </View>
               <Text class="text-xs text-muted-foreground">{status(row())}</Text>
               <FieldGroup>
-                <Field label="对话容量">
+                <Field label={text("model_limits_context_limit")}>
                   <SelectField
                     id={"context-" + row().id}
-                    label="对话容量"
+                    label={text("model_limits_context_limit")}
                     value={row().context}
                     options={contexts}
                     editable
@@ -619,27 +690,27 @@ function Limits(props: Props) {
                     onChange={(context) => update(row().id, { context })}
                   />
                 </Field>
-                <Field label="单次回复上限">
+                <Field label={text("max_output_d6601037")}>
                   <SelectField
                     id={"output-" + row().id}
-                    label="单次回复上限"
+                    label={text("max_output_d6601037")}
                     value={row().output}
                     options={
                       form.current().unlimited
-                        ? [...outputs, { value: "unlimited", label: zh.unlimited_model_output }]
-                        : outputs
+                        ? [...outputs(), { value: "unlimited", label: text("unlimited_model_output") }]
+                        : outputs()
                     }
                     editable
                     disabled={form.busy()}
                     onChange={(output) => update(row().id, { output })}
                   />
                 </Field>
-                <Field label={zh.safety_margin_40253c60}>
+                <Field label={text("safety_margin_40253c60")}>
                   <TextField
                     testID={"margin-" + row().id}
-                    accessibilityLabel={zh.safety_margin_40253c60}
+                    accessibilityLabel={text("safety_margin_40253c60")}
                     value={row().margin}
-                    placeholder="自动"
+                    placeholder={text("automatic_model_limit")}
                     disabled={form.busy()}
                     onChange={(event) => update(row().id, { margin: event.value })}
                     class="w-full"
@@ -650,21 +721,21 @@ function Limits(props: Props) {
           )}
         </Each>
         <View class="flex-row gap-2">
-          <Button id="limit-add" compact label="添加模型" disabled={form.busy()} onPress={add} />
+          <Button id="limit-add" compact label={text("runtime_models_add")} disabled={form.busy()} onPress={add} />
           <Button
             id="limit-clear"
             compact
-            label="清除全部"
+            label={nativeText("clearAll")}
             disabled={form.busy() || !form.draft().length}
             onPress={() => reset.set(true)}
           />
         </View>
         <If when={reset()}>
           <Modal
-            title={zh.clear_all_model_limits_86ec2499}
-            description="保存后所有模型将使用默认值。"
+            title={text("clear_all_model_limits_86ec2499")}
+            description={nativeText("clearLimitsHint")}
             danger
-            action="清除全部"
+            action={nativeText("clearAll")}
             cancel={() => reset.set(false)}
             confirm={() => {
               reset.set(false)

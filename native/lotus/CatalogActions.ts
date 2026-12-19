@@ -10,6 +10,7 @@ export type Field = {
   hint?: string
   placeholder?: string
   masked?: boolean
+  verbatim?: boolean
   multiline?: boolean
   options?: Array<{ label: string; value: string }>
   show?: (v: Values) => boolean

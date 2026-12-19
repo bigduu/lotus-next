@@ -1,0 +1,129 @@
+import { batch, cleanup, effect, signal, untracked } from "nsh"
+import { drafts, type RecoveryScope } from "./LocalRecovery"
+import type { SessionSnapshot } from "./BambooSession"
+
+type TextSignal = { (): string; set: (s: string) => void }
+interface RecoveryInput {
+  enabled: () => boolean
+  base: () => string
+  session: () => string
+  info: () => SessionSnapshot | null
+  draft: TextSignal
+  hasWork: () => boolean
+  transient: () => boolean
+}
+export type Recalled = { original: string; recalled: string }
+
+export function composerRecovery(input: RecoveryInput) {
+  const recall = signal<Recalled | undefined>(undefined)
+  const blocked = new Set<string>()
+  let scope: RecoveryScope | undefined
+  let visit = 0,
+    revision = 0,
+    suppressed = false,
+    dirty = false,
+    loaded = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const key = () => JSON.stringify([input.base(), input.session()])
+  const canRestore = () => !!recall() && recall()?.recalled === input.draft()
+  const original = () => (canRestore() ? recall()!.original : input.draft())
+  function choose(value?: string) {
+    const previous = original()
+    batch(() => {
+      recall.set(value == null ? undefined : { original: previous, recalled: value })
+      input.draft.set(value ?? previous)
+    })
+  }
+  function flush() {
+    clearTimeout(timer)
+    if (!scope || !dirty || suppressed || !loaded) return
+    dirty = false
+    void drafts.put(scope, input.transient() || blocked.has(key()) ? undefined : original())
+  }
+  function leave() {
+    flush()
+    visit++
+    revision = 0
+    dirty = loaded = suppressed = false
+    scope = undefined
+  }
+  cleanup(leave)
+  function forget(origin: string, sid?: string) {
+    if (scope?.origin === origin && (!sid || scope.resource === sid)) {
+      dirty = false
+      leave()
+    }
+    if (sid) blocked.delete(JSON.stringify([origin, sid]))
+    else blocked.clear()
+    if (input.enabled()) void drafts.remove(origin, sid)
+  }
+  function submit() {
+    suppressed = true
+    clearTimeout(timer)
+    if (scope) void drafts.put(scope, undefined)
+  }
+  function finish(success: boolean) {
+    suppressed = false
+    if (success) {
+      recall.set(undefined)
+      blocked.delete(key())
+      dirty = false
+    } else {
+      dirty = true
+      flush()
+    }
+  }
+  effect(() => {
+    const text = input.draft(),
+      hasWork = input.hasWork(),
+      transient = input.transient()
+    untracked(() => {
+      if (!canRestore() && recall()) recall.set(undefined)
+      revision++
+      if (!input.enabled() || !input.session()) return
+      if (hasWork) {
+        if (!blocked.has(key())) void drafts.remove(input.base(), input.session())
+        blocked.add(key())
+      } else if (!text) blocked.delete(key())
+      dirty = true
+      if (!scope || !loaded || suppressed) return
+      clearTimeout(timer)
+      if (!text || transient || hasWork) flush()
+      else timer = setTimeout(flush, 300)
+    })
+  })
+  // Only the canonical Actor read supplies a lifetime witness. Never persist
+  // unbound text, credentials, attachments, or a detached ticket reply.
+  async function attach() {
+    const info = input.info()
+    if (!input.enabled() || !input.session() || !info?.birth || info.localText || !/^[a-f0-9]{64}$/i.test(info.birth))
+      return
+    const next = { origin: input.base(), resource: input.session(), actor: info.birth }
+    if (scope?.origin === next.origin && scope.resource === next.resource && scope.actor === next.actor) return
+    const epoch = ++visit,
+      before = revision
+    scope = next
+    loaded = false
+    if (input.hasWork()) blocked.add(key())
+    const saved = await drafts.get(next)
+    if (visit !== epoch || !input.enabled()) return
+    loaded = true
+    if (
+      saved &&
+      !suppressed &&
+      revision === before &&
+      !input.draft() &&
+      !input.transient() &&
+      !blocked.has(key()) &&
+      !recall()
+    ) {
+      dirty = false
+      input.draft.set(saved)
+      dirty = false
+    } else if (input.draft() || input.transient() || revision !== before) {
+      dirty = true
+      flush()
+    } else dirty = false
+  }
+  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, original }
+}

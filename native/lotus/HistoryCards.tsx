@@ -1,6 +1,6 @@
-import { Button, Modal } from "../lotus-kit"
+import { Button, ImageDialog } from "../lotus-kit"
 import { request } from "./BambooSession"
-import { cleanup, effect, Image, signal, Text, View, windowSize, type JSX } from "nsh"
+import { cleanup, effect, Image, signal, Text, View, type JSX } from "nsh"
 import { loadReasoning } from "./ConversationHistory"
 import type { Connection } from "./BambooSession"
 import type { ToolActivity, TranscriptRow } from "./messageProjection"
@@ -67,19 +67,7 @@ function ImageTile(props: { src: string; index: number }) {
         </View>
       </If>
       <If when={enlarged()}>
-        <Modal
-          title="图片附件"
-          action="完成"
-          width={760}
-          confirm={() => enlarged.set(false)}
-          cancel={() => enlarged.set(false)}
-        >
-          <Image
-            src={source()}
-            class="w-full object-contain"
-            style={{ height: Math.max(80, Math.min(windowSize().height * 0.9 - 170, 550)) }}
-          />
-        </Modal>
+        <ImageDialog src={source()} title="图片附件" close={() => enlarged.set(false)} />
       </If>
     </View>
   )

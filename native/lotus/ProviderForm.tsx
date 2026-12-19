@@ -1,8 +1,10 @@
 import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { vendorPresets } from "../../src/lib/providerPresetData"
 import { text } from "./preferences"
+import { openAiProtocol, openAiProtocols, protocolLabel } from "../../src/lib/providerProtocol"
 import { cleanup, computed, Scroll, signal, Text, View, windowSize } from "nsh"
-import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
+import { providerLabels as l } from "./ProviderLabels"
+import { nativeText } from "./locales/native"
 import { effortLabels, ORDINARY_EFFORTS } from "./modelEffort"
 import { SettingError, type Instance, type Snapshot } from "./ProviderAPI"
 import {
@@ -18,6 +20,7 @@ import {
 type Props = {
   base: string
   state: Snapshot
+  protocolSupported: boolean
   item?: Instance
   disabled: boolean
   error: string
@@ -28,28 +31,31 @@ type Props = {
     done: (success: boolean) => void,
   ) => Promise<void>
 }
-const none = { value: "", label: "未指定" }
-const modelChoices = (ids: string[]) => ids.map((value) => ({ label: value, value }))
-const authChoices = [
-  { value: "keep", label: "保留当前密钥" },
-  { value: "replace", label: "更换 API Key" },
-  { value: "clear", label: "移除密钥" },
-]
-const effortChoices = [
-  { value: "", label: "自动" },
-  ...ORDINARY_EFFORTS.filter((v) => v !== "auto").map((value) => ({ value, label: zh[effortLabels[value]] })),
-]
-const legacy = [
-  { field: "fast", label: "快速模型" },
-  { field: "vision", label: "视觉模型" },
-] as const
 export function ProviderForm(props: Props) {
+  const none = { value: "", label: l.none() }
+  const modelChoices = (ids: string[]) => ids.map((value) => ({ label: value, value }))
+  const authChoices = [
+    { value: "keep", label: l.keepKey() },
+    { value: "replace", label: l.replaceKey() },
+    { value: "clear", label: l.removeKey() },
+  ]
+  const effortChoices = [
+    { value: "", label: l.auto() },
+    ...ORDINARY_EFFORTS.filter((v) => v !== "auto").map((value) => ({ value, label: text(effortLabels[value]) })),
+  ]
+  const legacy = [
+    { field: "fast", label: l.fast() },
+    { field: "vision", label: l.vision() },
+  ] as const
   const item = props.item
   const presets = vendorPresets(text).filter((p) => !item || item.type === p.provider_type)
   const presetId = signal("")
   const preset = () => presets.find((p) => p.id === presetId())
   const initial = blankProvider(item)
   const draft = signal(initial)
+  const confirmedProtocol = () => props.protocolSupported && draft().protocol !== null
+  const automatic = () => draft().protocol === "legacy"
+  const responsesLabel = () => l.rules()
   const auth = signal(item?.configured ? "keep" : "replace")
   const confirm = signal(false),
     submitted = signal(false),
@@ -97,6 +103,7 @@ export function ProviderForm(props: Props) {
       endpoint: next.base_url,
       key: clear ? "" : draft().key,
       responses: next.provider_type === "openai" ? draft().responses : "",
+      protocol: next.provider_type === "openai" ? draft().protocol : "legacy",
     })
   }
   const sensitive = () =>
@@ -109,12 +116,12 @@ export function ProviderForm(props: Props) {
       draft().target !== initial.target
     )
   const validation = computed(() => {
-    if (auth() === "replace" && item?.configured && !draft().key.trim()) return "请输入新的 API Key。"
+    if (auth() === "replace" && item?.configured && !draft().key.trim()) return l.enterKey()
     try {
-      providerEdit(props.state, item, draft(), operation)
+      providerEdit(props.state, item, draft(), operation, props.protocolSupported)
       return ""
     } catch (error) {
-      return error instanceof SettingError ? error.message : "请检查提供方设置。"
+      return error instanceof SettingError ? error.message : l.checkProvider()
     }
   })
   const save = () => {
@@ -127,7 +134,7 @@ export function ProviderForm(props: Props) {
     submitted.set(true)
     const current = draft()
     void props.apply(
-      (base, active) => saveProvider(base, props.state, item, current, operation, active),
+      (base, active) => saveProvider(base, props.state, item, current, operation, active, props.protocolSupported),
       (ok) => {
         if (!live) return
         if (ok) props.cancel()
@@ -154,21 +161,17 @@ export function ProviderForm(props: Props) {
     try {
       if (model) {
         await verifyModel(props.base, item, model)
-        if (live) info.set("模型验证通过")
+        if (live) info.set(l.verified())
       } else {
         const models = await discover(props.base, item)
         if (live) {
           discovered.set(models)
-          info.set(
-            models.length
-              ? "发现 " + models.length + " 个候选模型，请在下方选择要启用的模型。"
-              : "未发现候选模型，可手动输入模型 ID。",
-          )
+          info.set(models.length ? l.found(models.length) : l.noResults())
         }
       }
     } catch (error) {
       if (live) {
-        info.set(error instanceof SettingError ? error.message : "未能完成检查，请核对已保存的配置。")
+        info.set(error instanceof SettingError ? error.message : l.failed())
         failed.set(true)
       }
     } finally {
@@ -178,29 +181,31 @@ export function ProviderForm(props: Props) {
   const savedConnection = () =>
     item?.enabled &&
     draft().endpoint === initial.endpoint &&
+    draft().protocol === initial.protocol &&
+    draft().responses === initial.responses &&
     draft().target === initial.target &&
     draft().overrideMode === "keep" &&
     auth() !== "clear" &&
     !draft().key
   const impact = () =>
     [
-      draft().clear ? "移除已保存的 API Key，此操作无法撤销。" : draft().key ? "保存新 API Key。" : "",
-      item && item.enabled !== draft().enabled ? (draft().enabled ? "启用实例。" : "停用实例。") : "",
+      draft().clear ? l.removeKeyImpact() : draft().key ? l.saveKey() : "",
+      item && item.enabled !== draft().enabled ? (draft().enabled ? l.enableInstance() : l.disableInstance()) : "",
       draft().overrideMode === "clear"
-        ? "清除已保存的请求覆盖配置。"
+        ? l.clearOverrides()
         : draft().overrideMode === "replace"
-          ? "替换请求覆盖配置，后续请求将采用新的请求头和参数。"
+          ? l.replaceOverrides()
           : "",
-      draft().target !== initial.target ? "更改上游提供方。" : "",
-      "后续模型请求将使用 " + (draft().endpoint || "提供方默认地址") + "。",
+      draft().target !== initial.target ? l.changeTarget() : "",
+      l.nextAddress(draft().endpoint || l.defaultAddress()),
     ]
       .filter(Boolean)
       .join("\n")
   return (
     <Modal
-      title={confirm() ? "确认连接设置" : item ? "编辑提供方" : "添加提供方"}
+      title={confirm() ? l.confirmConnection() : item ? l.edit() : nativeText("addProvider")}
       width={560}
-      action={confirm() ? "确认保存" : sensitive() ? "下一步" : item ? "保存" : "添加"}
+      action={confirm() ? l.confirmSave() : sensitive() ? l.next() : item ? l.save() : l.add()}
       danger={confirm() && (draft().clear || draft().overrideMode === "clear")}
       disabled={busy() || !!validation() || (!!item && JSON.stringify(draft()) === JSON.stringify(initial))}
       confirm={save}
@@ -212,11 +217,11 @@ export function ProviderForm(props: Props) {
           <Scroll class="shrink" style={{ maxHeight: Math.max(80, windowSize().height - 215) }}>
             <View class="gap-2.5 px-1">
               <If when={!!presets.length && !item?.hiddenOrigin}>
-                <Text class="text-xs text-muted-foreground">提供方预设</Text>
+                <Text class="text-xs text-muted-foreground">{l.preset()}</Text>
                 <SelectField
                   id="instance-preset"
-                  label="提供方预设"
-                  options={[{ value: "", label: "自定义" }, ...presets.map((p) => ({ value: p.id, label: p.label }))]}
+                  label={l.preset()}
+                  options={[{ value: "", label: l.custom() }, ...presets.map((p) => ({ value: p.id, label: p.label }))]}
                   searchable
                   disabled={busy()}
                   value={presetId()}
@@ -227,33 +232,33 @@ export function ProviderForm(props: Props) {
                 </If>
               </If>
               <If when={!item}>
-                <Text class="text-xs text-muted-foreground">服务类型</Text>
+                <Text class="text-xs text-muted-foreground">{l.type()}</Text>
                 <SelectField
                   id="instance-type"
-                  label="服务类型"
+                  label={l.type()}
                   options={kinds}
                   disabled={busy()}
                   value={draft().type}
                   onChange={(type) => {
                     presetId.set("")
-                    edit({ type, endpoint: "", key: "", responses: "" })
+                    edit({ type, endpoint: "", key: "", protocol: "legacy", responses: "" })
                   }}
                 />
               </If>
-              <Text class="text-xs text-muted-foreground">名称</Text>
+              <Text class="text-xs text-muted-foreground">{l.name()}</Text>
               <TextField
                 testID="instance-label"
-                accessibilityLabel="名称"
-                placeholder="提供方名称"
+                accessibilityLabel={l.name()}
+                placeholder={nativeText("providerName")}
                 value={draft().label}
                 disabled={busy()}
                 onChange={(e) => edit({ label: e.value })}
               />
-              <Text class="text-xs text-muted-foreground">服务地址</Text>
+              <Text class="text-xs text-muted-foreground">{l.address()}</Text>
               <TextField
                 testID="instance-endpoint"
-                accessibilityLabel="服务地址"
-                placeholder={item?.hiddenOrigin ? "当前地址已隐藏" : "留空使用提供方默认地址"}
+                accessibilityLabel={l.address()}
+                placeholder={item?.hiddenOrigin ? l.hidden() : l.blank()}
                 value={draft().endpoint}
                 disabled={busy() || item?.hiddenOrigin}
                 onChange={(e) => {
@@ -263,24 +268,70 @@ export function ProviderForm(props: Props) {
                   edit({ endpoint: e.value })
                 }}
               />
+              <If when={draft().type === "openai"}>
+                <If when={confirmedProtocol()}>
+                  <Text class="text-xs text-muted-foreground">{text("provider_protocol")}</Text>
+                  <SelectField
+                    id="instance-protocol"
+                    label={text("provider_protocol")}
+                    value={draft().protocol ?? ""}
+                    options={openAiProtocols.map((value) => ({ value, label: protocolLabel(value, text) }))}
+                    disabled={busy()}
+                    onChange={(value) => {
+                      const protocol = openAiProtocol(value)
+                      if (confirmedProtocol() && protocol) {
+                        info.set("")
+                        edit({ protocol })
+                      }
+                    }}
+                  />
+                  <If when={automatic() && initial.protocol !== "legacy"}>
+                    <Text class="text-xs text-muted-foreground">{text("provider_protocol_reactivate")}</Text>
+                  </If>
+                </If>
+                <If when={!automatic() && !confirmedProtocol()}>
+                  <Text class="text-xs text-muted-foreground">{text("provider_protocol_unconfirmed")}</Text>
+                </If>
+                <If when={automatic() || !!draft().responses}>
+                  <Text class="text-xs text-muted-foreground">{responsesLabel()}</Text>
+                  <If when={!automatic() && confirmedProtocol()}>
+                    <Text class="text-xs text-muted-foreground">{text("provider_protocol_inactive")}</Text>
+                  </If>
+                  <TextField
+                    testID="instance-responses"
+                    variant="textarea"
+                    accessibilityLabel={responsesLabel()}
+                    class="h-14 p-2 text-xs"
+                    placeholder={"gpt-5.3-codex\ngpt-5*"}
+                    value={draft().responses}
+                    readonly={!automatic() || busy()}
+                    onChange={(e) => {
+                      if (automatic()) {
+                        info.set("")
+                        edit({ responses: e.value })
+                      }
+                    }}
+                  />
+                </If>
+              </If>
               <If when={draft().type === "bodhi"}>
-                <Text class="text-xs text-muted-foreground">上游提供方</Text>
+                <Text class="text-xs text-muted-foreground">{l.target()}</Text>
                 <SelectField
                   id="instance-target"
-                  label="上游提供方"
+                  label={l.target()}
                   options={[none, ...kinds]}
                   value={draft().target}
                   disabled={busy()}
                   onChange={(target) => edit({ target })}
                 />
               </If>
-              <Text class="text-xs text-muted-foreground">状态</Text>
+              <Text class="text-xs text-muted-foreground">{l.status()}</Text>
               <SelectField
                 id="instance-state"
-                label="状态"
+                label={l.status()}
                 options={[
-                  { value: "on", label: "启用" },
-                  { value: "off", label: "停用" },
+                  { value: "on", label: l.enabled() },
+                  { value: "off", label: l.disabled() },
                 ]}
                 value={draft().enabled ? "on" : "off"}
                 disabled={busy()}
@@ -293,7 +344,7 @@ export function ProviderForm(props: Props) {
               <If when={item?.configured}>
                 <SelectField
                   id="instance-auth"
-                  label="密钥操作"
+                  label={l.keyAction()}
                   options={authChoices.map((opt) => ({ ...opt, disabled: opt.value === "clear" && draft().enabled }))}
                   value={auth()}
                   disabled={busy()}
@@ -308,40 +359,36 @@ export function ProviderForm(props: Props) {
                   testID="instance-key"
                   accessibilityLabel="API Key"
                   masked
-                  placeholder="输入新的 API Key"
+                  placeholder={l.newKey()}
                   value={draft().key}
                   readonly={busy()}
                   onChange={(e) => edit({ key: e.value })}
                 />
               </If>
               <View class="mt-2 flex-row items-center gap-2 border-t border-border pt-3">
-                <Text class="flex-1 text-sm font-medium text-foreground">可用模型</Text>
+                <Text class="flex-1 text-sm font-medium text-foreground">{l.models()}</Text>
                 <If when={item?.enabled}>
                   <Button
                     id="instance-discover"
-                    label={loading() ? "检查中…" : "发现模型"}
+                    label={loading() ? l.checking() : l.discover()}
                     compact
                     disabled={busy() || !savedConnection()}
                     onPress={() => void check()}
                   />
                 </If>
               </View>
-              <Text class="text-xs text-muted-foreground">
-                {item
-                  ? "仅向已保存的地址发现模型。验证会发送一次测试请求，可能产生费用。"
-                  : "可以先保存连接，再从已保存的地址发现模型。"}
-              </Text>
+              <Text class="text-xs text-muted-foreground">{item ? l.discoveryHint() : l.saveHint()}</Text>
               <If when={!!info()}>
                 <Text class={failed() ? "text-sm text-destructive" : "text-sm text-foreground"}>{info()}</Text>
               </If>
               <SelectField
                 id="instance-admit"
-                label="添加可用模型"
+                label={l.addModel()}
                 options={opts()}
                 editable
                 disabled={busy()}
                 value=""
-                placeholder="选择或输入模型 ID"
+                placeholder={l.modelId()}
                 onChange={add}
               />
               <Each of={draft().models} key={(id) => id}>
@@ -350,15 +397,15 @@ export function ProviderForm(props: Props) {
                     <Text class="flex-1 truncate text-sm text-foreground">{id()}</Text>
                     <SelectField
                       id={"instance-vision-" + i()}
-                      label={id() + " 视觉能力"}
+                      label={l.visionLabel(id())}
                       width={116}
                       compact
                       value={String(draft().supports[id()] ?? "unknown")}
                       disabled={busy()}
                       options={[
-                        { value: "unknown", label: "视觉未确认" },
-                        { value: "true", label: "支持视觉" },
-                        { value: "false", label: "不支持视觉" },
+                        { value: "unknown", label: l.visionUnknown() },
+                        { value: "true", label: l.visionYes() },
+                        { value: "false", label: l.visionNo() },
                       ]}
                       onChange={(v) =>
                         edit({ supports: { ...draft().supports, [id()]: v === "unknown" ? null : v === "true" } })
@@ -368,7 +415,7 @@ export function ProviderForm(props: Props) {
                       <Button
                         compact
                         id={"instance-verify-" + i()}
-                        label="验证"
+                        label={l.verify()}
                         disabled={busy()}
                         onPress={() => void check(id())}
                       />
@@ -376,17 +423,17 @@ export function ProviderForm(props: Props) {
                     <Button
                       compact
                       id={"instance-remove-" + i()}
-                      label="移除"
+                      label={l.remove()}
                       disabled={busy()}
                       onPress={() => edit({ models: draft().models.filter((m) => m !== id()) })}
                     />
                   </View>
                 )}
               </Each>
-              <Text class="text-xs text-muted-foreground">默认模型</Text>
+              <Text class="text-xs text-muted-foreground">{l.defaultModel()}</Text>
               <SelectField
                 id="instance-default"
-                label="默认模型"
+                label={l.defaultModel()}
                 searchable
                 options={choices()}
                 value={draft().model}
@@ -396,14 +443,14 @@ export function ProviderForm(props: Props) {
               <Button
                 id="instance-advanced"
                 compact
-                label={advanced() ? "收起高级选项" : "高级选项"}
+                label={advanced() ? l.collapse() : l.advanced()}
                 onPress={() => advanced.set(!advanced())}
               />
               <If when={advanced()}>
-                <Text class="text-xs text-muted-foreground">推理强度</Text>
+                <Text class="text-xs text-muted-foreground">{l.effort()}</Text>
                 <SelectField
                   id="instance-effort"
-                  label="推理强度"
+                  label={l.effort()}
                   options={effortChoices}
                   value={draft().effort}
                   disabled={busy()}
@@ -425,56 +472,45 @@ export function ProviderForm(props: Props) {
                   )}
                 </Each>
                 <If when={item?.liteLLM !== undefined}>
-                  <Text class="text-xs text-muted-foreground">{text("provider_experiments_litellm")}</Text>
+                  <Text class="text-xs text-muted-foreground">{l.lite()}</Text>
                   <SelectField
                     id="instance-litellm"
                     label="LiteLLM"
                     disabled={busy()}
                     options={[
-                      { value: "on", label: "开启" },
-                      { value: "off", label: "关闭" },
+                      { value: "on", label: l.on() },
+                      { value: "off", label: l.off() },
                     ]}
                     value={draft().liteLLM ? "on" : "off"}
                     onChange={(v) => edit({ liteLLM: v === "on" })}
                   />
-                  <Text class="text-xs text-muted-foreground">{text("provider_experiments_litellm_hint")}</Text>
+                  <Text class="text-xs text-muted-foreground">{l.liteHint()}</Text>
                 </If>
-                <Text class="text-xs text-muted-foreground">请求覆盖配置</Text>
+                <Text class="text-xs text-muted-foreground">{l.overrides()}</Text>
                 <SelectField
                   id="instance-overrides"
-                  label="请求覆盖配置"
+                  label={l.overrides()}
                   disabled={busy()}
                   value={draft().overrideMode}
                   options={[
-                    { value: "keep", label: item?.overridesConfigured ? "保留当前配置" : "不设置" },
-                    ...(item?.hiddenOrigin ? [] : [{ value: "replace", label: "设置 JSON" }]),
-                    ...(item?.overridesConfigured ? [{ value: "clear", label: "清除" }] : []),
+                    { value: "keep", label: item?.overridesConfigured ? l.keepOverrides() : l.unset() },
+                    ...(item?.hiddenOrigin ? [] : [{ value: "replace", label: l.setJSON() }]),
+                    ...(item?.overridesConfigured ? [{ value: "clear", label: l.clear() }] : []),
                   ]}
                   onChange={(overrideMode) => edit({ overrideMode, overrides: "" })}
                 />
                 <If when={draft().overrideMode === "replace"}>
                   <TextField
                     testID="instance-overrides-json"
+                    verbatim
                     masked
-                    accessibilityLabel="新的请求覆盖配置"
+                    accessibilityLabel={l.newOverrides()}
                     value={draft().overrides}
                     readonly={busy()}
                     placeholder='{"common":{…}}'
                     onChange={(e) => edit({ overrides: e.value })}
                   />
-                  <Text class="text-xs text-muted-foreground">将整体替换现有配置。凭据请使用环境变量引用。</Text>
-                </If>
-                <If when={draft().type === "openai"}>
-                  <Text class="text-xs text-muted-foreground">仅使用 Responses API 的模型，每行一个</Text>
-                  <TextField
-                    testID="instance-responses"
-                    variant="textarea"
-                    accessibilityLabel="仅使用 Responses API 的模型"
-                    class="p-2"
-                    value={draft().responses}
-                    disabled={busy()}
-                    onChange={(e) => edit({ responses: e.value })}
-                  />
+                  <Text class="text-xs text-muted-foreground">{l.replaceHint()}</Text>
                 </If>
               </If>
             </View>

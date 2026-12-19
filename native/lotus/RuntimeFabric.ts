@@ -1,4 +1,6 @@
+import { nativeText } from "./locales/native"
 import type { Snapshot, Line } from "./RuntimeService"
+import { text } from "./preferences"
 import { bool, numberIn, post, required, str, type Action, type Field, type Values } from "./CatalogActions"
 import { pathId } from "./CatalogService"
 import { ensure, object, unconfirmed } from "./ProviderAPI"
@@ -219,7 +221,7 @@ function nodeEditor(base: string, source: Snapshot, node?: Node): RuntimeCommand
   }
   return {
     id: node ? "edit" : "new-node",
-    title: node ? "编辑节点" : "创建节点",
+    title: node ? text("edit_node_eca9fae8") : nativeText("createNode"),
     fields,
     danger: true,
     review(v) {
@@ -304,7 +306,7 @@ function clusterEditor(base: string, source: Snapshot, team?: Team): RuntimeComm
   }
   return {
     id: team ? "edit" : "new-cluster",
-    title: team ? "编辑集群" : "创建集群",
+    title: team ? text("edit_cluster_28890c2b") : nativeText("createCluster"),
     fields,
     review(v) {
       const body = payload(v)
@@ -350,9 +352,9 @@ export function fabricCommands(base: string, source: Snapshot, row?: Line): Runt
     )
       list.push(nodeEditor(base, source, node))
     for (const [action, title] of [
-      ["test", "测试连接"],
-      ["deploy", "部署"],
-      ["stop", "停止"],
+      ["test", nativeText("testConnection")],
+      ["deploy", text("deploy_3ca77185")],
+      ["stop", text("stop_ca4d973c")],
     ]) {
       if (action === "deploy" && !node.enabled) continue
       list.push({
@@ -391,7 +393,7 @@ export function fabricCommands(base: string, source: Snapshot, row?: Line): Runt
   }
   list.push({
     id: "delete",
-    title: "删除",
+    title: text("delete_2f9daa82"),
     fields: [],
     action: "删除",
     danger: true,

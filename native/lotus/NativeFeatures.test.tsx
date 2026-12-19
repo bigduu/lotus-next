@@ -65,6 +65,10 @@ test("a pasted picture has a preview and is sent exactly once even with no text"
   await app.waitFor("id:photo-0")
   await app.press("id:photo-0")
   await app.waitFor("id:image-preview")
+  await app.press("id:zoom-image-plus")
+  await app.waitFor("text:125%")
+  await app.press("id:zoom-image-reset")
+  await app.waitUntil(() => !app.enabled("id:zoom-image-minus"))
   await app.press("id:close-preview")
   await app.waitUntil(() => !app.shows("id:image-preview"))
   await app.press("id:send")
@@ -122,6 +126,7 @@ function openSession(routes: ReturnType<typeof stub>, caps: string[] = [], selec
 }
 async function opened(routes: ReturnType<typeof stub> = {}, caps: string[] = [], selected = "one") {
   const app = await openSession(routes, caps, selected)
+  await app.waitFor("id:permission")
   await app.waitUntil(() => app.enabled("id:permission"))
   return app
 }
@@ -171,6 +176,50 @@ test("the Root transition persists one epoch-bound operation and uses recovery a
     thinking_mode: "ultra",
   })
   expect(app.requests().some((r) => r.url === api + "chat")).toBe(false)
+})
+
+test("legacy mode records recover exactly once and retire their identifying storage key", async () => {
+  const key = "lotus.mode.v1." + session
+  const id = operationId(2)
+  const route = session + "/root-mode-operations/" + encodeURIComponent(id) + "/recover"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+      [key]: JSON.stringify({ id, birth: proof, epoch: 2, enabled: true }),
+    },
+    network: {
+      ...stub(),
+      [session]: {
+        headers: { etag: '"3"' },
+        body: {
+          session: { ...snap, root_orchestration_only: true, thinking_mode: "ultra", root_mode_transition_epoch: 3 },
+        },
+      },
+      ["POST " + route]: {
+        body: {
+          status: "committed",
+          operation_id: id,
+          expected_epoch: 2,
+          resulting_epoch: 3,
+          root_tool_authority_revision: 2,
+          enabled_at_completion: true,
+          thinking_mode_at_completion: "ultra",
+        },
+      },
+    },
+  })
+  await app.waitFor("text:Ultra")
+  expect(
+    app
+      .requests()
+      .filter((r) => r.url.includes("root-mode-operations"))
+      .map((r) => r.url),
+  ).toEqual([route])
+  expect(Object.keys(app.storage()).filter((k) => k.startsWith("lotus.mode."))).toEqual([])
 })
 
 test("the workbench binds a preview to the observed workspace, project and session creation time", async () => {
@@ -310,7 +359,13 @@ test("web prompts retain the full default until edited and distinguish an explic
     page_epoch: 1,
     tab_id: "t",
   }
-  const page = { url: "https://example.org/", page_epoch: 1, active_tab_id: "t", profile_mode: "clean", storage_shared: false }
+  const page = {
+    url: "https://example.org/",
+    page_epoch: 1,
+    active_tab_id: "t",
+    profile_mode: "clean",
+    storage_shared: false,
+  }
   const replies: { text?: string }[] = []
   const snapshot = () => ({
     body: { ...page, pending_dialog: replies.length > 1 ? null : { ...prompt, dialog_id: String(replies.length) } },
@@ -563,6 +618,7 @@ test("password login verifies the returned cookie and drops the credential and a
   await app.type("id:backend-url", base)
   await app.type("id:auth-value", "test-password")
   await app.press("id:connect")
+  await app.waitFor("id:permission")
   await app.waitUntil(() => app.enabled("id:permission"))
   const req = app.requests().find((r) => r.url === api + "sessions?kind=root&limit=60&offset=0")
   expect(new Headers(req?.headers).get("cookie")).toBe("bamboo_access_verified=opaque")
@@ -931,7 +987,14 @@ for (const [change, apply] of Object.entries(duringConfirmation))
     const checks = app.requests().slice(cursor)
     expect(checks.some((r) => r.url === orchestration)).toBe(true)
     expect(goalWrites(app)).toEqual([])
-    expect(app.value("id:message-input")).toBe("/goal resume")
+    if (change === "new birth") {
+      await app.waitFor("id:copy-detached")
+      expect(app.value("id:message-input")).toBe("")
+      expect(app.enabled("id:send")).toBe(false)
+      await app.press("id:drop-detached")
+      await app.waitUntil(() => !app.shows("id:copy-detached"))
+      expect(goalWrites(app)).toEqual([])
+    } else expect(app.value("id:message-input")).toBe("/goal resume")
   })
 
 const unavailable: Record<string, GoalChange> = {
@@ -998,3 +1061,71 @@ for (const status of ["active", "blocked", "budget_limited"])
     const write = app.requests().find((r) => r.method === "POST")!
     expect(new Headers(write.headers).get("if-match")).toBe(current.etag ?? null)
   })
+
+test("restore scoped dock, revoke Work and persist maximized and closed tools", async () => {
+  const key = JSON.stringify(["lotus.workbench.v1", false, base, "one"])
+  const saved = { active: "work", tabs: ["details", "tasks", "work"], expanded: true, open: true }
+  const network = stub()
+  network[api + "task/one"] = {
+    body: { session_id: "one", items: [{ id: "test", description: "Verify restore", status: "pending" }] },
+  }
+  const start = (storage: Record<string, string>) =>
+    open("./App.tsx", {
+      platform: "macos",
+      width: 1440,
+      height: 940,
+      storage: { "lotus.backend": base, ["lotus.session." + base]: "one", ...storage },
+      network,
+    })
+  const app = await start({
+    [key]: JSON.stringify(saved),
+    "lotus.layout.v1": JSON.stringify({ left: 235, right: 525, collapsed: false }),
+  })
+  await app.waitFor("id:open-tools-tasks")
+  await app.waitUntil(() => !app.shows("id:open-tools-work"))
+  expect(app.layout("id:right-panel")!.width).toBe(1440)
+  await app.press("id:maximize-panel")
+  await app.waitUntil(() => app.layout("id:right-panel")?.width === 525)
+  await app.press("id:open-tools-close-tasks")
+  await app.waitUntil(() => JSON.parse(app.storage()[key]).tabs.length === 1)
+  expect(JSON.parse(app.storage()[key])).toEqual({ tabs: ["details"], active: "details", open: true, expanded: false })
+  const again = await start(app.storage())
+  await again.waitFor("id:show-task-graph")
+  await again.press("id:close-panel")
+  await again.waitUntil(() => !JSON.parse(again.storage()[key]).open)
+})
+
+test("browser reads DOM again only for the same epoch and active tab", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const page = {
+    page_epoch: 3,
+    active_tab_id: "web",
+    title: "Report",
+    url: "https://example.org/",
+    tabs: [],
+    frame_seq: 0,
+    viewport: { width: 640, height: 320 },
+    profile_mode: "clean",
+    storage_shared: false,
+  }
+  let epoch = 3
+  const app = await opened({
+    ["PUT " + endpoint]: { body: page },
+    [endpoint]: () => ({ body: { ...page, page_epoch: epoch } }),
+    [endpoint + "/frame?after=0&wait_ms=1500"]: { status: 204 },
+    [endpoint + "/dom"]: () => ({ body: { ...page, snapshot: epoch === 3 ? "Current snapshot" : "Stale snapshot" } }),
+  })
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.press("id:browser-clean")
+  await app.waitUntil(() => app.enabled("id:browser-dom"))
+  await app.press("id:browser-dom")
+  await app.waitFor("text:Current snapshot")
+  await app.press("id:close-dom")
+  epoch = 4
+  await app.press("id:browser-dom")
+  await app.waitUntil(
+    () => app.requests().filter((r) => r.url === endpoint + "/dom").length === 2 && app.enabled("id:browser-dom"),
+  )
+  expect(app.texts().join().includes("Stale snapshot")).toBe(false)
+})
