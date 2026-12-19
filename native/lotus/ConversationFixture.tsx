@@ -13,6 +13,7 @@ function Fixture() {
     selected = signal("one"),
     draft = signal(""),
     notice = signal("")
+  const images = signal<{ id: string; name: string; type: string; base64: string; size: number }[]>([])
   const command = signal<{ id: number; text: string } | null>(null)
   const info = signal<unknown>(null),
     running = signal(false)
@@ -21,6 +22,7 @@ function Fixture() {
     selected,
     draft,
     command,
+    images: { items: images, replace: images.set, loading: () => false },
     notice,
     running,
     info,
@@ -61,6 +63,18 @@ function Fixture() {
         onChange={(e) => draft.set(e.value)}
       />
       <Button id="submit-command" label="提交命令" onPress={() => command.set({ id: 1, text: draft() })} />
+      <Button
+        id="attach"
+        label="选择图片"
+        onPress={() => images.set([{ id: "file", name: "test.png", type: "image/png", base64: "aGVsbG8=", size: 5 }])}
+      />
+      <Button id="fail" label="失败" onPress={() => info.set({ ...(info() as object), lastRunStatus: "error" })} />
+      <Button
+        id="interrupted"
+        label="中断"
+        onPress={() => info.set({ ...(info() as object), resumeInterrupted: true })}
+      />
+      <Text>{"images " + images().length}</Text>
       <Button id="leave" label="离开" onPress={() => selected.set("")} />
       <If when={selected() === "one"} else={<Text>{"selected " + selected()}</Text>}>
         <Transcript chat={c} />

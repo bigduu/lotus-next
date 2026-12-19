@@ -46,6 +46,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
     visible = signal<Dialog | null>(null),
     task = signal(""),
     mode = signal(""),
+    autoAnswer = signal(false),
     minutes = signal("5")
   const supported = signal(false),
     loop = signal<SessionLoopStatus["loop"]>(null),
@@ -84,6 +85,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
   function open(dialog: Dialog, command = "") {
     sourceDraft.set(command)
     observedGoal = goal()
+    autoAnswer.set(observedGoal?.config?.auto_answer_enabled === true)
     etag = info()?.etag ?? null
     observedLoop = loop()
     task.set(dialog === "goal" ? (observedGoal?.objective ?? "") : (observedLoop?.prompt ?? ""))
@@ -199,6 +201,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
           task().trim(),
           mode() !== "paused",
           mode() === "auto" || (mode() === "paused" && observedGoal?.config?.auto_continue_enabled === true),
+          autoAnswer(),
           etag,
           birth,
         )
@@ -290,7 +293,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
                   ? "清除此会话的目标配置，无法撤销。"
                   : visible() === "off"
                     ? "暂停目标并关闭自动回答和自动继续。"
-                    : "将立即执行目标，允许自动继续并可能产生额外的模型费用。"}
+                    : "将立即执行目标，允许自动回答和自动继续，可能产生额外的模型费用。"}
             </Text>
             <Text class="text-sm text-muted-foreground">
               {visible() === "set_prompt" ? sourceDraft().trim().slice(5).trim() : goal()?.objective}
@@ -316,6 +319,16 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
               ]}
               value={mode()}
               onChange={(v) => mode.set(v)}
+            />
+            <SelectField
+              id="goal-answer-mode"
+              label="澄清问题"
+              options={[
+                { value: "manual", label: "由我回答澄清问题" },
+                { value: "auto", label: "允许模型自动回答澄清问题" },
+              ]}
+              value={autoAnswer() ? "auto" : "manual"}
+              onChange={(v) => autoAnswer.set(v === "auto")}
             />
             <Text class="text-xs text-muted-foreground">
               {mode() === "auto"

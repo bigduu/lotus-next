@@ -443,3 +443,88 @@ test("a switched conversation cannot confirm an old checkpoint", async () => {
   expect(app.count("id:confirm")).toBe(0)
   expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
+for (const interrupted of [true, false])
+  test(
+    "resume the exact interrupted or failed execution without appending user text, interrupted=" + interrupted,
+    async () => {
+      const app = await run(
+        {
+          ["POST " + path + "/messages/truncate"]: { body: { session_id: "one", success: true, messages_removed: 0 } },
+          ["POST " + api + "chat"]: { body: { session_id: "one", status: "started", run_id: "confirmed" } },
+        },
+        interrupted ? { resume_interrupted: true } : { last_run_status: "error" },
+      )
+      await app.waitFor("id:goal-edit")
+      await app.press(interrupted ? "id:interrupted" : "id:fail")
+      await app.press("id:resume-turn")
+      expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+      await app.press("id:confirm")
+      await app.waitFor("text:refresh 1")
+      const writes = app.requests().filter((r) => r.method === "POST")
+      expect(writes.length).toBe(interrupted ? 1 : 2)
+      if (!interrupted) expect(JSON.parse(writes[0].body!)).toEqual({ mode: "error_retry" })
+      expect(JSON.parse(writes[writes.length - 1].body!)).toEqual({
+        action: "resume",
+        session_id: "one",
+        execution: interrupted ? { resume_interrupted: true } : {},
+      })
+    },
+  )
+test("failed queue activation retains the image and retry ID even if the queue contains the request", async () => {
+  let first = true
+  let entries: unknown[] = []
+  const app = await run(
+    {
+      [path + "/guidance"]: () => ({ body: { messages: entries } }),
+      ["POST " + path + "/guidance"]: (req) => {
+        const item = JSON.parse(req.body!)
+        entries = [{ ...item, images: [] }]
+        if (first) {
+          first = false
+          return { status: 503, body: { activation_retry_required: true, id: item.id } }
+        }
+        return { body: { activation_pending: false, id: item.id } }
+      },
+    },
+    { is_running: true },
+  )
+  await app.waitFor("id:guide-send")
+  await app.press("id:attach")
+  await app.press("id:guide-send")
+  await app.waitFor("text:refresh 1")
+  expect(app.texts().includes("images 1")).toBe(true)
+  await app.press("id:guide-send")
+  await app.waitFor("text:refresh 2")
+  expect(app.texts().includes("images 0")).toBe(true)
+  const writes = app.requests().filter((r) => r.method === "POST")
+  expect(writes.length).toBe(2)
+  expect(writes[0].body).toBe(writes[1].body)
+  expect(JSON.parse(writes[0].body!).images.length).toBe(1)
+})
+test("queue cancellation remains available when history already contains the bubble", async () => {
+  let queued = true
+  const app = await run({
+    [path + "/guidance"]: () => ({
+      body: { messages: queued ? [{ id: "u", text: user.content, mode: "after_round" }] : [] },
+    }),
+    ["DELETE " + path + "/guidance/u"]: () => {
+      queued = false
+      return { status: 204 }
+    },
+  })
+  await app.waitFor("id:withdraw-u")
+  expect(app.count("text:" + user.content)).toBe(1)
+  await app.press("id:withdraw-u")
+  await app.waitFor("text:refresh 1")
+  expect(app.count("id:withdraw-u")).toBe(0)
+  expect(app.count("text:" + user.content)).toBe(1)
+})
+test("references are bound to absolute occurrences and legacy duplicate rows remain visible", () => {
+  const pageData = parseConversationHistory(target, {
+    ...page([assistant, assistant, { ...assistant, id: "" }]),
+    reasoning_refs: { 0: ref, 1: ref },
+  })
+  expect(pageData.messages.length).toBe(3)
+  expect(pageData.messages.filter((m) => m.reasoningRef).length).toBe(1)
+  expect(pageData.messages[1].reasoningRef).toBe(ref)
+})

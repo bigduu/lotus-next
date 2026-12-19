@@ -70,6 +70,7 @@ function Questions(props: { ctx: ActionContext }) {
     confirmation = signal<Approval | null>(null),
     answered = signal<string[]>([]),
     failed = signal(false)
+  const submitted = new Set<string>()
   const waiting = () => info()?.waiting || info()?.planStatus === "awaiting_approval"
   const children = computed(() =>
     (c.lines().activity?.children ?? []).filter((x) => !answered().includes(JSON.stringify(x))),
@@ -80,6 +81,7 @@ function Questions(props: { ctx: ActionContext }) {
     const version = ++epoch
     if (!waiting() && !untracked(() => c.lines().activity?.revision)) {
       pending.set(null)
+      confirmation.set(null)
       return
     }
     untracked(() => {
@@ -89,6 +91,7 @@ function Questions(props: { ctx: ActionContext }) {
         .then((question) => {
           if (!active() || version !== epoch) return
           failed.set(false)
+          if (question && submitted.has(JSON.stringify(question))) question = null
           if (JSON.stringify(question) !== JSON.stringify(pending())) {
             pending.set(question)
             draft.set("")
@@ -107,6 +110,7 @@ function Questions(props: { ctx: ActionContext }) {
     void write(async () => {
       const resumed = await api.answer(q, value, info()?.birth)
       if (active()) {
+        submitted.add(JSON.stringify(q))
         pending.set(null)
         draft.set("")
         if (!resumed) c.notice.set("已提交回复，尚未确认恢复运行。")
@@ -270,7 +274,9 @@ const retries = new WeakMap<InteractiveConversation, Map<string, { id: string; s
 function GuidancePanel(props: { ctx: ActionContext }) {
   const { c, info, active, api, disabled, write, refresh, changed, target } = props.ctx
   const extras = () =>
-    Boolean(c.prompt?.() || c.skillIds?.().length || /^\/(?:goal|loop|side|compact)(?:\s|$)/i.test(c.draft().trim()))
+    Boolean(
+      c.prompt?.() || c.skillIds?.().length || /^\/(?:goal|loop|side|compact|workflow)(?:\s|$)/i.test(c.draft().trim()),
+    )
   const cache = retries.get(c) ?? new Map<string, { id: string; signature: string }>()
   retries.set(c, cache)
   const key = JSON.stringify([target, info()?.birth])
@@ -278,6 +284,15 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     queued = signal<Guidance[]>([]),
     failed = signal(false),
     accepted = signal<Guidance[]>([])
+  const saved = computed(() => c.lines().history)
+  effect(() => {
+    const history = saved()
+    untracked(() => {
+      if (!accepted().length) return
+      const delivered = new Set(history.filter((m) => m.role === "user").map((m) => m.id))
+      accepted.update((items) => items.filter((m) => !delivered.has(m.id)))
+    })
+  })
   const visible = computed(() => {
     const received = new Set(
       c
@@ -345,14 +360,14 @@ function GuidancePanel(props: { ctx: ActionContext }) {
           c.images?.replace([])
         }
         const visible = { ...item, images: images.map((file) => "data:" + file.type + ";base64," + file.base64) }
-        accepted.update((items) => [...items.slice(-15), visible])
+        if (item.mode === "after_round") accepted.update((items) => [...items.slice(-7), visible])
         queued.update((items) => [...items.filter((m) => m.id !== item.id), visible])
       }
     })
   }
   function withdraw(id: string) {
     void write(async () => {
-      await api.withdraw(id)
+      await api.withdraw(id, info()?.birth)
       if (active()) {
         if (cache.get(key)?.id === id) cache.delete(key)
         queued.update((items) => items.filter((m) => m.id !== id))

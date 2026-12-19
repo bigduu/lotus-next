@@ -68,7 +68,9 @@ export function pendingQuestion(sid: string, data: unknown): Question | null {
   const args = isRecord(data.tool_arguments) ? data.tool_arguments : null
   const operation = shell ? (key(args?.cmd) ? args.cmd : p.resource) : p.operation_summary
   const resource = shell && key(args?.workdir) ? args.workdir : p.resource
-  const privateOperation = sensitive.test(operation + " " + resource + " " + p.tool_name)
+  const privateOperation = sensitive.test(
+    operation + " " + resource + " " + p.resource + " " + p.tool_name + " " + p.operation_summary,
+  )
   const exact =
     Array.isArray(p.suggested_matchers) &&
     p.suggested_matchers.some((m) => isRecord(m) && m.id === "exact_resource" && m.kind === "exact_resource")
@@ -126,7 +128,18 @@ export function sessionActions(target: Connection, active: () => boolean) {
     const s = session.session
     check(s.id === sid && isRecord(s.execution_compatibility) && s.execution_compatibility.execution_allowed === true)
     if (birth) check(s.root_mode_birth_token === birth)
-    if (ordinary) check(sid !== "bamboo-default-supervisor" && s.kind === "root" && !s.parent_session_id)
+    if (ordinary)
+      check(
+        sid !== "bamboo-default-supervisor" &&
+          s.kind === "root" &&
+          !s.parent_session_id &&
+          s.is_running === false &&
+          s.has_pending_question === false &&
+          s.has_pending_approval !== true &&
+          (!isRecord(s.plan_mode) || s.plan_mode.status !== "awaiting_approval") &&
+          (s.activity === "terminal" || s.activity === "idle"),
+      )
+    return s
   }
   const respondPath = api + "respond/" + encodeURIComponent(sid)
   async function pending() {
@@ -222,12 +235,16 @@ export function sessionActions(target: Connection, active: () => boolean) {
     return items
   }
   async function guide(item: Omit<Guidance, "images"> & { images: GuidanceUpload[] }, birth?: string) {
-    await verify(birth)
+    const current = await verify(birth)
+    check(
+      current.is_running === true && current.has_pending_question === false && current.has_pending_approval !== true,
+    )
     check(key(item.id) && (item.text.trim() || item.images.length))
     const receipt = await call(path + "/guidance", "POST", item)
     check(isRecord(receipt) && receipt.id === item.id && typeof receipt.activation_pending === "boolean")
   }
-  async function withdraw(id: string) {
+  async function withdraw(id: string, birth?: string) {
+    await verify(birth)
     check(key(id))
     await call(path + "/guidance/" + encodeURIComponent(id), "DELETE")
   }
@@ -258,6 +275,7 @@ export function sessionActions(target: Connection, active: () => boolean) {
     text: string,
     enabled: boolean,
     auto: boolean,
+    autoAnswer: boolean,
     etag: string,
     birth?: string,
   ) {
@@ -270,12 +288,18 @@ export function sessionActions(target: Connection, active: () => boolean) {
       goal: text,
       enabled,
       auto_continue_enabled: auto,
+      auto_answer_enabled: autoAnswer,
       ...(!auto ? { resume_after_restart: false, recovery: { max_attempts: 0, max_elapsed_seconds: 0 } } : {}),
     }
     const result = await call(path, "PATCH", { gold_config: gold }, etag)
     check(isRecord(result) && isRecord(result.session) && result.session.id === sid)
     const saved = (await readHistory(target)).goal
-    check(saved?.objective === text && saved.enabled === enabled && saved.config?.auto_continue_enabled === auto)
+    check(
+      saved?.objective === text &&
+        saved.enabled === enabled &&
+        saved.config?.auto_continue_enabled === auto &&
+        saved.config?.auto_answer_enabled === autoAnswer,
+    )
   }
   async function configureGoal(
     current: Goal | undefined,

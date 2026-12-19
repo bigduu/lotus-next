@@ -1,4 +1,4 @@
-import { Clipboard, cleanup, signal, Text, View } from "nsh"
+import { Clipboard, cleanup, signal, View } from "nsh"
 import { Input } from "nsh/base"
 import { Menu, Button, Modal, hint, type Choice } from "./ui"
 import { Icon } from "./Glyph"
