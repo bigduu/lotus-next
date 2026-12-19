@@ -53,6 +53,23 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
           <Icon name="more" />
         </View>
         <View
+          testID="projects"
+          role="button"
+          accessible
+          focusable
+          accessibilityLabel={tr("project_79f326be")}
+          disabled={!c.base() || c.busy() || c.connecting()}
+          class="h-8 flex-row items-center gap-2 rounded-lg px-3 hover:bg-accent focus:bg-accent disabled:opacity-50"
+          onPress={() => {
+            props.close()
+            c.panel.set("projects")
+          }}
+        >
+          <Icon name="folder" />
+          <Text class="flex-1 text-sm text-foreground">{tr("project_79f326be")}</Text>
+          <Icon name="next" size={14} />
+        </View>
+        <View
           testID="new-chat"
           role="button"
           accessible

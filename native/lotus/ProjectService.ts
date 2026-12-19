@@ -1,0 +1,333 @@
+import { sendRequest } from "./Transport"
+import type {
+  ProjectManifest,
+  ProjectSummary,
+  ProjectResourceSummary,
+  PatchProjectRequest,
+} from "../../src/services/project/types"
+import type { BrowseFolderResponse, Workspace } from "../../src/services/workspace/types"
+import { checkOwner } from "./settingsCatalog"
+export type { ProjectManifest, ProjectSummary }
+export const supervisorId = "bamboo-default-supervisor"
+export type ProjectSession = {
+  id: string
+  title: string
+  kind: string
+  project_id?: string
+  created_at: string
+  category?: string
+  is_running: boolean
+  workspace_path?: string
+}
+export interface ProjectSessions {
+  sessions: ProjectSession[]
+  total: number
+  features?: string[]
+}
+type Tree = {
+  path: string
+  branch: string | null
+  dirty: boolean | null
+  occupied: boolean
+  project_owned?: boolean
+  openable?: boolean
+  path_encoding?: string
+  error?: string | null
+  locked: boolean
+  prunable: boolean
+}
+export type Inventory = {
+  project_id: string
+  default_root: string | null
+  repositories: { path: string; error: string | null; worktrees: Tree[] }[]
+}
+export type ProjectEvent =
+  | { type: "create"; name: string; path: string }
+  | { type: "edit"; project: ProjectManifest; changes: PatchProjectRequest }
+  | { type: "archive" | "unarchive"; project: ProjectManifest }
+  | { type: "bind" | "unbind"; project: ProjectManifest; path: string; label?: string }
+export function hostPath(path: unknown): path is string {
+  return typeof path === "string" && !/[\0\r\n]/.test(path) && /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path)
+}
+export const safeId = (id: unknown): id is string =>
+  typeof id === "string" && !!id.trim() && !/[\0\/\\]/.test(id) && id !== "." && id !== ".."
+export function ensure(ok: unknown): asserts ok {
+  if (!ok) throw Error("invalid")
+}
+function summary(p: ProjectSummary) {
+  return (
+    safeId(p?.id) &&
+    typeof p.name === "string" &&
+    !!p.name.trim() &&
+    ["active", "archived"].includes(p.status) &&
+    Number.isSafeInteger(p.revision) &&
+    p.revision >= 0 &&
+    (p.project_path == null || hostPath(p.project_path))
+  )
+}
+function verify(p: ProjectManifest, id?: string) {
+  ensure(summary(p) && (!id || p.id === id))
+  const bindings = p.workspace_bindings === undefined ? [] : p.workspace_bindings
+  ensure(Array.isArray(bindings) && bindings.every((w) => hostPath(w.path)))
+  return { ...p, workspace_bindings: bindings }
+}
+export function projectError(e: unknown, write = false) {
+  const code = e instanceof Error ? e.message : ""
+  if (code === "forbidden") return "仅 Bamboo 所有者可访问，请重新连接。"
+  if (code === "conflict") return "数据已变更或路径冲突，请刷新后核对。"
+  if (code === "folder") return "无法访问该目录，请检查 Bamboo 所在主机的路径。"
+  if (code === "rejected") return "Bamboo 拒绝了此操作，请核对输入和当前状态。"
+  if (write) return "操作结果未确认，请先刷新核对。"
+  return code === "invalid" ? "数据与当前项目或版本不一致，请刷新。" : "读取失败，请检查 Bamboo 连接后重试。"
+}
+export function projectClient(base: string, alive: () => boolean) {
+  const valid = () => ensure(alive())
+  let admitted = false
+  const owner = async () => {
+    valid()
+    admitted = await checkOwner(base)
+    valid()
+    if (!admitted) throw Error("forbidden")
+  }
+  async function call<T>(path: string, method = "GET", body?: unknown, revision?: number): Promise<T> {
+    valid()
+    if (!admitted) throw Error("forbidden")
+    const response = await sendRequest(base + "/api/v1/" + path, {
+      method,
+      redirect: "error",
+      credentials: "omit",
+      signal: AbortSignal.timeout(20000),
+      headers: {
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(revision === undefined ? {} : { "If-Match": '"' + revision + '"' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    valid()
+    if ([401, 403].includes(response.status)) {
+      admitted = false
+      throw Error("forbidden")
+    }
+    if ([409, 412].includes(response.status)) throw Error("conflict")
+    if ([400, 422].includes(response.status)) throw Error("rejected")
+    if (!response.ok) throw Error("request")
+    const result: T = await response.json()
+    valid()
+    return result
+  }
+  const projectPath = (id: string) => {
+    ensure(safeId(id))
+    return "projects/" + encodeURIComponent(id)
+  }
+  async function list() {
+    await owner()
+    const result = await call<{ projects: ProjectSummary[] }>("projects")
+    ensure(
+      Array.isArray(result.projects) &&
+        result.projects.every(summary) &&
+        new Set(result.projects.map((p) => p.id)).size === result.projects.length,
+    )
+    return result.projects
+  }
+  async function manifest(id: string) {
+    return verify(await call<ProjectManifest>(projectPath(id)), id)
+  }
+  async function resources(id: string) {
+    const result = await call<ProjectResourceSummary>(projectPath(id) + "/resources")
+    ensure(
+      result.project_id === id &&
+        Array.isArray(result.resources) &&
+        result.resources.every((r) => Number.isSafeInteger(r.item_count) && r.item_count >= 0),
+    )
+    return result
+  }
+  async function folder(path?: string) {
+    const data = await call<BrowseFolderResponse>("workspace/browse-folder", "POST", { path, scope: "workspace" })
+    ensure(
+      hostPath(data.current_path) &&
+        (!data.parent_path || hostPath(data.parent_path)) &&
+        Array.isArray(data.folders) &&
+        data.folders.every((f) => hostPath(f.path) && typeof f.name === "string"),
+    )
+    return data
+  }
+  async function validate(path: string) {
+    ensure(hostPath(path))
+    const data = await call<Workspace>("workspace/validate", "POST", { path, scope: "workspace" })
+    if (data.is_valid !== true || !hostPath(data.path)) throw Error("folder")
+    return data.path
+  }
+  async function mutate(action: ProjectEvent) {
+    await owner()
+    if (action.type === "create") {
+      const project_path = await validate(action.path)
+      const result = verify(await call<ProjectManifest>("projects", "POST", { name: action.name, project_path }))
+      ensure(result.status === "active" && result.name === action.name && result.project_path === project_path)
+      return result
+    }
+    const p = action.project,
+      url = projectPath(p.id)
+    verify(p)
+    async function write(path: string, method: string, body: unknown) {
+      const result = verify(await call<ProjectManifest>(url + path, method, body, p.revision), p.id)
+      ensure(result.revision >= p.revision)
+      return result
+    }
+    if (action.type === "archive" || action.type === "unarchive") {
+      const result = await write("/" + action.type, "POST", {})
+      ensure(result.status === (action.type === "archive" ? "archived" : "active"))
+      return result
+    }
+    ensure(p.status === "active")
+    if (action.type === "edit") {
+      const changes = { ...action.changes }
+      if (changes.project_path !== undefined) changes.project_path = await validate(changes.project_path)
+      const result = await write("", "PATCH", changes)
+      for (const key of Object.keys(changes) as (keyof PatchProjectRequest)[]) {
+        ensure(key !== "import_sidebar" && (result[key] ?? null) === (changes[key] ?? null))
+      }
+      return result
+    }
+    if (action.type === "bind" || action.type === "unbind") {
+      const adding = action.type === "bind",
+        path = adding ? await validate(action.path) : action.path
+      ensure(path !== p.project_path && p.workspace_bindings.some((w) => w.path === path) !== adding)
+      const result = await write("/workspaces", adding ? "POST" : "DELETE", {
+        path,
+        label: adding ? action.label : undefined,
+      })
+      ensure(result.workspace_bindings.some((w) => w.path === path) === adding)
+      return result
+    }
+    throw Error("invalid")
+  }
+  async function manager(id?: string) {
+    await owner()
+    if (!id) {
+      const result = await call<{ session_id: string; incarnation_id: string }>("supervisor/default", "POST", {})
+      ensure(result.session_id === supervisorId && safeId(result.incarnation_id))
+      return result.session_id
+    }
+    const result = await call<{ project_id: string; session_id: string }>(projectPath(id) + "/manager", "POST", {})
+    ensure(result.project_id === id && safeId(result.session_id) && result.session_id !== supervisorId)
+    return result.session_id
+  }
+  async function sessions(id: string, offset = 0, category = "") {
+    const query =
+      category === "none" ? "&uncategorized=true" : category ? "&category=" + encodeURIComponent(category.slice(1)) : ""
+    const result = await call<ProjectSessions>(
+      "sessions?kind=root&project_id=" + encodeURIComponent(id) + "&limit=60&offset=" + offset + query,
+    )
+    ensure(
+      Number.isSafeInteger(result.total) &&
+        result.total >= 0 &&
+        Array.isArray(result.sessions) &&
+        result.sessions.every((s) => s.project_id === id && s.kind === "root" && safeId(s.id)) &&
+        new Set(result.sessions.map((s) => s.id)).size === result.sessions.length,
+    )
+    return result
+  }
+  async function categories(id: string) {
+    const result = await call<{ categories: { name: string; session_count: number }[] }>(
+      projectPath(id) + "/session-categories",
+    )
+    ensure(
+      Array.isArray(result.categories) &&
+        result.categories.every(
+          (c) => typeof c.name === "string" && c.name.trim() && Number.isSafeInteger(c.session_count),
+        ),
+    )
+    return result.categories
+  }
+  async function session(id: string, project: string, createdAt?: string) {
+    ensure(safeId(id))
+    const { session } = await call<{ session: ProjectSession }>("sessions/" + encodeURIComponent(id))
+    ensure(
+      session.id === id &&
+        session.kind === "root" &&
+        session.project_id === project &&
+        (!createdAt || createdAt === session.created_at),
+    )
+    return session
+  }
+  async function inventory(id: string) {
+    const result = await call<Inventory>(projectPath(id) + "/worktrees")
+    ensure(
+      result.project_id === id &&
+        Array.isArray(result.repositories) &&
+        result.repositories.every((r) => Array.isArray(r.worktrees) && typeof r.path === "string"),
+    )
+    return result
+  }
+  async function createTree(p: ProjectManifest, repository: string, root: string, name: string, branch: string) {
+    ensure(
+      hostPath(repository) &&
+        hostPath(root) &&
+        /^[a-zA-Z0-9_-]{1,80}$/.test(name) &&
+        branch &&
+        branch !== "HEAD" &&
+        !branch.startsWith("-") &&
+        !/[\r\n\0]/.test(branch),
+    )
+    await owner()
+    const current = await manifest(p.id)
+    if (current.status !== "active" || current.revision !== p.revision) throw Error("conflict")
+    // Git may have created the checkout even when the HTTP reply is lost. Never replay this POST.
+    const result = await call<{ path: string }>(projectPath(p.id) + "/worktrees", "POST", {
+      repository,
+      root,
+      name,
+      branch,
+    })
+    ensure(hostPath(result.path))
+    return result.path
+  }
+  async function approvals() {
+    const data = await call<{
+      approvals: {
+        session_id: string
+        created_at: string
+        title: string
+        pending: { has_pending_question: boolean; interaction_kind: string }
+      }[]
+    }>("supervisor/default/approvals")
+    ensure(
+      Array.isArray(data.approvals) &&
+        data.approvals.length <= 8 &&
+        data.approvals.every(
+          (row) =>
+            safeId(row.session_id) &&
+            Number.isFinite(Date.parse(row.created_at)) &&
+            typeof row.title === "string" &&
+            row.pending.has_pending_question === true &&
+            row.pending.interaction_kind === "permission",
+        ),
+    )
+    return data.approvals.map(({ session_id, created_at, title }) => ({ session_id, created_at, title }))
+  }
+  async function pending(id: string, birth: string) {
+    ensure(safeId(id) && Number.isFinite(Date.parse(birth)))
+    const { session } = await call<{ session: ProjectSession }>("sessions/" + encodeURIComponent(id))
+    ensure(session.id === id && session.created_at === birth && session.kind === "root")
+    return id
+  }
+  return {
+    owner,
+    call,
+    approvals,
+    pending,
+    list,
+    manifest,
+    resources,
+    folder,
+    validate,
+    mutate,
+    manager,
+    sessions,
+    categories,
+    session,
+    inventory,
+    createTree,
+  }
+}
+export type ProjectClient = ReturnType<typeof projectClient>

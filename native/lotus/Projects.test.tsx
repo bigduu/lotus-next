@@ -1,0 +1,336 @@
+import { open, test, expect, type OpenOptions } from "nsh/test"
+const base = "http://127.0.0.1:19321/api/v1/",
+  projects = base + "projects",
+  item = projects + "/p1",
+  work = base + "tickets/"
+const initial = {
+  id: "p1",
+  name: "莲花",
+  status: "active",
+  revision: 3,
+  project_path_status: "configured",
+  project_path: "/repo",
+  resource_revision: 1,
+}
+const sample = {
+  id: "root-1",
+  title: "原生交互",
+  kind: "root",
+  created_at: "2026-01-01T00:00:00.000Z",
+  project_id: "p1",
+  is_running: false,
+  workspace_path: "/repo",
+}
+const sessions = base + "sessions?kind=root&project_id=p1&limit=60&offset=0"
+const bootstrap = {
+  schema_version: 1,
+  server: { product: "bamboo" },
+  api: { canonical_base_path: "/api/v1" },
+  auth: { password_enabled: false, device_auth_enabled: false, policy: "open", request_state: "local_bypass" },
+}
+const start = (extra: Exclude<OpenOptions["network"], string | null | undefined> = {}, width = 1180) =>
+  open("./ProjectsFixture.tsx", {
+    platform: "macos",
+    width,
+    height: 812,
+    network: {
+      [base + "bootstrap"]: { body: bootstrap },
+      [projects]: { body: { projects: [initial] } },
+      [item]: { body: initial },
+      [item + "/session-categories"]: { body: { categories: [] } },
+      [sessions]: { body: { sessions: [sample], total: 1 } },
+      [base + "sessions/root-1"]: { body: { session: sample } },
+      ...extra,
+    },
+  })
+test("project draft uses the active primary root even with omitted workspace bindings", async () => {
+  const app = await start()
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-chat")
+  await app.waitFor("text:chat p1 /repo")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("host identity must be admitted before project reads", async () => {
+  const app = await start({
+    [base + "bootstrap"]: { body: { ...bootstrap, auth: { ...bootstrap.auth, request_state: "unauthenticated" } } },
+  })
+  await app.waitFor("id:project-error")
+  expect(app.requests().length).toBe(1)
+  expect(app.count("id:project-add")).toBe(0)
+})
+test("session navigation checks the original project and exact creation time", async () => {
+  const app = await start({ [base + "sessions/root-1"]: { body: { session: { ...sample, created_at: "new" } } } }, 510)
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-session-root-1")
+  await app.waitFor("id:project-error")
+  expect(app.count("text:chat root-1")).toBe(0)
+})
+test("project manager rejects mismatched receipts and never retries", async () => {
+  const app = await start({ ["POST " + item + "/manager"]: { body: { session_id: "foreign", project_id: "p2" } } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-manager")
+  await app.waitFor("id:project-error")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+  expect(app.count("text:chat foreign")).toBe(0)
+})
+test("manager receipt opens its project conversation", async () => {
+  const app = await start({ ["POST " + item + "/manager"]: { body: { session_id: "manager", project_id: "p1" } } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-manager")
+  await app.waitFor("text:chat manager")
+})
+test("bind validates the selected host folder and uses a single CAS", async () => {
+  const app = await start({
+    ["POST " + base + "workspace/browse-folder"]: { body: { current_path: "/repo2", folders: [] } },
+    ["POST " + base + "workspace/validate"]: { body: { path: "/repo2", is_valid: true } },
+    ["POST " + item + "/workspaces"]: { status: 412 },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-folders")
+  await app.press("id:project-bind")
+  await app.press("id:browse-folder")
+  await app.waitFor("text:使用此目录")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:project-dialog-error")
+  const writes = app.requests().filter((r) => r.url === item + "/workspaces")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ path: "/repo2" })
+  expect(Object.entries(writes[0].headers).some(([k, v]) => k.toLowerCase() === "if-match" && v === '"3"')).toBe(true)
+})
+const stamp = { commit: "A", seq: 4, authority_epoch: 2 },
+  envelope = {
+    snapshot: stamp,
+    index_seq: 4,
+    coverage: "complete",
+    omitted_count: 0,
+    truncated: false,
+    next_cursor: null,
+  }
+const ticket = {
+  id: "ticket",
+  kind: "work",
+  scope_id: "scope",
+  state: "ready",
+  generation: 0,
+  record_revision: 2,
+  contract_revision: 1,
+  archived: false,
+  active_assignment: null,
+  contract: { title: "统一弹窗", objective: "核对样式和焦点", constraints: [], acceptance: ["通过键盘操作"] },
+}
+const page = {
+  ...envelope,
+  ticket_owner_actions_v1: true,
+  bind_execution_session_available: true,
+  scoped_actions_v2: {
+    ticket: [
+      {
+        target_kind: "ticket",
+        target_id: "ticket",
+        allowed: true,
+        display: "暂停",
+        responsible: "user",
+        reason: null,
+        revision: 2,
+        action: "pause",
+      },
+    ],
+  },
+  data: {
+    project_id: "p1",
+    counts: { doing: 0, done: 0, todo: 1, total: 1, testing: 0, cancelled: 0, blocked: 0 },
+    rows: [{ ticket, stage: "todo" }],
+  },
+}
+const inspection = { ...envelope, data: [{ ticket, assignments: [], submissions: [], requests: [] }] }
+const scope = {
+  binding: { scope_id: "scope", supervisor_session_id: "bamboo-default-supervisor", binding_revision: 1 },
+  available: true,
+  readable: true,
+  mutation_enabled: true,
+  health: "writable",
+  capabilities: { ticket_scope_v1: true },
+  overview: envelope,
+}
+const boardRoutes = {
+  ["POST " + work + "project-board"]: { body: page },
+  ["POST " + work + "inspect"]: { body: inspection },
+  [work + "scope"]: { body: scope },
+}
+test("scoped work actions preserve exact authority and guard against a newer scope", async () => {
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: { body: { ...scope, overview: { ...envelope, snapshot: { ...stamp, seq: 5 } } } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-pause")
+  await app.waitUntil(() => app.enabled("id:work-pause"))
+  await app.press("id:work-pause")
+  await app.type("id:work-reason", "等待测试")
+  await app.press("id:confirm")
+  await app.waitFor("id:work-error")
+  expect(app.requests().some((r) => r.url === work + "update")).toBe(false)
+})
+test("a project work dispatch carries the exact session lifetime and receipt", async () => {
+  const app = await start({
+    ...boardRoutes,
+    ["POST " + work + "bind-work-session"]: (r) => {
+      const body = JSON.parse(r.body!)
+      return {
+        body: {
+          status: "accepted_for_dispatch",
+          receipt: { operation_id: "bind-work-session/" + body.operation_id, ids: { assignment: "assigned" } },
+          errors: [],
+          runtime: [{ observation: { status: "started", session_id: sample.id } }],
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-bind")
+  await app.press("id:work-bind")
+  await app.press("id:confirm")
+  await app.waitFor("text:已绑定会话并提交执行请求")
+  const writes = app.requests().filter((r) => r.url === work + "bind-work-session")
+  expect(writes.length).toBe(1)
+  const body = JSON.parse(writes[0].body!)
+  expect(body).toEqual({
+    operation_id: body.operation_id,
+    session_id: sample.id,
+    session_created_at: sample.created_at,
+    project_id: "p1",
+    work_id: "ticket",
+    expected_record_revision: 2,
+  })
+})
+test("project creation uses the validated folder, then selects the new project", async () => {
+  const created = { ...initial, id: "p2", name: "Design", project_path: "/design" }
+  let saved = false
+  const app = await start(
+    {
+      [projects]: () => ({ body: { projects: saved ? [initial, created] : [initial] } }),
+      ["POST " + base + "workspace/validate"]: { body: { is_valid: true, path: "/design" } },
+      ["POST " + projects]: (r) => {
+        expect(JSON.parse(r.body!)).toEqual({ name: "Design", project_path: "/design" })
+        saved = true
+        return { body: created }
+      },
+      [projects + "/p2"]: { body: created },
+      [projects + "/p2/session-categories"]: { body: { categories: [] } },
+      [sessions.replace("p1", "p2")]: { body: { sessions: [], total: 0 } },
+    },
+    480,
+  )
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-add")
+  await app.type("id:project-name", "Design")
+  await app.type("id:project-path", "/design")
+  await app.press("id:confirm")
+  await app.waitFor("text:暂无项目会话")
+  await app.press("id:project-chat")
+  await app.waitFor("text:chat p2 /design")
+})
+test("Supervisor summary and opening a pending conversation verify the exact session lifetime", async () => {
+  const app = await start({
+    [work + "scope"]: {
+      body: {
+        ...scope,
+        overview: { ...envelope, data: { work_count: 3, needs_acceptance: 2, open_questions: 1, open_approvals: 1 } },
+      },
+    },
+    [base + "supervisor/default/approvals"]: {
+      body: {
+        approvals: [
+          {
+            session_id: sample.id,
+            created_at: sample.created_at,
+            title: sample.title,
+            pending: { has_pending_question: true, interaction_kind: "permission" },
+          },
+        ],
+      },
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitFor("text:工单 3 · 待验收 2")
+  await app.press("id:pending-root-1")
+  await app.waitFor("text:chat root-1")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("worktree draft uses an existing owned path; display-only labels are not executable", async () => {
+  const tree = { path: "/repo/chat", branch: "chat", project_owned: true, openable: true, occupied: false }
+  const app = await start({
+    [item]: { body: { ...initial, new_chat_worktree: true } },
+    [item + "/worktrees"]: {
+      body: {
+        project_id: "p1",
+        repositories: [{ path: "/repo", worktrees: [tree, { ...tree, path: "/display", path_encoding: "escaped" }] }],
+      },
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-chat")
+  await app.waitFor("id:tree-chat-/repo/chat")
+  expect(app.count("id:tree-chat-/display")).toBe(0)
+  await app.press("id:tree-chat-/repo/chat")
+  await app.waitFor("text:chat p1 /repo/chat")
+})
+test("work planning uses user authority and reads a new board snapshot", async () => {
+  let saved = false
+  const app = await start({
+    ...boardRoutes,
+    ["POST " + work + "project-board"]: () => ({
+      body: {
+        ...page,
+        project_board_planning_v1: true,
+        ...(saved
+          ? {
+              snapshot: { ...stamp, seq: 5, commit: "B" },
+              index_seq: 5,
+              data: { ...page.data, rows: [{ ticket: { ...ticket, priority: "high" }, stage: "todo" }] },
+            }
+          : {}),
+      },
+    }),
+    ["POST " + work + "update"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body).toEqual({
+        operation_id: body.operation_id,
+        binding: scope.binding,
+        expected_seq: 4,
+        expected_epoch: 2,
+        operations: [
+          {
+            op: "set_planning_metadata",
+            ticket_id: "ticket",
+            expected_record_revision: 2,
+            priority: "high",
+            expected_completion_at: null,
+          },
+        ],
+      })
+      saved = true
+      return { body: { operation_id: body.operation_id, principal: "user:owner", committed_seq: 5 } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-planning")
+  await app.waitUntil(() => app.enabled("id:work-planning"))
+  await app.press("id:work-planning")
+  await app.press("id:work-priority")
+  await app.press("role:option[高]")
+  await app.press("id:confirm")
+  await app.waitFor("text:优先级 高")
+  expect(app.requests().filter((r) => r.url === work + "update").length).toBe(1)
+})
