@@ -186,7 +186,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
         <If
           when={desktop()}
           else={
-            <View class="border-b border-border px-3 py-2">
+            <View class="border-b border-border bg-sidebar px-3 py-2">
               <SelectField
                 id="settings-category"
                 disabled={writing()}
@@ -324,7 +324,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
         </If>
         <Each of={[tab()]} key={(id) => id}>
           {(current) => (
-            <Scroll testID="settings-scroll" class="min-h-0 min-w-0 flex-1 bg-sidebar">
+            <Scroll testID="settings-scroll" class="min-h-0 min-w-0 flex-1 bg-muted/38">
               <View
                 class={
                   desktop()

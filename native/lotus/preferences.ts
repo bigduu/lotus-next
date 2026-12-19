@@ -1,3 +1,4 @@
+import { setLocale } from "nsh/i18n"
 import { cleanup, signal, Storage } from "nsh"
 import { isSupportedAppLocale, type AppLocale } from "../../src/shared/i18n/localeOptions"
 import { zhCnTranslation } from "../../src/shared/i18n/resources/zh-CN"
@@ -60,6 +61,7 @@ function decode(raw: string | null): Preferences {
   }
 }
 export function createPreferences() {
+  setLocale(initial.locale)
   const prefs = signal(initial)
   const error = signal("")
   let revision = 0
@@ -70,7 +72,10 @@ export function createPreferences() {
   })
   function apply(next: Preferences) {
     const prev = prefs()
-    if (prev.locale !== next.locale) dictionary.set(localizers[next.locale]())
+    if (prev.locale !== next.locale) {
+      setLocale(next.locale)
+      dictionary.set(localizers[next.locale]())
+    }
     if (
       prev.accent !== next.accent ||
       prev.bubble !== next.bubble ||

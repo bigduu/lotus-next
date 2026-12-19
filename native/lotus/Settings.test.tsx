@@ -117,6 +117,8 @@ test("appearance, locale and palette follow settings back into a preserved draft
   await app.press("id:settings-back")
   await app.waitFor("text:New session")
   expect(app.value("id:message-input")).toBe("原来的草稿")
+  await app.press("id:model-effort-picker")
+  await app.waitFor("text:Levels")
 })
 
 test("fold, deep search and unlock advanced sections without loading private config for a non-owner", async () => {
