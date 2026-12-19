@@ -85,10 +85,10 @@ export function createActorSnapshot(
         } : previous)
         return
       }
-      snapshotRef = snapshot
       // A read started after this gap confirms current lifecycle only. A
       // newer gap during the request still needs its own covering read.
       if (observedGap && observedGap === workerGap) observedGap.reread = true
+      snapshotRef = snapshot
       retryAttempts = 0
       if (requiredTreeCursor !== undefined &&
         actorTreeCursorCovers(snapshot.stream_cursor, requiredTreeCursor)) {
