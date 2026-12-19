@@ -1,3 +1,4 @@
+import { localRequest, localReceipt, isLocalTextChatId } from "./LocalChat"
 import { streamSocket, type StreamSocket } from "./Transport"
 import type { Attachment } from "./attachments"
 import { blankActivity, projectActivity } from "./ChatActivity"
@@ -25,8 +26,11 @@ export interface SessionItem {
   last_run_status?: string
   has_pending_question?: boolean
   thinking_mode?: string
+  chat_transport?: string
+  created_at?: string
 }
 export interface SendOptions {
+  localText?: boolean
   model?: PickerModelRef
   effort: OrdinaryEffort
   ultra: boolean
@@ -104,22 +108,36 @@ export async function submit(
         root_orchestration_only: options.ultra,
         thinking_mode: options.ultra ? "ultra" : "standard",
       }
-  const response = await request(base + "/api/v1/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": id },
-    body: JSON.stringify({
-      session_id: session,
-      message,
-      message_id: id,
-      ...profile,
-      selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
-      system_prompt: options.prompt || undefined,
-      images: options.images?.length
-        ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
-        : undefined,
-    }),
-  })
+  const ref = { base, session: session ?? "" }
+  const response = await request(
+    base + "/api/v1/chat",
+    options.localText
+      ? localRequest(ref, message, id, options)
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+          body: JSON.stringify({
+            session_id: session,
+            message,
+            message_id: id,
+            ...profile,
+            selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
+            system_prompt: options.prompt || undefined,
+            images: options.images?.length
+              ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
+              : undefined,
+          }),
+        },
+  )
   const receipt = await response.json()
+  if (
+    options.localText &&
+    (session ||
+      receipt?.status === "local_started" ||
+      (typeof receipt?.session_id === "string" && isLocalTextChatId(receipt.session_id)))
+  ) {
+    return localReceipt(ref, id, receipt)
+  }
   if (
     typeof receipt.session_id !== "string" ||
     !receipt.session_id ||
@@ -130,6 +148,7 @@ export async function submit(
     throw new Error("无法确认消息归属")
   }
   return {
+    local: false,
     session: receipt.session_id as string,
     messageId: receipt.message_id as string | undefined,
     failed: receipt.status === "start_failed",

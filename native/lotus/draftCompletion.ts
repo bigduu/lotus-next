@@ -11,6 +11,7 @@ export function createDraftCompletion(chat: Conversation) {
   const suffix = signal("")
   let input: InputRef | undefined
   const active = () =>
+    !chat.localText?.() &&
     !paused() &&
     chat.preferences.prefs().completion &&
     focused() &&

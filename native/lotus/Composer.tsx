@@ -1,3 +1,4 @@
+import { loopback } from "./LocalChat"
 import { ContextChips, DraftOptions } from "./DraftContext"
 import { createComposerSuggestions, ComposerSuggestions } from "./ComposerSuggestions"
 import { ContextRing } from "./ContextRing"
@@ -87,6 +88,8 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
 export function Composer(props: { chat: Conversation; secondary?: boolean; compact?: boolean }) {
   const c = props.chat,
     history = signal(false)
+  const mode = () => !!c.localText?.()
+  const readOnly = () => mode() && !loopback(c.base())
   const completion = createDraftCompletion(c)
   const suggestions = createComposerSuggestions(c, completion)
   const locked = () =>
@@ -105,6 +108,15 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
         </Text>
       </If>
       <View testID="composer" class="rounded-2xl border border-input bg-card p-1.5 shadow-sm">
+        <If when={mode()}>
+          <Text testID="local-chat" class="px-2 pt-1 text-xs text-muted-foreground">
+            {readOnly()
+              ? "本机快速对话 · 远程连接仅可查看"
+              : c.selected()
+                ? "本机快速对话 · 仅支持纯文字"
+                : "本机快速对话 · 仅支持纯文字，服务不可用时将使用普通会话"}
+          </Text>
+        </If>
         <AttachmentStrip chat={c} />
         <ContextChips chat={c} />
         <If when={c.contextOpen()}>
@@ -115,7 +127,8 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           testID="message-input"
           pasteMaxSize={fileLimit}
           onPaste={(e) => {
-            if (e.tooLarge.length) c.notice.set("图片不能超过 10 MB")
+            if (mode() && (e.tooLarge.length || e.files.length)) c.notice.set("快速对话仅支持纯文字")
+            else if (e.tooLarge.length) c.notice.set("图片不能超过 10 MB")
             else if (e.files.length) void c.images.add(e.files)
           }}
           ref={suggestions.ref}
@@ -128,7 +141,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           submitBehavior="submit"
           value={c.draft()}
           placeholder={c.base() ? tr("send_a_message_ae2f86f0") : "连接 Bamboo 后开始对话"}
-          disabled={!c.base() || c.busy() || c.connecting()}
+          disabled={readOnly() || !c.base() || c.busy() || c.connecting()}
           onChange={(e) => c.draft.set(e.value)}
           onSubmit={suggestions.submit}
           class="h-11 w-full px-2 pt-2 text-base text-foreground"
@@ -148,7 +161,9 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           </View>
         </If>
         <View class="flex-row items-center gap-1">
-          <Permission chat={c} locked={locked()} />
+          <If when={!mode()}>
+            <Permission chat={c} locked={locked()} />
+          </If>
           <If when={windowSize().width > 440}>
             <Menu
               id="history"
@@ -181,14 +196,16 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               }}
             />
           </If>
-          <IconButton
-            id="attach-photo"
-            icon="clip"
-            label="添加图片"
-            disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
-            onPress={() => void c.images.add()}
-          />
-          <If when={windowSize().width > 500 && !props.secondary}>
+          <If when={!mode()}>
+            <IconButton
+              id="attach-photo"
+              icon="clip"
+              label="添加图片"
+              disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
+              onPress={() => void c.images.add()}
+            />
+          </If>
+          <If when={!mode() && windowSize().width > 500 && !props.secondary}>
             <IconButton
               id="tasks"
               label="目标与循环"
@@ -208,8 +225,10 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
             value={c.selected() ? (c.info()?.effort ?? "auto") : c.draftEffort()}
             onModelChange={c.chooseModel}
             onChange={c.chooseEffort}
-            allowUltra={!c.selected() || !!c.info()?.rootMode || c.info()?.mode === "ultra"}
-            thinkingMode={c.selected() ? (c.info()?.mode ?? null) : c.draftUltra() ? "ultra" : "standard"}
+            allowUltra={!mode() && (!c.selected() || !!c.info()?.rootMode || c.info()?.mode === "ultra")}
+            thinkingMode={
+              mode() ? "standard" : c.selected() ? (c.info()?.mode ?? null) : c.draftUltra() ? "ultra" : "standard"
+            }
             disabled={locked()}
             modelDisabled={locked()}
             allowReadOnly={Boolean(c.base())}
@@ -219,7 +238,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
             primary
             label={c.running() ? tr("stop_generation_9ad0aac3") : tr("message_action_send")}
             icon={c.running() ? "stop" : "send"}
-            disabled={c.running() ? c.busy() || c.connecting() : !c.canSend()}
+            disabled={readOnly() || (c.running() ? c.busy() || c.connecting() : !c.canSend())}
             onPress={() => {
               if (c.running()) void c.stop()
               else void c.send()

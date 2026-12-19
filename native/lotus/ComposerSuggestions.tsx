@@ -62,6 +62,7 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
   const signature = computed(() => JSON.stringify([scope(), c.draft(), cursor()]))
   const trigger = computed(() => {
     if (
+      c.localText?.() ||
       !c.base() ||
       c.contextOpen?.() ||
       !completion.focused() ||

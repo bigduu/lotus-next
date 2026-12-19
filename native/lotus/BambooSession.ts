@@ -1,3 +1,4 @@
+import { isLocalTextChatId, loopback } from "./LocalChat"
 import { mapTokenBudgetUsage, type TokenUsage } from "../../src/shared/types/tokenUsage"
 import { sendRequest } from "./Transport"
 export { sendRequest }
@@ -13,6 +14,7 @@ export const validRevision = (etag: string | null): etag is string =>
 
 export type PermissionMode = "default" | "auto" | "bypass"
 export interface SessionSnapshot {
+  localText?: boolean
   canSend: boolean
   running: boolean
   permission: PermissionMode | null
@@ -100,17 +102,25 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     mode
       ? { birth: String(session.root_mode_birth_token), epoch: Number(session.root_mode_transition_epoch) }
       : undefined
-  const editable = Boolean(
-    validRevision(etag) &&
-      (mode === "standard" || (mode === "ultra" && rootMode)) &&
-      session.kind === "root" &&
-      (session.activity === "idle" || session.activity === "terminal") &&
-      session.is_running === false &&
-      session.has_pending_question === false &&
-      session.has_pending_approval !== true &&
-      session.plan_mode?.status !== "awaiting_approval" &&
-      session.execution_compatibility?.execution_allowed === true,
-  )
+  const localText =
+    session.chat_transport === "local-jsonl" ||
+    (isLocalTextChatId(connection.session) &&
+      session.live_model_selection === false &&
+      !session.root_mode_birth_token &&
+      session.execution_compatibility == null)
+  const editable =
+    !localText &&
+    Boolean(
+      validRevision(etag) &&
+        (mode === "standard" || (mode === "ultra" && rootMode)) &&
+        session.kind === "root" &&
+        (session.activity === "idle" || session.activity === "terminal") &&
+        session.is_running === false &&
+        session.has_pending_question === false &&
+        session.has_pending_approval !== true &&
+        session.plan_mode?.status !== "awaiting_approval" &&
+        session.execution_compatibility?.execution_allowed === true,
+    )
   const waiting =
     session.has_pending_question === true ||
     session.has_pending_approval === true ||
@@ -122,9 +132,18 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     mode !== null &&
     session.kind === "root" &&
     (session.activity === "idle" || session.activity === "terminal") &&
-    session.execution_compatibility?.execution_allowed === true
+    (localText
+      ? loopback(connection.base) &&
+        isLocalTextChatId(connection.session) &&
+        mode === "standard" &&
+        !session.parent_session_id &&
+        session.live_model_selection === false &&
+        session.permission_mode === "default" &&
+        session.execution_compatibility?.execution_allowed !== false
+      : session.execution_compatibility?.execution_allowed === true)
   // Editing supervisor permissions requires a separate inheritance confirmation.
   const permission =
+    !localText &&
     session.id !== "bamboo-default-supervisor" &&
     [undefined, false].includes(session.supervisor_dispatch_inherits_permission_mode) &&
     ["default", "bypass", "auto"].includes(session.permission_mode)
@@ -132,6 +151,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       : null
   return {
     etag,
+    localText,
     mode,
     rootMode,
     planStatus: session.plan_mode?.status,

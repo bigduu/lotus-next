@@ -1,3 +1,4 @@
+import { isLocalTextChatId } from "./LocalChat"
 import type { SessionItem } from "./BambooChat"
 import { request, sessionURL, validRevision } from "./BambooSession"
 import { originOf, type Origin } from "./SessionPlacement"
@@ -20,6 +21,7 @@ export type Listed = SessionItem & {
 }
 
 export function member(base: string, item: Listed): BatchItem | null {
+  if (item.chat_transport === "local-jsonl" || isLocalTextChatId(item.id)) return null
   const origin = originOf(base, item)
   if (!origin || item.parent_session_id || typeof item.pinned !== "boolean" || typeof item.title !== "string")
     return null

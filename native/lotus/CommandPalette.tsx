@@ -1,3 +1,4 @@
+import { loopback } from "./LocalChat"
 import { cleanup, effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh"
 import { Dialog, Input } from "nsh/base"
 import { Icon, IconButton } from "./Icons"
@@ -166,7 +167,8 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
   const options = (): Choice[] => [
     { id: "search", label: "搜索会话和命令    ⌘K" },
     { id: "new", label: "新建会话    ⌘N", disabled: !c.base() || locked() },
-    { id: "context", label: "技能与提示词", disabled: !c.owner() || locked() },
+    ...(loopback(c.base()) ? [{ id: "local", label: "新建本机快速对话", disabled: locked() }] : []),
+    { id: "context", label: "技能与提示词", disabled: c.localText() || !c.owner() || locked() },
     { id: "projects", label: "项目与工作区", disabled: !c.base() || locked() },
     ...(c.owner() && c.features().includes(roomFeature) ? [{ id: "discussions", label: "讨论组" }] : []),
     {
@@ -174,12 +176,12 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
       label: p.split ? "收起分屏" : "分屏对话",
       disabled: windowSize().width < 900 || !c.base() || locked(),
     },
-    { id: "side", label: "侧聊", disabled: !active() || !c.features().includes("session_side_chat") },
-    { id: "files", label: "工作区文件", disabled: !active() },
-    { id: "review", label: "审查更改", disabled: !active() },
-    { id: "actors", label: "子代理", disabled: !active() },
-    { id: "workflows", label: "工作流", disabled: !active() },
-    { id: "browser", label: "浏览器", disabled: !active() },
+    { id: "side", label: "侧聊", disabled: c.localText() || !active() || !c.features().includes("session_side_chat") },
+    { id: "files", label: "工作区文件", disabled: c.localText() || !active() },
+    { id: "review", label: "审查更改", disabled: c.localText() || !active() },
+    { id: "actors", label: "子代理", disabled: c.localText() || !active() },
+    { id: "workflows", label: "工作流", disabled: c.localText() || !active() },
+    { id: "browser", label: "浏览器", disabled: c.localText() || !active() },
     { id: "reload", label: "重新载入会话", disabled: !active() || locked() },
     { id: "md", label: "导出 Markdown", disabled: !active() || exporting() || c.loading() || c.running() },
     { id: "pdf", label: "导出 PDF", disabled: !active() || exporting() || c.loading() || c.running() },
@@ -212,6 +214,9 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     switch (key) {
       case "search":
         search.set(true)
+        break
+      case "local":
+        c.startLocalChat()
         break
       case "new":
         c.select("")

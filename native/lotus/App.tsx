@@ -92,7 +92,7 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
         <IconButton
           id="second-inspector"
           label="打开分屏工作台"
-          disabled={!c.selected() || c.selected() === p.primary.selected()}
+          disabled={c.localText() || !c.selected() || c.selected() === p.primary.selected()}
           icon="right"
           onPress={() => c.inspect()}
         />
@@ -179,9 +179,11 @@ function Chat(props: {
             <IconButton id="toggle-nav" label="打开侧栏" icon="panel" onPress={toggle} />
           </If>
           <Text testID="chat-title" class="min-w-0 flex-1 truncate text-base font-semibold text-foreground">
-            {c.info()?.title || c.list().find((s) => s.id === c.selected())?.title || tr("new_session_c57c30bc")}
+            {c.info()?.title ||
+              c.list().find((s) => s.id === c.selected())?.title ||
+              (c.localText() ? "新建本机快速对话" : tr("new_session_c57c30bc"))}
           </Text>
-          <If when={desktop() && !!c.base() && c.panel() !== "session" && !split()}>
+          <If when={desktop() && !!c.base() && !c.localText() && c.panel() !== "session" && !split()}>
             <WorkspaceHeader chat={c} />
           </If>
           <If when={desktop() && !split()}>
@@ -196,7 +198,7 @@ function Chat(props: {
             />
           </If>
           <If
-            when={docked() && !!c.selected() && !!c.base()}
+            when={docked() && !!c.selected() && !!c.base() && !c.localText()}
             else={
               <IconButton
                 id="show-settings"
@@ -208,12 +210,13 @@ function Chat(props: {
           >
             <EnvironmentMenu chat={c} />
           </If>
-          <If when={desktop() && !!c.selected() && c.panel() !== "session" && !split()}>
+          <If when={desktop() && !!c.selected() && !c.localText() && c.panel() !== "session" && !split()}>
             <IconButton id="actors" label="子代理" icon="cpu" onPress={() => c.inspect("actors")} />
           </If>
           <Commands chat={c} split={split()} toggleSplit={toggleSplit} />
           <IconButton
             id="inspector"
+            disabled={c.localText()}
             label={tr("inspector_fc48a7f2")}
             icon="right"
             onPress={() => c.openPanel("session")}

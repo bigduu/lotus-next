@@ -1,3 +1,4 @@
+import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
 import { signIn, signOut, type SignIn } from "./Transport"
 import { imageDraft, type Attachment } from "./attachments"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
@@ -154,12 +155,18 @@ export function createConversation(auxiliary = false) {
     defaultsRead = 0,
     destroyed = false,
     themeRevision = 0
-  const draftKey = (sid = selected()) => base() + "\0" + (sid || "\0" + JSON.stringify([projectId(), workspacePath()]))
+  const quickDraft = signal(false)
+  const localText = () => quickDraft() || info()?.localText === true || (isLocalTextChatId(selected()) && !info())
+  const draftKey = (sid = selected()) =>
+    base() + "\0" + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
   const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
   const target = (): Connection => ({ base: base(), session: selected() })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
+  let closeLocal: (() => void) | undefined
   const clearStream = () => {
+    closeLocal?.()
+    closeLocal = undefined
     closeStream?.()
     closeStream = undefined
     clearTimeout(settleTimer)
@@ -216,12 +223,65 @@ export function createConversation(auxiliary = false) {
     try {
       const value = await api.history(target())
       if (valid(g) && seq === historyRead) {
-        lines.update((state) => applyMessageHistory(state, value, revision))
+        lines.update((state) => {
+          const merged = applyMessageHistory(state, value, revision)
+          // A local turn's final answer has a server-assigned ID. Replace the
+          // live prefix in the same commit as the completed history read.
+          return localText() && (!running() || value.messages.at(-1)?.role === "assistant")
+            ? { ...merged, live: [] }
+            : merged
+        })
         truncated.set(lines().window ? !!lines().window?.before : value.truncated)
       }
     } catch (e) {
       if (valid(g) && seq === historyRead) notice.set(messageOf(e))
     }
+  }
+  function updateLocal(g: number, ref: Connection, value: SessionSnapshot) {
+    clearTimeout(settleTimer)
+    const previous = running()
+    online.set(true)
+    running.set(value.running)
+    if (!value.running) {
+      closeLocal?.()
+      closeLocal = undefined
+      runId.set(null)
+      if (previous || lines().live.length) {
+        void refreshHistory(g)
+        void refreshList()
+      }
+      if (value.lastRunStatus === "error") notice.set("快速对话运行出错，请检查模型后再试")
+      if (value.lastRunStatus === "cancelled") notice.set("已停止生成")
+      return
+    }
+    if (!loopback(ref.base) || !isLocalTextChatId(ref.session)) {
+      // Remote clients can read the durable history, but must not establish
+      // a local replay stream or attempt to cancel the host's turn.
+      settleTimer = setTimeout(() => {
+        if (valid(g)) void refreshInfo(g)
+      }, 5000)
+      return
+    }
+    if (closeLocal) return
+    closeLocal = observeLocalTurn(ref, runId(), {
+      started(run) {
+        if (valid(g)) runId.set(run)
+      },
+      text(row) {
+        if (valid(g)) lines.update((s) => ({ ...s, live: [row] }))
+      },
+      end(reason) {
+        if (!valid(g)) return
+        closeLocal = undefined
+        runId.set(null)
+        settleTimer = setTimeout(
+          () => {
+            if (valid(g)) void refreshInfo(g)
+          },
+          reason === "retry" ? 1000 : 50,
+        )
+      },
+    })
   }
   async function refreshInfo(g: number, afterTerminal = false, attempt = 0) {
     const seq = ++infoRead,
@@ -236,6 +296,15 @@ export function createConversation(auxiliary = false) {
           items.map((item) => (item.id === ref.session ? { ...item, is_running: value.running } : item)),
         )
       }
+      if (value.localText) {
+        closeStream?.()
+        closeStream = undefined
+        if (panel() === "session") panel.set(null)
+        return updateLocal(g, ref, value)
+      }
+      // An older Actor can happen to use a local-looking ID. Route the
+      // actual transport from the authoritative session detail.
+      if (!closeStream && isLocalTextChatId(ref.session)) watchOrdinary(g)
       if (afterTerminal && value.running && attempt < 4) {
         clearTimeout(settleTimer)
         settleTimer = setTimeout(
@@ -258,6 +327,15 @@ export function createConversation(auxiliary = false) {
       if (valid(g) && seq === infoRead) {
         info.set(null)
         notice.set(messageOf(e))
+        if (isLocalTextChatId(ref.session) && running() && attempt < 3) {
+          clearTimeout(settleTimer)
+          settleTimer = setTimeout(
+            () => {
+              if (valid(g) && infoRead === seq) void refreshInfo(g, false, attempt + 1)
+            },
+            1000 * (attempt + 1),
+          )
+        }
       }
     }
   }
@@ -277,11 +355,20 @@ export function createConversation(auxiliary = false) {
     }
   }
   function inspect(tab: InspectorTab = "details") {
+    if (localText()) {
+      panel.set(null)
+      notice.set("快速对话仅支持纯文字")
+      return
+    }
     inspectorTab.set(tab)
     panel.set("session")
     if (tab === "details") void refreshTasks()
   }
   function openPanel(value: "settings" | "session") {
+    if (value === "session" && localText()) {
+      notice.set("快速对话仅支持纯文字")
+      return
+    }
     panel.set(panel() === value ? null : value)
     if (panel() === "session") inspect()
   }
@@ -315,12 +402,13 @@ export function createConversation(auxiliary = false) {
       void refreshList()
     }
   }
-  function enter(sid: string, project = "", path = "") {
+  function enter(sid: string, project = "", path = "", quick = false) {
     clearStream()
     const g = ++generation
     batch(() => {
       contextOpen.set(false)
       showAutomation.set(false)
+      quickDraft.set(!sid && quick)
       selected.set(sid)
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
@@ -352,10 +440,17 @@ export function createConversation(auxiliary = false) {
       draftModel.set(saved && (pickedModel || started) ? saved.model : defaultModel)
       draftPermission.set(saved ? inheritedPermission(saved.permission, started, pickedPermission) : defaultPermission)
       draftEffort.set(saved && (pickedEffort || started) ? saved.effort : defaultEffort)
-      draftUltra.set(saved && (pickedEffort || started) ? saved.ultra : defaultUltra)
+      draftUltra.set(!quick && (saved && (pickedEffort || started) ? saved.ultra : defaultUltra))
     })
     if (base() && !auxiliary) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
     if (!sid) return
+    if (!isLocalTextChatId(sid)) watchOrdinary(g)
+    void Promise.all([refreshHistory(g), refreshInfo(g)]).finally(() => {
+      if (valid(g)) loading.set(false)
+    })
+    if (panel() === "session") void refreshTasks()
+  }
+  function watchOrdinary(g: number) {
     closeStream = api.watchMessages(target(), {
       event(event) {
         if (!valid(g)) return
@@ -409,10 +504,6 @@ export function createConversation(auxiliary = false) {
         }
       },
     })
-    void Promise.all([refreshHistory(g), refreshInfo(g)]).finally(() => {
-      if (valid(g)) loading.set(false)
-    })
-    if (panel() === "session") void refreshTasks()
   }
   function reloadSession(sid: string, cleared = false) {
     peer()?.reloadSession(sid, cleared)
@@ -448,9 +539,15 @@ export function createConversation(auxiliary = false) {
   }
   function setWorkspace(project: string, path: string) {
     if (busy() || connecting() || !base()) return
-    if (!selected() && project === projectId() && path === workspacePath()) return
+    if (!selected() && !quickDraft() && project === projectId() && path === workspacePath()) return
     remember()
     enter("", project, path)
+  }
+  function startLocalChat() {
+    if (busy() || connecting() || !loopback(base()) || quickDraft()) return
+    remember()
+    panel.set(null)
+    enter("", "", "", true)
   }
   function select(sid: string) {
     if (!sid) return setWorkspace("", "")
@@ -630,6 +727,13 @@ export function createConversation(auxiliary = false) {
     Boolean(
       base() &&
         !routingStale() &&
+        (!localText() ||
+          (loopback(base()) &&
+            !draft().trimStart().startsWith("/") &&
+            !images.items().length &&
+            !prompt() &&
+            !skillIds().length &&
+            (selected() || draftModel()))) &&
         (draft().trim() || images.items().length) &&
         !images.loading() &&
         !busy() &&
@@ -640,6 +744,10 @@ export function createConversation(auxiliary = false) {
   async function send() {
     if (busy() || connecting() || running() || routingStale()) return
     const input = draft().trim()
+    if (localText() && !canSend()) {
+      notice.set("本机快速对话仅支持纯文字，请确认所选模型和连接")
+      return
+    }
     if (!selected() && /^\/goal(?:\s|$)/i.test(input)) {
       if (images.loading() || images.items().length || skillIds().length || prompt()) {
         notice.set("运行命令前请移除图片、技能或提示词")
@@ -726,10 +834,11 @@ export function createConversation(auxiliary = false) {
       images: images.items(),
       skillIds: skillIds(),
       prompt: prompt(),
-      permission: draftPermission(),
-      inheritPermission,
+      localText: localText(),
+      permission: localText() ? ("default" as const) : draftPermission(),
+      inheritPermission: !localText() && inheritPermission,
       effort: draftEffort(),
-      ultra: draftUltra(),
+      ultra: !localText() && draftUltra(),
     }
     const sig = JSON.stringify([
         text,
@@ -753,6 +862,7 @@ export function createConversation(auxiliary = false) {
       prompt.set("")
       if (!oldSid) enter(receipt.session)
       else closeStream?.resumeActivity()
+      if (options.localText && !receipt.local) notice.set("服务未启用快速对话，本次使用普通会话。")
       const g = generation
       void refreshHistory(g)
       // An accepted input is not authority to resume a whole session.
@@ -773,10 +883,10 @@ export function createConversation(auxiliary = false) {
   async function stop() {
     const g = generation,
       ref = target()
-    if (busy() || connecting() || !selected() || !running()) return
+    if (busy() || connecting() || !selected() || !running() || (localText() && !loopback(base()))) return
     busy.set(true)
     try {
-      const id = runId() ?? (await api.activeRun(ref))
+      const id = runId() ?? (localText() ? null : await api.activeRun(ref))
       if (!id) throw new Error("没有可确认的活动运行")
       await api.stop(ref, id)
       if (valid(g)) {
@@ -914,6 +1024,8 @@ export function createConversation(auxiliary = false) {
       .catch(() => {})
   return {
     preferences,
+    localText,
+    startLocalChat,
     routingStale,
     invalidateRouting,
     restoreRouting,

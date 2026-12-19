@@ -331,7 +331,7 @@ export function Transcript(props: { chat: InteractiveConversation }) {
         <ResumeTurn chat={c} />
         <Each
           of={
-            c.base() && c.selected() && c.info()
+            c.base() && c.selected() && c.info() && !c.info()?.localText
               ? [JSON.stringify([c.base(), c.selected(), (c.info() as { birth?: string })?.birth])]
               : []
           }
