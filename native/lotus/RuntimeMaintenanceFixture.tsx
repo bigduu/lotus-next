@@ -1,7 +1,7 @@
 import { mount, signal, Text, View, Scroll } from "nsh"
 import { createConversation } from "./conversation"
 import { RuntimeSettings } from "./RuntimeSettings"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 function Fixture() {
   const chat = createConversation()
   const writing = signal(false)

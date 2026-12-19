@@ -1,13 +1,10 @@
+import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
 import { initialization, initializeScope } from "./ProjectScope"
 import { boardView, priorities, ProjectBoard } from "./ProjectBoard"
 import { ProjectSprints, projectSprintClient } from "./ProjectSprints"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import { approval, reviewable, type RequestDecision } from "./ProjectReview"
 import { Text, View, signal, computed, cleanup, untracked } from "nsh"
-import { Input } from "nsh/base"
-import { SelectField } from "./SelectField"
-import { Button, Modal } from "./ui"
-import { settingsCard, settingsField } from "./settingsStyle"
 import {
   projectError,
   supervisorId,
@@ -27,7 +24,6 @@ import {
   type RunPlan,
 } from "./ProjectTickets"
 
-const card = settingsCard + " gap-3 p-4"
 const muted = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
 interface Props {
@@ -307,11 +303,11 @@ export function ProjectWork(props: Props) {
         <Text class={muted}>正在读取…</Text>
       </If>
       <If when={!!notice()}>
-        <View class={card}>
+        <Card>
           <Text testID="work-status" class={muted}>
             {notice()}
           </Text>
-        </View>
+        </Card>
       </If>
       <If when={!!error()}>
         <Text testID="work-error" class="text-sm text-destructive">
@@ -360,7 +356,7 @@ export function ProjectWork(props: Props) {
             error.set("")
           }}
         />
-        <View class={card}>
+        <Card>
           <Text class={title}>{row()?.contract.title}</Text>
           <Text class={muted}>{row()?.contract.objective}</Text>
           <If when={!!row()?.blocked?.reason}>
@@ -390,9 +386,9 @@ export function ProjectWork(props: Props) {
               </Each>
             </View>
           </If>
-        </View>
+        </Card>
         <If when={!!view()}>
-          <View class={card}>
+          <Card>
             <Text class={title}>执行记录</Text>
             <Each of={view()?.assignments ?? []} key={(a) => a.id}>
               {(a) => <Text class={muted}>{a().state + " · " + (a().runtime?.session_id || a().id)}</Text>}
@@ -467,7 +463,7 @@ export function ProjectWork(props: Props) {
             <If when={!view()?.assignments.length && !view()?.requests.length && !view()?.submissions.length}>
               <Text class={muted}>暂无分配、请求或提交</Text>
             </If>
-          </View>
+          </Card>
         </If>
       </If>
       <If when={!!page() && !selected() && sprintMode()}>
@@ -537,8 +533,7 @@ export function ProjectWork(props: Props) {
               </Text>
             }
           >
-            <Input
-              class={settingsField}
+            <TextField
               testID="work-answer"
               accessibilityLabel="答复"
               placeholder="输入答复"
@@ -577,8 +572,7 @@ export function ProjectWork(props: Props) {
                 ?.evidence.join("\n")}
             </Text>
             <If when={action() === "reject"}>
-              <Input
-                class={settingsField}
+              <TextField
                 testID="work-feedback"
                 accessibilityLabel="退回原因"
                 placeholder="请输入退回原因，最多 512 个字符"
@@ -614,11 +608,10 @@ export function ProjectWork(props: Props) {
             </If>
           </If>
           <If when={action() === "pause" || action() === "resolve_draft_questions"}>
-            <Input
+            <TextField
               testID="work-reason"
               accessibilityLabel="说明"
               placeholder={action() === "pause" ? "请输入暂停原因" : "答复草稿中的问题"}
-              class={settingsField}
               value={draft()}
               onChange={(e) => draft.set(e.value)}
             />
@@ -700,7 +693,7 @@ function Supervisor(props: Props) {
         }),
   )
   return (
-    <View class={card}>
+    <Card>
       <If when={!!approvals()?.length}>
         <Text class={title}>待确认的会话</Text>
         <Each of={approvals() ?? []} key={(item) => item.session_id}>
@@ -742,6 +735,6 @@ function Supervisor(props: Props) {
         <Text class={muted}>{"待答复 " + stats()?.open_questions + " · 待审批 " + stats()?.open_approvals}</Text>
         <Text class={muted}>{scope()?.dispatch_enabled ? "已启用调度" : "调度已关闭"}</Text>
       </If>
-    </View>
+    </Card>
   )
 }

@@ -1,3 +1,4 @@
+import { Button, Card } from "../lotus-kit"
 import { cleanup, signal, View, Text, openUrl } from "nsh"
 import {
   parsePolicy,
@@ -10,8 +11,6 @@ import {
 import { parseNpmSource, sameNpmSource } from "../../src/services/plugin/npmSource"
 import { parseState, type MiniLMState } from "../../src/services/plugin/localModelValidation"
 import { text } from "./preferences"
-import { Button } from "./ui"
-import { settingsCard } from "./settingsStyle"
 import { get, loadCatalog } from "./CatalogService"
 import { post, same, type Action, type Field, type Values } from "./CatalogActions"
 import { ensure, unconfirmed, conflict } from "./ProviderAPI"
@@ -231,7 +230,7 @@ export function CatalogAdmin(props: { base: string; busy: boolean; choose: (acti
         <Text class="text-sm text-destructive">{error()}</Text>
       </If>
       <If when={!!policy()}>
-        <View class={settingsCard + " gap-3 p-4"}>
+        <Card>
           <Text class="text-sm font-semibold text-foreground">
             {text(policy()?.publisher_mode === "explicit" ? "plugin_publishers_explicit" : "plugin_publishers_follow")}
           </Text>
@@ -305,10 +304,10 @@ export function CatalogAdmin(props: { base: string; busy: boolean; choose: (acti
               </View>
             )}
           </Each>
-        </View>
+        </Card>
       </If>
       <If when={!!model()}>
-        <View class={settingsCard + " gap-2 p-4"}>
+        <Card gap={2}>
           <Text class="text-sm font-semibold text-foreground">{text("model_minilm_title")}</Text>
           <Text class="text-xs text-muted-foreground">{text("model_minilm_description")}</Text>
           <Text testID="model-summary" class="text-sm text-foreground">
@@ -345,7 +344,7 @@ export function CatalogAdmin(props: { base: string; busy: boolean; choose: (acti
               }}
             />
           </View>
-        </View>
+        </Card>
       </If>
     </View>
   )

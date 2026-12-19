@@ -1,15 +1,17 @@
 import { Text, View, token } from "nsh"
 import { Icon, type Glyph } from "./Glyph"
-import { focusRing } from "./theme"
+import { focusRing } from "./tokens"
 
-export function Segments(props: {
+export interface SegmentsProps {
   id: string
   value: string
   compact?: boolean
   disabled?: boolean
-  options: { value: string; label: string; icon?: Glyph }[]
+  options: readonly { value: string; label: string; icon?: Glyph }[]
   change: (value: string) => void
-}) {
+}
+
+export function Segments(props: SegmentsProps) {
   return (
     <View
       role="radiogroup"

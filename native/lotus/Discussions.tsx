@@ -1,10 +1,6 @@
+import { Button, Card, Icon, IconButton, Menu, Modal, SelectField, TextField, type Choice } from "../lotus-kit"
 import { Text, Scroll, View, signal, computed, cleanup, untracked, windowSize, type ScrollRef } from "nsh"
-import { Input } from "nsh/base"
 import { text } from "./preferences"
-import { IconButton, Icon } from "./Icons"
-import { Button, Menu, Modal, type Choice } from "./ui"
-import { SelectField } from "./SelectField"
-import { settingsCard, settingsField } from "./settingsStyle"
 import { DiscussionDialog, type DialogChoice } from "./DiscussionDialog"
 import {
   discussionService,
@@ -408,10 +404,9 @@ function Rooms(props: { chat: Host }) {
           }
         >
           <View class="w-[244px] gap-3 border-r border-border bg-sidebar px-3 py-4">
-            <Input
+            <TextField
               testID="discussion-search"
               accessibilityLabel="搜索讨论组"
-              class={settingsField}
               placeholder="搜索讨论组"
               value={q()}
               onChange={(e) => q.set(e.value)}
@@ -559,7 +554,7 @@ function Rooms(props: { chat: Host }) {
                     {(m) => {
                       const link = () => active()?.local_members.find((l) => l.member_id === m().id)
                       return (
-                        <View class={settingsCard + " gap-2 p-4"}>
+                        <Card gap={2}>
                           <Text class="text-sm font-medium text-foreground">
                             {m().name + (m().guest_kind ? " · 来宾" : link()?.auto_participate ? " · 自动参与" : "")}
                           </Text>
@@ -609,7 +604,7 @@ function Rooms(props: { chat: Host }) {
                               />
                             </If>
                           </View>
-                        </View>
+                        </Card>
                       )
                     }}
                   </Each>
@@ -686,7 +681,7 @@ function Rooms(props: { chat: Host }) {
                       </Each>
                     </View>
                   </If>
-                  <Input
+                  <TextField
                     testID="room-body"
                     multiline
                     readonly={blocked() || !confirmed()}
@@ -694,7 +689,8 @@ function Rooms(props: { chat: Host }) {
                     placeholder="发送消息，使用下方 @ 选择成员"
                     value={draft().text}
                     onChange={(e) => updateDraft({ ...draft(), text: e.value, pending: undefined })}
-                    class="h-16 text-sm text-foreground"
+                    variant="plain"
+                    class="h-16"
                   />
                   <View class={control}>
                     <SelectField

@@ -1,3 +1,4 @@
+import { hint, Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
 import { loopback } from "./LocalChat"
 import { ContextChips, DraftOptions } from "./DraftContext"
 import { createComposerSuggestions, ComposerSuggestions } from "./ComposerSuggestions"
@@ -7,10 +8,7 @@ import { fileLimit } from "./attachments"
 import { createDraftCompletion } from "./draftCompletion"
 import { text as tr } from "./preferences"
 import { Text, View, effect, signal, windowSize } from "nsh"
-import { Input } from "nsh/base"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
-import { Icon, IconButton } from "./Icons"
-import { Menu, Modal, hint } from "./ui"
 import type { Conversation } from "./conversation"
 import { ModelEffortPicker } from "./ModelEffortPicker"
 
@@ -134,7 +132,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           <DraftOptions chat={c} close={() => c.contextOpen.set(false)} />
         </If>
         <ComposerSuggestions model={suggestions} />
-        <Input
+        <TextField
           testID="message-input"
           pasteMaxSize={fileLimit}
           onPaste={(e) => {
@@ -161,11 +159,8 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           disabled={readOnly() || !c.base() || c.busy() || c.connecting()}
           onChange={(e) => c.draft.set(e.value)}
           onSubmit={suggestions.submit}
-          class={
-            props.welcome
-              ? "h-[59px] w-full px-2 pt-2 text-base text-foreground"
-              : "h-11 w-full px-2 pt-2 text-base text-foreground"
-          }
+          variant="plain"
+          class={props.welcome ? "h-[59px] w-full px-2 pt-2 text-base" : "h-11 w-full px-2 pt-2 text-base"}
         />
         <If when={!!completion.suffix() && !suggestions.open()}>
           <View
@@ -244,6 +239,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           <If when={!props.welcome && !mode() && windowSize().width > 500}>
             <IconButton
               id="tasks"
+              placement="top"
               label="目标与循环"
               icon="target"
               disabled={!c.automation() || c.connecting()}

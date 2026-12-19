@@ -1,10 +1,10 @@
+import { Button } from "../lotus-kit"
 import { Text, View, Clipboard, signal, cleanup } from "nsh"
 import { parseJianduSetup, parseNovaAppSetup } from "../../src/services/plugin/setupValidation"
 import { ensure, conflict, unconfirmed } from "./ProviderAPI"
 import { get, loadCatalog, pathId } from "./CatalogService"
 import { post, same, type Action, type Context } from "./CatalogActions"
 import { versionPattern } from "./CatalogPlugins"
-import { Button } from "./ui"
 
 type Report = { message: string; actions: Action[] }
 const jiandu = async (base: string) => parseJianduSetup(await get(base, "plugins/jiandu/setup"))

@@ -1,9 +1,7 @@
+import { Button, Modal, TextField } from "../lotus-kit"
 import { cleanup, signal, Text, View } from "nsh"
 import { pendingImports as pending } from "./PendingImports"
-import { Input } from "nsh/base"
 import { sendRequest } from "./BambooSession"
-import { Button, Modal } from "./ui"
-import { settingsField } from "./settingsStyle"
 import { CatalogDialog } from "./CatalogDialog"
 import type { Action, Values, Field } from "./CatalogActions"
 import { SettingError, ensure } from "./ProviderAPI"
@@ -335,12 +333,11 @@ export function RuntimeImport(props: {
           <Text class="text-sm text-muted-foreground">
             将分享码和口令发往当前 Bamboo 以查看冲突。确认导入前不会写入配置。
           </Text>
-          <Input
+          <TextField
             testID="runtime-share"
             accessibilityLabel="分享码"
             masked
             readonly={busy()}
-            class={settingsField}
             placeholder="BAMBOO-SHARE:1:…"
             value={code()}
             onChange={(e) => {
@@ -348,12 +345,11 @@ export function RuntimeImport(props: {
               props.onDirty?.(!!(code() || pass()))
             }}
           />
-          <Input
+          <TextField
             testID="runtime-pass"
             accessibilityLabel="分享口令"
             masked
             readonly={busy()}
-            class={settingsField}
             placeholder="加密口令（如有）"
             value={pass()}
             onChange={(e) => {

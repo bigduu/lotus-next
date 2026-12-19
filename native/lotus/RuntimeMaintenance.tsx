@@ -1,12 +1,11 @@
+import { Button, Card, Modal } from "../lotus-kit"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { cleanup, signal, Text, View } from "nsh"
 import type { Conversation } from "./conversation"
 import { changeHistory, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
 import { readSession } from "./BambooSession"
 import { checkOwner } from "./settingsCatalog"
-import { Button, Modal } from "./ui"
 import { text } from "./preferences"
-import { settingsCard } from "./settingsStyle"
 
 export type MaintenanceHost = {
   base: string
@@ -110,7 +109,7 @@ export function CurrentSession(props: MaintenanceHost & { chat: Conversation }) 
     }
   }
   return (
-    <View class={settingsCard + " gap-2 p-4"}>
+    <Card gap={2}>
       <Text class="text-sm font-medium text-foreground">{text("session_maintenance_6ce8056e")}</Text>
       <If
         when={!!chat.selected()}
@@ -165,6 +164,6 @@ export function CurrentSession(props: MaintenanceHost & { chat: Conversation }) 
           disabled={locked() || !sameTarget(review(), target())}
         />
       </If>
-    </View>
+    </Card>
   )
 }

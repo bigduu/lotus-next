@@ -1,11 +1,8 @@
+import { Button, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { Text, View, signal, computed, cleanup, untracked } from "nsh"
-import { Input } from "nsh/base"
 import { summaryDiff } from "../../src/solid/workbench/inspector/summaryDiff"
 import type { CompactionHistory } from "../../src/services/chat/compactionProtocol"
 import { text } from "./preferences"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
-import { IconButton } from "./Icons"
 import { inspectorError, type HistoryAction, type InspectorClient, type InspectorHost } from "./InspectorService"
 
 const muted = "text-xs text-muted-foreground",
@@ -489,14 +486,14 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
           confirm={() => void submit()}
         >
           <If when={pending()?.action === "edit"}>
-            <Input
+            <TextField
               testID="summary-editor"
               accessibilityLabel="摘要内容"
-              multiline
+              variant="textarea"
               readonly={busy() || !!error()}
               value={draft()}
               onChange={(e) => draft.set(e.value)}
-              class="h-36 rounded-xl border border-input p-3 text-sm text-foreground"
+              class="h-36"
             />
             <If when={!!error()}>
               <Text class="text-sm text-destructive">{error()}</Text>

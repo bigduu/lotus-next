@@ -1,7 +1,5 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, computed, signal, View, Text } from "nsh"
-import { Input } from "nsh/base"
-import { SelectField } from "./SelectField"
-import { Button, Modal } from "./ui"
 import type { Conversation } from "./conversation"
 import {
   normalizeLabel,
@@ -139,9 +137,10 @@ export function PlacementDialog(props: {
           onChange={(v) => choice.set(v)}
         />
         <If when={choice() === "new"}>
-          <Input
+          <TextField
             testID="placement-name"
-            class="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground"
+            variant="compact"
+            class="w-full"
             accessibilityLabel={label + "名称"}
             placeholder="输入名称，最多 80 个字符"
             value={draft()}

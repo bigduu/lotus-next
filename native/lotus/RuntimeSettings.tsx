@@ -1,3 +1,4 @@
+import { Button, Card, Modal, SelectField, TextField, Toggle } from "../lotus-kit"
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
 import { pendingImports } from "./PendingImports"
 import { RuntimeExport } from "./RuntimeExport"
@@ -13,7 +14,6 @@ import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
 import { CatalogDialog } from "./CatalogDialog"
 import type { Values } from "./CatalogActions"
 import { RuntimeImport } from "./RuntimeImport"
-import { settingsCard, settingsField } from "./settingsStyle"
 import {
   appInfo,
   Notifications,
@@ -27,11 +27,7 @@ import {
   Text,
   View,
 } from "nsh"
-import { Input, Switch } from "nsh/base"
-import { SelectField } from "./SelectField"
-import { Button, Modal } from "./ui"
 import { contextConfirmed, runtimeService, strategies, type Line, type Snapshot } from "./RuntimeService"
-import { focusRing } from "./theme"
 
 interface Props {
   chat?: Conversation
@@ -101,7 +97,7 @@ function LocalNotifications() {
   }
   untracked(() => void inspect())
   return (
-    <View class={settingsCard + " gap-2 p-4"}>
+    <Card gap={2}>
       <View class="flex-row items-center gap-2">
         <View class="min-w-0 flex-1 gap-1">
           <Text class="text-sm font-medium text-foreground">本机通知</Text>
@@ -130,28 +126,7 @@ function LocalNotifications() {
       <If when={message()}>
         <Text class="text-xs text-muted-foreground">{message()}</Text>
       </If>
-    </View>
-  )
-}
-
-function Toggle(props: {
-  id: string
-  label: string
-  value: boolean
-  disabled: boolean
-  change: (value: boolean) => void
-}) {
-  return (
-    <Switch
-      testID={props.id}
-      accessibilityLabel={props.label}
-      checked={props.value}
-      disabled={props.disabled}
-      trackClass="h-5 w-9 justify-center rounded-full bg-input p-0.5 checked:bg-primary disabled:opacity-50"
-      thumbClass="size-4 rounded-full bg-background checked:translate-x-4"
-      focusStyle={focusRing()}
-      onChange={(e) => props.change(e.checked)}
-    />
+    </Card>
   )
 }
 
@@ -512,7 +487,7 @@ function Remote(props: Props) {
         />
       </If>
       <View class={compact() ? "gap-2" : "flex-row items-center gap-2"}>
-        <Input
+        <TextField
           testID="runtime-query"
           accessibilityLabel="搜索当前设置"
           placeholder={tab === "metrics" ? "搜索模型、会话或日期" : "搜索当前设置"}
@@ -521,11 +496,7 @@ function Remote(props: Props) {
             query.set(e.value)
             page.set(1)
           }}
-          class={
-            compact()
-              ? "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
-              : "h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
-          }
+          variant={compact() ? "compact" : "inline"}
         />
         <SelectField
           id="runtime-filter"
@@ -601,7 +572,7 @@ function Remote(props: Props) {
       </If>
       <Each of={Array.from(new Set(visible().map((r) => r.kind)))} key={(kind) => kind}>
         {(kind) => (
-          <View class={settingsCard + " gap-2 p-4"}>
+          <Card gap={2}>
             <Text class="text-xs font-medium text-muted-foreground">{kind()}</Text>
             <Each of={visible().filter((r) => r.kind === kind())} key={(r) => r.id}>
               {(row) => (
@@ -686,7 +657,7 @@ function Remote(props: Props) {
                 </View>
               )}
             </Each>
-          </View>
+          </Card>
         )}
       </Each>
       <If when={!showDashboard() && matching().length > visible().length}>
@@ -735,14 +706,13 @@ function Remote(props: Props) {
                 </Text>
               }
             >
-              <Input
+              <TextField
                 testID="runtime-name"
                 readonly={busy()}
                 accessibilityLabel="名称"
                 placeholder="变量名，例如 APP_MODE"
                 value={name()}
                 onChange={(e) => name.set(e.value)}
-                class={settingsField}
               />
             </If>
             <If when={dialog() === "setting"}>
@@ -755,14 +725,13 @@ function Remote(props: Props) {
               </Text>
             </If>
             <If when={dialog() === "number"}>
-              <Input
+              <TextField
                 testID="runtime-number"
                 readonly={busy()}
                 accessibilityLabel={name()}
                 placeholder={active()?.kind === "子代理" ? "留空恢复默认值" : "输入整数"}
                 value={value()}
                 onChange={(e) => value.set(e.value)}
-                class={settingsField}
               />
             </If>
             <If when={dialog() === "add"}>
@@ -779,7 +748,7 @@ function Remote(props: Props) {
               />
             </If>
             <If when={dialog() === "add" || dialog() === "replace"}>
-              <Input
+              <TextField
                 testID="runtime-value"
                 readonly={busy()}
                 accessibilityLabel="新的变量值"
@@ -787,7 +756,6 @@ function Remote(props: Props) {
                 masked
                 value={value()}
                 onChange={(e) => value.set(e.value)}
-                class={settingsField}
               />
               <Text class="text-xs text-muted-foreground">
                 {secret() ? "密钥只写入当前 Bamboo。" : "普通变量按明文保存，请勿输入凭据。"}
@@ -811,7 +779,7 @@ export function RuntimeSettings(props: Props) {
         <LocalNotifications />
       </If>
       <If when={props.tab === "system"}>
-        <View class={settingsCard + " gap-2 p-4"}>
+        <Card gap={2}>
           <Text class="text-sm font-medium text-foreground">本机</Text>
           <Text class="text-sm text-muted-foreground">
             {(platform.os === "macos" ? "macOS" : platform.os) +
@@ -827,7 +795,7 @@ export function RuntimeSettings(props: Props) {
               " × " +
               windowSize().height}
           </Text>
-        </View>
+        </Card>
       </If>
       <If
         when={!!props.base && props.owner}

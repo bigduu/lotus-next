@@ -1,9 +1,8 @@
 import { Scroll, Text, View, computed, signal, token, type JSX } from "nsh"
-import { Plot, Area, Line, Grid, PlotAxis } from "nsh/base/plot"
+import { Button, hint, TrendChart, typography, type TrendPoint } from "../lotus-kit"
 import { text } from "./preferences"
-import { Button, hint } from "./ui"
 
-export const muted = "text-xs text-muted-foreground"
+export const muted = typography.muted
 export const colors = ["#2a78d6", "#1baf7a", "#8a5cd8"]
 export const exact = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—")
 export const percent = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(1) + "%" : "—")
@@ -22,43 +21,38 @@ export function Panel(p: { title: string; available: boolean; empty?: string; ch
     </View>
   )
 }
-type Point = { label: string; values: number[] }
 export function Trend(p: {
   id: string
   title: string
   columns: string[]
-  points: Point[] | null
+  points: TrendPoint[] | null
   empty: string
   memory?: boolean
 }) {
   const table = signal(false),
     hover = signal(0)
   const rows = () => p.points ?? []
-  const series = () => (p.memory ? 3 : 2)
-  const plottable = computed(() =>
-    rows().every((r) => r.values.slice(0, series()).every((v) => Number.isFinite(v) && v >= 0)),
+  const series = computed(() =>
+    colors.slice(0, p.memory ? 3 : 2).map((color, i) => ({
+      color,
+      fill: !p.memory || i === 0 ? color + "1a" : undefined,
+    })),
   )
-  const top = computed(() => {
-    const max = rows().reduce((sum, r) => Math.max(sum, ...r.values.slice(0, series())), 0)
-    if (!max || !Number.isFinite(max)) return 1
-    const power = 10 ** Math.floor(Math.log10(max))
-    return power * ([1, 2, 5, 10].find((n) => n * power >= max) ?? 10)
-  })
-  const ticks = () => [0, top() / 2, top()]
-  const values = (r?: Point) => (r ? p.columns.map((title, i) => title + " " + exact(r.values[i])).join("   ·   ") : "")
+  const plottable = computed(() =>
+    rows().every((r) => series().every((_, i) => Number.isFinite(r.values[i]) && r.values[i] >= 0)),
+  )
+  const values = (r?: TrendPoint) =>
+    r ? p.columns.map((title, i) => title + " " + exact(r.values[i])).join("   ·   ") : ""
   const active = () => rows()[Math.min(hover(), rows().length - 1)]
   const tip = () => active()?.label + "  " + values(active())
-  const dot = (color: string) => ({ fill: color, stroke: token("background"), strokeWidth: 1.5, width: 7, height: 7 })
-  const days = () =>
-    rows().length < 3 ? rows().map((_, i) => i) : [0, Math.floor((rows().length - 1) / 2), rows().length - 1]
   return (
     <Panel title={p.title} available={!!p.points} empty={!rows().length ? p.empty : undefined}>
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <View class="flex-row flex-wrap gap-3">
-          <Each of={p.columns.slice(0, series())} key={(s) => s}>
+          <Each of={p.columns.slice(0, series().length)} key={(s) => s}>
             {(s, i) => (
               <View class="flex-row items-center gap-1.5">
-                <View class="h-[3px] w-3 rounded-full" style={{ backgroundColor: colors[i()] }} />
+                <View class="h-[3px] w-3 rounded-full" style={{ backgroundColor: series()[i()].color }} />
                 <Text class={muted}>{s()}</Text>
               </View>
             )}
@@ -97,19 +91,15 @@ export function Trend(p: {
           </Scroll>
         }
       >
-        <Plot
-          testID={p.id + "-plot"}
-          data={rows()}
-          y={(r: Point) => r.values[0]}
-          yScale={{ type: "linear", domain: [0, top()] }}
+        <TrendChart
+          id={p.id + "-plot"}
+          points={rows()}
+          series={series()}
           accessibilityLabel={p.title}
-          accessibilityValue={{ text: tip() }}
-          style={{ height: 140, marginTop: 8, marginLeft: 47, marginRight: 12, marginBottom: 20 }}
-          interactive
-          crossLineStyle={{ stroke: token("border"), strokeWidth: 1 }}
-          tooltipPlacement="pointer"
-          tooltipOffset={10}
-          onHoverChange={({ index }) => {
+          accessibilityValue={tip()}
+          formatX={(label) => label.replace(/^\d{4}-/, "")}
+          formatY={tick}
+          onHoverChange={(index) => {
             if (index !== null) hover.set(index)
           }}
           tooltipContent={
@@ -120,42 +110,7 @@ export function Trend(p: {
               </Each>
             </View>
           }
-        >
-          <Grid y={ticks()} style={{ stroke: token("border"), strokeWidth: 1 }} />
-          <Area curve="linear" y1={(r: Point) => r.values[0]} style={{ fill: "#2a78d61a" }} hoverDotClass="hidden" />
-          <If when={!p.memory}>
-            <Area curve="linear" y1={(r: Point) => r.values[1]} style={{ fill: "#1baf7a1a" }} hoverDotClass="hidden" />
-          </If>
-          <Each of={colors.slice(0, series())} key={(c) => c}>
-            {(color, i) => (
-              <Line
-                curve="linear"
-                y={(r: Point) => r.values[i()]}
-                style={{ stroke: color(), strokeWidth: 2 }}
-                dot={rows().length <= 7}
-                dotStyle={dot(color())}
-                hoverDotStyle={dot(color())}
-              />
-            )}
-          </Each>
-          <PlotAxis
-            placement="left"
-            tickValues={ticks()}
-            format={tick}
-            labelStyle={{
-              width: 48,
-              fontSize: 10,
-              color: token("muted-foreground"),
-              paddingRight: 6,
-              textAlign: "right",
-            }}
-          />
-          <PlotAxis
-            tickValues={days()}
-            format={(v) => rows()[v]?.label?.replace(/^\d{4}-/, "") ?? ""}
-            labelStyle={{ fontSize: 10, color: token("muted-foreground"), paddingTop: 5 }}
-          />
-        </Plot>
+        />
       </If>
     </Panel>
   )

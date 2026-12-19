@@ -1,8 +1,5 @@
+import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
 import { Scroll, windowSize, Text, View, computed, signal, cleanup } from "nsh"
-import { Input } from "nsh/base"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
-import { settingsCard, settingsField } from "./settingsStyle"
 import { ensure, projectError, type ProjectClient, type ProjectManifest } from "./ProjectService"
 import { workUnavailable, type BoardPage, type TicketScope } from "./ProjectTickets"
 import {
@@ -18,7 +15,6 @@ import { formatSprintUtcDateTime, parseSprintUtcDateTime } from "../../src/lib/p
 
 const subtitle = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
-const card = settingsCard + " gap-3 p-4"
 const actions = {
   create: "创建 Sprint",
   edit: "修改 Sprint",
@@ -251,7 +247,7 @@ export function ProjectSprints(props: Props) {
         </If>
         <Each of={list()?.data ?? []} key={(s) => s.id}>
           {(s) => (
-            <View class={card}>
+            <Card>
               <View class="flex-row items-center gap-2">
                 <Text class="min-w-0 flex-1 text-base font-medium text-foreground">
                   {s().definition.name + " · " + state[s().status]}
@@ -274,7 +270,7 @@ export function ProjectSprints(props: Props) {
                   (formatSprintUtcDateTime(s().definition.ends_at) || "未指定结束") +
                   " UTC"}
               </Text>
-            </View>
+            </Card>
           )}
         </Each>
         <If when={!!list()?.next_cursor}>
@@ -319,7 +315,7 @@ export function ProjectSprints(props: Props) {
             </If>
           </If>
         </View>
-        <View class={card}>
+        <Card>
           <Text class={title}>{current()?.definition.name}</Text>
           <Text class={subtitle}>{current()?.definition.goal}</Text>
           <Text class={subtitle}>
@@ -358,7 +354,7 @@ export function ProjectSprints(props: Props) {
               </View>
             )}
           </Each>
-        </View>
+        </Card>
       </If>
       <If when={!!op()}>
         <Modal
@@ -371,34 +367,30 @@ export function ProjectSprints(props: Props) {
           danger={op() === "close" || op() === "remove"}
         >
           <If when={op() === "create" || op() === "edit"}>
-            <Input
+            <TextField
               testID="sprint-name"
-              class={settingsField}
               accessibilityLabel="名称"
               placeholder="Sprint 名称"
               value={name()}
               onChange={(e) => name.set(e.value)}
             />
-            <Input
+            <TextField
               testID="sprint-goal"
-              class={settingsField}
               accessibilityLabel="目标"
               placeholder="目标"
               value={goal()}
               onChange={(e) => goal.set(e.value)}
             />
             <Text class={subtitle}>时间可选，使用 UTC，例如 2026-01-01T09:00</Text>
-            <Input
+            <TextField
               testID="sprint-date-start"
-              class={settingsField}
               accessibilityLabel="开始时间"
               placeholder="开始时间"
               value={start()}
               onChange={(e) => start.set(e.value)}
             />
-            <Input
+            <TextField
               testID="sprint-date-end"
-              class={settingsField}
               accessibilityLabel="结束时间"
               placeholder="结束时间"
               value={end()}

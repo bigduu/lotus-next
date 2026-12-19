@@ -1,7 +1,5 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, computed, signal, Text, View, effect, untracked } from "nsh"
-import { Input } from "nsh/base"
-import { SelectField } from "./SelectField"
-import { Button, Modal } from "./ui"
 import type { ActionContext } from "./ConversationActions"
 import type { Goal } from "./messageProjection"
 import { canResumeGoal, type GoalResumeBinding, type GoalReview } from "./GoalReview"
@@ -35,7 +33,6 @@ const states: Record<string, string> = {
   budget_limited: "预算不足",
 }
 const loopStates = { scheduled: "已安排", paused: "已暂停", stopped: "已停止", expired: "已过期" }
-const field = "min-h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground"
 function goalLabel(g?: Goal) {
   if (!g) return "设置目标"
   return "目标 · " + (g.enabled ? states[g.status] || "已启用" : "已暂停")
@@ -384,9 +381,10 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
           <If when={visible() === "goal"}>
             <ReviewSummary />
             <Text class="text-sm text-foreground">目标描述</Text>
-            <Input
+            <TextField
               testID="goal-text"
-              class={field}
+              variant="compact"
+              class="w-full"
               value={task()}
               onChange={(e) => task.set(e.value)}
               accessibilityLabel="目标描述"
@@ -432,9 +430,10 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
             </Text>
           </If>
           <If when={visible() === "loop"}>
-            <Input
+            <TextField
               testID="loop-text"
-              class={field}
+              variant="compact"
+              class="w-full"
               value={task()}
               onChange={(e) => task.set(e.value)}
               accessibilityLabel="循环任务"
@@ -452,9 +451,10 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
             />
             <If when={mode() === "fixed"}>
               <Text class="text-sm text-foreground">间隔（1 至 1440 分钟）</Text>
-              <Input
+              <TextField
                 testID="loop-interval"
-                class={field}
+                variant="compact"
+                class="w-full"
                 value={minutes()}
                 onChange={(e) => minutes.set(e.value)}
                 accessibilityLabel="间隔分钟数"

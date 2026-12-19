@@ -1,8 +1,8 @@
+import { type Glyph } from "../lotus-kit"
 import type { SettingsTab } from "../../src/solid/shell/settingsSections"
 import { settingsSearchTerms } from "../../src/shared/i18n/settingsSearch"
 import { ADVANCED_ONLY_SETTINGS_TABS } from "../../src/shared/store/experienceTabs"
 import { text, type LabelKey } from "./preferences"
-import type { Glyph } from "./Glyph"
 import { request } from "./BambooSession"
 
 const sections: Record<SettingsTab, [LabelKey | "MCP", Glyph]> = {

@@ -1,14 +1,22 @@
+import {
+  Button,
+  Card,
+  Field,
+  FieldGroup,
+  hint,
+  Icon,
+  IconButton,
+  Modal,
+  SelectField,
+  TextField,
+  Toggle,
+} from "../lotus-kit"
 import { ProviderMagpie } from "./ProviderMagpie"
 import { localMagpieOrigin } from "../../src/services/config/magpieProtocol"
 import { ProviderForm } from "./ProviderForm"
 import { removeProvider } from "./ProviderOperations"
-import { Icon, IconButton } from "./Icons"
-import { settingsCard, settingsField } from "./settingsStyle"
 import { cleanup, effect, signal, Text, View, type JSX } from "nsh"
-import { Input, Switch } from "nsh/base"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
-import { Button, Modal, hint } from "./ui"
-import { SelectField } from "./SelectField"
 import { effortLabels, ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import {
   emptyRoute,
@@ -170,25 +178,6 @@ function Form(props: {
   )
 }
 
-function Fields(props: { children?: JSX.Element }) {
-  const wide = signal(true)
-  return (
-    <View
-      onLayout={({ bounds }) => wide.set(bounds.size.width >= 480)}
-      class={wide() ? "w-full flex-row gap-2" : "w-full gap-3"}
-    >
-      {props.children}
-    </View>
-  )
-}
-function Field(props: { compact?: boolean; label: string; children?: JSX.Element }) {
-  return (
-    <View class="min-w-0 grow gap-1.5" style={{ flexBasis: props.compact ? "18%" : "36%" }}>
-      <Text class="text-xs text-muted-foreground">{props.label}</Text>
-      {props.children}
-    </View>
-  )
-}
 const choices = (values: string[]) => values.map((value) => ({ value, label: value }))
 const efforts = ORDINARY_EFFORTS.map((value) => ({ value, label: zh[effortLabels[value]] }))
 const chatEfforts = [...efforts, { value: "ultra", label: zh[effortLabels.ultra] }]
@@ -217,7 +206,7 @@ function Role(props: {
       <If when={!chat}>
         <Text class="text-sm font-medium text-foreground">{label}</Text>
       </If>
-      <Fields>
+      <FieldGroup>
         <Field label="提供方">
           <SelectField
             compact
@@ -258,7 +247,7 @@ function Role(props: {
             }
           />
         </Field>
-      </Fields>
+      </FieldGroup>
     </View>
   )
 }
@@ -308,7 +297,7 @@ function Providers(props: Props) {
         <If when={props.magpie === true && localMagpieOrigin(props.base, true)}>
           <ProviderMagpie base={props.base} disabled={form.busy() || form.dirty() || !!editing()} apply={form.apply} />
         </If>
-        <View class={settingsCard + " px-4"}>
+        <Card horizontal>
           <If when={!form.current().instances.length}>
             <Text class="text-sm text-muted-foreground">尚未配置提供方实例。</Text>
           </If>
@@ -327,14 +316,13 @@ function Providers(props: Props) {
                   </Text>
                 </View>
                 <View tooltip={hint("先更改引用此提供方的默认模型，再停用。", !item().enabled || !inUse(item().id))}>
-                  <Switch
-                    testID={"toggle-" + item().id}
-                    accessibilityLabel={(item().enabled ? "停用" : "启用") + item().label}
-                    checked={item().enabled}
-                    trackClass="h-[18px] w-8 rounded-full bg-input p-[2px] checked:bg-primary"
-                    thumbClass="size-3.5 rounded-full bg-white checked:translate-x-3.5"
+                  <Toggle
+                    compact
+                    id={"toggle-" + item().id}
+                    label={(item().enabled ? "停用" : "启用") + item().label}
+                    value={item().enabled}
                     disabled={form.busy() || form.dirty() || (item().enabled && inUse(item().id))}
-                    onChange={() => toggle.set(item())}
+                    change={() => toggle.set(item())}
                   />
                 </View>
                 <Button
@@ -368,8 +356,8 @@ function Providers(props: Props) {
               </View>
             )}
           </Each>
-        </View>
-        <View class={settingsCard + " p-4 gap-3"}>
+        </Card>
+        <Card>
           <View class="flex-row items-center gap-2">
             <Icon name="chat" />
             <Text class="text-sm font-semibold text-foreground">{zh.default_model_preferences_acdce210}</Text>
@@ -403,7 +391,7 @@ function Providers(props: Props) {
               <Icon name={advanced() ? "down" : "next"} />
             </View>
           </View>
-        </View>
+        </Card>
         <If when={!!editing()}>
           <ProviderForm
             base={props.base}
@@ -448,7 +436,7 @@ function Providers(props: Props) {
               )
             }}
           >
-            <Input
+            <TextField
               testID="provider-name"
               disabled={form.busy()}
               value={title()}
@@ -457,7 +445,7 @@ function Providers(props: Props) {
                 title.set(event.value)
                 props.onDirty?.(event.value !== renaming()?.label)
               }}
-              class={settingsField + " w-full"}
+              class="w-full"
             />
             <If when={!!form.error()}>
               <Text class="text-sm text-destructive">{form.error()}</Text>
@@ -499,7 +487,7 @@ function Retry(props: Props) {
   return (
     <Form form={form}>
       <If when={form.ready()}>
-        <View class={settingsCard + " p-4 gap-4"}>
+        <Card gap={4}>
           <Text class="text-base font-semibold text-foreground">{summary()}</Text>
           <Text class="text-sm text-muted-foreground">{zh.retry_description}</Text>
           <Button
@@ -513,20 +501,20 @@ function Retry(props: Props) {
               {(field) => (
                 <View class="gap-2 border-t border-border pt-3">
                   <Text class="text-sm font-medium text-foreground">{field().label}</Text>
-                  <Input
+                  <TextField
                     testID={field().key}
                     accessibilityLabel={field().label}
                     disabled={form.busy()}
                     value={form.draft()[field().key]}
                     onChange={(event) => change(field().key, event.value)}
-                    class={settingsField + " w-full"}
+                    class="w-full"
                   />
                   <Text class="text-xs text-muted-foreground">{field().hint}</Text>
                 </View>
               )}
             </Each>
           </If>
-        </View>
+        </Card>
       </If>
     </Form>
   )
@@ -573,16 +561,16 @@ function Limits(props: Props) {
   return (
     <Form form={form}>
       <If when={form.ready()}>
-        <View class={settingsCard + " gap-2 p-4"}>
+        <Card gap={2}>
           <Text class="text-sm text-foreground">{zh.limits_plain}</Text>
           <If when={!!form.current().fallback}>
             <Text class="text-xs text-muted-foreground">{"默认对话容量 · " + form.current().fallback}</Text>
           </If>
           <Text class="text-xs text-muted-foreground">{zh.limits_reserve_hint}</Text>
-        </View>
+        </Card>
         <Each of={form.draft()} key={(r) => r.id}>
           {(row) => (
-            <View class={settingsCard + " gap-3 p-4"}>
+            <Card>
               <View class="flex-row items-center gap-3">
                 <View class="min-w-0 flex-1">
                   <SelectField
@@ -605,7 +593,7 @@ function Limits(props: Props) {
                 />
               </View>
               <Text class="text-xs text-muted-foreground">{status(row())}</Text>
-              <Fields>
+              <FieldGroup>
                 <Field label="对话容量">
                   <SelectField
                     id={"context-" + row().id}
@@ -633,18 +621,18 @@ function Limits(props: Props) {
                   />
                 </Field>
                 <Field label={zh.safety_margin_40253c60}>
-                  <Input
+                  <TextField
                     testID={"margin-" + row().id}
                     accessibilityLabel={zh.safety_margin_40253c60}
                     value={row().margin}
                     placeholder="自动"
                     disabled={form.busy()}
                     onChange={(event) => update(row().id, { margin: event.value })}
-                    class={settingsField + " w-full"}
+                    class="w-full"
                   />
                 </Field>
-              </Fields>
-            </View>
+              </FieldGroup>
+            </Card>
           )}
         </Each>
         <View class="flex-row gap-2">

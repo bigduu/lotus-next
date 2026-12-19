@@ -1,8 +1,5 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { Scroll, View, Text, signal, cleanup, windowSize } from "nsh"
-import { Input } from "nsh/base"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
-import { settingsField } from "./settingsStyle"
 import { SettingError, unconfirmed } from "./ProviderAPI"
 import type { Action, Values } from "./CatalogActions"
 
@@ -114,7 +111,7 @@ export function CatalogDialog(props: {
                       <If
                         when={!!f().options}
                         else={
-                          <Input
+                          <TextField
                             testID={"catalog-field-" + f().key}
                             accessibilityLabel={f().label}
                             value={values()[f().key]}
@@ -122,11 +119,6 @@ export function CatalogDialog(props: {
                             masked={f().masked}
                             readonly={busy()}
                             placeholder={f().placeholder}
-                            class={
-                              f().multiline
-                                ? "h-24 rounded-[10px] border border-input bg-background p-3 text-sm text-foreground"
-                                : settingsField
-                            }
                             onChange={(e) => edit(f().key, e.value)}
                           />
                         }

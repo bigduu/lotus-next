@@ -1,7 +1,5 @@
+import { Button, hint, Icon, Menu, Modal, TextField, type Choice } from "../lotus-kit"
 import { Clipboard, cleanup, signal, View } from "nsh"
-import { Input } from "nsh/base"
-import { Menu, Button, Modal, hint, type Choice } from "./ui"
-import { Icon } from "./Glyph"
 import { validRevision, type SessionSnapshot } from "./BambooSession"
 import type { TranscriptRow } from "./messageProjection"
 import type { InteractiveConversation } from "./ChatView"
@@ -246,10 +244,10 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
           confirm={() => void submit()}
         >
           <If when={dialog()?.action === "edit"}>
-            <Input
+            <TextField
               testID="edit-message"
-              multiline
-              class="h-28 w-full rounded-lg border border-border p-2 text-sm text-foreground"
+              variant="textarea"
+              class="h-28 w-full p-2"
               value={draft()}
               accessibilityLabel="编辑提问"
               onChange={(e) => draft.set(e.value)}

@@ -1,8 +1,8 @@
-import { setTheme, token } from "nsh"
-import { THEME_COLORS, THEME_COLOR_ALIASES } from "../../src/shared/theme/colorTokens"
+import { setTheme } from "nsh"
+import { THEME_COLORS, THEME_COLOR_ALIASES } from "../src/shared/theme/colorTokens"
 
-import { getGlobalAccentColors, type GlobalAccentPreset } from "../../src/shared/theme/accentPalette"
-import { getUserMessageColors, type UserMessageColorPreset } from "../../src/shared/theme/userMessageColors"
+import { getGlobalAccentColors, type GlobalAccentPreset } from "../src/shared/theme/accentPalette"
+import { getUserMessageColors, type UserMessageColorPreset } from "../src/shared/theme/userMessageColors"
 
 declare module "nsh" {
   interface Tokens {
@@ -41,10 +41,3 @@ function variables(mode: keyof typeof THEME_COLORS, palette?: Palette) {
 export function installTheme(palette?: Palette) {
   setTheme({ cssVars: { light: variables("light", palette), dark: variables("dark", palette) } })
 }
-
-export const focusRing = () => ({
-  outlineWidth: 2,
-  outlineStyle: "solid" as const,
-  outlineColor: token("ring"),
-  outlineOffset: 2,
-})

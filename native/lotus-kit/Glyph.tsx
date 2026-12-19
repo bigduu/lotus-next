@@ -73,8 +73,15 @@ const strokes = {
   list: "M10 5h11M10 12h11M10 19h11M3 5l1 1 2-2M3 12l1 1 2-2M3 19l1 1 2-2",
 }
 export type Glyph = keyof typeof strokes
+export const glyphNames: readonly Glyph[] = Object.freeze(Object.keys(strokes) as Glyph[])
 
-export function Icon(props: { name: Glyph; size?: number; color?: string }) {
+export interface IconProps {
+  name: Glyph
+  size?: number
+  color?: string
+}
+
+export function Icon(props: IconProps) {
   return (
     <Canvas
       accessible={false}

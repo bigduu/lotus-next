@@ -1,7 +1,7 @@
+import { Icon, IconButton, SelectField } from "../lotus-kit"
 import { text as tr } from "./preferences"
 import { Scroll, Text, View } from "nsh"
 import type { Conversation, InspectorTab } from "./conversation"
-import { SelectField } from "./SelectField"
 import { InspectorTools } from "./InspectorTools"
 import { Stats, Files, SideChat, Actors } from "./WorkViews"
 import { WorkflowPanel } from "./WorkflowPanel"
@@ -16,7 +16,6 @@ const panes: { value: InspectorTab; label: string }[] = [
   { value: "browser", label: "浏览器" },
   { value: "workflows", label: "工作流" },
 ]
-import { Icon, IconButton } from "./Icons"
 
 export function SidePanel(props: { chat: Conversation; width: number }) {
   const c = props.chat

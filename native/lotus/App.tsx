@@ -1,21 +1,19 @@
+import { Button, Icon, IconButton, SelectField } from "../lotus-kit"
 import { text as tr } from "./preferences"
 import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
 import { Commands } from "./CommandPalette"
 import { Projects } from "./Projects"
 import { GuestDiscussion } from "./GuestDiscussion"
 import { Discussions } from "./Discussions"
-import { SelectField } from "./SelectField"
 import { Settings } from "./Settings"
 import { createConversation, type Conversation } from "./conversation"
 import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
-import { Icon, IconButton } from "./Icons"
 import { EnvironmentMenu } from "./DraftContext"
 import { WorkspaceHeader } from "./WorkspaceHeader"
 import { Navigation } from "./Navigation"
 import { SidePanel } from "./SidePanel"
-import { Button } from "./ui"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 
 function App() {
   const c = createConversation()

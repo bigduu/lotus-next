@@ -1,6 +1,6 @@
 import { mount, signal, Scroll, Text, View } from "nsh"
 import { CatalogSettings } from "./CatalogSettings"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 function Fixture() {
   const section = signal("mcp")
   const host = signal("http://127.0.0.1:19351")

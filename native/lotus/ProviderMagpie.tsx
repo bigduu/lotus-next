@@ -1,5 +1,5 @@
+import { Button, Card, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
 import { cleanup, signal, Text, View } from "nsh"
-import { Input, Switch } from "nsh/base"
 import {
   createMagpieHandoff,
   localMagpieOrigin,
@@ -15,9 +15,6 @@ import {
 import { sendRequest } from "./Transport"
 import { ensure, loadSnapshot, SettingError, type Snapshot } from "./ProviderAPI"
 import { text } from "./preferences"
-import { SelectField } from "./SelectField"
-import { settingsCard, settingsField } from "./settingsStyle"
-import { Button, Modal } from "./ui"
 
 const labels: Record<MagpieProtocol, string> = {
   chat: "OpenAI Chat Completions",
@@ -57,23 +54,6 @@ function message(receipt: MagpieReceipt) {
     default:
       return text("magpie_disconnect_no_binding")
   }
-}
-
-function Choice(props: { id: string; label: string; checked: boolean; disabled: boolean; toggle: () => void }) {
-  return (
-    <View class="flex-row items-center gap-2">
-      <Switch
-        testID={props.id}
-        accessibilityLabel={props.label}
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={props.toggle}
-        trackClass="h-[18px] w-8 rounded-full bg-input p-[2px] checked:bg-primary"
-        thumbClass="size-3.5 rounded-full bg-white checked:translate-x-3.5"
-      />
-      <Text class="flex-1 text-sm text-foreground">{props.label}</Text>
-    </View>
-  )
 }
 
 export function ProviderMagpie(props: {
@@ -236,7 +216,7 @@ export function ProviderMagpie(props: {
     return d && "apply" in d ? d.description : text("magpie_disconnect_description")
   }
   return (
-    <View class={settingsCard + " gap-2 p-4"}>
+    <Card gap={2}>
       <Text class="text-sm font-semibold text-foreground">{text("magpie_setup")}</Text>
       <Text class="text-xs text-muted-foreground">{text("magpie_setup_description")}</Text>
       <View class="flex-row">
@@ -272,30 +252,33 @@ export function ProviderMagpie(props: {
         />
         <If when={protocol() === "anthropic"}>
           <Text class="text-xs text-muted-foreground">{text("magpie_required_cap")}</Text>
-          <Input
+          <TextField
             testID="magpie-cap"
             accessibilityLabel={text("magpie_required_cap")}
             value={cap()}
-            class={settingsField}
             disabled={blocked()}
             onChange={(e) => cap.set(e.value)}
           />
         </If>
         <If when={translated()}>
-          <Choice
+          <ToggleRow
+            compact
+            leading
             id="magpie-translate"
             label={text("magpie_allow_translation")}
-            checked={translate()}
+            value={translate()}
             disabled={blocked()}
-            toggle={() => translate.set(!translate())}
+            change={translate.set}
           />
         </If>
-        <Choice
+        <ToggleRow
+          compact
+          leading
           id="magpie-chat"
           label={text("magpie_use_for_chat")}
-          checked={chat()}
+          value={chat()}
           disabled={blocked()}
-          toggle={() => chat.set(!chat())}
+          change={chat.set}
         />
         <View class="flex-row">
           <Button
@@ -328,6 +311,6 @@ export function ProviderMagpie(props: {
           confirm={submit}
         />
       </If>
-    </View>
+    </Card>
   )
 }

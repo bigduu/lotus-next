@@ -1,11 +1,10 @@
+import { Button, TextField } from "../lotus-kit"
 import { computed, mount, signal, Text, View } from "nsh"
 import { Transcript, type InteractiveConversation } from "./ChatView"
 import { readHistory } from "./ConversationHistory"
 import { applyMessageHistory, emptyMessageTranscript, messageTranscriptToUi, prependHistory } from "./messageProjection"
 import { blankActivity, projectActivity } from "./ChatActivity"
 import { readSession } from "./BambooSession"
-import { Input } from "nsh/base"
-import { Button } from "./ui"
 
 function Fixture() {
   const target = { base: "http://127.0.0.1:19321", session: "one" }
@@ -75,8 +74,9 @@ function Fixture() {
       <Text>{"refresh " + refreshes()}</Text>
       <Text>{notice()}</Text>
       <Text>{draft()}</Text>
-      <Input
+      <TextField
         testID="guide-text"
+        variant="unstyled"
         class="h-8"
         accessibilityLabel="消息"
         value={draft()}

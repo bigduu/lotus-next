@@ -1,4 +1,4 @@
-import { focusRing } from "./theme"
+import { Floating, focusRing, hint, Icon, TextField } from "../lotus-kit"
 import {
   cleanup,
   keymap,
@@ -13,7 +13,6 @@ import {
   type InputRef,
   type ViewRef,
 } from "nsh"
-import { Input } from "nsh/base"
 import {
   modelPickerState,
   effortLabels,
@@ -23,8 +22,6 @@ import {
 } from "./modelEffort"
 import { t } from "nsh/i18n"
 import { EffortSlider } from "./EffortSlider"
-import { Icon } from "./Icons"
-import { Floating, hint } from "./ui"
 
 type Page = "effort" | "models" | "levels"
 const description = (level: PickerSelection) => t(`effort_hint_${level}`)
@@ -219,7 +216,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                   class="h-8 flex-row items-center gap-2 rounded-[10px] border border-input px-2"
                 >
                   <Icon name="search" size={14} />
-                  <Input
+                  <TextField
                     ref={(node) => {
                       search = node
                     }}
@@ -227,7 +224,8 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                     testID="model-search"
                     accessibilityLabel={t("search_models_93a8734c")}
                     placeholder={t("search_models_8ec7b052")}
-                    class="min-w-0 flex-1 text-xs text-foreground"
+                    variant="plain"
+                    class="min-w-0 flex-1 text-xs"
                     value={query()}
                     onChange={(e) => query.set(e.value)}
                     onFocus={() => {

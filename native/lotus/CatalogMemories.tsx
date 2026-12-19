@@ -1,5 +1,5 @@
+import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, signal, View, Text, windowSize } from "nsh"
-import { Input } from "nsh/base"
 import {
   MemoryService,
   JianduMemoryApiError,
@@ -14,13 +14,10 @@ import {
   type JianduMemoryType,
   type JianduMemoryStatus,
 } from "../../src/services/memory/jianduContract"
-import { Button, Modal } from "./ui"
 import { CatalogDialog } from "./CatalogDialog"
 import { same, type Values, type Action } from "./CatalogActions"
 import { ensure, SettingError } from "./ProviderAPI"
 import { sendRequest } from "./BambooSession"
-import { SelectField } from "./SelectField"
-import { settingsCard, settingsField } from "./settingsStyle"
 
 const labels = { project: "项目", feedback: "反馈", reference: "参考", user: "用户" }
 const statuses = { active: "有效", archived: "已归档", contradicted: "有冲突", stale: "已过期", superseded: "已替代" }
@@ -249,7 +246,7 @@ export function ProjectMemories(props: {
     }
   }
   return (
-    <View class={settingsCard + " gap-3 p-4"}>
+    <Card>
       <View class="flex-row items-center gap-2">
         <Text class="flex-1 text-sm font-semibold text-foreground">当前项目记忆</Text>
         <Button
@@ -283,10 +280,9 @@ export function ProjectMemories(props: {
         </If>
         <View class={windowSize().width < 870 ? "gap-2" : "flex-row items-center gap-2"}>
           <View class={windowSize().width < 870 ? "" : "flex-1 min-w-0"}>
-            <Input
+            <TextField
               testID="memory-query"
               readonly={busy()}
-              class={settingsField}
               value={query()}
               placeholder="搜索项目记忆"
               accessibilityLabel="搜索项目记忆"
@@ -393,6 +389,6 @@ export function ProjectMemories(props: {
           </Modal>
         </If>
       </If>
-    </View>
+    </Card>
   )
 }
