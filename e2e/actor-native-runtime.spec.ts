@@ -114,23 +114,30 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
       localStorage.setItem("lotus_next_last_session", root)
     }, { origin: fixture.origin, root })
     // The welcome flag does not complete the real backend's first-run setup.
-    // Exercise its ordinary UI action and verify persistence without fixtures.
+    // Only older Hosts require the setup card before entering the chat.
     const setupPath = "/api/v1/bamboo/setup/status"
     const initialSetup = page.waitForResponse((response) => new URL(response.url()).pathname === setupPath)
     await page.goto(fixture.origin)
     const initialSetupResponse = await initialSetup
     expect(initialSetupResponse.ok()).toBe(true)
-    expect((await initialSetupResponse.json()).is_complete).toBe(false)
-    await expect(page.getByRole("heading", { name: "首次设置", exact: true })).toBeVisible()
-    const completedSetup = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/v1/bamboo/setup/complete" && response.request().method() === "POST")
-    await page.getByRole("button", { name: "已完成，继续", exact: true }).click()
-    const completedSetupResponse = await completedSetup
-    expect(completedSetupResponse.ok()).toBe(true)
-    expect((await completedSetupResponse.json()).success).toBe(true)
+    const setup = await initialSetupResponse.json()
+    expect(setup.is_complete).toBe(false)
+    const inApp = setup.model_setup_in_app === true
+    const setupHeading = page.getByRole("heading", { name: "首次设置", exact: true })
+    const completePath = "/api/v1/bamboo/setup/complete"
+    if (!inApp) {
+      await expect(setupHeading).toBeVisible()
+      const completedSetup = page.waitForResponse((response) => new URL(response.url()).pathname === completePath && response.request().method() === "POST")
+      await page.getByRole("button", { name: "已完成，继续", exact: true }).click()
+      const completedSetupResponse = await completedSetup
+      expect(completedSetupResponse.ok()).toBe(true)
+      expect((await completedSetupResponse.json()).success).toBe(true)
+    }
+    await expect(page.getByRole("button", { name: "打开侧边面板" })).toBeVisible()
+    await expect(setupHeading).toHaveCount(0)
     const setupStatus = await page.request.get(fixture.origin + setupPath)
     expect(setupStatus.ok()).toBe(true)
-    expect((await setupStatus.json()).is_complete).toBe(true)
-    await expect(page.getByRole("button", { name: "打开侧边面板" })).toBeVisible()
+    expect((await setupStatus.json()).is_complete).toBe(!inApp)
     await page.getByRole("button", { name: "打开侧边面板" }).click()
     await workbench.getByRole("button", { name: /检查器.*查看当前会话/ }).click()
     await inspect.locator(".inspector-label[aria-expanded=false]").click()
@@ -149,7 +156,7 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
     expect(initial.subtree_actor_id).toBe(root)
     expect(initial.nodes.map((n) => n.actor_id).sort()).toEqual([root, child].sort())
     expect(childNode(initial)).toMatchObject({ root_actor_id: root, parent_actor_id: root, role: "child", depth: 1,
-      placement_class: expectedKind === "tokio" ? null : "local", activation: { activation_id: fixture.activation_id, attempt: fixture.attempt, status: "running" } })
+      placement_class: "local", activation: { activation_id: fixture.activation_id, attempt: fixture.attempt, status: "running" } })
     await expect.poll(() => sent("subscribe_tree", tree).length).toBeGreaterThan(0)
     const rootRow = inspect.locator(`[data-actor-id="${root}"]`)
     // Collapse and expand the actual Root; topology interest alone must not
@@ -314,6 +321,7 @@ test("one native Child: real Actor/tree invalidation, isolated history and hones
     await expect(transcript.getByText("F2_CHILD_COMPLETED", { exact: true })).toHaveCount(1)
     assertProjectedChildOnly()
     assertPublicActorFrames()
+    if (inApp) expect(requests.filter((url) => new URL(url).pathname === completePath)).toHaveLength(0)
     expect(errors).toEqual([])
     signal(fixture.done, { pass: true, actor_id: child, real_actor_frames: actorFrames().length, historical_answers: 1 })
   } catch (error) {
