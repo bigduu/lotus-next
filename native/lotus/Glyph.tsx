@@ -2,6 +2,10 @@ import { Canvas, Path2D, token } from "nsh"
 
 const strokes = {
   branch: "M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 0c0 8-12 4-12 7M6 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  stageTodo: "M12 3a9 9 0 1 0 .01 0",
+  stageDoing: "M12 3a9 9 0 1 0 .01 0M12 9a3 3 0 1 0 .01 0",
+  stageTesting: "M10 3h4M18 5l2 2M21 11v3M19 18l-2 2M13 21h-3M6 19l-2-2M3 13v-3M5 6l2-2M9 12l2 2 4-4",
+  stageDone: "M12 3a9 9 0 1 0 .01 0M8 12l3 3 5-6",
   board: "M3 4h18v16H3ZM8 8v6M12 8v3M16 8v8",
   bolt: "M14 2 4 14h7l-1 8 10-12h-7Z",
   plus: "M12 4v16M4 12h16",

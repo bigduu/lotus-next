@@ -1,4 +1,4 @@
-import { cleanup, Image, lifecycle, Scroll, signal, Text, View } from "nsh"
+import { cleanup, computed, Image, lifecycle, Scroll, signal, Text, View } from "nsh"
 import { Input } from "nsh/base"
 import { dialogSourceOrigin, limitPromptText } from "../../src/lib/browserDialog"
 import type { BrowserState, BrowserInput } from "../../src/services/browser/types"
@@ -51,7 +51,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
     frame = signal<Frame | null>(null)
   const address = signal(""),
     typing = signal(""),
-    width = signal(360),
+    bounds = signal({ width: 1, height: 1 }),
     editing = signal(false),
     shared = signal(false)
   const prompt = signal<{ id: string; value: string } | undefined>(undefined),
@@ -61,7 +61,18 @@ export function BrowserPanel(p: { chat: Conversation }) {
   let version = 0,
     timer: ReturnType<typeof setTimeout> | undefined,
     abort: AbortController | undefined
-  const height = () => Math.max(1, Math.round((width() * (frame()?.height ?? 9)) / (frame()?.width ?? 16)))
+  // The host viewport can outlive the client that requested it. Fit the whole
+  // frame locally without resizing another client's browser session.
+  const surface = computed(() => {
+    const box = bounds(),
+      image = frame()
+    if (!image) return box
+    const scale = Math.min(box.width / image.width, box.height / image.height)
+    return {
+      width: Math.max(1, Math.round(image.width * scale)),
+      height: Math.max(1, Math.round(image.height * scale)),
+    }
+  })
   const clear = () => {
     version++
     clearTimeout(timer)
@@ -224,8 +235,8 @@ export function BrowserPanel(p: { chat: Conversation }) {
     if (ready()) act("input", value, done)
   }
   const xy = (x: number, y: number) => ({
-    x: Math.max(0, Math.min((frame()?.width ?? 1) - 1, Math.floor((x * (frame()?.width ?? 1)) / width()))),
-    y: Math.max(0, Math.min((frame()?.height ?? 1) - 1, Math.floor((y * (frame()?.height ?? 1)) / height()))),
+    x: Math.max(0, Math.min((frame()?.width ?? 1) - 1, Math.floor((x * (frame()?.width ?? 1)) / surface().width))),
+    y: Math.max(0, Math.min((frame()?.height ?? 1) - 1, Math.floor((y * (frame()?.height ?? 1)) / surface().height))),
   })
   const dialog = () => {
     const s = state(),
@@ -367,23 +378,30 @@ export function BrowserPanel(p: { chat: Conversation }) {
           <IconButton id="browser-go" icon="next" label="打开" onPress={go} />
         </View>
         <View
-          testID="browser-surface"
-          class="relative w-full overflow-hidden rounded-lg border border-border bg-muted"
-          style={{ height: height() }}
-          onLayout={(e) => width.set(Math.max(1, e.bounds.size.width))}
-          onPress={(e) => input({ kind: "click", ...xy(e.position.x, e.position.y) })}
-          onWheel={(e) =>
-            input({
-              kind: "scroll",
-              ...xy(e.position.x, e.position.y),
-              delta_y: Math.round(e.delta.y * (e.deltaMode === "lines" ? 32 : 1)),
-              delta_x: Math.round(e.delta.x),
-            })
-          }
+          class="min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-muted"
+          onLayout={(e) => {
+            const { width, height } = e.bounds.size
+            bounds.set({ width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) })
+          }}
         >
-          <If when={!!frame()} else={<Text class="p-2 text-xs text-muted-foreground">正在等待页面…</Text>}>
-            <Image src={frame()?.src ?? ""} class="h-full w-full" style={{ objectFit: "fill" }} />
-          </If>
+          <View
+            testID="browser-surface"
+            class="overflow-hidden"
+            style={{ width: surface().width, height: surface().height }}
+            onPress={(e) => input({ kind: "click", ...xy(e.position.x, e.position.y) })}
+            onWheel={(e) =>
+              input({
+                kind: "scroll",
+                ...xy(e.position.x, e.position.y),
+                delta_y: Math.round(e.delta.y * (e.deltaMode === "lines" ? 32 : 1)),
+                delta_x: Math.round(e.delta.x),
+              })
+            }
+          >
+            <If when={!!frame()} else={<Text class="p-2 text-xs text-muted-foreground">正在等待页面…</Text>}>
+              <Image src={frame()?.src ?? ""} class="h-full w-full" style={{ objectFit: "fill" }} />
+            </If>
+          </View>
         </View>
         <View class="flex-row items-center gap-1">
           <Input

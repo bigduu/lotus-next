@@ -1,5 +1,7 @@
 import { initialization, initializeScope } from "./ProjectScope"
-import { ProjectSprints } from "./ProjectSprints"
+import { boardView, priorities, ProjectBoard } from "./ProjectBoard"
+import { ProjectSprints, projectSprintClient } from "./ProjectSprints"
+import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import { approval, reviewable, type RequestDecision } from "./ProjectReview"
 import { Text, View, signal, computed, cleanup, untracked } from "nsh"
 import { Input } from "nsh/base"
@@ -28,22 +30,6 @@ import {
 const card = settingsCard + " gap-3 p-4"
 const muted = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
-const states: Record<string, string> = {
-  draft: "草稿",
-  ready: "就绪",
-  active: "执行中",
-  submitted: "待验收",
-  accepted: "已验收",
-  blocked: "阻塞",
-  cancelled: "已取消",
-}
-const priorities = [
-  { value: "low", label: "低" },
-  { value: "medium", label: "中" },
-  { value: "high", label: "高" },
-  { value: "critical", label: "紧急" },
-]
-const stages = [{ value: "", label: "全部状态" }, ...Object.keys(states).map((k) => ({ value: k, label: states[k] }))]
 interface Props {
   pending?: (id: string, birth: string) => void
   api: ProjectClient
@@ -67,21 +53,12 @@ export function ProjectWork(props: Props) {
     error = signal(""),
     message = signal("")
   const row = computed(() => page()?.data.rows.find((r) => r.ticket.id === selected())?.ticket)
-  const filter = signal(""),
-    query = signal(""),
-    busy = signal(false),
+  const board = boardView()
+  const sprintClient = projectSprintClient(api)
+  const sprints = signal<SprintPage | null>(null)
+  const sprintError = signal("")
+  const busy = signal(false),
     session = signal<ProjectSession | null>(null)
-  const visible = computed(
-    () =>
-      page()?.data.rows.filter(
-        (r) =>
-          (!filter() || r.ticket.state === filter()) &&
-          [r.ticket.contract.title, r.ticket.id, r.ticket.contract.objective]
-            .join(" ")
-            .toLowerCase()
-            .includes(query().trim().toLowerCase()),
-      ) ?? [],
-  )
   const commands = computed(() => {
     const t = row(),
       current = page(),
@@ -154,8 +131,7 @@ export function ProjectWork(props: Props) {
     } catch (e) {
       if (alive) {
         if (write || (e instanceof Error && e.message === "forbidden")) {
-          hide()
-          page.set(null)
+          hideBoard()
         }
         error.set(projectError(e, write))
       }
@@ -166,11 +142,28 @@ export function ProjectWork(props: Props) {
       }
     }
   }
+  function hideBoard() {
+    hide()
+    page.set(null)
+    scope.set(null)
+    sprints.set(null)
+    sprintError.set("")
+  }
+  async function loadSprints(snapshot: BoardPage["snapshot"], more = false) {
+    try {
+      const next = await sprintClient.list(p.id, more ? (sprints() ?? undefined) : undefined, snapshot)
+      if (alive) sprints.set(next)
+    } catch (e) {
+      // Older hosts may have a board without Sprints. Never publish a board
+      // following an access denial or an unverifiable Sprint selection.
+      if (more || board.criteria().sprintFilter || (e instanceof Error && e.message === "forbidden")) throw e
+      if (alive) sprintError.set(projectError(e))
+    }
+  }
   async function load(more = false) {
     if (!more) {
-      hide()
-      page.set(null)
-      scope.set(null)
+      hideBoard()
+      board.asOf.set(board.criteria().overdueAsOf ?? new Date().toISOString())
       notice.set("")
       const status = await api.call<TicketScope>("tickets/scope")
       if (!alive) return
@@ -182,12 +175,13 @@ export function ProjectWork(props: Props) {
       scope.set(status)
       if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("当前工单范围为只读。")
     }
-    const next = await service.read(more && page() ? page()! : undefined)
+    const next = await service.read(more && page() ? page()! : undefined, board.criteria())
     if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
     if (next.snapshot.seq < sprintCommit) {
       if (alive) message.set("Sprint 已提交，请刷新查看结果。")
       return
     }
+    if (alive && !more) await loadSprints(next.snapshot)
     if (alive) page.set(next)
   }
   // Mounting may happen while the owning page is finishing a manifest load.
@@ -208,7 +202,6 @@ export function ProjectWork(props: Props) {
       session.set(null)
       const result = await service.inspect(page()!, row()!)
       if (!alive) return
-      view.set(result)
       if (
         props.allowBind &&
         props.sessionId &&
@@ -219,10 +212,12 @@ export function ProjectWork(props: Props) {
         try {
           const s = await api.session(props.sessionId, p.id)
           if (alive) session.set(s)
-        } catch {
-          /* Another Project's session cannot be a binding target. */
+        } catch (e) {
+          // A missing or unrelated session only removes the bind action.
+          if (e instanceof Error && e.message === "forbidden") throw e
         }
       }
+      if (alive) view.set(result)
     })
   }
   function edit(cmd: Command) {
@@ -299,6 +294,9 @@ export function ProjectWork(props: Props) {
           onPress={() =>
             void run(async () => {
               await api.owner()
+              if (!alive) return
+              const query = board.criteria()
+              if (query.overdueAsOf) board.criteria.set({ ...query, overdueAsOf: new Date().toISOString() })
               await load()
             })
           }
@@ -319,6 +317,34 @@ export function ProjectWork(props: Props) {
         <Text testID="work-error" class="text-sm text-destructive">
           {error()}
         </Text>
+      </If>
+      <If
+        when={
+          !page() &&
+          !busy() &&
+          !!error() &&
+          !!(
+            board.criteria().includeCancelled ||
+            board.criteria().priority ||
+            board.criteria().order ||
+            board.criteria().sprintFilter ||
+            board.criteria().overdueAsOf
+          )
+        }
+      >
+        <Button
+          id="work-reset"
+          label="重置筛选"
+          disabled={disabled()}
+          onPress={() =>
+            void run(async () => {
+              board.criteria.set({ includeCancelled: false })
+              board.reset()
+              await api.owner()
+              await load()
+            })
+          }
+        />
       </If>
       <If when={!!message()}>
         <Text class={muted}>{message()}</Text>
@@ -449,6 +475,9 @@ export function ProjectWork(props: Props) {
           api={api}
           scope={scope()!}
           board={page()!}
+          initial={sprints()}
+          initialError={sprintError()}
+          read={(work) => void run(work)}
           project={p}
           disabled={disabled()}
           write={(work) =>
@@ -464,65 +493,24 @@ export function ProjectWork(props: Props) {
         />
       </If>
       <If when={!!page() && !selected() && !sprintMode()}>
-        <View class="flex-row items-center gap-2">
-          <View class="min-w-0 flex-1">
-            <Input
-              testID="work-search"
-              accessibilityLabel="搜索已加载工单"
-              placeholder="搜索已加载工单"
-              class={settingsField}
-              value={query()}
-              onChange={(e) => query.set(e.value)}
-            />
-          </View>
-          <SelectField
-            id="work-state"
-            label="状态"
-            width={124}
-            options={stages}
-            value={filter()}
-            onChange={filter.set}
-          />
-        </View>
-        <Each of={visible()} key={(r) => r.ticket.id}>
-          {(r) => (
-            <View
-              testID={"ticket-" + r().ticket.id}
-              role="button"
-              focusable
-              accessible
-              accessibilityLabel={r().ticket.contract.title}
-              disabled={disabled()}
-              onPress={() => inspect(r().ticket.id)}
-              class={card + " hover:bg-accent focus:bg-accent"}
-            >
-              <View class="flex-row items-center gap-2">
-                <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">{r().ticket.contract.title}</Text>
-                <Text class="rounded-lg bg-muted px-2 py-1 text-xs text-foreground">
-                  {r().ticket.paused ? "已暂停" : (states[r().ticket.state] ?? r().ticket.state)}
-                </Text>
-              </View>
-              <Text class="truncate text-sm text-muted-foreground">{r().ticket.contract.objective}</Text>
-              <Text class="text-xs text-muted-foreground">
-                {[
-                  "优先级 " + (priorities.find((o) => o.value === (r().ticket.priority ?? "medium"))?.label || "未知"),
-                  r().ticket.expected_completion_at,
-                  r().ticket.blocked?.reason,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Text>
-            </View>
-          )}
-        </Each>
-        <If when={!visible().length}>
-          <Text class={muted}>
-            {query() || filter() ? "没有匹配的工单" : "暂时没有工单，可前往项目经理会话安排工作。"}
-          </Text>
-        </If>
-        <If when={!!page()?.next_cursor}>
-          <Button id="work-more" label="加载更多" disabled={disabled()} onPress={() => void run(() => load(true))} />
-        </If>
+        <ProjectBoard
+          page={page()!}
+          project={p}
+          sprints={sprints()}
+          moreSprints={() => void run(() => loadSprints(page()!.snapshot, true))}
+          view={board}
+          disabled={disabled()}
+          inspect={inspect}
+          more={() => void run(() => load(true))}
+          apply={(next) =>
+            void run(async () => {
+              hideBoard()
+              board.criteria.set(next)
+              await api.owner()
+              await load()
+            })
+          }
+        />
       </If>
       <If when={!!response()}>
         <Modal

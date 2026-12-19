@@ -1,4 +1,4 @@
-import { Scroll, windowSize, Text, View, computed, untracked, signal, cleanup } from "nsh"
+import { Scroll, windowSize, Text, View, computed, signal, cleanup } from "nsh"
 import { Input } from "nsh/base"
 import { Button, Modal } from "./ui"
 import { SelectField } from "./SelectField"
@@ -33,6 +33,9 @@ type Props = {
   api: ProjectClient
   scope: TicketScope
   board: BoardPage
+  initial: SprintPage | null
+  initialError: string
+  read: (work: () => Promise<void>) => void
   project: ProjectManifest
   disabled: boolean
   write: (work: () => Promise<number>) => void
@@ -57,8 +60,7 @@ function canWrite(scope: TicketScope, board: BoardPage) {
     ["complete", "authoritative_scope"].includes(o.coverage)
   )
 }
-export function ProjectSprints(props: Props) {
-  const { api, scope, board, project } = props
+export function projectSprintClient(api: ProjectClient) {
   const { sprintClient } = createSprintClient(
     {
       get: <T,>(path: string) => api.call<T>(path),
@@ -67,10 +69,14 @@ export function ProjectSprints(props: Props) {
     },
     () => Error("invalid"),
   )
-  const list = signal<SprintPage | null>(null),
+  return sprintClient
+}
+export function ProjectSprints(props: Props) {
+  const { api, scope, board, project } = props
+  const sprintClient = projectSprintClient(api)
+  const list = signal<SprintPage | null>(props.initial),
     detail = signal<SprintView | null>(null),
-    loading = signal(false),
-    error = signal("")
+    error = signal(props.initialError)
   const op = signal<SprintAction["op"] | null>(null),
     name = signal(""),
     goal = signal(""),
@@ -78,8 +84,7 @@ export function ProjectSprints(props: Props) {
     end = signal(""),
     member = signal("")
   const choices = signal<Record<string, string>>({})
-  const enabled = () =>
-    !props.disabled && !loading() && !!list() && !error() && project.status === "active" && canWrite(scope, board)
+  const enabled = () => !props.disabled && !!list() && !error() && project.status === "active" && canWrite(scope, board)
   const current = () => detail()?.sprint
   const unfinished = computed(
     () =>
@@ -99,30 +104,30 @@ export function ProjectSprints(props: Props) {
   cleanup(() => {
     alive = false
   })
-  async function read(summary?: SprintSummary) {
-    if (loading() || !alive) return
-    loading.set(true)
-    error.set("")
-    try {
-      if (summary) {
-        const item = await sprintClient.inspect(project.id, summary.id, board.snapshot)
-        ensure(
-          item.data.sprint.revision === summary.revision &&
-            item.data.sprint.status === summary.status &&
-            item.data.sprint.members.length === summary.member_count,
-        )
-        if (alive) detail.set(item.data)
-      } else {
-        const page = await sprintClient.list(project.id, list() ?? undefined, board.snapshot)
-        if (alive) list.set(page)
+  function read(summary?: SprintSummary) {
+    if (!alive || props.disabled) return
+    // The board owns the request lock and any access denial, even on a slow host.
+    props.read(async () => {
+      error.set("")
+      try {
+        if (summary) {
+          const item = await sprintClient.inspect(project.id, summary.id, board.snapshot)
+          ensure(
+            item.data.sprint.revision === summary.revision &&
+              item.data.sprint.status === summary.status &&
+              item.data.sprint.members.length === summary.member_count,
+          )
+          if (alive) detail.set(item.data)
+        } else {
+          const page = await sprintClient.list(project.id, list() ?? undefined, board.snapshot)
+          if (alive) list.set(page)
+        }
+      } catch (e) {
+        if (e instanceof Error && e.message === "forbidden") throw e
+        if (alive) error.set(projectError(e))
       }
-    } catch (e) {
-      if (alive) error.set(projectError(e))
-    } finally {
-      if (alive) loading.set(false)
-    }
+    })
   }
-  untracked(() => void read())
   function open(key: SprintAction["op"], id = "") {
     if (!enabled()) return
     const def = current()?.definition
@@ -225,9 +230,6 @@ export function ProjectSprints(props: Props) {
   }
   return (
     <View class="gap-3">
-      <If when={loading()}>
-        <Text class={subtitle}>正在读取 Sprint…</Text>
-      </If>
       <If when={!!error()}>
         <Text testID="sprint-error" class="text-sm text-destructive">
           {error()}
@@ -258,8 +260,8 @@ export function ProjectSprints(props: Props) {
                   compact
                   id={"sprint-open-" + s().id}
                   label="详情"
-                  disabled={props.disabled || loading()}
-                  onPress={() => void read(s())}
+                  disabled={props.disabled}
+                  onPress={() => read(s())}
                 />
               </View>
               <Text class={subtitle}>{s().definition.goal}</Text>
@@ -276,12 +278,7 @@ export function ProjectSprints(props: Props) {
           )}
         </Each>
         <If when={!!list()?.next_cursor}>
-          <Button
-            id="sprint-more"
-            label="加载更多 Sprint"
-            disabled={loading() || props.disabled}
-            onPress={() => void read()}
-          />
+          <Button id="sprint-more" label="加载更多 Sprint" disabled={props.disabled} onPress={() => read()} />
         </If>
       </If>
       <If when={!!current()}>
