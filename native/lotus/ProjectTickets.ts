@@ -1,0 +1,521 @@
+import type { WorkView, TicketScope as Scope } from "../../src/services/tickets/types"
+import { provenSubmission, reviewCommand, type RequestDecision } from "./ProjectReview"
+import { validActions, type ScopedAction } from "../../src/services/scopedActions"
+import {
+  ensure,
+  safeId,
+  hostPath,
+  supervisorId,
+  type ProjectClient,
+  type ProjectManifest,
+  type ProjectSession,
+} from "./ProjectService"
+interface Snapshot {
+  commit: string
+  seq: number
+  authority_epoch: number
+}
+interface Cursor {
+  commit: string
+  query_hash: string
+  offset: number
+}
+interface Envelope<T> {
+  snapshot: Snapshot
+  index_seq: number
+  coverage: string
+  omitted_count: number
+  truncated: boolean
+  next_cursor: Cursor | null
+  data: T
+}
+export type Ticket = {
+  id: string
+  scope_id: string
+  kind: string
+  record_revision: number
+  generation: number
+  contract_revision: number
+  archived: boolean
+  paused?: boolean
+  state: string
+  blocked?: { reason: string } | null
+  active_assignment: string | null
+  current_submission: string | null
+  priority?: string
+  expected_completion_at?: string | null
+  contract: { title: string; objective: string; constraints: string[]; acceptance: string[] }
+  draft_brief?: { open_questions: string[] } | null
+}
+interface Row {
+  ticket: Ticket
+  stage: string | null
+}
+interface Board extends Envelope<{ rows: Row[]; project_id: string; counts: Record<string, number> }> {
+  scoped_actions_v2?: Record<string, ScopedAction[]>
+  owner_actions?: Record<string, string[]>
+  project_board_planning_v1?: boolean
+  project_run_v1?: boolean
+  ticket_owner_actions_v1?: boolean
+  bind_execution_session_available?: boolean
+}
+interface Inspection extends Pick<WorkView, "requests" | "submissions" | "controls" | "sections"> {
+  ticket: Ticket
+  assignments: { id: string; state: string; runtime?: { session_id: string } | null }[]
+}
+export interface TicketScope {
+  can_initialize?: boolean
+  initialization?: Scope["initialization"]
+  availability?: { kind: string; reason_code: string }
+  available: boolean
+  readable: boolean
+  mutation_enabled: boolean
+  dispatch_enabled: boolean
+  health?: string
+  capabilities?: Scope["capabilities"]
+  binding?: { scope_id: string; binding_revision: number; supervisor_session_id: string }
+  overview?: Envelope<{ work_count: number; open_questions: number; open_approvals: number; needs_acceptance: number }>
+}
+export function workUnavailable(s: TicketScope) {
+  const a = s.availability
+  if (s.available === false && s.readable === false) {
+    if (a?.kind === "disabled" && a.reason_code === "ticket_mutation_disabled")
+      return "Bamboo 未启用工单功能。请在服务端启用后刷新。"
+    if (a?.kind === "uninitialized" && a.reason_code === "scope_uninitialized")
+      return "Supervisor 尚未初始化工单范围。请前往 Supervisor 检查初始化条件。"
+    if (a?.kind === "forbidden") return "当前 Supervisor 无权访问此工单范围。"
+    if (a?.reason_code === "scope_requires_recovery") return "工单范围需要恢复，请先在 Bamboo 上检查数据。"
+    if (a?.reason_code === "scope_io_error") return "Bamboo 无法读取工单数据，请检查服务端存储后刷新。"
+  }
+  if (
+    s.available !== true ||
+    s.readable !== true ||
+    s.binding?.supervisor_session_id !== supervisorId ||
+    !s.binding.scope_id ||
+    (a !== undefined && (a?.kind !== "ready" || a.reason_code !== "scope_ready"))
+  )
+    return "当前 Supervisor 尚无可读取的工单范围。"
+  if (s.capabilities?.ticket_scope_v1 !== true) return "当前 Bamboo 版本不支持工单功能。"
+  return ""
+}
+interface RunTarget {
+  project_id: string
+  scope_id: string
+  work_id: string
+  record_revision: number
+  authority_epoch: number
+}
+export interface RunPlan {
+  target: RunTarget
+  project_revision: number
+  worktrees: { worktree: string; head: string; branch: string }[]
+  sections: { id: string; name: string }[]
+}
+export const labels = {
+  pause: "暂停",
+  resume: "恢复",
+  reopen: "重新打开",
+  cancel: "取消工单",
+  resolve_draft_questions: "答复草稿问题",
+  planning: "修改优先级",
+  start: "启动执行",
+  bind: "绑定当前会话并执行",
+  accept: "验收提交",
+  reject: "退回修改",
+}
+export type Command = keyof typeof labels
+const valid = (value: number, min = 0) => Number.isSafeInteger(value) && value >= min
+function matching(a: Snapshot, b: Snapshot) {
+  return (
+    !!a?.commit &&
+    a.commit === b?.commit &&
+    valid(a.seq) &&
+    a.seq === b.seq &&
+    valid(a.authority_epoch, 1) &&
+    a.authority_epoch === b.authority_epoch
+  )
+}
+function complete(page: Envelope<unknown>) {
+  return (
+    ["complete", "authoritative_scope"].includes(page.coverage) &&
+    valid(page.index_seq) &&
+    page.index_seq >= page.snapshot.seq &&
+    page.truncated === false &&
+    page.omitted_count === 0
+  )
+}
+function validTicket(t: Ticket) {
+  return (
+    safeId(t?.id) &&
+    !!t.scope_id &&
+    valid(t.record_revision, 1) &&
+    typeof t.contract?.title === "string" &&
+    typeof t.contract.objective === "string"
+  )
+}
+export function ticketActions(page: Board, t: Ticket, view?: Inspection) {
+  if (t.kind !== "work" || t.archived !== false || !validTicket(t) || (!complete(page) && !page.next_cursor)) return []
+  const grants =
+    page.scoped_actions_v2 !== undefined
+      ? (page.scoped_actions_v2[t.id] ?? [])
+          .filter(
+            (a) =>
+              a.allowed &&
+              !a.reason &&
+              a.responsible === "user" &&
+              a.revision === t.record_revision &&
+              a.target_kind === "ticket" &&
+              a.target_id === t.id,
+          )
+          .map((a) => a.action)
+      : page.owner_actions?.[t.id]
+  const options: Command[] = []
+  if (page.project_board_planning_v1 === true) options.push("planning")
+  if (!Array.isArray(grants)) return options
+  if (t.state === "submitted" && t.active_assignment === null && provenSubmission(t, view)) {
+    if (grants.includes("accept")) options.push("accept")
+    if (page.ticket_owner_actions_v1 === true && grants.includes("reject")) options.push("reject")
+  }
+  if (page.project_run_v1 === true && grants.includes("start")) options.push("start")
+  if (page.ticket_owner_actions_v1 === true) {
+    if (grants.includes("pause") && !t.paused && ["draft", "ready", "blocked", "active"].includes(t.state))
+      options.push("pause")
+    if (grants.includes("resume") && t.paused && !t.active_assignment) options.push("resume")
+    if (grants.includes("reopen") && t.state === "cancelled" && !t.active_assignment) options.push("reopen")
+    if (grants.includes("cancel") && !["accepted", "cancelled"].includes(t.state)) options.push("cancel")
+    if (
+      grants.includes("resolve_draft_questions") &&
+      t.draft_brief?.open_questions?.length &&
+      !t.paused &&
+      !t.blocked &&
+      !t.generation &&
+      !t.active_assignment &&
+      !t.current_submission &&
+      ["ready", "draft"].includes(t.state)
+    )
+      options.push("resolve_draft_questions")
+  }
+  return options
+}
+function readyToBind(page: Board, t: Ticket) {
+  return (
+    page.bind_execution_session_available === true &&
+    t.archived === false &&
+    t.kind === "work" &&
+    !t.paused &&
+    !t.active_assignment &&
+    ["draft", "ready"].includes(t.state)
+  )
+}
+const pending = new Map<
+  string,
+  {
+    operation_id: string
+    project_id: string
+    work_id: string
+    expected_record_revision: number
+    session_id: string
+    session_created_at: string
+  }
+>()
+export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string) {
+  async function read(previous?: Board) {
+    const page = await api.call<Board>("tickets/project-board", "POST", {
+      project_id: p.id,
+      include_cancelled: true,
+      include_archived: false,
+      limit: 100,
+      cursor: previous?.next_cursor ?? null,
+      fixed_commit: previous?.snapshot.commit ?? null,
+    })
+    const rows = page.data?.rows
+    ensure(
+      matching(page.snapshot, previous?.snapshot ?? page.snapshot) &&
+        page.data.project_id === p.id &&
+        Array.isArray(rows) &&
+        rows.every((row) => validTicket(row.ticket)) &&
+        ["todo", "doing", "testing", "done", "blocked", "cancelled", "total"].every((k) => valid(page.data.counts[k])),
+    )
+    const cursor = page.next_cursor
+    ensure(
+      cursor === null ||
+        (cursor.commit === page.snapshot.commit &&
+          valid(cursor.offset, 1) &&
+          cursor.offset > (previous?.next_cursor?.offset ?? 0) &&
+          !!cursor.query_hash &&
+          (!previous || cursor.query_hash === previous.next_cursor?.query_hash)),
+    )
+    ensure(
+      ["complete", "authoritative_scope"].includes(page.coverage) &&
+        valid(page.index_seq) &&
+        page.index_seq >= page.snapshot.seq &&
+        (cursor || complete(page)),
+    )
+    const actions = page.scoped_actions_v2
+    if (actions !== undefined) {
+      ensure(actions && typeof actions === "object" && !Array.isArray(actions))
+      for (const [id, items] of Object.entries(actions)) {
+        const ticket = rows.find((r) => r.ticket.id === id)?.ticket
+        ensure(
+          ticket &&
+            validActions(items) &&
+            items.every(
+              (a) => a.target_kind === "ticket" && a.target_id === id && a.revision === ticket.record_revision,
+            ),
+        )
+      }
+    }
+    if (previous) {
+      ensure(
+        previous.next_cursor &&
+          (previous.scoped_actions_v2 === undefined) === (actions === undefined) &&
+          Object.keys(previous.data.counts).every((k) => page.data.counts[k] === previous.data.counts[k]),
+      )
+      page.scoped_actions_v2 = actions && { ...previous.scoped_actions_v2, ...actions }
+      page.owner_actions =
+        previous.owner_actions && page.owner_actions ? { ...previous.owner_actions, ...page.owner_actions } : undefined
+      page.data.rows = [...previous.data.rows, ...rows]
+    }
+    ensure(new Set(page.data.rows.map((r) => r.ticket.id)).size === page.data.rows.length)
+    return page
+  }
+  async function inspect(page: Board, t: Ticket) {
+    const result = await api.call<Envelope<Inspection[]>>("tickets/inspect", "POST", {
+      ids: [t.id],
+      sections: ["assignments", "requests", "submissions", ...(t.state === "submitted" ? ["controls"] : [])],
+      depth: 0,
+      budget_bytes: 65536,
+      fixed_commit: page.snapshot.commit,
+    })
+    ensure(matching(result.snapshot, page.snapshot) && complete(result) && result.data.length === 1)
+    const view = result.data[0],
+      seen = view.ticket
+    ensure(
+      seen.id === t.id &&
+        seen.record_revision === t.record_revision &&
+        seen.scope_id === t.scope_id &&
+        Array.isArray(view.requests) &&
+        Array.isArray(view.assignments) &&
+        Array.isArray(view.submissions) &&
+        new Set(view.requests.map((r) => r.id)).size === view.requests.length &&
+        new Set(view.submissions.map((s) => s.id)).size === view.submissions.length,
+    )
+    return view
+  }
+  async function authority(page: Board, t: Ticket) {
+    await api.owner()
+    const fresh = await api.manifest(p.id)
+    ensure(
+      fresh.status === "active" &&
+        fresh.revision === p.revision &&
+        page.data.project_id === p.id &&
+        page.data.rows.some((row) => row.ticket === t),
+    )
+    return fresh
+  }
+  async function checkedBinding(page: Board, t: Ticket, prior: TicketScope) {
+    await authority(page, t)
+    const s = await api.call<TicketScope>("tickets/scope"),
+      binding = s.binding
+    ensure(
+      !workUnavailable(s) &&
+        s.readable === true &&
+        s.mutation_enabled === true &&
+        s.health === "writable" &&
+        s.capabilities?.ticket_scope_v1 === true &&
+        binding?.scope_id === t.scope_id &&
+        binding.supervisor_session_id === supervisorId &&
+        valid(binding.binding_revision, 1),
+    )
+    if (!s.overview || !matching(s.overview.snapshot, page.snapshot) || !complete(s.overview)) throw Error("conflict")
+    if (binding.binding_revision !== prior.binding?.binding_revision || binding.scope_id !== prior.binding.scope_id)
+      throw Error("conflict")
+    return {
+      scope: s,
+      binding: {
+        scope_id: binding.scope_id,
+        binding_revision: binding.binding_revision,
+        supervisor_session_id: binding.supervisor_session_id,
+      },
+    }
+  }
+  async function respond(page: Board, t: Ticket, decision: RequestDecision, prior: TicketScope) {
+    const { binding, scope } = await checkedBinding(page, t, prior)
+    const current = await inspect(page, t)
+    const command = reviewCommand(page, binding, current, scope, decision)
+    const result = await api.call<{ operation_id: string; committed_seq: number }>(
+      "tickets/requests/respond",
+      "POST",
+      command,
+    )
+    ensure(result.operation_id === command.operation_id && valid(result.committed_seq, page.snapshot.seq + 1))
+    return result.committed_seq
+  }
+  async function update(page: Board, t: Ticket, command: Command, input: string, view: Inspection, prior: TicketScope) {
+    ensure(ticketActions(page, t, view).includes(command))
+    const { binding } = await checkedBinding(page, t, prior)
+    let operation: object
+    if (command === "accept" || command === "reject") {
+      const seen = provenSubmission(t, view)
+      ensure(seen && JSON.stringify(seen) === JSON.stringify(provenSubmission(t, await inspect(page, t))))
+      if (command === "reject") ensure(input.trim() && input.trim().length <= 512)
+      operation = {
+        op: command,
+        work_id: t.id,
+        submission_id: seen.id,
+        ...(command === "reject"
+          ? { reason: input.trim() }
+          : { evidence: ["The User reviewed and accepted this exact submission."] }),
+      }
+    } else if (command === "planning") {
+      ensure(["low", "medium", "high", "critical"].includes(input))
+      operation = {
+        op: "set_planning_metadata",
+        ticket_id: t.id,
+        expected_record_revision: t.record_revision,
+        priority: input,
+        expected_completion_at: t.expected_completion_at ?? null,
+      }
+    } else if (command === "resolve_draft_questions") {
+      ensure(input.trim() && new TextEncoder().encode(input.trim()).length <= 2048)
+      operation = { op: command, work_id: t.id, expected_record_revision: t.record_revision, resolution: input.trim() }
+    } else {
+      ensure(["pause", "resume", "cancel", "reopen"].includes(command) && (command !== "pause" || input.trim()))
+      operation = {
+        op: command === "resume" ? "ready" : command,
+        work_id: t.id,
+        ...(command === "pause" ? { reason: input.trim() } : {}),
+      }
+    }
+    const operation_id = crypto.randomUUID()
+    const receipt = await api.call<{ operation_id: string; principal: string; committed_seq: number }>(
+      "tickets/update",
+      "POST",
+      {
+        operation_id,
+        binding,
+        expected_seq: page.snapshot.seq,
+        expected_epoch: page.snapshot.authority_epoch,
+        operations: [operation],
+      },
+    )
+    ensure(
+      receipt.operation_id === operation_id &&
+        receipt.principal.startsWith("user:") &&
+        valid(receipt.committed_seq, page.snapshot.seq + 1),
+    )
+    return receipt.committed_seq
+  }
+  async function plan(page: Board, t: Ticket) {
+    ensure(ticketActions(page, t).includes("start"))
+    const target: RunTarget = {
+      project_id: p.id,
+      scope_id: t.scope_id,
+      work_id: t.id,
+      record_revision: t.record_revision,
+      authority_epoch: page.snapshot.authority_epoch,
+    }
+    const result = await api.call<RunPlan>("tickets/project-run", "POST", { target })
+    ensure(
+      Object.keys(target).every((k) => result.target[k as keyof RunTarget] === target[k as keyof RunTarget]) &&
+        result.project_revision === p.revision &&
+        Array.isArray(result.worktrees) &&
+        Array.isArray(result.sections) &&
+        result.worktrees.every((w) => hostPath(w.worktree) && w.head && w.branch) &&
+        result.sections.every((s) => safeId(s.id) && s.name),
+    )
+    return result
+  }
+  async function start(page: Board, t: Ticket, plan: RunPlan, path: string, section: string) {
+    ensure(
+      ticketActions(page, t).includes("start") &&
+        plan.target.work_id === t.id &&
+        plan.target.project_id === p.id &&
+        plan.target.record_revision === t.record_revision &&
+        plan.project_revision === p.revision,
+    )
+    const tree = plan.worktrees.find((w) => w.worktree === path)
+    ensure(tree && (plan.sections.length ? plan.sections.some((s) => s.id === section) : !section))
+    await authority(page, t)
+    const operation_id = crypto.randomUUID()
+    const result = await api.call<{
+      operation_id: string
+      status: string
+      work_id: string
+      assignment_id: string
+      errors: unknown[]
+    }>("tickets/project-run", "POST", {
+      target: plan.target,
+      start: {
+        operation_id,
+        project_revision: p.revision,
+        section_id: section || null,
+        worktree: tree.worktree,
+        head: tree.head,
+        branch: tree.branch,
+      },
+    })
+    ensure(
+      result.operation_id === operation_id &&
+        result.work_id === t.id &&
+        result.status === "accepted_for_dispatch" &&
+        result.assignment_id &&
+        Array.isArray(result.errors),
+    )
+    return result.errors.length ? "分配已提交，启动失败，请检查执行记录。" : "已提交执行请求"
+  }
+  const key = (s: ProjectSession) => JSON.stringify([origin, p.id, s.id, s.created_at])
+  function bindable(page: Board, t: Ticket, s: ProjectSession) {
+    const prior = pending.get(key(s))
+    return (
+      readyToBind(page, t) &&
+      s.project_id === p.id &&
+      s.kind === "root" &&
+      !!s.created_at &&
+      s.is_running === false &&
+      s.id !== supervisorId &&
+      s.id !== p.project_manager_session_id &&
+      (!prior || (prior.work_id === t.id && prior.expected_record_revision === t.record_revision))
+    )
+  }
+  async function bind(page: Board, t: Ticket, s: ProjectSession) {
+    ensure(bindable(page, t, s))
+    const fresh = await authority(page, t),
+      session = await api.session(s.id, p.id, s.created_at)
+    ensure(fresh.project_manager_session_id !== s.id && bindable(page, t, session))
+    // A lost receipt may represent a committed dispatch. Keep the same operation across pane changes.
+    const request = pending.get(key(s)) ?? {
+      operation_id: crypto.randomUUID(),
+      project_id: p.id,
+      work_id: t.id,
+      expected_record_revision: t.record_revision,
+      session_id: s.id,
+      session_created_at: s.created_at,
+    }
+    pending.set(key(s), request)
+    const result = await api.call<{
+      status: string
+      receipt: { operation_id: string; ids: { assignment: string } }
+      errors: { reason: string }[]
+      runtime: { observation: { status: string; session_id?: string; receipt?: { session_id: string } } }[]
+    }>("tickets/bind-work-session", "POST", request)
+    ensure(
+      result.status === "accepted_for_dispatch" &&
+        result.receipt.operation_id === "bind-work-session/" + request.operation_id &&
+        result.receipt.ids.assignment,
+    )
+    const observation = result.runtime?.[0]?.observation
+    if (
+      result.errors?.length ||
+      !observation ||
+      observation.status === "outcome_unknown" ||
+      (observation.receipt?.session_id ?? observation.session_id) !== s.id
+    )
+      return "已提交绑定，尚未确认执行，请核对分配记录。"
+    pending.delete(key(s))
+    return "已绑定会话并提交执行请求"
+  }
+  return { read, inspect, update, respond, plan, start, bindable, bind }
+}
+export type BoardPage = Board
+export type Details = Inspection

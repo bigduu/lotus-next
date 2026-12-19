@@ -1,3 +1,4 @@
+import { sendRequest } from "./BambooSession"
 import { ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
 
@@ -14,11 +15,8 @@ export const unconfirmed = "保存结果未确认，请重新加载并核对设�
 
 // Keep server diagnostics, connection metadata and credential fields out of the UI.
 export async function api(base: string, path: string, method = "GET", payload?: unknown): Promise<unknown> {
-  const response = await fetch(base + "/api/v1/" + path, {
+  const response = await sendRequest(base + "/api/v1/" + path, {
     method,
-    redirect: "error",
-    credentials: "omit",
-    signal: AbortSignal.timeout(10000),
     headers: { "Cache-Control": "no-cache", ...(payload === undefined ? {} : { "Content-Type": "application/json" }) },
     body: payload === undefined ? undefined : JSON.stringify(payload),
   })
@@ -52,9 +50,62 @@ export const purposes = {
   work_review: zh.work_review_model_purpose,
 }
 export type Route = { provider: string; model: string; effort: OrdinaryEffort }
-export type Instance = { id: string; label: string; type: string; enabled: boolean; models: string[] }
+export type Instance = {
+  id: string
+  label: string
+  type: string
+  enabled: boolean
+  models: string[]
+  configured: boolean
+  fields: Record<string, string | string[]>
+  hiddenOrigin: boolean
+  visionSupport: Record<string, boolean | null>
+  liteLLM?: boolean
+  overridesConfigured: boolean
+}
+// Keep server-provided override values out of form state and rendered labels.
+// They are used only as the conditional base when that exact option is replaced.
+const originals = new WeakMap<Instance, Record<string, unknown>>()
+export const metadata = (instance: Instance | undefined, name: string) =>
+  instance ? (originals.get(instance)?.[name] ?? null) : null
+function instanceFields(cfg: Record<string, unknown>) {
+  const fields: Instance["fields"] = {}
+  for (const key of ["model", "fast_model", "vision_model", "reasoning_effort", "target_provider"]) {
+    if (typeof cfg[key] === "string") fields[key] = cfg[key]
+  }
+  for (const key of ["runtime_models", "responses_only_models"]) {
+    if (Array.isArray(cfg[key]) && cfg[key].every((value) => typeof value === "string")) fields[key] = cfg[key]
+  }
+  if (typeof cfg.base_url === "string" && safeEndpoint(cfg.base_url)) fields.base_url = cfg.base_url
+  return {
+    configured: cfg.api_key_configured === true,
+    fields,
+    hiddenOrigin: Boolean(cfg.base_url && !fields.base_url),
+  }
+}
+
+export function safeEndpoint(url: string) {
+  try {
+    const parsed = new URL(url)
+    return (
+      ["http:", "https:"].includes(parsed.protocol) &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash &&
+      !/[?#]/.test(url)
+    )
+  } catch {
+    return false
+  }
+}
 export type Defaults = { routes: Record<string, Route>; ultra: boolean }
-export type Snapshot = Defaults & { instances: Instance[]; primary: string | null }
+export type Snapshot = Defaults & {
+  instances: Instance[]
+  primary: string | null
+  credentialActions: boolean
+  createOperations: boolean
+}
 
 export const emptyRoute = (): Route => ({ provider: "", model: "", effort: "auto" })
 function readRoute(value: unknown): Route {
@@ -117,19 +168,49 @@ export function parseSnapshot(raw: unknown): Snapshot {
             ].filter(Boolean)
           : cfg.runtime_models
       ensure(Array.isArray(ids) && ids.every((v) => typeof v === "string" && v.trim()))
-      return {
+      const caps = object(cfg.model_capabilities) ? cfg.model_capabilities : {}
+      const visionSupport = Object.fromEntries(
+        Object.entries(caps).flatMap(([model, entry]) => {
+          if (!object(entry)) return []
+          const supported = entry.supports_vision
+          return typeof supported === "boolean" || supported === null ? [[model, supported]] : []
+        }),
+      )
+      const liteLLM =
+        object(item.experiments) && typeof item.experiments.litellm_wire_types === "boolean"
+          ? item.experiments.litellm_wire_types
+          : undefined
+      const instance: Instance = {
         id: item.id,
         label: item.label,
         type: item.type,
         enabled: item.enabled,
         models: [...new Set(ids.map((v: string) => v.trim()))],
+        ...instanceFields(cfg),
+        visionSupport,
+        liteLLM,
+        overridesConfigured: cfg.request_overrides != null,
       }
+      originals.set(instance, {
+        model_capabilities: cfg.model_capabilities,
+        litellm_wire_types: cfg.litellm_wire_types,
+        request_overrides: cfg.request_overrides,
+      })
+      return instance
     })
   ensure(new Set(instances.map((i) => i.id)).size === instances.length)
-  return { instances, primary, ultra: features.chat_ultra_by_default === true, routes }
+  return {
+    instances,
+    primary,
+    ultra: features.chat_ultra_by_default === true,
+    routes,
+    credentialActions: raw.provider_credential_actions_v1 === true,
+    createOperations: raw.provider_create_operation_v1 === true,
+  }
 }
 
-const path = "bamboo/settings/provider-instances"
+export const providerPath = "bamboo/settings/provider-instances"
+const path = providerPath
 export async function loadSnapshot(base: string) {
   return parseSnapshot(await api(base, path))
 }

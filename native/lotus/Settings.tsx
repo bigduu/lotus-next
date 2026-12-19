@@ -19,13 +19,59 @@ const provider = ["providers", "model-limits", "retry"]
 const foldedKey = "lotus.settings.folded-groups.v1"
 const desktop = () => windowSize().width >= 768
 
-function ConnectionSettings(props: { chat: Conversation; check: () => void; owner: boolean }) {
+function ConnectionSettings(props: {
+  chat: Conversation
+  check: () => void
+  owner: boolean
+  writing: boolean
+  secondary?: Conversation
+}) {
   const c = props.chat
+  const remote = signal(!!c.base() && !/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(c.base()))
+  const method = signal<"password" | "device">("password"),
+    secret = signal("")
+  const locked = () => props.writing || c.busy() || c.connecting() || c.peerLocked()
+  const leaving = signal<"connect" | "disconnect" | null>(null)
+  function change(action: "connect" | "disconnect") {
+    if (locked()) return
+    if (c.base() && leaving() !== action) {
+      leaving.set(action)
+      return
+    }
+    const input = { remote: remote(), method: method(), secret: secret() }
+    secret.set("")
+    leaving.set(null)
+    if (c.base()) {
+      props.secondary?.disconnect()
+      c.disconnect()
+    }
+    if (action === "connect") void c.connect(c.address(), undefined, input)
+  }
+  const connect = () => change("connect")
   return (
     <View class={card}>
       <View class="gap-3 py-5">
         <Text class="text-sm font-medium text-foreground">后端连接</Text>
-        <Text class="text-sm text-muted-foreground">连接本机的 Bamboo 服务（localhost 或 127.0.0.1）</Text>
+        <View class="flex-row items-center gap-2">
+          <SelectField
+            id="connection-mode"
+            value={remote() ? "remote" : "local"}
+            width={154}
+            label="连接方式"
+            disabled={c.connecting()}
+            options={[
+              { value: "local", label: "本机 Bamboo" },
+              { value: "remote", label: "远程 HTTPS" },
+            ]}
+            onChange={(v) => {
+              secret.set("")
+              remote.set(v === "remote")
+            }}
+          />
+          <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
+            {remote() ? "仅连接你信任的 HTTPS 服务器，凭据不写入磁盘。" : "localhost 或 127.0.0.1"}
+          </Text>
+        </View>
         <View class="flex-row items-center gap-2">
           <Input
             testID="backend-url"
@@ -33,8 +79,11 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
             value={c.address()}
             placeholder="http://127.0.0.1:9562"
             disabled={c.connecting()}
-            onChange={(e) => c.address.set(e.value)}
-            onSubmit={() => void c.connect(c.address())}
+            onChange={(e) => {
+              secret.set("")
+              c.address.set(e.value)
+            }}
+            onSubmit={connect}
             focusStyle={focusRing()}
             class="h-10 min-w-0 flex-1 rounded-[10px] border border-input px-3 text-sm text-foreground"
           />
@@ -42,16 +91,60 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
             variant="primary"
             id="connect"
             label={c.connecting() ? "连接中…" : "连接"}
-            disabled={c.busy() || c.connecting()}
-            onPress={() => void c.connect(c.address())}
+            disabled={locked()}
+            onPress={connect}
           />
         </View>
+        <View class="flex-row items-center gap-2">
+          <SelectField
+            id="auth-method"
+            value={method()}
+            width={132}
+            label="验证方式"
+            disabled={c.connecting()}
+            options={[
+              { value: "password", label: "访问密码" },
+              { value: "device", label: "设备令牌" },
+            ]}
+            onChange={(v) => {
+              secret.set("")
+              method.set(v === "device" ? "device" : "password")
+            }}
+          />
+          <Input
+            testID="auth-value"
+            masked
+            autoComplete="off"
+            value={secret()}
+            accessibilityLabel="连接凭据"
+            placeholder={remote() ? "仅在本次连接使用" : "若未开启验证可留空"}
+            onChange={(e) => secret.set(e.value)}
+            disabled={c.connecting()}
+            onSubmit={connect}
+            class="h-10 min-w-0 flex-1 rounded-[10px] border border-input px-3 text-sm text-foreground"
+          />
+        </View>
+        <If when={!!leaving()}>
+          <Modal
+            title={leaving() === "connect" ? "重新连接 Bamboo？" : "断开 Bamboo 连接？"}
+            description="这会关闭分屏，清除两栏尚未发送的草稿、图片和当前连接凭据。已发送的会话保留在服务端。"
+            action={leaving() === "connect" ? "断开并重新连接" : "确认断开"}
+            danger
+            disabled={locked()}
+            cancel={() => leaving.set(null)}
+            confirm={() => {
+              const action = leaving()
+              if (action) change(action)
+            }}
+          />
+        </If>
         <If when={Boolean(c.notice())}>
           <Text class="text-sm text-destructive">{c.notice()}</Text>
         </If>
         <If when={Boolean(c.base())}>
           <View class="flex-row items-center gap-2">
             <Text class="flex-1 text-sm text-muted-foreground">{c.base()}</Text>
+            <Button id="disconnect" label="断开" disabled={locked()} onPress={() => change("disconnect")} compact />
             <If when={!props.owner}>
               <Button id="check-settings-access" label="重新检查权限" onPress={props.check} />
             </If>
@@ -62,7 +155,7 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
   )
 }
 
-export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
+export function Settings(props: { chat: Conversation; secondary?: Conversation; initial: SettingsTab }) {
   const c = props.chat
   const tab = signal<SettingsTab>(props.initial),
     query = signal(""),
@@ -129,7 +222,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
   const check = () => void verify(c.base())
   const ask = () =>
     !c.base()
-      ? "请先连接本机 Bamboo 服务。"
+      ? "请先连接 Bamboo 服务。"
       : access() === "loading"
         ? "正在检查设置权限…"
         : access() === "error"
@@ -344,7 +437,13 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                   <GeneralSettings chat={c} choose={choose} owner={owner()} />
                 </If>
                 <If when={current() === "system"}>
-                  <ConnectionSettings chat={c} owner={owner()} check={check} />
+                  <ConnectionSettings
+                    writing={writing()}
+                    secondary={props.secondary}
+                    chat={c}
+                    owner={owner()}
+                    check={check}
+                  />
                 </If>
                 <If
                   when={canOpenSettingsTab(current(), owner())}
@@ -359,6 +458,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                 >
                   <If when={provider.includes(current())}>
                     <ProviderSettings
+                      magpie={c.capabilities().includes("magpie.handoff.v1")}
                       tab={current()}
                       base={c.base()}
                       onSaved={c.refreshDefaults}
@@ -368,6 +468,22 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                   </If>
                   <If when={runtime.includes(current())}>
                     <RuntimeSettings
+                      chat={c}
+                      advanced={advanced()}
+                      onSessionsChanged={async (ids) => {
+                        const origin = c.base()
+                        if (!origin) return
+                        await Promise.all(
+                          [c, props.secondary].map(async (pane) => {
+                            if (!pane || pane.base() !== origin) return
+                            pane.afterCleanup(ids)
+                            await pane.refreshList()
+                          }),
+                        )
+                      }}
+                      onInvalidate={c.invalidateRouting}
+                      onSaved={c.reloadSettings}
+                      onWriting={writing.set}
                       supportsStateFirst={c.supportsStateFirst()}
                       tab={current()}
                       base={c.base()}
@@ -383,6 +499,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                     }
                   >
                     <CatalogSettings
+                      sessionId={c.selected()}
                       tab={current()}
                       base={c.base()}
                       onSaved={c.applyPermissionDefault}

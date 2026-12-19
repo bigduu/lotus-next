@@ -1,9 +1,12 @@
+import { localRequest, localReceipt, isLocalTextChatId } from "./LocalChat"
+import { streamSocket, type StreamSocket } from "./Transport"
+import type { Attachment } from "./attachments"
+import { blankActivity, projectActivity } from "./ChatActivity"
 import { createRuntimeEndpointSet } from "../../src/runtime/runtimeConfig"
 import {
   isRecord,
   messageControlFromFrame,
   messageEventFromFrame,
-  parseMessageHistory,
   type MessageChannelEvent,
   type MessageChannelControl,
   type ServerFrame,
@@ -13,17 +16,34 @@ import { request, sessionURL, type Connection, type PermissionMode } from "./Bam
 
 export interface SessionItem {
   id: string
+  kind?: string
+  parent_session_id?: string | null
+  root_session_id?: string
   title: string
+  project_id?: string | null
+  workspace_path?: string | null
   pinned?: boolean
   is_running?: boolean
+  last_activity_at?: string
+  updated_at?: string
+  last_run_status?: string
+  has_pending_question?: boolean
   thinking_mode?: string
+  chat_transport?: string
+  created_at?: string
 }
 export interface SendOptions {
+  localText?: boolean
   model?: PickerModelRef
   effort: OrdinaryEffort
   ultra: boolean
   permission: PermissionMode
   inheritPermission?: boolean
+  images?: Attachment[]
+  projectId?: string
+  workspacePath?: string
+  skillIds?: string[]
+  prompt?: string
 }
 export interface TaskItem {
   id: string
@@ -31,21 +51,24 @@ export interface TaskItem {
   status: string
 }
 
-export function backendOrigin(address: string) {
+export function backendOrigin(address: string, remote = false) {
   const origin = createRuntimeEndpointSet(address).origin
-  if (!["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("请输入本机 Bamboo 的服务地址")
+  const local = ["127.0.0.1", "localhost"].includes(new URL(origin).hostname)
+  if (!local && !remote) throw new Error("请输入本机 Bamboo 的服务地址")
+  if (!local && !origin.startsWith("https://")) throw new Error("远程 Bamboo 必须使用 HTTPS")
   return origin
 }
 export async function sessions(
   base: string,
   offset = 0,
-): Promise<{ items: SessionItem[]; total: number; supportsStateFirst: boolean }> {
+): Promise<{ items: SessionItem[]; total: number; supportsStateFirst: boolean; features: string[] }> {
   const response = await request(base + "/api/v1/sessions?kind=root&limit=60&offset=" + offset)
   const value = await response.json()
   if (!Array.isArray(value.sessions) || !Number.isSafeInteger(value.total)) throw new Error("无法读取会话列表")
   return {
     items: value.sessions.filter((item: SessionItem) => typeof item.id === "string" && item.id),
     total: value.total,
+    features: Array.isArray(value.features) ? value.features.filter((x: unknown) => typeof x === "string") : [],
     supportsStateFirst: Array.isArray(value.features) && value.features.includes("context_state_first"),
   }
 }
@@ -58,12 +81,9 @@ export async function defaults(base: string): Promise<{ model?: PickerModelRef; 
       : undefined
   return { model, permission: mode === "auto" || mode === "bypass" ? mode : "default" }
 }
-export async function history(target: Connection) {
-  const result = await request(sessionURL(target) + "/history?projection=messages")
-  return parseMessageHistory(target.session, await result.json())
-}
+export { readHistory as history } from "./ConversationHistory"
 export async function tasks(target: Connection): Promise<TaskItem[]> {
-  const result = await (await request(sessionURL(target) + "/task")).json()
+  const result = await (await request(target.base + "/api/v1/task/" + encodeURIComponent(target.session))).json()
   if (result.session_id !== target.session || !Array.isArray(result.items)) throw new Error("无法确认会话待办")
   return result.items.map((item: { id: string; description: string; status: string }) => ({
     id: item.id,
@@ -86,29 +106,71 @@ export async function submit(
         model_ref: options.model,
         permission_mode: options.inheritPermission ? undefined : options.permission,
         reasoning_effort: options.effort === "auto" ? undefined : options.effort,
+        workspace_path: options.workspacePath || undefined,
+        project_id: options.projectId || undefined,
+        root_orchestration_only: options.ultra,
         thinking_mode: options.ultra ? "ultra" : "standard",
       }
-  const response = await request(base + "/api/v1/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Idempotency-Key": id },
-    body: JSON.stringify({ session_id: session, message, message_id: id, ...profile }),
-  })
+  const ref = { base, session: session ?? "" }
+  const response = await request(
+    base + "/api/v1/chat",
+    options.localText
+      ? localRequest(ref, message, id, options)
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+          body: JSON.stringify({
+            session_id: session,
+            message,
+            message_id: id,
+            ...profile,
+            selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
+            system_prompt: options.prompt || undefined,
+            images: options.images?.length
+              ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
+              : undefined,
+          }),
+        },
+  )
   const receipt = await response.json()
+  if (
+    options.localText &&
+    (session ||
+      receipt?.status === "local_started" ||
+      (typeof receipt?.session_id === "string" && isLocalTextChatId(receipt.session_id)))
+  ) {
+    return localReceipt(ref, id, receipt)
+  }
   if (
     typeof receipt.session_id !== "string" ||
     !receipt.session_id ||
     (session && receipt.session_id !== session) ||
-    (receipt.message_id != null && (typeof receipt.message_id !== "string" || !receipt.message_id)) ||
+    (receipt.message_id != null && receipt.message_id !== id) ||
     !["started", "already_running", "completed", "accepted", "queued", "start_failed"].includes(receipt.status)
   ) {
     throw new Error("无法确认消息归属")
   }
   return {
+    local: false,
     session: receipt.session_id as string,
     messageId: receipt.message_id as string | undefined,
     failed: receipt.status === "start_failed",
     run: typeof receipt.run_id === "string" ? receipt.run_id : null,
   }
+}
+export async function compact(ref: Connection) {
+  const receipt = await (await request(sessionURL(ref) + "/compact", { method: "POST" }, 330000)).json()
+  if (receipt?.session_id === ref.session) {
+    if (receipt.status === "unchanged") return "当前上下文无需压缩"
+    if (
+      receipt.status === "compacted" &&
+      [receipt.usage_before_percent, receipt.usage_after_percent, receipt.token_usage?.total_tokens].every(
+        (v) => Number.isFinite(v) && v >= 0,
+      )
+    )
+      return "上下文已压缩  ·  " + receipt.usage_before_percent + "% → " + receipt.usage_after_percent + "%"
+  }
+  throw Error("无法确认压缩结果，请查看压缩记录")
 }
 export async function activeRun(target: Connection): Promise<string | null> {
   const result = await (await request(target.base + "/api/v1/runs/active")).json()
@@ -130,16 +192,26 @@ interface StreamHandlers {
 }
 
 /** One subscription belongs to one selected session. A reconnect starts with a fresh projection snapshot. */
-export function watchMessages(target: Connection, handlers: StreamHandlers): () => void {
+export function watchMessages(target: Connection, handlers: StreamHandlers) {
+  const agentChannel = "agent." + target.session
+  let activity = blankActivity(),
+    subscribed = false,
+    hello = false
+  function resumeActivity() {
+    if (socket && hello && !disposed && !subscribed) {
+      socket.send(JSON.stringify({ type: "subscribe", ch: agentChannel }))
+      subscribed = true
+    }
+  }
   const channel = "message." + target.session
   const url = createRuntimeEndpointSet(target.base).v2Stream
-  let socket: WebSocket | undefined,
+  let socket: StreamSocket | undefined,
     disposed = false,
     connectedBefore = false,
     attempts = 0
   let retry: ReturnType<typeof setTimeout> | undefined, watchdog: ReturnType<typeof setTimeout> | undefined
   let heartbeat: ReturnType<typeof setInterval> | undefined
-  const arm = (ws: WebSocket, delay: number) => {
+  const arm = (ws: StreamSocket, delay: number) => {
     clearTimeout(watchdog)
     watchdog = setTimeout(() => {
       if (socket === ws) ws.close()
@@ -151,14 +223,16 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
     retry = setTimeout(connect, Math.min(8000, 400 * 2 ** Math.min(attempts++, 5)))
   }
   function connect() {
-    let ws: WebSocket
+    let ws: StreamSocket
     try {
-      ws = new WebSocket(url)
+      ws = streamSocket(target.base, url)
     } catch {
       reconnect()
       return
     }
     socket = ws
+    subscribed = false
+    hello = false
     let welcomed = false,
       ready = false
     arm(ws, 8000)
@@ -179,6 +253,20 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
         if (frame.type !== "welcome" || Object.keys(frame).length !== 1) return
         welcomed = true
         ws.send(JSON.stringify({ type: "subscribe", ch: channel }))
+        hello = true
+        resumeActivity()
+        return
+      }
+      if (frame.ch === agentChannel) {
+        const next = projectActivity(target.session, activity, frame)
+        if (next !== activity) {
+          const changed = next.revision !== activity.revision
+          activity = next
+          handlers.event({ type: "activity", activity })
+          if (changed && ready && frame.control?.type !== "terminal") handlers.resync()
+        }
+        if (frame.control?.type === "terminal") subscribed = false
+        if (ready) arm(ws, 45000)
         return
       }
       if (frame.ch !== channel) {
@@ -188,6 +276,7 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
       const event = messageEventFromFrame(frame)
       if (event) {
         if (!ready && event.type !== "snapshot") return
+        if (event.type === "started") resumeActivity()
         handlers.event(event)
         if (!ready) {
           ready = true
@@ -216,19 +305,26 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
       if (socket === ws && !disposed) {
         clearTimeout(watchdog)
         clearInterval(heartbeat)
+        if (activity.run || activity.approvalRevision || activity.tools.length || activity.reasoning) {
+          activity = blankActivity(activity.revision + 1)
+          handlers.event({ type: "activity", activity })
+        }
         socket = undefined
         reconnect()
       }
     }
   }
   connect()
-  return () => {
-    disposed = true
-    clearTimeout(retry)
-    clearTimeout(watchdog)
-    clearInterval(heartbeat)
-    const old = socket
-    socket = undefined
-    old?.close()
-  }
+  return Object.assign(
+    () => {
+      disposed = true
+      clearTimeout(retry)
+      clearTimeout(watchdog)
+      clearInterval(heartbeat)
+      const old = socket
+      socket = undefined
+      old?.close()
+    },
+    { resumeActivity },
+  )
 }

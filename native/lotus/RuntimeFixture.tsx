@@ -5,6 +5,7 @@ function Fixture() {
   const tab = signal("system"),
     owner = signal(false),
     stateFirst = signal(false),
+    maintenance = signal(0),
     dirty = signal(false)
   return (
     <Scroll class="flex-1 bg-background">
@@ -24,7 +25,12 @@ function Fixture() {
             <Text>{dirty() ? "dirty" : "ready"}</Text>
           </View>
         </View>
+        <Text>{"列表刷新 " + maintenance()}</Text>
         <RuntimeSettings
+          advanced
+          onSessionsChanged={async () => {
+            maintenance.update((n) => n + 1)
+          }}
           tab={tab()}
           owner={owner()}
           supportsStateFirst={stateFirst()}

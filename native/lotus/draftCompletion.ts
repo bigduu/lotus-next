@@ -1,14 +1,19 @@
+import { sendRequest } from "./Transport"
 import { cleanup, effect, keymap, signal, type InputRef } from "nsh"
 import type { Conversation } from "./conversation"
 
 /** Restrict predictions to a focused, committed draft at the insertion point. */
 export function createDraftCompletion(chat: Conversation) {
-  const focused = signal(false),
+  const paused = signal(false),
+    focused = signal(false),
     composing = signal(false)
   const cursor = signal(-1)
   const suffix = signal("")
   let input: InputRef | undefined
   const active = () =>
+    !chat.localText?.() &&
+    !chat.routingStale?.() &&
+    !paused() &&
     chat.preferences.prefs().completion &&
     focused() &&
     !composing() &&
@@ -36,9 +41,10 @@ export function createDraftCompletion(chat: Conversation) {
     const abort = new AbortController()
     let timeout: ReturnType<typeof setTimeout> | undefined
     const timer = setTimeout(async () => {
+      if (abort.signal.aborted || !active()) return
       timeout = setTimeout(() => abort.abort(), 7500)
       try {
-        const response = await fetch(base + "/api/v1/chat/draft-completion", {
+        const response = await sendRequest(base + "/api/v1/chat/draft-completion", {
           credentials: "omit",
           redirect: "error",
           signal: abort.signal,
@@ -85,6 +91,7 @@ export function createDraftCompletion(chat: Conversation) {
       )
   })
   return {
+    paused,
     suffix,
     accept,
     focused,

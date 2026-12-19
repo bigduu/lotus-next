@@ -1,19 +1,50 @@
-// The native reader only consumes Bamboo's message projection. Keep tool and
-// reasoning events out of the transcript, even on mixed-version servers.
+import type { Activity } from "./ChatActivity"
 interface Message {
   id: string
   content: string
   created_at: string
 }
+export interface ToolActivity {
+  id: string
+  name: string
+  arguments?: string
+  hidden?: boolean
+  result?: string
+  failed?: boolean
+  images?: string[]
+}
 export interface TranscriptRow extends Message {
   role: "user" | "assistant"
+  delivered?: boolean
+  totalTokens?: number
+  historyIndex?: number
+  images?: string[]
+  reasoning?: string
+  reasoningRef?: string
+  tools?: ToolActivity[]
 }
-interface History {
+export interface Goal {
+  config?: Record<string, unknown>
+  objective: string
+  status: string
+  enabled: boolean
+  continuations: number
+  last?: string
+}
+interface HistoryWindow {
+  start: number
+  ids: string[]
+  before: string | null
+}
+export interface History {
+  window?: HistoryWindow
+  goal?: Goal
   messages: TranscriptRow[]
   truncated: boolean
 }
 type Terminal = "cancelled" | "complete" | "error"
 export type MessageChannelEvent =
+  | { type: "activity"; activity: Activity }
   | { type: "snapshot"; messages: Message[]; version: number; terminal?: Terminal; history_committed: boolean }
   | { type: "started"; version: number; message_id: string; created_at: string }
   | { type: "delta"; version: number; message_id: string; created_at: string; content: string; offset: number }
@@ -54,7 +85,10 @@ export function parseMessageHistory(sid: string, value: unknown): History {
   ) {
     throw new Error("无法核对会话历史")
   }
-  return { messages: value.messages, truncated: value.truncated }
+  return {
+    messages: value.messages.map(({ id, role, created_at, content }) => ({ id, role, created_at, content })),
+    truncated: value.truncated,
+  }
 }
 
 export function messageEventFromFrame(frame: ServerFrame): MessageChannelEvent | null {
@@ -72,7 +106,7 @@ export function messageEventFromFrame(frame: ServerFrame): MessageChannelEvent |
     return {
       type: "snapshot",
       version,
-      messages: v.messages,
+      messages: v.messages.map(({ id, created_at, content }) => ({ id, created_at, content })),
       terminal: v.terminal,
       history_committed: v.history_committed,
     }
@@ -96,6 +130,9 @@ export function messageControlFromFrame(frame: ServerFrame): MessageChannelContr
   return null
 }
 export interface MessageTranscriptState {
+  activity?: Activity
+  window?: HistoryWindow
+  goal?: Goal
   history: TranscriptRow[]
   live: Message[]
   replay: Message[]
@@ -119,11 +156,46 @@ export function applyMessageHistory(
   revision: number,
 ): MessageTranscriptState {
   const current = revision === state.reconcileRevision
-  return { ...state, history: page.messages, replay: current ? [] : state.replay, needsReconcile: !current }
+  let history = page.messages,
+    window = page.window
+  const previous = state.window
+  if (previous && window && previous.start < window.start) {
+    const offset = window.start - previous.start
+    // Keep an expanded prefix only if the overlapping absolute positions agree.
+    const shared = Math.min(previous.ids.length - offset, window.ids.length)
+    if (shared > 0 && window.ids.slice(0, shared).every((id, i) => id === previous.ids[offset + i])) {
+      history = [
+        ...state.history.filter((r) => r.historyIndex !== undefined && r.historyIndex < window!.start),
+        ...history,
+      ]
+      window = { ...previous, ids: [...previous.ids.slice(0, offset), ...window.ids] }
+    }
+  }
+  return { ...state, history, window, goal: page.goal, replay: current ? [] : state.replay, needsReconcile: !current }
+}
+
+export function prependHistory(state: MessageTranscriptState, page: History, cursor: string): MessageTranscriptState {
+  const newer = state.window,
+    previous = page.window
+  if (
+    !newer ||
+    !previous ||
+    newer.before !== cursor ||
+    !previous.ids.length ||
+    previous.before === cursor ||
+    previous.start + previous.ids.length !== newer.start
+  )
+    throw Error("历史已变化，请刷新后重新加载")
+  return {
+    ...state,
+    window: { ...previous, ids: [...previous.ids, ...newer.ids] },
+    history: [...page.messages, ...state.history],
+  }
 }
 const bytes = new TextEncoder()
 const lengths = new WeakMap<Message, number>()
 export function applyMessageChannelEvent(s: MessageTranscriptState, e: MessageChannelEvent): MessageTranscriptState {
+  if (e.type === "activity") return { ...s, activity: e.activity }
   if (e.type === "snapshot") {
     const next = { ...s, liveVersion: e.version, terminal: e.terminal ?? null }
     if (e.history_committed) return applyMessageChannelControl(next, { type: "history_committed", version: e.version })
@@ -173,11 +245,20 @@ export function applyMessageChannelControl(
   }
 }
 export function messageTranscriptToUi(s: MessageTranscriptState) {
-  const rows = new Map(s.history.map((m) => [m.id, m]))
-  for (const m of [...s.replay, ...s.live]) {
-    const old = rows.get(m.id)
-    if (!old || (old.role === "assistant" && m.content.startsWith(old.content)))
-      rows.set(m.id, { ...m, role: "assistant" })
+  if (!s.replay.length && !s.live.length) return s.history
+  const rows = s.history.slice()
+  // Older records can reuse the same ID. Only overlay the most recent occurrence.
+  const indices = new Map(rows.map((m, index) => [m.id, index]))
+  for (const message of [...s.replay, ...s.live]) {
+    const index = indices.get(message.id)
+    if (index === undefined) {
+      indices.set(message.id, rows.length)
+      rows.push({ ...message, role: "assistant" })
+    } else {
+      const old = rows[index]
+      if (old.role === "assistant" && message.content.startsWith(old.content))
+        rows[index] = { ...old, content: message.content }
+    }
   }
-  return [...rows.values()]
+  return rows
 }

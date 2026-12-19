@@ -1,3 +1,5 @@
+import { localMagpieOrigin } from "../../src/services/config/magpieProtocol"
+import { blankProvider, providerEdit } from "./ProviderOperations"
 import { expect, open, test, type OpenOptions } from "nsh/test"
 import { buildDefaultsEdit, conflict, parseSnapshot, SettingError } from "./ProviderAPI"
 import { limitEdit, retryEdit, tokens } from "./ModelSettings"
@@ -250,4 +252,324 @@ test("editable limit dropdown commits only a chosen custom value and drops a can
   await app.waitUntil(() => !app.shows("id:pattern-0-search"))
   expect(app.shows("text:local-only")).toBe(true)
   expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
+})
+
+test("masked key and idempotent provider creation are confirmed from the fresh inventory", async () => {
+  let created = false
+  const state = { ...payload, provider_create_operation_v1: true, provider_credential_actions_v1: true }
+  const next = {
+    id: "second",
+    label: "Fixture",
+    type: "anthropic",
+    enabled: true,
+    config: { api_key_configured: true, runtime_models: [] },
+  }
+  const app = await fixture("providers", {
+    [providers]: () => ({ body: created ? { ...state, instances: [...state.instances, next] } : state }),
+    ["POST " + providers]: (request) => {
+      const data = JSON.parse(request.body!)
+      expect(typeof data.operation_id).toBe("string")
+      expect(data.config).toEqual({ runtime_models: [], credential_change: { action: "replace", value: "test-only" } })
+      created = true
+      return { body: next }
+    },
+  })
+  await app.waitFor("id:instance-add")
+  await app.press("id:instance-add")
+  await app.waitFor("id:instance-label")
+  await app.type("id:instance-label", "Fixture")
+  await app.type("id:instance-key", "test-only")
+  await app.press("id:confirm")
+  await app.waitFor("text:确认连接设置")
+  expect(app.texts().join("").includes("test-only")).toBe(false)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  await app.waitFor("id:instance-edit-second")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})
+
+test("model discovery and validation target saved settings and admission is explicit", async () => {
+  let changed = false
+  const old = payload.instances[0]
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: {
+        ...payload,
+        instances: [
+          {
+            ...old,
+            config: {
+              api_key_configured: true,
+              runtime_models: changed ? ["alpha", "beta", "delta"] : ["alpha", "beta"],
+            },
+          },
+        ],
+      },
+    }),
+    ["POST " + api + "bamboo/provider-catalog/fetch-models"]: ({ body }) => {
+      expect(JSON.parse(body!)).toEqual({ provider: "local" })
+      return {
+        body: {
+          fetched: [
+            {
+              provider: "local",
+              models: [
+                { reference: { provider: "local", model: "delta" } },
+                { reference: { provider: "other", model: "not-local" } },
+              ],
+            },
+          ],
+        },
+      }
+    },
+    ["POST " + providers + "/local/probe"]: { body: { status: "ready" } },
+    ["PUT " + providers + "/local"]: ({ body }) => {
+      expect(JSON.parse(body!)).toEqual({
+        base: { type: "openai", config: { runtime_models: ["alpha", "beta"] } },
+        config: { runtime_models: ["alpha", "beta", "delta"] },
+      })
+      changed = true
+      return { body: old }
+    },
+  })
+  await app.waitFor("id:instance-edit-local")
+  await app.press("id:instance-edit-local")
+  await app.waitFor("id:instance-discover")
+  await app.press("id:instance-verify-0")
+  await app.waitFor("text:模型验证通过")
+  await app.press("id:instance-discover")
+  await app.waitFor("text:发现 1 个候选模型，请在下方选择要启用的模型。")
+  await app.press("id:instance-admit")
+  await app.waitFor("role:option[delta]")
+  expect(app.shows("role:option[not-local]")).toBe(false)
+  await app.press("role:option[delta]")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(1)
+})
+
+test("provider removal protects references and confirms an explicit delete", async () => {
+  let removed = false
+  const extra = { id: "spare", label: "测试", type: "gemini", enabled: false, config: {} }
+  const app = await fixture("providers", {
+    [providers]: () => ({ body: removed ? payload : { ...payload, instances: [...payload.instances, extra] } }),
+    ["DELETE " + providers + "/spare"]: () => {
+      removed = true
+      return { body: { success: true, deleted: "spare" } }
+    },
+  })
+  await app.waitFor("id:instance-delete-local")
+  expect(app.enabled("id:instance-delete-local")).toBe(false)
+  await app.press("id:instance-delete-spare")
+  await app.waitFor("id:confirm")
+  await app.press("id:cancel")
+  expect(app.requests().some((r) => r.method === "DELETE")).toBe(false)
+  await app.press("id:instance-delete-spare")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(app.shows("id:instance-delete-spare")).toBe(false)
+})
+
+test("credential replacement pins the observed endpoint and never moves a stored key implicitly", () => {
+  const first = payload.instances[0]
+  const state = parseSnapshot({
+    ...payload,
+    provider_credential_actions_v1: true,
+    instances: [
+      { ...first, config: { ...first.config, api_key_configured: true, base_url: "https://example.org/v1" } },
+    ],
+  })
+  const item = state.instances[0],
+    draft = blankProvider(item)
+  invalid(() => providerEdit(state, item, { ...draft, endpoint: "https://other.example.org/v1" }))
+  invalid(() => providerEdit(state, item, { ...draft, key: "****" }))
+  invalid(() => providerEdit(state, item, { ...draft, clear: true }))
+  invalid(() => providerEdit(state, item, { ...draft, models: ["beta"] }))
+  expect(providerEdit(state, item, { ...draft, key: "mock-replacement" })).toEqual({
+    base: { type: "openai", config: { base_url: "https://example.org/v1" } },
+    config: { base_url: "https://example.org/v1", credential_change: { action: "replace", value: "mock-replacement" } },
+  })
+})
+
+test("vision support patches the chosen model only and preserves siblings in the observed field base", async () => {
+  const first = payload.instances[0]
+  let changed = false
+  const current = { alpha: { supports_vision: true, note: "kept" }, beta: { supports_vision: null } }
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: {
+        ...payload,
+        instances: [
+          {
+            ...first,
+            config: {
+              ...first.config,
+              api_key_configured: true,
+              model_capabilities: changed ? { ...current, beta: { supports_vision: false } } : current,
+            },
+          },
+        ],
+      },
+    }),
+    ["PUT " + providers + "/local"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({
+        base: { type: "openai", config: { model_capabilities: current } },
+        config: { model_capabilities: { beta: { supports_vision: false } } },
+      })
+      changed = true
+      return { body: first }
+    },
+  })
+  await app.waitFor("id:instance-edit-local")
+  await app.press("id:instance-edit-local")
+  await app.press("id:instance-vision-1")
+  await app.press("role:option[不支持视觉]")
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+})
+test("a preset suggests models without silently granting runtime model access", async () => {
+  const app = await fixture("providers", { [providers]: { body: payload } })
+  await app.waitFor("id:instance-add")
+  await app.press("id:instance-add")
+  await app.press("id:instance-preset")
+  await app.press("role:option[DeepSeek]")
+  await app.press("id:instance-admit")
+  await app.waitFor("role:option[deepseek-reasoner]")
+  expect(app.shows("id:instance-remove-0")).toBe(false)
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("request overrides remain write-only, provider experiments require support and origin changes are guarded", () => {
+  const first = payload.instances[0]
+  const state = parseSnapshot({
+    ...payload,
+    instances: [
+      {
+        ...first,
+        experiments: { litellm_wire_types: false },
+        config: {
+          ...first.config,
+          api_key_configured: true,
+          base_url: "https://first.example",
+          request_overrides: { common: { headers: { Authorization: "never-render" } } },
+        },
+      },
+    ],
+  })
+  const item = state.instances[0],
+    draft = blankProvider(item)
+  expect(JSON.stringify(state).includes("never-render")).toBe(false)
+  expect(JSON.stringify(draft).includes("never-render")).toBe(false)
+  invalid(() => providerEdit(state, item, { ...draft, key: "new-key", endpoint: "https://second.example" }))
+  invalid(() => providerEdit(state, item, { ...draft, overrideMode: "replace", overrides: "not json" }))
+  const replacement = {
+    ...draft,
+    overrideMode: "replace" as const,
+    overrides: JSON.stringify({ common: { headers: { "X-Service": "${TEST_HEADER}" } } }),
+  }
+  const patch = providerEdit(state, item, replacement)
+  if (!("base" in patch)) throw Error("expected a provider patch")
+  expect(patch.config.base_url).toBe("https://first.example")
+  expect(patch.base.config.base_url).toBe("https://first.example")
+  invalid(() => providerEdit(state, { ...item, hiddenOrigin: true }, { ...replacement, endpoint: "" }))
+  expect(providerEdit(state, item, { ...draft, liteLLM: true })).toEqual({
+    base: { type: "openai", config: { litellm_wire_types: null } },
+    config: { litellm_wire_types: true },
+  })
+})
+
+const handoff = api + "bamboo/settings/magpie/handoff"
+const reviewed = {
+  host_incarnation: "opaque-host",
+  provider_revision: 42,
+  available: true,
+  model: "alpha",
+  gateway: "http://127.0.0.1:18400",
+  native_protocols: ["responses"],
+  handoff_digest: "a".repeat(64),
+  api_key: "never-show",
+}
+
+test("Magpie gates settings on loopback and rejects gateway lookalikes", () => {
+  expect(localMagpieOrigin("http://localhost:8989", true)).toBe(true)
+  expect(localMagpieOrigin("http://[::1]:8989", true)).toBe(true)
+  expect(localMagpieOrigin("http://127.evil.example:8989", true)).toBe(false)
+  expect(localMagpieOrigin("https://127.0.0.1@somewhere.com", true)).toBe(false)
+  expect(localMagpieOrigin("https://192.168.0.5:8443", true)).toBe(false)
+})
+
+test("Magpie translation, cap and default binding need separate consent and one confirmed write", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: reviewed },
+    ["POST " + handoff + "/apply"]: { body: { revision: 43, provider_instance_id: "local", chat_binding: "bound" } },
+  })
+  await app.waitFor("id:magpie-review")
+  expect(app.requests().length).toBe(1)
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-protocol")
+  await app.press("id:magpie-protocol")
+  await app.press("text:Anthropic Messages（需转换）")
+  await app.waitFor("id:magpie-cap")
+  expect(app.enabled("id:magpie-apply")).toBe(false)
+  await app.type("id:magpie-cap", "4096")
+  expect(app.enabled("id:magpie-apply")).toBe(false)
+  await app.press("id:magpie-translate")
+  await app.press("id:magpie-chat")
+  await app.press("id:magpie-apply")
+  await app.waitFor("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  expect(app.texts().join("").includes("never-show")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  const posts = app.requests().filter((r) => r.method === "POST")
+  expect(posts.length).toBe(1)
+  expect(JSON.parse(posts[0].body!)).toEqual({
+    host_incarnation: reviewed.host_incarnation,
+    expected_revision: 42,
+    handoff_digest: reviewed.handoff_digest,
+    protocol: "anthropic",
+    max_output_tokens: 4096,
+    use_for_chat: true,
+    allow_translation: true,
+  })
+})
+
+test("Magpie can disconnect an old binding even without a current selection", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: { ...reviewed, available: false, active_provider_instance_id: "old" } },
+    ["POST " + handoff + "/disconnect"]: { body: { revision: 43, provider_instance_id: "old", chat_binding: "restored" } },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-disconnect")
+  await app.press("id:magpie-disconnect")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(JSON.parse(app.requests().find((r) => r.method === "POST")!.body!)).toEqual({
+    host_incarnation: reviewed.host_incarnation,
+    expected_revision: 42,
+    provider_instance_id: "old",
+  })
+})
+
+test("Magpie revision conflicts consume the approval without retrying or showing diagnostics", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: reviewed },
+    ["POST " + handoff + "/apply"]: { status: 409, body: { error: "never-show" } },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-apply")
+  await app.press("id:magpie-apply")
+  await app.press("id:confirm")
+  await app.waitFor("id:settings-error")
+  expect(app.texts().join("").includes("never-show")).toBe(false)
+  expect(app.texts().join("").includes("重新核对")).toBe(true)
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })

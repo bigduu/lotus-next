@@ -1,21 +1,21 @@
+import { exportShare, inventoryRows, loadInventory, type Inventory, type ExportOptions } from "./RuntimeExportService"
+import { advancedSource, type Advanced, type AdvancedSource } from "./RuntimeAdvanced"
+import { channelPath, readChannels } from "./RuntimeChannels"
+import { readFabric, type Fabric } from "./RuntimeFabric"
+import { sendRequest } from "./BambooSession"
 import type {
   ModelMetrics,
+  MetricsUsageBreakdownResponse,
+  ForwardEndpointMetrics,
+  ForwardRequestMetrics,
+  MemoryTimelinePoint,
   SessionMetrics,
+  SessionDetail,
+  ThresholdSweep,
   MetricsSummary,
   UnifiedSummary,
   UnifiedTimelinePoint,
 } from "../../src/services/metrics/types"
-type FabricCluster = { name: string; node_ids?: string[] }
-type FabricNode = {
-  id: string
-  label: string
-  enabled: boolean
-  state?: { status: string }
-  placement: { type: string }
-  trust_level: string
-  deploy?: { auto_recover: boolean }
-}
-
 export const preferences = {
   enabled: "允许通知",
   on_clarification: "需要澄清",
@@ -34,7 +34,6 @@ export const strategies = [
 ]
 type Preferences = Record<keyof typeof preferences, boolean>
 type Env = { name: string; secret: boolean; has_value: boolean; description?: string | null }
-type Provider = { id: string; label: string; type: string }
 type Channel = { enabled?: boolean; credential?: { configured: boolean } }
 const subagentFields = { max_concurrent: "最大并发数", max_idle_secs: "空闲超时（秒）", max_total_secs: "总时限（秒）" }
 const streamFields = {
@@ -49,12 +48,11 @@ type RetrievalPolicy = {
   semantic_recovery?: boolean
 }
 type Context = { strategy?: string; retrieval_window?: RetrievalPolicy; trigger_usage_ratio?: number }
-type System = {
+type System = AdvancedSource & {
   context_management?: Context
   effective_context_strategy?: string
   hooks?: { image_fallback?: { enabled?: boolean; mode?: string } }
   memory?: { auto_dream_enabled?: boolean; auto_dream_interval_secs?: number }
-  features?: { async_message_summary?: boolean }
   stream_timeout?: Partial<Record<keyof typeof streamFields, number>>
   subagents?: Partial<Record<keyof typeof subagentFields, number>>
   http_proxy?: string
@@ -70,9 +68,28 @@ export type Line = {
   pick?: boolean
   numeric?: number | null
 }
+export type MetricData = {
+  start: string
+  end: string
+  updated: number
+  summary: UnifiedSummary | null
+  chat: MetricsSummary | null
+  models: ModelMetrics[] | null
+  sessions: SessionMetrics[] | null
+  trend: UnifiedTimelinePoint[] | null
+  usage: MetricsUsageBreakdownResponse | null
+  endpoints: ForwardEndpointMetrics[] | null
+  memories: MemoryTimelinePoint[] | null
+  requestsAvailable: boolean
+}
 export interface Snapshot {
+  metrics?: MetricData
   rows: Line[]
+  inventory?: Inventory
   revision?: number
+  channels?: ReturnType<typeof readChannels>
+  advanced?: Advanced
+  fabric?: Fabric
   prefs?: Preferences
   context?: Context
   effectiveStrategy?: string
@@ -82,8 +99,7 @@ export interface Snapshot {
 }
 const prefPath = "notifications/preferences",
   envPath = "bamboo/env-vars",
-  sections = "bamboo/config/sections/",
-  share = "bamboo/config/share/"
+  sections = "bamboo/config/sections/"
 const flag = (v: unknown) => (v === true ? "已启用" : v === false ? "已关闭" : "默认")
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—")
 const status: Record<string, string> = {
@@ -159,13 +175,15 @@ export function contextConfirmed(source: Snapshot, current: Snapshot, strategy: 
 export function runtimeService(base: string, alive: () => boolean, supportsStateFirst = false) {
   async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     if (!alive()) throw Error()
-    const response = await fetch(base + "/api/v1/" + path, {
-      method,
-      credentials: "omit",
-      redirect: "error",
-      signal: AbortSignal.timeout(12000),
-      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
-    })
+    const response = await sendRequest(
+      base + "/api/v1/" + path,
+      {
+        method,
+        headers: { "Cache-Control": "no-store", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+      12000,
+    )
     if (!alive()) throw Error()
     if (response.status === 409 || response.status === 412) throw Error("conflict")
     if (!response.ok) throw Error()
@@ -181,7 +199,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
   async function notifications(): Promise<Snapshot> {
     const [prefs, channels] = await Promise.all([
       preferenceData(),
-      optional<{ data: Record<string, Channel> }>("bamboo/config/notifications"),
+      optional<{ data: Record<string, Channel> }>(channelPath),
     ])
     const rows: Line[] = (Object.keys(preferences) as (keyof Preferences)[]).map((id) => ({
       kind: "通知事件",
@@ -206,7 +224,8 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
             (channel.credential ? (channel.credential.configured ? " · 已配置凭据" : " · 未配置凭据") : ""),
         })
     }
-    return { rows, prefs, warning: channels ? "" : "未能读取通知渠道" }
+    const authority = readChannels(channels)
+    return { rows, prefs, channels: authority, warning: authority ? "" : "通知渠道配置无法核对，仅可查看状态。" }
   }
   // Bamboo replaces the whole entry. Retain metadata privately without projecting it into rows.
   const descriptions = new Map<string, string>()
@@ -237,10 +256,11 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     }
   }
   async function clusters(): Promise<Snapshot> {
-    const { revision: rev, data } = await call<{
+    const { revision: rev, data: raw } = await call<{
       revision: number
-      data: { nodes: FabricNode[]; clusters?: FabricCluster[] }
+      data: Fabric
     }>(sections + "cluster-fabric")
+    const data = readFabric(raw)
     const rows = data.nodes.map(({ id, label, enabled, state, placement, trust_level, deploy }) => ({
       id,
       name: label || id,
@@ -257,19 +277,28 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     }))
     return {
       revision: revision(rev),
+      fabric: data,
       rows: [
-        ...(data.clusters || []).map(({ name, node_ids }) => ({
+        ...(data.clusters || []).map(({ name, node_ids, description }) => ({
           id: "cluster:" + name,
           name,
           kind: "集群",
-          detail: node_ids?.join("、") || "暂无节点",
+          detail: [
+            description,
+            node_ids?.map((id) => rows.find((row) => row.id === id)?.name ?? id).join("、") || "暂无节点",
+          ]
+            .filter(Boolean)
+            .join(" · "),
         })),
         ...rows,
       ],
     }
   }
   async function system(): Promise<Snapshot> {
-    const c = await call<System>(supportsStateFirst ? "bamboo/config?effective_context_strategy=true" : "bamboo/config")
+    const [c, tools] = await Promise.all([
+      call<System>(supportsStateFirst ? "bamboo/config?effective_context_strategy=true" : "bamboo/config"),
+      optional<{ tools: string[] }>("bamboo/tools"),
+    ])
     // Empty config responses can omit the entire section. Only the typed core
     // document can supply an observed base for its sparse PATCH in that case.
     const core =
@@ -322,48 +351,63 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     ]
     return {
       rows,
+      advanced: advancedSource(c, tools),
       context: projectContext(context),
       effectiveStrategy: c.effective_context_strategy,
       memoryMissing: c.memory == null,
     }
   }
   async function inventory(): Promise<Snapshot> {
-    const [providers, vars] = await Promise.all([
-      call<{ instances: Provider[] }>("bamboo/settings/provider-instances"),
-      env(),
-    ])
-    return {
-      rows: [
-        ...providers.instances.map(({ id, label, type }) => ({
-          id: "provider:" + id,
-          name: label || id,
-          kind: "提供商",
-          detail: id + " · " + type,
-          pick: true,
-        })),
-        ...vars.rows.map((v) => ({
-          id: "env:" + v.name,
-          name: v.name,
-          kind: "环境变量",
-          detail: "仅名称 · " + v.kind,
-          pick: true,
-        })),
-      ],
-    }
+    const data = await loadInventory(call)
+    return { inventory: data, rows: inventoryRows(data) }
   }
-  async function metrics(days: number): Promise<Snapshot> {
-    const today = new Date(),
-      end = today.toISOString().slice(0, 10)
-    today.setUTCDate(today.getUTCDate() - days + 1)
-    const date = "?start_date=" + today.toISOString().slice(0, 10) + "&end_date=" + end
-    const [summary, models, sessions, trend] = await Promise.all([
+  async function sweep(start: string, end: string) {
+    const report = await optional<ThresholdSweep>(
+      "agent/metrics/compression-threshold-sweep?startDate=" + start + "&endDate=" + end,
+    )
+    return report &&
+      report.range?.startDate === start &&
+      report.range.endDate === end &&
+      report.excluded &&
+      report.assumptions &&
+      Array.isArray(report.groups) &&
+      report.groups.every(
+        (g) =>
+          g &&
+          Array.isArray(g.candidates) &&
+          g.recommendation &&
+          (g.recommendation.kind === "insufficient_sample" || g.recommendation.band),
+      )
+      ? report
+      : null
+  }
+  async function sessionDetail(id: string) {
+    if (!id || id === "." || id === ".." || /[\\/]/.test(id)) return null
+    const result = await optional<SessionDetail>("metrics/sessions/" + encodeURIComponent(id))
+    return result?.session?.session_id === id &&
+      Array.isArray(result.rounds) &&
+      result.rounds.every((r) => r?.session_id === id && Array.isArray(r.tool_calls))
+      ? result
+      : null
+  }
+  async function metrics(days: number, end = new Date().toISOString().slice(0, 10)): Promise<Snapshot> {
+    if (!Number.isInteger(days) || days < 1 || days > 365 || !/^\d{4}-\d\d-\d\d$/.test(end)) throw Error()
+    const first = new Date(end)
+    first.setUTCDate(first.getUTCDate() - days + 1)
+    const start = first.toISOString().slice(0, 10)
+    const date = "?start_date=" + start + "&end_date=" + end
+    const [summary, models, sessions, trend, usage, endpoints, requests, memories] = await Promise.all([
       optional<UnifiedSummary>("metrics/v2/summary" + date),
       optional<ModelMetrics[]>("metrics/by-model" + date),
       optional<SessionMetrics[]>("metrics/sessions" + date + "&limit=100"),
       optional<UnifiedTimelinePoint[]>("metrics/v2/timeline?days=" + days + "&end_date=" + end),
+      optional<MetricsUsageBreakdownResponse>("metrics/usage-breakdown" + date),
+      optional<ForwardEndpointMetrics[]>("metrics/forward/by-endpoint" + date),
+      optional<ForwardRequestMetrics[]>("metrics/forward/requests" + date + "&limit=50"),
+      optional<MemoryTimelinePoint[]>("metrics/memory/timeline?days=" + days + "&end_date=" + end),
     ])
     const chat = summary?.chat || (await optional<MetricsSummary>("metrics/summary" + date))
-    if (!chat && !models && !sessions && !trend) throw Error()
+    if (!chat && !models && !sessions && !trend && !usage && !endpoints && !requests && !memories) throw Error()
     const combined = summary?.combined
     const stats = combined
       ? "总计 " +
@@ -419,6 +463,70 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
         kind: "每日趋势",
         detail: count(m.total_tokens) + " tokens · 聊天 " + count(m.chat_tokens) + " · 转发 " + count(m.forward_tokens),
       })
+    if (usage) {
+      rows.push({
+        id: "usage",
+        name: "工具调用",
+        kind: "概览",
+        detail:
+          "内置 " +
+          count(usage.core_tool_calls) +
+          " · 技能 " +
+          count(usage.skill_load_calls) +
+          " · MCP " +
+          count(usage.mcp_calls),
+      })
+      const rank = (kind: string, name: string, amount: number) =>
+        rows.push({ id: kind + ":" + rows.length, name, kind, detail: count(amount) + " 次" })
+      for (const item of usage.top_core_tools ?? []) rank("内置工具", item.name, item.count)
+      for (const item of usage.top_skills ?? []) rank("技能调用", item.skill_id, item.count)
+      for (const item of usage.top_mcp_servers ?? []) rank("MCP 服务", item.server_id, item.count)
+      for (const item of usage.top_mcp_tools ?? [])
+        rank("MCP 工具", item.server_id + " · " + item.tool_name, item.count)
+    }
+    const endpoint = (name: string) => (/^\/[a-zA-Z0-9_./-]+$/.test(name) ? name : "其他转发端点")
+    for (const record of endpoints ?? [])
+      rows.push({
+        id: "endpoint:" + rows.length,
+        kind: "转发端点",
+        name: endpoint(record.endpoint),
+        detail:
+          count(record.requests) +
+          " 次请求 · 失败 " +
+          count(record.failed) +
+          " · " +
+          count(record.tokens?.total_tokens) +
+          " tokens",
+      })
+    for (const record of requests ?? [])
+      rows.push({
+        id: "forward:" + rows.length,
+        kind: "转发请求",
+        name: record.model + " · " + endpoint(record.endpoint),
+        detail:
+          record.started_at +
+          " · HTTP " +
+          count(record.status_code) +
+          " · " +
+          count(record.token_usage?.total_tokens) +
+          " tokens · " +
+          count(record.duration_ms) +
+          " ms",
+      })
+    for (const record of memories ?? [])
+      rows.push({
+        id: "memory:" + rows.length,
+        kind: "记忆趋势",
+        name: record.label,
+        detail:
+          "新增 " +
+          count(record.created_memories) +
+          " · 更新 " +
+          count(record.updated_memories) +
+          " · 共 " +
+          count(record.total_memories) +
+          " 条",
+      })
     for (const s of sessions || [])
       rows.push({
         id: "s:" + s.session_id,
@@ -434,11 +542,28 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       })
     return {
       rows,
+      metrics: {
+        start,
+        end,
+        updated: Date.now(),
+        summary,
+        chat,
+        models,
+        sessions,
+        trend,
+        usage,
+        endpoints,
+        memories,
+        requestsAvailable: Array.isArray(requests),
+      },
       stats,
-      warning: !combined || !models || !sessions || !trend ? "部分指标不可用，仅显示已返回的数据。" : "",
+      warning:
+        !combined || !models || !sessions || !trend || !usage || !endpoints || !requests || !memories
+          ? "部分指标不可用，仅显示已返回的数据。"
+          : "",
     }
   }
-  async function load(tab: string, days: number) {
+  async function load(tab: string, days: number, end?: string) {
     switch (tab) {
       case "env":
         return env()
@@ -449,7 +574,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       case "notifications":
         return notifications()
       case "metrics":
-        return metrics(days)
+        return metrics(days, end)
       case "system":
         return system()
       default:
@@ -515,71 +640,14 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw Error()
     await call(envPath + "/" + encodeURIComponent(name) + "?expected_revision=" + rev, "DELETE")
   }
-  async function create(rev: number, name: string, node: string) {
-    await call("bamboo/settings/clusters", "POST", { name, expected_revision: rev, node_ids: node ? [node] : [] })
+  return {
+    load,
+    sweep,
+    sessionDetail,
+    limit,
+    setting,
+    variable,
+    remove,
+    exportShare: (items: Inventory, options: ExportOptions) => exportShare(call, items, options),
   }
-  // Only project counts into the preview. Never display server origins or credential material.
-  async function preview(share_string: string, expected?: string[]) {
-    if (!share_string.startsWith("BAMBOO-SHARE:1:") || new TextEncoder().encode(share_string).length > 1048576)
-      throw Error()
-    type Entry = { conflict: boolean }
-    type Preview = {
-      contains_secrets: boolean
-      providers: (Entry & { id: string; has_api_key: boolean; has_base_url: boolean })[]
-      env: (Entry & { name: string; has_value: boolean })[]
-      scenarios: Entry[]
-      subagent_models: Entry[]
-    }
-    const { preview: p } = await call<{ preview: Preview }>(share + "preview", "POST", { share_string })
-    const groups = [p.providers, p.env, p.scenarios, p.subagent_models]
-    if (
-      groups.some(
-        (group) =>
-          !Array.isArray(group) || group.length > 256 || group.some((item) => typeof item.conflict !== "boolean"),
-      ) ||
-      typeof p.contains_secrets !== "boolean"
-    )
-      throw Error()
-    if (expected) {
-      const keys = new Set([
-        ...p.providers.map((item) => "provider:" + item.id),
-        ...p.env.map((item) => "env:" + item.name),
-      ])
-      if (
-        p.contains_secrets ||
-        p.providers.some((item) => item.has_api_key !== false || item.has_base_url !== false) ||
-        p.env.some((item) => item.has_value !== false) ||
-        p.scenarios.length ||
-        p.subagent_models.length ||
-        keys.size !== expected.length ||
-        expected.some((key) => !keys.has(key))
-      )
-        throw Error()
-    }
-    const conflicts = groups.flat().filter((item) => item.conflict).length
-    return (
-      "预览 · " +
-      p.providers.length +
-      " 个提供商 · " +
-      p.env.length +
-      " 个变量 · " +
-      (p.scenarios.length + p.subagent_models.length) +
-      " 个模型映射 · " +
-      conflicts +
-      " 项冲突" +
-      (p.contains_secrets ? " · 包含密钥" : "") +
-      "。未导入任何配置。"
-    )
-  }
-  async function exportShare(ids: string[]) {
-    const providers = ids.filter((id) => id.startsWith("provider:")).map((id) => id.slice(9))
-    const env = Object.fromEntries(ids.filter((id) => id.startsWith("env:")).map((id) => [id.slice(4), false]))
-    const { share_string } = await call<{ share_string: string }>(share + "export", "POST", {
-      selection: { providers, env, provider_base_urls: [], provider_api_keys: [], scenarios: [], subagent_models: [] },
-      include_secrets: false,
-    })
-    await preview(share_string, ids)
-    return share_string
-  }
-  return { load, limit, setting, variable, remove, create, exportShare, preview }
 }

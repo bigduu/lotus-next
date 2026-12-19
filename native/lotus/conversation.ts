@@ -1,3 +1,8 @@
+import { pendingImports } from "./PendingImports"
+import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
+import { signIn, signOut, type SignIn } from "./Transport"
+import { imageDraft, type Attachment } from "./attachments"
+import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { createPreferences } from "./preferences"
@@ -6,6 +11,7 @@ import {
   applyMessageChannelControl,
   applyMessageChannelEvent,
   applyMessageHistory,
+  prependHistory,
   emptyMessageTranscript,
   messageTranscriptToUi,
   type MessageTranscriptState,
@@ -16,7 +22,6 @@ import {
   type SidebarEdit,
   type PermissionMode,
   readGroups,
-  readSession,
   saveSession,
   type Connection,
   type SessionEdit,
@@ -24,16 +29,31 @@ import {
 } from "./BambooSession"
 import * as api from "./BambooChat"
 
+export type InspectorTab = "details" | "files" | "actors" | "side" | "browser" | "workflows" | "review"
 type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+type SideIntent = {
+  generation: string
+  chatId: string | null
+  question: string
+  quote: string
+  signature: string
+  id: string
+}
 type Draft = {
   permission: PermissionMode
   pickedPermission?: boolean
   pickedModel?: boolean
   pickedEffort?: boolean
   text: string
+  images?: Attachment[]
+  skillIds?: string[]
+  sideQuestion?: string
+  sideIntent?: SideIntent
+  sideQuote?: string
+  prompt?: string
   signature?: string
   id?: string
   model?: PickerModelRef
@@ -41,11 +61,58 @@ type Draft = {
   ultra: boolean
 }
 
-export function createConversation() {
+export interface AutomationActions {
+  goal(): void
+  loop(): void
+  goalDisabled(): boolean
+  loopDisabled(): boolean
+  loopTitle(): string
+}
+interface Companion {
+  base(): string
+  busy(): boolean
+  connecting(): boolean
+  selected(): string
+  reloadSession(id: string, cleared?: boolean): void
+  forgetSession(id: string): void
+  refreshCurrent(): void
+  refreshList(): Promise<void>
+  invalidateRouting(): void
+  restoreRouting(): void
+  applyPermissionDefault(mode: PermissionMode): void
+  refreshDefaults(snapshot?: ProviderSnapshot): Promise<void>
+}
+export function createConversation(auxiliary = false) {
+  let companion: Companion | undefined, sibling: Companion | undefined
+  function shareList(other: Companion) {
+    sibling = other
+  }
+  const automation = signal<AutomationActions | null>(null)
+  const searchJump = signal<{ session: string; message: string } | null>(null)
+  function mirror(other: Companion) {
+    if (!auxiliary) companion = other
+  }
+  function peer() {
+    return companion && base() && companion.base() === base() ? companion : undefined
+  }
+  const peerLocked = () => Boolean(companion?.connecting() || companion?.busy())
   const preferences = createPreferences()
   const base = signal(""),
     address = signal("http://127.0.0.1:9562"),
     selected = signal("")
+  const projectId = signal(""),
+    workspacePath = signal(""),
+    features = signal<string[]>([])
+  const routingInvalid = signal(false)
+  const routingStale = () => routingInvalid() || pendingImports.has(base())
+  const owner = signal(false),
+    capabilities = signal<string[]>([])
+  const sideQuestion = signal(""),
+    sideQuote = signal(""),
+    sideIntent = signal<SideIntent | undefined>(undefined),
+    command = signal<{ id: number; text: string } | null>(null)
+  const skillIds = signal<string[]>([]),
+    prompt = signal("")
   const list = signal<api.SessionItem[]>([]),
     total = signal(0),
     supportsStateFirst = signal(false),
@@ -58,9 +125,19 @@ export function createConversation() {
     draftEffort = signal<OrdinaryEffort>("auto")
   const draftPermission = signal<PermissionMode>("default")
   const permission = () => (selected() ? (info()?.permission ?? null) : draftPermission())
+  const contextOpen = signal(false)
+  const projectTab = signal("sessions"),
+    showAutomation = signal(false),
+    palette = signal(false)
+  function openProjects(tab = "sessions") {
+    if (!base() || busy() || connecting()) return
+    projectTab.set(tab)
+    panel.set("projects")
+  }
+  const inspectorTab = signal<InspectorTab>("details")
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
-    panel = signal<"settings" | "connection" | "session" | null>(null)
+    panel = signal<"settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null>(null)
   const connecting = signal(false),
     busy = signal(false),
     loading = signal(false),
@@ -80,7 +157,8 @@ export function createConversation() {
     infoRead = 0,
     taskRead = 0,
     listRead = 0
-  let closeStream: (() => void) | undefined, settleTimer: ReturnType<typeof setTimeout> | undefined
+  let closeStream: ReturnType<typeof api.watchMessages> | undefined,
+    settleTimer: ReturnType<typeof setTimeout> | undefined
   let defaultModel: PickerModelRef | undefined,
     defaultPermission: PermissionMode = "default",
     pickedModel = false,
@@ -91,11 +169,18 @@ export function createConversation() {
     defaultsRead = 0,
     destroyed = false,
     themeRevision = 0
-  const draftKey = () => base() + "\0" + selected()
+  const quickDraft = signal(false)
+  const localText = () => quickDraft() || info()?.localText === true || (isLocalTextChatId(selected()) && !info())
+  const draftKey = (sid = selected()) =>
+    base() + "\0" + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
+  const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
   const target = (): Connection => ({ base: base(), session: selected() })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
+  let closeLocal: (() => void) | undefined
   const clearStream = () => {
+    closeLocal?.()
+    closeLocal = undefined
     closeStream?.()
     closeStream = undefined
     clearTimeout(settleTimer)
@@ -105,12 +190,21 @@ export function createConversation() {
     clearStream()
   })
 
+  function hasDraftContent() {
+    return Boolean(draft() || images.loading() || images.items().length || skillIds().length || prompt())
+  }
   function remember() {
     const key = draftKey(),
       old = drafts.get(key)
     drafts.set(key, {
       ...old,
       text: draft(),
+      images: images.items(),
+      skillIds: skillIds(),
+      sideQuestion: sideQuestion(),
+      sideIntent: sideIntent(),
+      sideQuote: sideQuote(),
+      prompt: prompt(),
       pickedModel,
       pickedPermission,
       pickedEffort,
@@ -131,6 +225,7 @@ export function createConversation() {
       for (const item of page.items) unique.set(item.id, item)
       list.set([...unique.values()])
       total.set(page.total)
+      features.set(page.features)
       supportsStateFirst.set(page.supportsStateFirst)
     } catch (e) {
       if (sameService(service) && seq === listRead) notice.set(messageOf(e))
@@ -142,19 +237,72 @@ export function createConversation() {
     try {
       const value = await api.history(target())
       if (valid(g) && seq === historyRead) {
-        lines.update((state) => applyMessageHistory(state, value, revision))
-        truncated.set(value.truncated)
+        lines.update((state) => {
+          const merged = applyMessageHistory(state, value, revision)
+          // A local turn's final answer has a server-assigned ID. Replace the
+          // live prefix in the same commit as the completed history read.
+          return localText() && (!running() || value.messages.at(-1)?.role === "assistant")
+            ? { ...merged, live: [] }
+            : merged
+        })
+        truncated.set(lines().window ? !!lines().window?.before : value.truncated)
       }
     } catch (e) {
       if (valid(g) && seq === historyRead) notice.set(messageOf(e))
     }
+  }
+  function updateLocal(g: number, ref: Connection, value: SessionSnapshot) {
+    clearTimeout(settleTimer)
+    const previous = running()
+    online.set(true)
+    running.set(value.running)
+    if (!value.running) {
+      closeLocal?.()
+      closeLocal = undefined
+      runId.set(null)
+      if (previous || lines().live.length) {
+        void refreshHistory(g)
+        void refreshList()
+      }
+      if (value.lastRunStatus === "error") notice.set("快速对话运行出错，请检查模型后再试")
+      if (value.lastRunStatus === "cancelled") notice.set("已停止生成")
+      return
+    }
+    if (!loopback(ref.base) || !isLocalTextChatId(ref.session)) {
+      // Remote clients can read the durable history, but must not establish
+      // a local replay stream or attempt to cancel the host's turn.
+      settleTimer = setTimeout(() => {
+        if (valid(g)) void refreshInfo(g)
+      }, 5000)
+      return
+    }
+    if (closeLocal) return
+    closeLocal = observeLocalTurn(ref, runId(), {
+      started(run) {
+        if (valid(g)) runId.set(run)
+      },
+      text(row) {
+        if (valid(g)) lines.update((s) => ({ ...s, live: [row] }))
+      },
+      end(reason) {
+        if (!valid(g)) return
+        closeLocal = undefined
+        runId.set(null)
+        settleTimer = setTimeout(
+          () => {
+            if (valid(g)) void refreshInfo(g)
+          },
+          reason === "retry" ? 1000 : 50,
+        )
+      },
+    })
   }
   async function refreshInfo(g: number, afterTerminal = false, attempt = 0) {
     const seq = ++infoRead,
       ref = target(),
       liveAtRead = lines().liveVersion
     try {
-      const value = await readSession(ref)
+      const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
       info.set(value)
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
@@ -162,6 +310,15 @@ export function createConversation() {
           items.map((item) => (item.id === ref.session ? { ...item, is_running: value.running } : item)),
         )
       }
+      if (value.localText) {
+        closeStream?.()
+        closeStream = undefined
+        if (panel() === "session") panel.set(null)
+        return updateLocal(g, ref, value)
+      }
+      // An older Actor can happen to use a local-looking ID. Route the
+      // actual transport from the authoritative session detail.
+      if (!closeStream && isLocalTextChatId(ref.session)) watchOrdinary(g)
       if (afterTerminal && value.running && attempt < 4) {
         clearTimeout(settleTimer)
         settleTimer = setTimeout(
@@ -181,7 +338,19 @@ export function createConversation() {
         running.set(false)
       }
     } catch (e) {
-      if (valid(g) && seq === infoRead) notice.set(messageOf(e))
+      if (valid(g) && seq === infoRead) {
+        info.set(null)
+        notice.set(messageOf(e))
+        if (isLocalTextChatId(ref.session) && running() && attempt < 3) {
+          clearTimeout(settleTimer)
+          settleTimer = setTimeout(
+            () => {
+              if (valid(g) && infoRead === seq) void refreshInfo(g, false, attempt + 1)
+            },
+            1000 * (attempt + 1),
+          )
+        }
+      }
     }
   }
   async function refreshTasks() {
@@ -199,17 +368,73 @@ export function createConversation() {
       if (valid(g) && seq === taskRead) taskLoading.set(false)
     }
   }
-  function openPanel(value: "settings" | "session") {
-    panel.set(panel() === value ? null : value)
-    if (panel() === "session") void refreshTasks()
+  function inspect(tab: InspectorTab = "details") {
+    if (localText()) {
+      panel.set(null)
+      notice.set("快速对话仅支持纯文字")
+      return
+    }
+    inspectorTab.set(tab)
+    panel.set("session")
+    if (tab === "details") void refreshTasks()
   }
-  function enter(sid: string) {
+  function openPanel(value: "settings" | "session") {
+    if (value === "session" && localText()) {
+      notice.set("快速对话仅支持纯文字")
+      return
+    }
+    panel.set(panel() === value ? null : value)
+    if (panel() === "session") inspect()
+  }
+  async function loadOlder() {
+    const cursor = lines().window?.before,
+      g = generation
+    if (!cursor) return
+    const page = await api.history(target(), cursor)
+    if (!valid(g)) return
+    lines.set(prependHistory(lines(), page, cursor))
+    truncated.set(!!lines().window?.before)
+  }
+  async function exportRows() {
+    const g = generation,
+      ref = target()
+    let full = lines()
+    if (!ref.session || loading() || running()) throw Error("等待会话加载完成或结束当前运行后再导出")
+    if (truncated() && !full.window?.before) throw Error("无法导出不完整的会话")
+    while (full.window?.before) {
+      const cursor = full.window.before,
+        previous = await api.history(ref, cursor)
+      if (!valid(g) || running()) throw Error("会话已变化，未导出")
+      full = prependHistory(full, previous, cursor)
+    }
+    return messageTranscriptToUi(full)
+  }
+  function refreshCurrent() {
+    if (selected() && !destroyed) {
+      void refreshHistory(generation)
+      void refreshInfo(generation)
+      void refreshList()
+    }
+  }
+  function enter(sid: string, project = "", path = "", quick = false) {
     clearStream()
-    const g = ++generation,
-      key = base() + "\0" + sid,
-      saved = drafts.get(key)
+    const g = ++generation
     batch(() => {
+      searchJump.set(null)
+      contextOpen.set(false)
+      showAutomation.set(false)
+      quickDraft.set(!sid && quick)
       selected.set(sid)
+      projectId.set(sid ? "" : project)
+      workspacePath.set(sid ? "" : path)
+      const saved = drafts.get(draftKey(sid))
+      command.set(null)
+      sideQuestion.set(saved?.sideQuestion ?? "")
+      sideIntent.set(saved?.sideIntent)
+      sideQuote.set(saved?.sideQuote ?? "")
+      images.replace(saved?.images ?? [])
+      skillIds.set(saved?.skillIds ?? [])
+      prompt.set(saved?.prompt ?? "")
       info.set(null)
       lines.set(emptyMessageTranscript())
       truncated.set(false)
@@ -226,15 +451,21 @@ export function createConversation() {
       pickedModel = saved?.pickedModel ?? false
       pickedPermission = saved?.pickedPermission ?? false
       pickedEffort = saved?.pickedEffort ?? false
-      draftModel.set(saved && (pickedModel || saved.text) ? saved.model : defaultModel)
-      draftPermission.set(
-        saved ? inheritedPermission(saved.permission, saved.text, pickedPermission) : defaultPermission,
-      )
-      draftEffort.set(saved && (pickedEffort || saved.text) ? saved.effort : defaultEffort)
-      draftUltra.set(saved && (pickedEffort || saved.text) ? saved.ultra : defaultUltra)
+      const started = hasDraftContent()
+      draftModel.set(saved && (pickedModel || started) ? saved.model : defaultModel)
+      draftPermission.set(saved ? inheritedPermission(saved.permission, started, pickedPermission) : defaultPermission)
+      draftEffort.set(saved && (pickedEffort || started) ? saved.effort : defaultEffort)
+      draftUltra.set(!quick && (saved && (pickedEffort || started) ? saved.ultra : defaultUltra))
     })
-    if (base()) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
+    if (base() && !auxiliary) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
     if (!sid) return
+    if (!isLocalTextChatId(sid)) watchOrdinary(g)
+    void Promise.all([refreshHistory(g), refreshInfo(g)]).finally(() => {
+      if (valid(g)) loading.set(false)
+    })
+    if (panel() === "session") void refreshTasks()
+  }
+  function watchOrdinary(g: number) {
     closeStream = api.watchMessages(target(), {
       event(event) {
         if (!valid(g)) return
@@ -288,12 +519,9 @@ export function createConversation() {
         }
       },
     })
-    void Promise.all([refreshHistory(g), refreshInfo(g)]).finally(() => {
-      if (valid(g)) loading.set(false)
-    })
-    if (panel() === "session") void refreshTasks()
   }
   function reloadSession(sid: string, cleared = false) {
+    peer()?.reloadSession(sid, cleared)
     if (!base() || !sid || destroyed) return
     const key = base() + "\0" + sid
     if (sid === selected()) remember()
@@ -302,6 +530,7 @@ export function createConversation() {
     if (sid === selected()) enter(sid)
   }
   function forgetSession(sid: string) {
+    peer()?.forgetSession(sid)
     if (!base() || !sid || destroyed) return
     const key = base() + "\0" + sid
     drafts.delete(key)
@@ -309,33 +538,102 @@ export function createConversation() {
     ++listRead
     list.update((items) => items.filter((s) => s.id !== sid))
   }
+  function afterCleanup(ids?: string[]) {
+    if (!base() || destroyed) return
+    if (ids) {
+      const gone = new Set(ids)
+      for (const sid of gone) drafts.delete(base() + "\0" + sid)
+      ++listRead
+      list.update((items) => items.filter((s) => !gone.has(s.id)))
+      if (gone.has(selected())) enter("")
+    } else if (selected()) {
+      remember()
+      enter("")
+      notice.set("清理结果待核实，请从刷新后的列表选择会话")
+    }
+  }
+  function setWorkspace(project: string, path: string) {
+    if (busy() || connecting() || !base()) return
+    if (!selected() && !quickDraft() && project === projectId() && path === workspacePath()) return
+    remember()
+    enter("", project, path)
+  }
+  function startLocalChat() {
+    if (busy() || connecting() || !loopback(base()) || quickDraft()) return
+    remember()
+    panel.set(null)
+    enter("", "", "", true)
+  }
   function select(sid: string) {
+    if (!sid) return setWorkspace("", "")
     if (busy() || connecting() || !base() || sid === selected()) return
     remember()
     enter(sid)
   }
-  async function connect(value: string) {
-    if (busy() || connecting()) return
+  function disconnect() {
+    if (busy() || connecting() || peerLocked()) return
+    if (!auxiliary) signOut(base())
+    serviceGeneration++
+    ++defaultsRead
+    drafts.clear()
+    defaultModel = undefined
+    defaultEffort = "auto"
+    defaultPermission = "default"
+    defaultUltra = false
+    batch(() => {
+      base.set("")
+      enter("")
+      groups.set([])
+      list.set([])
+      owner.set(false)
+      capabilities.set([])
+      features.set([])
+      total.set(0)
+      supportsStateFirst.set(false)
+      panel.set(auxiliary ? null : "connection")
+    })
+    if (!auxiliary) void Storage.removeItem(backendKey).catch(() => {})
+  }
+  async function connect(value: string, firstSession?: string, auth?: SignIn) {
+    if (busy() || connecting() || peerLocked()) return
+    // A credential change always starts from a detached pair of panes.
+    if (auth && base()) {
+      notice.set("请先断开当前连接再重新验证")
+      return
+    }
     let origin: string
     try {
-      origin = api.backendOrigin(value)
+      origin = api.backendOrigin(value, auth?.remote || auxiliary)
     } catch (e) {
       notice.set(messageOf(e))
       return
     }
     connecting.set(true)
     notice.set("")
+    let undo: (() => void) | undefined
     try {
+      if (auth && (auth.secret || auth.remote)) undo = await signIn(origin, auth)
+      let caps: string[] = [],
+        admitted = false
       const [page, catalog, defaults, last, provider] = await Promise.all([
         api.sessions(origin),
         readGroups({ base: origin, session: "" }),
         api.defaults(origin).catch(() => undefined),
         Storage.getItem(sessionKey(origin)).catch(() => null),
-        checkOwner(origin)
-          .then((owner) => (owner ? loadSnapshot(origin) : undefined))
+        checkOwner(origin, (value) => {
+          caps = value
+        })
+          .then((ok) => {
+            admitted = ok
+            return ok ? loadSnapshot(origin) : undefined
+          })
           .catch(() => undefined),
       ])
-      if (destroyed) return
+      if (destroyed) {
+        undo?.()
+        return
+      }
+      if (!auxiliary && base() !== origin) signOut(base())
       remember()
       serviceGeneration++
       defaultModel = defaults?.model
@@ -344,16 +642,24 @@ export function createConversation() {
       defaultPermission = defaults?.permission ?? "default"
       batch(() => {
         base.set(origin)
+        owner.set(admitted)
+        capabilities.set(caps)
         address.set(origin)
         list.set(page.items)
         total.set(page.total)
+        features.set(page.features)
         supportsStateFirst.set(page.supportsStateFirst)
         groups.set(catalog)
-        panel.set(null)
-        enter(last && page.items.some((s) => s.id === last) ? last : "")
+        routingInvalid.set(false)
+        if (panel() !== "discussionGuest") panel.set(null)
+        enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
-      void Storage.setItem(backendKey, origin).catch(() => {})
+      if (!auxiliary) {
+        if (auth?.remote || auth?.secret) void Storage.removeItem(backendKey).catch(() => {})
+        else void Storage.setItem(backendKey, origin).catch(() => {})
+      }
     } catch (e) {
+      undo?.()
       if (!destroyed) notice.set(messageOf(e))
     } finally {
       if (!destroyed) connecting.set(false)
@@ -361,18 +667,20 @@ export function createConversation() {
   }
   // Tightening policy takes effect even for an inherited draft. A new, more
   // permissive policy must not silently elevate a message already being written.
-  function inheritedPermission(current: PermissionMode, message: string, manual: boolean) {
+  function inheritedPermission(current: PermissionMode, started: boolean, manual: boolean) {
     const rank = { default: 0, bypass: 1, auto: 2 }
-    return manual || (message && rank[current] < rank[defaultPermission]) ? current : defaultPermission
+    return manual || (started && rank[current] < rank[defaultPermission]) ? current : defaultPermission
   }
   function applyPermissionDefault(mode: PermissionMode) {
+    peer()?.applyPermissionDefault(mode)
     defaultPermission = mode
-    if (!selected()) draftPermission.set(inheritedPermission(draftPermission(), draft(), pickedPermission))
+    if (!selected()) draftPermission.set(inheritedPermission(draftPermission(), hasDraftContent(), pickedPermission))
   }
   // The verified provider snapshot is authoritative. Refreshing display names
   // in the catalog is independent of the saved routing and permission policy.
   async function refreshDefaults(snapshot?: ProviderSnapshot) {
     if (!snapshot) return
+    void peer()?.refreshDefaults(snapshot)
     const origin = base(),
       service = serviceGeneration,
       seq = ++defaultsRead
@@ -380,7 +688,7 @@ export function createConversation() {
     defaultModel = provider && model ? { provider, model } : undefined
     defaultEffort = effort
     defaultUltra = snapshot.ultra
-    if (!selected() && !draft() && !busy() && !connecting())
+    if (!selected() && !hasDraftContent() && !busy() && !connecting())
       batch(() => {
         if (!pickedModel) draftModel.set(defaultModel)
         if (!pickedEffort) {
@@ -395,17 +703,136 @@ export function createConversation() {
       if (sameService(service) && seq === defaultsRead) notice.set("无法刷新模型目录，请重新连接 Bamboo")
     }
   }
+  function invalidateRouting() {
+    ++defaultsRead
+    routingInvalid.set(true)
+    groups.set([])
+    peer()?.invalidateRouting()
+  }
+  function restoreRouting() {
+    routingInvalid.set(false)
+    peer()?.restoreRouting()
+  }
+  async function reloadSettings() {
+    const origin = base(),
+      revision = serviceGeneration
+    if (!origin) return
+    if (!(await checkOwner(origin))) {
+      if (sameService(revision)) {
+        owner.set(false)
+        applyPermissionDefault("default")
+      }
+      throw Error("无法确认设置权限，请重新连接")
+    }
+    const [defaults, profile] = await Promise.all([
+      api.defaults(origin).catch(() => null),
+      loadSnapshot(origin).catch(() => null),
+    ])
+    if (!sameService(revision)) return
+    applyPermissionDefault(defaults?.permission ?? "default")
+    if (profile) await refreshDefaults(profile)
+    if (!defaults || !profile) throw Error("已更新配置，无法刷新全部默认值，请重新连接")
+    if (sameService(revision)) {
+      if (routingStale() && !groups().length) throw Error("无法确认导入后的模型，请重新连接")
+      restoreRouting()
+      refreshCurrent()
+    }
+  }
   const canSend = () =>
     Boolean(
       base() &&
-        draft().trim() &&
+        !routingStale() &&
+        (!localText() ||
+          (loopback(base()) &&
+            !draft().trimStart().startsWith("/") &&
+            !images.items().length &&
+            !prompt() &&
+            !skillIds().length &&
+            (selected() || draftModel()))) &&
+        (draft().trim() || images.items().length) &&
+        !images.loading() &&
         !busy() &&
         !connecting() &&
         !running() &&
         (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
-    if (busy() || connecting() || running()) return
+    if (busy() || connecting() || running() || routingStale()) return
+    const input = draft().trim()
+    if (localText() && !canSend()) {
+      notice.set("本机快速对话仅支持纯文字，请确认所选模型和连接")
+      return
+    }
+    if (!selected() && /^\/goal(?:\s|$)/i.test(input)) {
+      if (images.loading() || images.items().length || skillIds().length || prompt()) {
+        notice.set("运行命令前请移除图片、技能或提示词")
+        return
+      }
+      if (/^(?:status|off|disable|disabled|clear|reset|resume|on|enable|enabled)?$/i.test(input.slice(5).trim())) {
+        notice.set("请先打开会话，或在 /goal 后输入目标")
+        return
+      }
+    }
+    if (
+      base() &&
+      /^\/(compact$|workflow$|side(?:\s|$)|loop(?:\s|$)|goal(?:\s|$))/i.test(input) &&
+      (selected() || !/^\/goal\s+\S/i.test(input))
+    ) {
+      if (!selected()) {
+        notice.set("请先打开一个会话")
+        return
+      }
+      if (images.loading() || images.items().length || skillIds().length || prompt()) {
+        notice.set("运行命令前请移除图片、技能或提示词")
+        return
+      }
+      if (/^\/(loop|goal)(?:\s|$)/i.test(input)) {
+        if (selected() === "bamboo-default-supervisor") {
+          notice.set("请在普通会话中使用目标和循环")
+          return
+        }
+        command.set({ id: Date.now(), text: draft() })
+        return
+      }
+      if (/^\/workflow$/i.test(input)) {
+        draft.set("")
+        inspect("workflows")
+        return
+      }
+      if (/^\/side(?:\s|$)/i.test(input)) {
+        if (!features().includes("session_side_chat")) {
+          notice.set("此服务不支持侧聊")
+          return
+        }
+        const question = input.slice(5).trim()
+        if (question) sideQuestion.set(question)
+        draft.set("")
+        inspect("side")
+        return
+      }
+      if (input.toLowerCase() === "/compact") {
+        if (!info()?.editable) {
+          notice.set("等待会话空闲后重试")
+          return
+        }
+        busy.set(true)
+        const sid = selected(),
+          g = generation
+        try {
+          const result = await api.compact(target())
+          if (valid(g) && sid === selected()) {
+            notice.set(result)
+            draft.set("")
+            refreshCurrent()
+          }
+        } catch (error) {
+          if (valid(g)) notice.set(messageOf(error))
+        } finally {
+          busy.set(false)
+        }
+        return
+      }
+    }
     if (!canSend()) return
     const text = draft(),
       oldSid = selected(),
@@ -417,12 +844,24 @@ export function createConversation() {
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
     const options = {
       model,
-      permission: draftPermission(),
-      inheritPermission,
+      projectId: projectId(),
+      workspacePath: workspacePath(),
+      images: images.items(),
+      skillIds: skillIds(),
+      prompt: prompt(),
+      localText: localText(),
+      permission: localText() ? ("default" as const) : draftPermission(),
+      inheritPermission: !localText() && inheritPermission,
       effort: draftEffort(),
-      ultra: draftUltra(),
+      ultra: !localText() && draftUltra(),
     }
-    const sig = JSON.stringify([text, oldSid ? null : options]),
+    const sig = JSON.stringify([
+        text,
+        images.items().map((i) => i.id),
+        skillIds(),
+        prompt(),
+        oldSid ? null : { ...options, images: undefined },
+      ]),
       old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
     drafts.set(key, { text, ...options, signature: sig, id })
@@ -433,7 +872,12 @@ export function createConversation() {
       if (destroyed) return
       drafts.delete(key)
       draft.set("")
+      images.replace([])
+      skillIds.set([])
+      prompt.set("")
       if (!oldSid) enter(receipt.session)
+      else closeStream?.resumeActivity()
+      if (options.localText && !receipt.local) notice.set("服务未启用快速对话，本次使用普通会话。")
       const g = generation
       void refreshHistory(g)
       // An accepted input is not authority to resume a whole session.
@@ -445,6 +889,7 @@ export function createConversation() {
       }
       void refreshInfo(g)
       void refreshList()
+      if (sibling?.base() === base()) void sibling.refreshList()
     } catch (e) {
       if (!destroyed) notice.set(messageOf(e))
     } finally {
@@ -454,10 +899,10 @@ export function createConversation() {
   async function stop() {
     const g = generation,
       ref = target()
-    if (busy() || connecting() || !selected() || !running()) return
+    if (busy() || connecting() || !selected() || !running() || (localText() && !loopback(base()))) return
     busy.set(true)
     try {
-      const id = runId() ?? (await api.activeRun(ref))
+      const id = runId() ?? (localText() ? null : await api.activeRun(ref))
       if (!id) throw new Error("没有可确认的活动运行")
       await api.stop(ref, id)
       if (valid(g)) {
@@ -516,6 +961,8 @@ export function createConversation() {
         info.set(fresh)
       }
       list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...edit } : s)))
+      if (peer()?.selected() === sid) peer()?.refreshCurrent()
+      else void peer()?.refreshList()
       void refreshList()
       return true
     } catch (e) {
@@ -535,9 +982,35 @@ export function createConversation() {
       draftModel.set(model)
     }
   }
-  function chooseEffort(effort: PickerSelection) {
+  async function chooseEffort(effort: PickerSelection) {
+    if (busy() || connecting() || running()) return
     if (selected()) {
-      if (effort !== "ultra") void save({ effort })
+      let seen = info()
+      if (!seen?.editable) return
+      if ((effort === "ultra") !== (seen.mode === "ultra")) {
+        const ref = target(),
+          g = generation
+        busy.set(true)
+        notice.set("")
+        try {
+          ++infoRead
+          seen = await changeRootMode(ref, seen, effort === "ultra")
+          if (!valid(g)) return
+          ++infoRead
+          info.set(seen)
+          void refreshList()
+        } catch (error) {
+          if (valid(g)) {
+            notice.set(messageOf(error))
+            info.set(null)
+            await refreshInfo(g)
+          }
+          return
+        } finally {
+          if (valid(g)) busy.set(false)
+        }
+      }
+      if (effort !== "ultra" && seen.effort !== effort) await save({ effort })
       return
     }
     pickedEffort = true
@@ -559,14 +1032,48 @@ export function createConversation() {
       }
     })
     .catch(() => {})
-  void Storage.getItem(backendKey)
-    .then((v) => {
-      if (!destroyed && !connecting() && !base() && v) void connect(v)
-    })
-    .catch(() => {})
+  if (!auxiliary)
+    void Storage.getItem(backendKey)
+      .then((v) => {
+        if (!destroyed && !connecting() && !base() && panel() !== "discussionGuest" && v) void connect(v)
+      })
+      .catch(() => {})
   return {
     preferences,
+    localText,
+    startLocalChat,
+    routingStale,
+    invalidateRouting,
+    restoreRouting,
+    searchJump,
+    shareList,
+    mirror,
+    peerLocked,
+    refreshCurrent,
+    loadOlder,
+    exportRows,
+    reloadSettings,
+    sideQuestion,
+    sideIntent,
+    sideQuote,
+    command,
+    owner,
+    capabilities,
+    features,
+    projectId,
+    workspacePath,
+    setWorkspace,
+    contextOpen,
+    openProjects,
+    projectTab,
+    showAutomation,
+    automation,
+    palette,
+    images,
+    skillIds,
+    prompt,
     reloadSession,
+    afterCleanup,
     forgetSession,
     rename,
     pin,
@@ -604,10 +1111,13 @@ export function createConversation() {
     stop,
     select,
     connect,
+    disconnect,
     chooseModel,
     chooseEffort,
     theme,
     openPanel,
+    inspect,
+    inspectorTab,
     refreshDefaults,
     applyPermissionDefault,
     refreshTasks,

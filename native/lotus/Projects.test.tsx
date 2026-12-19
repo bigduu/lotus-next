@@ -1,0 +1,1059 @@
+import { open, test, expect, type OpenOptions } from "nsh/test"
+const base = "http://127.0.0.1:19321/api/v1/",
+  projects = base + "projects",
+  item = projects + "/p1",
+  work = base + "tickets/"
+const initial = {
+  id: "p1",
+  name: "莲花",
+  status: "active",
+  revision: 3,
+  project_path_status: "configured",
+  project_path: "/repo",
+  resource_revision: 1,
+}
+const sample = {
+  id: "root-1",
+  title: "原生交互",
+  kind: "root",
+  created_at: "2026-01-01T00:00:00.000Z",
+  project_id: "p1",
+  is_running: false,
+  workspace_path: "/repo",
+}
+const sessions = base + "sessions?kind=root&project_id=p1&limit=60&offset=0"
+const bootstrap = {
+  schema_version: 1,
+  server: { product: "bamboo" },
+  api: { canonical_base_path: "/api/v1" },
+  auth: { password_enabled: false, device_auth_enabled: false, policy: "open", request_state: "local_bypass" },
+}
+const start = (extra: Exclude<OpenOptions["network"], string | null | undefined> = {}, width = 1180) =>
+  open("./ProjectsFixture.tsx", {
+    platform: "macos",
+    width,
+    height: 812,
+    network: {
+      [base + "bootstrap"]: { body: bootstrap },
+      [projects]: { body: { projects: [initial] } },
+      [item]: { body: initial },
+      [item + "/session-categories"]: { body: { categories: [] } },
+      [sessions]: { body: { sessions: [sample], total: 1 } },
+      [base + "sessions/root-1"]: { body: { session: sample } },
+      ...extra,
+    },
+  })
+test("project draft uses the active primary root even with omitted workspace bindings", async () => {
+  const app = await start()
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-chat")
+  await app.waitFor("text:chat p1 /repo")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("host identity must be admitted before project reads", async () => {
+  const app = await start({
+    [base + "bootstrap"]: { body: { ...bootstrap, auth: { ...bootstrap.auth, request_state: "unauthenticated" } } },
+  })
+  await app.waitFor("id:project-error")
+  expect(app.requests().length).toBe(1)
+  expect(app.count("id:project-add")).toBe(0)
+})
+test("session navigation checks the original project and exact creation time", async () => {
+  const app = await start({ [base + "sessions/root-1"]: { body: { session: { ...sample, created_at: "new" } } } }, 510)
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-session-root-1")
+  await app.waitFor("id:project-error")
+  expect(app.count("text:chat root-1")).toBe(0)
+})
+test("project manager rejects mismatched receipts and never retries", async () => {
+  const app = await start({ ["POST " + item + "/manager"]: { body: { session_id: "foreign", project_id: "p2" } } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-manager")
+  await app.waitFor("id:project-error")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+  expect(app.count("text:chat foreign")).toBe(0)
+})
+test("manager receipt opens its project conversation", async () => {
+  const app = await start({ ["POST " + item + "/manager"]: { body: { session_id: "manager", project_id: "p1" } } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-manager")
+  await app.waitFor("text:chat manager")
+})
+test("bind validates the selected host folder and uses a single CAS", async () => {
+  const app = await start({
+    ["POST " + base + "workspace/browse-folder"]: { body: { current_path: "/repo2", folders: [] } },
+    ["POST " + base + "workspace/validate"]: { body: { path: "/repo2", is_valid: true } },
+    ["POST " + item + "/workspaces"]: { status: 412 },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-folders")
+  await app.press("id:project-bind")
+  await app.press("id:browse-folder")
+  await app.waitFor("text:使用此目录")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:project-dialog-error")
+  const writes = app.requests().filter((r) => r.url === item + "/workspaces")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ path: "/repo2" })
+  expect(Object.entries(writes[0].headers).some(([k, v]) => k.toLowerCase() === "if-match" && v === '"3"')).toBe(true)
+})
+const stamp = { commit: "A", seq: 4, authority_epoch: 2 },
+  envelope = {
+    snapshot: stamp,
+    index_seq: 4,
+    coverage: "complete",
+    omitted_count: 0,
+    truncated: false,
+    next_cursor: null,
+  }
+const ticket = {
+  id: "ticket",
+  kind: "work",
+  scope_id: "scope",
+  state: "ready",
+  generation: 0,
+  record_revision: 2,
+  contract_revision: 1,
+  archived: false,
+  active_assignment: null,
+  contract: { title: "统一弹窗", objective: "核对样式和焦点", constraints: [], acceptance: ["通过键盘操作"] },
+}
+const page = {
+  ...envelope,
+  ticket_owner_actions_v1: true,
+  bind_execution_session_available: true,
+  scoped_actions_v2: {
+    ticket: [
+      {
+        target_kind: "ticket",
+        target_id: "ticket",
+        allowed: true,
+        display: "暂停",
+        responsible: "user",
+        reason: null,
+        revision: 2,
+        action: "pause",
+      },
+    ],
+  },
+  data: {
+    project_id: "p1",
+    counts: { doing: 0, done: 0, todo: 1, total: 1, testing: 0, cancelled: 0, blocked: 0 },
+    rows: [{ ticket, stage: "todo" }],
+  },
+}
+const inspection = { ...envelope, data: [{ ticket, assignments: [], submissions: [], requests: [] }] }
+const scope = {
+  binding: { scope_id: "scope", supervisor_session_id: "bamboo-default-supervisor", binding_revision: 1 },
+  available: true,
+  readable: true,
+  mutation_enabled: true,
+  health: "writable",
+  capabilities: { ticket_scope_v1: true },
+  overview: envelope,
+}
+const boardRoutes = {
+  ["POST " + work + "project-board"]: { body: page },
+  ["POST " + work + "inspect"]: { body: inspection },
+  [work + "scope"]: { body: scope },
+}
+test("scoped work actions preserve exact authority and guard against a newer scope", async () => {
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: { body: { ...scope, overview: { ...envelope, snapshot: { ...stamp, seq: 5 } } } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-pause")
+  await app.waitUntil(() => app.enabled("id:work-pause"))
+  await app.press("id:work-pause")
+  await app.type("id:work-reason", "等待测试")
+  await app.press("id:confirm")
+  await app.waitFor("id:work-error")
+  expect(app.requests().some((r) => r.url === work + "update")).toBe(false)
+})
+test("a project work dispatch carries the exact session lifetime and receipt", async () => {
+  const app = await start({
+    ...boardRoutes,
+    ["POST " + work + "bind-work-session"]: (r) => {
+      const body = JSON.parse(r.body!)
+      return {
+        body: {
+          status: "accepted_for_dispatch",
+          receipt: { operation_id: "bind-work-session/" + body.operation_id, ids: { assignment: "assigned" } },
+          errors: [],
+          runtime: [{ observation: { status: "started", session_id: sample.id } }],
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-bind")
+  await app.press("id:work-bind")
+  await app.press("id:confirm")
+  await app.waitFor("text:已绑定会话并提交执行请求")
+  const writes = app.requests().filter((r) => r.url === work + "bind-work-session")
+  expect(writes.length).toBe(1)
+  const body = JSON.parse(writes[0].body!)
+  expect(body).toEqual({
+    operation_id: body.operation_id,
+    session_id: sample.id,
+    session_created_at: sample.created_at,
+    project_id: "p1",
+    work_id: "ticket",
+    expected_record_revision: 2,
+  })
+})
+test("project creation uses the validated folder, then selects the new project", async () => {
+  const created = { ...initial, id: "p2", name: "Design", project_path: "/design" }
+  let saved = false
+  const app = await start(
+    {
+      [projects]: () => ({ body: { projects: saved ? [initial, created] : [initial] } }),
+      ["POST " + base + "workspace/validate"]: { body: { is_valid: true, path: "/design" } },
+      ["POST " + projects]: (r) => {
+        expect(JSON.parse(r.body!)).toEqual({ name: "Design", project_path: "/design" })
+        saved = true
+        return { body: created }
+      },
+      [projects + "/p2"]: { body: created },
+      [projects + "/p2/session-categories"]: { body: { categories: [] } },
+      [sessions.replace("p1", "p2")]: { body: { sessions: [], total: 0 } },
+    },
+    480,
+  )
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-add")
+  await app.type("id:project-name", "Design")
+  await app.type("id:project-path", "/design")
+  await app.press("id:confirm")
+  await app.waitFor("text:暂无项目会话")
+  await app.press("id:project-chat")
+  await app.waitFor("text:chat p2 /design")
+})
+test("Supervisor summary and opening a pending conversation verify the exact session lifetime", async () => {
+  const app = await start({
+    [work + "scope"]: {
+      body: {
+        ...scope,
+        overview: { ...envelope, data: { work_count: 3, needs_acceptance: 2, open_questions: 1, open_approvals: 1 } },
+      },
+    },
+    [base + "supervisor/default/approvals"]: {
+      body: {
+        approvals: [
+          {
+            session_id: sample.id,
+            created_at: sample.created_at,
+            title: sample.title,
+            pending: { has_pending_question: true, interaction_kind: "permission" },
+          },
+        ],
+      },
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitFor("text:工单 3 · 待验收 2")
+  await app.press("id:pending-root-1")
+  await app.waitFor("text:chat root-1")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("worktree draft uses an existing owned path; display-only labels are not executable", async () => {
+  const tree = { path: "/repo/chat", branch: "chat", project_owned: true, openable: true, occupied: false }
+  const app = await start({
+    [item]: { body: { ...initial, new_chat_worktree: true } },
+    [item + "/worktrees"]: {
+      body: {
+        project_id: "p1",
+        repositories: [{ path: "/repo", worktrees: [tree, { ...tree, path: "/display", path_encoding: "escaped" }] }],
+      },
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-chat")
+  await app.waitFor("id:tree-chat-/repo/chat")
+  expect(app.count("id:tree-chat-/display")).toBe(0)
+  await app.press("id:tree-chat-/repo/chat")
+  await app.waitFor("text:chat p1 /repo/chat")
+})
+test("work planning uses user authority and reads a new board snapshot", async () => {
+  let saved = false
+  const app = await start({
+    ...boardRoutes,
+    ["POST " + work + "project-board"]: () => ({
+      body: {
+        ...page,
+        project_board_planning_v1: true,
+        ...(saved
+          ? {
+              snapshot: { ...stamp, seq: 5, commit: "B" },
+              index_seq: 5,
+              data: { ...page.data, rows: [{ ticket: { ...ticket, priority: "high" }, stage: "todo" }] },
+            }
+          : {}),
+      },
+    }),
+    ["POST " + work + "update"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body).toEqual({
+        operation_id: body.operation_id,
+        binding: scope.binding,
+        expected_seq: 4,
+        expected_epoch: 2,
+        operations: [
+          {
+            op: "set_planning_metadata",
+            ticket_id: "ticket",
+            expected_record_revision: 2,
+            priority: "high",
+            expected_completion_at: null,
+          },
+        ],
+      })
+      saved = true
+      return { body: { operation_id: body.operation_id, principal: "user:owner", committed_seq: 5 } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-planning")
+  await app.waitUntil(() => app.enabled("id:work-planning"))
+  await app.press("id:work-planning")
+  await app.press("id:work-priority")
+  await app.press("role:option[高]")
+  await app.press("id:confirm")
+  await app.waitFor("text:优先级 高")
+  expect(app.requests().filter((r) => r.url === work + "update").length).toBe(1)
+})
+
+test("disabled work scope shows the host state, never querying the unavailable board, and refresh can recover", async () => {
+  let enabled = false
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: () => ({
+      body: enabled
+        ? scope
+        : {
+            availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" },
+            available: false,
+            readable: false,
+            can_initialize: false,
+            mutation_enabled: false,
+            dispatch_enabled: false,
+            initialization: null,
+            capabilities: { ticket_scope_v1: true, scope_initialize_v1: true },
+          },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("text:Bamboo 未启用工单功能。请在服务端启用后刷新。")
+  expect(app.count("id:work-error")).toBe(0)
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+  enabled = true
+  await app.press("id:work-refresh")
+  await app.waitFor("id:ticket-ticket")
+  expect(app.count("id:work-status")).toBe(0)
+})
+test("read-only work scope suppresses all actions despite board grants", async () => {
+  const app = await start({ ...boardRoutes, [work + "scope"]: { body: { ...scope, health: "read_only" } } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("text:执行记录")
+  expect(app.count("id:work-pause")).toBe(0)
+  expect(app.count("id:work-bind")).toBe(0)
+})
+const approvalRequest = {
+  id: "req",
+  work_id: "ticket",
+  assignment_id: null,
+  generation: 0,
+  contract_revision: 1,
+  prompt_revision: 1,
+  updated_seq: 4,
+  kind: {
+    kind: "approval",
+    fingerprint: "fingerprint",
+    action: {
+      kind: "write",
+      target: "/repo/sample",
+      risk: "high",
+      amount: null,
+      permissions: ["workspace"],
+      data_hash: "hash",
+    },
+  },
+  prompt: "允许写入测试文件？",
+  status: "open",
+  answer: null,
+}
+const approvalScope = {
+  ...scope,
+  capabilities: { ...scope.capabilities, multi_pending_v1: true, precise_request_response_v1: true },
+}
+const reviewInspection = (req: object) => ({ ...inspection, data: [{ ...inspection.data[0], requests: [req] }] })
+test("approval confirmation binds the exact action and fingerprint", async () => {
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: { body: approvalScope },
+    ["POST " + work + "inspect"]: { body: reviewInspection(approvalRequest) },
+    ["POST " + work + "requests/respond"]: (r) => {
+      const body = JSON.parse(r.body!)
+      return { body: { operation_id: body.operation_id, committed_seq: 5 } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-approve-req")
+  await app.waitUntil(() => app.enabled("id:work-approve-req"))
+  await app.press("id:work-approve-req")
+  await app.waitFor("text:write → /repo/sample · 风险 high")
+  await app.press("id:confirm")
+  await app.waitFor("id:ticket-ticket")
+  const replies = app.requests().filter((r) => r.url === work + "requests/respond")
+  expect(replies.length).toBe(1)
+  const body = JSON.parse(replies[0].body!)
+  expect(body.decision).toEqual({ kind: "approval", fingerprint: "fingerprint", approve: true })
+  expect(body.target).toEqual({
+    request_id: "req",
+    work_id: "ticket",
+    assignment_id: null,
+    generation: 0,
+    contract_revision: 1,
+    prompt_revision: 1,
+  })
+  expect(body.expected_seq).toBe(stamp.seq)
+})
+test("changed action cannot inherit the previous approval", async () => {
+  let reads = 0
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: { body: approvalScope },
+    ["POST " + work + "inspect"]: () => ({
+      body: reviewInspection(
+        reads++ === 0 ? approvalRequest : { ...approvalRequest, kind: { ...approvalRequest.kind, fingerprint: "new" } },
+      ),
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-approve-req")
+  await app.waitUntil(() => app.enabled("id:work-approve-req"))
+  await app.press("id:work-approve-req")
+  await app.press("id:confirm")
+  await app.waitFor("id:work-error")
+  expect(app.requests().some((r) => r.url === work + "requests/respond")).toBe(false)
+})
+function submittedRoutes(stopped: boolean, effect: string) {
+  const submitted = { ...ticket, state: "submitted", current_submission: "delivery" }
+  return {
+    ...boardRoutes,
+    ["POST " + work + "project-board"]: {
+      body: {
+        ...page,
+        scoped_actions_v2: {
+          ticket: ["accept", "reject"].map((action) => ({ ...page.scoped_actions_v2.ticket[0], action })),
+        },
+        data: { ...page.data, rows: [{ ticket: submitted, stage: "testing" }] },
+      },
+    },
+    ["POST " + work + "inspect"]: {
+      body: {
+        ...inspection,
+        data: [
+          {
+            ticket: submitted,
+            assignments: [],
+            requests: [],
+            sections: ["controls", "submissions"],
+            controls: {
+              accept_requires_stopped_assignment: true,
+              submission_id: "delivery",
+              assignment_id: "assignment",
+              process_stopped: stopped,
+            },
+            submissions: [
+              {
+                id: "delivery",
+                work_id: "ticket",
+                assignment_id: "assignment",
+                generation: 0,
+                contract_revision: 1,
+                stale: false,
+                artifacts: [],
+                evidence: ["样式测试通过"],
+                effects: { build: { state: effect } },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  }
+}
+test("submission decision checks the stopped assignment and pinned submission before accepting", async () => {
+  const app = await start({
+    ...submittedRoutes(true, "succeeded"),
+    ["POST " + work + "update"]: (r) => ({
+      body: { operation_id: JSON.parse(r.body!).operation_id, committed_seq: 5, principal: "user:owner" },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-accept")
+  await app.waitUntil(() => app.enabled("id:work-accept"))
+  await app.press("id:work-accept")
+  await app.press("id:confirm")
+  await app.waitFor("id:ticket-ticket")
+  const writes = app.requests().filter((r) => r.url === work + "update")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!).operations[0].submission_id).toBe("delivery")
+})
+test("unsettled submission effects cannot be accepted or rejected", async () => {
+  const app = await start(submittedRoutes(true, "outcome_unknown"))
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("text:样式测试通过")
+  expect(app.count("id:work-accept")).toBe(0)
+  expect(app.count("id:work-reject")).toBe(0)
+})
+const activeSprint = {
+  id: "s1",
+  project_id: "p1",
+  revision: 2,
+  definition: { name: "交互", goal: "原生弹窗", starts_at: null, ends_at: null },
+  status: "active",
+  created_seq: 1,
+  updated_seq: 3,
+  member_count: 1,
+  closure_counts: null,
+}
+const sprintRoutes = {
+  ...boardRoutes,
+  ["POST " + work + "sprints/list"]: { body: { ...envelope, data: [activeSprint] } },
+  ["POST " + work + "sprints/inspect"]: {
+    body: {
+      ...envelope,
+      data: {
+        sprint: { ...activeSprint, history: [], closure: null, members: ["ticket"] },
+        current_members: { ticket: { ...ticket, paused: false, accepted: false } },
+        current_counts: { total: 1, unfinished: 1, cancelled: 0, accepted: 0, pending_acceptance: 0, blocked: 0 },
+      },
+    },
+  },
+}
+for (const linked of [false, true])
+  test("a refused Sprint write requires an explicit, authorized refresh, unlinked=" + !linked, async () => {
+    const app = await start({
+      ...sprintRoutes,
+      ["POST " + work + "sprints/command"]: {
+        status: 403,
+        body: {
+          error: {
+            message: linked
+              ? "scope_denied: private-owner-details"
+              : "scope_denied: Project has no verified link in this scope",
+          },
+        },
+      },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    await app.waitFor("id:work-sprints")
+    await app.press("id:work-sprints")
+    await app.waitFor("id:sprint-create")
+    await app.press("id:sprint-create")
+    await app.type("id:sprint-name", "第二轮")
+    await app.type("id:sprint-goal", "验收")
+    await app.press("id:confirm")
+    await app.waitFor("id:work-error")
+    expect(app.texts().some((t) => t.includes(linked ? "仅 Bamboo 所有者" : "尚未关联此项目"))).toBe(true)
+    expect(app.texts().join("").includes("private-owner-details")).toBe(false)
+    expect(app.count("id:sprint-create")).toBe(0)
+    const requests = app.requests().length
+    await app.press("id:work-refresh")
+    await app.waitFor("id:sprint-create")
+    expect(
+      app
+        .requests()
+        .slice(requests)
+        .some((r) => r.url.endsWith("/bootstrap")),
+    ).toBe(true)
+    expect(app.requests().filter((r) => r.url.endsWith("/sprints/command")).length).toBe(1)
+  })
+test("Sprint creation validates UTC dates and confirms a canonical single-shot receipt", async () => {
+  const app = await start({
+    ...sprintRoutes,
+    ["POST " + work + "sprints/command"]: (r) => {
+      const body = JSON.parse(r.body!)
+      return {
+        body: {
+          operation: {
+            operation_id: body.operation_id,
+            committed_seq: 5,
+            principal: "user:owner",
+            request_hash: "hash",
+            ids: { sprint: body.sprint_id },
+            canonical_request: JSON.stringify(["sprint", body]),
+          },
+          closure: null,
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-create")
+  await app.press("id:sprint-create")
+  await app.type("id:sprint-name", "第二轮")
+  await app.type("id:sprint-goal", "验收")
+  await app.type("id:sprint-date-start", "2026-05-01T09:0")
+  expect(app.enabled("id:confirm")).toBe(false)
+  await app.type("id:sprint-date-start", "0")
+  await app.press("id:confirm")
+  await app.waitFor("text:Sprint 已提交，请刷新查看结果。")
+  const writes = app.requests().filter((r) => r.url === work + "sprints/command")
+  expect(writes.length).toBe(1)
+  const body = JSON.parse(writes[0].body!)
+  expect(body.action).toEqual({
+    op: "create",
+    definition: { name: "第二轮", goal: "验收", starts_at: Date.UTC(2026, 4, 1, 9) / 1000, ends_at: null },
+  })
+  expect(body.expected_seq).toBe(4)
+  expect(body.expected_epoch).toBe(2)
+  expect(body.binding).toEqual(scope.binding)
+})
+test("Sprint closure requires a destination per unfinished ticket and rejects a changed scope", async () => {
+  let reads = 0
+  const app = await start({
+    ...sprintRoutes,
+    [work + "scope"]: () => ({
+      body: reads++ === 0 ? scope : { ...scope, binding: { ...scope.binding, binding_revision: 2 } },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-open-s1")
+  await app.press("id:sprint-open-s1")
+  await app.waitFor("id:sprint-close")
+  await app.press("id:sprint-close")
+  expect(app.enabled("id:confirm")).toBe(false)
+  await app.press("id:sprint-move-ticket")
+  await app.press("role:option[待办池]")
+  await app.press("id:confirm")
+  await app.waitFor("id:work-error")
+  expect(app.requests().some((r) => r.url === work + "sprints/command")).toBe(false)
+  const read = app.requests().find((r) => r.url === work + "sprints/inspect")
+  expect(JSON.parse(read!.body!).fixed_commit).toBe(stamp.commit)
+})
+test("Sprint list rejects another commit even from the same project", async () => {
+  const app = await start({
+    ...sprintRoutes,
+    ["POST " + work + "sprints/list"]: {
+      body: { ...envelope, snapshot: { ...stamp, commit: "unrelated" }, data: [activeSprint] },
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-error")
+  expect(app.count("id:sprint-create")).toBe(0)
+})
+const gitRoutes = {
+  [item + "/worktrees"]: {
+    body: { project_id: "p1", default_root: null, repositories: [{ path: "/repo", worktrees: [] }] },
+  },
+  ["POST " + base + "worktrees/validate-root"]: { body: { path: "/private/tmp/trees" } },
+}
+test("worktree creation uses the reviewed host path and disables replay if Git may have succeeded", async () => {
+  const app = await start({ ...gitRoutes, ["POST " + item + "/worktrees"]: { status: 500 } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-trees")
+  await app.waitFor("id:tree-create")
+  await app.press("id:tree-create")
+  await app.type("id:project-name", "native")
+  await app.type("id:tree-branch", "feature/native")
+  await app.type("id:project-path", "/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:根目录 · /private/tmp/trees")
+  expect(app.requests().filter((r) => r.url === item + "/worktrees" && r.method === "POST").length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("text:未确认工作树创建结果，请关闭窗口并刷新工作树列表，检查目录和分支。")
+  expect(app.enabled("id:confirm")).toBe(false)
+  const writes = app.requests().filter((r) => r.url === item + "/worktrees" && r.method === "POST")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({
+    repository: "/repo",
+    root: "/private/tmp/trees",
+    name: "native",
+    branch: "feature/native",
+  })
+})
+test("project worktree preferences confirm the normalized host path and do not overwrite the global default", async () => {
+  const path = base + "worktrees/preferences"
+  const app = await start({
+    ...gitRoutes,
+    [path]: { body: { default_root: "/global" } },
+    ["PUT " + path]: { body: { default_root: "/global", project_roots: { p1: "/private/tmp/trees" } } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-trees")
+  await app.waitFor("id:tree-settings")
+  await app.press("id:tree-settings")
+  await app.waitFor("id:tree-root")
+  await app.type("id:tree-root", "/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:新目录 · /private/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:工作树设置已保存")
+  const writes = app.requests().filter((r) => r.method === "PUT")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ project_id: "p1", root: "/private/tmp/trees" })
+})
+test("stale project root preferences do not overwrite another editor", async () => {
+  let reads = 0
+  const app = await start({
+    ...gitRoutes,
+    [base + "worktrees/preferences"]: () => ({ body: reads++ === 0 ? {} : { project_roots: { p1: "/other" } } }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-trees")
+  await app.waitFor("id:tree-settings")
+  await app.press("id:tree-settings")
+  await app.waitFor("id:tree-root")
+  await app.type("id:tree-root", "/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:新目录 · /private/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("id:tree-settings-error")
+  expect(app.requests().some((r) => r.method === "PUT")).toBe(false)
+})
+test("new chat worktree preference saves only the project flag", async () => {
+  const app = await start({
+    [item]: { body: { ...initial, new_chat_worktree: false } },
+    ["PATCH " + item]: { body: { ...initial, new_chat_worktree: true, revision: 4 } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-edit")
+  await app.press("id:project-chat-default")
+  await app.press("role:option[独立 Git 工作树]")
+  await app.press("id:confirm")
+  await app.waitFor("text:项目已更新")
+  const writes = app.requests().filter((r) => r.method === "PATCH")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ new_chat_worktree: true })
+})
+const uninitialized = {
+  availability: { kind: "uninitialized", reason_code: "scope_uninitialized" },
+  available: false,
+  readable: false,
+  mutation_enabled: true,
+  dispatch_enabled: false,
+  capabilities: { ticket_scope_v1: true, scope_initialize_v1: true },
+  can_initialize: true,
+  initialization: {
+    supervisor_session_id: "bamboo-default-supervisor",
+    binding_revision: 3,
+    incarnation_id: "12345678-aaaa-bbbb-cccc-112233445566",
+  },
+}
+test("Supervisor initializes a confirmed scope exactly once and checks the resulting binding", async () => {
+  const ready = {
+    ...scope,
+    availability: { kind: "ready", reason_code: "scope_ready" },
+    binding: {
+      ...scope.binding,
+      binding_revision: 3,
+      scope_id: "supervisor/" + uninitialized.initialization.incarnation_id,
+    },
+    overview: { ...envelope, data: { work_count: 0, needs_acceptance: 0, open_questions: 0, open_approvals: 0 } },
+  }
+  let saved = false
+  const app = await start({
+    [base + "supervisor/default/approvals"]: { body: { approvals: [] } },
+    [work + "scope"]: () => ({ body: saved ? ready : uninitialized }),
+    ["POST " + work + "initialize"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual(uninitialized.initialization)
+      saved = true
+      return { body: { created: true, scope: ready } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitFor("id:scope-initialize")
+  await app.press("id:scope-initialize")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:工单 0 · 待验收 0")
+  expect(app.requests().filter((r) => r.url === work + "initialize").length).toBe(1)
+  expect(app.requests().filter((r) => r.url === work + "scope").length).toBe(3)
+})
+test("Supervisor initialization refuses a changed incarnation", async () => {
+  let reads = 0
+  const app = await start({
+    [base + "supervisor/default/approvals"]: { body: { approvals: [] } },
+    [work + "scope"]: () => ({
+      body:
+        reads++ === 0
+          ? uninitialized
+          : {
+              ...uninitialized,
+              initialization: {
+                ...uninitialized.initialization,
+                incarnation_id: "99999999-aaaa-bbbb-cccc-112233445566",
+              },
+            },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitFor("id:scope-initialize")
+  await app.press("id:scope-initialize")
+  await app.press("id:confirm")
+  await app.waitFor("text:数据已变更或路径冲突，请刷新后核对。")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("default Git chat opens only after explicit creation and verified CAS binding", async () => {
+  let created = "",
+    branch = ""
+  const project = { ...initial, new_chat_worktree: true }
+  const app = await start({
+    ...gitRoutes,
+    [item]: { body: project },
+    [item + "/worktrees"]: () => ({
+      body: {
+        project_id: "p1",
+        default_root: "/tmp/trees",
+        repositories: [
+          {
+            path: "/repo",
+            worktrees: created
+              ? [{ path: created, branch, openable: true, occupied: false, project_owned: false }]
+              : [],
+          },
+        ],
+      },
+    }),
+    ["POST " + item + "/worktrees"]: (r) => {
+      const body = JSON.parse(r.body!)
+      created = body.root + "/" + body.name
+      branch = body.branch
+      return { body: { path: created } }
+    },
+    ["POST " + base + "workspace/validate"]: () => ({ body: { path: created, is_valid: true } }),
+    ["POST " + item + "/workspaces"]: () => ({
+      body: { ...project, workspace_bindings: [{ path: created }], revision: 4 },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-chat")
+  await app.waitFor("id:tree-branch")
+  await app.press("id:confirm")
+  await app.waitFor("text:创建工作树并新建会话")
+  expect(created).toBe("")
+  await app.press("id:confirm")
+  await app.waitUntil(() => !!created)
+  await app.waitFor("text:chat p1 " + created)
+  expect(branch.startsWith("chat/chat-")).toBe(true)
+  expect(app.requests().filter((r) => r.url === item + "/workspaces").length).toBe(1)
+  expect(app.requests().filter((r) => r.method === "POST" && r.url === item + "/worktrees").length).toBe(1)
+})
+const managerUrl = base + "supervisor/default/"
+const supervisor = { session_id: "bamboo-default-supervisor", incarnation_id: "f0315250-349e-4240-ad0f-d58b94268a11" }
+function access(revision = 2, allowed = ["p1"], live = true) {
+  const scope = { supervisor, state_revision: revision, allowed_projects: allowed }
+  const owner_authorization = {
+    available: true,
+    required: true,
+    kind: "existing_access",
+    http_registration: false,
+    code: null,
+  }
+  const projectScope = {
+    scope,
+    owner_authorization,
+    code: allowed.length ? "project_scope_configured" : "project_scope_uninitialized",
+    capabilities: { project_scope_v1: true, supervised_root_create_v1: true, project_scope_http_write_v1: true },
+  }
+  const directory = {
+    scope,
+    owner_authorization,
+    capabilities: { managed_sessions_http_v1: true },
+    sessions: live
+      ? [
+          {
+            session_id: sample.id,
+            link_revision: revision,
+            enabled: true,
+            authorized: true,
+            target_created_at: sample.created_at,
+            target_metadata_version: 1,
+            target_project_id: "p1",
+          },
+        ]
+      : [],
+  }
+  return { directory, projectScope }
+}
+test("Supervisor link changes need review, a scoped receipt and an authorized readback", async () => {
+  let enabled = false,
+    revision = 2
+  const data = () => access(revision, ["p1"], enabled)
+  const app = await start({
+    [managerUrl + "scope"]: () => ({ body: data().projectScope }),
+    [managerUrl + "sessions"]: () => ({ body: data().directory }),
+    ["PUT " + managerUrl + "sessions/root-1"]: (r) => {
+      const request = JSON.parse(r.body!)
+      expect(request).toEqual({
+        incarnation_id: supervisor.incarnation_id,
+        expected_state_revision: revision,
+        enabled: !enabled,
+      })
+      enabled = request.enabled
+      revision++
+      return {
+        body: {
+          receipt: { supervisor, state_revision: revision, link_revision: enabled ? revision : null, changed: true },
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitUntil(() => app.enabled("id:scope-load"))
+  await app.press("id:scope-load")
+  await app.waitFor("id:scope-attach-root-1")
+  await app.press("id:scope-attach-root-1")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("id:scope-detach-root-1")
+  await app.press("id:scope-detach-root-1")
+  await app.press("id:confirm")
+  await app.waitFor("id:scope-attach-root-1")
+  expect(revision).toBe(4)
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(2)
+})
+test("Supervisor project edits reject changed scope before writing", async () => {
+  let revision = 2
+  const app = await start({
+    [managerUrl + "scope"]: () => ({ body: access(revision).projectScope }),
+    [managerUrl + "sessions"]: () => ({ body: access(revision).directory }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitUntil(() => app.enabled("id:scope-load"))
+  await app.press("id:scope-load")
+  await app.waitFor("id:scope-project-p1")
+  await app.press("id:scope-project-p1")
+  revision = 3
+  await app.press("id:confirm")
+  await app.waitFor("text:尚未核实更改，请刷新并核对管理范围。")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+})
+test("current-user Supervisor access has no attach controls and only reads identity-bound history", async () => {
+  const { projectScope, directory } = access()
+  const target = {
+    session_id: sample.id,
+    created_at: "2026-11-15T00:00:00.000Z",
+    kind: "root",
+    root_session_id: sample.id,
+    parent_session_id: null,
+    authority_sha256: "a".repeat(64),
+    ancestry_sha256: "b".repeat(64),
+    metadata_version: 1,
+    project_id: "p1",
+  }
+  const managed = { kind: "current_user", requires_session_attachment: false }
+  const app = await start({
+    [managerUrl + "scope"]: {
+      body: {
+        ...projectScope,
+        code: "current_user_scope_ready",
+        capabilities: { ...projectScope.capabilities, supervisor_current_user_scope_v1: true },
+        management_access: {
+          ...managed,
+          default_all_projects: true,
+          default_all_sessions: true,
+          requires_project_authorization: false,
+          orchestration_revision: 2,
+        },
+      },
+    },
+    [managerUrl + "sessions"]: {
+      body: {
+        ...directory,
+        legacy_links: {},
+        next_after: "root-2",
+        management_access: managed,
+        capabilities: {
+          ...directory.capabilities,
+          supervisor_current_user_scope_v1: true,
+          current_user_bound_history_v1: true,
+        },
+        sessions: [
+          {
+            ...directory.sessions[0],
+            target_created_at: target.created_at,
+            kind: "root",
+            root_session_id: sample.id,
+            parent_session_id: null,
+            link_revision: 0,
+            authorization_error: null,
+            current_user_target: target,
+          },
+        ],
+      },
+    },
+    ["POST " + managerUrl + "sessions/root-1/history"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({ supervisor, target })
+      return {
+        body: {
+          session_id: sample.id,
+          history_snapshot_source: "durable",
+          supervisor,
+          current_user_target: target,
+          messages: [{ role: "user", content: "绑定记录" }],
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitUntil(() => app.enabled("id:scope-load"))
+  await app.press("id:scope-load")
+  await app.waitFor("id:scope-view-root-1")
+  expect(app.shows("text:已知会话")).toBe(false)
+  expect(app.shows("text:root-1")).toBe(true)
+  expect(app.enabled("id:scope-more")).toBe(true)
+  await app.type("id:scope-query", "新查询")
+  expect(app.enabled("id:scope-more")).toBe(false)
+  expect(app.shows("id:scope-detach-root-1")).toBe(false)
+  expect(app.shows("id:scope-project-p1")).toBe(false)
+  await app.press("id:scope-view-root-1")
+  await app.waitFor("text:你 · 绑定记录")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+})

@@ -95,6 +95,7 @@ function routes(): Exclude<NonNullable<OpenOptions["network"]>, string> {
     [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
     [base + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
     [endpoint]: { headers: { etag: '"5"' }, body: { session } },
+    [base + "/api/v1/history/one"]: { status: 404 },
     [endpoint + "/history?projection=messages"]: {
       body: {
         session_id: "one",
@@ -168,9 +169,9 @@ test("inherited supervisor permissions cannot be edited from an ordinary session
 
 test("failed starts keep the admitted input and never resume another turn", async () => {
   const network = routes()
-  network["POST " + base + "/api/v1/chat"] = {
-    body: { session_id: "one", message_id: "admitted", status: "start_failed" },
-  }
+  network["POST " + base + "/api/v1/chat"] = (r) => ({
+    body: { session_id: "one", message_id: JSON.parse(r.body!).message_id, status: "start_failed" },
+  })
   const app = await open("./ChatFixture.tsx", { platform: "macos", network, storage: { "lotus.backend": base } })
   await app.waitFor("text:" + base)
   await app.press("id:submit")

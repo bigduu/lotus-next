@@ -23,12 +23,13 @@ const notificationService = "src/services/notification/notificationChannelsApi.t
 const notificationClientModules = new Set(["../api/index.ts"]);
 const notificationClientImports = new Set(["apiClient", "getErrorMessage", "isApiError", "isRequestError"]);
 const notificationDependencies = new Map([
+  ["src/services/notification/notificationContract.ts", new Set(["../../lib/maskedSettingsValue"])],
   [notificationEditor, new Set([
     "solid-js", "@services/notification/notificationChannelsApi", "../../shell/uiText",
     "../../ui/button", "../../ui/input", "../../ui/select", "../../ui/switch",
   ])],
   [notificationService, new Set([
-    ...notificationClientModules, "@shared/i18n/text", "@/lib/maskedSettingsValue.ts",
+    ...notificationClientModules, "@shared/i18n/text", "./notificationContract",
   ])],
 ]);
 const notificationRoutes = new Map([
@@ -104,7 +105,7 @@ const rawEndpointOwners = new Set([
 ]);
 const providerEndpointDebt = new Map([
   [
-    "src/lib/providerPresets.ts",
+    "src/lib/providerPresetData.ts",
     new Set([
       "https://api.deepseek.com/v1",
       "https://api.minimax.io/v1",
@@ -209,7 +210,7 @@ const expectedInventory = {
     "src/runtime/runtimeConfig.ts": 5,
   },
   "provider-endpoint-debt": {
-    "src/lib/providerPresets.ts": 4,
+    "src/lib/providerPresetData.ts": 4,
     "src/shared/i18n/resources/ja-JP.ts": 1,
     "src/shared/i18n/resources/en-US.ts": 2,
     "src/shared/i18n/resources/zh-CN.ts": 2,
@@ -1561,6 +1562,7 @@ const analyzeSource = (file, source) => {
     }
     const allowed = notificationDependencies.get(file);
     if (!allowed) return;
+    if (file === notificationService && ts.isExportDeclaration(node) && moduleName === "./notificationContract") return;
     if (!ts.isImportDeclaration(node) || !allowed.has(moduleName)) {
       report(node, "notification channels may use only their dedicated service and approved dependencies");
       return;

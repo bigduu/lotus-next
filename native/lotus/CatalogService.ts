@@ -2,7 +2,7 @@ import { request, type PermissionMode } from "./BambooSession"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 
-type Data = Record<string, unknown>
+export type Data = Record<string, unknown>
 type Rule = { pattern: string; match_type: string; enabled: boolean }
 type Policy = { revision: number; mode: PermissionMode; handoff?: boolean }
 export type Entry = {
@@ -84,7 +84,7 @@ function date(value: unknown) {
   check(Number.isFinite(d.getTime()))
   return d.toLocaleString()
 }
-async function get(base: string, path: string) {
+export async function get(base: string, path: string) {
   return object(await (await request(url(base, path), { cache: "no-store" })).json())
 }
 async function write(base: string, path: string, method: string, body?: unknown) {
@@ -207,9 +207,42 @@ const frequencies: Record<string, string> = {
   once: "单次",
   interval: "定时",
 }
+function executionSummary(item: Data) {
+  if (!item.run_config) return ""
+  const task = object(item.run_config)
+  const target = task.workflow_target ? object(task.workflow_target) : null
+  return [
+    target
+      ? "工作流 " + label(target.workflow_id) + " · v" + count(target.revision)
+      : task.auto_execute
+        ? "自动执行"
+        : "仅准备会话",
+    task.model ? label(task.model) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+function policies(item: Data) {
+  const missed: Record<string, string> = {
+    run_once: "补跑一次",
+    catch_up_all: "全部补跑",
+    catch_up_window: "限定补跑范围",
+    skip: "跳过错过的任务",
+  }
+  const overlap: Record<string, string> = { queue_one: "排队一次", skip: "跳过重叠任务", allow: "允许并行" }
+  return [
+    item.misfire_policy && missed[string(object(item.misfire_policy).type)],
+    item.overlap_policy && overlap[string(item.overlap_policy)],
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
 function schedule(trigger: Data) {
   const type = string(trigger.type)
-  if (type === "interval") return "每 " + count(trigger.every_seconds) + " 秒"
+  if (type === "interval") {
+    const n = count(trigger.every_seconds)
+    return "每 " + (n % 3600 === 0 ? n / 3600 + " 小时" : n % 60 === 0 ? n / 60 + " 分钟" : n + " 秒")
+  }
   if (type === "once") return "单次 · " + date(trigger.at)
   const weekdays: Record<string, string> = {
     mon: "一",
@@ -233,7 +266,12 @@ function schedule(trigger: Data) {
     return tag + " " + trigger.expr
   if (trigger.hour != null && trigger.minute != null)
     return (
-      tag + " " + String(count(trigger.hour)).padStart(2, "0") + ":" + String(count(trigger.minute)).padStart(2, "0")
+      tag +
+      " " +
+      String(count(trigger.hour)).padStart(2, "0") +
+      ":" +
+      String(count(trigger.minute)).padStart(2, "0") +
+      (trigger.second ? ":" + String(count(trigger.second)).padStart(2, "0") : "")
     )
   return tag
 }
@@ -271,9 +309,109 @@ function promptPage(data: Data): Page {
 // Keep the private launch arguments out of renderable entries. Do not connect
 // a replacement command or URL that appeared while the dialog was open.
 const launchTargets = new WeakMap<Entry, string>()
+// Editing data stays out of list rows, accessibility labels and search.
+const originals = new WeakMap<Entry, Data>()
+export function original(row: Entry) {
+  const raw = originals.get(row)
+  check(raw)
+  return raw
+}
+function editData(tab: string, item: Data): Data {
+  if (tab === "prompts") return { name: item.name, content: item.content, description: item.description }
+  if (tab === "schedules") {
+    const {
+      name,
+      enabled,
+      trigger,
+      timezone,
+      start_at,
+      end_at,
+      misfire_policy,
+      overlap_policy,
+      updated_at,
+      run_config,
+    } = item
+    return {
+      name,
+      enabled,
+      trigger,
+      timezone,
+      start_at,
+      end_at,
+      misfire_policy,
+      overlap_policy,
+      updated_at,
+      run_config,
+    }
+  }
+  if (tab === "plugins") {
+    const { type, package: pkg, version } = object(item.source)
+    return {
+      id: item.id,
+      version: item.version,
+      status: item.status,
+      installed_at: item.installed_at,
+      source: { type, package: pkg, version },
+      registered: item.registered,
+    }
+  }
+  const config = object(item.config),
+    transport = object(config.transport)
+  const {
+    id,
+    name,
+    enabled,
+    request_timeout_ms,
+    healthcheck_interval_ms,
+    reconnect,
+    allowed_tools,
+    denied_tools,
+    task_tools,
+  } = config
+  const { command, args, cwd, url, connect_timeout_ms, startup_timeout_ms } = transport
+  const keys =
+    transport.type === "stdio"
+      ? Object.keys(object(transport.env ?? {}))
+      : list(transport.headers ?? []).map((h) => string(object(h).name))
+  return {
+    id: id ?? item.id,
+    name: name ?? item.name,
+    enabled: enabled ?? item.enabled,
+    request_timeout_ms,
+    healthcheck_interval_ms,
+    reconnect,
+    allowed_tools,
+    denied_tools,
+    task_tools,
+    transport: {
+      type: transport.type,
+      command,
+      args,
+      cwd,
+      url,
+      connect_timeout_ms,
+      startup_timeout_ms,
+      keys: keys.sort(),
+    },
+  }
+}
 export async function loadCatalog(base: string, tab: string): Promise<Page> {
   check(base && Object.prototype.hasOwnProperty.call(endpoints, tab))
   const data = await get(base, endpoints[tab])
+  const page = await readCatalog(base, tab, data)
+  const inventory: Record<string, string> = {
+    mcp: "servers",
+    plugins: "plugins",
+    prompts: "prompts",
+    schedules: "schedules",
+  }
+  if (inventory[tab]) {
+    const records = list(data[inventory[tab]])
+    page.rows.forEach((row, index) => originals.set(row, editData(tab, object(records[index]))))
+  }
+  return page
+}
+async function readCatalog(base: string, tab: string, data: Data): Promise<Page> {
   switch (tab) {
     case "mcp":
       return {
@@ -367,7 +505,12 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
             details: [
               item.description ? label(item.description) : "暂无说明",
               "质量评分  " + score,
-              "关联工具  " + list(definition?.tool_refs ?? []).length,
+              ...(definition?.license ? ["许可  " + label(definition.license)] : []),
+              ...(definition?.compatibility ? ["兼容性  " + label(definition.compatibility)] : []),
+              "关联工具  " +
+                (list(definition?.tool_refs ?? [])
+                  .map((t) => label(t))
+                  .join("、") || "无"),
             ],
             toggle: editable ? { enabled } : undefined,
           }
@@ -386,10 +529,25 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
               id,
               title,
               rename: true,
-              summary: schedule(object(item.trigger)) + (item.timezone ? " · " + label(item.timezone) : ""),
+              summary: [
+                schedule(object(item.trigger)),
+                item.timezone ? label(item.timezone) : "",
+                executionSummary(item),
+                policies(item),
+              ]
+                .filter(Boolean)
+                .join(" · "),
               category: enabled ? "已启用" : "已暂停",
               details: [
-                "下次执行  " + date(state.next_fire_at),
+                ...(executionSummary(item) ? [executionSummary(item)] : []),
+                ...(policies(item) ? [policies(item)] : []),
+                enabled ? "下次执行  " + date(state.next_fire_at) : uiZhCn.schedule_disabled_trigger_hint,
+                "执行中 " +
+                  count(state.running_run_count ?? 0) +
+                  " · 排队中 " +
+                  count(state.queued_run_count ?? 0) +
+                  " · 错过 " +
+                  count(state.total_missed_count ?? 0),
                 "最近完成  " + date(state.last_finished_at),
                 "共运行 " +
                   count(state.total_run_count) +
@@ -448,7 +606,7 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
 }
 
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
-function pathId(id: string) {
+export function pathId(id: string) {
   check(id !== "." && id !== ".." && !/[\\/]/.test(id) && !Array.from(id).some((c) => c.charCodeAt(0) < 32))
   return encodeURIComponent(id)
 }
@@ -542,7 +700,7 @@ export async function saveCatalog(
   const current = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
   check(current?.title === row.title && equal(current.toggle, row.toggle) && active())
   if (tab === "schedules") {
-    check(entryNames.get(current) === entryNames.get(row))
+    check(entryNames.get(current) === entryNames.get(row) && equal(original(current), original(row)))
     const reply = await write(base, path + "/" + id, "PATCH", { enabled })
     check(reply.id === row.id && reply.enabled === enabled)
   } else if (tab === "mcp") {
@@ -576,6 +734,42 @@ const runStates: Record<string, string> = {
   missed: "错过",
   cancelled: "已取消",
 }
+export async function loadRuns(base: string, id: string) {
+  const response = await get(base, "schedules/" + pathId(id) + "/runs")
+  check(response.schedule_id === id)
+  const seen = new Set<string>()
+  const runs = list(response.runs).map((raw) => {
+    const run = object(raw)
+    const key = string(run.run_id)
+    const time = string(run.scheduled_for)
+    check(run.schedule_id === id && !seen.has(key) && Number.isFinite(Date.parse(time)))
+    seen.add(key)
+    const code = string(run.status)
+    const duration = run.execution_duration_ms == null ? undefined : count(run.execution_duration_ms)
+    const state = Object.hasOwn(runStates, code) ? runStates[code] : "未知"
+    const session = run.session_id ? string(run.session_id) : undefined
+    const summary = [
+      date(time) + " · " + state + (run.was_catch_up === true ? " · 补跑" : ""),
+      "开始 " + date(run.started_at) + " · 结束 " + date(run.completed_at),
+      duration == null ? "" : "耗时 " + (duration < 1000 ? duration + " ms" : (duration / 1000).toFixed(1) + " 秒"),
+      session ? "会话 " + label(session) : "",
+      run.workflow_run_id ? "工作流运行 " + label(run.workflow_run_id) : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+    return {
+      id: key,
+      time,
+      code,
+      state,
+      summary,
+      session,
+      cancellable: !!session && code === "running" && run.workflow_run_id == null,
+    }
+  })
+  return runs.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+}
+export type ScheduleRun = Awaited<ReturnType<typeof loadRuns>>[number]
 export async function inspectCatalog(base: string, tab: string, id: string): Promise<string> {
   if (tab === "mcp") {
     const response = await get(base, "mcp/servers/" + pathId(id) + "/tools")
@@ -585,22 +779,6 @@ export async function inspectCatalog(base: string, tab: string, id: string): Pro
       return label(tool.original_name)
     })
     return names.length ? names.sort().join(" · ") : "暂无可用工具"
-  }
-  if (tab === "schedules") {
-    const response = await get(base, "schedules/" + pathId(id) + "/runs")
-    check(response.schedule_id === id)
-    const runs = list(response.runs).map((raw) => {
-      const run = object(raw)
-      check(run.schedule_id === id)
-      return { time: string(run.scheduled_for), state: runStates[string(run.status)] ?? "未知" }
-    })
-    return runs.length
-      ? runs
-          .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
-          .slice(0, 10)
-          .map((r) => date(r.time) + " · " + r.state)
-          .join("\n")
-      : "暂无运行记录"
   }
   check(tab === "plugins" && (id === "jiandu" || id === "nova"))
   const result = await get(base, "plugins/official/" + id + "/release")

@@ -7,12 +7,12 @@
   "capabilities": {
     "application": true,
     "network": {
-      "hosts": [
-        "localhost",
-        "127.0.0.1"
-      ]
+      "hosts": ["*"]
     },
     "clipboard": true,
+    "picker": true,
+    "homeDir": true,
+    "fs": { "write": ["${homeDir}/Downloads"] },
     "notifications": true,
     "openUrl": {
       "schemes": [

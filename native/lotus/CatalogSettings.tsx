@@ -1,15 +1,37 @@
+import { CatalogAdmin } from "./CatalogAdmin"
+import { mcpImport } from "./CatalogMcpImport"
+import { ProjectMemories } from "./CatalogMemories"
+import { SettingError, object, unconfirmed } from "./ProviderAPI"
+import { OfficialControls } from "./CatalogOfficial"
+import { CatalogDialog } from "./CatalogDialog"
+import { mcpEditor, mcpOperation } from "./CatalogMcp"
+import { pluginEditor } from "./CatalogPlugins"
+import { scheduleEditor, runSchedule, workflowScheduleEditor, cancelRun, ordinarySchedule } from "./CatalogSchedule"
+import { promptAction, ruleAction, removeItem, type Context, type Action, type Values } from "./CatalogActions"
 import type { PermissionMode } from "./BambooSession"
 import { settingsCard, settingsField } from "./settingsStyle"
 import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh"
 import { Input } from "nsh/base"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
-import { inspectCatalog, loadCatalog, modes, saveCatalog, type Change, type Entry, type Page } from "./CatalogService"
+import {
+  inspectCatalog,
+  loadCatalog,
+  loadRuns,
+  original,
+  type ScheduleRun,
+  modes,
+  saveCatalog,
+  type Change,
+  type Entry,
+  type Page,
+} from "./CatalogService"
 import { Icon, IconButton } from "./Icons"
 import { SelectField } from "./SelectField"
 import { focusRing } from "./theme"
 import { Button, Modal } from "./ui"
 
 interface CatalogProps {
+  sessionId?: string
   tab: string
   base: string
   onWriting?: (writing: boolean) => void
@@ -59,8 +81,8 @@ const confirmation = (tab: string, change: Change | null) => {
           : "将启用服务并发起连接，可能启动已配置的本机进程或连接远程端点。"
         : tab === "schedules"
           ? change.entry.toggle?.enabled
-            ? "暂停后不再触发新任务。"
-            : "任务将按已有计划自动运行，可能产生模型费用。"
+            ? "暂停后不再触发新任务，正在运行的任务将继续。"
+            : "恢复后会按计划触发。自动执行可能调用工具并产生模型费用。\n" + change.entry.summary
           : "这会改变当前 Bamboo 服务的全局技能配置。"
     return action + "「" + change.entry.title + "」？" + impact
   }
@@ -76,7 +98,16 @@ const confirmation = (tab: string, change: Change | null) => {
     return "新增一条" + (change.match === "regex" ? "正则表达式" : "精确匹配") + "规则并立即启用。"
   return "在当前 Bamboo 服务中新增「" + change.name + "」提示词。"
 }
-function MoreInfo(props: { base: string; tab: string; id: string; disabled: boolean; testID?: string }) {
+function MoreInfo(props: {
+  stop?: (run: ScheduleRun) => void
+  base: string
+  tab: string
+  id: string
+  disabled: boolean
+  testID?: string
+}) {
+  const runs = signal<ScheduleRun[]>([]),
+    limit = signal(10)
   const status = signal(""),
     loading = signal(false)
   const label = () => (props.tab === "mcp" ? "查看工具" : props.tab === "schedules" ? "运行记录" : "检查官方版本")
@@ -89,6 +120,16 @@ function MoreInfo(props: { base: string; tab: string; id: string; disabled: bool
     loading.set(true)
     status.set("")
     try {
+      if (props.tab === "schedules") {
+        runs.set([])
+        limit.set(10)
+        const result = await loadRuns(props.base, props.id)
+        if (!disposed) {
+          runs.set(result)
+          status.set(result.length ? "运行记录 · " + result.length : "暂无运行记录")
+        }
+        return
+      }
       const text = await inspectCatalog(props.base, props.tab, props.id)
       if (!disposed) status.set(text)
     } catch {
@@ -113,6 +154,27 @@ function MoreInfo(props: { base: string; tab: string; id: string; disabled: bool
           {status()}
         </Text>
       </If>
+      <Each of={runs().slice(0, limit())} key={(r) => r.id}>
+        {(r) => (
+          <View class="gap-1 rounded-lg bg-muted p-3">
+            <Text class="text-xs leading-5 text-foreground">{r().summary}</Text>
+            <If when={r().cancellable && !!props.stop}>
+              <View class="flex-row">
+                <Button
+                  id={"schedule-stop-" + r().id}
+                  compact
+                  label="停止本次执行"
+                  disabled={props.disabled || loading()}
+                  onPress={() => props.stop?.(r())}
+                />
+              </View>
+            </If>
+          </View>
+        )}
+      </Each>
+      <If when={runs().length > limit()}>
+        <Button id="schedule-more" compact label="更多运行记录" onPress={() => limit.update((n) => n + 10)} />
+      </If>
     </View>
   )
 }
@@ -128,6 +190,8 @@ export function CatalogSettings(props: CatalogProps) {
     category = signal(""),
     expanded = signal(""),
     limit = signal(20)
+  const command = signal<Action | null>(null),
+    commandDirty = signal(false)
   const rename = signal<Entry | null>(null)
   const editing = signal(false),
     name = signal(""),
@@ -150,7 +214,8 @@ export function CatalogSettings(props: CatalogProps) {
   })
   const policy = () => page()?.policy
   const savedMode = () => modes.find((m) => m.value === policy()?.mode)
-  const dirty = () => (editing() && Boolean(name() || content())) || Boolean(rename() && name() !== rename()?.title)
+  const dirty = () =>
+    commandDirty() || (editing() && Boolean(name() || content())) || Boolean(rename() && name() !== rename()?.title)
   const busy = () => loading() || writing()
   const addTitle = () =>
     props.tab === "prompts" ? "新建提示词" : props.tab === "permissions" ? "添加审批规则" : "添加规则"
@@ -165,6 +230,7 @@ export function CatalogSettings(props: CatalogProps) {
     else if (props.tab === "masking") propose({ type: "mask", pattern: content(), match: match() })
   }
   const title = () => labels[props.tab]
+  let loadedTab = ""
   let generation = 0
   function resetDraft() {
     rename.set(null)
@@ -194,7 +260,10 @@ export function CatalogSettings(props: CatalogProps) {
     resetFilter()
     try {
       const result = await loadCatalog(base, tab)
-      if (seq === generation) page.set(result)
+      if (seq === generation) {
+        loadedTab = tab
+        page.set(result)
+      }
     } catch {
       if (seq === generation) error.set("读取失败，请检查服务和访问权限后刷新。")
     } finally {
@@ -204,6 +273,8 @@ export function CatalogSettings(props: CatalogProps) {
   effect(() => {
     const { base, tab } = props
     untracked(() => {
+      command.set(null)
+      commandDirty.set(false)
       resetDraft()
       writing.set(false)
       void refresh(base, tab)
@@ -214,6 +285,110 @@ export function CatalogSettings(props: CatalogProps) {
     ++generation
     props.onDirty?.(false)
   })
+  async function updateMemoryCounts() {
+    const seq = generation
+    try {
+      const latest = await loadCatalog(props.base, "jiandu")
+      if (seq === generation && props.tab === "jiandu" && !busy()) page.set(latest)
+    } catch {
+      if (seq === generation) error.set("无法刷新汇总数据。")
+    }
+  }
+  const context = (row?: Entry): Context => ({ base: props.base, tab: props.tab, page: page()!, row })
+  async function chooseWorkflow(row?: Entry) {
+    if (busy() || !page() || props.tab !== "schedules") return
+    const seq = generation
+    loading.set(true)
+    error.set("")
+    notice.set("")
+    try {
+      const action = await workflowScheduleEditor(context(row), () => props.sessionId)
+      if (seq === generation) command.set(action)
+    } catch (e) {
+      if (seq === generation)
+        error.set(e instanceof SettingError ? e.message : "无法读取工作流目录，请检查 Bamboo 连接和版本。")
+    } finally {
+      if (seq === generation) loading.set(false)
+    }
+  }
+  function canChangeWorkflow(row: Entry) {
+    if (props.tab !== "schedules" || !page()?.rows.includes(row)) return false
+    const task = original(row).run_config
+    return (
+      object(task) && object(task.workflow_target) && ((!task.project_id && !task.workspace_path) || !!props.sessionId)
+    )
+  }
+  async function previewEnabled(v: Values) {
+    const action = command()
+    if (!action?.preview || v.enabled !== "yes") return ""
+    const timing = await action.preview(v)
+    if (timing === uiZhCn.schedule_preview_no_occurrence) throw new SettingError(timing)
+    return timing
+  }
+  function actions(row: Entry): Action[] {
+    if (loadedTab !== props.tab || !page()?.rows.includes(row)) return []
+    const ctx = context(row)
+    switch (props.tab) {
+      case "prompts":
+        return row.rename ? [promptAction(ctx, row), removeItem(ctx, row)] : []
+      case "permissions":
+        return page()?.ask ? [ruleAction(ctx, row, false), ruleAction(ctx, row, true)] : []
+      case "masking":
+        return [ruleAction(ctx, row, false), ruleAction(ctx, row, true)]
+      case "plugins":
+        return [pluginEditor(ctx), removeItem(ctx, row)]
+      case "mcp":
+        return [
+          mcpEditor(ctx),
+          ...(row.toggle?.enabled ? [mcpOperation(ctx, row, true), mcpOperation(ctx, row, false)] : []),
+          removeItem(ctx, row),
+        ]
+      case "schedules":
+        return [scheduleEditor(ctx), runSchedule(ctx, row), removeItem(ctx, row)]
+      default:
+        return []
+    }
+  }
+  function closeCommand() {
+    commandDirty.set(false)
+    command.set(null)
+  }
+  async function submitCommand(values: Values) {
+    const task = command(),
+      seq = generation,
+      base = props.base,
+      tab = props.tab
+    const key = base + "/" + tab
+    if (!task || busy() || saving.has(key)) return
+    const active = () => seq === generation && base === props.base && tab === props.tab
+    saving.add(key)
+    writing.set(true)
+    props.onWriting?.(true)
+    error.set("")
+    notice.set("")
+    try {
+      const result = await task.apply(values, active)
+      if (!active()) return
+      closeCommand()
+      resetFilter()
+      page.set(result.page)
+      notice.set(result.notice ?? "已保存并核对设置")
+      if (result.page.policy) props.onSaved?.(result.page.policy.mode)
+    } catch (failure) {
+      if (!active()) return
+      if (failure instanceof SettingError && failure.message !== unconfirmed) throw failure
+      // Never replay a possibly accepted mutation. Require a fresh inventory first.
+      closeCommand()
+      page.set(null)
+      error.set(unconfirmed)
+    } finally {
+      saving.delete(key)
+      if (active()) {
+        writing.set(false)
+        props.onWriting?.(false)
+      }
+    }
+  }
   function propose(change: Change) {
     if (!page() || busy() || pending()) return
     pending.set(change)
@@ -270,6 +445,42 @@ export function CatalogSettings(props: CatalogProps) {
         <If when={Boolean(page()) && !editing() && canAdd() && !rename()}>
           <Button compact id="catalog-add" variant="primary" label={addTitle()} disabled={busy()} onPress={startEdit} />
         </If>
+        <If when={!!page() && props.tab === "mcp"}>
+          <Button
+            compact
+            id="catalog-import"
+            label="导入 JSON"
+            disabled={busy()}
+            onPress={() => command.set(mcpImport(context()))}
+          />
+        </If>
+        <If when={!!page() && props.tab === "schedules"}>
+          <Button
+            compact
+            id="schedule-workflow"
+            label="工作流任务"
+            disabled={busy()}
+            onPress={() => void chooseWorkflow()}
+          />
+        </If>
+        <If when={!!page() && ["mcp", "plugins", "schedules"].includes(props.tab)}>
+          <Button
+            compact
+            id="catalog-create"
+            label={props.tab === "mcp" ? "添加服务" : props.tab === "plugins" ? "安装插件" : "创建任务"}
+            variant="primary"
+            disabled={busy()}
+            onPress={() =>
+              command.set(
+                props.tab === "mcp"
+                  ? mcpEditor(context())
+                  : props.tab === "plugins"
+                    ? pluginEditor(context())
+                    : scheduleEditor(context()),
+              )
+            }
+          />
+        </If>
         <IconButton
           id="catalog-refresh"
           icon="refresh"
@@ -288,8 +499,29 @@ export function CatalogSettings(props: CatalogProps) {
           {loading() ? "正在读取…" : writing() ? "正在保存…" : notice()}
         </Text>
       </If>
+      <If when={props.tab === "jiandu"}>
+        <Each of={[JSON.stringify([props.base, props.sessionId])]} key={(key) => key}>
+          {() => (
+            <ProjectMemories
+              sessionId={props.sessionId ?? ""}
+              base={props.base}
+              busy={busy()}
+              onDirty={commandDirty.set}
+              onWriting={(v) => {
+                writing.set(v)
+                props.onWriting?.(v)
+              }}
+              onChange={() => void updateMemoryCounts()}
+            />
+          )}
+        </Each>
+      </If>
       <If when={Boolean(page())}>
+        <If when={props.tab === "jiandu"}>
+          <OfficialControls context={context()} id="jiandu" busy={busy()} choose={(action) => command.set(action)} />
+        </If>
         <If when={props.tab === "plugins"}>
+          <CatalogAdmin base={props.base} busy={busy()} choose={(action) => command.set(action)} />
           <View class={windowSize().width >= 1030 ? "flex-row gap-3" : "gap-3"}>
             <Each of={["nova", "jiandu"].filter((id) => !page()?.rows.some((r) => r.id === id))} key={(v) => v}>
               {(v) => (
@@ -316,6 +548,12 @@ export function CatalogSettings(props: CatalogProps) {
                     id={v()}
                     disabled={busy()}
                     testID={"catalog-release-" + v()}
+                  />
+                  <OfficialControls
+                    context={context()}
+                    id={v()}
+                    busy={busy()}
+                    choose={(action) => command.set(action)}
                   />
                 </View>
               )}
@@ -528,9 +766,47 @@ export function CatalogSettings(props: CatalogProps) {
                           (props.tab === "plugins" && ["nova", "jiandu"].includes(row().id))
                         }
                       >
-                        <MoreInfo base={props.base} tab={props.tab} id={row().id} disabled={busy()} />
+                        <MoreInfo
+                          base={props.base}
+                          tab={props.tab}
+                          id={row().id}
+                          disabled={busy()}
+                          stop={
+                            props.tab === "schedules" && ordinarySchedule(row())
+                              ? (run) => command.set(cancelRun(context(row()), row(), run))
+                              : undefined
+                          }
+                        />
+                      </If>
+                      <If when={props.tab === "plugins" && ["jiandu", "nova"].includes(row().id)}>
+                        <OfficialControls
+                          context={context(row())}
+                          id={row().id}
+                          busy={busy()}
+                          choose={(action) => command.set(action)}
+                        />
                       </If>
                       <View class="flex-row flex-wrap justify-end gap-2">
+                        <If when={canChangeWorkflow(row())}>
+                          <Button
+                            id="schedule-change-workflow"
+                            label="更换工作流"
+                            compact
+                            disabled={busy()}
+                            onPress={() => void chooseWorkflow(row())}
+                          />
+                        </If>
+                        <Each of={actions(row())} key={(a) => a.id}>
+                          {(act) => (
+                            <Button
+                              compact
+                              id={"catalog-action-" + act().id}
+                              label={act().title}
+                              disabled={busy() || editing()}
+                              onPress={() => command.set(act())}
+                            />
+                          )}
+                        </Each>
                         <If when={Boolean(row().rename)}>
                           <Button
                             compact
@@ -565,6 +841,16 @@ export function CatalogSettings(props: CatalogProps) {
             </If>
           </View>
         </If>
+      </If>
+      <If when={!!command()}>
+        <CatalogDialog
+          action={command()!}
+          preflight={props.tab === "schedules" && command()?.preview ? previewEnabled : undefined}
+          busy={writing()}
+          dirty={commandDirty.set}
+          cancel={closeCommand}
+          submit={submitCommand}
+        />
       </If>
       <If when={Boolean(rename())}>
         <Modal

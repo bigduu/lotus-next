@@ -362,3 +362,434 @@ test("two changed private titles do not authorize renaming a different revision"
   await app.waitFor("id:catalog-error")
   expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
 })
+
+test("MCP add refuses a duplicate before Bamboo's upsert and creates only after confirmation", async () => {
+  const network = routes()
+  let created = false
+  const next = {
+    ...server(false),
+    id: "second",
+    name: "Secondary",
+    config: { transport: { type: "stdio", command: "fixture", args: [], env: { EXAMPLE: true } } },
+  }
+  network[mcp] = () => ({ body: { servers: created ? [server(false), next] : [server(false)] } })
+  network["POST " + mcp] = (r) => {
+    const { config, credential_changes } = JSON.parse(r.body!)
+    expect([config.id, config.enabled, config.transport.command, config.transport.env]).toEqual([
+      "second",
+      false,
+      "fixture",
+      {},
+    ])
+    expect(credential_changes).toEqual({ headers: {}, env: { EXAMPLE: { action: "replace", value: "mock-value" } } })
+    created = true
+    return { body: { server_id: "second" } }
+  }
+  const app = await start(network)
+  await app.press("id:catalog-create")
+  await app.waitFor("id:catalog-field-id")
+  await app.type("id:catalog-field-id", "local")
+  await app.type("id:catalog-field-command", "fixture")
+  await app.type("id:catalog-field-name", "Secondary")
+  await app.type("id:catalog-field-keys", '{"EXAMPLE":"mock-value"}')
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:cancel")
+  await app.clear("id:catalog-field-id")
+  await app.type("id:catalog-field-id", "second")
+  await app.press("id:confirm")
+  expect(app.texts().join("").includes("mock-value")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:Secondary")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})
+
+test("MCP retained credentials cannot follow a different executable", async () => {
+  const app = await start()
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-action-edit")
+  await app.waitFor("id:catalog-field-command")
+  await app.type("id:catalog-field-command", "-other")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+
+test("manual plugin install uses a pinned source once and verifies uninstall", async () => {
+  const network = routes()
+  const plugin = {
+    id: "demo",
+    version: "1.2.3",
+    status: "installed",
+    source: { type: "npm", package: "example-plugin", version: "1.2.3" },
+  }
+  let present = false
+  network[api + "plugins"] = () => ({ body: { plugins: present ? [plugin] : [] } })
+  network["POST " + api + "plugins/install"] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({ source: plugin.source })
+    present = true
+    return { body: plugin }
+  }
+  network["DELETE " + api + "plugins/demo"] = () => {
+    present = false
+    return { body: { id: "demo", removed: true } }
+  }
+  const app = await start(network)
+  await app.press("id:tab-plugins")
+  await app.waitFor("id:catalog-empty")
+  await app.press("id:catalog-create")
+  await app.type("id:catalog-field-package", "example-plugin")
+  await app.type("id:catalog-field-version", "1.2.3")
+  await app.press("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:demo")
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-action-remove")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-empty")
+  expect(app.requests().filter((r) => r.method === "POST" || r.method === "DELETE").length).toBe(2)
+})
+
+test("Jiandu refuses a publisher change between review and confirmation", async () => {
+  const network = routes()
+  let reads = 0
+  network[api + "plugins/jiandu/setup"] = () => ({
+    body: {
+      plugin_id: "jiandu",
+      host: { os: "macos", arch: "arm64", libc: null, supported: true, reason: null },
+      release: { version: "1.2.3", manifest_url: "https://example.test/mock", sha256: "2".repeat(64) },
+      installed: { state: "missing", version: null, reason: null },
+      install: { available: false, reason: "untrusted" },
+      trust: { trusted: false, reason: "publisher_not_trusted" },
+      external_client: null,
+      trust_action: {
+        available: true,
+        reason: null,
+        expected_revision: 1,
+        publisher: { algorithm: "ed25519", label: "Fixture", public_key: (++reads === 1 ? "b" : "c").repeat(64) },
+      },
+    },
+  })
+  const app = await start(network)
+  await app.press("id:tab-jiandu")
+  await app.waitFor("id:catalog-setup-jiandu")
+  await app.press("id:catalog-setup-jiandu")
+  await app.waitFor("id:catalog-jiandu-trust")
+  await app.press("id:catalog-jiandu-trust")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
+test("new schedules are previewed before approval and sent as paused by default", async () => {
+  const network = routes()
+  let stored: unknown
+  const path = api + "schedules"
+  network[path] = () => ({ body: { schedules: stored ? [stored] : [] } })
+  network["POST " + path + "/preview"] = () => ({ body: { timezone: "UTC", next_fire_at: "2027-06-06T09:00:00Z" } })
+  network["POST " + path] = (r) => {
+    const data = JSON.parse(r.body!)
+    expect(data.enabled).toBe(false)
+    expect(data.trigger).toEqual({ type: "daily", hour: 9, minute: 0, second: 0 })
+    stored = { ...task(false), ...data }
+    return { body: stored }
+  }
+  const app = await start(network)
+  await app.press("id:tab-schedules")
+  await app.waitFor("id:catalog-empty")
+  await app.press("id:catalog-create")
+  await app.type("id:catalog-field-name", "Test schedule")
+  await app.press("id:catalog-field-type")
+  await app.press("text:每天")
+  await app.type("id:catalog-field-message", "准备报告")
+  await app.press("id:catalog-preview")
+  await app.waitFor("id:catalog-preview-result")
+  expect(app.requests().some((r) => r.method === "POST" && r.url === path)).toBe(false)
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:Test schedule")
+})
+
+test("removal of a permission rule compares the observed revision and preserves other rules", async () => {
+  const network = routes()
+  let rev = 1,
+    rules = ["Read(*)", "Write(*)"]
+  const path = api + "bamboo/permission/ask-rules"
+  network[policyPath] = () => ({ body: { mode: "bypass", revision: rev } })
+  network[path] = () => ({ body: { rules, revision: rev } })
+  network["PUT " + path] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({ rules: ["Write(*)"], expected_revision: 1 })
+    rules = ["Write(*)"]
+    rev++
+    return { body: { rules, revision: rev } }
+  }
+  const app = await start(network)
+  await app.press("id:tab-permissions")
+  await app.waitFor("text:Read")
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-action-remove")
+  await app.press("id:confirm")
+  await app.waitFor("text:策略更新 1")
+  expect(app.shows("text:Read")).toBe(false)
+})
+const memoryItem = {
+  id: "project-memory",
+  title: "原生界面",
+  type: "project",
+  status: "active",
+  scope: "project",
+  project_key: "project-1",
+  summary: "统一现有入口",
+  tags: ["settings"],
+}
+function projectMemoryNetwork() {
+  const network = routes(),
+    actions: string[] = []
+  let project = "project-1",
+    archived = false
+  for (const [id, kind] of [
+    ["child-1", "child"],
+    ["root-1", "root"],
+  ]) {
+    network[api + "sessions/" + id] = () => ({
+      body: { session: { id, kind, title: "项目对话", project_id: project, root_session_id: "root-1" } },
+    })
+  }
+  network["POST " + api + "tools/execute"] = (r) => {
+    const body = JSON.parse(r.body!)
+    expect(body.tool_name).toBe("memory")
+    expect(body.session_id).toBe("root-1")
+    const params = Object.fromEntries(
+      body.parameters.map((entry: { name: string; value: string }) => [entry.name, JSON.parse(entry.value)]),
+    )
+    expect(params.project_key).toBe(undefined)
+    const action = params.action
+    actions.push(action)
+    const reply = (payload: unknown) => ({
+      body: {
+        result: JSON.stringify({
+          tool_name: "memory",
+          display_preference: "Default",
+          success: true,
+          result: JSON.stringify(payload),
+        }),
+      },
+    })
+    if (action === "query") {
+      const items = archived ? [] : [memoryItem]
+      return reply({
+        action,
+        success: true,
+        data: {
+          items,
+          returned_count: items.length,
+          matched_count: items.length,
+          remaining_count: 0,
+          truncated: false,
+        },
+      })
+    }
+    if (action === "get")
+      return reply({
+        action,
+        id: memoryItem.id,
+        memory: {
+          frontmatter: {
+            ...memoryItem,
+            created_at: "2026-10-01T10:20:30Z",
+            updated_at: "2026-11-02T10:20:30Z",
+            retrieval: { keywords: ["界面"], entities: ["Lotus"] },
+          },
+          body: "原生组件规范",
+          body_truncated: false,
+          retrieval_metadata_truncated: false,
+        },
+      })
+    if (action === "write") {
+      expect(params.options).toEqual({ allow_merge_if_similar: false })
+      return reply({ action, memory: { ...memoryItem, id: "new", title: params.title } })
+    }
+    expect(action).toBe("purge")
+    expect(params.mode).toBe("archived")
+    archived = true
+    return reply({ action, id: memoryItem.id, status: "archived" })
+  }
+  return {
+    network,
+    actions,
+    reassign: () => {
+      project = "project-2"
+    },
+  }
+}
+test("project memory queries use the root session and archive only after rechecking the detail", async () => {
+  const { network, actions } = projectMemoryNetwork()
+  const app = await start(network)
+  await app.press("id:tab-jiandu")
+  await app.waitFor("text:全局记忆")
+  await app.press("id:memory-open")
+  await app.waitFor("text:原生界面")
+  await app.press("id:memory-detail-project-memory")
+  await app.waitFor("text:原生组件规范")
+  await app.press("id:memory-archive")
+  expect(actions).toEqual(["query", "get"])
+  await app.press("id:confirm")
+  await app.waitFor("text:已归档项目记忆")
+  await app.waitUntil(() => actions.length === 5)
+  expect(actions).toEqual(["query", "get", "get", "purge", "query"])
+})
+for (const changed of [true, false])
+  test(
+    changed
+      ? "project reassignment cancels an approved memory write"
+      : "project memory creation checks overlap before approval",
+    async () => {
+      const mock = projectMemoryNetwork()
+      const app = await start(mock.network)
+      await app.press("id:tab-jiandu")
+      await app.waitFor("text:全局记忆")
+      await app.press("id:memory-open")
+      await app.waitFor("text:原生界面")
+      await app.press("id:memory-create")
+      await app.type("id:catalog-field-title", "操作规范")
+      await app.type("id:catalog-field-content", "保留用户操作中的确认流程")
+      await app.press("id:confirm")
+      await app.waitUntil(() => app.texts().some((t) => t.includes("发现相似记忆")))
+      expect(mock.actions).toEqual(["query", "query", "query"])
+      if (changed) mock.reassign()
+      await app.press("id:confirm")
+      await app.waitFor(changed ? "id:memory-error" : "text:已创建项目记忆")
+      expect(mock.actions.includes("write")).toBe(!changed)
+    },
+  )
+test("skill search indexes the explicit tools, license, and compatibility", async () => {
+  const network = routes()
+  network[skillPath] = {
+    body: {
+      skills: [{ id: "writer", name: "写作", license: "MIT", compatibility: "macOS", tool_refs: ["document_read"] }],
+    },
+  }
+  const app = await start(network)
+  await app.press("id:tab-skills")
+  await app.waitFor("text:写作")
+  await app.type("id:catalog-search", "document_read")
+  expect(app.shows("text:写作")).toBe(true)
+  await app.press("id:catalog-card-0")
+  await app.waitUntil(() => app.texts().some((t) => t.includes("许可  MIT")))
+})
+test("MCP JSON merge summarizes only public ids before submitting and verifies the returned inventory", async () => {
+  const network = routes()
+  const json = { mcpServers: { extra: { command: "fixture", disabled: true, env: { TOKEN: "never-render" } } } }
+  let added = false
+  network[mcp] = () => ({
+    body: {
+      servers: added
+        ? [
+            server(false),
+            {
+              ...server(false),
+              id: "extra",
+              name: "Extra",
+              config: { transport: { type: "stdio", command: "fixture", args: [], env: { TOKEN: "***" } } },
+            },
+          ]
+        : [server(false)],
+    },
+  })
+  network["POST " + mcp + "/import"] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({ mode: "merge", ...json })
+    added = true
+    return { body: { mode: "merge", added: 1, updated: 0, removed: 0, server_ids: ["extra"] } }
+  }
+  const app = await start(network)
+  await app.press("id:catalog-import")
+  await app.type("id:catalog-field-json", JSON.stringify(json))
+  await app.press("id:confirm")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(added).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:Extra")
+})
+test("MCP replacement will not erase servers that appeared after review", async () => {
+  const network = routes()
+  let changed = false
+  network[mcp] = () => ({
+    body: { servers: changed ? [server(false), { ...server(false), id: "later" }] : [server(false)] },
+  })
+  const app = await start(network)
+  await app.press("id:catalog-import")
+  await app.press("id:catalog-field-mode")
+  await app.press("text:完全替换现有服务")
+  await app.type("id:catalog-field-json", JSON.stringify({ mcpServers: { extra: { command: "fixture" } } }))
+  await app.press("id:confirm")
+  changed = true
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("publisher trust binds the exact observed Ed25519 catalog and confirms the fresh trusted status", async () => {
+  const network = routes()
+  const path = api + "plugins/publishers",
+    key = "a".repeat(64)
+  let trusted = false
+  network[path] = () => ({
+    body: {
+      expected_revision: trusted ? 2 : 1,
+      publisher_mode: "explicit",
+      enforcement: "strict",
+      custom_key_count: 0,
+      npm_source: { source: "auto" },
+      publishers: [
+        {
+          id: "demo",
+          key: { algorithm: "ed25519", public_key: key, label: "Demo" },
+          trusted,
+          revoked: false,
+        },
+      ],
+    },
+  })
+  network["POST " + path] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({
+      expected_revision: 1,
+      expected_publishers: { demo: "ed25519:" + key },
+      change: { type: "trust", publisher_id: "demo" },
+    })
+    trusted = true
+    return { status: 204 }
+  }
+  const app = await start(network)
+  await app.press("id:tab-plugins")
+  await app.waitFor("id:publishers")
+  await app.press("id:publishers")
+  await app.waitFor("id:trust-demo")
+  await app.press("id:trust-demo")
+  expect(trusted).toBe(false)
+  expect(app.texts().join().includes(key)).toBe(true)
+  await app.press("id:confirm")
+  await app.waitFor("text:已核对发布者与软件源配置。")
+})
+test("MiniLM install is explicit and checks the server state before issuing a single POST", async () => {
+  const network = routes()
+  const path = api + "plugins/models/minilm"
+  const current = { status: "missing", total_bytes: 500000, received_bytes: 0 }
+  network[path] = () => ({ body: current })
+  network["POST " + path + "/install"] = () => {
+    current.status = "ready"
+    current.received_bytes = 500000
+    return { body: current }
+  }
+  const app = await start(network)
+  await app.press("id:tab-plugins")
+  await app.waitFor("id:model-status")
+  await app.press("id:model-status")
+  await app.waitFor("id:model-install")
+  await app.press("id:model-install")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitUntil(() => current.status === "ready" && !app.shows("id:model-install"))
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})

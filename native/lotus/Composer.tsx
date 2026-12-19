@@ -1,3 +1,9 @@
+import { loopback } from "./LocalChat"
+import { ContextChips, DraftOptions } from "./DraftContext"
+import { createComposerSuggestions, ComposerSuggestions } from "./ComposerSuggestions"
+import { ContextRing } from "./ContextRing"
+import { AttachmentStrip } from "./AttachmentStrip"
+import { fileLimit } from "./attachments"
 import { createDraftCompletion } from "./draftCompletion"
 import { text as tr } from "./preferences"
 import { Text, View, effect, signal, windowSize } from "nsh"
@@ -79,10 +85,13 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
   )
 }
 
-export function Composer(props: { chat: Conversation }) {
+export function Composer(props: { chat: Conversation; secondary?: boolean; compact?: boolean; welcome?: boolean }) {
   const c = props.chat,
     history = signal(false)
+  const mode = () => !!c.localText?.()
+  const readOnly = () => mode() && !loopback(c.base())
   const completion = createDraftCompletion(c)
+  const suggestions = createComposerSuggestions(c, completion)
   const locked = () =>
     !c.base() || c.busy() || c.connecting() || c.running() || Boolean(c.selected() && !c.info()?.editable)
   const messages = () =>
@@ -92,26 +101,73 @@ export function Composer(props: { chat: Conversation }) {
       .slice(-15)
       .reverse()
   return (
-    <View class="mx-auto w-full max-w-[856px] px-3 pb-3 pt-2">
-      <View testID="composer" class="rounded-2xl border border-input bg-card p-1.5 shadow-sm">
+    <View
+      class={
+        props.welcome ? "mx-auto w-full max-w-[664px] px-3 pb-3 pt-1.5" : "mx-auto w-full max-w-[856px] px-3 pb-3 pt-2"
+      }
+    >
+      <If when={c.routingStale()}>
+        <Text testID="pending-import" class="p-2 text-sm text-muted-foreground">
+          模型配置待核实，发送和补全已暂停。请在配置分享中查询进度。若无待确认的导入，请重新连接。
+        </Text>
+      </If>
+      <View
+        testID="composer"
+        class={
+          props.welcome
+            ? "rounded-[22px] border border-input bg-background p-2.5 shadow-sm"
+            : "rounded-2xl border border-input bg-card p-1.5 shadow-sm"
+        }
+      >
+        <If when={mode()}>
+          <Text testID="local-chat" class="px-2 pt-1 text-xs text-muted-foreground">
+            {readOnly()
+              ? "本机快速对话 · 远程连接仅可查看"
+              : c.selected()
+                ? "本机快速对话 · 仅支持纯文字"
+                : "本机快速对话 · 仅支持纯文字，服务不可用时将使用普通会话"}
+          </Text>
+        </If>
+        <AttachmentStrip chat={c} />
+        <ContextChips chat={c} />
+        <If when={c.contextOpen()}>
+          <DraftOptions chat={c} close={() => c.contextOpen.set(false)} />
+        </If>
+        <ComposerSuggestions model={suggestions} />
         <Input
           testID="message-input"
-          ref={completion.ref}
+          pasteMaxSize={fileLimit}
+          onPaste={(e) => {
+            if (mode() && (e.tooLarge.length || e.files.length)) c.notice.set("快速对话仅支持纯文字")
+            else if (e.tooLarge.length) c.notice.set("图片不能超过 10 MB")
+            else if (e.files.length) void c.images.add(e.files)
+          }}
+          ref={suggestions.ref}
           onFocus={() => completion.focused.set(true)}
           onBlur={() => completion.focused.set(false)}
           onCompositionChange={(e) => completion.composing.set(e.composing)}
-          onSelectionChange={completion.selection}
+          onSelectionChange={suggestions.selection}
           accessibilityLabel="消息"
           multiline
           submitBehavior="submit"
           value={c.draft()}
-          placeholder={c.base() ? tr("send_a_message_ae2f86f0") : "连接 Bamboo 后开始对话"}
-          disabled={!c.base() || c.busy() || c.connecting()}
+          placeholder={
+            props.welcome
+              ? "描述任务，或粘贴内容..."
+              : c.base()
+                ? tr("send_a_message_ae2f86f0")
+                : "连接 Bamboo 后开始对话"
+          }
+          disabled={readOnly() || !c.base() || c.busy() || c.connecting()}
           onChange={(e) => c.draft.set(e.value)}
-          onSubmit={() => void c.send()}
-          class="h-11 w-full px-2 pt-2 text-base text-foreground"
+          onSubmit={suggestions.submit}
+          class={
+            props.welcome
+              ? "h-[59px] w-full px-2 pt-2 text-base text-foreground"
+              : "h-11 w-full px-2 pt-2 text-base text-foreground"
+          }
         />
-        <If when={!!completion.suffix()}>
+        <If when={!!completion.suffix() && !suggestions.open()}>
           <View
             testID="draft-suggestion"
             role="button"
@@ -126,8 +182,25 @@ export function Composer(props: { chat: Conversation }) {
           </View>
         </If>
         <View class="flex-row items-center gap-1">
-          <Permission chat={c} locked={locked()} />
-          <If when={windowSize().width > 440}>
+          <If when={props.welcome && !mode()}>
+            <View
+              class="size-8 items-center justify-center rounded-full bg-muted hover:bg-accent"
+              testID="attach-photo"
+              role="button"
+              accessible
+              focusable
+              accessibilityLabel="添加图片"
+              tooltip={hint("添加图片", false, "top")}
+              disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
+              onPress={() => void c.images.add()}
+            >
+              <Icon name="plus" />
+            </View>
+          </If>
+          <If when={!mode()}>
+            <Permission chat={c} locked={locked()} />
+          </If>
+          <If when={!props.welcome && windowSize().width > 440}>
             <Menu
               id="history"
               open={history()}
@@ -158,9 +231,33 @@ export function Composer(props: { chat: Conversation }) {
                 if (text && !c.busy() && !c.connecting()) c.draft.set(c.draft() + text)
               }}
             />
-            <IconButton id="tasks" label="会话待办" icon="target" onPress={() => c.openPanel("session")} />
+          </If>
+          <If when={!props.welcome && !mode()}>
+            <IconButton
+              id="attach-photo"
+              icon="clip"
+              label="添加图片"
+              disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
+              onPress={() => void c.images.add()}
+            />
+          </If>
+          <If when={!props.welcome && !mode() && windowSize().width > 500}>
+            <IconButton
+              id="tasks"
+              label="目标与循环"
+              icon="target"
+              disabled={!c.automation() || c.connecting()}
+              onPress={() => {
+                const visible = c.panel() === "session" && c.inspectorTab() === "details" && c.showAutomation()
+                c.showAutomation.set(!visible)
+                if (!visible) c.inspect("details")
+              }}
+            />
           </If>
           <View class="flex-1" />
+          <If when={!props.compact && !props.secondary && windowSize().width >= 940}>
+            <ContextRing chat={c} />
+          </If>
           <ModelEffortPicker
             modelGroups={c.groups()}
             model={c.selected() ? (c.info()?.model ?? "") : (c.draftModel()?.model ?? "")}
@@ -168,8 +265,10 @@ export function Composer(props: { chat: Conversation }) {
             value={c.selected() ? (c.info()?.effort ?? "auto") : c.draftEffort()}
             onModelChange={c.chooseModel}
             onChange={c.chooseEffort}
-            allowUltra={!c.selected() || c.info()?.mode === "ultra"}
-            thinkingMode={c.selected() ? (c.info()?.mode ?? null) : c.draftUltra() ? "ultra" : "standard"}
+            allowUltra={!mode() && (!c.selected() || !!c.info()?.rootMode || c.info()?.mode === "ultra")}
+            thinkingMode={
+              mode() ? "standard" : c.selected() ? (c.info()?.mode ?? null) : c.draftUltra() ? "ultra" : "standard"
+            }
             disabled={locked()}
             modelDisabled={locked()}
             allowReadOnly={Boolean(c.base())}
@@ -179,7 +278,7 @@ export function Composer(props: { chat: Conversation }) {
             primary
             label={c.running() ? tr("stop_generation_9ad0aac3") : tr("message_action_send")}
             icon={c.running() ? "stop" : "send"}
-            disabled={c.running() ? c.busy() || c.connecting() : !c.canSend()}
+            disabled={readOnly() || (c.running() ? c.busy() || c.connecting() : !c.canSend())}
             onPress={() => {
               if (c.running()) void c.stop()
               else void c.send()

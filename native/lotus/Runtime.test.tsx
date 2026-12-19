@@ -1,3 +1,4 @@
+import { trustedLink } from "./RuntimeAccess"
 import { open, expect, test, type OpenOptions } from "nsh/test"
 const base = "http://127.0.0.1:19321/api/v1/",
   env = base + "bamboo/env-vars"
@@ -119,14 +120,33 @@ test("share export excludes all credentials, endpoints and values", async () => 
   const app = await openTab("config-share", {
     [env]: { body: { revision: 3, entries } },
     [base + "bamboo/settings/provider-instances"]: {
-      body: { instances: [{ id: "demo", label: "Sample", type: "openai", config: { api_key: "never-render" } }] },
+      body: {
+        instances: [
+          { id: "demo", label: "Sample", type: "openai", enabled: true, config: { api_key: "never-render" } },
+        ],
+      },
     },
     ["POST " + base + "bamboo/config/share/preview"]: {
       body: {
+        preview_token: "opaque",
+        expected_revisions: { providers: 1, env: 3, credentials: 1 },
+        apply_blocked: false,
         preview: {
           contains_secrets: false,
-          providers: [{ id: "demo", conflict: true, has_api_key: false, has_base_url: false }],
-          env: [{ name: "APP_TOKEN", has_value: false, conflict: true }],
+          providers: [
+            {
+              id: "demo",
+              provider_type: "openai",
+              label: "Sample",
+              conflict: true,
+              has_api_key: false,
+              has_base_url: false,
+              replace_allowed: true,
+              retains_existing_api_key: true,
+              credential_origin_risk: false,
+            },
+          ],
+          env: [{ name: "APP_TOKEN", secret: true, has_value: false, conflict: true }],
           scenarios: [],
           subagent_models: [],
         },
@@ -206,9 +226,12 @@ test("unverified share exports are withheld", async () => {
     ["POST " + base + "bamboo/config/share/export"]: { body: { share_string: "BAMBOO-SHARE:1:never-render" } },
     ["POST " + base + "bamboo/config/share/preview"]: {
       body: {
+        preview_token: "opaque",
+        expected_revisions: { providers: 1, env: 3, credentials: 1 },
+        apply_blocked: false,
         preview: {
           contains_secrets: true,
-          env: [{ name: "APP_TOKEN", has_value: true, conflict: true }],
+          env: [{ name: "APP_TOKEN", secret: true, has_value: true, conflict: true }],
           providers: [],
           scenarios: [],
           subagent_models: [],
@@ -251,7 +274,12 @@ test("context selection is staged and cancel leaves the active policy intact", a
   await app.waitFor("id:confirm")
   await app.press("id:cancel")
   await app.waitFor("text:检索窗口")
-  expect(app.requests().length).toBe(1)
+  expect(
+    app
+      .requests()
+      .map((r) => r.method + " " + r.url)
+      .sort(),
+  ).toEqual(["GET " + base + "bamboo/config", "GET " + base + "bamboo/tools"])
 })
 test("variable types are explicit and plain values are never projected", async () => {
   let items: typeof entries = []
@@ -436,4 +464,630 @@ test("activating adaptive retrieval guards the existing rounds and semantic poli
     base: { context_management: { strategy: "summary", retrieval_window: guarded } },
     changes: { context_management: { strategy: "retrieval_window", retrieval_window: guarded } },
   })
+})
+
+const sharePath = base + "bamboo/config/share/"
+const shareRevisions = { providers: 7, env: 4, credentials: 1 }
+const shareReport = {
+  preview_token: "never-render-token",
+  expected_revisions: shareRevisions,
+  apply_blocked: false,
+  preview: {
+    contains_secrets: true,
+    providers: [
+      {
+        id: "unsafe",
+        provider_type: "openai",
+        has_api_key: false,
+        has_base_url: true,
+        source_origin: "https://new.example",
+        target_origin: "https://old.example",
+        replace_allowed: true,
+        conflict: true,
+        credential_origin_risk: true,
+        retains_existing_api_key: true,
+        api_key: "never-render-key",
+      },
+    ],
+    env: [{ name: "TOKEN", has_value: true, secret: true, conflict: false }],
+    scenarios: [],
+    subagent_models: [],
+  },
+}
+const importNetwork = {
+  [env]: { body: { revision: 3, entries } },
+  [base + "bamboo/settings/provider-instances"]: { body: { instances: [] } },
+  ["POST " + sharePath + "preview"]: { body: shareReport },
+}
+test("config import skips origin conflicts, verifies operation receipt and rechecks runtime before success", async () => {
+  const app = await openTab("config-share", {
+    ...importNetwork,
+    ["POST " + sharePath + "apply"]: (r) => {
+      const payload = JSON.parse(r.body!)
+      expect(payload.choices).toEqual({
+        providers: { unsafe: { action: "skip" } },
+        env: { TOKEN: { action: "replace" } },
+        scenarios: {},
+        subagent_models: {},
+      })
+      expect(payload.expected_revisions).toEqual(shareRevisions)
+      expect(payload.preview_token).toBe("never-render-token")
+      expect(payload.passphrase).toBe("never-render-passphrase")
+      return { body: { state: "committed", operation_id: payload.operation_id, revisions: shareRevisions } }
+    },
+    [base + "bamboo/config/live-health"]: {
+      body: {
+        providers: { revision: 7, status: "healthy" },
+        application: {
+          sections: { providers: { revision: 7 }, env: { revision: 4 }, credentials: { revision: 1 } },
+          consumers: [
+            {
+              id: "provider-runtime",
+              state: "in_sync",
+              applied_dependencies: { providers: 7, credentials: 1 },
+              credential_source: { status: "observed_inputs", revision: 1 },
+            },
+          ],
+        },
+      },
+    },
+  })
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+  await app.type("id:runtime-pass", "never-render-passphrase")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-field-choice-0")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(app.texts().join().includes("https://new.example")).toBe(true)
+  await app.press("id:confirm")
+  expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("text:已导入并核对设置")
+  expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(1)
+})
+test("blocked shares and malformed imported origins cannot be submitted", async () => {
+  for (const report of [
+    { ...shareReport, apply_blocked: true },
+    {
+      ...shareReport,
+      preview: {
+        ...shareReport.preview,
+        providers: [{ ...shareReport.preview.providers[0], source_origin: "https://new.example/never-render" }],
+      },
+    },
+  ]) {
+    const app = await openTab("config-share", { ...importNetwork, ["POST " + sharePath + "preview"]: { body: report } })
+    await app.waitFor("text:APP_TOKEN")
+    await app.press("id:runtime-preview")
+    await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+    await app.press("id:confirm")
+    await app.waitFor("id:runtime-preview-error")
+    expect(app.shows("id:catalog-field-choice-0")).toBe(false)
+    expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(0)
+  }
+})
+test("uncertain import receipts are queried by operation id without submitting the bundle again", async () => {
+  let id = ""
+  const app = await openTab("config-share", {
+    ...importNetwork,
+    ["POST " + sharePath + "apply"]: (r) => {
+      id = JSON.parse(r.body!).operation_id
+      return { status: 503, body: { error: "never-render" } }
+    },
+  })
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-field-choice-0")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:查询进度")
+  await app.waitFor("id:runtime-import-status")
+  await app.press("id:runtime-env:APP_TOKEN")
+  expect(app.enabled("id:runtime-copy")).toBe(false)
+  await app.press("id:runtime-preview")
+  await app.waitUntil(() => app.requests().filter((r) => r.url === sharePath + "operations/" + id).length === 2)
+  expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(1)
+  expect(app.texts().join().includes("never-render")).toBe(false)
+})
+
+test("pending imports suspend model completion, side chat and both panes, including a new split", async () => {
+  const origin = base.slice(0, -8)
+  const session = {
+    id: "one",
+    kind: "root",
+    title: "核实配置",
+    resume_interrupted: true,
+    activity: "idle",
+    permission_mode: "default",
+    is_running: false,
+    has_pending_question: false,
+    execution_compatibility: { execution_allowed: true },
+    root_orchestration_only: false,
+    thinking_mode: "standard",
+  }
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": origin,
+      ["lotus.session." + origin]: "one",
+      "lotus.preferences.v1": JSON.stringify({ completion: true, advanced: true }),
+    },
+    network: {
+      ...importNetwork,
+      [base + "bootstrap"]: {
+        body: {
+          schema_version: 1,
+          api: { canonical_base_path: "/api/v1" },
+          server: { product: "bamboo" },
+          auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+        },
+      },
+      [base + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [session], total: 1 } },
+      [base + "sessions/one"]: { headers: { etag: '"2"' }, body: { session } },
+      [base + "sessions/one/side-chat"]: { body: { source_generation: "g", side_chat: null } },
+      [base + "history/one"]: {
+        body: { session_id: "one", messages: [], total_message_count: 0, truncated: false, is_delta: false },
+      },
+      [origin + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
+      [base + "execute/defaults"]: { body: { provider: "local", model: "alpha" } },
+      ["POST " + sharePath + "apply"]: (r) => ({
+        body: { state: "pending", operation_id: JSON.parse(r.body!).operation_id },
+      }),
+    },
+  })
+  await app.waitUntil(() => app.enabled("id:permission"))
+  await app.waitFor("id:resume-turn")
+  await app.press("id:settings")
+  await app.type("id:settings-search", "configuration sharing")
+  await app.press("id:tab-config-share")
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-field-choice-0")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:runtime-import-status")
+  await app.waitUntil(() => app.enabled("id:settings-back"))
+  await app.press("id:settings-back")
+  await app.waitFor("id:pending-import")
+  expect(app.shows("id:resume-turn")).toBe(false)
+  await app.type("id:message-input", "请勿发送")
+  await app.wait(900)
+  expect(app.requests().some((r) => r.url.endsWith("/chat/draft-completion"))).toBe(false)
+  await app.press("id:side-chat")
+  await app.waitUntil(() => app.enabled("id:side-question"))
+  await app.type("id:side-question", "请勿发送")
+  expect(app.enabled("id:side-send")).toBe(false)
+  await app.press("id:close-panel")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-split")
+  await app.waitUntil(() => app.count("id:pending-import") === 2)
+})
+const fabricPath = base + "bamboo/config/sections/cluster-fabric"
+const settingsPath = base + "bamboo/settings/"
+const localNode = {
+  id: "local-1",
+  label: "本机测试",
+  placement: { type: "local" },
+  trust_level: "untrusted",
+  enabled: true,
+  deploy: { auto_recover: false },
+}
+test("cluster member edit and deletion carry the latest fabric revision and preserve nodes", async () => {
+  let rev = 2,
+    clusters = [{ name: "design", description: "原说明", node_ids: ["local-1"] }]
+  const app = await openTab("clusters", {
+    [fabricPath]: () => ({ body: { revision: rev, data: { nodes: [localNode], clusters } } }),
+    ["PUT " + settingsPath + "clusters/design"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body).toEqual({ name: "design", description: "原说明", node_ids: [], expected_revision: 2 })
+      clusters[0].node_ids = []
+      return { body: { revision: ++rev } }
+    },
+    ["DELETE " + settingsPath + "clusters/design?expected_revision=3"]: () => {
+      clusters = []
+      return { body: { revision: ++rev } }
+    },
+  })
+  await app.waitFor("id:runtime-edit-cluster:design")
+  await app.press("id:runtime-edit-cluster:design")
+  await app.press("id:catalog-field-member-0")
+  await app.press("text:关闭")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  await app.press("id:runtime-delete-cluster:design")
+  await app.press("id:confirm")
+  await app.waitUntil(() => rev === 4 && !app.shows("text:design"))
+  expect(app.shows("text:本机测试")).toBe(true)
+})
+test("local node lifecycle uses the revision query for preflight and deletion", async () => {
+  let rev = 1,
+    nodes: (typeof localNode)[] = []
+  const app = await openTab("clusters", {
+    [fabricPath]: () => ({ body: { revision: rev, data: { nodes } } }),
+    ["POST " + settingsPath + "nodes"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body.credential_changes).toEqual({
+        password: { action: "clear" },
+        private_key: { action: "clear" },
+        passphrase: { action: "clear" },
+      })
+      expect(body.expected_revision).toBe(1)
+      nodes = [localNode]
+      return { body: { revision: ++rev, node_id: localNode.id } }
+    },
+    ["POST " + settingsPath + "nodes/local-1/test?expected_revision=2"]: () => ({
+      body: { id: localNode.id, ok: true, revision: ++rev },
+    }),
+    ["DELETE " + settingsPath + "nodes/local-1?expected_revision=3"]: () => {
+      nodes = []
+      return { body: { node_id: localNode.id, revision: ++rev } }
+    },
+  })
+  await app.waitFor("id:runtime-node-add")
+  await app.press("id:runtime-node-add")
+  await app.type("id:catalog-field-label", "本机测试")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  await app.press("id:runtime-test-local-1")
+  await app.press("id:confirm")
+  await app.waitUntil(() => rev === 3 && app.shows("text:更改已保存"))
+  await app.press("id:runtime-delete-local-1")
+  await app.press("id:confirm")
+  await app.waitUntil(() => rev === 4 && !app.shows("text:本机测试"))
+})
+test("SSH credential retention cannot silently follow a different target", async () => {
+  const app = await openTab("clusters", {
+    [fabricPath]: {
+      body: {
+        revision: 2,
+        data: {
+          nodes: [
+            {
+              ...localNode,
+              id: "ssh",
+              placement: {
+                type: "ssh",
+                host: "demo.example",
+                port: 22,
+                username: "user",
+                auth: { method: "password", password: "never-render" },
+              },
+            },
+          ],
+          credential_status: {
+            ssh: {
+              password: { state: "configured" },
+              private_key: { state: "missing" },
+              passphrase: { state: "missing" },
+            },
+          },
+        },
+      },
+    },
+  })
+  await app.waitFor("id:runtime-edit-ssh")
+  await app.press("id:runtime-edit-ssh")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  await app.type("id:catalog-field-host", "new.example")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
+})
+
+const LOADED_AT = "2026-09-04T01:02:03.456Z"
+const UPDATED_AT = "2026-09-04T00:02:03Z"
+
+const envelopeFixture = () => {
+  const sectionData = {
+    notifications: {
+      desktop: { enabled: true },
+      ntfy: {
+        enabled: true,
+        base_url: "https://ntfy.example",
+        topic: "alerts",
+        credential_ref: "notification.ntfy.token",
+        configured: true,
+      },
+      bark: {
+        enabled: false,
+        base_url: "https://api.day.app",
+        configured: false,
+      },
+    },
+  }
+  return {
+    revision: 7,
+    status: "healthy",
+    source: "file",
+    source_path: "/tmp/bamboo/notifications.json",
+    loaded_at: LOADED_AT,
+    last_error: null,
+    section: {
+      data: sectionData,
+      revision: 7,
+      loaded_at: LOADED_AT,
+      source_path: "/tmp/bamboo/notifications.json",
+      source_kind: "file",
+      status: "healthy",
+      last_error: null,
+    },
+    credential_revision: 3,
+    credential_status: "healthy",
+    credential_source: "file",
+    credential_last_error: null,
+    credential_health: {
+      revision: 3,
+      status: "healthy",
+      source: "file",
+      last_error: null,
+    },
+    data: {
+      desktop: { enabled: true },
+      ntfy: {
+        enabled: true,
+        base_url: "https://ntfy.example",
+        topic: "alerts",
+        credential: {
+          credential_ref: "notification.ntfy.token",
+          state: "configured",
+          configured: true,
+          source: "user",
+          updated_at: UPDATED_AT,
+        },
+      },
+      bark: {
+        enabled: false,
+        base_url: "https://api.day.app",
+        credential: {
+          credential_ref: null,
+          state: "missing",
+          configured: false,
+        },
+      },
+    },
+  }
+}
+
+const channelsRoute = base + "bamboo/config/notifications"
+const eventPreferences = {
+  enabled: true,
+  on_clarification: true,
+  on_tool_approval: true,
+  on_context_pressure: true,
+  on_subagent_complete: true,
+  on_background_task_complete: true,
+  on_run_complete: false,
+  on_run_failed: false,
+}
+test("channel edits preserve independent credentials and verify the protected envelope", async () => {
+  const current = envelopeFixture()
+  const app = await openTab("notifications", {
+    [base + "notifications/preferences"]: { body: eventPreferences },
+    [channelsRoute]: () => ({ body: current }),
+    ["PUT " + channelsRoute]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body.expected_revision).toBe(7)
+      expect(body.data.ntfy.credential_change).toEqual({ action: "keep" })
+      expect(body.data.bark.credential_change).toEqual({ action: "keep" })
+      current.revision = current.section.revision = 8
+      current.data.ntfy.enabled = current.section.data.notifications.ntfy.enabled = false
+      return { body: current }
+    },
+    ["POST " + base + "notifications/test"]: { body: { attempted: ["desktop"] } },
+  })
+  await app.waitFor("id:runtime-channel-edit")
+  await app.press("id:runtime-channel-edit")
+  await app.press("id:catalog-field-ntfy")
+  await app.press("text:关闭 >> nth=1")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  await app.press("id:runtime-channel-test")
+  await app.press("id:confirm")
+  await app.waitFor("text:已尝试发送至 1 个通知渠道，请查看接收端。")
+})
+test("malformed credential-bearing notification envelopes remain read only", async () => {
+  const current = envelopeFixture()
+  const app = await openTab("notifications", {
+    [base + "notifications/preferences"]: { body: eventPreferences },
+    [channelsRoute]: { body: { ...current, token: "never-render" } },
+  })
+  await app.waitFor("text:ntfy")
+  expect(app.shows("id:runtime-channel-edit")).toBe(false)
+  expect(app.texts().join().includes("never-render")).toBe(false)
+})
+
+const accessPath = base + "bamboo/access/status",
+  passwordPath = base + "bamboo/access/password",
+  tailPath = base + "bamboo/tailscale"
+const accessFixture = {
+  [configPath]: { body: { context_management: { strategy: "summary" } } },
+  [accessPath]: { body: { revision: 3, password_enabled: true, local_bypass: false, status: "healthy" } },
+  [tailPath]: { body: { state: "ready", enabled: false, tailnet: "demo" } },
+}
+test("access password changes recheck the revision and never display submitted credentials", async () => {
+  let rev = 3
+  const app = await openTab("system", {
+    ...accessFixture,
+    [accessPath]: () => ({ body: { ...accessFixture[accessPath].body, revision: rev } }),
+    ["POST " + passwordPath]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({
+        current_password: "old-test",
+        new_password: "never-render",
+        expected_revision: 3,
+      })
+      return { body: { success: true, password_enabled: true, revision: ++rev } }
+    },
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:system-access")
+  await app.waitFor("id:access-password")
+  await app.press("id:access-password")
+  await app.type("id:catalog-field-current", "old-test")
+  await app.type("id:catalog-field-password", "never-render")
+  await app.type("id:catalog-field-repeat", "never-render")
+  await app.press("id:confirm")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(rev).toBe(3)
+  await app.press("id:confirm")
+  await app.waitFor("text:访问密码已更新，如连接失效请重新验证。")
+})
+test("Tailscale opens only HTTPS destinations matching the action and rechecks the network before enabling", async () => {
+  expect(trustedLink("https://login.tailscale.com/path", true)).toBe("https://login.tailscale.com/path")
+  expect(trustedLink("https://login.tailscale.com.example.org/path", true)).toBe(undefined)
+  expect(trustedLink("https://node.example.ts.net:8443/")).toBe("https://node.example.ts.net:8443/")
+  expect(trustedLink("https://node.example.ts.net/?secret=foo")).toBe(undefined)
+  let switched = false
+  const app = await openTab("system", {
+    ...accessFixture,
+    [tailPath]: () => ({ body: { state: "ready", enabled: false, tailnet: switched ? "another" : "demo" } }),
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:system-access")
+  await app.waitFor("id:tailscale-enable")
+  await app.press("id:tailscale-enable")
+  switched = true
+  await app.press("id:confirm")
+  await app.waitFor("id:access-result")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("cleanup defaults to empty unpinned sessions and refreshes the owning session list", async () => {
+  const app = await openTab("system", {
+    ...accessFixture,
+    ["POST " + base + "sessions/cleanup"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({ keep_pinned: true, mode: "empty" })
+      return { body: { deleted_count: 1, deleted_session_ids: ["empty-session"] } }
+    },
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:session-cleanup")
+  await app.press("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:列表刷新 1")
+  await app.waitFor("text:已删除 1 个会话。")
+})
+test("tool availability uses the tools-skills section without echoing unrelated configuration", async () => {
+  let disabled = ["legacy"]
+  const app = await openTab("system", {
+    [configPath]: () => ({
+      body: { context_management: { strategy: "summary" }, tools: { disabled }, api_key: "never-render" },
+    }),
+    [base + "bamboo/tools"]: { body: { tools: ["Read"] } },
+    ["PATCH " + base + "bamboo/config/sections/tools-skills"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body).toEqual({
+        base: { tools: { disabled: ["legacy"] } },
+        changes: { tools: { disabled: ["Read", "legacy"] } },
+      })
+      disabled = body.changes.tools.disabled
+      return { body: {} }
+    },
+  })
+  await app.waitFor("id:system-tools")
+  await app.press("id:system-tools")
+  await app.press("id:catalog-field-tool-0")
+  await app.press("role:option[关闭]")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+})
+test("work execution settings validate before applying the one changed concurrency limit", async () => {
+  let parallel = 3
+  const seen: string[] = []
+  const body = { features: { work_execution: { max_parallel: 6 } } }
+  const app = await openTab("system", {
+    [configPath]: () => ({
+      body: {
+        context_management: { strategy: "summary" },
+        features: {
+          ticket_mutation: true,
+          ticket_dispatch: false,
+          work_execution: { max_parallel: parallel, reasoning_effort: null },
+        },
+      },
+    }),
+    ["POST " + configPath + "/validate"]: (r) => {
+      seen.push("validate")
+      expect(JSON.parse(r.body!)).toEqual(body)
+      return { body: { valid: true } }
+    },
+    ["POST " + configPath]: (r) => {
+      seen.push("save")
+      expect(JSON.parse(r.body!)).toEqual(body)
+      parallel = 6
+      return { body: {} }
+    },
+  })
+  await app.waitFor("id:system-work")
+  await app.press("id:system-work")
+  await app.clear("id:catalog-field-parallel")
+  await app.type("id:catalog-field-parallel", "6")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  expect(seen).toEqual(["validate", "save"])
+})
+test("unavailable MiniLM prevents enabling semantic recovery", async () => {
+  const app = await openTab("system", {
+    [configPath]: {
+      body: {
+        context_management: {
+          strategy: "retrieval_window",
+          retrieval_window: { adaptive_remaining_rounds: 3, semantic_recovery: false },
+        },
+      },
+    },
+    [base + "plugins/models/minilm"]: { body: { status: "missing", received_bytes: 0, total_bytes: 100 } },
+  })
+  await app.waitFor("id:system-retrieval")
+  await app.press("id:system-retrieval")
+  await app.press("id:catalog-field-semantic")
+  await app.press("role:option[开启]")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:runtime-message")
+  expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
+})
+test("usage, memory timeline and forwarding counters never include upstream errors or query parameters", async () => {
+  const d = new Date(),
+    end = d.toISOString().slice(0, 10)
+  d.setUTCDate(d.getUTCDate() - 6)
+  const date = "?start_date=" + d.toISOString().slice(0, 10) + "&end_date=" + end
+  const app = await openTab("metrics", {
+    [base + "metrics/usage-breakdown" + date]: {
+      body: {
+        core_tool_calls: 2,
+        skill_load_calls: 1,
+        mcp_calls: 0,
+        top_skills: [{ skill_id: "native-ui", count: 1 }],
+      },
+    },
+    [base + "metrics/forward/requests" + date + "&limit=50"]: {
+      body: [
+        {
+          model: "test",
+          endpoint: "/chat?token=never-render",
+          error: "never-render",
+          started_at: "2026-12-01T00:00:00Z",
+          status_code: 500,
+        },
+      ],
+    },
+    [base + "metrics/memory/timeline?days=7&end_date=" + end]: {
+      body: [{ label: "本周记忆", created_memories: 4, updated_memories: 1, total_memories: 17 }],
+    },
+  })
+  await app.waitFor("text:native-ui")
+  await app.waitFor("text:本周记忆")
+  expect(app.texts().join().includes("never-render")).toBe(false)
 })

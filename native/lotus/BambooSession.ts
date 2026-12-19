@@ -1,3 +1,7 @@
+import { isLocalTextChatId, loopback } from "./LocalChat"
+import { mapTokenBudgetUsage, type TokenUsage } from "../../src/shared/types/tokenUsage"
+import { sendRequest } from "./Transport"
+export { sendRequest }
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { ORDINARY_EFFORTS, type ModelGroup, type OrdinaryEffort, type PickerModelRef } from "./modelEffort"
 
@@ -10,12 +14,15 @@ export const validRevision = (etag: string | null): etag is string =>
 
 export type PermissionMode = "default" | "auto" | "bypass"
 export interface SessionSnapshot {
+  localText?: boolean
   canSend: boolean
   running: boolean
   permission: PermissionMode | null
   waiting: boolean
   title: string
   workspace: string
+  category?: string
+  tokenUsage?: TokenUsage
   pinned: boolean
   model: string
   provider?: string
@@ -23,20 +30,28 @@ export interface SessionSnapshot {
   mode: "standard" | "ultra" | null
   etag: string | null
   editable: boolean
+  planStatus?: string
+  executionAllowed?: boolean
+  birth?: string
+  rootMode?: { birth: string; epoch: number }
+  usage?: {
+    total: number
+    limit: number
+    system: number
+    summary: number
+    window: number
+    thinking: number
+    cached: number
+  }
+  lastRunStatus?: string
+  resumeInterrupted?: boolean
+  created?: string
+  projectId?: string
 }
 export type SessionEdit = { permission: PermissionMode } | { model: PickerModelRef } | { effort: OrdinaryEffort }
 
 export const sessionURL = (connection: Connection) =>
   connection.base + "/api/v1/sessions/" + encodeURIComponent(connection.session)
-
-function sendRequest(url: string, init?: RequestInit, timeoutMs = 10000) {
-  return fetch(url, {
-    ...init,
-    redirect: "error",
-    credentials: "omit",
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-}
 
 export async function request(url: string, init?: RequestInit, timeoutMs = 10000) {
   const response = await sendRequest(url, init, timeoutMs)
@@ -78,18 +93,38 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       : session.thinking_mode === "standard" && session.root_orchestration_only === false
         ? "standard"
         : null
-  const editable = Boolean(
-    validRevision(etag) &&
-      mode === "standard" &&
-      session.kind === "root" &&
-      (session.activity === "idle" || session.activity === "terminal") &&
-      session.is_running === false &&
-      session.has_pending_question === false &&
-      session.has_pending_approval !== true &&
-      session.plan_mode?.status !== "awaiting_approval" &&
-      session.execution_compatibility?.execution_allowed === true,
-  )
-  const waiting = session.has_pending_question === true || session.has_pending_approval === true
+  const rootMode =
+    typeof session.root_mode_birth_token === "string" &&
+    /^[0-9a-f]{64}$/i.test(session.root_mode_birth_token) &&
+    Number.isSafeInteger(session.root_mode_transition_epoch) &&
+    session.root_mode_transition_epoch >= 0 &&
+    session.kind === "root" &&
+    mode
+      ? { birth: String(session.root_mode_birth_token), epoch: Number(session.root_mode_transition_epoch) }
+      : undefined
+  const localText =
+    session.chat_transport === "local-jsonl" ||
+    (isLocalTextChatId(connection.session) &&
+      session.live_model_selection === false &&
+      !session.root_mode_birth_token &&
+      session.execution_compatibility == null)
+  const editable =
+    !localText &&
+    Boolean(
+      validRevision(etag) &&
+        (mode === "standard" || (mode === "ultra" && rootMode)) &&
+        session.kind === "root" &&
+        (session.activity === "idle" || session.activity === "terminal") &&
+        session.is_running === false &&
+        session.has_pending_question === false &&
+        session.has_pending_approval !== true &&
+        session.plan_mode?.status !== "awaiting_approval" &&
+        session.execution_compatibility?.execution_allowed === true,
+    )
+  const waiting =
+    session.has_pending_question === true ||
+    session.has_pending_approval === true ||
+    session.plan_mode?.status === "awaiting_approval"
   const running = session.is_running === true
   const canSend =
     !waiting &&
@@ -97,9 +132,18 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     mode !== null &&
     session.kind === "root" &&
     (session.activity === "idle" || session.activity === "terminal") &&
-    session.execution_compatibility?.execution_allowed === true
+    (localText
+      ? loopback(connection.base) &&
+        isLocalTextChatId(connection.session) &&
+        mode === "standard" &&
+        !session.parent_session_id &&
+        session.live_model_selection === false &&
+        session.permission_mode === "default" &&
+        session.execution_compatibility?.execution_allowed !== false
+      : session.execution_compatibility?.execution_allowed === true)
   // Editing supervisor permissions requires a separate inheritance confirmation.
   const permission =
+    !localText &&
     session.id !== "bamboo-default-supervisor" &&
     [undefined, false].includes(session.supervisor_dispatch_inherits_permission_mode) &&
     ["default", "bypass", "auto"].includes(session.permission_mode)
@@ -107,7 +151,31 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       : null
   return {
     etag,
+    localText,
     mode,
+    rootMode,
+    planStatus: session.plan_mode?.status,
+    executionAllowed: session.execution_compatibility?.execution_allowed === true,
+    birth: rootMode?.birth,
+    category: typeof session.category === "string" ? session.category : undefined,
+    tokenUsage: Number.isSafeInteger(session.token_usage?.total_tokens)
+      ? mapTokenBudgetUsage(session.token_usage)
+      : undefined,
+    usage: Number.isSafeInteger(session.token_usage?.total_tokens)
+      ? {
+          total: session.token_usage.total_tokens,
+          limit: session.token_usage.budget_limit ?? 0,
+          system: session.token_usage.system_tokens ?? 0,
+          window: session.token_usage.window_tokens ?? 0,
+          summary: session.token_usage.summary_tokens ?? 0,
+          thinking: session.token_usage.thinking_tokens ?? 0,
+          cached: session.token_usage.cache_read_input_tokens ?? 0,
+        }
+      : undefined,
+    lastRunStatus: session.last_run_status,
+    resumeInterrupted: session.resume_interrupted === true,
+    created: typeof session.created_at === "string" ? session.created_at : undefined,
+    projectId: typeof session.project_id === "string" ? session.project_id : "",
     editable: editable && !waiting,
     canSend,
     running,
@@ -175,9 +243,11 @@ export async function editSidebar(connection: Connection, edit: SidebarEdit) {
 
 // A rejected clear and an unconfirmed write have different recovery paths.
 // Send once. Only discard the local transcript after reading back the store.
-export async function clearMessages(target: Connection) {
+export async function clearMessages(target: Connection, etag: string, verified: (session: unknown) => boolean) {
   const url = sessionURL(target)
-  const response = await sendRequest(url + "/clear", { method: "POST" }).catch(() => null)
+  const response = await sendRequest(url + "/clear", { method: "POST", headers: { "If-Match": etag } }).catch(
+    () => null,
+  )
   if (!response) throw Error(uiZhCn.conversation_clear_unknown)
   const receipt = await response.json().catch(() => null)
   if (response.status === 409) {
@@ -189,8 +259,12 @@ export async function clearMessages(target: Connection) {
   if (!response.ok || receipt?.success !== true || receipt.session_id !== target.session)
     throw Error(uiZhCn.conversation_clear_unknown)
   try {
-    const { session } = await (await request(url)).json()
-    const history = await (await request(target.base + "/api/v1/history/" + encodeURIComponent(target.session))).json()
+    const headers = { "Cache-Control": "no-cache" }
+    const { session } = await (await request(url, { headers })).json()
+    if (!verified(session)) throw Error(uiZhCn.conversation_clear_readback_failed)
+    const history = await (
+      await request(target.base + "/api/v1/history/" + encodeURIComponent(target.session), { headers })
+    ).json()
     if (
       session?.id === target.session &&
       session.is_running === false &&

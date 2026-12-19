@@ -62,7 +62,7 @@ export interface WorkView {
     assignment_id: string | null
     process_stopped: boolean | null
   }
-  ownerDecisions?: import("@services/scopedActions").ScopedAction[]
+  ownerDecisions?: import("../scopedActions").ScopedAction[]
   ticket: Work; requests: PendingRequest[]; submissions: Submission[]
   assignments?: Assignment[]; sections?: ("assignments" | "requests" | "submissions" | "controls")[]
 }
