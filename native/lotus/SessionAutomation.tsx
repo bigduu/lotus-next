@@ -97,7 +97,8 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
     untracked(() => void updateReview())
   })
   const complete = () => goal()?.status === "complete"
-  const canResume = () => canResumeGoal(goal(), info()?.birth ? review()?.needsReverification : undefined)
+  const canResume = () =>
+    canResumeGoal(goal(), info()?.birth && validRevision(info()?.etag ?? null) ? review()?.needsReverification : undefined)
   const resumeDialog = () => (complete() ? "reverify-goal" : "resume-goal")
   let observedGoal: Goal | undefined, etag: string | null, observedLoop: SessionLoopStatus["loop"]
   let binding: GoalResumeBinding = {}
@@ -106,10 +107,10 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
   function open(dialog: Dialog, command = "") {
     sourceDraft.set(command)
     observedGoal = goal()
-    binding = { created: created(), birth: info()?.birth, observedAt: review()?.observedAt }
+    etag = info()?.etag ?? null
+    binding = { created: created(), birth: info()?.birth, observedAt: review()?.observedAt, etag }
     if (dialog === "goal" && complete()) void updateReview()
     autoAnswer.set(observedGoal?.config?.auto_answer_enabled === true)
-    etag = info()?.etag ?? null
     observedLoop = loop()
     task.set(dialog === "goal" ? (observedGoal?.objective ?? "") : (observedLoop?.prompt ?? ""))
     if (dialog === "goal")
@@ -202,6 +203,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
           canResume() &&
           binding.birth === info()?.birth &&
           binding.created === created() &&
+          (!complete() || binding.etag === info()?.etag) &&
           JSON.stringify(observedGoal) === JSON.stringify(goal())
         )
       case "goal":

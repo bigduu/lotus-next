@@ -168,7 +168,7 @@ export function sessionActions(target: Connection, active: () => boolean) {
   const sid = target.session,
     path = sessionURL(target),
     api = target.base + "/api/v1/"
-  async function call(url: string, method = "GET", body?: unknown, etag?: string, nonce?: string): Promise<unknown> {
+  async function send(url: string, method = "GET", body?: unknown, etag?: string, nonce?: string) {
     check(active())
     const response = await request(url, {
       method,
@@ -181,6 +181,10 @@ export function sessionActions(target: Connection, active: () => boolean) {
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     check(active())
+    return response
+  }
+  async function call(url: string, method = "GET", body?: unknown, etag?: string, nonce?: string): Promise<unknown> {
+    const response = await send(url, method, body, etag, nonce)
     if (method === "DELETE") {
       check(response.status === 204)
       return null
@@ -191,8 +195,9 @@ export function sessionActions(target: Connection, active: () => boolean) {
     return data
   }
   async function verify(birth?: string, ordinary = false) {
-    const session = await call(path)
-    check(isRecord(session) && isRecord(session.session))
+    const response = await send(path)
+    const session = await response.json()
+    check(active() && isRecord(session) && isRecord(session.session))
     const s = session.session
     check(s.id === sid && isRecord(s.execution_compatibility) && s.execution_compatibility.execution_allowed === true)
     if (birth) check(s.root_mode_birth_token === birth)
@@ -207,14 +212,14 @@ export function sessionActions(target: Connection, active: () => boolean) {
           (!isRecord(s.plan_mode) || s.plan_mode.status !== "awaiting_approval") &&
           (s.activity === "terminal" || s.activity === "idle"),
       )
-    return s
+    return { session: s, etag: response.headers.get("etag") }
   }
   const respondPath = api + "respond/" + encodeURIComponent(sid)
   async function pending(workspace?: string) {
     return pendingQuestion(sid, await call(respondPath + "/pending"), workspace)
   }
   async function answer(question: Question, answer: string, birth?: string) {
-    const session = await verify(birth)
+    const { session } = await verify(birth)
     const fresh = await pending(key(session.workspace_path) ? session.workspace_path : undefined)
     check(fresh && JSON.stringify(question) === JSON.stringify(fresh))
     const p = question.permission
@@ -302,7 +307,7 @@ export function sessionActions(target: Connection, active: () => boolean) {
     return items
   }
   async function guide(item: Omit<Guidance, "images"> & { images: GuidanceUpload[] }, birth?: string) {
-    const current = await verify(birth)
+    const { session: current } = await verify(birth)
     check(
       current.is_running === true && current.has_pending_question === false && current.has_pending_approval !== true,
     )
@@ -391,22 +396,30 @@ export function sessionActions(target: Connection, active: () => boolean) {
   async function readGoalReview(created: string, updatedAt?: string) {
     return goalReview(sid, created, await call(path + "/orchestration"), updatedAt)
   }
-  async function resumeGoal(current: Goal | undefined, { birth, created, observedAt }: GoalResumeBinding) {
+  async function resumeGoal(current: Goal | undefined, { birth, created, observedAt, etag }: GoalResumeBinding) {
     // A checkout or Ticket can change without a session metadata write.
     // Read delivery first, then recheck the saved checkpoint and all session gates.
     const complete = current?.status === "complete"
     let needsReverification: boolean | undefined
     if (complete) {
-      check(birth && created && observedAt)
+      check(birth && created && observedAt && validRevision(etag ?? null))
       const fresh = await readGoalReview(created, current.updatedAt)
       check(fresh.observedAt && compareRfc3339Instants(fresh.observedAt, observedAt) >= 0)
       needsReverification = fresh.needsReverification
     }
     check(canResumeGoal(current, needsReverification))
     check(JSON.stringify((await readHistory(target)).goal) === JSON.stringify(current))
-    const session = await verify(birth, true)
-    if (complete) check(session.created_at === created)
-    const result = await call(path + "/goal/resume", "POST")
+    const { session, etag: revision } = await verify(birth, true)
+    if (complete) check(session.created_at === created && validRevision(revision) && revision === etag)
+    const config = session.gold_config
+    if (config !== undefined)
+      check(
+        isRecord(config) &&
+          (config.goal ?? config.evaluation_prompt) === current.objective &&
+          config.enabled === current.enabled &&
+          config.auto_continue_enabled === current.config?.auto_continue_enabled,
+      )
+    const result = await call(path + "/goal/resume", "POST", undefined, validRevision(revision) ? revision : undefined)
     check(
       isRecord(result) &&
         result.session_id === sid &&

@@ -11,12 +11,24 @@ export interface GoalResumeBinding {
   birth?: string
   created?: string
   observedAt?: string
+  etag?: string | null
+}
+
+// Date.parse alone also accepts a bare year and rolls invalid days into the next month.
+function timestamp(value: unknown): value is string {
+  if (typeof value !== "string") return false
+  const match =
+    /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(
+      value,
+    )
+  if (!match || !Number.isFinite(Date.parse(value))) return false
+  return new Date(match[1] + "T00:00:00Z").toISOString().slice(0, 10) === match[1]
 }
 
 // The orchestration response can contain private evidence and task details.
 // Project only the two independent summaries for this session lifetime.
 export function goalReview(sid: string, created: string, raw: unknown, updatedAt?: string): GoalReview {
-  if (!isRecord(raw) || raw.session_id !== sid || raw.created_at !== created || !Number.isFinite(Date.parse(created)))
+  if (!isRecord(raw) || raw.session_id !== sid || raw.created_at !== created || !timestamp(created))
     throw Error("无法核对会话身份")
   const result: GoalReview = {}
   const delivery = raw.goal_delivery_v1
@@ -24,8 +36,8 @@ export function goalReview(sid: string, created: string, raw: unknown, updatedAt
   if (
     isRecord(delivery) &&
     delivery.checkpoint_status === "complete" &&
-    updatedAt &&
-    typeof raw.observed_at === "string" &&
+    timestamp(updatedAt) &&
+    timestamp(raw.observed_at) &&
     compareRfc3339Instants(raw.observed_at, updatedAt) >= 0
   ) {
     const status = raw.delivery_status
