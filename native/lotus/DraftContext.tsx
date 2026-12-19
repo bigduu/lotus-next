@@ -1,7 +1,5 @@
+import { Floating, hint, Icon, IconButton, Modal, TextField } from "../lotus-kit"
 import { Text, Scroll, View, cleanup, signal } from "nsh"
-import { Input } from "nsh/base"
-import { Icon, IconButton } from "./Icons"
-import { Modal, Floating, hint } from "./ui"
 import type { Conversation } from "./conversation"
 import { loadCatalog, original, type Entry } from "./CatalogService"
 import { checkOwner } from "./settingsCatalog"
@@ -90,12 +88,12 @@ export function DraftOptions(p: { chat: Conversation; close: () => void }) {
           )}
         </Each>
       </View>
-      <Input
+      <TextField
         testID="context-filter"
         value={query()}
         onChange={(e) => query.set(e.value)}
         placeholder={tab() === "skills" ? "搜索已启用的技能" : "搜索提示词预设"}
-        class="h-9 rounded-lg border border-input px-3 text-sm text-foreground"
+        variant="compact"
       />
       <Scroll class="h-[242px] shrink">
         <If when={!list().length}>

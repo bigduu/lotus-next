@@ -1,10 +1,8 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { Scroll, Text, View, cleanup, computed, effect, signal, token, untracked, windowSize } from "nsh"
-import { Input } from "nsh/base"
 import type { SessionDetail, ThresholdSweep } from "../../src/services/metrics/types"
 import type { MetricData, Line, runtimeService } from "./RuntimeService"
 import { text } from "./preferences"
-import { SelectField } from "./SelectField"
-import { Button, Modal } from "./ui"
 import { Bars, Panel, Trend, colors, exact, muted, percent } from "./MetricCharts"
 
 type Metrics = ReturnType<typeof runtimeService>
@@ -31,12 +29,12 @@ export function MetricRange(p: {
   })
   const days = () => (inputDate(end()) - inputDate(start())) / day + 1
   const valid = () => days() >= 1 && days() <= 365
-  const field = "h-8 w-[118px] rounded-lg border border-input bg-background px-2 text-xs text-foreground"
   return (
     <View class="gap-1.5">
       <View class="flex-row flex-wrap items-center gap-2">
-        <Input
-          class={field}
+        <TextField
+          variant="compact"
+          class="h-8 w-[118px] px-2 text-xs"
           testID="metric-start"
           accessibilityLabel={text("start_date_76050649")}
           placeholder="YYYY-MM-DD"
@@ -44,8 +42,9 @@ export function MetricRange(p: {
           onChange={(e) => start.set(e.value)}
         />
         <Text class={muted}>至</Text>
-        <Input
-          class={field}
+        <TextField
+          variant="compact"
+          class="h-8 w-[118px] px-2 text-xs"
           testID="metric-end"
           accessibilityLabel={text("end_date_895cd52f")}
           placeholder="YYYY-MM-DD"

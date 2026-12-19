@@ -1,18 +1,13 @@
-import { cleanup, signal, Text, View } from "nsh"
+import { cleanup, signal } from "nsh"
 import { request, sessionURL, type Connection } from "./BambooSession"
 import type { Conversation } from "./conversation"
-import { IconButton } from "./Icons"
 
-export const field = "h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
-export const tile = "gap-2 rounded-xl border border-border bg-card p-3"
-export const muted = "text-xs text-muted-foreground"
-export const body = "text-sm text-foreground"
-export const subtitle = "text-sm font-semibold text-foreground"
 export function jsonBody(value: unknown, method = "POST"): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) }
 }
 export function safeId(value: string) {
-  if (!value || value === "." || value === ".." || Array.from(value).some(c=>c.charCodeAt(0)<32)) throw Error("无效的标识符")
+  if (!value || value === "." || value === ".." || Array.from(value).some((c) => c.charCodeAt(0) < 32))
+    throw Error("无效的标识符")
   return encodeURIComponent(value)
 }
 export function requireRecord(condition: unknown): asserts condition {
@@ -58,24 +53,4 @@ export function withPanel(chat: Conversation) {
     }
   }
   return { ref, root, url, read, send, run, alive, pending, error }
-}
-export function PaneHeading(p: { label: string; refresh?: () => void; pending: boolean; error: string }) {
-  return (
-    <View class="gap-1">
-      <View class="min-h-8 flex-row items-center gap-2">
-        <Text class="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{p.label}</Text>
-        <If when={p.pending}>
-          <Text class={muted}>正在同步…</Text>
-        </If>
-        <If when={!!p.refresh}>
-          <IconButton id="reload-pane" label="刷新" icon="refresh" onPress={() => p.refresh?.()} disabled={p.pending} />
-        </If>
-      </View>
-      <If when={!!p.error}>
-        <Text testID="panel-error" class="text-sm text-destructive">
-          {p.error}
-        </Text>
-      </If>
-    </View>
-  )
 }

@@ -1,10 +1,8 @@
+import { Button, Card, Modal, TextField, typography } from "../lotus-kit"
 import { cleanup, signal, Text, View } from "nsh"
-import { Input } from "nsh/base"
-import { Button, Modal } from "./ui"
 import type { ProjectSummary } from "./ProjectService"
 import type { SessionItem } from "./BambooChat"
 import { supervisorDirectory, type Directory, type Review } from "./SupervisorAccess"
-import { body, field, muted, subtitle, tile } from "./WorkbenchParts"
 import {
   canWriteManagedSessions,
   managedSessionId,
@@ -152,7 +150,7 @@ export function SupervisorDirectory(p: {
     ]),
   ]
   return (
-    <View class={tile}>
+    <Card variant="panel">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">管理范围</Text>
         <Button
@@ -164,14 +162,14 @@ export function SupervisorDirectory(p: {
         />
       </View>
       <If when={!!message()}>
-        <Text class={muted}>{message()}</Text>
+        <Text class={typography.muted}>{message()}</Text>
       </If>
       <If when={!!snapshot()}>
         <If when={!!links()?.management_access}>
-          <Text class={muted}>当前用户的项目和会话自动纳入管理范围。文件权限和工单权限独立生效。</Text>
+          <Text class={typography.muted}>当前用户的项目和会话自动纳入管理范围。文件权限和工单权限独立生效。</Text>
           <View class="flex-row items-center gap-2">
-            <Input
-              class={field}
+            <TextField
+              variant="inline"
               testID="scope-query"
               value={query()}
               placeholder="搜索会话"
@@ -182,7 +180,7 @@ export function SupervisorDirectory(p: {
           </View>
         </If>
         <If when={legacy()}>
-          <Text class={subtitle}>可管理的项目</Text>
+          <Text class={typography.subtitle}>可管理的项目</Text>
           <Each of={options()} key={(id) => id}>
             {(id) => (
               <View class="flex-row items-center gap-2">
@@ -204,17 +202,17 @@ export function SupervisorDirectory(p: {
             )}
           </Each>
         </If>
-        <Text class={subtitle}>管理的会话</Text>
+        <Text class={typography.subtitle}>管理的会话</Text>
         <If when={!rows().length}>
-          <Text class={muted}>暂时没有会话</Text>
+          <Text class={typography.muted}>暂时没有会话</Text>
         </If>
         <Each of={rows()} key={(s) => s.session_id}>
           {(s) => (
             <View class="gap-2">
               <View class="flex-row items-center gap-2">
                 <View class="flex-1 gap-1">
-                  <Text class={body}>{title(s().session_id, s().target_created_at, s().target_project_id)}</Text>
-                  <Text class={muted}>
+                  <Text class={typography.body}>{title(s().session_id, s().target_created_at, s().target_project_id)}</Text>
+                  <Text class={typography.muted}>
                     {(s().target_project_id ? project(s().target_project_id!) + " · " : "") +
                       (s().authorized ? "已授权" : s().enabled ? "待重新确认" : "已解除")}
                   </Text>
@@ -240,12 +238,12 @@ export function SupervisorDirectory(p: {
               </View>
               <If when={showing()?.id === s().session_id}>
                 <View class="gap-2 rounded-lg bg-muted p-3">
-                  <Text class={muted}>最近 12 条文字消息 · 只读</Text>
+                  <Text class={typography.muted}>最近 12 条文字消息 · 只读</Text>
                   <If when={!showing()?.rows.length}>
-                    <Text class={muted}>暂无文字消息</Text>
+                    <Text class={typography.muted}>暂无文字消息</Text>
                   </If>
                   <Each of={showing()?.rows ?? []}>
-                    {(r) => <Text class={body}>{(r().role === "user" ? "你 · " : "助手 · ") + r().body}</Text>}
+                    {(r) => <Text class={typography.body}>{(r().role === "user" ? "你 · " : "助手 · ") + r().body}</Text>}
                   </Each>
                   <Button compact id="scope-close-history" label="收起记录" onPress={() => showing.set(undefined)} />
                 </View>
@@ -263,7 +261,7 @@ export function SupervisorDirectory(p: {
           />
         </If>
         <If when={legacy() && canWriteManagedSessions(links() ?? null) && !!attachable().length}>
-          <Text class={subtitle}>最近会话中可关联的项目会话</Text>
+          <Text class={typography.subtitle}>最近会话中可关联的项目会话</Text>
           <Each of={attachable()} key={(s) => s.id}>
             {(s) => (
               <Button
@@ -294,6 +292,6 @@ export function SupervisorDirectory(p: {
           confirm={change}
         />
       </If>
-    </View>
+    </Card>
   )
 }

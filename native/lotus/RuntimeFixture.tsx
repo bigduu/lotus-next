@@ -1,6 +1,6 @@
 import { mount, signal, Scroll, Text, View } from "nsh"
 import { RuntimeSettings } from "./RuntimeSettings"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 function Fixture() {
   const tab = signal("system"),
     owner = signal(false),

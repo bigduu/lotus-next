@@ -1,7 +1,5 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, computed, effect, signal, untracked, Text, View } from "nsh"
-import { Input } from "nsh/base"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
 import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
 import type { InteractiveConversation } from "./ChatView"
 import {
@@ -18,7 +16,6 @@ import type { SessionSnapshot } from "./BambooSession"
 import { SessionAutomation } from "./SessionAutomation"
 
 type Details = SessionSnapshot & { birth?: string; planStatus?: string; executionAllowed?: boolean }
-const field = "min-h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground"
 function context(c: InteractiveConversation) {
   const target = { base: c.base(), session: c.selected() }
   const info = () => c.info() as Details | null
@@ -228,9 +225,10 @@ function Questions(props: { ctx: ActionContext }) {
                     </Each>
                   </View>
                   <If when={q().custom}>
-                    <Input
+                    <TextField
                       testID="custom-answer"
-                      class={field}
+                      variant="compact"
+                      class="w-full"
                       accessibilityLabel="自定义回复"
                       placeholder="输入回复"
                       value={draft()}

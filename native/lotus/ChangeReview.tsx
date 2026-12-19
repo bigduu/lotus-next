@@ -1,8 +1,6 @@
+import { Button, Card, TextField, typography } from "../lotus-kit"
 import { computed, signal, Text, View } from "nsh"
 import type { Conversation } from "./conversation"
-import { Button } from "./ui"
-import { tile, muted, subtitle } from "./WorkbenchParts"
-import { Input } from "nsh/base"
 
 interface Evidence {
   id: string
@@ -49,16 +47,16 @@ export function ChangeReview(p: { chat: Conversation }) {
   )
   return (
     <View class="gap-3">
-      <Text class={subtitle}>{"文件更改  ·  " + items().length}</Text>
+      <Text class={typography.subtitle}>{"文件更改  ·  " + items().length}</Text>
       <If when={!items().length}>
-        <Text class={muted}>已加载的消息中暂无文件变更。</Text>
+        <Text class={typography.muted}>已加载的消息中暂无文件变更。</Text>
       </If>
       <If when={p.chat.truncated()}>
-        <Text class={muted}>加载更早的记录后可查看之前的更改。</Text>
+        <Text class={typography.muted}>加载更早的记录后可查看之前的更改。</Text>
       </If>
       <Each of={items()} key={(item) => item.id}>
         {(item) => (
-          <View class={tile}>
+          <Card variant="panel">
             <View
               role="button"
               focusable
@@ -74,7 +72,7 @@ export function ChangeReview(p: { chat: Conversation }) {
               <Text class="text-xs text-red-500">{"−" + item().minus}</Text>
             </View>
             <If when={file() === item().id}>
-              <Text class={muted}>{item().operation + (item().partial ? "  ·  差异已截断" : "")}</Text>
+              <Text class={typography.muted}>{item().operation + (item().partial ? "  ·  差异已截断" : "")}</Text>
               <View class="overflow-hidden rounded-lg bg-muted">
                 <Each of={item().lines}>
                   {(line) => (
@@ -92,10 +90,10 @@ export function ChangeReview(p: { chat: Conversation }) {
                   )}
                 </Each>
               </View>
-              <Input
-                multiline
+              <TextField
+                variant="textarea"
                 placeholder="审查备注…"
-                class="h-16 rounded-lg border border-input p-2 text-sm text-foreground"
+                class="h-16 p-2"
                 value={comment()}
                 onChange={(e) => comment.set(e.value)}
               />
@@ -110,7 +108,7 @@ export function ChangeReview(p: { chat: Conversation }) {
                 }}
               />
             </If>
-          </View>
+          </Card>
         )}
       </Each>
     </View>

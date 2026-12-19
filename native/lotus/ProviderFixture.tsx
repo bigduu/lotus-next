@@ -1,7 +1,7 @@
 // The test harness owns the entire network. The fixture does not read Lotus storage.
 import { mount, Scroll, signal, Text, View } from "nsh"
 import { ProviderSettings } from "./ProviderSettings"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 function Fixture() {
   const tab = signal("")
   const dirty = signal(false),

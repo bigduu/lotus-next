@@ -1,10 +1,8 @@
+import { Button, IconButton, Modal, SelectField } from "../lotus-kit"
 import { View, Text, cleanup, signal, untracked, computed } from "nsh"
 import type { ProjectScopeResponse, ProjectOption, ProjectScopeReceipt } from "../../src/services/supervisorScope/types"
 import { ensure, safeId, supervisorId } from "./ProjectService"
 import { inspectorError, type InspectorClient } from "./InspectorService"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
-import { IconButton } from "./Icons"
 
 type Scope = ProjectScopeResponse
 type Link = {

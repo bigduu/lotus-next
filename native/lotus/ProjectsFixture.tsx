@@ -1,6 +1,6 @@
 import { mount, Text, View, signal } from "nsh"
 import { Projects } from "./Projects"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 function Fixture() {
   const base = signal("http://127.0.0.1:19321"),
     visible = signal(true),

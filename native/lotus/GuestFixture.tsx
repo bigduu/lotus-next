@@ -1,6 +1,6 @@
 import { Text, View, mount, signal } from "nsh"
 import { GuestDiscussion } from "./GuestDiscussion"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 import { signIn } from "./Transport"
 function Fixture() {
   const visible = signal(true),

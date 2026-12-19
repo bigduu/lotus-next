@@ -1,19 +1,19 @@
-import { text } from "./preferences"
+import { labels } from "./labels"
 import { computed, signal, Text, View, windowSize } from "nsh"
 import { Select } from "nsh/base"
 import { Icon } from "./Glyph"
-import { focusRing } from "./theme"
+import { focusRing, fitWidth, overlay } from "./tokens"
 
-export interface FieldOption {
+export interface SelectOption {
   value: string
   label: string
   disabled?: boolean
   group?: string
 }
-export interface FieldProps {
+export interface SelectFieldProps {
   id: string
   label: string
-  options: readonly FieldOption[]
+  options: readonly SelectOption[]
   value: string
   onChange: (value: string) => void
   disabled?: boolean
@@ -25,7 +25,7 @@ export interface FieldProps {
 }
 
 /** The host owns the selection. A typed value is just a query until a row is chosen. */
-export function SelectField(props: FieldProps) {
+export function SelectField(props: SelectFieldProps) {
   const custom = signal("")
   const items = computed(() => {
     const rows = props.options.map(({ value, label, disabled, group }) => ({ value, title: label, disabled, group }))
@@ -36,7 +36,7 @@ export function SelectField(props: FieldProps) {
     return rows
   })
   const label = () =>
-    props.options.find((o) => o.value === props.value)?.label || props.value || props.placeholder || "请选择"
+    props.options.find((o) => o.value === props.value)?.label || props.value || props.placeholder || labels().choose
   return (
     <View class="min-w-0 shrink" style={{ width: props.width ?? "100%", maxWidth: "100%" }}>
       <Select
@@ -47,8 +47,8 @@ export function SelectField(props: FieldProps) {
         items={items()}
         searchable={props.searchable || props.editable}
         searchTestID={props.id + "-search"}
-        searchPlaceholder={props.editable ? "搜索或输入自定义值" : text("search_a249f60c")}
-        searchAccessibilityLabel={text("search_44ce7ae9") + " " + props.label}
+        searchPlaceholder={props.editable ? labels().editablePlaceholder : labels().searchPlaceholder}
+        searchAccessibilityLabel={labels().search + " " + props.label}
         onQueryChange={({ query }) => {
           if (props.editable) custom.set(query)
         }}
@@ -62,12 +62,12 @@ export function SelectField(props: FieldProps) {
         }}
         cover={false}
         align="start"
-        offset={4}
-        margin={8}
+        offset={overlay.offset}
+        margin={overlay.margin}
         popupClass="gap-1 rounded-[10px] border border-border bg-popover p-1 shadow-lg"
         popupStyle={{
           maxHeight: Math.min(320, Math.max(110, windowSize().height / 2 - 36)),
-          maxWidth: windowSize().width - 16,
+          maxWidth: fitWidth(windowSize().width),
         }}
         itemClass="group min-h-8 flex-row items-center gap-2 rounded-lg px-2 py-1.5 focus:bg-accent hover:bg-accent disabled:opacity-45"
         searchClass="h-8 mx-1 my-1 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
@@ -81,7 +81,7 @@ export function SelectField(props: FieldProps) {
             <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{entry.title}</Text>
           </View>
         )}
-        empty={<Text class="px-3 py-4 text-sm text-muted-foreground">{text("no_matching_options_e4a57cc0")}</Text>}
+        empty={<Text class="px-3 py-4 text-sm text-muted-foreground">{labels().empty}</Text>}
         trigger={
           <View
             class={

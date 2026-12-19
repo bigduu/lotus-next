@@ -1,4 +1,4 @@
-import { focusRing } from "./theme"
+import { focusRing } from "../lotus-kit"
 import { cleanup, createMotion, Easing, reduceMotion, signal, View, type ViewRef } from "nsh"
 
 interface SliderProps {

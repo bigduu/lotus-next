@@ -1,6 +1,6 @@
+import { Button, Card, IconButton, PaneHeading, SelectField, TextField, typography } from "../lotus-kit"
 import { getUsageDenominator, getUsagePercentage } from "../../src/shared/types/tokenUsage"
 import { cleanup, Image, signal, Text, View } from "nsh"
-import { Input } from "nsh/base"
 import type { Conversation } from "./conversation"
 interface ActorSubtreeSnapshot {
   schema_version: number
@@ -32,23 +32,9 @@ interface SideChatSource {
   source_generation: string
   side_chat: SideChatSnapshot | null
 }
-import { SelectField } from "./SelectField"
 import { saveFile } from "./nativeExport"
 import { request } from "./BambooSession"
-import { Button } from "./ui"
-import { IconButton } from "./Icons"
-import {
-  withPanel,
-  PaneHeading,
-  field,
-  tile,
-  body,
-  muted,
-  subtitle,
-  jsonBody,
-  safeId,
-  requireRecord,
-} from "./WorkbenchParts"
+import { withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
 
 export function Stats(p: { chat: Conversation }) {
   const usage = () => p.chat.info()?.usage
@@ -61,8 +47,8 @@ export function Stats(p: { chat: Conversation }) {
     <If when={!!usage()}>
       <View class="gap-2 border-t border-border pt-3">
         <View class="flex-row justify-between">
-          <Text class={subtitle}>当前对话容量</Text>
-          <Text class={muted}>{tokens() && getUsageDenominator(tokens()!) ? "预计已用 " + ratio() + "%" : ""}</Text>
+          <Text class={typography.subtitle}>当前对话容量</Text>
+          <Text class={typography.muted}>{tokens() && getUsageDenominator(tokens()!) ? "预计已用 " + ratio() + "%" : ""}</Text>
         </View>
         <If when={!!usage()?.limit}>
           <View class="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -72,15 +58,15 @@ export function Stats(p: { chat: Conversation }) {
             />
           </View>
         </If>
-        <Text class={muted}>
+        <Text class={typography.muted}>
           {String(tokens()?.contextPressure?.estimatedInputTokens ?? usage()?.total) +
             (tokens() ? " / " + getUsageDenominator(tokens()!) : "") +
             " tokens"}
         </Text>
-        <Text class={muted}>
+        <Text class={typography.muted}>
           {"系统 " + usage()?.system + "   ·   摘要 " + usage()?.summary + "   ·   窗口 " + usage()?.window}
         </Text>
-        <Text class={muted}>{"推理 " + usage()?.thinking + "   ·   缓存读取 " + usage()?.cached}</Text>
+        <Text class={typography.muted}>{"推理 " + usage()?.thinking + "   ·   缓存读取 " + usage()?.cached}</Text>
       </View>
     </If>
   )
@@ -127,9 +113,9 @@ export function Actors(p: { chat: Conversation }) {
       <PaneHeading label="代理与子任务" refresh={load} pending={io.pending()} error={io.error()} />
       <Each of={tree()?.nodes ?? []} key={(n) => n.actor_id}>
         {(n) => (
-          <View class={tile} style={{ marginLeft: Math.min(n().depth, 4) * 12 }}>
-            <Text class={subtitle}>{n().title || n().actor_id}</Text>
-            <Text class={muted}>
+          <Card variant="panel" style={{ marginLeft: Math.min(n().depth, 4) * 12 }}>
+            <Text class={typography.subtitle}>{n().title || n().actor_id}</Text>
+            <Text class={typography.muted}>
               {[
                 n().role === "root" ? "主会话" : "子代理",
                 n().logical_state,
@@ -140,21 +126,21 @@ export function Actors(p: { chat: Conversation }) {
                 .filter(Boolean)
                 .join("  ·  ")}
             </Text>
-            <Text class={muted}>{n().actor_id}</Text>
-          </View>
+            <Text class={typography.muted}>{n().actor_id}</Text>
+          </Card>
         )}
       </Each>
       <Button compact id="process-plan" label="查看编排进度" disabled={io.pending()} onPress={process} />
       <If when={!!plan() && !plan()?.process_v1?.steps.length}>
-        <Text class={muted}>暂无流程计划</Text>
+        <Text class={typography.muted}>暂无流程计划</Text>
       </If>
       <Each of={plan()?.process_v1?.steps ?? []} key={(s) => s.id}>
         {(s) => (
-          <View class={tile}>
-            <Text class={subtitle}>{s().id + "   ·   " + s().status}</Text>
-            <Text class={body}>{s().phase}</Text>
-            <Text class={muted}>{"条件 " + s().criteria + "   ·   证据 " + s().evidence}</Text>
-          </View>
+          <Card variant="panel">
+            <Text class={typography.subtitle}>{s().id + "   ·   " + s().status}</Text>
+            <Text class={typography.body}>{s().phase}</Text>
+            <Text class={typography.muted}>{"条件 " + s().criteria + "   ·   证据 " + s().evidence}</Text>
+          </Card>
         )}
       </Each>
     </View>
@@ -227,22 +213,22 @@ export function Files(p: { chat: Conversation }) {
   return (
     <View class="gap-2">
       <PaneHeading label={preview()?.name || "工作区文件"} pending={io.pending()} error={io.error()} refresh={load} />
-      <Text class={muted}>{workspace() || "此会话没有工作目录"}</Text>
+      <Text class={typography.muted}>{workspace() || "此会话没有工作目录"}</Text>
       <If
         when={!!preview()}
         else={
           <View class="gap-2">
             <View class="flex-row">
-              <Input
+              <TextField
                 testID="file-filter"
                 placeholder="筛选文件"
-                class={field}
+                variant="inline"
                 value={filter()}
                 onChange={(e) => filter.set(e.value)}
               />
             </View>
             <If when={loaded() && !show().length}>
-              <Text class={muted}>没有匹配的文件</Text>
+              <Text class={typography.muted}>没有匹配的文件</Text>
             </If>
             <Each of={show()} key={(f) => f.path}>
               {(f) => (
@@ -258,7 +244,7 @@ export function Files(p: { chat: Conversation }) {
                       else void view(f())
                     }}
                   >
-                    <Text class={body}>{(f().is_directory ? "▸  " : "") + f().name}</Text>
+                    <Text class={typography.body}>{(f().is_directory ? "▸  " : "") + f().name}</Text>
                     <Text class="truncate text-xs text-muted-foreground">{f().path}</Text>
                   </View>
                   <IconButton
@@ -413,7 +399,7 @@ export function SideChat(p: { chat: Conversation }) {
     <View class="gap-3">
       <PaneHeading label="侧聊" refresh={load} pending={io.pending()} error={io.error()} />
       <If when={!turns().length}>
-        <Text class={muted}>围绕本次对话追问，侧聊内容独立保存。</Text>
+        <Text class={typography.muted}>围绕本次对话追问，侧聊内容独立保存。</Text>
       </If>
       <Each of={turns()} key={(t) => t.id}>
         {(t) => (
@@ -422,7 +408,7 @@ export function SideChat(p: { chat: Conversation }) {
               <Text class="border-l-2 border-border pl-2 text-xs text-muted-foreground">{t().quote?.text}</Text>
             </If>
             <Text class="self-end rounded-xl bg-muted p-3 text-sm text-foreground">{t().message}</Text>
-            <Text class={body}>{t().answer || (t().status === "running" ? "正在生成…" : t().status)}</Text>
+            <Text class={typography.body}>{t().answer || (t().status === "running" ? "正在生成…" : t().status)}</Text>
           </View>
         )}
       </Each>
@@ -442,17 +428,17 @@ export function SideChat(p: { chat: Conversation }) {
             .map((m) => ({ value: m.id, label: m.content.slice(0, 42) })),
         ]}
       />
-      <Input
-        multiline
+      <TextField
+        variant="textarea"
         testID="side-question"
         placeholder="在侧聊中提问…"
         value={question()}
         disabled={io.pending() || writing()}
         onChange={(e) => question.set(e.value)}
-        class="h-20 rounded-xl border border-input p-3 text-sm text-foreground"
+        class="h-20"
       />
       <View class="flex-row items-center justify-between">
-        <Text class={muted}>{source()?.side_chat?.model?.model ?? ""}</Text>
+        <Text class={typography.muted}>{source()?.side_chat?.model?.model ?? ""}</Text>
         <Button
           id="side-send"
           label={writing() ? "停止" : "发送"}

@@ -1,11 +1,5 @@
-import { computed, signal, Text, View, token } from "nsh"
-import { Input } from "nsh/base"
-import { Icon } from "./Glyph"
-import { Segments } from "./Segments"
-import { SelectField } from "./SelectField"
-import { Button } from "./ui"
-import { focusRing } from "./theme"
-import { settingsField } from "./settingsStyle"
+import { Button, Checkbox, focusRing, Icon, Segments, SelectField, TextField } from "../lotus-kit"
+import { computed, signal, Text, View } from "nsh"
 import { workDeadlineStatus } from "../../src/lib/project-work/workDeadline"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import type { ProjectManifest } from "./ProjectService"
@@ -236,28 +230,13 @@ export function ProjectBoard(props: Props) {
           change={view.mode.set}
           disabled={props.disabled}
         />
-        <View
-          role="checkbox"
-          accessible
-          focusable
-          testID="work-cancelled"
-          accessibilityLabel="显示已取消"
-          accessibilityState={{ checked: criteria().includeCancelled }}
+        <Checkbox
+          id="work-cancelled"
+          label="显示已取消"
+          checked={criteria().includeCancelled}
           disabled={props.disabled}
-          focusVisibleStyle={focusRing()}
-          onPress={() => change({ includeCancelled: !criteria().includeCancelled })}
-          class="h-8 flex-row items-center rounded-lg gap-1.5 px-1 hover:bg-accent"
-        >
-          <View
-            class="size-4 items-center justify-center rounded border border-input"
-            style={{ backgroundColor: token(criteria().includeCancelled ? "primary" : "background") }}
-          >
-            <If when={criteria().includeCancelled}>
-              <Icon name="check" size={13} color={token("primary-foreground")} />
-            </If>
-          </View>
-          <Text class="text-sm text-foreground">显示已取消</Text>
-        </View>
+          onChange={(includeCancelled) => change({ includeCancelled })}
+        />
         <View
           role="button"
           accessible
@@ -301,11 +280,11 @@ export function ProjectBoard(props: Props) {
         </View>
         <View class={narrow() ? "flex-row gap-2" : "min-w-0 flex-[2] flex-row gap-2"}>
           <View class="min-w-0 flex-1">
-            <Input
+            <TextField
               testID="work-search"
               accessibilityLabel="搜索已加载工单"
               placeholder="搜索已加载工单"
-              class={settingsField + " h-9"}
+              class="h-9"
               value={view.search()}
               onChange={(e) => view.search.set(e.value)}
             />

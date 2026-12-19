@@ -1,3 +1,4 @@
+import { hint, Icon } from "../lotus-kit"
 import {
   batch,
   cleanup,
@@ -13,8 +14,6 @@ import {
   type ViewRef,
   type InputRef,
 } from "nsh"
-import { Icon } from "./Icons"
-import { hint } from "./ui"
 import { files, skills, insertCandidate, triggerAt, type Candidate } from "./ComposerCandidates"
 import type { Conversation } from "./conversation"
 import type { createDraftCompletion } from "./draftCompletion"

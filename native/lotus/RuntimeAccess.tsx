@@ -1,11 +1,10 @@
+import { Button, Card } from "../lotus-kit"
 import { cleanup, signal, View, Text, Clipboard, openUrl } from "nsh"
 import { CatalogDialog } from "./CatalogDialog"
 import { bool, post, same, type Action, type Field, type Values } from "./CatalogActions"
 import { get } from "./CatalogService"
 import { conflict, ensure, SettingError, unconfirmed } from "./ProviderAPI"
 import { isMaskedSecret } from "../../src/lib/maskedSettingsValue"
-import { settingsCard } from "./settingsStyle"
-import { Button } from "./ui"
 import { text } from "./preferences"
 
 const states = {
@@ -335,7 +334,7 @@ export function RuntimeAccess(props: {
     }
   }
   return (
-    <View class={settingsCard + " gap-3 p-4"}>
+    <Card>
       <View class="flex-row items-center gap-2">
         <Text class="flex-1 text-sm font-semibold text-foreground">访问与维护</Text>
         <Button
@@ -435,6 +434,6 @@ export function RuntimeAccess(props: {
           cancel={close}
         />
       </If>
-    </View>
+    </Card>
   )
 }

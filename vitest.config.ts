@@ -13,7 +13,7 @@ export default defineConfig({
     },
   },
   test: {
-    exclude: [...configDefaults.exclude, "e2e/**", "native/lotus/**"],
+    exclude: [...configDefaults.exclude, "e2e/**", "native/lotus/**", "native/lotus-gallery/**"],
     environment: "jsdom",
     environmentOptions: {
       jsdom: {

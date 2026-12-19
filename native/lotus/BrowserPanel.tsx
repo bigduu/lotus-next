@@ -1,13 +1,11 @@
+import { Button, Card, IconButton, Modal, PaneHeading, TextField, typography } from "../lotus-kit"
 import { cleanup, computed, Image, lifecycle, Scroll, signal, Text, View } from "nsh"
-import { Input } from "nsh/base"
 import { dialogSourceOrigin, limitPromptText } from "../../src/lib/browserDialog"
 import type { BrowserState, BrowserInput } from "../../src/services/browser/types"
 import { readBrowserProfileReport } from "../../src/services/browser/profileMode"
 import type { Conversation } from "./conversation"
-import { IconButton } from "./Icons"
-import { Button, Modal } from "./ui"
 import { request } from "./BambooSession"
-import { withPanel, PaneHeading, field, tile, body, muted, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
+import { withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
 
 function numberHeader(r: Response, name: string) {
   const value = r.headers.get(name)
@@ -262,9 +260,9 @@ export function BrowserPanel(p: { chat: Conversation }) {
         error={io.error() || frameError()}
       />
       <If when={!state()}>
-        <View class={tile}>
-          <Text class={body}>在 Bamboo 中打开此会话的浏览器</Text>
-          <Text class={muted}>独立模式使用隔离的账户。共享模式可使用其他会话的登录状态。</Text>
+        <Card variant="panel">
+          <Text class={typography.body}>在 Bamboo 中打开此会话的浏览器</Text>
+          <Text class={typography.muted}>独立模式使用隔离的账户。共享模式可使用其他会话的登录状态。</Text>
           <View class="flex-row gap-2">
             <Button
               id="browser-clean"
@@ -275,7 +273,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
             />
             <Button id="browser-shared" label="共享账户" disabled={io.pending()} onPress={() => shared.set(true)} />
           </View>
-        </View>
+        </Card>
         <If when={shared()}>
           <Modal
             title="使用共享浏览器账户？"
@@ -364,9 +362,9 @@ export function BrowserPanel(p: { chat: Conversation }) {
             icon="refresh"
             onPress={() => act("history", { direction: "reload" })}
           />
-          <Input
+          <TextField
             testID="browser-url"
-            class={field}
+            variant="inline"
             accessibilityLabel="地址"
             value={address()}
             onChange={(e) => {
@@ -404,9 +402,9 @@ export function BrowserPanel(p: { chat: Conversation }) {
           </View>
         </View>
         <View class="flex-row items-center gap-1">
-          <Input
+          <TextField
             testID="browser-type"
-            class={field}
+            variant="inline"
             placeholder="输入到选中的网页控件"
             value={typing()}
             onChange={(e) => typing.set(e.value)}
@@ -443,14 +441,14 @@ export function BrowserPanel(p: { chat: Conversation }) {
               onPress={() => void refresh()}
             />
             <If when={!!dialog()?.message_truncated}>
-              <Text class={muted}>网页提示过长，当前仅显示部分内容。</Text>
+              <Text class={typography.muted}>网页提示过长，当前仅显示部分内容。</Text>
             </If>
             <If when={dialog()?.type === "prompt"}>
-              <Input
+              <TextField
                 testID="browser-dialog-input"
-                multiline
+                variant="textarea"
                 disabled={io.pending()}
-                class="h-20 rounded-lg border border-input p-2 text-foreground"
+                class="h-20 p-2"
                 value={prompt()?.value ?? dialog()?.default_value ?? ""}
                 onChange={(e) => {
                   const d = dialog()
@@ -458,7 +456,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
                 }}
               />
               <If when={!!dialog()?.default_value_truncated}>
-                <Text class={muted}>仅显示前 4096 个字符。不修改即可保留完整原值。</Text>
+                <Text class={typography.muted}>仅显示前 4096 个字符。不修改即可保留完整原值。</Text>
               </If>
             </If>
           </Modal>

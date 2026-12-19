@@ -1,6 +1,6 @@
+import { Button, Modal } from "../lotus-kit"
 import { request } from "./BambooSession"
 import { cleanup, effect, Image, signal, Text, View, windowSize, type JSX } from "nsh"
-import { Modal, Button } from "./ui"
 import { loadReasoning } from "./ConversationHistory"
 import type { Connection } from "./BambooSession"
 import type { ToolActivity, TranscriptRow } from "./messageProjection"

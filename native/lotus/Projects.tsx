@@ -1,11 +1,7 @@
+import { Button, Card, Icon, IconButton, SelectField, TextField } from "../lotus-kit"
 import { SupervisorDirectory } from "./SupervisorDirectory"
 import { ProjectRoots } from "./ProjectRoots"
 import { Scroll, Text, View, signal, computed, cleanup, untracked, windowSize } from "nsh"
-import { Input } from "nsh/base"
-import { Icon, IconButton } from "./Icons"
-import { SelectField } from "./SelectField"
-import { Button } from "./ui"
-import { settingsCard, settingsField } from "./settingsStyle"
 import { text } from "./preferences"
 import { ProjectDialog, type ProjectPrompt } from "./ProjectDialog"
 import { ProjectWork } from "./ProjectWork"
@@ -52,7 +48,6 @@ const resources: Record<string, string> = {
   artifacts: "产物",
   state: "状态",
 }
-const card = settingsCard + " gap-3 p-4"
 const muted = "text-sm text-muted-foreground"
 export function Projects(props: { chat: ProjectHost }) {
   return (
@@ -322,11 +317,10 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
       <View class={desktop() ? "min-h-0 flex-1 flex-row" : "min-h-0 flex-1"}>
         <If when={admitted() && desktop()}>
           <View class="w-[244px] gap-3 border-r border-border bg-sidebar px-3 py-4">
-            <Input
+            <TextField
               testID="project-query"
               accessibilityLabel="搜索项目"
               placeholder="搜索项目或路径"
-              class={settingsField}
               value={filter()}
               onChange={(e) => filter.set(e.value)}
             />
@@ -424,7 +418,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
               <If when={ownerTab()}>
                 <View class="gap-3">
                   <Text class="text-2xl font-semibold text-foreground">Supervisor</Text>
-                  <View class={card}>
+                  <Card>
                     <Text class={muted}>在专属会话中协调跨项目工作。首次打开会创建 Supervisor 会话。</Text>
                     <Button
                       id="supervisor-open"
@@ -433,7 +427,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                       disabled={sessionBusy()}
                       onPress={() => manager()}
                     />
-                  </View>
+                  </Card>
                   <SupervisorDirectory
                     base={base}
                     projects={projects()}
@@ -531,12 +525,11 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                 <If when={tab() === "sessions"}>
                   <View class={desktop() ? "flex-row items-center gap-3" : "gap-2"}>
                     <View class={desktop() ? "min-w-0 flex-1" : ""}>
-                      <Input
+                      <TextField
                         testID="project-session-search"
                         accessibilityLabel="搜索已加载会话"
                         placeholder="搜索已加载会话"
                         value={query()}
-                        class={settingsField}
                         onChange={(e) => query.set(e.value)}
                       />
                     </View>
@@ -557,7 +550,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                       />
                     </If>
                   </View>
-                  <View class={settingsCard + " p-2"}>
+                  <Card gap={0} padding={2}>
                     <Each of={shown()} key={(s) => s.id}>
                       {(s) => (
                         <View
@@ -601,10 +594,10 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                         onPress={() => void task(() => fetchSessions(api, id(), true))}
                       />
                     </If>
-                  </View>
+                  </Card>
                 </If>
                 <If when={tab() === "folders"}>
-                  <View class={card}>
+                  <Card>
                     <View class="flex-row items-center gap-2">
                       <Text class="flex-1 text-base font-medium text-foreground">项目工作区</Text>
                       <If when={active()}>
@@ -651,10 +644,10 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                         </View>
                       )}
                     </Each>
-                  </View>
+                  </Card>
                 </If>
                 <If when={tab() === "trees" && !!inventory()}>
-                  <View class={card}>
+                  <Card>
                     <View class="flex-row flex-wrap items-center gap-2">
                       <Text class="flex-1 text-base font-medium text-foreground">Git 工作树</Text>
                       <If when={active()}>
@@ -742,10 +735,10 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                         </View>
                       )}
                     </Each>
-                  </View>
+                  </Card>
                 </If>
                 <If when={tab() === "resources" && !!data()}>
-                  <View class={card}>
+                  <Card>
                     <Text class="text-base font-medium text-foreground">共享资源</Text>
                     <Each of={data()?.resources ?? []} key={(r) => r.kind}>
                       {(r) => (
@@ -755,7 +748,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                         </View>
                       )}
                     </Each>
-                  </View>
+                  </Card>
                 </If>
                 <If when={tab() === "work"}>
                   <Each of={[id() + ":" + epoch()]} key={(key) => key}>

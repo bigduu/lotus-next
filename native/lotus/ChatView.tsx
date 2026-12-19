@@ -1,3 +1,4 @@
+import { Button, Markdown } from "../lotus-kit"
 import { text as localized } from "./preferences"
 import { MessageActions, ResumeTurn } from "./MessageActions"
 import {
@@ -14,11 +15,9 @@ import {
   type ScrollRef,
   type ViewRef,
 } from "nsh"
-import { TextView, type TextViewCodeBlock } from "nsh/base"
 import type { TranscriptRow } from "./messageProjection"
 import type { Conversation } from "./conversation"
 import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
-import { Button } from "./ui"
 import type { Connection } from "./BambooSession"
 import { ConversationActions } from "./ConversationActions"
 
@@ -45,31 +44,6 @@ export function nextPrefix(source: string, start: number): number {
     }
   }
   return source.length
-}
-
-function FencedCode(props: { block: TextViewCodeBlock }) {
-  return (
-    <View
-      class="w-full min-w-0 gap-1 rounded-xl border border-border p-1.5"
-      style={{ backgroundColor: token("sidebar") }}
-    >
-      <If when={Boolean(props.block.language)}>
-        <Text class="h-5 px-1 font-mono text-xs text-muted-foreground">{props.block.language}</Text>
-      </If>
-      <TextView
-        class="w-full min-w-0"
-        selectable
-        codeBlockLanguageLabel={false}
-        document={{ blocks: [{ ...props.block, type: "codeBlock", wrap: false }] }}
-        classes={{ codeBlock: "rounded-md border border-border bg-background", codeBlockCode: "font-mono text-sm" }}
-        styles={{
-          codeBlock: { backgroundColor: token("background"), padding: 0 },
-          codeBlockCode: { paddingHorizontal: 12, paddingVertical: 10 },
-        }}
-        codeBlockActions={[{ id: "copy", label: "复制代码" }]}
-      />
-    </View>
-  )
 }
 
 function AssistantText(props: { content: string; live: boolean; id: string }) {
@@ -107,28 +81,13 @@ function AssistantText(props: { content: string; live: boolean; id: string }) {
   })
   cleanup(cancel)
   return (
-    <TextView
-      testID={"assistant-" + props.id}
-      class="w-full min-w-0"
-      selectable
-      markdown={visible()}
-      options={{ streaming: props.live, html: false, images: false }}
-      links="report"
-      onLinkPress={(e) => {
-        if (/^(?:https?:\/\/|mailto:)/i.test(e.url)) void openUrl(e.url).catch(() => {})
+    <Markdown
+      id={"assistant-" + props.id}
+      content={visible()}
+      streaming={props.live}
+      onLink={(url) => {
+        if (/^(?:https?:\/\/|mailto:)/i.test(url)) void openUrl(url).catch(() => {})
       }}
-      classes={{
-        paragraph: "text-base text-foreground",
-        heading: "font-semibold text-foreground",
-        heading1: "text-2xl",
-        heading2: "text-xl",
-        heading3: "text-lg",
-        code: "rounded bg-muted font-mono text-sm",
-        codeBlock: "rounded-xl border border-border bg-card",
-        codeBlockCode: "font-mono text-sm",
-        blockquote: "border-l-2 border-border pl-3 text-muted-foreground",
-      }}
-      renderCodeBlock={(block) => <FencedCode block={block} />}
     />
   )
 }

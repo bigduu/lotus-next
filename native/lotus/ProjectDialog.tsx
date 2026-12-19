@@ -1,9 +1,6 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { bindDraftWorktree, checkRoot } from "./ProjectRoots"
 import { Scroll, Text, View, signal } from "nsh"
-import { Input } from "nsh/base"
-import { SelectField } from "./SelectField"
-import { Button, Modal } from "./ui"
-import { settingsField } from "./settingsStyle"
 import {
   hostPath,
   projectError,
@@ -254,24 +251,22 @@ export function ProjectDialog(props: {
                     <Text class="text-xs text-muted-foreground">
                       {type === "bind" ? "工作区标签（可选）" : type === "tree" ? "工作树名称" : "项目名称"}
                     </Text>
-                    <Input
+                    <TextField
                       testID="project-name"
                       accessibilityLabel="名称"
                       placeholder={type === "tree" ? "feature-name" : "名称"}
                       value={name()}
                       readonly={busy()}
-                      class={settingsField}
                       onChange={(e) => name.set(e.value)}
                     />
                   </If>
                   <If when={type === "tree"}>
-                    <Input
+                    <TextField
                       testID="tree-branch"
                       accessibilityLabel="分支"
                       placeholder="新分支"
                       value={branch()}
                       readonly={busy()}
-                      class={settingsField}
                       onChange={(e) => branch.set(e.value)}
                     />
                   </If>
@@ -281,13 +276,12 @@ export function ProjectDialog(props: {
                     </Text>
                     <View class="flex-row items-center gap-2">
                       <View class="min-w-0 flex-1">
-                        <Input
+                        <TextField
                           testID="project-path"
                           accessibilityLabel="目录路径"
                           placeholder="/Users/you/project"
                           value={path()}
                           readonly={busy()}
-                          class={settingsField}
                           onChange={(e) => path.set(e.value)}
                         />
                       </View>
@@ -315,23 +309,22 @@ export function ProjectDialog(props: {
                       onChange={treeMode.set}
                     />
                   </If>
-                  <Input
+                  <TextField
                     testID="project-section"
                     accessibilityLabel="分组"
                     placeholder="分组（可选）"
                     value={section()}
                     readonly={busy()}
-                    class={settingsField}
                     onChange={(e) => section.set(e.value)}
                   />
-                  <Input
-                    multiline
+                  <TextField
+                    variant="textarea"
                     testID="project-description"
                     accessibilityLabel="项目说明"
                     placeholder="项目说明（可选）"
                     value={notes()}
                     readonly={busy()}
-                    class="h-20 rounded-xl border border-input p-3 text-sm text-foreground"
+                    class="h-20"
                     onChange={(e) => notes.set(e.value)}
                   />
                 </If>
