@@ -1195,3 +1195,23 @@ test("Sprint detail access loss clears the previously loaded board and actions",
   expect(app.count("id:ticket-ticket")).toBe(0)
   expect(app.count("id:work-sprints")).toBe(0)
 })
+
+for (const status of [403, 404])
+  test("optional session probe distinguishes lost access from a missing binding " + status, async () => {
+    const app = await start({ ...boardRoutes, [base + "sessions/root-1"]: { status } })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    await app.waitFor("id:ticket-ticket")
+    await app.press("id:ticket-ticket")
+    if (status === 403) {
+      await app.waitFor("id:work-error")
+      expect(app.count("text:执行记录")).toBe(0)
+      expect(app.count("id:work-pause")).toBe(0)
+      expect(app.count("id:work-sprints")).toBe(0)
+    } else {
+      await app.waitFor("id:work-pause")
+      expect(app.count("id:work-error")).toBe(0)
+    }
+    expect(app.requests().some((r) => r.url === base + "sessions/root-1")).toBe(true)
+    expect(app.count("id:work-bind")).toBe(0)
+  })

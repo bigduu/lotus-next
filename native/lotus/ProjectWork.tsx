@@ -201,7 +201,6 @@ export function ProjectWork(props: Props) {
       session.set(null)
       const result = await service.inspect(page()!, row()!)
       if (!alive) return
-      view.set(result)
       if (
         props.allowBind &&
         props.sessionId &&
@@ -212,10 +211,12 @@ export function ProjectWork(props: Props) {
         try {
           const s = await api.session(props.sessionId, p.id)
           if (alive) session.set(s)
-        } catch {
-          /* Another Project's session cannot be a binding target. */
+        } catch (e) {
+          // A missing or unrelated session only removes the bind action.
+          if (e instanceof Error && e.message === "forbidden") throw e
         }
       }
+      if (alive) view.set(result)
     })
   }
   function edit(cmd: Command) {
