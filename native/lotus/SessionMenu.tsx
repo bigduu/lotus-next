@@ -1,3 +1,6 @@
+import { originOf, type Origin } from "./SessionPlacement"
+import { PlacementDialog } from "./PlacementDialog"
+import { QuickTaskDialog } from "./QuickTaskDialog"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { Clipboard, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
@@ -50,6 +53,12 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const open = signal(false),
     editing = signal(false),
     name = signal("")
+  const placement = signal<{ origin: Origin; title: string; kind: "section" | "category" } | null>(null)
+  const quick = signal("")
+  const origin = () => originOf(c.base(), props.session)
+  const supported = () =>
+    !!origin() &&
+    (c as Conversation & { features?: () => string[] }).features?.().includes("sessions.project_category_list.v1")
   const pending = signal<{ kind: Operation; base: string; sid: string; title: string } | null>(null)
   const remove = () => pending()?.kind === "delete"
   const generate = () => pending()?.kind === "generate"
@@ -66,6 +75,12 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   })
   function choose(key: string) {
     if (locked()) return
+    if (key === "category" || key === "section") {
+      const selected = origin()
+      if (selected && (key === "category" ? supported() : selected.project))
+        placement.set({ origin: selected, title: title(), kind: key })
+    }
+    if (key === "quick" && supported()) quick.set(origin()?.project ?? "")
     if (key === "pin") void c.pin(id(), !props.session.pinned)
     if (key === "rename") {
       name.set(title())
@@ -113,7 +128,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
               id={"actions-" + id()}
               open={open()}
               setOpen={open.set}
-              width={134}
+              width={origin()?.project || supported() ? 174 : 134}
               align="center"
               trigger={
                 <View
@@ -136,6 +151,9 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                       action("pin", props.session.pinned ? "取消置顶" : "置顶", "pin"),
                       action("rename", "重命名", "edit"),
                       action("generate", "AI 生成标题", "stars"),
+                      ...(supported() ? [action("category", "移动到分类", "blocks")] : []),
+                      ...(origin()?.project ? [action("section", "移动到项目分组", "book")] : []),
+                      ...(origin()?.project && supported() ? [action("quick", "项目快速任务", "new")] : []),
                       action("copy", "复制会话 ID", "copy"),
                       action("clear", uiZhCn.conversation_clear_action, "refresh", true),
                       action("delete", "删除", "trash", true),
@@ -164,6 +182,18 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
               })
           }}
         />
+      </If>
+      <If when={!!placement()}>
+        <PlacementDialog
+          chat={c}
+          origin={placement()!.origin}
+          title={placement()!.title}
+          kind={placement()!.kind}
+          close={() => placement.set(null)}
+        />
+      </If>
+      <If when={!!quick()}>
+        <QuickTaskDialog chat={c} project={quick()} close={() => quick.set("")} />
       </If>
       <If when={Boolean(pending())}>
         <Modal
