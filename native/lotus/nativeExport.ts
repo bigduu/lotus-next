@@ -8,8 +8,8 @@ import { conversationPdf } from "./pdf"
 
 export function exportName(title: string, format: string) {
   const safe =
-    title
-      .replace(/[\\/:\x00-\x1f\x7f]/g, "-")
+    Array.from(title,c=>c.charCodeAt(0)<32||c.charCodeAt(0)===127?"-":c).join("")
+      .replace(/[\\/:]/g, "-")
       .replace(/^\.+/, "")
       .trim()
       .slice(0, 85) || "Lotus"

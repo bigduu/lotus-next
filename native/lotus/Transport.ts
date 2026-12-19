@@ -53,7 +53,7 @@ export async function signIn(origin: string, options: SignIn) {
   if (options.secret) {
     if (initial.policy !== "credential_required") throw Error("服务未启用访问验证，请清空凭据后重试")
     if (options.method === "device") {
-      if (initial.device_auth_enabled !== true || /[\x00-\x20\x7f]/.test(options.secret))
+      if (initial.device_auth_enabled !== true || !/^[!-~]+$/.test(options.secret))
         throw Error("请检查设备令牌与服务配置")
       auth = { Authorization: "Bearer " + options.secret }
     } else {

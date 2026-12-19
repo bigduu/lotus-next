@@ -9,6 +9,7 @@ import {
   applyMessageChannelControl,
   applyMessageChannelEvent,
   applyMessageHistory,
+  prependHistory,
   emptyMessageTranscript,
   messageTranscriptToUi,
   type MessageTranscriptState,
@@ -97,7 +98,7 @@ export function createConversation(auxiliary = false) {
     infoRead = 0,
     taskRead = 0,
     listRead = 0
-  let closeStream: (() => void) | undefined, settleTimer: ReturnType<typeof setTimeout> | undefined
+  let closeStream: ReturnType<typeof api.watchMessages> | undefined, settleTimer: ReturnType<typeof setTimeout> | undefined
   let defaultModel: PickerModelRef | undefined,
     defaultPermission: PermissionMode = "default",
     pickedModel = false,
@@ -166,7 +167,7 @@ export function createConversation(auxiliary = false) {
       const value = await api.history(target())
       if (valid(g) && seq === historyRead) {
         lines.update((state) => applyMessageHistory(state, value, revision))
-        truncated.set(value.truncated)
+        truncated.set(lines().window ? !!lines().window?.before : value.truncated)
       }
     } catch (e) {
       if (valid(g) && seq === historyRead) notice.set(messageOf(e))
@@ -233,6 +234,26 @@ export function createConversation(auxiliary = false) {
   function openPanel(value: "settings" | "session") {
     panel.set(panel() === value ? null : value)
     if (panel() === "session") inspect()
+  }
+  async function loadOlder() {
+    const cursor=lines().window?.before, g=generation
+    if(!cursor)return
+    const page=await api.history(target(),cursor)
+    if(!valid(g))return
+    lines.set(prependHistory(lines(),page,cursor))
+    truncated.set(!!lines().window?.before)
+  }
+  async function exportRows(){
+    const g=generation, ref=target()
+    let full=lines()
+    if (!ref.session || loading() || running())throw Error("等待会话加载完成或结束当前运行后再导出")
+    if(truncated()&&!full.window?.before)throw Error("无法导出不完整的会话")
+    while(full.window?.before) {
+      const cursor=full.window.before, previous=await api.history(ref,cursor)
+      if(!valid(g)||running())throw Error("会话已变化，未导出")
+      full=prependHistory(full,previous,cursor)
+    }
+    return messageTranscriptToUi(full)
   }
   function refreshCurrent() {
     if (selected() && !destroyed) {
@@ -626,6 +647,7 @@ export function createConversation(auxiliary = false) {
       skillIds.set([])
       prompt.set("")
       if (!oldSid) enter(receipt.session)
+      else closeStream?.resumeActivity()
       const g = generation
       void refreshHistory(g)
       // An accepted input is not authority to resume a whole session.
@@ -785,7 +807,7 @@ export function createConversation(auxiliary = false) {
       .catch(() => {})
   return {
     preferences,
-    refreshCurrent,
+    refreshCurrent, loadOlder, exportRows,
     reloadSettings,
     sideQuestion,
     command,

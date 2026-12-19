@@ -43,7 +43,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
       origin = c.base()
     matches.set([])
     message.set("")
-    if (!origin || !q || !c.features().includes("sessions.content_search.v1")) return
+    if (!origin || !q || !c.capabilities().includes("sessions.content_search.v1")) return
     if (Array.from(q).length > 256) {
       message.set("正文搜索最多支持 256 个字符")
       return
@@ -196,8 +196,8 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     exporting.set(true)
     try {
       c.notice.set("正在准备导出…")
-      if (c.truncated()) throw Error("请先加载完整的会话记录")
-      const ok = await saveTranscript(c.info()?.title || "Lotus", c.rows(), kind, same)
+      const rows=await c.exportRows()
+      const ok = await saveTranscript(c.info()?.title || "Lotus", rows, kind, same)
       if (same()) c.notice.set(ok ? "已导出对话" : "")
     } catch (e) {
       if (same()) c.notice.set(e instanceof Error ? e.message : "未能导出会话")

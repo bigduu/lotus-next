@@ -12,7 +12,7 @@ export function jsonBody(value: unknown, method = "POST"): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) }
 }
 export function safeId(value: string) {
-  if (!value || value === "." || value === ".." || /[\u0000-\u001f]/.test(value)) throw Error("无效的标识符")
+  if (!value || value === "." || value === ".." || Array.from(value).some(c=>c.charCodeAt(0)<32)) throw Error("无效的标识符")
   return encodeURIComponent(value)
 }
 export function requireRecord(condition: unknown): asserts condition {

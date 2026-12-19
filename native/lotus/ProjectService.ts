@@ -47,10 +47,10 @@ export type ProjectEvent =
   | { type: "archive" | "unarchive"; project: ProjectManifest }
   | { type: "bind" | "unbind"; project: ProjectManifest; path: string; label?: string }
 export function hostPath(path: unknown): path is string {
-  return typeof path === "string" && !/[\0\r\n]/.test(path) && /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path)
+  return typeof path === "string" && !path.includes("\0") && !/[\r\n]/.test(path) && /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path)
 }
 export const safeId = (id: unknown): id is string =>
-  typeof id === "string" && !!id.trim() && !/[\0\/\\]/.test(id) && id !== "." && id !== ".."
+  typeof id === "string" && !!id.trim() && !id.includes("\0") && !/[/\\]/.test(id) && id !== "." && id !== ".."
 export function ensure(ok: unknown): asserts ok {
   if (!ok) throw Error("invalid")
 }
@@ -267,7 +267,7 @@ export function projectClient(base: string, alive: () => boolean) {
         branch &&
         branch !== "HEAD" &&
         !branch.startsWith("-") &&
-        !/[\r\n\0]/.test(branch),
+        !branch.includes("\0") && !/[\r\n]/.test(branch),
     )
     await owner()
     const current = await manifest(p.id)
