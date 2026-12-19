@@ -1,6 +1,6 @@
 import { createSignal, onSettled, Show } from "solid-js"
 import { getBackendStorageScope, isApiError } from "@services/api"
-import { magpieHandoffService, type MagpieHandoff } from "@services/config/MagpieHandoffService"
+import { magpieBindingChanged, magpieHandoffService, type MagpieHandoff } from "@services/config/MagpieHandoffService"
 import { appStore } from "@shared/store/appStore/state"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 import { createUiText } from "../shell/uiText"
@@ -10,22 +10,25 @@ import { MagpieSetup } from "./MagpieSetup"
 
 const INTERVAL_MS = 5_000
 
-export function MagpieHandoffNotice(props: { visible: boolean }) {
+export function MagpieHandoffNotice(props: { visible: boolean; onReview: (value?: MagpieHandoff) => void }) {
   const text = createUiText()
   const scope = getBackendStorageScope()
   const [current, setCurrent] = createSignal<MagpieHandoff>()
   const [opened, setOpened] = createSignal<MagpieHandoff>()
   const [dismissed, setDismissed] = createSignal<string>()
   let controller: AbortController | undefined
+  let reconciled: MagpieHandoff | undefined
   let allowed = true
   let reviewButton: HTMLButtonElement | undefined
   const digest = () => {
     const value = current()
     return value?.available ? value.handoff_digest : value ? null : undefined
   }
-  const noticeKey = (value?: MagpieHandoff) => value?.available
-    ? value.reviewed ? undefined : value.handoff_digest
-    : value?.active_provider_instance_id ? `inactive:${value.active_provider_instance_id}` : undefined
+  const noticeKey = (value?: MagpieHandoff) => {
+    if (value?.follow_pending) return undefined
+    if (value?.available) return value.reviewed ? undefined : value.handoff_digest
+    return value?.active_provider_instance_id ? `inactive:${value.active_provider_instance_id}` : undefined
+  }
   const pending = () => {
     const value = current()
     const key = noticeKey(value)
@@ -43,12 +46,23 @@ export function MagpieHandoffNotice(props: { visible: boolean }) {
       if (request.signal.aborted || getBackendStorageScope() !== scope) return
       if (noticeKey(value) !== noticeKey(current())) setDismissed(undefined)
       setCurrent(value)
+      props.onReview(value)
+      if (magpieBindingChanged(reconciled, value)) {
+        try {
+          await refreshProviders(true)
+        } catch {
+          // Keep the last good snapshot and retry the read on the next poll.
+          return
+        }
+      }
+      reconciled = value
     } catch (failure) {
       if (request.signal.aborted || getBackendStorageScope() !== scope) return
       if (isApiError(failure) && [401, 403, 404].includes(failure.status)) {
         // Legacy or remote Hosts cannot read a local selection.
         allowed = false
         setCurrent(undefined)
+        props.onReview(undefined)
         setOpened(undefined)
       }
     } finally {
@@ -64,16 +78,20 @@ export function MagpieHandoffNotice(props: { visible: boolean }) {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", visible)
       controller?.abort()
+      props.onReview(undefined)
     }
   })
-  const refreshProviders = async (value: MagpieHandoff) => {
-    if (opened() === value) setDismissed(noticeKey(value))
-    void poll()
-    await providerStore.getState().loadProviderInstances()
+  const refreshProviders = async (background: boolean) => {
+    await providerStore.getState().loadProviderInstances(background)
     if (getBackendStorageScope() !== scope) return
     await providerStore.getState().loadCatalog()
     if (getBackendStorageScope() !== scope) return
     await appStore.getState().fetchModels()
+  }
+  const afterConfirmation = async (value: MagpieHandoff) => {
+    if (opened() === value) setDismissed(noticeKey(value))
+    await refreshProviders(false)
+    void poll()
   }
 
   return <>
@@ -98,7 +116,7 @@ export function MagpieHandoffNotice(props: { visible: boolean }) {
         }}>
         <ResponsiveDialogTitle class="sr-only">{text(opened()?.available === false ? "magpie_review_removal" : "magpie_review")}</ResponsiveDialogTitle>
         <Show when={opened()} keyed>
-          {(value) => <MagpieSetup initialReview={value} currentDigest={digest()} onChanged={() => refreshProviders(value)} />}
+          {(value) => <MagpieSetup initialReview={value} currentDigest={digest()} onChanged={() => afterConfirmation(value)} />}
         </Show>
       </ResponsiveDialogContent>
     </ResponsiveDialog>

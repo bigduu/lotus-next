@@ -1,8 +1,8 @@
 import { Button, Card, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
-import { cleanup, signal, Text, View } from "nsh"
+import { cleanup, effect, signal, Text, View } from "nsh"
 import {
-  createMagpieHandoff,
-  localMagpieOrigin,
+  magpieChatBinding,
+  magpieFollowStatus,
   MAGPIE_PROTOCOLS,
   magpieOutputCap,
   magpieProtocol,
@@ -12,7 +12,7 @@ import {
   type MagpieApply,
   type MagpieDisconnect,
 } from "../../src/services/config/magpieProtocol"
-import { sendRequest } from "./Transport"
+import { magpieService } from "./Magpie"
 import { ensure, loadSnapshot, SettingError, type Snapshot } from "./ProviderAPI"
 import { text } from "./preferences"
 
@@ -23,24 +23,6 @@ const labels: Record<MagpieProtocol, string> = {
   gemini: "Gemini GenerateContent",
 }
 type Decision = { apply: MagpieApply; model: string; description: string } | { disconnect: MagpieDisconnect }
-function service(base: string) {
-  async function request(path: string, init: RequestInit) {
-    ensure(localMagpieOrigin(base, true), text("magpie_not_available"))
-    const response = await sendRequest(base + "/api/v1" + path, init)
-    const status = response.status
-    ensure(![401, 403, 404].includes(status), text("magpie_not_available"))
-    ensure(![409, 412].includes(status), text("magpie_stale_review"))
-    if (init.method === "POST" && status >= 400 && status < 500)
-      throw new SettingError(text(path.endsWith("/disconnect") ? "magpie_not_removed" : "magpie_not_applied"))
-    ensure(response.ok, text(init.method === "POST" ? "magpie_apply_unconfirmed" : "magpie_review_failed"))
-    return response.json()
-  }
-  return createMagpieHandoff({
-    getOnce: (path, { signal }) => request(path, { signal, headers: { "Cache-Control": "no-store" } }),
-    postOnce: (path, body) =>
-      request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-  })
-}
 function message(receipt: MagpieReceipt) {
   switch (receipt.chat_binding) {
     case "bound":
@@ -58,11 +40,12 @@ function message(receipt: MagpieReceipt) {
 
 export function ProviderMagpie(props: {
   base: string
+  latest?: MagpieHandoff | null
   disabled: boolean
   apply: (action: (base: string, active: () => boolean) => Promise<Snapshot>) => Promise<void>
 }) {
   const base = props.base,
-    api = service(base)
+    api = magpieService(base)
   const reading = signal(false),
     review = signal<MagpieHandoff | null>(null),
     decision = signal<Decision | null>(null)
@@ -78,6 +61,18 @@ export function ProviderMagpie(props: {
   })
   const active = () => live && props.base === base
   const blocked = () => !active() || reading() || props.disabled
+  const followStatus = () => magpieFollowStatus(review())
+  let observed: MagpieHandoff | null | undefined
+  effect(() => {
+    const current = props.latest
+    if (observed === current) return
+    observed = current
+    if (blocked() || decision() || error() || (review() && !followStatus())) return
+    if (magpieFollowStatus(current)) {
+      review.set(current ?? null)
+      status.set("")
+    } else if (followStatus()) review.set(null)
+  })
   const selection = () => {
     const value = review()
     return value?.available ? value : null
@@ -117,6 +112,7 @@ export function ProviderMagpie(props: {
   function ready() {
     return (
       !blocked() &&
+      !followStatus() &&
       !!selection() &&
       !!protocol() &&
       (!translated() || translate()) &&
@@ -132,7 +128,7 @@ export function ProviderMagpie(props: {
       current.gateway,
       label(p),
       p === "anthropic" ? cap() + " tokens" : "",
-      chat() ? text("magpie_use_for_chat") : "保留当前默认聊天设置",
+      chat() ? text(current.follow_supported ? "magpie_follow_for_chat" : "magpie_use_for_chat") : "保留当前默认聊天设置",
     ]
       .filter(Boolean)
       .join("\n")
@@ -145,7 +141,7 @@ export function ProviderMagpie(props: {
         handoff_digest: current.handoff_digest,
         protocol: p,
         ...(p === "anthropic" ? { max_output_tokens: Number(cap()) } : {}),
-        use_for_chat: chat(),
+        ...magpieChatBinding(current, chat()),
         allow_translation: translated() && translate(),
       },
     })
@@ -233,6 +229,9 @@ export function ProviderMagpie(props: {
       <If when={!!error()}>
         <Text class="text-xs text-destructive">{error()}</Text>
       </If>
+      <If when={!!followStatus()}>
+        <Text class="text-sm text-foreground">{text(followStatus()!)}</Text>
+      </If>
       <If when={!!selection()}>
         <Text class="text-sm text-foreground">
           {text("magpie_selected_model").replace("{{v0}}", () => selection()?.model ?? "")}
@@ -240,6 +239,8 @@ export function ProviderMagpie(props: {
         <Text class="text-xs text-muted-foreground">
           {text("magpie_selected_gateway").replace("{{v0}}", selection()?.gateway ?? "")}
         </Text>
+      </If>
+      <If when={!!selection() && !followStatus()}>
         <Text class="text-sm text-foreground">{text("magpie_protocol")}</Text>
         <SelectField
           id="magpie-protocol"
@@ -275,11 +276,14 @@ export function ProviderMagpie(props: {
           compact
           leading
           id="magpie-chat"
-          label={text("magpie_use_for_chat")}
+          label={text(selection()?.follow_supported ? "magpie_follow_for_chat" : "magpie_use_for_chat")}
           value={chat()}
           disabled={blocked()}
           change={chat.set}
         />
+        <If when={!!selection()?.follow_supported && chat()}>
+          <Text class="text-xs text-muted-foreground">{text("magpie_follow_description")}</Text>
+        </If>
         <View class="flex-row">
           <Button
             id="magpie-apply"
@@ -294,7 +298,7 @@ export function ProviderMagpie(props: {
         <View class="flex-row">
           <Button
             id="magpie-disconnect"
-            label={text("magpie_disconnect")}
+            label={text(review()?.following ? "magpie_stop_following" : "magpie_disconnect")}
             disabled={blocked()}
             onPress={confirmDisconnect}
           />
@@ -302,7 +306,7 @@ export function ProviderMagpie(props: {
       </If>
       <If when={!!decision()}>
         <Modal
-          title={text(removing() ? "magpie_disconnect" : "magpie_setup")}
+          title={text(removing() ? (review()?.following ? "magpie_stop_following" : "magpie_disconnect") : "magpie_setup")}
           description={explanation()}
           danger={removing()}
           action={text(removing() ? "magpie_confirm_disconnect" : "magpie_apply")}

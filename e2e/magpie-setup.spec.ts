@@ -2,15 +2,19 @@ import { expect, test, type Page } from "@playwright/test"
 import { installArtifactRuntime, standaloneScenario } from "./support/artifactRuntime.js"
 import { selectSettingsCategory } from "./support/settingsNavigation.js"
 
-async function openProviderSettings(page: Page) {
-  await page.goto(standaloneScenario.entryUrl)
-  const open = page.getByRole("button", { name: "System Settings", exact: true })
+async function sidebarAction(page: Page, name: string) {
+  const open = page.getByRole("button", { name, exact: true })
   await open.waitFor({ state: "attached" })
   const bounds = await open.boundingBox()
   if (!bounds || bounds.x < 0 || bounds.x + bounds.width > (page.viewportSize()?.width ?? Infinity)) {
     await page.getByRole("button", { name: "Menu", exact: true }).click()
   }
   await open.click()
+}
+
+async function openProviderSettings(page: Page) {
+  await page.goto(standaloneScenario.entryUrl)
+  await sidebarAction(page, "System Settings")
   const settings = page.getByRole("main", { name: "System Settings", exact: true })
   await selectSettingsCategory(settings, "providers", "Provider")
   return settings
@@ -155,6 +159,66 @@ test("home announces model selection and invalidates the review when Magpie chan
   await removal.getByRole("button", { name: "Confirm removal" }).click()
   await expect(removal.getByText("Magpie is no longer the default for new chats.")).toBeVisible()
   expect(removals).toBe(1)
+})
+
+test("a Host-followed change updates settings and a fresh chat without another approval or write", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+  })
+  await installArtifactRuntime(page, standaloneScenario, [], { bootstrapCapabilities: ["magpie.handoff.v1"] })
+  const previous = { provider: "magpie-old", model: "model-a" }
+  const next = { provider: "magpie-new", model: "model-b" }
+  const writes: string[] = []
+  const chats: unknown[] = []
+  let stage: "old" | "pending" | "new" = "old"
+  const current = () => stage === "new" ? next : previous
+  const poll = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await page.route("**/api/v1/bamboo/settings/provider-instances", (route) => route.fulfill({ json: {
+    default_provider_instance_id: previous.provider,
+    instances: (stage === "new" ? [previous, next] : [previous]).map(({ provider, model }) => ({
+      id: provider, type: "openai", label: "Magpie", enabled: true, config: { model },
+    })),
+    defaults: { chat: current() }, features: { provider_model_ref: true },
+  } }))
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff**", (route) => {
+    if (route.request().method() !== "GET") writes.push(route.request().url())
+    return route.fulfill({ json: {
+      available: true, model: stage === "old" ? previous.model : next.model,
+      gateway: "http://127.0.0.1:3425", native_protocols: ["chat"],
+      handoff_digest: (stage === "old" ? "a" : "b").repeat(64),
+      host_incarnation: "fixture-generation", provider_revision: stage === "new" ? 8 : 7,
+      follow_supported: true, following: true, follow_pending: stage === "pending", reviewed: stage !== "pending",
+      active_provider_instance_id: current().provider,
+    } })
+  })
+  await page.route("**/api/v1/chat", (route) => {
+    chats.push(route.request().postDataJSON())
+    return route.fulfill({ json: { session_id: "magpie-follow-session", status: "started" } })
+  })
+  const settings = await openProviderSettings(page)
+  const setup = settings.getByRole("region", { name: "Set up Magpie" })
+  await expect(setup.getByText("Model: model-a")).toBeVisible()
+  stage = "pending"
+  await poll()
+  await expect(setup.getByText(/checking the new Magpie selection/)).toBeVisible()
+  await expect(setup.getByRole("button", { name: "Apply Magpie setup" })).toHaveCount(0)
+  await expect(setup.getByRole("button", { name: /Stop following Magpie/ })).toBeVisible()
+  await settings.getByRole("button", { name: "Back to chat", exact: true }).click()
+  // The restored session keeps its own explicit model.
+  await expect(page.getByTestId("model-effort-picker")).toContainText("fixture-model")
+  await sidebarAction(page, "New Session")
+  await expect(page.getByTestId("model-effort-picker")).toContainText("model-a")
+  await expect(page.getByRole("button", { name: "Review Magpie selection" })).toHaveCount(0)
+  stage = "new"
+  await poll()
+  await expect(page.getByTestId("model-effort-picker")).toContainText("model-b")
+  await expect(page.getByRole("button", { name: "Review Magpie selection" })).toHaveCount(0)
+  await page.getByRole("textbox", { name: "Messages", exact: true }).fill("Use the new default")
+  await page.getByRole("button", { name: "Send message", exact: true }).click()
+  await expect.poll(() => chats.length).toBe(1)
+  expect(chats[0]).toMatchObject({ model: next.model, model_ref: next })
+  expect(writes).toEqual([])
 })
 
 test("a committed home review refreshes the provider store after the dialog closes", async ({ page }) => {

@@ -15,6 +15,7 @@ async function start(
   initialMode = "default",
   ultra = false,
   failReadback = false,
+  magpie?: { model: string },
 ) {
   let mode = initialMode,
     revision = 1
@@ -36,8 +37,17 @@ async function start(
           models: ["alpha", "beta"].map((model) => ({ reference: { provider: "local", model } })),
         },
       },
+      [api + "bamboo/settings/magpie/handoff"]: () => ({
+        body: {
+          host_incarnation: "fixture", provider_revision: magpie?.model === "alpha" ? 1 : 2,
+          available: true, gateway: "http://127.0.0.1:18400", native_protocols: ["chat"],
+          model: magpie?.model, handoff_digest: (magpie?.model === "alpha" ? "a" : "b").repeat(64),
+          follow_supported: true, following: true, reviewed: true, active_provider_instance_id: "local",
+        },
+      }),
       [api + "bootstrap"]: {
         body: {
+          capabilities: magpie ? ["magpie.handoff.v1"] : [],
           schema_version: 1,
           api: { canonical_base_path: "/api/v1" },
           server: { product: "bamboo" },
@@ -61,7 +71,7 @@ async function start(
               config: { runtime_models: ["alpha", "beta"] },
             },
           ],
-          defaults: { chat: { provider: "local", model } },
+          defaults: { chat: { provider: "local", model: magpie?.model ?? model } },
           features: { chat_ultra_by_default: ultra },
         },
       }),
@@ -189,6 +199,22 @@ for (const hasDraft of [false, true])
     ).toBe(true)
     expect(app.value("id:message-input")).toBe(hasDraft ? "保留当前模型和权限" : "")
   })
+
+test("Magpie refreshes a clean provider form and new chat from the confirmed Host binding without writing", async () => {
+  const magpie = { model: "alpha" }
+  const app = await start(1180, true, false, "default", false, false, magpie)
+  await app.press("id:show-settings")
+  await app.press("id:tab-providers")
+  await app.waitFor("id:magpie-disconnect")
+  expect(app.shows("id:magpie-apply")).toBe(false)
+  magpie.model = "beta"
+  await app.waitFor("text:模型：beta", { timeout: 12000 })
+  await app.waitFor("text:beta")
+  await app.press("id:settings-back")
+  await app.waitFor("text:按需确认")
+  expect(app.texts().join("").includes("beta")).toBe(true)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+}, 25000)
 
 test("draft prediction is opt-in, ignores slash commands, and only inserts a suggestion on demand", async () => {
   const app = await start()

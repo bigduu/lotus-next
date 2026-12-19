@@ -12,7 +12,7 @@ import {
   Toggle,
 } from "../lotus-kit"
 import { ProviderMagpie } from "./ProviderMagpie"
-import { localMagpieOrigin } from "../../src/services/config/magpieProtocol"
+import { localMagpieOrigin, magpieBindingChanged, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { ProviderForm } from "./ProviderForm"
 import { removeProvider } from "./ProviderOperations"
 import { cleanup, effect, signal, Text, View, type JSX } from "nsh"
@@ -46,6 +46,7 @@ import {
 
 type Props = {
   magpie?: boolean
+  magpieReview?: MagpieHandoff | null
   tab: string
   base: string
   onSaved: (provider?: Snapshot) => void
@@ -266,6 +267,14 @@ function Providers(props: Props) {
   const toggle = signal<Instance | null>(null)
   const renaming = signal<Instance | null>(null)
   const title = signal("")
+  let lastReview = props.magpieReview
+  effect(() => {
+    const next = props.magpieReview
+    const changed = next && magpieBindingChanged(lastReview ?? undefined, next)
+    lastReview = next
+    if (changed && !form.busy() && !form.dirty() && !editing() && !renaming() && !removing() && !toggle())
+      form.reload()
+  })
   function closeName() {
     if (form.busy()) return
     renaming.set(null)
@@ -295,7 +304,8 @@ function Providers(props: Props) {
           />
         </View>
         <If when={props.magpie === true && localMagpieOrigin(props.base, true)}>
-          <ProviderMagpie base={props.base} disabled={form.busy() || form.dirty() || !!editing()} apply={form.apply} />
+          <ProviderMagpie base={props.base} latest={props.magpieReview}
+            disabled={form.busy() || form.dirty() || !!editing()} apply={form.apply} />
         </If>
         <Card horizontal>
           <If when={!form.current().instances.length}>

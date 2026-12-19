@@ -557,6 +557,52 @@ test("Magpie can disconnect an old binding even without a current selection", as
   })
 })
 
+test("Magpie follows only after the default is confirmed on a capable Host", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: { ...reviewed, follow_supported: true, following: false } },
+    ["POST " + handoff + "/apply"]: { body: { revision: 43, provider_instance_id: "local", chat_binding: "bound" } },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-chat")
+  await app.press("id:magpie-chat")
+  expect(app.texts().join("").includes("已有会话保留原模型")).toBe(true)
+  await app.press("id:magpie-apply")
+  await app.waitFor("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  const posts = app.requests().filter((r) => r.method === "POST")
+  expect(posts.length).toBe(1)
+  expect(JSON.parse(posts[0].body!)).toEqual({
+    host_incarnation: reviewed.host_incarnation,
+    expected_revision: 42,
+    handoff_digest: reviewed.handoff_digest,
+    protocol: "responses",
+    use_for_chat: true,
+    follow_model: true,
+    allow_translation: false,
+  })
+})
+
+test("a pending Magpie switch has no second apply and still permits stopping", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: {
+      body: { ...reviewed, active_provider_instance_id: "local", follow_supported: true, following: true, follow_pending: true },
+    },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-disconnect")
+  expect(app.shows("id:magpie-apply")).toBe(false)
+  expect(app.texts().join("").includes("正在检查 Magpie")).toBe(true)
+  await app.press("id:magpie-disconnect")
+  await app.waitFor("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
 test("Magpie revision conflicts consume the approval without retrying or showing diagnostics", async () => {
   const app = await fixture("providers", {
     [providers]: { body: payload },
