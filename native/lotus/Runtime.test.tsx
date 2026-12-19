@@ -562,3 +562,117 @@ test("uncertain import receipts are queried by operation id without submitting t
   expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(1)
   expect(app.texts().join().includes("never-render")).toBe(false)
 })
+
+const fabricPath = base + "bamboo/config/sections/cluster-fabric"
+const settingsPath = base + "bamboo/settings/"
+const localNode = {
+  id: "local-1",
+  label: "本机测试",
+  placement: { type: "local" },
+  trust_level: "untrusted",
+  enabled: true,
+  deploy: { auto_recover: false },
+}
+test("cluster member edit and deletion carry the latest fabric revision and preserve nodes", async () => {
+  let rev = 2,
+    clusters = [{ name: "design", description: "原说明", node_ids: ["local-1"] }]
+  const app = await openTab("clusters", {
+    [fabricPath]: () => ({ body: { revision: rev, data: { nodes: [localNode], clusters } } }),
+    ["PUT " + settingsPath + "clusters/design"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body).toEqual({ name: "design", description: "原说明", node_ids: [], expected_revision: 2 })
+      clusters[0].node_ids = []
+      return { body: { revision: ++rev } }
+    },
+    ["DELETE " + settingsPath + "clusters/design?expected_revision=3"]: () => {
+      clusters = []
+      return { body: { revision: ++rev } }
+    },
+  })
+  await app.waitFor("id:runtime-edit-cluster:design")
+  await app.press("id:runtime-edit-cluster:design")
+  await app.press("id:catalog-field-member-0")
+  await app.press("text:关闭")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  await app.press("id:runtime-delete-cluster:design")
+  await app.press("id:confirm")
+  await app.waitUntil(() => rev === 4 && !app.shows("text:design"))
+  expect(app.shows("text:本机测试")).toBe(true)
+})
+test("local node lifecycle uses the revision query for preflight and deletion", async () => {
+  let rev = 1,
+    nodes: (typeof localNode)[] = []
+  const app = await openTab("clusters", {
+    [fabricPath]: () => ({ body: { revision: rev, data: { nodes } } }),
+    ["POST " + settingsPath + "nodes"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body.credential_changes).toEqual({
+        password: { action: "clear" },
+        private_key: { action: "clear" },
+        passphrase: { action: "clear" },
+      })
+      expect(body.expected_revision).toBe(1)
+      nodes = [localNode]
+      return { body: { revision: ++rev, node_id: localNode.id } }
+    },
+    ["POST " + settingsPath + "nodes/local-1/test?expected_revision=2"]: () => ({
+      body: { id: localNode.id, ok: true, revision: ++rev },
+    }),
+    ["DELETE " + settingsPath + "nodes/local-1?expected_revision=3"]: () => {
+      nodes = []
+      return { body: { node_id: localNode.id, revision: ++rev } }
+    },
+  })
+  await app.waitFor("id:runtime-node-add")
+  await app.press("id:runtime-node-add")
+  await app.type("id:catalog-field-label", "本机测试")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  await app.press("id:runtime-test-local-1")
+  await app.press("id:confirm")
+  await app.waitUntil(() => rev === 3 && app.shows("text:更改已保存"))
+  await app.press("id:runtime-delete-local-1")
+  await app.press("id:confirm")
+  await app.waitUntil(() => rev === 4 && !app.shows("text:本机测试"))
+})
+test("SSH credential retention cannot silently follow a different target", async () => {
+  const app = await openTab("clusters", {
+    [fabricPath]: {
+      body: {
+        revision: 2,
+        data: {
+          nodes: [
+            {
+              ...localNode,
+              id: "ssh",
+              placement: {
+                type: "ssh",
+                host: "demo.example",
+                port: 22,
+                username: "user",
+                auth: { method: "password", password: "never-render" },
+              },
+            },
+          ],
+          credential_status: {
+            ssh: {
+              password: { state: "configured" },
+              private_key: { state: "missing" },
+              passphrase: { state: "missing" },
+            },
+          },
+        },
+      },
+    },
+  })
+  await app.waitFor("id:runtime-edit-ssh")
+  await app.press("id:runtime-edit-ssh")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  await app.type("id:catalog-field-host", "new.example")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
+})

@@ -1,3 +1,6 @@
+import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
+import { CatalogDialog } from "./CatalogDialog"
+import type { Values } from "./CatalogActions"
 import { RuntimeImport } from "./RuntimeImport"
 import { settingsCard, settingsField } from "./settingsStyle"
 import { Clipboard, Notifications, cleanup, computed, platform, signal, untracked, windowSize, Text, View } from "nsh"
@@ -21,7 +24,7 @@ const descriptions: Record<string, string> = {
   notifications: "选择 Bamboo 需要提醒你的事件。",
   system: "管理当前 Bamboo 的运行参数。",
   env: "变量值始终隐藏。替换后，后续启动的进程将使用新值。",
-  clusters: "查看运行节点及其所属的集群。",
+  clusters: "管理节点与集群。",
   "config-share": "选择要分享的配置。仅导出提供商设置和变量名，不包含地址、密钥或变量值。",
   metrics: "查看聊天及转发用量。会话列表最多显示 100 条。",
 }
@@ -125,14 +128,13 @@ function Toggle(props: {
   )
 }
 
-type DialogAction = "add" | "replace" | "remove" | "cluster" | "export" | "setting" | "number"
+type DialogAction = "add" | "replace" | "remove" | "export" | "setting" | "number"
 const dialogTitle = {
   setting: "确认修改",
   number: "修改运行参数",
   add: "添加环境变量",
   replace: "替换变量值",
   remove: "删除环境变量",
-  cluster: "创建集群",
   export: "复制分享码",
 }
 
@@ -161,18 +163,13 @@ function Remote(props: Props) {
     name = signal(""),
     value = signal(""),
     secret = signal(true),
-    node = signal(""),
+    command = signal<RuntimeCommand | null>(null),
     issue = signal("")
   const compact = () => windowSize().width < 850
   const options = computed(() => [
     { value: "", label: "全部分类" },
     ...Array.from(new Set(snapshot().rows.map((r) => r.kind))).map((kind) => ({ value: kind, label: kind })),
   ])
-  const nodes = computed(() =>
-    snapshot()
-      .rows.filter((r) => r.kind !== "集群")
-      .map((r) => ({ value: r.id, label: r.name })),
-  )
   const matching = computed(() =>
     snapshot().rows.filter(
       (r) =>
@@ -184,7 +181,7 @@ function Remote(props: Props) {
   const canEdit = () => snapshot().revision !== undefined && !busy()
   cleanup(() => {
     alive = false
-    if (dialog()) props.onDirty?.(false)
+    if (dialog() || command()) props.onDirty?.(false)
     value.set("")
   })
   function close() {
@@ -200,9 +197,8 @@ function Remote(props: Props) {
     name.set(row?.name || "")
     secret.set(row?.kind !== "普通变量")
     value.set(mode === "number" && row?.numeric != null ? String(row.numeric) : "")
-    node.set("")
     dialog.set(mode)
-    if (["number", "setting", "add", "replace", "cluster"].includes(mode)) props.onDirty?.(true)
+    if (["number", "setting", "add", "replace"].includes(mode)) props.onDirty?.(true)
   }
   async function run(write?: () => Promise<unknown>, verified?: (next: Snapshot) => boolean) {
     if (!alive || busy()) return
@@ -247,6 +243,25 @@ function Remote(props: Props) {
         if (write) props.onWriting?.(false)
       }
     }
+  }
+  async function submitCommand(values: Values) {
+    const task = command()
+    if (!task || busy() || !alive) return
+    let verify: (next: Snapshot) => boolean = () => false
+    await run(
+      async () => {
+        try {
+          verify = await task.apply(values)
+        } finally {
+          if (alive) {
+            command.set(null)
+            props.onDirty?.(false)
+          }
+        }
+      },
+      (next) => verify(next),
+    )
+    if (alive && failed()) snapshot.set({ rows: [] })
   }
   function range(next: string) {
     if (busy() || next === days()) return
@@ -304,12 +319,6 @@ function Remote(props: Props) {
         return "请填写不小于 " + minimum + " 的整数"
       if ((draft ? Number(draft) : null) === active()?.numeric) return "请修改当前值"
     }
-    if (dialog() === "cluster")
-      return !/^[a-zA-Z0-9_-]{1,64}$/.test(key)
-        ? "名称需使用字母、数字、下划线或连字符"
-        : snapshot().rows.some((r) => r.id === "cluster:" + key)
-          ? "集群名称已存在"
-          : ""
     if (dialog() === "remove" && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return "此变量名无法安全删除"
     if (dialog() === "add" && snapshot().rows.some((r) => r.name === key)) return "变量名已存在，请选择替换"
     if (dialog() === "add" || dialog() === "replace") {
@@ -347,11 +356,6 @@ function Remote(props: Props) {
         () => service.remove(rev, key),
         (s) => s.revision !== rev && !s.rows.some((r) => r.id === key),
       )
-    else if (dialog() === "cluster")
-      void run(
-        () => service.create(rev, key, node()),
-        (s) => s.revision !== rev && s.rows.some((r) => r.id === "cluster:" + key),
-      )
     else
       void run(
         () => service.variable(rev, key, value(), isSecret),
@@ -381,16 +385,6 @@ function Remote(props: Props) {
             onPress={() => edit("add")}
           />
         </If>
-        <If when={tab === "clusters"}>
-          <Button
-            id="runtime-create"
-            compact
-            variant="primary"
-            label="创建集群"
-            disabled={!canEdit()}
-            onPress={() => edit("cluster")}
-          />
-        </If>
         <If when={tab === "config-share"}>
           <Button
             id="runtime-copy"
@@ -402,6 +396,22 @@ function Remote(props: Props) {
           />
         </If>
       </View>
+      <If when={tab === "clusters"}>
+        <View class="flex-row flex-wrap gap-2">
+          <Each of={fabricCommands(base, snapshot())} key={(a) => a.id}>
+            {(a) => (
+              <Button
+                id={a().id === "new-cluster" ? "runtime-create" : "runtime-node-add"}
+                variant="primary"
+                label={a().title}
+                compact
+                disabled={!canEdit()}
+                onPress={() => command.set(a())}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
       <If when={tab === "config-share"}>
         <RuntimeImport
           base={base}
@@ -483,13 +493,28 @@ function Remote(props: Props) {
             <Text class="text-xs font-medium text-muted-foreground">{kind()}</Text>
             <Each of={visible().filter((r) => r.kind === kind())} key={(r) => r.id}>
               {(row) => (
-                <View class="flex-row items-center gap-2 py-1.5">
+                <View class={tab === "clusters" ? "gap-2 py-1.5" : "flex-row items-center gap-2 py-1.5"}>
                   <View class="min-w-0 flex-1 gap-1">
                     <Text class="text-sm font-medium text-foreground">{row().name}</Text>
                     <If when={row().detail}>
                       <Text class="text-xs text-muted-foreground">{row().detail}</Text>
                     </If>
                   </View>
+                  <If when={tab === "clusters"}>
+                    <View class="flex-row flex-wrap gap-2">
+                      <Each of={fabricCommands(base, snapshot(), row())} key={(a) => a.id}>
+                        {(a) => (
+                          <Button
+                            compact
+                            id={"runtime-" + a().id + "-" + row().id}
+                            label={a().title}
+                            disabled={!canEdit()}
+                            onPress={() => command.set(a())}
+                          />
+                        )}
+                      </Each>
+                    </View>
+                  </If>
                   <If when={row().id === "context" && tab === "system"}>
                     <SelectField
                       id="runtime-strategy"
@@ -551,6 +576,18 @@ function Remote(props: Props) {
           onPress={() => page.set(page() + 1)}
         />
       </If>
+      <If when={!!command()}>
+        <CatalogDialog
+          action={command()!}
+          busy={busy()}
+          dirty={(v) => props.onDirty?.(v)}
+          cancel={() => {
+            command.set(null)
+            props.onDirty?.(false)
+          }}
+          submit={submitCommand}
+        />
+      </If>
       <If when={dialog()}>
         <Modal
           title={dialogTitle[dialog()!]}
@@ -567,7 +604,7 @@ function Remote(props: Props) {
               </Text>
             </If>
             <If
-              when={dialog() === "add" || dialog() === "cluster"}
+              when={dialog() === "add"}
               else={
                 <If when={dialog() !== "export"}>
                   <Text class="text-sm text-foreground">
@@ -580,7 +617,7 @@ function Remote(props: Props) {
                 testID="runtime-name"
                 readonly={busy()}
                 accessibilityLabel="名称"
-                placeholder={dialog() === "add" ? "变量名，例如 APP_MODE" : "集群名称"}
+                placeholder="变量名，例如 APP_MODE"
                 value={name()}
                 onChange={(e) => name.set(e.value)}
                 class={settingsField}
@@ -604,18 +641,6 @@ function Remote(props: Props) {
                 value={value()}
                 onChange={(e) => value.set(e.value)}
                 class={settingsField}
-              />
-            </If>
-            <If when={dialog() === "cluster" && !!nodes().length}>
-              <SelectField
-                id="runtime-node"
-                disabled={busy()}
-                label="初始节点"
-                placeholder="选择初始节点（可选）"
-                searchable
-                value={node()}
-                options={[{ value: "", label: "空集群" }, ...nodes()]}
-                onChange={(v) => node.set(v)}
               />
             </If>
             <If when={dialog() === "add"}>

@@ -1,3 +1,4 @@
+import { readFabric, type Fabric } from "./RuntimeFabric"
 import { sendRequest } from "./BambooSession"
 import type {
   ModelMetrics,
@@ -6,17 +7,6 @@ import type {
   UnifiedSummary,
   UnifiedTimelinePoint,
 } from "../../src/services/metrics/types"
-type FabricCluster = { name: string; node_ids?: string[] }
-type FabricNode = {
-  id: string
-  label: string
-  enabled: boolean
-  state?: { status: string }
-  placement: { type: string }
-  trust_level: string
-  deploy?: { auto_recover: boolean }
-}
-
 export const preferences = {
   enabled: "允许通知",
   on_clarification: "需要澄清",
@@ -74,6 +64,7 @@ export type Line = {
 export interface Snapshot {
   rows: Line[]
   revision?: number
+  fabric?: Fabric
   prefs?: Preferences
   context?: Context
   effectiveStrategy?: string
@@ -240,10 +231,11 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     }
   }
   async function clusters(): Promise<Snapshot> {
-    const { revision: rev, data } = await call<{
+    const { revision: rev, data: raw } = await call<{
       revision: number
-      data: { nodes: FabricNode[]; clusters?: FabricCluster[] }
+      data: Fabric
     }>(sections + "cluster-fabric")
+    const data = readFabric(raw)
     const rows = data.nodes.map(({ id, label, enabled, state, placement, trust_level, deploy }) => ({
       id,
       name: label || id,
@@ -260,12 +252,18 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     }))
     return {
       revision: revision(rev),
+      fabric: data,
       rows: [
-        ...(data.clusters || []).map(({ name, node_ids }) => ({
+        ...(data.clusters || []).map(({ name, node_ids, description }) => ({
           id: "cluster:" + name,
           name,
           kind: "集群",
-          detail: node_ids?.join("、") || "暂无节点",
+          detail: [
+            description,
+            node_ids?.map((id) => rows.find((row) => row.id === id)?.name ?? id).join("、") || "暂无节点",
+          ]
+            .filter(Boolean)
+            .join(" · "),
         })),
         ...rows,
       ],
@@ -518,9 +516,6 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw Error()
     await call(envPath + "/" + encodeURIComponent(name) + "?expected_revision=" + rev, "DELETE")
   }
-  async function create(rev: number, name: string, node: string) {
-    await call("bamboo/settings/clusters", "POST", { name, expected_revision: rev, node_ids: node ? [node] : [] })
-  }
   // Only project counts into the preview. Never display server origins or credential material.
   async function preview(share_string: string, expected?: string[]) {
     if (!share_string.startsWith("BAMBOO-SHARE:1:") || new TextEncoder().encode(share_string).length > 1048576)
@@ -570,5 +565,5 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     await preview(share_string, ids)
     return share_string
   }
-  return { load, limit, setting, variable, remove, create, exportShare }
+  return { load, limit, setting, variable, remove, exportShare }
 }
