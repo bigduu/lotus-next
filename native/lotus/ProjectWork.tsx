@@ -350,7 +350,7 @@ export function ProjectWork(props: Props) {
       </If>
       <If when={!!page() && legacyBoard(page()!, api.version())}>
         <Text testID="work-version" class={muted}>
-          Bamboo 2026.12.4 · 排序和优先级仅处理已加载工单。此版本不支持项目一键启动、会话绑定和验收授权。
+          Bamboo 2026.12.4 · 排序和优先级筛选仅适用于已加载的工单。可用操作取决于当前主机和工单权限。
         </Text>
       </If>
       <If when={!!notice()}>

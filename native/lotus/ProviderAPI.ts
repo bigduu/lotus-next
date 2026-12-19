@@ -1,5 +1,6 @@
 import { sendRequest } from "./BambooSession"
 import { text } from "./preferences"
+import { openAiProtocol, type OpenAiProtocol } from "../../src/lib/providerProtocol"
 import { ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
 
@@ -78,6 +79,7 @@ export type Instance = {
   enabled: boolean
   models: string[]
   configured: boolean
+  protocol: OpenAiProtocol | null
   fields: Record<string, string | string[]>
   hiddenOrigin: boolean
   visionSupport: Record<string, boolean | null>
@@ -208,11 +210,13 @@ export function parseSnapshot(raw: unknown): Snapshot {
         enabled: item.enabled,
         models: [...new Set(ids.map((v: string) => v.trim()))],
         ...instanceFields(cfg),
+        protocol: openAiProtocol(cfg.openai_wire_protocol),
         visionSupport,
         liteLLM,
         overridesConfigured: cfg.request_overrides != null,
       }
       originals.set(instance, {
+        openai_wire_protocol: cfg.openai_wire_protocol,
         model_capabilities: cfg.model_capabilities,
         litellm_wire_types: cfg.litellm_wire_types,
         request_overrides: cfg.request_overrides,

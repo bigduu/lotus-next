@@ -4,6 +4,7 @@ import { safeId } from "./ProjectService"
 
 export type RoomDraft = { text: string; ids: string[]; pending?: Post }
 export const draftKey = (room: Binding) => JSON.stringify([room.group_id, room.member.id])
+const content = (value: RoomDraft) => (value.text || value.ids.length || value.pending ? value : undefined)
 
 function validDraft(value: unknown): value is RoomDraft {
   const d = value as RoomDraft
@@ -84,7 +85,17 @@ export function discussionRecovery(origin: string, enabled: boolean) {
       if (!enabled) return
       const key = draftKey(room)
       slots.set(key, scope(room))
-      void drafts.put(scope(room), value.text || value.ids.length || value.pending ? value : undefined)
+      void drafts.retain([{ scope: scope(room), value: content(value) }])
+    },
+    async keep(local: Map<string, RoomDraft>) {
+      if (!enabled) return
+      const changes = []
+      for (const [key, draft] of local) {
+        const target = slots.get(key)
+        if (!target) return
+        changes.push({ scope: target, value: content(draft) })
+      }
+      return drafts.retain(changes)
     },
     read(room: Binding, value: number) {
       if (enabled) void markers.put(scope(room), value)

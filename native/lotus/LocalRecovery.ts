@@ -11,8 +11,7 @@ interface Saved<T> {
 export type RecoveryScope = Omit<Saved<never>, "at" | "value">
 const queues = new Map<string, Promise<void>>()
 
-// Keep read-modify-write operations ordered across mounted views. A failed
-// save must not leave an older draft eligible for recovery.
+// Keep read-modify-write operations ordered across mounted views.
 export function localRecords<T>(
   key: string,
   limit: number,
@@ -40,7 +39,7 @@ export function localRecords<T>(
       valid(entry.value)
     )
   }
-  async function transact<R>(op: (rows: Saved<T>[], now: number) => R): Promise<R | undefined> {
+  async function transact<R>(op: (rows: Saved<T>[], now: number) => R, preserve = false): Promise<R | undefined> {
     const next = (queues.get(key) ?? Promise.resolve())
       .then(async () => {
         const raw = await Storage.getItem(key)
@@ -57,13 +56,14 @@ export function localRecords<T>(
         const result = op(rows, now)
         const encoded = rows.length ? JSON.stringify(rows.slice(0, limit)) : null
         if (raw !== encoded) {
+          if (preserve && encoded && new TextEncoder().encode(encoded).length > maximumBytes) return undefined
           if (encoded && encoded.length <= maximumBytes) await Storage.setItem(key, encoded)
           else await Storage.removeItem(key)
         }
         return result
       })
       .catch(async () => {
-        await Storage.removeItem(key).catch(() => {})
+        if (!preserve) await Storage.removeItem(key).catch(() => {})
         return undefined
       })
     queues.set(
@@ -75,6 +75,21 @@ export function localRecords<T>(
   return {
     get: (scope: RecoveryScope) => transact((rows) => rows.find((row) => same(scope, row))?.value),
     list: (origin: string) => transact((rows) => rows.filter((row) => row.origin === origin)),
+    // An explicit save must fit in full without evicting another room or origin.
+    retain(changes: { scope: RecoveryScope; value?: T }[]) {
+      return transact((rows, now) => {
+        const next = rows.filter((row) => !changes.some(({ scope }) => same(scope, row)))
+        for (const { scope, value } of changes) {
+          if (value === undefined) continue
+          const entry = { ...scope, value, at: now }
+          if (!accepted(entry, now)) return "invalid" as const
+          next.unshift(entry)
+        }
+        if (next.length > limit) return "full" as const
+        rows.splice(0, rows.length, ...next)
+        return "saved" as const
+      }, true)
+    },
     async put(scope: RecoveryScope, value: T | undefined) {
       const at = Date.now()
       await transact((rows, now) => {

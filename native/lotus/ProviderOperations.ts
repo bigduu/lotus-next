@@ -1,4 +1,5 @@
 import { text } from "./preferences"
+import { openAiProtocol } from "../../src/lib/providerProtocol"
 import { isMaskedSecret } from "../../src/lib/maskedSettingsValue"
 import { ORDINARY_EFFORTS } from "./modelEffort"
 import {
@@ -41,6 +42,7 @@ export const blankProvider = (item?: Instance) => {
     liteLLM: item?.liteLLM,
     overrides: "",
     overrideMode: "keep",
+    protocol: item ? item.protocol : ("legacy" as const),
     responses: Array.isArray(fields.responses_only_models) ? fields.responses_only_models.join("\n") : "",
   }
 }
@@ -103,6 +105,7 @@ export function providerEdit(
   item: Instance | undefined,
   draft: ProviderDraft,
   operationId?: string,
+  protocolSupported = false,
 ) {
   const initial = blankProvider(item)
   const label = draft.label.trim() || kinds.find((k) => k.value === draft.type)?.label
@@ -194,12 +197,22 @@ export function providerEdit(
   field("vision_model", draft.vision || null)
   field("reasoning_effort", draft.effort || null)
   field("runtime_models", models, initial.models)
-  if (draft.type === "openai")
-    field(
-      "responses_only_models",
-      draft.responses.split(/[\s,]+/).filter(Boolean),
-      item?.fields.responses_only_models ?? [],
-    )
+  if (draft.type === "openai") {
+    const confirmed = protocolSupported && initial.protocol !== null
+    if (draft.protocol !== initial.protocol) {
+      ensure(
+        confirmed && draft.protocol && openAiProtocol(draft.protocol) === draft.protocol,
+        text("provider_protocol_unconfirmed"),
+      )
+      advanced("openai_wire_protocol", draft.protocol)
+    }
+    // A label edit must preserve the original rules byte-for-byte, even for an unknown protocol.
+    if (draft.responses !== initial.responses) {
+      ensure(confirmed || initial.protocol === "legacy", text("provider_protocol_unconfirmed"))
+      const patterns = draft.responses.split(/[\s,]+/).filter(Boolean)
+      if (item || patterns.length) field("responses_only_models", patterns, item?.fields.responses_only_models ?? [])
+    }
+  }
   // Headers can reference credentials too. Bind either replacement to
   // the confirmed endpoint even when the user kept the original URL.
   if (item && (key || draft.overrideMode === "replace")) {
@@ -257,8 +270,9 @@ export async function saveProvider(
   draft: ProviderDraft,
   operationId: string,
   active: () => boolean,
+  protocolSupported = false,
 ) {
-  const edit = providerEdit(state, item, draft, operationId)
+  const edit = providerEdit(state, item, draft, operationId, protocolSupported)
   let id = item?.id
   if (item) {
     ensure(state.instances.includes(item))
@@ -291,6 +305,10 @@ export async function saveProvider(
   ensure(!((draft.key.trim() && !found.configured) || (draft.clear && found.configured)), unconfirmed)
   for (const [name, value] of Object.entries(edit.config)) {
     if (["credential_change", "api_key"].includes(name)) continue
+    if (name === "openai_wire_protocol") {
+      ensure(found.protocol === value, unconfirmed)
+      continue
+    }
     if (name === "model_capabilities" && object(value)) {
       ensure(
         Object.entries(value).every(

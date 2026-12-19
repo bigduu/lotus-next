@@ -57,9 +57,6 @@ export function composerRecovery(input: RecoveryInput) {
     else blocked.clear()
     if (input.enabled()) void drafts.remove(origin, sid)
   }
-  function quarantine() {
-    if (input.draft()) blocked.add(key())
-  }
   function submit() {
     suppressed = true
     clearTimeout(timer)
@@ -128,5 +125,5 @@ export function composerRecovery(input: RecoveryInput) {
       flush()
     } else dirty = false
   }
-  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, quarantine }
+  return { recall, canRestore, choose, attach, leave, forget, submit, finish, flush, original }
 }

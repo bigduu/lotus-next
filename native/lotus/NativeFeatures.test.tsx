@@ -941,7 +941,14 @@ for (const [change, apply] of Object.entries(duringConfirmation))
     const checks = app.requests().slice(cursor)
     expect(checks.some((r) => r.url === orchestration)).toBe(true)
     expect(goalWrites(app)).toEqual([])
-    expect(app.value("id:message-input")).toBe("/goal resume")
+    if (change === "new birth") {
+      await app.waitFor("id:copy-detached")
+      expect(app.value("id:message-input")).toBe("")
+      expect(app.enabled("id:send")).toBe(false)
+      await app.press("id:drop-detached")
+      await app.waitUntil(() => !app.shows("id:copy-detached"))
+      expect(goalWrites(app)).toEqual([])
+    } else expect(app.value("id:message-input")).toBe("/goal resume")
   })
 
 const unavailable: Record<string, GoalChange> = {

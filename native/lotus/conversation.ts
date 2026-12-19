@@ -144,6 +144,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const info = signal<SessionSnapshot | null>(null),
     lines = signal<MessageTranscriptState>(emptyMessageTranscript())
   const rows = computed(() => messageTranscriptToUi(lines()))
+  const detachedDraft = signal("")
+  let activeBirth: string | undefined
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
     draftEffort = signal<OrdinaryEffort>("auto")
@@ -237,7 +239,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       old = drafts.get(key)
     drafts.set(key, {
       ...old,
-      birth: info()?.birth ?? old?.birth,
+      birth: info()?.birth ?? activeBirth ?? old?.birth,
       recall: recovery.recall(),
       text: draft(),
       reference: workReference(),
@@ -346,24 +348,22 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     try {
       const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
-      const currentBirth = info()?.birth
-      const previousBirth = currentBirth ?? drafts.get(draftKey())?.birth
-      if (value.birth && previousBirth && value.birth !== previousBirth) {
-        recovery.leave()
+      const previousBirth = info()?.birth ?? activeBirth ?? drafts.get(draftKey())?.birth
+      if (previousBirth && value.birth !== previousBirth) {
+        // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
+        // Preserve the old text outside the active composer until explicitly copied or dismissed.
+        const original = recovery.original()
+        const actionNotice = notice()
         drafts.delete(draftKey())
         batch(() => {
-          if (!currentBirth) draft.set("")
-          else recovery.quarantine()
-          recovery.recall.set(undefined)
-          workReference.set(undefined)
-          images.replace([])
-          prompt.set("")
-          skillIds.set([])
-          sideQuestion.set("")
-          sideIntent.set(undefined)
-          sideQuote.set("")
+          if (panel() === "session") panel.set(null)
+          enter(ref.session)
+          detachedDraft.set(original)
+          if (actionNotice) notice.set(actionNotice)
         })
+        return
       }
+      activeBirth = value.birth
       info.set(value)
       void recovery.attach()
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
@@ -483,7 +483,9 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     recovery.leave()
     clearStream()
     const g = ++generation
+    activeBirth = undefined
     batch(() => {
+      detachedDraft.set("")
       searchJump.set(null)
       browserRequest.set(null)
       workFocus.set("")
@@ -970,12 +972,13 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
     drafts.set(key, { text, ...options, birth: info()?.birth, signature: sig, id })
+    const sendingGeneration = generation
     recovery.submit()
     busy.set(true)
     notice.set("")
     try {
       const receipt = await api.submit(base(), oldSid || undefined, text, id, options)
-      if (destroyed) return
+      if (!valid(sendingGeneration)) return
       recovery.finish(true)
       drafts.delete(key)
       workReference.set(undefined)
@@ -999,7 +1002,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       void refreshList()
       if (sibling?.base() === base()) void sibling.refreshList()
     } catch (e) {
-      if (!destroyed) {
+      if (valid(sendingGeneration)) {
         recovery.finish(false)
         notice.set(messageOf(e))
       }
@@ -1213,6 +1216,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     localRecovery,
     recall: recovery.choose,
     canRestore: recovery.canRestore,
+    detachedDraft,
     startLocalChat,
     routingStale,
     invalidateRouting,

@@ -33,6 +33,9 @@ function Fixture() {
       >
         <Text>{c.workReference()?.title || "未引用工单"}</Text>
       </View>
+      <View testID="reload-session" onPress={c.refreshCurrent}>
+        <Text>{c.detachedDraft() ? "旧稿已隔离" : "刷新会话"}</Text>
+      </View>
       <View testID="owner" onPress={() => c.owner.update((value) => !value)}>
         <Text>{c.owner() ? "有管理权限" : "无管理权限"}</Text>
       </View>

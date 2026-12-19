@@ -39,7 +39,7 @@ function ConnectionSettings(props: {
   function setRemember(value: boolean) {
     touched = true
     remember.set(value)
-    if (remote() && c.base() === c.address()) {
+    if ((!value || remote()) && c.base() === c.address()) {
       void saveVerifiedOrigin(c.address(), c.base(), value).catch(() => {})
     }
   }
@@ -504,6 +504,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                 >
                   <If when={provider.includes(current())}>
                     <ProviderSettings
+                      capabilities={c.capabilities()}
                       reviewMagpie={reviewMagpie}
                       magpie={c.capabilities().includes("magpie.handoff.v1")}
                       tab={current()}

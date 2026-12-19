@@ -63,6 +63,10 @@ export function supervisorTickets(api: ProjectClient) {
     const snapshot = scope.overview.snapshot
     const rows: Summary[] = []
     let cursor: Cursor | null = null
+    // This unfiltered search includes archived tickets and steps. Count them
+    // until all pages are accounted for, even though steps are not displayed.
+    const overview = scope.overview.data
+    let remaining = "ticket_count" in overview ? overview.ticket_count : undefined
     let partial = false
     for (let index = 0; index < 10; index++) {
       const page: Envelope<Summary[]> = await api.call("tickets/search", "POST", {
@@ -86,13 +90,26 @@ export function supervisorTickets(api: ProjectClient) {
       )
       rows.push(...page.data)
       const next: Cursor | null = page.next_cursor
-      if (!complete(page)) partial = true
+      if (remaining !== undefined && remaining !== page.data.length + page.omitted_count) partial = true
+      remaining = page.omitted_count
       if (next === null) {
+        if (!complete(page)) partial = true
         cursor = null
         break
       }
+      // Bamboo's truncated flag means rows remain after this cursor. Only
+      // treat them as missing if the next page does not account for them.
+      if (
+        !["complete", "authoritative_scope"].includes(page.coverage) ||
+        !valid(page.index_seq) ||
+        page.index_seq < snapshot.seq ||
+        page.truncated !== true ||
+        !valid(page.omitted_count, 1)
+      )
+        partial = true
       ensure(
-        next.commit === snapshot.commit &&
+        next?.commit === snapshot.commit &&
+          typeof next.query_hash === "string" &&
           !!next.query_hash &&
           valid(next.offset, 1) &&
           next.offset === rows.length &&

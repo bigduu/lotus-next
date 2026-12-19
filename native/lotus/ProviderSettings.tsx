@@ -1,4 +1,5 @@
 import { nativeText } from "./locales/native"
+import { openAiProtocolCapability, protocolLabel } from "../../src/lib/providerProtocol"
 import {
   Button,
   Card,
@@ -47,6 +48,7 @@ import {
 } from "./ModelSettings"
 
 type Props = {
+  capabilities?: readonly string[]
   magpie?: boolean
   reviewMagpie?: boolean
   onModelReady?: () => void
@@ -277,6 +279,12 @@ function Role(props: {
 }
 
 function Providers(props: Props) {
+  const protocolSupported = () => props.capabilities?.includes(openAiProtocolCapability) === true
+  function protocolSummary(item: Instance) {
+    if (item.type !== "openai") return ""
+    if (protocolSupported() && item.protocol) return " · " + protocolLabel(item.protocol, text)
+    return item.protocol === "legacy" ? "" : " · " + text("provider_protocol_unknown")
+  }
   const supportsSetup = signal(false)
   const firstSetup = (snapshot: Snapshot) => supportsSetup() && !snapshot.routes.chat.model
   const form = editor(
@@ -351,9 +359,10 @@ function Providers(props: Props) {
               <View class="flex-row items-center gap-2 py-3">
                 <View class="min-w-0 flex-1 gap-1">
                   <Text class="truncate text-sm font-medium text-foreground">{item().label || item().type}</Text>
-                  <Text class="truncate text-xs text-muted-foreground">
+                  <Text testID={"instance-summary-" + item().id} class="truncate text-xs text-muted-foreground">
                     {({ openai: "OpenAI", anthropic: "Anthropic", gemini: "Gemini", bodhi: "Bodhi" }[item().type] ??
                       item().type) +
+                      protocolSummary(item()) +
                       " · " +
                       item().models.length +
                       nativeText(item().models.length === 1 ? "oneModelSuffix" : "modelSuffix") +
@@ -447,6 +456,7 @@ function Providers(props: Props) {
         </Card>
         <If when={!!editing()}>
           <ProviderForm
+            protocolSupported={protocolSupported()}
             base={props.base}
             state={form.current()}
             item={editing()?.item}

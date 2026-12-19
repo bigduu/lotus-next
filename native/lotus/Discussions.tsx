@@ -328,6 +328,46 @@ function Rooms(props: { chat: Host }) {
     if (id) c.select(id)
     c.panel.set(null)
   }
+  async function keepAndLeave() {
+    const id = leaving()
+    if (id === null) return
+    const result = await recovery.keep(drafts)
+    if (!valid() || leaving() !== id) return
+    if (result === "saved") {
+      if (id) c.select(id)
+      c.panel.set(null)
+      return
+    }
+    leaving.set(null)
+    error.set(
+      result === "invalid"
+        ? l(
+            "草稿未保存。请缩短超过 8,192 个字符的草稿，并检查提及的成员。",
+            "Drafts not saved. Shorten drafts over 8,192 characters and check mentions.",
+            "草稿未儲存。請縮短超過 8,192 個字元的草稿，並檢查提及的成員。",
+            "保存できませんでした。8,192 文字を超える下書きを短くし、メンションを確認してください。",
+            "Brouillons non enregistrés. Raccourcissez ceux de plus de 8 192 caractères et vérifiez les mentions.",
+            "ड्राफ़्ट सहेजे नहीं गए। 8,192 से ज़्यादा वर्ण वाले ड्राफ़्ट छोटे करें और उल्लेख जाँचें।",
+          )
+        : result === "full"
+          ? l(
+              "本机最多保留 16 份讨论草稿。请先发送或清空部分草稿。",
+              "This device can keep up to 16 discussion drafts. Send or clear some first.",
+              "本機最多保留 16 份討論草稿。請先送出或清空部分草稿。",
+              "この端末には下書きを 16 件まで保存できます。先にいくつか送信または消去してください。",
+              "Cet appareil peut garder 16 brouillons de discussion. Envoyez-en ou effacez-en quelques-uns.",
+              "इस डिवाइस पर चर्चा के 16 ड्राफ़्ट रख सकते हैं। पहले कुछ भेजें या हटाएँ।",
+            )
+          : l(
+              "无法保存全部草稿。请检查本机存储空间或复制内容后重试。",
+              "Could not save all drafts. Check device storage or copy your text and try again.",
+              "無法儲存全部草稿。請檢查本機儲存空間或複製內容後再試。",
+              "下書きをすべて保存できませんでした。空き容量を確認するか、内容をコピーして再試行してください。",
+              "Certains brouillons n’ont pas été enregistrés. Vérifiez le stockage ou copiez le texte et réessayez.",
+              "सभी ड्राफ़्ट सहेजे नहीं जा सके। स्टोरेज जाँचें या टेक्स्ट कॉपी करके फिर कोशिश करें।",
+            ),
+    )
+  }
   function jump(id: string, birth: string) {
     void run(async () => {
       await api.checkSession(id, birth)
@@ -870,8 +910,12 @@ function Rooms(props: { chat: Host }) {
             "ड्राफ़्ट मिटाकर बाहर निकलें",
           )}
           danger
-          cancel={() => leaving.set(null)}
+          disabled={blocked()}
+          cancel={() => {
+            if (!busy()) leaving.set(null)
+          }}
           confirm={() => {
+            if (blocked()) return
             recovery.discard()
             if (leaving()) c.select(leaving()!)
             c.panel.set(null)
@@ -889,10 +933,8 @@ function Rooms(props: { chat: Host }) {
                 "Conserver les brouillons et quitter",
                 "ड्राफ़्ट रखकर बाहर निकलें",
               )}
-              onPress={() => {
-                if (leaving()) c.select(leaving()!)
-                c.panel.set(null)
-              }}
+              disabled={blocked()}
+              onPress={() => void run(keepAndLeave)}
             />
           </If>
         </Modal>

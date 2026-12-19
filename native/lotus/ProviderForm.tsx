@@ -1,6 +1,7 @@
 import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { vendorPresets } from "../../src/lib/providerPresetData"
 import { text } from "./preferences"
+import { openAiProtocol, openAiProtocols, protocolLabel } from "../../src/lib/providerProtocol"
 import { cleanup, computed, Scroll, signal, Text, View, windowSize } from "nsh"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { effortLabels, ORDINARY_EFFORTS } from "./modelEffort"
@@ -18,6 +19,7 @@ import {
 type Props = {
   base: string
   state: Snapshot
+  protocolSupported: boolean
   item?: Instance
   disabled: boolean
   error: string
@@ -50,6 +52,9 @@ export function ProviderForm(props: Props) {
   const preset = () => presets.find((p) => p.id === presetId())
   const initial = blankProvider(item)
   const draft = signal(initial)
+  const confirmedProtocol = () => props.protocolSupported && draft().protocol !== null
+  const automatic = () => draft().protocol === "legacy"
+  const responsesLabel = () => text("responses_only_models_optional_separate_with_spaces_com_ff7e394c")
   const auth = signal(item?.configured ? "keep" : "replace")
   const confirm = signal(false),
     submitted = signal(false),
@@ -97,6 +102,7 @@ export function ProviderForm(props: Props) {
       endpoint: next.base_url,
       key: clear ? "" : draft().key,
       responses: next.provider_type === "openai" ? draft().responses : "",
+      protocol: next.provider_type === "openai" ? draft().protocol : "legacy",
     })
   }
   const sensitive = () =>
@@ -111,7 +117,7 @@ export function ProviderForm(props: Props) {
   const validation = computed(() => {
     if (auth() === "replace" && item?.configured && !draft().key.trim()) return "请输入新的 API Key。"
     try {
-      providerEdit(props.state, item, draft(), operation)
+      providerEdit(props.state, item, draft(), operation, props.protocolSupported)
       return ""
     } catch (error) {
       return error instanceof SettingError ? error.message : "请检查提供方设置。"
@@ -127,7 +133,7 @@ export function ProviderForm(props: Props) {
     submitted.set(true)
     const current = draft()
     void props.apply(
-      (base, active) => saveProvider(base, props.state, item, current, operation, active),
+      (base, active) => saveProvider(base, props.state, item, current, operation, active, props.protocolSupported),
       (ok) => {
         if (!live) return
         if (ok) props.cancel()
@@ -178,6 +184,8 @@ export function ProviderForm(props: Props) {
   const savedConnection = () =>
     item?.enabled &&
     draft().endpoint === initial.endpoint &&
+    draft().protocol === initial.protocol &&
+    draft().responses === initial.responses &&
     draft().target === initial.target &&
     draft().overrideMode === "keep" &&
     auth() !== "clear" &&
@@ -236,7 +244,7 @@ export function ProviderForm(props: Props) {
                   value={draft().type}
                   onChange={(type) => {
                     presetId.set("")
-                    edit({ type, endpoint: "", key: "", responses: "" })
+                    edit({ type, endpoint: "", key: "", protocol: "legacy", responses: "" })
                   }}
                 />
               </If>
@@ -263,6 +271,52 @@ export function ProviderForm(props: Props) {
                   edit({ endpoint: e.value })
                 }}
               />
+              <If when={draft().type === "openai"}>
+                <If when={confirmedProtocol()}>
+                  <Text class="text-xs text-muted-foreground">{text("provider_protocol")}</Text>
+                  <SelectField
+                    id="instance-protocol"
+                    label={text("provider_protocol")}
+                    value={draft().protocol ?? ""}
+                    options={openAiProtocols.map((value) => ({ value, label: protocolLabel(value, text) }))}
+                    disabled={busy()}
+                    onChange={(value) => {
+                      const protocol = openAiProtocol(value)
+                      if (confirmedProtocol() && protocol) {
+                        info.set("")
+                        edit({ protocol })
+                      }
+                    }}
+                  />
+                  <If when={automatic() && initial.protocol !== "legacy"}>
+                    <Text class="text-xs text-muted-foreground">{text("provider_protocol_reactivate")}</Text>
+                  </If>
+                </If>
+                <If when={!automatic() && !confirmedProtocol()}>
+                  <Text class="text-xs text-muted-foreground">{text("provider_protocol_unconfirmed")}</Text>
+                </If>
+                <If when={automatic() || !!draft().responses}>
+                  <Text class="text-xs text-muted-foreground">{responsesLabel()}</Text>
+                  <If when={!automatic() && confirmedProtocol()}>
+                    <Text class="text-xs text-muted-foreground">{text("provider_protocol_inactive")}</Text>
+                  </If>
+                  <TextField
+                    testID="instance-responses"
+                    variant="textarea"
+                    accessibilityLabel={responsesLabel()}
+                    class="h-14 p-2 text-xs"
+                    placeholder={"gpt-5.3-codex\ngpt-5*"}
+                    value={draft().responses}
+                    readonly={!automatic() || busy()}
+                    onChange={(e) => {
+                      if (automatic()) {
+                        info.set("")
+                        edit({ responses: e.value })
+                      }
+                    }}
+                  />
+                </If>
+              </If>
               <If when={draft().type === "bodhi"}>
                 <Text class="text-xs text-muted-foreground">上游提供方</Text>
                 <SelectField
@@ -463,18 +517,6 @@ export function ProviderForm(props: Props) {
                     onChange={(e) => edit({ overrides: e.value })}
                   />
                   <Text class="text-xs text-muted-foreground">将整体替换现有配置。凭据请使用环境变量引用。</Text>
-                </If>
-                <If when={draft().type === "openai"}>
-                  <Text class="text-xs text-muted-foreground">仅使用 Responses API 的模型，每行一个</Text>
-                  <TextField
-                    testID="instance-responses"
-                    variant="textarea"
-                    accessibilityLabel="仅使用 Responses API 的模型"
-                    class="p-2"
-                    value={draft().responses}
-                    disabled={busy()}
-                    onChange={(e) => edit({ responses: e.value })}
-                  />
                 </If>
               </If>
             </View>

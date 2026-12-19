@@ -152,6 +152,82 @@ for (const stale of [true, false])
     expect(app.requests().filter((r) => r.url === work + "requests/respond").length).toBe(stale ? 0 : 1)
   })
 
+const next = { commit: snapshot.commit, query_hash: "all", offset: 100 }
+const steps = Array.from({ length: 100 }, (_, i) => ({ id: "step-" + i, kind: "step" }))
+const firstPage = {
+  ...envelope,
+  coverage: "authoritative_scope",
+  truncated: true,
+  omitted_count: 1,
+  next_cursor: next,
+  data: steps,
+}
+const lastPage = { ...envelope, coverage: "authoritative_scope", data: [row] }
+
+test("Supervisor can reply once normal pagination accounts for every ticket in a fixed snapshot", async () => {
+  const app = await start({
+    [work + "scope"]: { body: { ...scope, overview: { ...scope.overview, data: { ...overview, ticket_count: 101 } } } },
+    ["POST " + work + "search"]: (req) => {
+      const query = JSON.parse(req.body!)
+      expect(query.fixed_commit).toBe(snapshot.commit)
+      expect(query.limit).toBe(100)
+      if (query.cursor === null) return { body: firstPage }
+      expect(query.cursor).toEqual(next)
+      return { body: lastPage }
+    },
+    ["POST " + work + "requests/respond"]: (r) => {
+      const command = JSON.parse(r.body!)
+      expect(command.target.request_id).toBe(request.id)
+      return { body: { operation_id: command.operation_id, committed_seq: 5 } }
+    },
+  })
+  await app.press("id:global")
+  await app.waitFor("id:global-ticket-w")
+  expect(app.count("id:work-answer-r")).toBe(1)
+  await app.press("id:work-answer-r")
+  await app.type("id:work-answer", "浅色")
+  await app.press("id:confirm")
+  await app.waitFor("id:supervisor-receipt")
+  expect(app.requests().filter((r) => r.url === work + "requests/respond").length).toBe(1)
+})
+
+for (const [reason, change] of [
+  ["a missing row", { omitted_count: 2 }],
+  ["a lagging index", { index_seq: 3 }],
+  ["partial coverage", { coverage: "partial" }],
+  ["an inconsistent cursor", { truncated: false }],
+] as const)
+  test("a complete final page cannot hide " + reason + " on a previous page", async () => {
+    const app = await start({
+      ["POST " + work + "search"]: (r) => ({
+        body: JSON.parse(r.body!).cursor ? lastPage : { ...firstPage, ...change },
+      }),
+    })
+    await app.press("id:global")
+    await app.waitFor("id:global-ticket-w")
+    expect(app.count("id:work-answer-r")).toBe(0)
+    expect(app.requests().filter((r) => r.url === work + "search").length).toBe(2)
+  })
+
+test("a missing ticket in the pinned overview prevents answers even without truncation", async () => {
+  const app = await start({
+    [work + "scope"]: { body: { ...scope, overview: { ...scope.overview, data: { ...overview, ticket_count: 2 } } } },
+  })
+  await app.press("id:global")
+  await app.waitFor("id:global-ticket-w")
+  expect(app.count("id:work-answer-r")).toBe(0)
+})
+
+test("a search cursor that skips a row stops pagination before any inspection", async () => {
+  const app = await start({
+    ["POST " + work + "search"]: { body: { ...firstPage, next_cursor: { ...next, offset: 101 } } },
+  })
+  await app.press("id:global")
+  await app.waitFor("id:supervisor-work-error")
+  expect(app.requests().filter((r) => r.url === work + "search").length).toBe(1)
+  expect(app.requests().filter((r) => r.url === work + "inspect").length).toBe(0)
+})
+
 test("incomplete search coverage is clearly shown and cannot authorize replies", async () => {
   const app = await start({
     ["POST " + work + "search"]: { body: { ...envelope, truncated: true, omitted_count: 1, data: [row] } },

@@ -222,3 +222,37 @@ test("failed starts keep the admitted input and never resume another turn", asyn
   await app.waitFor("text:生成完成")
   expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
+
+test("refreshing a recycled Actor cannot convert an unsent ticket reply to an ordinary message", async () => {
+  let replaced = false
+  const network = routes()
+  network[endpoint] = () => ({
+    headers: { etag: '"5"' },
+    body: {
+      session: {
+        ...session,
+        title: replaced ? "New actor" : "Old actor",
+        root_mode_birth_token: (replaced ? "ab" : "cd").repeat(32),
+        root_mode_transition_epoch: 0,
+      },
+    },
+  })
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+    },
+  })
+  await app.waitFor("text:Old actor")
+  await app.press("id:reference-work")
+  await app.waitFor("text:核对工单")
+  replaced = true
+  await app.press("id:reload-session")
+  await app.waitFor("text:New actor")
+  await app.waitFor("text:旧稿已隔离")
+  expect(app.shows("text:未引用工单")).toBe(true)
+  await app.press("id:submit-work")
+  expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
+})

@@ -313,6 +313,60 @@ test("discussion Markdown keeps third-party images offline and recovers drafts w
   await next.waitUntil(() => !next.storage()[key])
 })
 
+test("keeping an oversized draft stays in the room until it can be saved in full", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const value = "x".repeat(8192)
+  const app = await start({}, 1180, {
+    [key]: JSON.stringify([
+      {
+        origin: "http://127.0.0.1:19321",
+        resource: "room",
+        actor: "owner",
+        value: { text: value, ids: [] },
+        at: Date.now(),
+      },
+    ]),
+  })
+  await app.waitFor("id:room-message-1")
+  await app.type("id:room-body", "x")
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("id:discussion-error")
+  expect(app.value("id:room-body")).toBe(value + "x")
+  expect(app.shows("text:chat s1")).toBe(false)
+  await app.clear("id:room-body")
+  await app.type("id:room-body", "缩短后的内容")
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("text:chat s1")
+  const next = await start({}, 1180, app.storage())
+  await next.waitFor("id:room-message-1")
+  expect(next.value("id:room-body")).toBe("缩短后的内容")
+})
+
+test("a full discussion store never evicts other rooms or exits on a failed keep", async () => {
+  const key = "lotus.discussion.drafts.v1"
+  const saved = Array.from({ length: 16 }, (_, index) => ({
+    origin: "http://127.0.0.1:19370",
+    resource: "previous-" + index,
+    actor: "owner",
+    value: { text: "保留 " + index, ids: [] },
+    at: Date.now() - 100,
+  }))
+  const app = await start({}, 1180, { [key]: JSON.stringify(saved) })
+  await app.waitFor("id:room-message-1")
+  await app.type("id:room-body", "第十七份草稿")
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("id:discussion-error")
+  expect(app.value("id:room-body")).toBe("第十七份草稿")
+  expect(JSON.parse(app.storage()[key])).toEqual(saved)
+  await app.press("id:discussion-back")
+  await app.press("id:confirm")
+  await app.waitFor("text:chat s1")
+  expect(JSON.parse(app.storage()[key])).toEqual(saved)
+})
+
 test("a returning reader sees newer incoming sequences even when the room list has advanced", async () => {
   const app = await start(
     {

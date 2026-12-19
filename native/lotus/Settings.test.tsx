@@ -502,3 +502,43 @@ test("a forgotten address stays disconnected and leaves unrelated data intact", 
   expect(app.storage().marker).toBe("keep")
   expect(app.requests().length).toBe(0)
 })
+
+test("unchecking remember on an authenticated loopback host removes its saved address", async () => {
+  const key = "lotus.connection.origin.v1"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 900,
+    storage: { [key]: base },
+    network: {
+      ...inlineSetup(base, true),
+      [api + "bootstrap"]: (r) => ({
+        body: {
+          ...bootstrap,
+          auth: {
+            policy: "credential_required",
+            device_auth_enabled: true,
+            request_state:
+              new Headers(r.headers).get("Authorization") === "Bearer verified-test"
+                ? "authenticated"
+                : "unauthenticated",
+          },
+        },
+      }),
+    },
+  })
+  await app.waitFor("id:signin-saved")
+  await app.press("id:signin-saved")
+  await app.press("id:auth-method")
+  await app.press("role:option[设备令牌]")
+  await app.type("id:auth-value", "verified-test")
+  await app.press("id:connect")
+  await app.waitFor("id:settings")
+  await app.press("id:settings")
+  await app.press("id:tab-system")
+  await app.waitFor("id:remember-address")
+  await app.press("id:remember-address")
+  await app.waitUntil(() => !(key in app.storage()))
+  expect("lotus.backend" in app.storage()).toBe(false)
+  expect(JSON.stringify(app.storage()).includes("verified-test")).toBe(false)
+})
