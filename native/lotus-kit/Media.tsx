@@ -165,7 +165,11 @@ export function InlineImage(p: { src: string; alt?: string }) {
           <Image class="h-[180px] w-full rounded-lg object-contain" src={allowed()} onError={() => failed.set(true)} />
         </View>
         <If when={preview()}>
-          <ImageDialog src={allowed()} title={p.alt || target()?.host || "图片"} close={() => preview.set(false)} />
+          <ImageDialog
+            src={allowed()}
+            title={p.alt || target()?.host || labels().image}
+            close={() => preview.set(false)}
+          />
         </If>
       </If>
     </View>

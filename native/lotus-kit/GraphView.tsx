@@ -1,3 +1,4 @@
+import { labels } from "./labels"
 import { Canvas, Path2D, Scroll, View, Text, computed, signal, token, type JSX } from "nsh"
 import { IconButton } from "./Button"
 import { focusRing } from "./tokens"
@@ -43,15 +44,25 @@ export function GraphView(p: GraphViewProps) {
       <View class="flex-row flex-wrap items-center justify-between gap-1">
         <View class="min-w-0 shrink">{p.children}</View>
         <View class="flex-row items-center gap-1">
-          <IconButton icon="minus" id={p.id + "-out"} label={p.labels?.zoomOut ?? "−"} onPress={() => adjust(0.8)} />
+          <IconButton
+            icon="minus"
+            id={p.id + "-out"}
+            label={p.labels?.zoomOut ?? labels().zoomOut}
+            onPress={() => adjust(0.8)}
+          />
           <View role="button" accessible focusable accessibilityLabel="100%" onPress={() => zoom.set(1)}>
             <Text class="text-xs text-muted-foreground">{Math.round(scale() * 100) + "%"}</Text>
           </View>
-          <IconButton icon="plus" id={p.id + "-in"} label={p.labels?.zoomIn ?? "+"} onPress={() => adjust(1.25)} />
+          <IconButton
+            icon="plus"
+            id={p.id + "-in"}
+            label={p.labels?.zoomIn ?? labels().zoomIn}
+            onPress={() => adjust(1.25)}
+          />
           <IconButton
             icon="focus"
             id={p.id + "-fit"}
-            label={p.labels?.fit ?? "适应宽度"}
+            label={p.labels?.fit ?? labels().fit}
             onPress={() => zoom.set("fit")}
           />
         </View>

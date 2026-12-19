@@ -1,3 +1,5 @@
+import { text as tr } from "./preferences"
+import { supervisorLabels as labels, ticketState } from "./SupervisorLabels"
 import { cleanup, signal, Text, untracked, View } from "nsh"
 import { Button, Card } from "../lotus-kit"
 import {
@@ -9,7 +11,6 @@ import {
   type ProjectSession,
 } from "./ProjectService"
 import { projectBoardReader, type BoardPage } from "./ProjectTickets"
-import { workStates } from "./ProjectBoard"
 import { ProjectWork } from "./ProjectWork"
 
 interface Host {
@@ -108,14 +109,16 @@ function Work(props: { chat: WorkHost }) {
       <If when={!!error()}>
         <Text class="text-sm text-destructive">{error()}</Text>
         <If when={!ready()}>
-          <Button id="work-reconnect" label="重新连接" disabled={locked()} onPress={() => void load()} />
+          <Button id="work-reconnect" label={tr("mcp_reconnect")} disabled={locked()} onPress={() => void load()} />
         </If>
       </If>
       <If
         when={ready()}
-        else={<Text class="text-sm text-muted-foreground">{locked() ? "正在确认工单范围…" : ""}</Text>}
+        else={<Text class="text-sm text-muted-foreground">{locked() ? labels.checkingScope : ""}</Text>}
       >
-        <Text class="text-base font-medium text-foreground">{project()?.name || "Supervisor · 全部工单"}</Text>
+        <Text class="text-base font-medium text-foreground">
+          {project()?.name || "Supervisor · " + labels.allTickets}
+        </Text>
         <ProjectWork
           api={api}
           origin={base}
@@ -180,7 +183,7 @@ export function ManagerInspector(props: { chat: Host }) {
           const snapshot = await projectBoardReader(api.call, p.id)(undefined, { includeCancelled: false })
           if (current()) board.set(snapshot)
         } catch (e) {
-          if (current()) error.set("工单概览 · " + projectError(e))
+          if (current()) error.set(labels.overview + " · " + projectError(e))
         }
       }
       const result = await api.sessions(p.id, offset())
@@ -200,21 +203,31 @@ export function ManagerInspector(props: { chat: Host }) {
   return (
     <If when={manager()}>
       <Card>
-        <Text class="text-base font-medium text-foreground">项目经理 · 项目工单</Text>
+        <Text class="text-base font-medium text-foreground">{labels.manager}</Text>
         <View class="flex-row flex-wrap gap-2">
-          <Button id="manager-board" label="打开看板" disabled={disabled()} onPress={() => c.openWork?.()} />
-          <Button id="manager-refresh" label="刷新" disabled={disabled()} onPress={() => void run("refresh")} />
+          <Button id="manager-board" label={labels.board} disabled={disabled()} onPress={() => c.openWork?.()} />
+          <Button
+            id="manager-refresh"
+            label={labels.refresh}
+            disabled={disabled()}
+            onPress={() => void run("refresh")}
+          />
         </View>
         <If when={!!error()}>
           <Text class="text-sm text-destructive">{error()}</Text>
         </If>
         <If when={!!board()}>
           <Text class="text-sm text-muted-foreground">
-            {"工单 " +
+            {tr("project_work_title") +
+              " " +
               board()?.data.counts.total +
-              " · 进行中 " +
+              " · " +
+              labels.active +
+              " " +
               board()?.data.counts.doing +
-              " · 阻塞 " +
+              " · " +
+              labels.blocked +
+              " " +
               board()?.data.counts.blocked}
           </Text>
           <Each of={board()?.data.rows.slice(0, 6) ?? []} key={(row) => row.ticket.id}>
@@ -222,27 +235,32 @@ export function ManagerInspector(props: { chat: Host }) {
               <Button
                 id={"manager-ticket-" + row().ticket.id}
                 disabled={disabled()}
-                label={row().ticket.contract.title + " · " + (workStates[row().ticket.state] || row().ticket.state)}
+                label={row().ticket.contract.title + " · " + ticketState(row().ticket.state)}
                 onPress={() => c.openWork?.(row().ticket.id)}
               />
             )}
           </Each>
         </If>
         <If when={!!workers().length}>
-          <Text class="text-sm font-medium text-foreground">执行会话</Text>
+          <Text class="text-sm font-medium text-foreground">{labels.workers}</Text>
           <Each of={workers()} key={(w) => w.id}>
             {(w) => (
               <Button
                 id={"manager-worker-" + w().id}
                 disabled={disabled()}
-                label={(w().title || w().id) + (w().is_running ? " · 运行中" : "")}
+                label={(w().title || w().id) + (w().is_running ? " · " + tr("workflow_run_status_running") : "")}
                 onPress={() => void run("jump", w())}
               />
             )}
           </Each>
         </If>
         <If when={more()}>
-          <Button id="manager-more" label="更多会话" disabled={disabled()} onPress={() => void run("more")} />
+          <Button
+            id="manager-more"
+            label={labels.moreSessions}
+            disabled={disabled()}
+            onPress={() => void run("more")}
+          />
         </If>
       </Card>
     </If>

@@ -1,7 +1,9 @@
+import { text as tr } from "./preferences"
+import { supervisorLabels as labels, ticketState } from "./SupervisorLabels"
 import { cleanup, computed, signal, Text, untracked, View } from "nsh"
 import type { IngressPreview } from "../../src/services/tickets/types"
 import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
-import { workStates, workColor } from "./ProjectBoard"
+import { workColor } from "./ProjectBoard"
 import { ProjectHistory } from "./ProjectHistory"
 import { reviewable } from "./ProjectReview"
 import { projectError, type ProjectClient } from "./ProjectService"
@@ -135,7 +137,7 @@ export function SupervisorWork(props: Props) {
     if (!current || !rows().includes(item) || ("request" in decision && partial())) return
     save(async () => {
       const seq = await service.review(current, item, decision)
-      return "已处理工单 " + item.view.ticket.id + " · 提交序号 " + seq
+      return labels.processed + " " + item.view.ticket.id + " · " + labels.sequence + " " + seq
     })
   }
   async function readIngress() {
@@ -149,7 +151,7 @@ export function SupervisorWork(props: Props) {
     dismiss.set(false)
     save(async () => {
       await service.dismiss(current, message)
-      return "已忽略此消息"
+      return labels.ignored
     })
   }
   untracked(() => {
@@ -160,16 +162,21 @@ export function SupervisorWork(props: Props) {
       <View class="flex-row flex-wrap gap-2">
         <Button
           id="supervisor-work"
-          label={opened() ? "刷新工单" : "查看全部工单"}
+          label={opened() ? labels.refreshTickets : tr("supervisor_overview_all")}
           disabled={unavailable()}
           onPress={() => void run(() => load())}
         />
         <If when={!!scope() && !budget()}>
-          <Button id="supervisor-budget" label="令牌预算" disabled={unavailable()} onPress={() => budget.set(true)} />
+          <Button
+            id="supervisor-budget"
+            label={labels.budget}
+            disabled={unavailable()}
+            onPress={() => budget.set(true)}
+          />
         </If>
       </View>
       <If when={busy()}>
-        <Text class={muted}>正在核对工单范围…</Text>
+        <Text class={muted}>{labels.checking}</Text>
       </If>
       <If when={!!error()}>
         <Text testID="supervisor-work-error" class="text-sm text-destructive">
@@ -194,13 +201,13 @@ export function SupervisorWork(props: Props) {
         </If>
         <If when={!!pending()?.count}>
           <Card>
-            <Text class="text-base font-medium text-foreground">{"待分类消息 · " + pending()?.count}</Text>
+            <Text class="text-base font-medium text-foreground">{labels.unclassified + " · " + pending()?.count}</Text>
             <If
               when={!!preview()}
               else={
                 <Button
                   id="ingress-preview"
-                  label="查看最早一条"
+                  label={labels.oldest}
                   disabled={unavailable()}
                   onPress={() => void run(readIngress)}
                 />
@@ -212,14 +219,14 @@ export function SupervisorWork(props: Props) {
                 else={
                   <Text class={muted}>
                     {preview()?.proposal_saved || pending()?.oldest?.proposal_saved
-                      ? "已有保存的提案，不能忽略。"
-                      : "此范围只读。"}
+                      ? labels.proposalSaved
+                      : labels.readOnly}
                   </Text>
                 }
               >
                 <Button
                   id="ingress-dismiss"
-                  label="忽略这条消息"
+                  label={labels.dismiss}
                   disabled={unavailable()}
                   onPress={() => dismiss.set(true)}
                 />
@@ -227,8 +234,8 @@ export function SupervisorWork(props: Props) {
             </If>
             <If when={dismiss()}>
               <Modal
-                title="忽略待分类消息"
-                action="确认忽略"
+                title={labels.dismissTitle}
+                action={labels.dismissConfirm}
                 description={preview()?.text}
                 disabled={unavailable() || !canDismiss()}
                 cancel={() => dismiss.set(false)}
@@ -238,7 +245,7 @@ export function SupervisorWork(props: Props) {
           </Card>
         </If>
         <If when={partial()}>
-          <Text class={muted}>当前仅显示部分工单，已停用请求答复。请刷新后核对。</Text>
+          <Text class={muted}>{labels.partial}</Text>
         </If>
         <If
           when={!!selected()}
@@ -246,20 +253,20 @@ export function SupervisorWork(props: Props) {
             <View class="gap-2">
               <TextField
                 testID="supervisor-work-query"
-                accessibilityLabel="搜索工单"
-                placeholder="搜索标题、目标或编号"
+                accessibilityLabel={labels.search}
+                placeholder={labels.query}
                 value={query()}
                 onChange={(e) => query.set(e.value)}
               />
               <SelectField
                 id="supervisor-work-filter"
-                label="工单筛选"
+                label={labels.filter}
                 value={filter()}
                 onChange={filter.set}
                 options={[
-                  { value: "all", label: "全部工单" },
-                  { value: "pending", label: "待答复和审批" },
-                  { value: "submitted", label: "待验收" },
+                  { value: "all", label: labels.allTickets },
+                  { value: "pending", label: labels.pending },
+                  { value: "submitted", label: labels.submitted },
                 ]}
               />
             </View>
@@ -267,7 +274,7 @@ export function SupervisorWork(props: Props) {
         >
           <Button
             id="supervisor-all"
-            label="查看全部工单"
+            label={tr("supervisor_overview_all")}
             onPress={() => {
               selected.set("")
               query.set("")
@@ -276,7 +283,7 @@ export function SupervisorWork(props: Props) {
           />
         </If>
         <If when={!visible().length}>
-          <Text class={muted}>没有匹配的工单</Text>
+          <Text class={muted}>{labels.noResults}</Text>
         </If>
         <Each of={visible()} key={(item) => item.view.ticket.id}>
           {(item) => (
@@ -334,20 +341,20 @@ function WorkCard(props: {
         {t().contract.title}
       </Text>
       <Text class={muted} style={{ color: workColor(t().state) }}>
-        {t().id + " · " + (workStates[t().state] || t().state) + (t().archived ? " · 已归档" : "")}
+        {t().id + " · " + ticketState(t().state) + (t().archived ? " · " + labels.archived : "")}
       </Text>
       <Text class="text-sm text-foreground">{t().contract.objective}</Text>
       <If when={!!t().blocked?.reason}>
         <Text class={muted}>{t().blocked?.reason}</Text>
       </If>
       <If when={!!t().contract.acceptance?.length}>
-        <Text class={muted}>{"验收标准 · " + t().contract.acceptance.join(" · ")}</Text>
+        <Text class={muted}>{labels.criteria + " · " + t().contract.acceptance.join(" · ")}</Text>
       </If>
       <If when={!props.selected}>
         <Button
           compact
           id={"global-focus-" + t().id}
-          label="仅查看此工单"
+          label={labels.focus}
           disabled={props.disabled}
           onPress={props.focus}
         />
@@ -365,7 +372,7 @@ function WorkCard(props: {
         <If when={canDecide("accept")}>
           <Button
             id={"global-accept-" + t().id}
-            label="验收提交"
+            label={labels.accept}
             disabled={props.disabled}
             onPress={() => verdict.set("accept")}
           />
@@ -373,7 +380,7 @@ function WorkCard(props: {
         <If when={canDecide("reject")}>
           <Button
             id={"global-reject-" + t().id}
-            label="退回修改"
+            label={labels.revise}
             disabled={props.disabled}
             onPress={() => {
               reason.set("")
@@ -384,10 +391,10 @@ function WorkCard(props: {
       </View>
       <If when={!!verdict()}>
         <Modal
-          title={verdict() === "accept" ? "验收提交" : "退回修改"}
-          action="确认"
+          title={verdict() === "accept" ? labels.accept : labels.revise}
+          action={labels.confirm}
           subject={t().contract.title}
-          description={"提交 · " + t().current_submission}
+          description={labels.submission + " · " + t().current_submission}
           cancel={() => verdict.set(null)}
           confirm={submit}
           disabled={!valid()}
@@ -395,8 +402,8 @@ function WorkCard(props: {
           <If when={verdict() === "reject"}>
             <TextField
               testID="global-reason"
-              accessibilityLabel="退回理由"
-              placeholder="退回理由（最多 512 字）"
+              accessibilityLabel={labels.reason}
+              placeholder={labels.reasonHint}
               value={reason()}
               onChange={(e) => reason.set(e.value)}
             />

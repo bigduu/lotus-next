@@ -1,3 +1,5 @@
+import { text as tr } from "./preferences"
+import { supervisorLabels as labels } from "./SupervisorLabels"
 import { cleanup, computed, signal, Text, untracked, View } from "nsh"
 import { Button, Card, Modal, TextField } from "../lotus-kit"
 import {
@@ -112,70 +114,90 @@ export function SupervisorBudget(props: {
     confirm.set(false)
     props.save(async () => {
       const result = await saveBudget(props.api, props.scope, before, value)
-      return "已核对令牌预算 · 版本 " + result.budget_revision
+      return labels.budgetVerified + " · " + labels.revision + " " + result.budget_revision
     })
   }
   return (
     <Card>
       <View class="flex-row items-center gap-2">
-        <Text class="flex-1 text-base font-medium text-foreground">工单令牌预算</Text>
-        <Button compact id="budget-close" label="收起" disabled={props.disabled} onPress={props.close} />
+        <Text class="flex-1 text-base font-medium text-foreground">{labels.budgetTitle}</Text>
+        <Button
+          compact
+          id="budget-close"
+          label={tr("collapse_afd4b783")}
+          disabled={props.disabled}
+          onPress={props.close}
+        />
       </View>
-      <If when={!!budget()} else={<Text class="text-sm text-muted-foreground">{error() || "正在读取预算…"}</Text>}>
+      <If when={!!budget()} else={<Text class="text-sm text-muted-foreground">{error() || labels.loadingBudget}</Text>}>
         <Text class="text-sm text-muted-foreground">
-          {(budget()?.quotas_enforced ? "已执行限额" : "未设置限额") + " · 版本 " + budget()?.budget_revision}
+          {(budget()?.quotas_enforced ? labels.enforced : labels.unset) +
+            " · " +
+            labels.revision +
+            " " +
+            budget()?.budget_revision}
         </Text>
         <If when={!!usage()}>
           <Text class="text-sm text-muted-foreground">
-            {"已计费 " +
+            {labels.charged +
+              " " +
               usage()?.total_charged +
-              " · 当日 " +
+              " · " +
+              labels.today +
+              " " +
               usage()?.daily_charged +
-              " · 预留 " +
+              " · " +
+              labels.reserved +
+              " " +
               usage()?.reservations.total}
           </Text>
           <Text class="text-sm text-muted-foreground">
-            {"待结算 " +
+            {labels.unsettled +
+              " " +
               usage()?.reservations.pending_usage +
-              " · 未知 " +
+              " · " +
+              labels.unknown +
+              " " +
               usage()?.reservations.unknown_usage +
-              " · 超额 " +
+              " · " +
+              labels.overCap +
+              " " +
               usage()?.reservations.over_cap_usage}
           </Text>
           <If when={usage()?.accounting_halted}>
-            <Text class="text-sm text-destructive">计量已暂停</Text>
+            <Text class="text-sm text-destructive">{labels.halted}</Text>
           </If>
         </If>
-        <Text class="text-sm text-foreground">每日上限（UTC）</Text>
+        <Text class="text-sm text-foreground">{labels.dailyUTC}</Text>
         <TextField
           testID="budget-day"
-          accessibilityLabel="每日上限"
+          accessibilityLabel={labels.daily}
           value={daily()}
           disabled={readOnly()}
           onChange={(e) => daily.set(e.value)}
         />
-        <Text class="text-sm text-foreground">总上限</Text>
+        <Text class="text-sm text-foreground">{labels.total}</Text>
         <TextField
           testID="budget-total"
-          accessibilityLabel="总上限"
+          accessibilityLabel={labels.total}
           value={total()}
           disabled={readOnly()}
           onChange={(e) => total.set(e.value)}
         />
-        <Text class="text-sm text-muted-foreground">
-          为 1 至 64 个工单设置上限，留空会移除该项。每个上限须为 1 至 10¹² 的整数。
-        </Text>
+        <Text class="text-sm text-muted-foreground">{labels.hint}</Text>
         <Each of={ids()} key={(id) => id}>
           {(id) => (
             <View class="gap-1">
               <Text class="text-sm text-foreground">
                 {(props.tickets.find((t) => t.id === id())?.contract.title || id()) +
-                  " · 已计费 " +
+                  " · " +
+                  labels.charged +
+                  " " +
                   (usage()?.work_charged[id()] ?? 0)}
               </Text>
               <TextField
                 testID={"budget-work-" + id()}
-                accessibilityLabel={"工单上限 " + id()}
+                accessibilityLabel={labels.ticketLimit + " " + id()}
                 disabled={readOnly()}
                 value={limits().get(id()) ?? ""}
                 onChange={(e) => limits.set(new Map(limits()).set(id(), e.value))}
@@ -183,23 +205,15 @@ export function SupervisorBudget(props: {
             </View>
           )}
         </Each>
-        <Button id="budget-save" label="保存预算" disabled={!canSave()} onPress={() => confirm.set(true)} />
+        <Button id="budget-save" label={labels.saveBudget} disabled={!canSave()} onPress={() => confirm.set(true)} />
         <If when={confirm()}>
           <Modal
-            title="保存工单预算"
-            action="确认保存"
+            title={labels.saveTitle}
+            action={labels.confirmSave}
             cancel={() => confirm.set(false)}
             confirm={save}
             disabled={!canSave()}
-            description={
-              "将替换当前范围的预算。每日上限 " +
-              daily() +
-              "，总上限 " +
-              total() +
-              "，共 " +
-              Object.keys(edited()?.work_tokens ?? {}).length +
-              " 个工单限额。"
-            }
+            description={labels.replaceBudget(daily(), total(), Object.keys(edited()?.work_tokens ?? {}).length)}
           />
         </If>
       </If>

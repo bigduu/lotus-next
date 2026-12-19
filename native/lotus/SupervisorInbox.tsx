@@ -1,3 +1,4 @@
+import { supervisorLabels as labels } from "./SupervisorLabels"
 import { cleanup, computed, effect, signal, Text, untracked, View } from "nsh"
 import { Button, Card, Modal, typography } from "../lotus-kit"
 import { pendingQuestion, sessionActions, type Choice, type Question } from "./SessionActions"
@@ -25,7 +26,8 @@ type CardData = {
 }
 type Item = Omit<CardData, "pending"> & { key: string; question: Question }
 type Decision = { item: Item; choice: Choice }
-const labels = { allow_once: "允许一次", deny_once: "拒绝一次", allow_session: "本会话允许此资源" }
+const decision = (choice: Choice) =>
+  ({ allow_once: labels.allowOnce, deny_once: labels.denyOnce, allow_session: labels.allowSession })[choice]
 
 export async function readSupervisorApprovals(api: ProjectClient) {
   await api.owner()
@@ -109,7 +111,7 @@ function Inbox(props: { chat: Host }) {
       if (current()) cards.set(items.filter((item) => !receipts().some((r) => r.key === item.key)))
     } catch {
       receipts.set([])
-      if (current()) error.set("无法核对待审批操作，请刷新。")
+      if (current()) error.set(labels.approvalError)
     } finally {
       busy.set(false)
       if (changed) void refresh()
@@ -129,7 +131,7 @@ function Inbox(props: { chat: Host }) {
     } catch {
       receipts.set([])
       cards.set([])
-      if (current()) error.set("原会话已变更，请刷新。")
+      if (current()) error.set(labels.changed)
     } finally {
       busy.set(false)
       if (changed) void refresh()
@@ -149,7 +151,10 @@ function Inbox(props: { chat: Host }) {
       const continued = await actions.answer(item.question, choice, undefined, item.created_at)
       if (!current()) return
       const text =
-        (item.title || session) + " · " + labels[choice] + (continued ? " · 已确认" : " · 已记录，继续状态待核实")
+        (item.title || session) +
+        " · " +
+        decision(choice) +
+        (continued ? " · " + labels.confirmed : " · " + labels.recorded)
       receipts.set([...receipts(), { key: item.key, text, item }].slice(-8))
       cards.set(cards().filter((entry) => entry.key !== item.key))
       void c.refreshList()
@@ -159,7 +164,7 @@ function Inbox(props: { chat: Host }) {
       changed = false
       cards.set([])
       receipts.set([])
-      error.set("审批未确认，请刷新并核对请求及会话状态。")
+      error.set(labels.unconfirmed)
     } finally {
       busy.set(false)
       if (changed) void refresh()
@@ -168,8 +173,14 @@ function Inbox(props: { chat: Host }) {
   return (
     <View class="gap-2">
       <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <Text class={typography.subtitle}>{"集中审批 · " + cards().length}</Text>
-        <Button id="inbox-refresh" compact label="刷新" disabled={unavailable()} onPress={() => void refresh()} />
+        <Text class={typography.subtitle}>{labels.inbox + " · " + cards().length}</Text>
+        <Button
+          id="inbox-refresh"
+          compact
+          label={labels.refresh}
+          disabled={unavailable()}
+          onPress={() => void refresh()}
+        />
       </View>
       <If when={!!error()}>
         <Text testID="inbox-error" class="text-sm text-destructive">
@@ -183,11 +194,11 @@ function Inbox(props: { chat: Host }) {
               {r().text}
             </Text>
             <Text class={typography.muted}>{r().item.question.permission?.operation}</Text>
-            <Text class="font-mono text-xs text-muted-foreground">{"请求 " + r().item.question.id}</Text>
+            <Text class="font-mono text-xs text-muted-foreground">{labels.request + " " + r().item.question.id}</Text>
             <Button
               id={"inbox-receipt-open-" + r().item.session_id}
               compact
-              label="查看会话"
+              label={labels.viewSession}
               disabled={unavailable()}
               onPress={() => void open(r().item)}
             />
@@ -201,16 +212,16 @@ function Inbox(props: { chat: Host }) {
             <Text class={typography.muted}>{item().question.permission?.tool}</Text>
             <If when={!!item().supervisor_handoff_at && Number.isFinite(Date.parse(item().supervisor_handoff_at!))}>
               <Text class={typography.muted}>
-                {new Date(item().supervisor_handoff_at!).toLocaleString() + " 起可交给 Supervisor 处理"}
+                {labels.handoff(new Date(item().supervisor_handoff_at!).toLocaleString())}
               </Text>
             </If>
             <View selectable class="gap-1">
               <Text class="font-mono text-xs text-foreground">{item().question.permission?.operation}</Text>
               <If when={!!item().question.permission?.workdir}>
-                <Text class={typography.muted}>{"工作目录 · " + item().question.permission?.workdir}</Text>
+                <Text class={typography.muted}>{labels.workdir + " · " + item().question.permission?.workdir}</Text>
               </If>
               <If when={!!item().question.permission?.resource}>
-                <Text class={typography.muted}>{"授权资源 · " + item().question.permission?.resource}</Text>
+                <Text class={typography.muted}>{labels.resource + " · " + item().question.permission?.resource}</Text>
               </If>
             </View>
             <View class="flex-row flex-wrap gap-2">
@@ -218,7 +229,7 @@ function Inbox(props: { chat: Host }) {
                 {(choice) => (
                   <Button
                     id={"inbox-" + item().session_id + "-" + choice()}
-                    label={labels[choice()]}
+                    label={decision(choice())}
                     compact
                     disabled={unavailable()}
                     onPress={() => verifying.set({ item: item(), choice: choice() })}
@@ -227,7 +238,7 @@ function Inbox(props: { chat: Host }) {
               </Each>
               <Button
                 id={"inbox-open-" + item().session_id}
-                label="打开会话"
+                label={labels.openSession}
                 compact
                 disabled={unavailable()}
                 onPress={() => void open(item())}
@@ -238,7 +249,7 @@ function Inbox(props: { chat: Host }) {
       </Each>
       <If when={!!verifying()}>
         <Modal
-          title={labels[verifying()!.choice]}
+          title={decision(verifying()!.choice)}
           subject={verifying()!.item.title || verifying()!.item.session_id}
           description={[
             verifying()!.item.question.permission?.operation,
@@ -249,7 +260,7 @@ function Inbox(props: { chat: Host }) {
             .join("\n")}
           danger={verifying()?.choice !== "deny_once"}
           disabled={unavailable()}
-          action="确认决定"
+          action={labels.confirmDecision}
           cancel={() => verifying.set(null)}
           confirm={() => void decide()}
         />

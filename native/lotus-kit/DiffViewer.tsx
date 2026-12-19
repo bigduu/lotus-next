@@ -1,3 +1,4 @@
+import { labels as kitLabels } from "./labels"
 import { computed, OffscreenCanvas, signal, Scroll, View, Text, windowSize } from "nsh"
 import { Segments } from "./Segments"
 import { Button } from "./Button"
@@ -106,7 +107,10 @@ export function DiffViewer(p: DiffViewerProps) {
     limit = signal(200),
     width = signal(340),
     wrap = signal(false)
-  const labels = () => p.labels ?? ["统一", "对照", "修改前", "修改后", "加载更多"]
+  const labels = () => {
+    const t = kitLabels()
+    return p.labels ?? [t.unified, t.split, t.before, t.after, t.more]
+  }
   const rows = computed(() => diffRows(p.lines, mode()))
   const visible = computed(() => rows().slice(0, limit()))
   const split = () => mode() === "split"
@@ -151,13 +155,13 @@ export function DiffViewer(p: DiffViewerProps) {
           role="button"
           accessible
           focusable
-          accessibilityLabel={p.wrapLabel ?? "换行"}
+          accessibilityLabel={p.wrapLabel ?? kitLabels().wrap}
           accessibilityState={{ selected: wrap() }}
           focusVisibleStyle={focusRing()}
           onPress={() => wrap.update((v) => !v)}
           class={wrap() ? "rounded-lg bg-accent px-2 py-1" : "rounded-lg px-2 py-1 hover:bg-accent"}
         >
-          <Text class="text-xs font-medium text-foreground">{p.wrapLabel ?? "换行"}</Text>
+          <Text class="text-xs font-medium text-foreground">{p.wrapLabel ?? kitLabels().wrap}</Text>
         </View>
       </View>
       <Scroll

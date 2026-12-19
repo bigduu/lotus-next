@@ -1,12 +1,11 @@
 import { ManagerInspector } from "./ProjectWorkbench"
 import { Button, Icon, IconButton, Modal, SelectField } from "../lotus-kit"
 import { View, Text, signal, cleanup, computed, untracked } from "nsh"
-import { text, type LabelKey } from "./preferences"
+import { localize as l, text, type LabelKey } from "./preferences"
 import { InspectorSupervisor } from "./InspectorSupervisor"
-import { InspectorSummary } from "./InspectorSummary"
+import { InspectorSummary, inspectorMessage, shortStrategy } from "./InspectorSummary"
 import {
   inspectorService,
-  inspectorError,
   recoveryOptions,
   type RecoveryChoice,
   type InspectorHost,
@@ -18,40 +17,123 @@ const muted = "text-xs text-muted-foreground",
   body = "text-sm text-foreground",
   bar = "flex-row flex-wrap items-center gap-2"
 const strategies = {
-  summary: "完整对话摘要",
-  message_summary: "消息正文摘要",
-  retrieval_window: "检索窗口",
-  state_first: "状态优先",
+  summary: () => text("context_full_summary_label"),
+  message_summary: () => text("context_message_summary_label"),
+  retrieval_window: shortStrategy.retrieval_window,
+  state_first: shortStrategy.state_first,
 }
 const phases = {
-  preparing: "准备中",
-  validating: "核对输入",
-  saving: "正在保存",
-  summarizing: "生成摘要",
-  merging: "合并摘要",
+  preparing: () => l("准备中", "Preparing", "準備中", "準備中", "Préparation", "तैयारी जारी है"),
+  validating: () =>
+    l("核对输入", "Checking input", "核對輸入", "入力を確認中", "Vérification de l’entrée", "इनपुट की जाँच जारी है"),
+  saving: () => l("正在保存", "Saving", "正在儲存", "保存中", "Enregistrement", "सहेजा जा रहा है"),
+  summarizing: () => l("生成摘要", "Summarizing", "產生摘要", "要約を生成中", "Création du résumé", "सारांश बन रहा है"),
+  merging: () =>
+    l("合并摘要", "Merging summaries", "合併摘要", "要約を統合中", "Fusion des résumés", "सारांश जोड़े जा रहे हैं"),
 }
 const outcomes = {
-  failed: "压缩失败",
-  failed_checkpoint: "未确认保存",
-  reasoning_unsupported: "推理设置不兼容",
-  timed_out: "已超时",
-  skipped: "已跳过",
-  cancelled: "已取消",
-  background_failed: "后台压缩失败",
+  failed: () => l("压缩失败", "Compaction failed", "壓縮失敗", "圧縮に失敗", "Échec de la compression", "संपीड़न विफल"),
+  failed_checkpoint: () =>
+    l(
+      "未确认保存",
+      "Save unconfirmed",
+      "未確認儲存",
+      "保存を確認できません",
+      "Enregistrement non confirmé",
+      "सहेजने की पुष्टि नहीं हुई",
+    ),
+  reasoning_unsupported: () =>
+    l(
+      "推理设置不兼容",
+      "Incompatible reasoning settings",
+      "推理設定不相容",
+      "推論設定に非対応",
+      "Paramètres de raisonnement incompatibles",
+      "तर्क सेटिंग समर्थित नहीं है",
+    ),
+  timed_out: () => l("已超时", "Timed out", "已逾時", "タイムアウト", "Délai dépassé", "समय समाप्त"),
+  skipped: () => text("skipped_71e95b28"),
+  cancelled: () => text("cancelled_a37778f1"),
+  background_failed: () =>
+    l(
+      "后台压缩失败",
+      "Background compaction failed",
+      "背景壓縮失敗",
+      "バックグラウンド圧縮に失敗",
+      "Échec de la compression en arrière-plan",
+      "पृष्ठभूमि में संपीड़न विफल",
+    ),
 }
 const names = {
-  watch: "等待本轮选择",
-  continue: "本轮不压缩，继续执行",
-  compress_less: "本轮减少压缩",
-  cancel: "取消压缩",
-  manual: "手动压缩",
+  watch: () =>
+    l(
+      "等待本轮选择",
+      "Wait for my choice this turn",
+      "等待本輪選擇",
+      "このターンの選択を待つ",
+      "Attendre mon choix pour ce tour",
+      "इस बार मेरे चयन की प्रतीक्षा करें",
+    ),
+  continue: () => text("compact_recovery_continue"),
+  compress_less: () =>
+    l(
+      "本轮减少压缩",
+      "Compress less this turn",
+      "本輪減少壓縮",
+      "このターンの圧縮を減らす",
+      "Moins compresser pour ce tour",
+      "इस बार कम संपीड़ित करें",
+    ),
+  cancel: () => text("compact_status_cancel"),
+  manual: () =>
+    l("手动压缩", "Compact manually", "手動壓縮", "手動で圧縮", "Compresser manuellement", "मैन्युअल रूप से संपीड़ित करें"),
 }
 const descriptions = {
-  watch: "如果本轮摘要未达到要求，等待你确认恢复方式。",
-  continue: "按当前输入继续本轮执行，不更改后续策略。",
-  compress_less: "保留更多原始上下文，只在本轮生效。",
-  cancel: "中止当前准备阶段。保存开始后无法取消。",
-  manual: "按会话当前策略压缩上下文，保留原始消息和输入草稿。生成摘要可能消耗模型额度。",
+  watch: () =>
+    l(
+      "如果本轮摘要未达到要求，等待你确认恢复方式。",
+      "If the summary falls short this turn, wait for you to choose how to recover.",
+      "如果本輪摘要未達到要求，等待你確認復原方式。",
+      "このターンの要約が要件を満たさない場合、復旧方法の選択を待ちます。",
+      "Si le résumé de ce tour ne convient pas, vous pourrez choisir comment reprendre.",
+      "अगर इस बार सारांश शर्तों को पूरा नहीं करता है, तो पुनर्प्राप्ति के आपके चयन की प्रतीक्षा होगी।",
+    ),
+  continue: () =>
+    l(
+      "按当前输入继续本轮执行，不更改后续策略。",
+      "Continue this turn with the current input. Future turns keep the same strategy.",
+      "按目前輸入繼續本輪執行，不變更後續策略。",
+      "今回の入力で続行します。次のターン以降の方針は変わりません。",
+      "Continuer ce tour avec l’entrée actuelle. La stratégie des prochains tours reste inchangée.",
+      "मौजूदा इनपुट से इस बार जारी रखें। आगे की रणनीति नहीं बदलेगी।",
+    ),
+  compress_less: () =>
+    l(
+      "保留更多原始上下文，只在本轮生效。",
+      "Keep more of the original context for this turn only.",
+      "保留更多原始上下文，只在本輪生效。",
+      "このターンだけ、元のコンテキストを多めに残します。",
+      "Conserver davantage de contexte d’origine pour ce tour uniquement.",
+      "केवल इस बार मूल संदर्भ का अधिक हिस्सा रखें।",
+    ),
+  cancel: () =>
+    l(
+      "中止当前准备阶段。保存开始后无法取消。",
+      "Stop preparation now. You can’t cancel once saving starts.",
+      "中止目前的準備階段。開始儲存後無法取消。",
+      "準備を中止します。保存が始まるとキャンセルできません。",
+      "Arrêter la préparation. Une fois l’enregistrement commencé, vous ne pourrez plus annuler.",
+      "अभी तैयारी रोकें। सहेजना शुरू होने के बाद रद्द नहीं कर सकेंगे।",
+    ),
+  manual: () =>
+    l(
+      "按会话当前策略压缩上下文，保留原始消息和输入草稿。生成摘要可能消耗模型额度。",
+      "Compact the context using the current session strategy. Original messages and your draft are kept. Generating a summary may use model credits.",
+      "按工作階段目前的策略壓縮上下文，保留原始訊息和輸入草稿。產生摘要可能消耗模型額度。",
+      "現在のセッションの方針でコンテキストを圧縮します。元のメッセージと下書きは保持されます。要約の生成でモデルの利用枠を消費する場合があります。",
+      "Compresser le contexte selon la stratégie de la session. Les messages d’origine et le brouillon sont conservés. Le résumé peut consommer des crédits du modèle.",
+      "सत्र की वर्तमान रणनीति से संदर्भ संपीड़ित करें। मूल संदेश और ड्राफ़्ट सुरक्षित रहेंगे। सारांश बनाने में मॉडल क्रेडिट लग सकते हैं।",
+    ),
 }
 const events: Record<string, LabelKey> = {
   first_observation: "cache_diag_first",
@@ -104,7 +186,7 @@ function Cache(props: { api: InspectorClient }) {
         selected.set(String(Math.max(0, data.calls.length - 1)))
       }
     } catch (e) {
-      if (live) error.set(inspectorError(e))
+      if (live) error.set(inspectorMessage(e))
     } finally {
       if (live) loading.set(false)
     }
@@ -126,7 +208,7 @@ function Cache(props: { api: InspectorClient }) {
       ...(c.first_changed_section && Object.hasOwn(sections, c.first_changed_section)
         ? [[text("cache_diag_section"), text(sections[c.first_changed_section])]]
         : []),
-      ...(c.reset && Object.hasOwn(resets, c.reset) ? [["重置", text(resets[c.reset])]] : []),
+      ...(c.reset && Object.hasOwn(resets, c.reset) ? [[text("reset_cb5d682b"), text(resets[c.reset])]] : []),
     ]
   })
   return (
@@ -135,7 +217,7 @@ function Cache(props: { api: InspectorClient }) {
         <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
           {error() ||
             (loading()
-              ? "加载中…"
+              ? text("loading_4927a53b")
               : !page()?.enabled
                 ? text("cache_diag_disabled")
                 : !calls().length
@@ -144,7 +226,14 @@ function Cache(props: { api: InspectorClient }) {
         </Text>
         <IconButton
           id="cache-refresh"
-          label="刷新缓存诊断"
+          label={l(
+            "刷新缓存诊断",
+            "Refresh cache diagnostics",
+            "重新整理快取診斷",
+            "キャッシュ診断を更新",
+            "Actualiser le diagnostic du cache",
+            "कैश निदान रीफ़्रेश करें",
+          )}
           icon="refresh"
           onPress={() => void load()}
           disabled={loading()}
@@ -153,7 +242,7 @@ function Cache(props: { api: InspectorClient }) {
       <If when={!!active()}>
         <SelectField
           id="cache-call"
-          label="模型调用"
+          label={l("模型调用", "Model call", "模型呼叫", "モデル呼び出し", "Appel du modèle", "मॉडल कॉल")}
           compact
           value={selected()}
           onChange={selected.set}
@@ -223,7 +312,7 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
       }
     } catch (e) {
       if (current() && readSeq === seq) {
-        error.set(inspectorError(e))
+        error.set(inspectorMessage(e))
         status.set(null)
       }
     } finally {
@@ -258,8 +347,16 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
         if (!current()) return
         notice.set(
           result.status === "unchanged"
-            ? "当前上下文无需压缩。"
-            : "已压缩 · " +
+            ? l(
+                "当前上下文无需压缩。",
+                "No compaction needed.",
+                "目前上下文無需壓縮。",
+                "コンテキストを圧縮する必要はありません。",
+                "Aucune compression nécessaire.",
+                "अभी संपीड़न की ज़रूरत नहीं है।",
+              )
+            : l("已压缩", "Compacted", "已壓縮", "圧縮済み", "Compressé", "संपीड़ित") +
+                " · " +
                 Math.round(result.usage_before_percent) +
                 "% → " +
                 Math.round(result.usage_after_percent) +
@@ -268,11 +365,29 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
       } else {
         await api.recover(attempt, action)
         if (!current()) return
-        notice.set(action === "cancel" ? "已请求取消压缩。" : "已提交本轮选择。")
+        notice.set(
+          action === "cancel"
+            ? l(
+                "已请求取消压缩。",
+                "Cancellation requested.",
+                "已要求取消壓縮。",
+                "圧縮のキャンセルを要求しました。",
+                "Annulation de la compression demandée.",
+                "संपीड़न रद्द करने का अनुरोध भेजा गया।",
+              )
+            : l(
+                "已提交本轮选择。",
+                "Choice submitted for this turn.",
+                "已提交本輪選擇。",
+                "このターンの選択を送信しました。",
+                "Choix envoyé pour ce tour.",
+                "इस बार का चयन भेज दिया गया।",
+              ),
+        )
       }
       if (current()) c.refreshCurrent()
     } catch (e) {
-      if (current()) notice.set(inspectorError(e, true))
+      if (current()) notice.set(inspectorMessage(e, true))
     } finally {
       if (current()) {
         pending.set(api.pending())
@@ -284,22 +399,32 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
   const progress = () => {
     const a = active()
     return a
-      ? phases[a.phase] +
+      ? phases[a.phase]() +
           ("part" in a ? " " + a.part + "/" + a.total : "") +
           " · " +
           Math.round(a.elapsed_ms / 1000) +
-          " 秒"
+          " " +
+          text("seconds_9dcdc2b2")
       : ""
   }
   return (
     <View class="gap-2">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">
-          {status() ? strategies[status()!.configured_strategy] : "压缩状态"}
+          {status()
+            ? strategies[status()!.configured_strategy]()
+            : l("压缩状态", "Compaction status", "壓縮狀態", "圧縮状況", "État de la compression", "संपीड़न की स्थिति")}
         </Text>
         <IconButton
           id="compact-refresh"
-          label="刷新压缩状态"
+          label={l(
+            "刷新压缩状态",
+            "Refresh compaction status",
+            "重新整理壓縮狀態",
+            "圧縮状況を更新",
+            "Actualiser l’état de la compression",
+            "संपीड़न की स्थिति रीफ़्रेश करें",
+          )}
           icon="refresh"
           disabled={reading() || sending()}
           onPress={() => void load()}
@@ -317,19 +442,27 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
             <View class="gap-2">
               <If when={!!status()?.applied}>
                 <Text class={muted}>
-                  {"上次应用 · " +
-                    strategies[status()!.applied!.strategy] +
-                    (status()?.applied?.compressed_less ? " · 减少压缩" : "")}
+                  {l("上次应用", "Last applied", "上次套用", "前回の適用", "Dernière application", "पिछली बार लागू") +
+                    " · " +
+                    strategies[status()!.applied!.strategy]() +
+                    (status()?.applied?.compressed_less
+                      ? " · " +
+                        l("减少压缩", "Reduced compaction", "減少壓縮", "圧縮を軽減", "Compression réduite", "कम संपीड़न")
+                      : "")}
                 </Text>
               </If>
               <If when={!!status()?.last_attempt}>
-                <Text class={muted}>{"最近尝试 · " + outcomes[status()!.last_attempt!.outcome]}</Text>
+                <Text class={muted}>
+                  {l("最近尝试", "Last attempt", "最近嘗試", "前回の試行", "Dernière tentative", "पिछला प्रयास") +
+                    " · " +
+                    outcomes[status()!.last_attempt!.outcome]()}
+                </Text>
               </If>
               <View class={bar}>
                 <Button
                   id="compact-manual"
                   compact
-                  label={names.manual}
+                  label={names.manual()}
                   disabled={!canManual()}
                   onPress={() => request("manual")}
                 />
@@ -337,7 +470,17 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
             </View>
           }
         >
-          <Text class={body}>{progress() || "正在准备压缩…"}</Text>
+          <Text class={body}>
+            {progress() ||
+              l(
+                "正在准备压缩…",
+                "Preparing to compact…",
+                "正在準備壓縮…",
+                "圧縮を準備中…",
+                "Préparation de la compression…",
+                "संपीड़न की तैयारी जारी है…",
+              )}
+          </Text>
           <If when={!!active()?.background}>
             <Text class={muted}>{text("compact_background")}</Text>
           </If>
@@ -353,15 +496,32 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
             )}
           </Text>
           <Text class={muted}>
-            {"输入 " +
+            {text("usage_input") +
+              " " +
               shown(info()?.verified_input_tokens ?? info()?.estimated_input_tokens) +
-              " · 上限 " +
+              " · " +
+              l("上限", "Limit", "上限", "上限", "Limite", "सीमा") +
+              " " +
               shown(info()?.input_limit) +
-              " · 目标 " +
+              " · " +
+              text("target_57060c88") +
+              " " +
               shown(info()?.target_tokens)}
           </Text>
           <If when={info()?.projected_tokens != null}>
-            <Text class={muted}>{"压缩后预计 " + shown(info()?.projected_tokens) + " tokens"}</Text>
+            <Text class={muted}>
+              {l(
+                "压缩后预计",
+                "Estimated after compaction",
+                "壓縮後預計",
+                "圧縮後の予測",
+                "Estimation après compression",
+                "संपीड़न के बाद अनुमान",
+              ) +
+                " " +
+                shown(info()?.projected_tokens) +
+                " tokens"}
+            </Text>
           </If>
           <If when={info()?.dispatch === "cannot_fit"}>
             <Text class={muted}>{text("compact_recovery_cannot_fit")}</Text>
@@ -376,7 +536,7 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
               <Button
                 id={"compact-" + k()}
                 compact
-                label={names[k()]}
+                label={names[k()]()}
                 disabled={disabled()}
                 onPress={() => request(k())}
               />
@@ -392,9 +552,9 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
       <If when={!!confirm()}>
         <Modal
           compact
-          title={names[confirm()!.action]}
-          description={descriptions[confirm()!.action]}
-          action={names[confirm()!.action]}
+          title={names[confirm()!.action]()}
+          description={descriptions[confirm()!.action]()}
+          action={names[confirm()!.action]()}
           disabled={disabled()}
           cancel={() => confirm.set(null)}
           confirm={() => void submit()}
@@ -411,20 +571,36 @@ function Inspector(props: { chat: InspectorHost }) {
   })
   const c = props.chat,
     open = signal("")
-  const panels = [
-    ...(c.features().includes("session_compaction_status") ? [{ key: "compact", name: "上下文管理" }] : []),
+  const panels = () => [
+    ...(c.features().includes("session_compaction_status")
+      ? [{ key: "compact", name: text("context_management_29dde6e6") }]
+      : []),
     ...(c.features().includes("session_compaction_history")
       ? [{ key: "history", name: text("summary_history_title") }]
       : []),
     { key: "cache", name: text("cache_diag_title") },
-    ...(c.selected() === "bamboo-default-supervisor" ? [{ key: "supervisor", name: "Supervisor 管理范围" }] : []),
+    ...(c.selected() === "bamboo-default-supervisor"
+      ? [
+          {
+            key: "supervisor",
+            name: l(
+              "Supervisor 管理范围",
+              "Supervisor scope",
+              "Supervisor 管理範圍",
+              "Supervisor の管理範囲",
+              "Périmètre du superviseur",
+              "Supervisor का दायरा",
+            ),
+          },
+        ]
+      : []),
   ]
   return (
     <View class="gap-1 border-t border-border pt-2">
       <If when={!!c.info()?.projectId && !!c.openWork && !!c.select}>
         <ManagerInspector chat={c} />
       </If>
-      <Each of={panels} key={(p) => p.key}>
+      <Each of={panels()} key={(p) => p.key}>
         {(p) => (
           <View class="gap-1">
             <View

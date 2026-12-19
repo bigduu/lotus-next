@@ -10,7 +10,7 @@ import {
 } from "../../src/shared/i18n/localeOptions"
 import { GLOBAL_ACCENT_PRESETS } from "../../src/shared/theme/accentPalette"
 import { isHexColor, USER_MESSAGE_COLOR_PRESETS } from "../../src/shared/theme/userMessageColors"
-import { text } from "./preferences"
+import { text, localize as l } from "./preferences"
 import type { Conversation } from "./conversation"
 import type { SettingsTab } from "../../src/solid/shell/settingsSections"
 
@@ -121,7 +121,16 @@ function Statistics(props: { base: string }) {
         when={!!stats()}
         else={
           <Text class="text-sm text-muted-foreground">
-            {failed() ? "暂时无法获取用量统计" : text("loading_4927a53b")}
+            {failed()
+              ? l(
+                  "暂时无法获取用量统计",
+                  "Usage data is temporarily unavailable.",
+                  "暫時無法取得用量統計",
+                  "現在、使用状況を取得できません。",
+                  "Les statistiques d’utilisation sont temporairement indisponibles.",
+                  "उपयोग के आँकड़े अभी उपलब्ध नहीं हैं।",
+                )
+              : text("loading_4927a53b")}
           </Text>
         }
       >

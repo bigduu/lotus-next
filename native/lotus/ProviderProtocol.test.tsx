@@ -22,7 +22,7 @@ const provider = (id: string, mode?: string) => ({
   },
 })
 
-async function setup(supported: boolean, mode?: string, ignoreWrite = false) {
+async function setup(supported: boolean, mode?: string, ignoreWrite = false, locale = "zh-CN") {
   const instances = [provider("first", mode), provider("second")]
   const chat = { provider: "first", model: "alias" }
   const writes: { label?: string; config: Record<string, unknown> }[] = []
@@ -61,7 +61,7 @@ async function setup(supported: boolean, mode?: string, ignoreWrite = false) {
     platform: "macos",
     width: 1380,
     height: 1000,
-    storage: { "lotus.backend": base },
+    storage: { "lotus.backend": base, "lotus.preferences.v1": JSON.stringify({ locale }) },
     network,
   })
   await app.waitUntil(() => app.enabled("id:permission"))
@@ -95,6 +95,29 @@ async function setup(supported: boolean, mode?: string, ignoreWrite = false) {
   }
   return { app, edit, select, save, rename, summary, readOnlyRules, writes }
 }
+
+test("English provider editor localizes model choices, protocol warnings and advanced settings", async () => {
+  const { app, edit, select, save, writes } = await setup(true, undefined, false, "en-US")
+  await edit("first")
+  await app.waitFor("text:Edit provider")
+  expect(app.shows("text:OpenAI API")).toBe(true)
+  expect(app.shows("text:Available models")).toBe(true)
+  expect(app.shows("text:Keep current key")).toBe(true)
+  await app.press("id:instance-vision-0")
+  await app.press("role:option[Supports Vision]")
+  await select("Responses")
+  await app.waitFor("text:Saved rules are inactive while an API is selected.")
+  await app.press("id:instance-advanced")
+  await app.waitFor("text:Request overrides")
+  expect(app.shows("text:提供方预设")).toBe(false)
+  await save()
+  expect(writes.at(-1)?.config).toEqual({
+    model_capabilities: { alias: { supports_vision: true } },
+    openai_wire_protocol: "responses",
+  })
+  await app.press("id:instance-add")
+  await app.waitFor("text:An API key is required to enable this instance.")
+})
 
 test("OpenAI protocol pins are per instance and saved rules stay inactive until Legacy is restored", async () => {
   const { app, edit, select, save, rename, summary, readOnlyRules, writes } = await setup(true)
