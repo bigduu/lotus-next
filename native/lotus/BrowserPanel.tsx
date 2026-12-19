@@ -166,7 +166,11 @@ export function BrowserPanel(p: { chat: Conversation }) {
     })
   const open = (mode: "clean" | "shared") =>
     io.run(async () => {
-      const result = await io.read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"))
+      const result = await io.read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT")).catch((error) => {
+        if (error instanceof Error && error.message === "Bamboo 返回 HTTP 503")
+          throw Error("当前 Bamboo 的浏览器服务不可用。请检查主机上的浏览器运行环境后重试。")
+        throw error
+      })
       const profile = readBrowserProfileReport(result)
       if (profile.kind !== "reported" || profile.mode !== mode)
         throw Error("未确认请求的浏览器账户模式，请检查当前会话")

@@ -104,10 +104,14 @@ test("guest invitation rejects ambiguous links before any request", async () => 
     link.replace(code, "bad"),
     link.replace(host, host + "/extra"),
   ]) {
-    await app.type("id:guest-link", bad)
+    await app.paste("id:guest-link", { text: bad })
     expect(app.enabled("id:guest-join")).toBe(false)
-    await app.clear("id:guest-link")
+    expect(app.shows("id:guest-error")).toBe(true)
   }
+  await app.paste("id:guest-link", { text: link })
+  expect(app.enabled("id:guest-join")).toBe(true)
+  await app.paste("id:guest-link", { text: link + "\nother" })
+  expect(app.enabled("id:guest-join")).toBe(false)
   expect(app.requests().length).toBe(0)
 })
 test("guest join accepts loopback and rejects a response for another discussion", async () => {

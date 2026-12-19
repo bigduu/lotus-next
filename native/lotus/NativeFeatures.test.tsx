@@ -217,6 +217,16 @@ test("a workspace panel left open across selection reloads once the new workspac
   await app.waitFor("id:file-/two/README.md")
   expect(app.shows("id:file-/one/README.md")).toBe(false)
 })
+test("a missing Bamboo browser service cannot start a local fallback or silently change the profile", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const app = await opened({ ["PUT " + endpoint]: { status: 503, body: { error: { code: "browser_unavailable" } } } })
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.press("id:browser-clean")
+  await app.waitFor("text:当前 Bamboo 的浏览器服务不可用。请检查主机上的浏览器运行环境后重试。")
+  expect(app.requests().filter((r) => r.url.startsWith(endpoint)).length).toBe(1)
+  expect(app.shows("id:browser-surface")).toBe(false)
+})
 test("web prompts retain the full default until edited and distinguish an explicit empty answer", async () => {
   const endpoint = api + "browser/sessions/one"
   const prompt = {

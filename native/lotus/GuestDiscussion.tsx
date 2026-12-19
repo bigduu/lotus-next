@@ -300,6 +300,16 @@ export function GuestDiscussion(props: { close: () => void }) {
                   autoComplete="off"
                   disabled={busy()}
                   testID="guest-link"
+                  pasteBehavior="report"
+                  onPaste={(event) => {
+                    // AppKit single-line fields can drop everything after the first line.
+                    // Validate the original paste before a one-use invitation becomes actionable.
+                    if (busy()) return
+                    const value = event.text ?? ""
+                    const valid = !!invitation(value)
+                    link.set(valid ? value : "")
+                    error.set(valid ? "" : "请单独粘贴完整的一条邀请链接。")
+                  }}
                   accessibilityLabel={text("discussion_guest_link")}
                   placeholder="粘贴一次性邀请链接"
                   value={link()}
