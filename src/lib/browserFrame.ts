@@ -1,4 +1,5 @@
-import type { BrowserFrame, BrowserState, BrowserViewport } from "@services/browser/types"
+import type { BrowserFrame, BrowserState } from "@services/browser/types"
+export { browserViewportForPane } from "./browserViewport"
 
 /** Old single-page Bamboo responses omit both tab IDs. New responses must agree. */
 export const matchesActiveBrowserPage = (
@@ -8,22 +9,6 @@ export const matchesActiveBrowserPage = (
   state && candidate.page_epoch === state.page_epoch &&
   candidate.active_tab_id === state.active_tab_id,
 )
-
-/** Fit both axes together so a capped viewport still has the pane's aspect ratio. */
-export const browserViewportForPane = (
-  pane: Pick<DOMRect, "width" | "height">,
-  density?: number,
-): BrowserViewport => {
-  const maxWidth = density === undefined ? 1200 : 2048
-  const maxHeight = density === undefined ? 1000 : 2048
-  const scale = Math.min(maxWidth / pane.width, maxHeight / pane.height,
-    Math.max(1, 320 / pane.width, 240 / pane.height))
-  return {
-    width: Math.max(320, Math.round(pane.width * scale)),
-    height: Math.max(240, Math.round(pane.height * scale)),
-    ...(density === undefined ? {} : { device_scale_factor: Math.min(2, Math.max(1, density)) }),
-  }
-}
 
 /** Coordinates inside an object-contained frame, in the browser's CSS pixels. */
 export const pointInBrowserFrame = (

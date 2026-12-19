@@ -1,4 +1,4 @@
-import { localize as l } from "./preferences"
+import { browserText } from "./BrowserLabels"
 import type { BrowserState, BrowserDomSnapshot, BrowserInput } from "../../src/services/browser/types"
 import { playwrightKey } from "../../src/lib/browserInput"
 import type { KeyEvent } from "nsh"
@@ -22,10 +22,13 @@ export function verifiedDom(page: BrowserState, snapshot: BrowserDomSnapshot) {
     typeof snapshot.url !== "string" ||
     typeof snapshot.title !== "string"
   )
-    throw Error(l("页面已变化或快照无效，请重新读取", "Page changed or snapshot invalid. Try again."))
+    throw Error(browserText("invalidDOM"))
   return snapshot
 }
 export async function verifiedScreenshot(page: BrowserState, response: Response) {
+  return (await readPageImage(page, response)).data
+}
+export async function readPageImage(page: BrowserState, response: Response) {
   const raw = response.headers.get("X-Page-Epoch"),
     tab = response.headers.get("X-Tab-Id")
   if (
@@ -35,12 +38,12 @@ export async function verifiedScreenshot(page: BrowserState, response: Response)
     (tab ?? "") !== (page.active_tab_id ?? "") ||
     response.headers.get("content-type")?.toLowerCase().split(";")[0] !== "image/jpeg"
   )
-    throw Error(l("无法确认截图所属页面", "Could not verify the screenshot source."))
+    throw Error(browserText("unknownSource"))
   const blob = await response.blob()
-  if (!blob.size || blob.size > 24 * 1024 * 1024) throw Error(l("截图内容无效", "Invalid screenshot"))
+  if (!blob.size || blob.size > 24 * 1024 * 1024) throw Error(browserText("invalidScreenshot"))
   const data = new Uint8Array(await blob.arrayBuffer())
-  if (data[0] !== 255 || data[1] !== 216 || data[2] !== 255) throw Error(l("截图格式无效", "Invalid image format"))
-  return data
+  if (data[0] !== 255 || data[1] !== 216 || data[2] !== 255) throw Error(browserText("invalidImage"))
+  return { blob, data }
 }
 export function keyInput(e: Pick<KeyEvent, "key" | "modifiers" | "isComposing">): BrowserInput | null {
   if (e.isComposing || !e.key || ["Unidentified", "Dead", "Process", "Meta", "Control", "Alt", "Shift"].includes(e.key))

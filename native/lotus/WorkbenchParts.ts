@@ -60,17 +60,21 @@ export function withPanel(chat: Conversation) {
         ),
       )
   }
-  async function send(path: string, init?: RequestInit) {
+  async function send(path: string, init?: RequestInit, timeoutMs = 15000) {
     ensureActive()
     const result = await request(path, {
       ...init,
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(init?.signal ? [init.signal] : [])]),
+      signal: AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(timeoutMs),
+        ...(init?.signal ? [init.signal] : []),
+      ]),
     })
     ensureActive()
     return result
   }
-  async function read<T>(path: string, init?: RequestInit): Promise<T> {
-    const result = await send(path, init)
+  async function read<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
+    const result = await send(path, init, timeoutMs)
     return result.status === 204 ? (undefined as T) : result.json()
   }
   async function run(work: () => Promise<void>) {
