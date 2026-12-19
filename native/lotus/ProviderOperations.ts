@@ -1,3 +1,4 @@
+import { text } from "./preferences"
 import { isMaskedSecret } from "../../src/lib/maskedSettingsValue"
 import { ORDINARY_EFFORTS } from "./modelEffort"
 import {
@@ -81,8 +82,20 @@ export async function discover(base: string, item: Instance) {
 
 export async function verifyModel(base: string, item: Instance, model: string) {
   ensure(item.enabled && item.models.includes(model))
-  const result = await api(base, instancePath(item) + "/probe", "POST", { model })
-  ensure(object(result) && result.status === "ready", "模型未通过验证，请检查提供方配置。")
+  const result = await api(base, instancePath(item) + "/probe", "POST", { model }).catch(() => null)
+  const status = object(result) ? result.status : undefined
+  ensure(
+    status === "ready",
+    text(
+      status === "authentication_failed"
+        ? "model_probe_auth_failed"
+        : status === "model_unavailable"
+          ? "model_probe_unavailable"
+          : status === "timed_out"
+            ? "model_probe_timed_out"
+            : "model_probe_request_failed",
+    ),
+  )
 }
 
 export function providerEdit(

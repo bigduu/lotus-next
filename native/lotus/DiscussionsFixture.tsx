@@ -7,6 +7,7 @@ function Fixture() {
   const chat = {
     base: () => "http://127.0.0.1:19321",
     owner: () => true,
+    localRecovery: () => true,
     selected,
     features: () => [
       "agent_discussions_v1",

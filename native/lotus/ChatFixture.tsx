@@ -23,6 +23,28 @@ function Fixture() {
       <View testID="restore" onPress={() => void c.choosePermission("default")}>
         <Text>恢复默认</Text>
       </View>
+      <View
+        testID="reference-work"
+        onPress={() => {
+          c.owner.set(true)
+          c.referenceWork({ work_id: "work-1", id: "request-2", title: "核对工单" })
+          c.draft.set("回复请求")
+        }}
+      >
+        <Text>{c.workReference()?.title || "未引用工单"}</Text>
+      </View>
+      <View testID="owner" onPress={() => c.owner.update((value) => !value)}>
+        <Text>{c.owner() ? "有管理权限" : "无管理权限"}</Text>
+      </View>
+      <View
+        testID="submit-work"
+        onPress={() => {
+          c.online.set(true)
+          void c.send()
+        }}
+      >
+        <Text>{c.busy() ? "进行中" : "发送工单回复"}</Text>
+      </View>
       <Transcript chat={c} />
     </View>
   )

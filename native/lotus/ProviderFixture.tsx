@@ -4,6 +4,7 @@ import { ProviderSettings } from "./ProviderSettings"
 import { installTheme } from "../lotus-theme"
 function Fixture() {
   const tab = signal("")
+  const ready = signal(false)
   const dirty = signal(false),
     saved = signal(0)
   return (
@@ -16,6 +17,9 @@ function Fixture() {
             </View>
           )}
         </Each>
+        <If when={ready()}>
+          <Text>model-ready</Text>
+        </If>
         <Text>{(dirty() ? "edited" : "clean") + "-" + saved()}</Text>
       </View>
       <Scroll class="flex-1">
@@ -23,6 +27,7 @@ function Fixture() {
           magpie
           tab={tab()}
           base="http://127.0.0.1:19329"
+          onModelReady={() => ready.set(true)}
           onDirty={(value) => dirty.set(value)}
           onSaved={() => saved.set(saved() + 1)}
         />

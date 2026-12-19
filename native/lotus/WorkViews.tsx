@@ -1,6 +1,9 @@
+import { PDFViewer, ImageViewer } from "../lotus-kit"
+import { ChildTranscript } from "./ChildTranscript"
+import { localize as l, text as tr } from "./preferences"
 import { Button, Card, IconButton, PaneHeading, SelectField, TextField, typography } from "../lotus-kit"
 import { getUsageDenominator, getUsagePercentage } from "../../src/shared/types/tokenUsage"
-import { cleanup, Image, signal, Text, View } from "nsh"
+import { cleanup, signal, Text, View } from "nsh"
 import type { Conversation } from "./conversation"
 interface ActorSubtreeSnapshot {
   schema_version: number
@@ -47,8 +50,10 @@ export function Stats(p: { chat: Conversation }) {
     <If when={!!usage()}>
       <View class="gap-2 border-t border-border pt-3">
         <View class="flex-row justify-between">
-          <Text class={typography.subtitle}>当前对话容量</Text>
-          <Text class={typography.muted}>{tokens() && getUsageDenominator(tokens()!) ? "预计已用 " + ratio() + "%" : ""}</Text>
+          <Text class={typography.subtitle}>{tr("usage_window")}</Text>
+          <Text class={typography.muted}>
+            {tokens() && getUsageDenominator(tokens()!) ? l("预计已用 ", "Estimated usage ") + ratio() + "%" : ""}
+          </Text>
         </View>
         <If when={!!usage()?.limit}>
           <View class="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -64,9 +69,16 @@ export function Stats(p: { chat: Conversation }) {
             " tokens"}
         </Text>
         <Text class={typography.muted}>
-          {"系统 " + usage()?.system + "   ·   摘要 " + usage()?.summary + "   ·   窗口 " + usage()?.window}
+          {l("系统 ", "System ") +
+            usage()?.system +
+            l("   ·   摘要 ", "   ·   Summary ") +
+            usage()?.summary +
+            l("   ·   窗口 ", "   ·   Window ") +
+            usage()?.window}
         </Text>
-        <Text class={typography.muted}>{"推理 " + usage()?.thinking + "   ·   缓存读取 " + usage()?.cached}</Text>
+        <Text class={typography.muted}>
+          {l("推理 ", "Reasoning ") + usage()?.thinking + l("   ·   缓存读取 ", "   ·   Cache read ") + usage()?.cached}
+        </Text>
       </View>
     </If>
   )
@@ -75,6 +87,7 @@ export function Stats(p: { chat: Conversation }) {
 export function Actors(p: { chat: Conversation }) {
   const io = withPanel(p.chat),
     tree = signal<ActorSubtreeSnapshot | null>(null),
+    selected = signal(""),
     plan = signal<Orchestration | null>(null)
   const load = () =>
     io.run(async () => {
@@ -88,15 +101,18 @@ export function Actors(p: { chat: Conversation }) {
           result.subtree_actor_id === io.ref.session &&
           Array.isArray(result.nodes) &&
           result.nodes.length <= 256 &&
+          new Set(result.nodes.map((n) => n.actor_id)).size === result.nodes.length &&
           result.nodes.every(
             (n) =>
               n.root_actor_id === io.ref.session &&
               typeof n.actor_id === "string" &&
+              n.actor_id.length > 0 &&
               typeof n.title === "string" &&
               Number.isSafeInteger(n.depth) &&
               n.depth >= 0,
           ),
       )
+      if (!result.nodes.some((n) => n.actor_id === selected() && n.depth > 0)) selected.set("")
       tree.set(result)
     })
   const process = () =>
@@ -110,14 +126,26 @@ export function Actors(p: { chat: Conversation }) {
   void load()
   return (
     <View class="gap-2">
-      <PaneHeading label="代理与子任务" refresh={load} pending={io.pending()} error={io.error()} />
+      <PaneHeading
+        label={l(
+          "代理与子任务",
+          "Agents and subtasks",
+          "代理和子任務",
+          "エージェントとサブタスク",
+          "Agents et sous-tâches",
+          "एजेंट और उपकार्य",
+        )}
+        refresh={load}
+        pending={io.pending()}
+        error={io.error()}
+      />
       <Each of={tree()?.nodes ?? []} key={(n) => n.actor_id}>
         {(n) => (
           <Card variant="panel" style={{ marginLeft: Math.min(n().depth, 4) * 12 }}>
             <Text class={typography.subtitle}>{n().title || n().actor_id}</Text>
             <Text class={typography.muted}>
               {[
-                n().role === "root" ? "主会话" : "子代理",
+                n().role === "root" ? tr("org_root") : tr("org_child"),
                 n().logical_state,
                 n().placement_class,
                 n().activation?.status,
@@ -127,19 +155,49 @@ export function Actors(p: { chat: Conversation }) {
                 .join("  ·  ")}
             </Text>
             <Text class={typography.muted}>{n().actor_id}</Text>
+            <If when={n().actor_id !== io.ref.session && n().depth > 0}>
+              <Button
+                compact
+                id={"child-messages-" + n().actor_id}
+                label={
+                  selected() === n().actor_id
+                    ? l(
+                        "收起消息",
+                        "Hide messages",
+                        "收合訊息",
+                        "メッセージを隠す",
+                        "Masquer les messages",
+                        "संदेश छिपाएँ",
+                      )
+                    : tr("discussion_guest_read")
+                }
+                onPress={() => selected.set(selected() === n().actor_id ? "" : n().actor_id)}
+              />
+              <If when={selected() === n().actor_id}>
+                <ChildTranscript chat={p.chat} id={n().actor_id} title={n().title || n().actor_id} />
+              </If>
+            </If>
           </Card>
         )}
       </Each>
-      <Button compact id="process-plan" label="查看编排进度" disabled={io.pending()} onPress={process} />
+      <Button
+        compact
+        id="process-plan"
+        label={l("查看编排进度", "View orchestration progress")}
+        disabled={io.pending()}
+        onPress={process}
+      />
       <If when={!!plan() && !plan()?.process_v1?.steps.length}>
-        <Text class={typography.muted}>暂无流程计划</Text>
+        <Text class={typography.muted}>{l("暂无流程计划", "No process plan")}</Text>
       </If>
       <Each of={plan()?.process_v1?.steps ?? []} key={(s) => s.id}>
         {(s) => (
           <Card variant="panel">
             <Text class={typography.subtitle}>{s().id + "   ·   " + s().status}</Text>
             <Text class={typography.body}>{s().phase}</Text>
-            <Text class={typography.muted}>{"条件 " + s().criteria + "   ·   证据 " + s().evidence}</Text>
+            <Text class={typography.muted}>
+              {l("条件 ", "Criteria ") + s().criteria + l("   ·   证据 ", "   ·   Evidence ") + s().evidence}
+            </Text>
           </Card>
         )}
       </Each>
@@ -163,7 +221,8 @@ export function Files(p: { chat: Conversation }) {
   cleanup(clear)
   const load = () =>
     io.run(async () => {
-      if (!workspace() || !p.chat.owner()) throw Error("请先选择有工作目录的会话，并确认访问权限")
+      if (!workspace() || !p.chat.owner())
+        throw Error(l("请先选择有工作目录的会话，并确认访问权限", "Select a session with an accessible workspace."))
       const rows = await io.read<WorkspaceFileEntry[]>(
         io.root + "workspace/files",
         jsonBody({ path: workspace(), max_depth: 3, max_entries: 500, include_hidden: false }),
@@ -187,7 +246,7 @@ export function Files(p: { chat: Conversation }) {
         !p.chat.owner() ||
         !p.chat.capabilities().includes("sessions.file_preview.v1")
       )
-        throw Error("服务没有提供文件预览权限")
+        throw Error(l("服务没有提供文件预览权限", "The host did not grant preview access."))
       const result = await request(
         io.url + "/file-preview",
         jsonBody({
@@ -207,13 +266,18 @@ export function Files(p: { chat: Conversation }) {
         preview.set({ name: item.name, image: URL.createObjectURL(blob) })
       else if (mime === "application/pdf")
         preview.set({ name: item.name, pdf: new Uint8Array(await blob.arrayBuffer()) })
-      else throw Error("暂不支持此格式")
+      else throw Error(l("暂不支持此格式", "Unsupported format"))
     })
   if (workspace() && p.chat.owner()) void load()
   return (
     <View class="gap-2">
-      <PaneHeading label={preview()?.name || "工作区文件"} pending={io.pending()} error={io.error()} refresh={load} />
-      <Text class={typography.muted}>{workspace() || "此会话没有工作目录"}</Text>
+      <PaneHeading
+        label={preview()?.name || tr("workspace_files_c0c1e416")}
+        pending={io.pending()}
+        error={io.error()}
+        refresh={load}
+      />
+      <Text class={typography.muted}>{workspace() || l("此会话没有工作目录", "No workspace for this session")}</Text>
       <If
         when={!!preview()}
         else={
@@ -221,14 +285,21 @@ export function Files(p: { chat: Conversation }) {
             <View class="flex-row">
               <TextField
                 testID="file-filter"
-                placeholder="筛选文件"
+                placeholder={l(
+                  "筛选文件",
+                  "Filter files",
+                  "篩選檔案",
+                  "ファイルを絞り込む",
+                  "Filtrer les fichiers",
+                  "फ़ाइलें फ़िल्टर करें",
+                )}
                 variant="inline"
                 value={filter()}
                 onChange={(e) => filter.set(e.value)}
               />
             </View>
             <If when={loaded() && !show().length}>
-              <Text class={typography.muted}>没有匹配的文件</Text>
+              <Text class={typography.muted}>{l("没有匹配的文件", "No matching files")}</Text>
             </If>
             <Each of={show()} key={(f) => f.path}>
               {(f) => (
@@ -250,7 +321,7 @@ export function Files(p: { chat: Conversation }) {
                   <IconButton
                     id={"cite-" + f().path}
                     icon="plus"
-                    label="引用路径"
+                    label={l("引用路径", "Quote path", "引用路徑", "パスを引用", "Citer le chemin", "पथ का संदर्भ दें")}
                     disabled={p.chat.busy()}
                     onPress={() => p.chat.draft.update((d) => d + (d ? " " : "") + "@" + f().path + " ")}
                   />
@@ -260,14 +331,27 @@ export function Files(p: { chat: Conversation }) {
           </View>
         }
       >
-        <Button compact id="files-back" label="返回文件列表" onPress={clear} />
+        <Button
+          compact
+          id="files-back"
+          label={l(
+            "返回文件列表",
+            "Back to files",
+            "返回檔案清單",
+            "ファイル一覧に戻る",
+            "Revenir aux fichiers",
+            "फ़ाइलों पर लौटें",
+          )}
+          onPress={clear}
+        />
         <If when={!!preview()?.image}>
-          <Image src={preview()?.image ?? ""} class="h-[320px] w-full" style={{ objectFit: "contain" }} />
+          <ImageViewer id="file-image" src={preview()?.image ?? ""} height={360} label={preview()?.name ?? ""} />
         </If>
         <If when={!!preview()?.pdf}>
+          <PDFViewer id="document" label={preview()?.name ?? "PDF"} data={preview()!.pdf!} />
           <Button
             id="save-pdf-file"
-            label="保存 PDF"
+            label={l("保存 PDF", "Save PDF", "儲存 PDF", "PDF を保存", "Enregistrer le PDF", "PDF सहेजें")}
             onPress={() =>
               void io.run(async () => {
                 const data = preview()
@@ -316,7 +400,7 @@ export function SideChat(p: { chat: Conversation }) {
     if (!sent || !io.alive()) return
     if (sent.generation !== value.source_generation || (sent.chatId && sent.chatId !== value.side_chat?.id)) {
       previous.set(undefined)
-      io.error.set("侧聊已切换，请核对草稿后再发送。")
+      io.error.set(l("侧聊已切换，请核对草稿后再发送。", "Side chat changed. Check your draft before sending."))
       return
     }
     if (value.side_chat?.turns.some((t) => t.id === sent.id)) {
@@ -345,7 +429,7 @@ export function SideChat(p: { chat: Conversation }) {
       if (!s || writing() || !text || p.chat.routingStale()) return
       const encoder = new TextEncoder()
       if (encoder.encode(text).length > 4096 || (row && encoder.encode(row.content).length > 4096))
-        throw Error("提问和引用各不能超过 4096 字节")
+        throw Error(l("提问和引用各不能超过 4096 字节", "Limit each question and quote to 4096 bytes."))
       const payload = {
         source_generation: s.source_generation,
         expected_chat_id: s.side_chat?.id ?? null,
@@ -357,7 +441,13 @@ export function SideChat(p: { chat: Conversation }) {
       const retry = previous()
       if (retry && retry.signature !== signature && retry.question === text && retry.quote === quote()) {
         await read()
-        if (previous()) throw Error("上次发送结果尚未确认，请先核对侧聊记录或修改草稿。")
+        if (previous())
+          throw Error(
+            l(
+              "上次发送结果尚未确认，请先核对侧聊记录或修改草稿。",
+              "The last send is unconfirmed. Check the side chat or edit your draft.",
+            ),
+          )
         return
       }
       const intent =
@@ -397,9 +487,11 @@ export function SideChat(p: { chat: Conversation }) {
   void load()
   return (
     <View class="gap-3">
-      <PaneHeading label="侧聊" refresh={load} pending={io.pending()} error={io.error()} />
+      <PaneHeading label={tr("side_chat_title")} refresh={load} pending={io.pending()} error={io.error()} />
       <If when={!turns().length}>
-        <Text class={typography.muted}>围绕本次对话追问，侧聊内容独立保存。</Text>
+        <Text class={typography.muted}>
+          {l("围绕本次对话追问，侧聊内容独立保存。", "Ask about this conversation. The side chat is saved separately.")}
+        </Text>
       </If>
       <Each of={turns()} key={(t) => t.id}>
         {(t) => (
@@ -408,18 +500,20 @@ export function SideChat(p: { chat: Conversation }) {
               <Text class="border-l-2 border-border pl-2 text-xs text-muted-foreground">{t().quote?.text}</Text>
             </If>
             <Text class="self-end rounded-xl bg-muted p-3 text-sm text-foreground">{t().message}</Text>
-            <Text class={typography.body}>{t().answer || (t().status === "running" ? "正在生成…" : t().status)}</Text>
+            <Text class={typography.body}>
+              {t().answer || (t().status === "running" ? l("正在生成…", "Generating…") : t().status)}
+            </Text>
           </View>
         )}
       </Each>
       <SelectField
         compact
         id="quote-message"
-        label="引用消息"
+        label={l("引用消息", "Quote message")}
         value={quote()}
         onChange={quote.set}
         options={[
-          { value: "", label: "不引用消息" },
+          { value: "", label: l("不引用消息", "No quote") },
           ...p.chat
             .rows()
             .filter((m) => m.content && (m.role === "assistant" || m.role === "user"))
@@ -431,7 +525,7 @@ export function SideChat(p: { chat: Conversation }) {
       <TextField
         variant="textarea"
         testID="side-question"
-        placeholder="在侧聊中提问…"
+        placeholder={tr("side_chat_question")}
         value={question()}
         disabled={io.pending() || writing()}
         onChange={(e) => question.set(e.value)}
@@ -441,7 +535,7 @@ export function SideChat(p: { chat: Conversation }) {
         <Text class={typography.muted}>{source()?.side_chat?.model?.model ?? ""}</Text>
         <Button
           id="side-send"
-          label={writing() ? "停止" : "发送"}
+          label={writing() ? tr("session_loop_stop_action") : l("发送", "Send", "傳送", "送信", "Envoyer", "भेजें")}
           variant="primary"
           disabled={!source() || io.pending() || (!writing() && (!question().trim() || p.chat.routingStale()))}
           onPress={() => void (writing() ? stop() : send())}

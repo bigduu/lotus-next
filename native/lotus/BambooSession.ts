@@ -18,6 +18,10 @@ export interface SessionSnapshot {
   canSend: boolean
   running: boolean
   permission: PermissionMode | null
+  dispatchInherits?: boolean
+  scheduled?: boolean
+  activity?: string
+  compatibility?: string
   waiting: boolean
   title: string
   workspace: string
@@ -48,7 +52,10 @@ export interface SessionSnapshot {
   created?: string
   projectId?: string
 }
-export type SessionEdit = { permission: PermissionMode } | { model: PickerModelRef } | { effort: OrdinaryEffort }
+export type SessionEdit =
+  | { permission: PermissionMode; inheritanceConfirmed?: boolean }
+  | { model: PickerModelRef }
+  | { effort: OrdinaryEffort }
 
 export const sessionURL = (connection: Connection) =>
   connection.base + "/api/v1/sessions/" + encodeURIComponent(connection.session)
@@ -112,14 +119,14 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     !localText &&
     Boolean(
       validRevision(etag) &&
-        (mode === "standard" || (mode === "ultra" && rootMode)) &&
-        session.kind === "root" &&
-        (session.activity === "idle" || session.activity === "terminal") &&
-        session.is_running === false &&
-        session.has_pending_question === false &&
-        session.has_pending_approval !== true &&
-        session.plan_mode?.status !== "awaiting_approval" &&
-        session.execution_compatibility?.execution_allowed === true,
+      (mode === "standard" || (mode === "ultra" && rootMode)) &&
+      session.kind === "root" &&
+      (session.activity === "idle" || session.activity === "terminal") &&
+      session.is_running === false &&
+      session.has_pending_question === false &&
+      session.has_pending_approval !== true &&
+      session.plan_mode?.status !== "awaiting_approval" &&
+      session.execution_compatibility?.execution_allowed === true,
     )
   const waiting =
     session.has_pending_question === true ||
@@ -141,11 +148,10 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
         session.permission_mode === "default" &&
         session.execution_compatibility?.execution_allowed !== false
       : session.execution_compatibility?.execution_allowed === true)
-  // Editing supervisor permissions requires a separate inheritance confirmation.
+  const inheritance = session.supervisor_dispatch_inherits_permission_mode
   const permission =
     !localText &&
-    session.id !== "bamboo-default-supervisor" &&
-    [undefined, false].includes(session.supervisor_dispatch_inherits_permission_mode) &&
+    (inheritance === undefined || typeof inheritance === "boolean") &&
     ["default", "bypass", "auto"].includes(session.permission_mode)
       ? session.permission_mode
       : null
@@ -181,6 +187,11 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     running,
     waiting,
     permission,
+    dispatchInherits: inheritance === true,
+    scheduled: !!session.created_by_schedule_id,
+    activity: typeof session.activity === "string" ? session.activity : undefined,
+    compatibility:
+      typeof session.execution_compatibility?.status === "string" ? session.execution_compatibility.status : undefined,
     title: session.title ?? "",
     workspace: session.workspace_path ?? "",
     pinned: session.pinned === true,
@@ -190,33 +201,77 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
   }
 }
 
-export async function saveSession(connection: Connection, seen: SessionSnapshot, edit: SessionEdit) {
-  if (!seen.editable || !validRevision(seen.etag)) throw new Error("当前会话只读")
-  if (
-    "permission" in edit &&
-    (connection.session === "bamboo-default-supervisor" ||
+export async function saveSession(
+  connection: Connection,
+  seen: SessionSnapshot,
+  edit: SessionEdit,
+  current: () => boolean = () => true,
+) {
+  if (!current() || !seen.editable || !validRevision(seen.etag)) throw new Error("当前会话只读")
+  const supervisor = connection.session === "bamboo-default-supervisor"
+  if ("permission" in edit) {
+    if (
       !seen.permission ||
-      !["default", "auto", "bypass"].includes(edit.permission))
-  ) {
-    throw new Error("请在 Lotus 桌面版核对权限")
+      !["default", "auto", "bypass"].includes(edit.permission) ||
+      (edit.permission === "auto" && !!edit.inheritanceConfirmed !== !!seen.dispatchInherits)
+    )
+      throw new Error("请先核对派发继承范围并确认权限")
+    // Inheritance and metadata share a revision. An open selector never
+    // authorizes a change to a replacement session or a different scope.
+    const before = await readSession(connection)
+    if (
+      !current() ||
+      !before.editable ||
+      before.created !== seen.created ||
+      before.birth !== seen.birth ||
+      before.etag !== seen.etag ||
+      before.permission !== seen.permission ||
+      before.dispatchInherits !== seen.dispatchInherits
+    )
+      throw new Error("会话权限或派发继承范围已变更，请重新核对")
   }
   const body =
     "permission" in edit
-      ? { permission_mode: edit.permission }
+      ? {
+          permission_mode: edit.permission,
+          ...(supervisor || seen.dispatchInherits
+            ? { expected_supervisor_dispatch_inheritance: !!seen.dispatchInherits }
+            : {}),
+        }
       : "model" in edit
         ? { model_ref: edit.model }
         : edit.effort === "auto"
           ? { clear_reasoning_effort: true }
           : { reasoning_effort: edit.effort }
-  await request(sessionURL(connection), {
+  const response = await request(sessionURL(connection), {
     method: "PATCH",
     headers: { "Content-Type": "application/json", "If-Match": seen.etag },
     body: JSON.stringify(body),
   })
+  const receiptTag = response.headers.get("etag")
+  if ("permission" in edit) {
+    const changed = (await response.json().catch(() => null))?.session
+    if (
+      !current() ||
+      changed?.id !== connection.session ||
+      changed.permission_mode !== edit.permission ||
+      (changed.supervisor_dispatch_inherits_permission_mode ?? false) !== !!seen.dispatchInherits ||
+      !validRevision(receiptTag) ||
+      BigInt(receiptTag.slice(1, -1)) <= BigInt(seen.etag.slice(1, -1))
+    )
+      throw new Error("权限变更回执与本次请求不匹配，请刷新核对")
+  }
   const fresh = await readSession(connection)
   const matches =
     "permission" in edit
-      ? fresh.permission === edit.permission
+      ? fresh.permission === edit.permission &&
+        fresh.dispatchInherits === seen.dispatchInherits &&
+        fresh.created === seen.created &&
+        fresh.birth === seen.birth &&
+        current() &&
+        validRevision(fresh.etag) &&
+        receiptTag !== null &&
+        BigInt(fresh.etag.slice(1, -1)) >= BigInt(receiptTag.slice(1, -1))
       : "model" in edit
         ? fresh.model === edit.model.model && fresh.provider === edit.model.provider
         : fresh.effort === edit.effort

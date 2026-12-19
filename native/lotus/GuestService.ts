@@ -1,3 +1,4 @@
+import { guardedFetch } from "./Transport"
 import {
   fits,
   participant,
@@ -42,7 +43,12 @@ export function invitation(raw: string) {
   }
 }
 export function validName(name: string) {
-  return !!name.trim() && [...name.trim()].length <= 32 && fits(name.trim(), 96) && ![...name].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  return (
+    !!name.trim() &&
+    [...name.trim()].length <= 32 &&
+    fits(name.trim(), 96) &&
+    ![...name].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  )
 }
 
 export class GuestRefusal extends Error {
@@ -73,7 +79,7 @@ export function guestService() {
     active = controller
     const timeout = setTimeout(() => controller.abort(), 12000)
     try {
-      const response = await fetch(endpoint + suffix, {
+      const response = await guardedFetch(endpoint + suffix, {
         method: body ? "POST" : "GET",
         headers: {
           Accept: "application/json",

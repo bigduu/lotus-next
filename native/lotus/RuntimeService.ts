@@ -1,6 +1,8 @@
+import { nativeText } from "./locales/native"
 import { exportShare, inventoryRows, loadInventory, type Inventory, type ExportOptions } from "./RuntimeExportService"
 import { advancedSource, type Advanced, type AdvancedSource } from "./RuntimeAdvanced"
 import { channelPath, readChannels } from "./RuntimeChannels"
+import { text, type LabelKey } from "./preferences"
 import { readFabric, type Fabric } from "./RuntimeFabric"
 import { sendRequest } from "./BambooSession"
 import type {
@@ -102,18 +104,20 @@ const prefPath = "notifications/preferences",
   sections = "bamboo/config/sections/"
 const flag = (v: unknown) => (v === true ? "已启用" : v === false ? "已关闭" : "默认")
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—")
-const status: Record<string, string> = {
-  running: "运行中",
-  not_deployed: "未部署",
-  deploying: "部署中",
-  failed: "失败",
-  stopped: "已停止",
-  unreachable: "不可达",
-  completed: "已完成",
-  error: "出错",
-  cancelled: "已取消",
-  awaiting_response: "等待回复",
+const statusKeys: Record<string, LabelKey> = {
+  running: "workflow_run_status_running",
+  not_deployed: "not_deployed_d5c4befa",
+  deploying: "deploying_096fbd86",
+  failed: "workflow_run_status_failed",
+  stopped: "stopped_f006455e",
+  unreachable: "unreachable_8d7c0301",
+  completed: "completed_f28461bb",
+  error: "errors_01ad2bc5",
+  cancelled: "cancelled_a37778f1",
+  awaiting_response: "org_wait_user",
 }
+const statusLabel = (state: string) =>
+  text(Object.prototype.hasOwnProperty.call(statusKeys, state) ? statusKeys[state] : "assignment_health_unknown")
 const revision = (v: number) => {
   if (!Number.isSafeInteger(v) || v < 0) throw Error()
   return v
@@ -264,13 +268,13 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     const rows = data.nodes.map(({ id, label, enabled, state, placement, trust_level, deploy }) => ({
       id,
       name: label || id,
-      kind: placement.type === "local" ? "本机节点" : "SSH 节点",
+      kind: placement.type === "local" ? nativeText("localNodes") : nativeText("sshNodes"),
       detail: [
         id,
-        flag(enabled),
-        status[state?.status || "not_deployed"] || "未知",
-        trust_level === "trusted" ? "可信" : "未信任",
-        deploy?.auto_recover ? "自动恢复" : "",
+        enabled ? text("enabled_f4f0ead1") : text("disabled_a8c3698b"),
+        statusLabel(state?.status || "not_deployed"),
+        trust_level === "trusted" ? text("trusted_8627bad4") : text("untrusted_1ddc3b8a"),
+        deploy?.auto_recover ? text("automatic_recovery_d4670a4c") : "",
       ]
         .filter(Boolean)
         .join(" · "),
@@ -282,10 +286,11 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
         ...(data.clusters || []).map(({ name, node_ids, description }) => ({
           id: "cluster:" + name,
           name,
-          kind: "集群",
+          kind: text("clusters_5318ca46"),
           detail: [
             description,
-            node_ids?.map((id) => rows.find((row) => row.id === id)?.name ?? id).join("、") || "暂无节点",
+            node_ids?.map((id) => rows.find((row) => row.id === id)?.name ?? id).join("、") ||
+              text("no_nodes_yet_281309d3"),
           ]
             .filter(Boolean)
             .join(" · "),
@@ -530,7 +535,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     for (const s of sessions || [])
       rows.push({
         id: "s:" + s.session_id,
-        name: s.model + " · " + (status[s.status] || "未知"),
+        name: s.model + " · " + statusLabel(s.status),
         kind: "会话",
         detail:
           s.session_id +

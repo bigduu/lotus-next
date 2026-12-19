@@ -1,8 +1,11 @@
-import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
+import { nativeText } from "./locales/native"
+import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
 import { cleanup, effect, signal, Storage, Text, token, View, Scroll, windowSize, type InputRef } from "nsh"
 import { settingsScopes, canOpenSettingsTab, type SettingsTab } from "../../src/solid/shell/settingsSections"
 import { ADVANCED_ONLY_SETTINGS_TABS } from "../../src/shared/store/experienceTabs"
 import { text } from "./preferences"
+import { readSavedOrigin, saveVerifiedOrigin } from "./SettingsConnection"
+import { takeMagpieReview } from "./SetupNotices"
 import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./settingsCatalog"
 import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
@@ -23,7 +26,23 @@ function ConnectionSettings(props: {
   secondary?: Conversation
 }) {
   const c = props.chat
-  const remote = signal(!!c.base() && !/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(c.base()))
+  const remote = signal(!/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(c.base() || c.address()))
+  const remember = signal(false)
+  let touched = false
+  void readSavedOrigin().then((origin) => {
+    if (!touched && origin && origin === c.address()) remember.set(true)
+  })
+  function resetRemember() {
+    touched = true
+    remember.set(false)
+  }
+  function setRemember(value: boolean) {
+    touched = true
+    remember.set(value)
+    if (remote() && c.base() === c.address()) {
+      void saveVerifiedOrigin(c.address(), c.base(), value).catch(() => {})
+    }
+  }
   const method = signal<"password" | "device">("password"),
     secret = signal("")
   const locked = () => props.writing || c.busy() || c.connecting() || c.peerLocked()
@@ -41,42 +60,51 @@ function ConnectionSettings(props: {
       props.secondary?.disconnect()
       c.disconnect()
     }
-    if (action === "connect") void c.connect(c.address(), undefined, input)
+    if (action === "connect") {
+      const save = remember()
+      const protectedConnection = input.remote || !!input.secret
+      const requested = c.address()
+      void c.connect(requested, undefined, input).then(() => {
+        if (protectedConnection) void saveVerifiedOrigin(requested, c.base(), save).catch(() => {})
+      })
+    }
   }
   const connect = () => change("connect")
   return (
     <Card horizontal padding={6}>
       <View class="gap-3 py-5">
-        <Text class="text-sm font-medium text-foreground">后端连接</Text>
+        <Text class="text-sm font-medium text-foreground">{nativeText("serverConnection")}</Text>
         <View class="flex-row items-center gap-2">
           <SelectField
             id="connection-mode"
             value={remote() ? "remote" : "local"}
             width={154}
-            label="连接方式"
+            label={nativeText("connectionType")}
             disabled={c.connecting()}
             options={[
-              { value: "local", label: "本机 Bamboo" },
-              { value: "remote", label: "远程 HTTPS" },
+              { value: "local", label: nativeText("localBamboo") },
+              { value: "remote", label: nativeText("remoteHTTPS") },
             ]}
             onChange={(v) => {
               secret.set("")
+              resetRemember()
               remote.set(v === "remote")
             }}
           />
           <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-            {remote() ? "仅连接你信任的 HTTPS 服务器，凭据不写入磁盘。" : "localhost 或 127.0.0.1"}
+            {remote() ? nativeText("remoteHint") : "localhost / 127.0.0.1"}
           </Text>
         </View>
         <View class="flex-row items-center gap-2">
           <TextField
             testID="backend-url"
-            accessibilityLabel="Bamboo 服务地址"
+            accessibilityLabel={nativeText("address")}
             value={c.address()}
             placeholder="http://127.0.0.1:9562"
             disabled={c.connecting()}
             onChange={(e) => {
               secret.set("")
+              resetRemember()
               c.address.set(e.value)
             }}
             onSubmit={connect}
@@ -86,7 +114,7 @@ function ConnectionSettings(props: {
           <Button
             variant="primary"
             id="connect"
-            label={c.connecting() ? "连接中…" : "连接"}
+            label={c.connecting() ? nativeText("connecting") : nativeText("connect")}
             disabled={locked()}
             onPress={connect}
           />
@@ -96,11 +124,11 @@ function ConnectionSettings(props: {
             id="auth-method"
             value={method()}
             width={132}
-            label="验证方式"
+            label={nativeText("authentication")}
             disabled={c.connecting()}
             options={[
-              { value: "password", label: "访问密码" },
-              { value: "device", label: "设备令牌" },
+              { value: "password", label: text("access_password_f4f712d5") },
+              { value: "device", label: nativeText("deviceToken") },
             ]}
             onChange={(v) => {
               secret.set("")
@@ -112,19 +140,29 @@ function ConnectionSettings(props: {
             masked
             autoComplete="off"
             value={secret()}
-            accessibilityLabel="连接凭据"
-            placeholder={remote() ? "仅在本次连接使用" : "若未开启验证可留空"}
+            accessibilityLabel={nativeText("credentials")}
+            placeholder={remote() ? nativeText("currentConnection") : nativeText("optionalAuth")}
             onChange={(e) => secret.set(e.value)}
             disabled={c.connecting()}
             onSubmit={connect}
             class="min-w-0 flex-1"
           />
         </View>
+        <If when={remote() || !!secret() || remember()}>
+          <ToggleRow
+            id="remember-address"
+            compact
+            label={nativeText("rememberAddress")}
+            value={remember()}
+            disabled={locked()}
+            change={setRemember}
+          />
+        </If>
         <If when={!!leaving()}>
           <Modal
-            title={leaving() === "connect" ? "重新连接 Bamboo？" : "断开 Bamboo 连接？"}
-            description="这会关闭分屏，清除两栏尚未发送的草稿、图片和当前连接凭据。已发送的会话保留在服务端。"
-            action={leaving() === "connect" ? "断开并重新连接" : "确认断开"}
+            title={leaving() === "connect" ? nativeText("reconnectTitle") : nativeText("disconnectTitle")}
+            description={nativeText("disconnectWarning")}
+            action={leaving() === "connect" ? nativeText("reconnect") : nativeText("confirmDisconnect")}
             danger
             disabled={locked()}
             cancel={() => leaving.set(null)}
@@ -140,9 +178,15 @@ function ConnectionSettings(props: {
         <If when={Boolean(c.base())}>
           <View class="flex-row items-center gap-2">
             <Text class="flex-1 text-sm text-muted-foreground">{c.base()}</Text>
-            <Button id="disconnect" label="断开" disabled={locked()} onPress={() => change("disconnect")} compact />
+            <Button
+              id="disconnect"
+              label={nativeText("disconnect")}
+              disabled={locked()}
+              onPress={() => change("disconnect")}
+              compact
+            />
             <If when={!props.owner}>
-              <Button id="check-settings-access" label="重新检查权限" onPress={props.check} />
+              <Button id="check-settings-access" label={nativeText("recheckAccess")} onPress={props.check} />
             </If>
           </View>
         </If>
@@ -153,6 +197,7 @@ function ConnectionSettings(props: {
 
 export function Settings(props: { chat: Conversation; secondary?: Conversation; initial: SettingsTab }) {
   const c = props.chat
+  const reviewMagpie = props.initial === "providers" && takeMagpieReview(c)
   const tab = signal<SettingsTab>(props.initial),
     query = signal(""),
     folded = signal<string[]>([])
@@ -218,12 +263,12 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
   const check = () => void verify(c.base())
   const ask = () =>
     !c.base()
-      ? "请先连接 Bamboo 服务。"
+      ? nativeText("connectFirst")
       : access() === "loading"
-        ? "正在检查设置权限…"
+        ? nativeText("checkingAccess")
         : access() === "error"
-          ? "无法核实服务器的设置权限。"
-          : "当前连接无权管理服务器设置。"
+          ? nativeText("accessUnavailable")
+          : nativeText("noAccess")
   const clear = () => {
     query.set("")
     search?.focus()
@@ -257,13 +302,13 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
           {text("system_settings_68ea5dd4")}
         </Text>
         <If when={writing()}>
-          <Text class="text-sm text-muted-foreground">正在保存…</Text>
+          <Text class="text-sm text-muted-foreground">{text("supervisor_sessions_saving")}</Text>
         </If>
         <If when={!owner() && tab() !== "system"}>
           <Button
             id="open-backend"
             compact
-            label={c.base() ? "连接设置" : "连接 Bamboo"}
+            label={c.base() ? nativeText("connectionSettings") : nativeText("connectBamboo")}
             onPress={() => choose("system")}
           />
         </If>
@@ -448,17 +493,25 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                     <View class="items-start gap-4 rounded-2xl border border-border bg-background p-6">
                       <Text class="text-sm text-foreground">{ask()}</Text>
                       <If when={access() !== "loading"}>
-                        <Button id="connect-from-tab" label="设置服务地址" onPress={() => choose("system")} />
+                        <Button
+                          id="connect-from-tab"
+                          label={nativeText("setAddress")}
+                          onPress={() => choose("system")}
+                        />
                       </If>
                     </View>
                   }
                 >
                   <If when={provider.includes(current())}>
                     <ProviderSettings
+                      reviewMagpie={reviewMagpie}
                       magpie={c.capabilities().includes("magpie.handoff.v1")}
                       tab={current()}
                       base={c.base()}
                       onSaved={c.refreshDefaults}
+                      onModelReady={() => {
+                        if (props.initial === "providers" && tab() === "providers") activate(null)
+                      }}
                       onWriting={writing.set}
                       onDirty={dirty.set}
                     />
@@ -513,7 +566,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
       </View>
       <If when={!!leave()}>
         <Modal
-          title="放弃尚未保存的更改？"
+          title={nativeText("discardChanges")}
           description={title(tab())}
           danger
           action={text("provider_discard_confirm")}

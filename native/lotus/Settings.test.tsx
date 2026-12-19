@@ -286,3 +286,219 @@ test("server Ultra preference and an explicit ordinary first turn keep different
   const body = JSON.parse(app.requests().find((r) => r.url === api + "chat")!.body!)
   expect([body.thinking_mode, body.reasoning_effort]).toEqual(["standard", "high"])
 })
+
+const inlineSetup = (origin: string, enabled: boolean) => ({
+  [origin + "/api/v1/sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [], total: 0 } },
+  [origin + "/api/v1/execute/defaults"]: { body: enabled ? { provider: "local", model: "alpha" } : {} },
+  [origin + "/v1/bamboo/provider-catalog"]: {
+    body: {
+      providers: [{ id: "local", enabled: true, display_name: "Local" }],
+      models: [{ reference: { provider: "local", model: "alpha" } }],
+    },
+  },
+  [origin + "/api/v1/bamboo/settings/provider-instances"]: {
+    body: {
+      instances: [
+        { id: "local", label: "Local", type: "openai", enabled: true, config: { runtime_models: ["alpha"] } },
+      ],
+      ...(enabled
+        ? { defaults: { chat: { provider: "local", model: "alpha" } }, default_provider_instance_id: "local" }
+        : {}),
+    },
+  },
+})
+const bootstrap = {
+  schema_version: 1,
+  api: { canonical_base_path: "/api/v1" },
+  server: { product: "bamboo" },
+  auth: { policy: "open", password_enabled: false, device_auth_enabled: false, request_state: "local_bypass" },
+  capabilities: ["magpie.handoff.v1"],
+}
+test("home setup validates the first model before returning to the draft", async () => {
+  let saved = false
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 900,
+    storage: { "lotus.backend": base },
+    network: {
+      ...inlineSetup(base, false),
+      [api + "bootstrap"]: { body: { ...bootstrap, capabilities: [] } },
+      [api + "bamboo/setup/status"]: { body: { model_setup_in_app: true } },
+      [route]: () => inlineSetup(base, saved)[route],
+      ["POST " + route + "/local/probe"]: { body: { status: "ready" } },
+      ["POST " + api + "bamboo/config"]: () => {
+        saved = true
+        return { body: {} }
+      },
+    },
+  })
+  await app.waitFor("id:configure-first-model")
+  await app.press("id:configure-first-model")
+  await app.waitFor("id:first-model-hint")
+  await app.press("id:provider-save")
+  await app.waitFor("id:message-input")
+  expect(saved).toBe(true)
+  expect(app.count("id:configure-first-model")).toBe(0)
+})
+
+for (const available of [true, false]) {
+  test("local Magpie notification rechecks selection before review, available=" + available, async () => {
+    let reads = 0
+    const app = await open("./App.tsx", {
+      platform: "macos",
+      width: 1180,
+      height: 960,
+      storage: { "lotus.backend": base },
+      network: {
+        ...inlineSetup(base, true),
+        [api + "bootstrap"]: { body: bootstrap },
+        [api + "bamboo/settings/magpie/handoff"]: () => ({
+          body: {
+            available,
+            host_incarnation: "host",
+            provider_revision: ++reads,
+            api_key: "never-render",
+            ...(available
+              ? {
+                  model: "next",
+                  gateway: "http://127.0.0.1:18400",
+                  native_protocols: ["chat"],
+                  handoff_digest: "b".repeat(64),
+                }
+              : { active_provider_instance_id: "local" }),
+          },
+        }),
+      },
+    })
+    await app.waitFor("id:magpie-open-review")
+    expect(reads).toBe(1)
+    await app.press("id:magpie-open-review")
+    await app.waitFor(available ? "id:magpie-protocol" : "id:magpie-disconnect")
+    expect(reads).toBe(2)
+    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+    expect(app.texts().join().includes("never-render")).toBe(false)
+  })
+}
+
+test("opt-in remote shortcut never sends a request until sign-in and never persists credentials", async () => {
+  const host = "https://example.test",
+    key = "lotus.connection.origin.v1"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 900,
+    storage: { [key]: host },
+    network: {
+      ...inlineSetup(host, true),
+      [host + "/api/v1/bootstrap"]: (r) => ({
+        body: {
+          ...bootstrap,
+          auth: {
+            policy: "credential_required",
+            password_enabled: false,
+            device_auth_enabled: true,
+            request_state:
+              new Headers(r.headers).get("Authorization") === "Bearer ephemeral" ? "authenticated" : "unauthenticated",
+          },
+        },
+      }),
+    },
+  })
+  await app.waitFor("id:signin-saved")
+  expect(app.requests().length).toBe(0)
+  await app.press("id:signin-saved")
+  expect(app.value("id:backend-url")).toBe(host)
+  expect(app.value("id:auth-value")).toBe("")
+  await app.press("id:auth-method")
+  await app.press("role:option[设备令牌]")
+  await app.type("id:auth-value", "ephemeral")
+  await app.press("id:connect")
+  await app.waitUntil(() => app.enabled("id:permission"))
+  expect(app.storage()[key]).toBe(host)
+  expect(JSON.stringify(app.storage()).includes("ephemeral")).toBe(false)
+  expect(app.requests().some((r) => r.url.includes("magpie"))).toBe(false)
+})
+test("remote open policy is rejected and an invalid saved address cannot trigger navigation", async () => {
+  const host = "https://example.test"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 900,
+    storage: { "lotus.connection.origin.v1": host + "/?token=never-render" },
+    network: { [host + "/api/v1/bootstrap"]: { body: bootstrap } },
+  })
+  await app.waitFor("id:open-connection")
+  expect(app.count("id:signin-saved")).toBe(0)
+  await app.press("id:open-connection")
+  await app.press("id:connection-mode")
+  await app.press("role:option[远程 HTTPS]")
+  await app.clear("id:backend-url")
+  await app.type("id:backend-url", host)
+  await app.press("id:connect")
+  await app.waitFor("text:远程 Bamboo 必须启用密码或设备令牌验证。")
+  expect(app.requests().length).toBe(1)
+  expect(app.texts().join().includes("never-render")).toBe(false)
+})
+
+test("a new remote address is remembered only after explicit opt-in and successful authentication", async () => {
+  const host = "https://studio.test:8443",
+    key = "lotus.connection.origin.v1"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 900,
+    network: {
+      ...inlineSetup(host, true),
+      [host + "/api/v1/bootstrap"]: (r) => ({
+        body: {
+          ...bootstrap,
+          auth: {
+            policy: "credential_required",
+            device_auth_enabled: true,
+            request_state:
+              new Headers(r.headers).get("Authorization") === "Bearer verified-test"
+                ? "authenticated"
+                : "unauthenticated",
+          },
+        },
+      }),
+    },
+  })
+  await app.waitFor("id:open-connection")
+  await app.press("id:open-connection")
+  await app.press("id:connection-mode")
+  await app.press("role:option[远程 HTTPS]")
+  await app.clear("id:backend-url")
+  await app.type("id:backend-url", host + "/api/v1")
+  await app.press("id:auth-method")
+  await app.press("role:option[设备令牌]")
+  await app.press("id:remember-address")
+  await app.type("id:auth-value", "rejected-test")
+  await app.press("id:connect")
+  await app.waitFor("text:请使用 Bamboo 访问密码或设备令牌登录")
+  expect(key in app.storage()).toBe(false)
+  await app.type("id:auth-value", "verified-test")
+  await app.press("id:connect")
+  await app.waitUntil(() => app.storage()[key] === host)
+  expect("lotus.backend" in app.storage()).toBe(false)
+  expect(JSON.stringify(app.storage()).includes("verified-test")).toBe(false)
+  expect(JSON.stringify(app.storage()).includes("rejected-test")).toBe(false)
+})
+
+test("a forgotten address stays disconnected and leaves unrelated data intact", async () => {
+  const key = "lotus.connection.origin.v1"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 900,
+    storage: { [key]: "https://studio.test", marker: "keep" },
+    network: {},
+  })
+  await app.waitFor("id:forget-saved")
+  await app.press("id:forget-saved")
+  await app.waitUntil(() => app.count("id:signin-saved") === 0)
+  expect(key in app.storage()).toBe(false)
+  expect(app.storage().marker).toBe("keep")
+  expect(app.requests().length).toBe(0)
+})

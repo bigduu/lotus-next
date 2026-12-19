@@ -1,7 +1,8 @@
 import { Icon, IconButton, Menu, Modal } from "../lotus-kit"
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh"
-import { text as tr } from "./preferences"
+import { text as tr, localize as l } from "./preferences"
 import type { Conversation } from "./conversation"
+import { createSessionActivity, ActivityFilters } from "./SessionActivity"
 import { SessionRow } from "./SessionMenu"
 import {
   member,
@@ -18,6 +19,9 @@ type Entry =
   | { type: "row"; item: Listed }
   | { type: "heading"; id: string; title: string; count: number; nested: boolean }
 type Selection = { base: string; targets: BatchItem[] }
+
+const untitled = () =>
+  l("未命名会话", "Untitled session", "未命名工作階段", "無題のセッション", "Session sans titre", "बिना शीर्षक का सत्र")
 
 function grouped(items: Listed[], groups: Group[], closed: Set<string>, query: string) {
   const entries: Entry[] = []
@@ -38,13 +42,24 @@ function grouped(items: Listed[], groups: Group[], closed: Set<string>, query: s
   }
   for (const [id, values] of buckets) {
     const project = projects.get(id)
-    if (!heading(JSON.stringify(["p", id]), project?.name || "其他会话", values.length)) continue
+    if (
+      !heading(
+        JSON.stringify(["p", id]),
+        project?.name ||
+          l("其他会话", "Other sessions", "其他工作階段", "その他のセッション", "Autres sessions", "अन्य सत्र"),
+        values.length,
+      )
+    )
+      continue
     if (!project?.sections.length) {
       rows(values)
       continue
     }
     const allowed = new Set(project.sections.map((s) => s.id))
-    for (const section of [...project.sections, { id: "", name: "未分组" }]) {
+    for (const section of [
+      ...project.sections,
+      { id: "", name: l("未分组", "Ungrouped", "未分組", "未分類", "Sans groupe", "बिना समूह") },
+    ]) {
       const group = values.filter((item) => {
         const chosen = project.assignments[item.id]
         return (chosen && allowed.has(chosen) ? chosen : "") === section.id
@@ -57,6 +72,7 @@ function grouped(items: Listed[], groups: Group[], closed: Set<string>, query: s
 const actionNames = { pin: "置顶", unpin: "取消置顶", delete: "删除" }
 export function SessionList(props: { chat: Conversation; close: () => void; query: string }) {
   const c = props.chat as Conversation & { owner?: () => boolean; refreshCurrent?: () => void }
+  const activity = createSessionActivity(c)
   const mode = signal<Tab>("recent"),
     groups = signal<Group[]>([]),
     folds = signal(new Set<string>()),
@@ -79,7 +95,8 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
       : ["recent", "pin"],
   )
   const tab = () => (mode() === "project" && !projectAvailable() ? "recent" : mode())
-  const tabName = (v: Tab) => (v === "project" ? "项目" : v === "pin" ? tr("pin_173f88d2") : tr("recent_997a5e6e"))
+  const tabName = (v: Tab) =>
+    v === "project" ? tr("project_79f326be") : v === "pin" ? tr("pin_173f88d2") : tr("recent_997a5e6e")
   const items = computed(() => {
     const search = query()
     const lookup = new Map(groups().map((g) => [g.id, g.name]))
@@ -89,7 +106,8 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
         (s: Listed) =>
           s.id !== "bamboo-default-supervisor" &&
           (tab() !== "pin" || s.pinned) &&
-          [s.title || "未命名会话", s.category, s.project_id && lookup.get(s.project_id)]
+          (!!search || !!selection() || !activity.selected() || activity.status(s) === activity.selected()) &&
+          [s.id, s.title || untitled(), s.category, s.project_id && lookup.get(s.project_id)]
             .join(" ")
             .toLowerCase()
             .includes(search),
@@ -103,8 +121,26 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
         (s) => new Date(s.last_activity_at || s.updated_at || "").toDateString() === new Date().toDateString(),
       )
     )
-      return "今天"
-    return tabName(tab()) + "会话"
+      return tr("today_d5f5a7a0")
+    return tab() === "pin"
+      ? l(
+          "置顶会话",
+          "Pinned sessions",
+          "已釘選的工作階段",
+          "固定したセッション",
+          "Sessions épinglées",
+          "पिन किए गए सत्र",
+        )
+      : tab() === "project"
+        ? l(
+            "项目会话",
+            "Project sessions",
+            "專案工作階段",
+            "プロジェクトのセッション",
+            "Sessions du projet",
+            "प्रोजेक्ट सत्र",
+          )
+        : l("最近会话", "Recent sessions", "最近的工作階段", "最近のセッション", "Sessions récentes", "हाल के सत्र")
   }
   const entries = computed<Entry[]>(() =>
     tab() === "project" ? grouped(items(), groups(), folds(), query()) : items().map((item) => ({ type: "row", item })),
@@ -181,7 +217,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
   }
   const reviewText = () => {
     const visible = selection()?.targets ?? []
-    const names = visible.map((t) => (t.title || "未命名会话") + " · " + t.session).join("\n")
+    const names = visible.map((t) => (t.title || untitled()) + " · " + t.session).join("\n")
     return (
       (review() === "delete"
         ? "将永久删除选中的会话及其记录。运行中、等待用户或已变更的会话将跳过。此操作无法撤销。"
@@ -279,7 +315,13 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
                   { id: "delete", label: "删除", danger: true },
                 ]}
               />
-              <IconButton id="batch-cancel" label="取消多选" icon="close" disabled={busy()} onPress={cancel} />
+              <IconButton
+                id="batch-cancel"
+                label={tr("session_delete_cancel_selection")}
+                icon="close"
+                disabled={busy()}
+                onPress={cancel}
+              />
             </>
           }
         >
@@ -292,7 +334,10 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
                   focusable
                   accessible
                   accessibilityLabel={tabName(v())}
-                  onPress={() => mode.set(v())}
+                  onPress={() => {
+                    activity.filter.set(null)
+                    mode.set(v())
+                  }}
                   accessibilityState={{ selected: v() === tab() }}
                   class={
                     v() === tab()
@@ -311,7 +356,14 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
             else={
               <IconButton
                 id="toggle-list"
-                label="展开或收起会话"
+                label={l(
+                  "展开或收起会话",
+                  "Toggle sessions",
+                  "展開或收合工作階段",
+                  "セッションを開閉",
+                  "Afficher ou masquer les sessions",
+                  "सत्र दिखाएँ या छिपाएँ",
+                )}
                 icon="list"
                 onPress={() => expanded.set(!expanded())}
               />
@@ -319,7 +371,14 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
           >
             <IconButton
               id="select-sessions"
-              label="多选会话"
+              label={l(
+                "多选会话",
+                "Select sessions",
+                "選取多個工作階段",
+                "セッションを複数選択",
+                "Sélectionner des sessions",
+                "सत्र चुनें",
+              )}
               icon="list"
               disabled={busy()}
               onPress={() => {
@@ -331,13 +390,29 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
           </If>
         </If>
       </View>
+      <If when={!query() && !selection()}>
+        <ActivityFilters
+          model={activity}
+          reset={() => {
+            mode.set("recent")
+            expanded.set(true)
+          }}
+        />
+      </If>
       <Scroll class="mt-2 min-h-0 flex-1 px-2">
         <View class="h-7 flex-row items-center gap-1 px-2">
           <View
             class="h-full min-w-0 flex-1 flex-row items-center"
             accessible
             role="button"
-            accessibilityLabel="展开或收起会话列表"
+            accessibilityLabel={l(
+              "展开或收起会话列表",
+              "Toggle session list",
+              "展開或收合工作階段清單",
+              "セッション一覧を開閉",
+              "Afficher ou masquer les sessions",
+              "सत्र सूची दिखाएँ या छिपाएँ",
+            )}
             focusable
             onPress={() => expanded.set(!expanded())}
           >
@@ -351,12 +426,42 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
         <If when={expanded()}>
           <If when={tab() === "project" && failed()}>
             <View class="flex-row items-center gap-2 px-2">
-              <Text class="text-xs text-muted-foreground">未确认项目分组</Text>
-              <IconButton id="groups-retry" icon="refresh" label="重新读取分组" onPress={() => void refresh()} />
+              <Text class="text-xs text-muted-foreground">
+                {l(
+                  "未确认项目分组",
+                  "Project groups unavailable",
+                  "無法確認專案群組",
+                  "グループ情報を確認できません",
+                  "Groupes indisponibles",
+                  "प्रोजेक्ट समूह उपलब्ध नहीं हैं",
+                )}
+              </Text>
+              <IconButton
+                id="groups-retry"
+                icon="refresh"
+                label={l(
+                  "重新读取分组",
+                  "Reload groups",
+                  "重新載入群組",
+                  "グループを再読み込み",
+                  "Recharger les groupes",
+                  "समूह फिर से लोड करें",
+                )}
+                onPress={() => void refresh()}
+              />
             </View>
           </If>
           <If when={tab() === "project" && loading() && !groups().length}>
-            <Text class="p-2 text-xs text-muted-foreground">正在读取分组…</Text>
+            <Text class="p-2 text-xs text-muted-foreground">
+              {l(
+                "正在读取分组…",
+                "Loading groups…",
+                "正在載入群組…",
+                "グループを読み込み中…",
+                "Chargement des groupes…",
+                "समूह लोड हो रहे हैं…",
+              )}
+            </Text>
           </If>
           <Each of={entries()} key={(e) => JSON.stringify([c.base(), e.type, e.type === "row" ? e.item.id : e.id])}>
             {(entry) => {
@@ -404,7 +509,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
                       role="button"
                       accessible
                       focusable
-                      accessibilityLabel={row()!.title || "未命名会话"}
+                      accessibilityLabel={row()!.title || untitled()}
                       accessibilityState={{ selected: picked(row()!) }}
                       disabled={busy() || protectedItem(row()!)}
                       onPress={() => toggle(row()!)}
@@ -414,9 +519,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
                           <Icon name="check" size={14} />
                         </If>
                       </View>
-                      <Text class="min-w-0 flex-1 truncate text-sm text-foreground">
-                        {row()!.title || "未命名会话"}
-                      </Text>
+                      <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{row()!.title || untitled()}</Text>
                     </View>
                   </If>
                 </If>
@@ -424,7 +527,16 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
             }}
           </Each>
           <If when={!!query() && !items().length}>
-            <Text class="p-2 text-sm text-muted-foreground">没有匹配的会话</Text>
+            <Text class="p-2 text-sm text-muted-foreground">
+              {l(
+                "没有匹配的会话",
+                "No matching sessions",
+                "找不到符合的工作階段",
+                "一致するセッションはありません",
+                "Aucune session correspondante",
+                "कोई मेल खाता सत्र नहीं मिला",
+              )}
+            </Text>
           </If>
           <If when={c.list().length < c.total()}>
             <View

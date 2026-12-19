@@ -1,4 +1,5 @@
 import { sendRequest } from "./BambooSession"
+import { text } from "./preferences"
 import { ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
 
@@ -38,16 +39,36 @@ export async function section(base: string, name: "core" | "model-limits", edit?
 }
 
 export const purposes = {
-  chat: zh.chat_required_e8946535,
-  fast: zh.fast_db945cfe,
-  vision: zh.vision_209c47b5,
-  sub_agent: zh.sub_agent_acd37b4c,
-  task_summary: zh.task_summary_6c36c26b,
-  memory_background: zh.memory_background_86e700b0,
-  planning: zh.planning_29d38fc5,
-  search: zh.search_44ce7ae9,
-  code_review: zh.code_review_1fa3244c,
-  work_review: zh.work_review_model_purpose,
+  get chat() {
+    return text("chat_required_e8946535")
+  },
+  get fast() {
+    return text("fast_db945cfe")
+  },
+  get vision() {
+    return text("vision_209c47b5")
+  },
+  get sub_agent() {
+    return text("sub_agent_acd37b4c")
+  },
+  get task_summary() {
+    return text("task_summary_6c36c26b")
+  },
+  get memory_background() {
+    return text("memory_background_86e700b0")
+  },
+  get planning() {
+    return text("planning_29d38fc5")
+  },
+  get search() {
+    return text("search_44ce7ae9")
+  },
+  get code_review() {
+    return text("code_review_1fa3244c")
+  },
+  get work_review() {
+    return text("work_review_model_purpose")
+  },
 }
 export type Route = { provider: string; model: string; effort: OrdinaryEffort }
 export type Instance = {
@@ -254,12 +275,33 @@ export function buildDefaultsEdit(original: Snapshot, draft: Defaults) {
   }
 }
 
-export async function saveDefaults(base: string, original: Snapshot, draft: Defaults, active: () => boolean) {
+export async function supportsModelSetup(base: string) {
+  const setup = await api(base, "bamboo/setup/status").catch(() => null)
+  return object(setup) && setup.model_setup_in_app === true
+}
+
+export async function saveDefaults(
+  base: string,
+  original: Snapshot,
+  draft: Defaults,
+  active: () => boolean,
+  probe?: (base: string, item: Instance, model: string) => Promise<void>,
+) {
   const edit = buildDefaultsEdit(original, draft)
   // The root settings API has no revision parameter. Preflight the projection,
   // write only edited fields and verify the canonical readback after the write.
   const current = await loadSnapshot(base)
   ensure(active() && JSON.stringify(original) === JSON.stringify(current), conflict)
+  if (probe) {
+    const chat = draft.routes.chat
+    const provider = current.instances.find((item) => item.id === chat.provider)
+    ensure(provider && !current.routes.chat.model, conflict)
+    await probe(base, provider, chat.model)
+    // A probe can take long enough for a different operator to edit defaults.
+    ensure(active(), conflict)
+    const afterProbe = await loadSnapshot(base)
+    ensure(active() && JSON.stringify(original) === JSON.stringify(afterProbe), conflict)
+  }
   if (Object.keys(edit).length) await api(base, "bamboo/config", "POST", edit)
   ensure(active(), unconfirmed)
   const fresh = await loadSnapshot(base)

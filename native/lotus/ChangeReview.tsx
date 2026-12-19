@@ -1,58 +1,97 @@
-import { Button, Card, TextField, typography } from "../lotus-kit"
+import { Button, Card, DiffViewer, focusRing, Icon, PaneHeading, TextField, typography } from "../lotus-kit"
 import { computed, signal, Text, View } from "nsh"
 import type { Conversation } from "./conversation"
+import { changedFile, loadEdits, type Edit } from "./ReviewSources"
+import { withPanel } from "./WorkbenchParts"
+import { localize, text } from "./preferences"
+export { changedFile } from "./ReviewSources"
 
-interface Evidence {
-  id: string
-  result?: string
-  failed?: boolean
-  hidden?: boolean
-}
-export function changedFile(call: Evidence) {
-  if (call.failed || call.hidden || !call.result || !call.result.trimStart().startsWith("{")) return null
-  try {
-    const data = JSON.parse(call.result)
-    if (
-      typeof data.file_path !== "string" ||
-      !data.file_path ||
-      typeof data.operation !== "string" ||
-      typeof data.diff?.unified !== "string" ||
-      !data.diff.unified
-    )
-      return null
-    const lines = (data.diff.unified as string).split("\n")
-    return {
-      id: call.id,
-      path: data.file_path as string,
-      operation: data.operation as string,
-      lines,
-      partial: data.diff.truncated === true,
-      plus: lines.filter((line) => line.startsWith("+") && !line.startsWith("+++")).length,
-      minus: lines.filter((line) => line.startsWith("-") && !line.startsWith("---")).length,
-    }
-  } catch {
-    return null
-  }
-}
 export function ChangeReview(p: { chat: Conversation }) {
-  const file = signal(""),
-    comment = signal("")
-  const items = computed(() =>
-    p.chat.rows().flatMap((m) =>
-      ((m as { tools?: Evidence[] }).tools ?? []).flatMap((t) => {
+  const io = withPanel(p.chat),
+    file = signal(""),
+    comment = signal(""),
+    children = signal<Edit[]>([]),
+    partial = signal(false)
+  const reviewed = signal(new Map<string, string>()),
+    composing = signal(false)
+  const refresh = () =>
+    io.run(async () => {
+      children.set([])
+      partial.set(false)
+      const result = await loadEdits(io)
+      if (io.alive()) {
+        children.set(result.edits)
+        partial.set(result.incomplete)
+      }
+    })
+  void refresh()
+  const items = computed(() => [
+    ...p.chat.rows().flatMap((m, i) =>
+      (m.tools ?? []).flatMap((t) => {
         const change = changedFile(t)
-        return change ? [{ ...change, id: m.id + "-" + t.id }] : []
+        return change
+          ? [
+              {
+                ...change,
+                id: JSON.stringify(["root", m.id, i, t.id]),
+                source: localize(
+                  "主会话",
+                  "Main session",
+                  "主會話",
+                  "メインセッション",
+                  "Session principale",
+                  "मुख्य सत्र",
+                ),
+                workspace: p.chat.info()?.workspace || "",
+              },
+            ]
+          : []
       }),
     ),
-  )
+    ...children(),
+  ])
+  const signature = (item: Edit) => JSON.stringify([item.workspace, item.path, item.lines])
+  const checked = (item: Edit) => !item.partial && reviewed().get(item.id) === signature(item)
+  function toggle(item: Edit) {
+    if (item.partial) return
+    const map = new Map(reviewed())
+    if (checked(item)) map.delete(item.id)
+    else map.set(item.id, signature(item))
+    reviewed.set(map)
+  }
+  function discuss(item: Edit) {
+    if (p.chat.busy() || !io.alive() || !comment().trim()) return
+    const label = [item.source, item.workspace, item.path].filter(Boolean).join("  ·  ")
+    p.chat.draft.update((v) => v + (v ? "\n" : "") + label + "\n" + comment().trim() + "\n")
+    comment.set("")
+    composing.set(false)
+  }
   return (
     <View class="gap-3">
-      <Text class={typography.subtitle}>{"文件更改  ·  " + items().length}</Text>
-      <If when={!items().length}>
-        <Text class={typography.muted}>已加载的消息中暂无文件变更。</Text>
+      <PaneHeading
+        label={
+          text("file_changes_4d016b2f") +
+          "   ·   " +
+          text("review_seen") +
+          " " +
+          items().filter(checked).length +
+          " / " +
+          items().length
+        }
+        refresh={() => void refresh()}
+        pending={io.pending()}
+        error={io.error() ? text("review_subagent_changes_unavailable") : ""}
+      />
+      <If when={partial()}>
+        <Text class={typography.muted}>{text("review_subagent_changes_truncated")}</Text>
+      </If>
+      <If when={!items().length && !io.pending() && !io.error()}>
+        <Text class={typography.muted}>{text("this_session_has_no_file_changes_to_review_yet_062e5342")}</Text>
       </If>
       <If when={p.chat.truncated()}>
-        <Text class={typography.muted}>加载更早的记录后可查看之前的更改。</Text>
+        <Text class={typography.muted}>
+          {localize("加载更早的记录后可查看之前的更改。", "Load earlier messages to see additional changes.")}
+        </Text>
       </If>
       <Each of={items()} key={(item) => item.id}>
         {(item) => (
@@ -60,53 +99,78 @@ export function ChangeReview(p: { chat: Conversation }) {
             <View
               role="button"
               focusable
+              accessible
+              accessibilityLabel={item().path}
+              accessibilityState={{ expanded: file() === item().id }}
+              focusVisibleStyle={focusRing()}
               testID={"review-" + item().id}
-              class="flex-row items-center gap-2"
+              class="min-h-8 flex-row items-center gap-2"
               onPress={() => {
                 file.set(file() === item().id ? "" : item().id)
                 comment.set("")
+                composing.set(false)
               }}
             >
-              <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{item().path}</Text>
+              <Icon name={checked(item()) ? "check" : "edit"} size={15} />
+              <Text class="min-w-0 flex-1 truncate font-mono text-sm text-foreground">{item().path}</Text>
+              <If when={item().partial}>
+                <Text class={typography.muted}>{text("truncated_4fb9aa6e")}</Text>
+              </If>
               <Text class="text-xs text-green-600">{"+" + item().plus}</Text>
               <Text class="text-xs text-red-500">{"−" + item().minus}</Text>
+              <Icon name={file() === item().id ? "down" : "next"} size={14} />
             </View>
             <If when={file() === item().id}>
-              <Text class={typography.muted}>{item().operation + (item().partial ? "  ·  差异已截断" : "")}</Text>
-              <View class="overflow-hidden rounded-lg bg-muted">
-                <Each of={item().lines}>
-                  {(line) => (
-                    <Text
-                      class={
-                        line().startsWith("+")
-                          ? "bg-green-500/10 px-2 font-mono text-xs text-green-600"
-                          : line().startsWith("-")
-                            ? "bg-red-500/10 px-2 font-mono text-xs text-red-500"
-                            : "px-2 font-mono text-xs text-foreground"
-                      }
-                    >
-                      {line() || " "}
-                    </Text>
-                  )}
-                </Each>
+              <Text class={typography.muted}>
+                {[item().source, item().workspace, item().operation].filter(Boolean).join("  ·  ")}
+              </Text>
+              <DiffViewer
+                id="review-diff"
+                lines={item().lines}
+                wrapLabel={text("wrap_bd609a8e")}
+                labels={[
+                  text("unified_a1108b48"),
+                  text("compare_e182fb40"),
+                  text("review_before"),
+                  text("review_after"),
+                  text("project_work_more"),
+                ]}
+              />
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Button
+                  compact
+                  id="review-discuss"
+                  label={text(composing() ? "cancel_2cd0f3be" : "review_discuss")}
+                  onPress={() => composing.update((v) => !v)}
+                />
+                <If when={!item().partial}>
+                  <Button
+                    compact
+                    id="mark-reviewed"
+                    label={text(checked(item()) ? "review_seen" : "review_mark")}
+                    onPress={() => toggle(item())}
+                  />
+                </If>
               </View>
-              <TextField
-                variant="textarea"
-                placeholder="审查备注…"
-                class="h-16 p-2"
-                value={comment()}
-                onChange={(e) => comment.set(e.value)}
-              />
-              <Button
-                id="review-comment"
-                compact
-                label="添加到草稿"
-                disabled={!comment().trim() || p.chat.busy()}
-                onPress={() => {
-                  p.chat.draft.update((v) => v + (v ? "\n" : "") + item().path + "\n" + comment().trim() + "\n")
-                  comment.set("")
-                }}
-              />
+              <If when={composing()}>
+                <TextField
+                  testID="review-note"
+                  variant="textarea"
+                  placeholder={localize("审查备注…", "Review note…")}
+                  class="h-16 p-2"
+                  value={comment()}
+                  onChange={(e) => comment.set(e.value)}
+                />
+                <View class="flex-row justify-end">
+                  <Button
+                    id="review-comment"
+                    compact
+                    label={localize("添加到草稿", "Add to draft")}
+                    disabled={!comment().trim() || p.chat.busy()}
+                    onPress={() => discuss(item())}
+                  />
+                </View>
+              </If>
             </If>
           </Card>
         )}

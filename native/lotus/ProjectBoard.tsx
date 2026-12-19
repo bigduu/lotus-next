@@ -1,15 +1,15 @@
 import { Button, Checkbox, focusRing, Icon, Segments, SelectField, TextField } from "../lotus-kit"
-import { computed, signal, Text, View } from "nsh"
-import { workDeadlineStatus } from "../../src/lib/project-work/workDeadline"
+import { colorScheme, computed, signal, Text, token, View } from "nsh"
+import { deadlineInstant, workDeadlineStatus } from "../../src/lib/project-work/workDeadline"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import type { ProjectManifest } from "./ProjectService"
 import type { BoardPage, BoardQuery, Ticket } from "./ProjectTickets"
 
 const muted = "text-xs text-muted-foreground"
-const states: Record<string, string> = {
+export const workStates: Record<string, string> = {
   draft: "草稿",
-  ready: "就绪",
-  active: "执行中",
+  ready: "待派发",
+  active: "进行中",
   submitted: "待验收",
   accepted: "已验收",
   blocked: "阻塞",
@@ -31,11 +31,20 @@ const modes = [
   { value: "board", label: "看板", icon: "board" as const },
   { value: "list", label: "列表", icon: "list" as const },
 ]
+// Same light and dark tones as the Lotus project board.
+export function workColor(state: string) {
+  const dark = colorScheme() === "dark"
+  if (state === "active") return dark ? "#9ac5f3" : "#1d5c9f"
+  if (state === "submitted" || state === "paused") return dark ? "#f0c477" : "#8b5b14"
+  if (state === "accepted") return dark ? "#8ad9b4" : "#1d6b50"
+  if (state === "blocked") return dark ? "#f3a8a8" : "#a33b3b"
+  return token("muted-foreground")
+}
 const lanes = [
-  { id: "todo", label: "待办", icon: "stageTodo" },
-  { id: "doing", label: "进行中", icon: "stageDoing" },
-  { id: "testing", label: "待验收", icon: "stageTesting" },
-  { id: "done", label: "已完成", icon: "stageDone" },
+  { id: "todo", label: "待办", state: "ready", icon: "stageTodo" },
+  { id: "doing", label: "进行中", state: "active", icon: "stageDoing" },
+  { id: "testing", label: "待验收", state: "submitted", icon: "stageTesting" },
+  { id: "done", label: "已验收", state: "accepted", icon: "stageDone" },
 ] as const
 const phase = { active: "进行中", planned: "已计划", closed: "已结束" }
 
@@ -44,6 +53,8 @@ const phase = { active: "进行中", planned: "已计划", closed: "已结束" }
 export function boardView() {
   const criteria = signal<BoardQuery>({ includeCancelled: false })
   const asOf = signal(new Date().toISOString())
+  const localOrder = signal(""),
+    localPriority = signal("")
   const mode = signal("board"),
     search = signal(""),
     status = signal(""),
@@ -51,11 +62,14 @@ export function boardView() {
   function reset() {
     search.set("")
     status.set("")
+    localOrder.set("")
+    localPriority.set("")
   }
-  return { criteria, asOf, mode, search, status, context, reset }
+  return { localOrder, localPriority, criteria, asOf, mode, search, status, context, reset }
 }
 
 type Props = {
+  legacy?: boolean
   sprints: SprintPage | null
   moreSprints: () => void
   project: ProjectManifest
@@ -79,6 +93,7 @@ function TicketCard(props: {
   inspect: (id: string) => void
 }) {
   const t = () => props.ticket
+  const tone = () => workColor(t().paused ? "paused" : t().state)
   const deadline = computed(() => workDeadlineStatus(t().expected_completion_at, props.asOf, t().state))
   return (
     <View
@@ -104,8 +119,11 @@ function TicketCard(props: {
         <Text class="text-sm text-muted-foreground">{t().contract.objective}</Text>
       </If>
       <View class="flex-row flex-wrap gap-1.5 items-center">
-        <Text class="rounded-md bg-muted px-1.5 py-0.5 text-xs text-foreground">
-          {t().paused ? "已暂停" : (states[t().state] ?? t().state)}
+        <Text
+          class="rounded px-1.5 py-0.5 text-xs"
+          style={{ color: tone(), backgroundColor: tone().slice(0, 7) + "1c" }}
+        >
+          {t().paused ? "已暂停" : (workStates[t().state] ?? t().state)}
         </Text>
         <Text class={muted}>
           {"优先级 " + (priorities.find((o) => o.value === (t().priority ?? "medium"))?.label || "未知")}
@@ -124,7 +142,13 @@ function TicketCard(props: {
       <If when={!!t().blocked?.reason}>
         <Text class="text-xs text-destructive">{t().blocked?.reason}</Text>
       </If>
-      <Text class="truncate text-xs text-muted-foreground">{t().id}</Text>
+      <Text class="truncate font-mono text-xs text-muted-foreground">{t().id}</Text>
+      <If when={!!t().current_submission || !!t().accepted_submission}>
+        <View class="flex-row items-center gap-1">
+          <Icon name="page" size={13} />
+          <Text class={muted}>存在提交</Text>
+        </View>
+      </If>
     </View>
   )
 }
@@ -188,28 +212,39 @@ function SprintChoice(props: Props) {
 export function ProjectBoard(props: Props) {
   const { view, project } = props
   const width = signal(0)
-  const columns = () => (width() >= 752 ? 4 : width() >= 396 ? 2 : 1)
+  const columns = () => (width() >= 640 ? 4 : width() >= 396 ? 2 : 1)
   const narrow = () => width() < 540
   const criteria = view.criteria
   const stageOptions = computed(() => [
     { value: "", label: "全部状态" },
-    ...Object.keys(states)
+    ...Object.keys(workStates)
       .filter((k) => k !== "cancelled" || criteria().includeCancelled)
-      .map((value) => ({ value, label: states[value] })),
+      .map((value) => ({ value, label: workStates[value] })),
   ])
-  const localFilter = () => !!view.search().trim() || !!view.status()
+  const localFilter = () => !!view.search().trim() || !!view.status() || !!(props.legacy && view.localPriority())
   const rows = computed(() => {
     const term = view.search().trim().toLowerCase()
-    return props.page.data.rows.filter(
+    const list = props.page.data.rows.filter(
       ({ ticket: t }) =>
+        (!props.legacy || !view.localPriority() || (t.priority ?? "medium") === view.localPriority()) &&
         (!view.status() || t.state === view.status()) &&
         (!term || [t.contract.title, t.id, t.contract.objective].some((v) => v.toLowerCase().includes(term))),
     )
+    if (!props.legacy || !view.localOrder()) return list
+    const rank = (t: Ticket) => priorities.findIndex((item) => item.value === (t.priority ?? "medium"))
+    return list.sort(({ ticket: a }, { ticket: b }) => {
+      if (view.localOrder() === "updated") return (b.updated_seq ?? 0) - (a.updated_seq ?? 0)
+      if (view.localOrder() === "priority") return rank(b) - rank(a)
+      const left = deadlineInstant(a.expected_completion_at),
+        right = deadlineInstant(b.expected_completion_at)
+      return left === right ? 0 : left === null ? 1 : right === null ? -1 : left < right ? -1 : 1
+    })
   })
   const unplaced = computed(() => rows().filter((r) => r.stage === null))
   const paths = [...new Set([project.project_path, ...project.workspace_bindings.map((w) => w.path)].filter(Boolean))]
   const filtered = () =>
     localFilter() ||
+    (props.legacy && view.localOrder()) ||
     criteria().includeCancelled ||
     criteria().order ||
     criteria().priority ||
@@ -300,7 +335,7 @@ export function ProjectBoard(props: Props) {
           />
         </View>
       </View>
-      <If when={props.page.project_board_planning_v1 === true}>
+      <If when={props.page.project_board_planning_v1 === true || props.legacy}>
         <View class={narrow() ? "gap-2" : "flex-row gap-2"}>
           <View class={narrow() ? "gap-1" : "min-w-0 flex-1 gap-1"}>
             <Text class={muted}>排序</Text>
@@ -309,9 +344,11 @@ export function ProjectBoard(props: Props) {
               id="work-order"
               label="排序"
               options={order}
-              value={criteria().order ?? ""}
+              value={props.legacy ? view.localOrder() : (criteria().order ?? "")}
               disabled={props.disabled}
-              onChange={(v) => change({ order: (v || undefined) as BoardQuery["order"] })}
+              onChange={(v) =>
+                props.legacy ? view.localOrder.set(v) : change({ order: (v || undefined) as BoardQuery["order"] })
+              }
             />
           </View>
           <View class={narrow() ? "gap-1" : "min-w-0 flex-1 gap-1"}>
@@ -321,9 +358,13 @@ export function ProjectBoard(props: Props) {
               id="work-priority"
               label="优先级过滤"
               options={[{ value: "", label: "全部优先级" }, ...priorities]}
-              value={criteria().priority ?? ""}
+              value={props.legacy ? view.localPriority() : (criteria().priority ?? "")}
               disabled={props.disabled}
-              onChange={(v) => change({ priority: (v || undefined) as BoardQuery["priority"] })}
+              onChange={(v) =>
+                props.legacy
+                  ? view.localPriority.set(v)
+                  : change({ priority: (v || undefined) as BoardQuery["priority"] })
+              }
             />
           </View>
           <View class={narrow() ? "gap-1" : "min-w-0 flex-1 gap-1"}>
@@ -360,7 +401,7 @@ export function ProjectBoard(props: Props) {
           </Each>
         }
       >
-        <View class="flex-row flex-wrap gap-2">
+        <View class="flex-row flex-wrap items-start gap-2">
           <Each of={lanes} key={(l) => l.id}>
             {(l) => {
               const items = computed(() => rows().filter((r) => r.stage === l().id))
@@ -372,7 +413,7 @@ export function ProjectBoard(props: Props) {
                   style={{ width: Math.max(1, Math.floor((width() + 8) / columns()) - 8) }}
                 >
                   <View class="flex-row items-center px-1.5 py-1 gap-1.5">
-                    <Icon name={l().icon} size={14} />
+                    <Icon name={l().icon} size={14} color={workColor(l().state)} />
                     <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">{l().label}</Text>
                     <Text class={muted}>{String(count())}</Text>
                   </View>

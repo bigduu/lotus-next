@@ -204,6 +204,10 @@ export function createComposerSuggestions(c: Host, completion: ReturnType<typeof
     dismiss,
     key,
     refs,
+    focus: () => {
+      input?.focus()
+      input?.setSelection(c.draft().length)
+    },
     ref: (value: InputRef) => {
       input = value
       completion.ref(value)

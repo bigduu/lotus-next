@@ -79,7 +79,7 @@ async function snapshot(origin: Origin, response: Response) {
   )
   return { current: session.category as string | null, etag }
 }
-function projectSnapshot(id: string, value: unknown): Project {
+export function projectSnapshot(id: string, value: unknown): Project {
   check(
     isRecord(value) &&
       value.id === id &&

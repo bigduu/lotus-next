@@ -1,6 +1,7 @@
 import { hint, Icon, Menu, Modal, TextField, type Glyph } from "../lotus-kit"
 import { isLocalTextChatId } from "./LocalChat"
 import { originOf, type Origin } from "./SessionPlacement"
+import { canDream, dreamRunning, runProjectDream } from "./ProjectDream"
 import { PlacementDialog } from "./PlacementDialog"
 import { QuickTaskDialog } from "./QuickTaskDialog"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
@@ -99,6 +100,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
       if (selected && (key === "category" ? supported() : selected.project))
         placement.set({ origin: selected, title: title(), kind: key })
     }
+    if (key === "dream" && active()) void runProjectDream(c)
     if (key === "quick" && supported()) quick.set(origin()?.project ?? "")
     if (key === "pin") void c.pin(id(), !props.session.pinned)
     if (key === "rename") {
@@ -201,6 +203,18 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                         action("pin", props.session.pinned ? "取消置顶" : "置顶", "pin"),
                         action("rename", "重命名", "edit"),
                         action("generate", "AI 生成标题", "stars"),
+                        ...(active() && typeof c.owner === "function" && canDream(c)
+                          ? [
+                              {
+                                ...action(
+                                  "dream",
+                                  dreamRunning(c) ? uiZhCn.project_dream_running : uiZhCn.project_dream_run,
+                                  "stars",
+                                ),
+                                disabled: dreamRunning(c),
+                              },
+                            ]
+                          : []),
                         ...(supported() ? [action("category", "移动到分类", "blocks")] : []),
                         ...(origin()?.project ? [action("section", "移动到项目分组", "book")] : []),
                         ...(origin()?.project && supported() ? [action("quick", "项目快速任务", "new")] : []),

@@ -1,10 +1,13 @@
-import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
+import { SupervisorWork } from "./SupervisorWork"
+import { ProjectHistory } from "./ProjectHistory"
+import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
+import { localClaim, outputPaths, registeredPaths, validDeadline, validOutputs } from "./ProjectDelivery"
 import { initialization, initializeScope } from "./ProjectScope"
 import { boardView, priorities, ProjectBoard } from "./ProjectBoard"
 import { ProjectSprints, projectSprintClient } from "./ProjectSprints"
 import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
-import { approval, reviewable, type RequestDecision } from "./ProjectReview"
-import { Text, View, signal, computed, cleanup, untracked } from "nsh"
+import { reviewable, type RequestDecision } from "./ProjectReview"
+import { Clipboard, Text, View, signal, computed, cleanup, untracked } from "nsh"
 import {
   projectError,
   supervisorId,
@@ -14,6 +17,7 @@ import {
 } from "./ProjectService"
 import {
   labels,
+  legacyBoard,
   projectTickets,
   ticketActions,
   workUnavailable,
@@ -33,6 +37,9 @@ interface Props {
   project?: ProjectManifest
   sessionId: string
   allowBind: boolean
+  global?: boolean
+  reference?: (request: { work_id: string; id: string; title: string }) => void
+  initialTicketId?: string
   locked: boolean
   lock: (v: boolean) => void
 }
@@ -68,9 +75,13 @@ export function ProjectWork(props: Props) {
       scope()?.mutation_enabled !== true
     )
       return []
-    const options = ticketActions(current, t, view()!)
+    const options = ticketActions(current, t, view()!, api.version())
     if (props.allowBind && s && s.id === props.sessionId && service.bindable(current, t, s)) options.push("bind")
-    return options
+    return options.filter((command) =>
+      command === "associate"
+        ? !!localClaim(props.origin) && registeredPaths(p).length > 0
+        : command !== "codex" || !!localClaim(props.origin),
+    )
   })
   let alive = true
   cleanup(() => {
@@ -78,29 +89,21 @@ export function ProjectWork(props: Props) {
   })
   const action = signal<Command | null>(null),
     draft = signal(""),
+    deadline = signal(""),
+    consent = signal(false),
+    command = signal(""),
     plan = signal<RunPlan | null>(null),
     section = signal("")
   let sprintCommit = 0
   const sprintMode = signal(false)
-  const response = signal<RequestDecision | null>(null)
-  const replyLabel = () =>
-    response()?.reply === "approve" ? "批准本次操作" : response()?.reply === "deny" ? "拒绝本次操作" : "答复问题"
   const replyAllowed = (req: RequestDecision["request"]) =>
     p.status === "active" &&
     scope()?.health === "writable" &&
     scope()?.mutation_enabled === true &&
     !!row() &&
     reviewable(scope()!, row()!, req)
-  function sendReply() {
-    const decision = response()
-    if (
-      !decision ||
-      !replyAllowed(decision.request) ||
-      disabled() ||
-      (decision.reply === "answer" && !decision.answer.trim())
-    )
-      return
-    response.set(null)
+  function sendReply(decision: RequestDecision) {
+    if (disabled() || !replyAllowed(decision.request)) return
     void run(async () => {
       const seq = await service.respond(page()!, row()!, decision, scope()!)
       if (!alive) return
@@ -110,11 +113,11 @@ export function ProjectWork(props: Props) {
   }
   const disabled = () => busy() || props.locked
   const hide = () => {
+    command.set("")
     selected.set("")
     view.set(null)
     action.set(null)
     session.set(null)
-    response.set(null)
   }
   async function run(work: () => Promise<void>, write = false) {
     if (!alive || busy() || props.locked) return
@@ -184,6 +187,14 @@ export function ProjectWork(props: Props) {
   untracked(() => {
     busy.set(true)
     void load()
+      .then(() => {
+        if (
+          alive &&
+          props.initialTicketId &&
+          page()?.data.rows.some(({ ticket }) => ticket.id === props.initialTicketId)
+        )
+          return showDetails(props.initialTicketId)
+      })
       .catch((e) => {
         if (alive) error.set(projectError(e))
       })
@@ -192,33 +203,44 @@ export function ProjectWork(props: Props) {
       })
   })
   function inspect(ticketId: string) {
-    void run(async () => {
-      selected.set(ticketId)
-      view.set(null)
-      session.set(null)
-      const result = await service.inspect(page()!, row()!)
-      if (!alive) return
-      if (
-        props.allowBind &&
-        props.sessionId &&
-        page()?.bind_execution_session_available === true &&
-        props.sessionId !== p.project_manager_session_id &&
-        props.sessionId !== supervisorId
-      ) {
-        try {
-          const s = await api.session(props.sessionId, p.id)
-          if (alive) session.set(s)
-        } catch (e) {
-          // A missing or unrelated session only removes the bind action.
-          if (e instanceof Error && e.message === "forbidden") throw e
-        }
+    void run(() => showDetails(ticketId))
+  }
+  async function showDetails(ticketId: string) {
+    selected.set(ticketId)
+    view.set(null)
+    session.set(null)
+    const result = await service.inspect(page()!, row()!)
+    if (!alive) return
+    if (
+      props.allowBind &&
+      props.sessionId &&
+      page()?.bind_execution_session_available === true &&
+      props.sessionId !== p.project_manager_session_id &&
+      props.sessionId !== supervisorId
+    ) {
+      try {
+        const s = await api.session(props.sessionId, p.id)
+        if (alive) session.set(s)
+      } catch (e) {
+        // A missing or unrelated session only removes the bind action.
+        if (e instanceof Error && e.message === "forbidden") throw e
       }
-      if (alive) view.set(result)
-    })
+    }
+    if (alive) view.set(result)
   }
   function edit(cmd: Command) {
     if (!commands().includes(cmd) || disabled()) return
-    draft.set(cmd === "planning" ? (row()?.priority ?? "medium") : "")
+    draft.set(
+      cmd === "planning"
+        ? (row()?.priority ?? "medium")
+        : cmd === "outputs"
+          ? (row()?.required_new_files ?? []).join("\n")
+          : "",
+    )
+    if (cmd === "associate") draft.set(registeredPaths(p)[0] ?? "")
+    deadline.set(row()?.expected_completion_at ?? "")
+    consent.set(false)
+    command.set("")
     section.set("")
     plan.set(null)
     if (cmd !== "start") {
@@ -243,7 +265,11 @@ export function ProjectWork(props: Props) {
     (action() !== "start" || (!!draft() && (!plan()?.sections.length || !!section()))) &&
     (!["pause", "resolve_draft_questions"].includes(action()!) || !!draft().trim()) &&
     (action() !== "reject" || (!!draft().trim() && draft().trim().length <= 512)) &&
-    (action() !== "planning" || draft() !== (row()?.priority ?? "medium"))
+    (action() !== "associate" || registeredPaths(p).includes(draft())) &&
+    (action() !== "outputs" || (consent() && validOutputs(outputPaths(draft())))) &&
+    (action() !== "planning" ||
+      (validDeadline(deadline()) &&
+        (draft() !== (row()?.priority ?? "medium") || deadline().trim() !== (row()?.expected_completion_at ?? ""))))
   function submit() {
     if (!ok()) return
     const cmd = action()!,
@@ -253,11 +279,31 @@ export function ProjectWork(props: Props) {
     void run(async () => {
       let outcome = "工单已更新",
         seq = 0
+      if (cmd === "codex") {
+        const prepared = await service.handoff(snapshot, t, scope()!)
+        if (alive) command.set(prepared)
+        return
+      }
       if (cmd === "start") outcome = await service.start(snapshot, t, plan()!, draft(), section())
       else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
-      else seq = await service.update(snapshot, t, cmd, draft(), view()!, scope()!)
+      else seq = await service.update(snapshot, t, cmd, draft(), view()!, scope()!, deadline())
       if (!alive) return
       await load()
+      if (alive && cmd === "associate" && page() && page()!.snapshot.seq >= seq) {
+        const next = page()!.data.rows.find((r) => r.ticket.id === t.id)
+        const context = next?.context
+        if (
+          !context ||
+          context.project_id !== p.id ||
+          context.project_revision !== p.revision ||
+          context.resource_revision !== p.resource_revision ||
+          context.contract_revision !== t.contract_revision ||
+          context.workspace_binding.path !== draft()
+        )
+          throw Error("conflict")
+        await showDetails(t.id)
+        outcome = "目录已关联。请核对工单后再确认 Codex 交接。"
+      }
       if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "工单已提交，请刷新查看新版本。")
     }, true)
   }
@@ -301,6 +347,11 @@ export function ProjectWork(props: Props) {
       </View>
       <If when={busy()}>
         <Text class={muted}>正在读取…</Text>
+      </If>
+      <If when={!!page() && legacyBoard(page()!, api.version())}>
+        <Text testID="work-version" class={muted}>
+          Bamboo 2026.12.4 · 排序和优先级仅处理已加载工单。此版本不支持项目一键启动、会话绑定和验收授权。
+        </Text>
       </If>
       <If when={!!notice()}>
         <Card>
@@ -387,82 +438,41 @@ export function ProjectWork(props: Props) {
             </View>
           </If>
         </Card>
+        <If when={!!command()}>
+          <Card>
+            <Text class={title}>本机 Codex 交接</Text>
+            <Text class={muted}>确认工作目录和主机后，在本机终端执行。命令包含一次性凭据，请勿分享。</Text>
+            <View selectable>
+              <Text class="font-mono text-xs text-foreground">{command()}</Text>
+            </View>
+            <Button
+              id="work-codex-copy"
+              label="复制交接命令"
+              disabled={disabled()}
+              onPress={() =>
+                void run(async () => {
+                  await api.owner()
+                  if (!alive || !command()) return
+                  const status = await Clipboard.writeText(command())
+                  if (status === "failed") throw Error("copy")
+                  command.set("")
+                  message.set(status === "written" ? "命令已复制" : "已请求复制命令")
+                })
+              }
+            />
+          </Card>
+        </If>
         <If when={!!view()}>
           <Card>
             <Text class={title}>执行记录</Text>
-            <Each of={view()?.assignments ?? []} key={(a) => a.id}>
-              {(a) => <Text class={muted}>{a().state + " · " + (a().runtime?.session_id || a().id)}</Text>}
-            </Each>
-            <Each of={view()?.requests ?? []} key={(r) => r.id}>
-              {(r) => (
-                <View class="gap-2">
-                  <Text class={title}>{(r().status === "open" ? "待处理" : r().status) + " · " + r().prompt}</Text>
-                  <If when={!!approval(r())}>
-                    <Text class={muted}>{approval(r())?.kind + " → " + approval(r())?.target}</Text>
-                    <Text class={muted}>
-                      {"风险 · " +
-                        approval(r())?.risk +
-                        "　权限 · " +
-                        (approval(r())?.permissions?.join("、") || "无额外权限")}
-                    </Text>
-                    <If when={!!approval(r())?.amount}>
-                      <Text class={muted}>{"金额 · " + approval(r())?.amount}</Text>
-                    </If>
-                    <Text class={muted}>{"数据摘要 · " + approval(r())?.data_hash}</Text>
-                  </If>
-                  <If when={!!r().answer}>
-                    <Text class={muted}>{"答复 · " + r().answer}</Text>
-                  </If>
-                  <If when={replyAllowed(r())}>
-                    <View class="flex-row flex-wrap gap-2">
-                      <If
-                        when={!!approval(r())}
-                        else={
-                          <Button
-                            compact
-                            id={"work-answer-" + r().id}
-                            label="答复问题"
-                            disabled={disabled()}
-                            onPress={() => response.set({ request: r(), reply: "answer", answer: "" })}
-                          />
-                        }
-                      >
-                        <Button
-                          compact
-                          id={"work-approve-" + r().id}
-                          label="批准本次操作"
-                          disabled={disabled()}
-                          onPress={() => response.set({ request: r(), reply: "approve", answer: "" })}
-                        />
-                        <Button
-                          compact
-                          id={"work-deny-" + r().id}
-                          label="拒绝"
-                          disabled={disabled()}
-                          onPress={() => response.set({ request: r(), reply: "deny", answer: "" })}
-                        />
-                      </If>
-                    </View>
-                  </If>
-                </View>
-              )}
-            </Each>
-            <Each of={view()?.submissions ?? []} key={(r) => r.id}>
-              {(r) => (
-                <View class="gap-1">
-                  <Text class={muted}>{"提交 · " + r().id}</Text>
-                  <Text class={muted}>{r().evidence?.join("\n")}</Text>
-                  <Text class={muted}>
-                    {r()
-                      .artifacts?.map((a) => a.uri + " · " + a.sha256)
-                      .join("\n")}
-                  </Text>
-                </View>
-              )}
-            </Each>
-            <If when={!view()?.assignments.length && !view()?.requests.length && !view()?.submissions.length}>
-              <Text class={muted}>暂无分配、请求或提交</Text>
-            </If>
+            <ProjectHistory
+              data={view()!}
+              api={api}
+              origin={props.origin}
+              disabled={disabled()}
+              replyAllowed={replyAllowed}
+              respond={sendReply}
+            />
           </Card>
         </If>
       </If>
@@ -495,6 +505,7 @@ export function ProjectWork(props: Props) {
           sprints={sprints()}
           moreSprints={() => void run(() => loadSprints(page()!.snapshot, true))}
           view={board}
+          legacy={legacyBoard(page()!, api.version())}
           disabled={disabled()}
           inspect={inspect}
           more={() => void run(() => load(true))}
@@ -508,55 +519,24 @@ export function ProjectWork(props: Props) {
           }
         />
       </If>
-      <If when={!!response()}>
-        <Modal
-          title={replyLabel()}
-          action={replyLabel()}
-          cancel={() => response.set(null)}
-          confirm={sendReply}
-          danger={response()?.reply === "approve"}
-          subject={row()?.contract.title}
-          disabled={disabled() || (response()?.reply === "answer" && !response()?.answer.trim())}
-        >
-          <Text class={title}>{response()?.request.prompt}</Text>
-          <If
-            when={response()?.reply === "answer"}
-            else={
-              <Text class={muted}>
-                {response()
-                  ? approval(response()!.request)?.kind +
-                    " → " +
-                    approval(response()!.request)?.target +
-                    " · 风险 " +
-                    approval(response()!.request)?.risk
-                  : ""}
-              </Text>
-            }
-          >
-            <TextField
-              testID="work-answer"
-              accessibilityLabel="答复"
-              placeholder="输入答复"
-              value={response()?.answer ?? ""}
-              onChange={(e) => {
-                if (response()) response.set({ ...response()!, answer: e.value })
-              }}
-            />
-          </If>
-        </Modal>
-      </If>
       <If when={!!action()}>
         <Modal
           title={labels[action()!]}
           subject={row()?.contract.title}
           description={
-            action() === "bind"
-              ? "将工单分配给当前会话并启动执行。" + session()?.title
-              : action() === "start"
-                ? "请确认本次执行使用的工作树和分组。"
-                : action() === "cancel"
-                  ? "将取消此工单，可能中断正在运行的工作。"
-                  : "确认修改当前工单。"
+            action() === "associate"
+              ? "将当前工单关联到已登记的项目目录。此操作不会领取工单或启动 Codex。"
+              : action() === "codex"
+                ? "向本机 Bamboo 请求一次性交接命令。复制并运行后，Codex 将接手工单。"
+                : action() === "outputs"
+                  ? "每行填写一个工作树内的新文件路径。请核对工单约束及验收要求。"
+                  : action() === "bind"
+                    ? "将工单分配给当前会话并启动执行。" + session()?.title
+                    : action() === "start"
+                      ? "请确认本次执行使用的工作树和分组。"
+                      : action() === "cancel"
+                        ? "将取消此工单，可能中断正在运行的工作。"
+                        : "确认修改当前工单。"
           }
           cancel={() => action.set(null)}
           confirm={submit}
@@ -581,8 +561,61 @@ export function ProjectWork(props: Props) {
               />
             </If>
           </If>
+          <If when={action() === "associate"}>
+            <Text class={muted}>项目工作目录</Text>
+            <SelectField
+              id="work-associate-path"
+              label="项目工作目录"
+              value={draft()}
+              options={registeredPaths(p).map((path) => ({ label: path, value: path }))}
+              onChange={draft.set}
+            />
+            <Text class={muted}>{draft()}</Text>
+          </If>
           <If when={action() === "planning"}>
+            <Text class={muted}>优先级</Text>
             <SelectField id="work-priority" label="优先级" value={draft()} options={priorities} onChange={draft.set} />
+            <Text class={muted}>预计完成时间（含时区，可留空）</Text>
+            <TextField
+              testID="work-deadline"
+              accessibilityLabel="预计完成时间"
+              placeholder="2026-12-31T18:00:00+08:00"
+              value={deadline()}
+              onChange={(e) => deadline.set(e.value)}
+            />
+            <If when={!validDeadline(deadline())}>
+              <Text class="text-sm text-destructive">请输入有效的日期、时间和时区。</Text>
+            </If>
+            <Button
+              id="work-deadline-clear"
+              compact
+              label="清空时间"
+              disabled={!deadline()}
+              onPress={() => deadline.set("")}
+            />
+          </If>
+          <If when={action() === "outputs"}>
+            <TextField
+              testID="work-output-paths"
+              variant="textarea"
+              class="h-24 font-mono"
+              accessibilityLabel="交付文件"
+              placeholder="reports/summary.md"
+              value={draft()}
+              onChange={(e) => {
+                draft.set(e.value)
+                consent.set(false)
+              }}
+            />
+            <If when={!!draft() && !validOutputs(outputPaths(draft()))}>
+              <Text class="text-sm text-destructive">请提供 1 至 16 个不重复的相对路径，不能包含上级目录。</Text>
+            </If>
+            <Checkbox
+              id="work-outputs-consent"
+              label="仅允许 Task、Read 和 Write，并要求用户验收"
+              checked={consent()}
+              onChange={consent.set}
+            />
           </If>
           <If when={action() === "start"}>
             <SelectField
@@ -693,48 +726,63 @@ function Supervisor(props: Props) {
         }),
   )
   return (
-    <Card>
-      <If when={!!approvals()?.length}>
-        <Text class={title}>待确认的会话</Text>
-        <Each of={approvals() ?? []} key={(item) => item.session_id}>
-          {(item) => (
-            <Button
-              id={"pending-" + item().session_id}
-              disabled={props.locked}
-              label={item().title || "未命名会话"}
-              onPress={() => props.pending?.(item().session_id, item().created_at)}
-            />
-          )}
-        </Each>
-      </If>
-      <Text class={title}>工单概览</Text>
-      <If when={!!eligible()}>
-        <Button
-          id="scope-initialize"
-          label="初始化工单范围"
-          disabled={loading() || props.locked}
-          onPress={() => confirm.set(true)}
-        />
-        <If when={confirm()}>
-          <Modal
-            title="初始化 Supervisor 工单范围"
-            description="将在当前 Bamboo 主机上为此 Supervisor 创建并绑定工单范围，供所有项目共用。不会导入历史记录，也不会更改调度设置。"
-            action="确认初始化"
-            danger
-            cancel={() => confirm.set(false)}
-            confirm={() => void initialize()}
-            disabled={loading() || props.locked}
-          >
-            <Text class={muted}>{"Supervisor 实例 · " + eligible()?.incarnation_id}</Text>
-            <Text class={muted}>{"绑定版本 · " + eligible()?.binding_revision}</Text>
-          </Modal>
+    <View class="gap-2">
+      <Card>
+        <If when={!!approvals()?.length}>
+          <Text class={title}>待确认的会话</Text>
+          <Each of={approvals() ?? []} key={(item) => item.session_id}>
+            {(item) => (
+              <Button
+                id={"pending-" + item().session_id}
+                disabled={props.locked}
+                label={item().title || "未命名会话"}
+                onPress={() => props.pending?.(item().session_id, item().created_at)}
+              />
+            )}
+          </Each>
         </If>
+        <Text class={title}>工单概览</Text>
+        <If when={!!eligible()}>
+          <Button
+            id="scope-initialize"
+            label="初始化工单范围"
+            disabled={loading() || props.locked}
+            onPress={() => confirm.set(true)}
+          />
+          <If when={confirm()}>
+            <Modal
+              title="初始化 Supervisor 工单范围"
+              description="将在当前 Bamboo 主机上为此 Supervisor 创建并绑定工单范围，供所有项目共用。不会导入历史记录，也不会更改调度设置。"
+              action="确认初始化"
+              danger
+              cancel={() => confirm.set(false)}
+              confirm={() => void initialize()}
+              disabled={loading() || props.locked}
+            >
+              <Text class={muted}>{"Supervisor 实例 · " + eligible()?.incarnation_id}</Text>
+              <Text class={muted}>{"绑定版本 · " + eligible()?.binding_revision}</Text>
+            </Modal>
+          </If>
+        </If>
+        <If when={!!stats()} else={<Text class={muted}>{loading() ? "正在加载…" : error()}</Text>}>
+          <Text class={muted}>{"工单 " + stats()?.work_count + " · 待验收 " + stats()?.needs_acceptance}</Text>
+          <Text class={muted}>{"待答复 " + stats()?.open_questions + " · 待审批 " + stats()?.open_approvals}</Text>
+          <Text class={muted}>{scope()?.dispatch_enabled ? "已启用调度" : "调度已关闭"}</Text>
+        </If>
+      </Card>
+      <If when={!!scope()}>
+        <SupervisorWork
+          api={props.api}
+          origin={props.origin}
+          initial={scope()!}
+          updated={scope.set}
+          initialOpen={props.global}
+          focus={props.initialTicketId}
+          locked={props.locked}
+          lock={props.lock}
+          reference={props.reference}
+        />
       </If>
-      <If when={!!stats()} else={<Text class={muted}>{loading() ? "正在加载…" : error()}</Text>}>
-        <Text class={muted}>{"工单 " + stats()?.work_count + " · 待验收 " + stats()?.needs_acceptance}</Text>
-        <Text class={muted}>{"待答复 " + stats()?.open_questions + " · 待审批 " + stats()?.open_approvals}</Text>
-        <Text class={muted}>{scope()?.dispatch_enabled ? "已启用调度" : "调度已关闭"}</Text>
-      </If>
-    </Card>
+    </View>
   )
 }

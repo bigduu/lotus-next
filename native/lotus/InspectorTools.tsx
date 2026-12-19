@@ -1,3 +1,4 @@
+import { ManagerInspector } from "./ProjectWorkbench"
 import { Button, Icon, IconButton, Modal, SelectField } from "../lotus-kit"
 import { View, Text, signal, cleanup, computed, untracked } from "nsh"
 import { text, type LabelKey } from "./preferences"
@@ -420,6 +421,9 @@ function Inspector(props: { chat: InspectorHost }) {
   ]
   return (
     <View class="gap-1 border-t border-border pt-2">
+      <If when={!!c.info()?.projectId && !!c.openWork && !!c.select}>
+        <ManagerInspector chat={c} />
+      </If>
       <Each of={panels} key={(p) => p.key}>
         {(p) => (
           <View class="gap-1">
@@ -469,6 +473,7 @@ export function InspectorTools(props: { chat: InspectorHost }) {
             c.base(),
             c.selected(),
             c.info()?.created,
+            c.info()?.projectId,
             c
               .features()
               .filter((f) => f.startsWith("session_compaction_"))

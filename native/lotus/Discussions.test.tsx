@@ -40,10 +40,15 @@ const page = {
   last_sequence: 1,
   messages: [message(1)],
 }
-const start = (more: Exclude<OpenOptions["network"], string | undefined | null> = {}, width = 1180) =>
+const start = (
+  more: Exclude<OpenOptions["network"], string | undefined | null> = {},
+  width = 1180,
+  storage?: Record<string, string>,
+) =>
   open("./DiscussionsFixture.tsx", {
     platform: "macos",
     width,
+    storage,
     height: 812,
     network: {
       [api + "bootstrap"]: { body: owner },
@@ -255,4 +260,84 @@ test("delete requires the exact group title and is cancelled without a request",
   expect(app.enabled("id:confirm")).toBe(true)
   await app.press("id:cancel")
   expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
+})
+
+test("inline mentions handle full-width triggers, keyboard selection and addresses without altering message attribution", async () => {
+  const app = await start()
+  await app.waitFor("id:room-message-1")
+  await app.type("id:room-body", "user@example")
+  expect(app.count("id:room-body-suggest-agent")).toBe(0)
+  await app.type("id:room-body", " ＠验证")
+  await app.waitFor("id:room-body-suggest-agent")
+  await app.keyboard.press("enter")
+  await app.waitFor("id:room-unmention-agent")
+  expect(app.value("id:room-body")).toBe("user@example ")
+  await app.type("id:room-body", "@")
+  await app.waitFor("id:room-body-suggest-visitor")
+  expect(app.count("id:room-body-suggest-agent")).toBe(0)
+  await app.press("id:room-body-suggest-visitor")
+  await app.waitFor("id:room-unmention-visitor")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(0)
+})
+
+test("discussion Markdown keeps third-party images offline and recovers drafts with pending identities for the bound reader", async () => {
+  const postUrl = "POST " + messages
+  const text = "**讨论主题** ![外部图片](https://images.example/item.png)"
+  const source = { ...page, messages: [{ ...message(1), post: { ...message(1).post, text } }] }
+  const app = await start({ [group]: { body: source }, [postUrl]: { status: 503 } })
+  await app.waitFor("id:room-message-1")
+  expect(app.requests().some((r) => r.url.includes("images.example"))).toBe(false)
+  await app.type("id:room-body", "请跟进 @测试")
+  await app.waitFor("id:room-body-suggest-agent")
+  await app.press("id:room-body-suggest-agent")
+  await app.press("id:room-send")
+  await app.waitFor("id:discussion-error")
+  const op = JSON.parse(app.requests().find((r) => r.method === "POST")!.body!).operation_id
+  const key = "lotus.discussion.drafts.v1"
+  await app.waitUntil(() => !!app.storage()[key]?.includes(op))
+  await app.press("id:discussion-back")
+  await app.press("id:discussion-keep")
+  await app.waitFor("text:chat s1")
+  const next = await start({ [postUrl]: { status: 503 } }, 1180, app.storage())
+  await next.waitFor("id:room-unmention-agent")
+  expect(next.value("id:room-body")?.trim()).toBe("请跟进")
+  expect(next.requests().some((r) => r.method === "POST")).toBe(false)
+  await next.press("id:room-send")
+  await next.waitFor("id:discussion-error")
+  expect(JSON.parse(next.requests().find((r) => r.method === "POST")!.body!).operation_id).toBe(op)
+  const other = await start({ [list]: { body: [{ ...room, member: agent }] } }, 1180, app.storage())
+  await other.waitFor("id:room-message-1")
+  expect(other.value("id:room-body")).toBe("")
+  await next.press("id:discussion-back")
+  await next.press("id:confirm")
+  await next.waitUntil(() => !next.storage()[key])
+})
+
+test("a returning reader sees newer incoming sequences even when the room list has advanced", async () => {
+  const app = await start(
+    {
+      [list]: { body: [room, { ...second, last_sequence: 3 }] },
+      [list + "/activity"]: {
+        body: [{ group_id: "second", member_id: "owner", last_sequence: 3, last_incoming_sequence: 3 }],
+      },
+      [list + "/second"]: {
+        body: { ...page, group_id: "second", title: "发布", last_sequence: 3, messages: [message(3)] },
+      },
+    },
+    1180,
+    {
+      "lotus.discussion.seen.v1": JSON.stringify([
+        { origin: "http://127.0.0.1:19321", resource: "second", actor: "owner", value: 1, at: Date.now() - 100 },
+      ]),
+    },
+  )
+  await app.waitFor("id:room-unread-second")
+  await app.press("id:room-second")
+  await app.waitFor("id:room-message-3")
+  await app.waitUntil(() => !app.count("id:room-unread-second"))
+  await app.waitUntil(() =>
+    JSON.parse(app.storage()["lotus.discussion.seen.v1"]).some(
+      (row: { resource: string; value: number }) => row.resource === "second" && row.value === 3,
+    ),
+  )
 })

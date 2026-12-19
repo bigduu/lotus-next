@@ -8,6 +8,7 @@ const strokes = {
   stageDone: "M12 3a9 9 0 1 0 .01 0M8 12l3 3 5-6",
   board: "M3 4h18v16H3ZM8 8v6M12 8v3M16 8v8",
   bolt: "M14 2 4 14h7l-1 8 10-12h-7Z",
+  minus: "M5 12h14",
   plus: "M12 4v16M4 12h16",
   clip: "M21 11l-9 9a6.4 6.4 0 0 1-9-9l9-9a4.5 4.5 0 0 1 6.4 6.4L10 17a2.4 2.4 0 0 1-3.4-3.4l8.5-8.5",
   split: "M3 4h18v16H3ZM12 4v16",

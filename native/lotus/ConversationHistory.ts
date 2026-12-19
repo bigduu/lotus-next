@@ -1,3 +1,4 @@
+import { hasUserInputEnvelope } from "../../src/lib/chat/userInputEnvelope"
 import { runtimeNoticeFromMetadata } from "../../src/lib/chat/runtimeNotices"
 import { request, sessionURL, type Connection } from "./BambooSession"
 import {
@@ -81,7 +82,11 @@ function goal(data: Record<string, unknown>): Goal | undefined {
     last: isRecord(last) && nonempty(last.next_action) ? excerpt(last.next_action) : undefined,
   }
 }
-export function parseConversationHistory(target: Connection, raw: unknown): History {
+export function parseConversationHistory(
+  target: Connection,
+  raw: unknown,
+  visibleResult?: (call: ToolActivity, text: string, index: number) => void,
+): History {
   if (!isRecord(raw) || raw.session_id !== target.session || !Array.isArray(raw.messages) || raw.is_delta === true)
     throw Error("无法核对会话历史")
   const ids: string[] = [],
@@ -115,6 +120,7 @@ export function parseConversationHistory(target: Connection, raw: unknown): Hist
         delete call.arguments
         call.result = ""
       } else {
+        if (!call.failed) visibleResult?.(call, text, start + i)
         call.result = excerpt(text)
         call.images = images(target, parts)
       }
@@ -132,17 +138,23 @@ export function parseConversationHistory(target: Connection, raw: unknown): Hist
       historyIndex,
       images: images(target, parts),
     }
+    if (m.role === "user" && (m.is_error === true || m.isError === true)) row.isError = true
     if (m.role === "user" && isRecord(m.metadata) && isRecord(m.metadata.session_message)) {
       const source = m.metadata.session_message
-      row.delivered = source.kind !== "user_input" || !isRecord(source.source) || source.source.type !== "user"
+      row.submittedByUser = hasUserInputEnvelope(messageID, target.session, m.metadata)
+      row.delivered =
+        !row.submittedByUser &&
+        (source.kind !== "user_input" || !isRecord(source.source) || source.source.type !== "user")
     }
     if (m.role === "assistant") {
+      const notice = runtimeNoticeFromMetadata(isRecord(m.metadata) ? m.metadata : undefined, text)
+      if (notice) row.runtimeNotice = notice
       if (
         m.phase === "final_answer" &&
         isRecord(m.metadata) &&
         isRecord(m.metadata.turn_stats) &&
         count(m.metadata.turn_stats.total_tokens) &&
-        !runtimeNoticeFromMetadata(m.metadata, text) &&
+        !notice &&
         (!Array.isArray(m.tool_calls) || m.tool_calls.length === 0)
       )
         row.totalTokens = m.metadata.turn_stats.total_tokens
@@ -159,7 +171,8 @@ export function parseConversationHistory(target: Connection, raw: unknown): Hist
         row.tools = tools
       }
     }
-    if (text || row.tools?.length || row.images?.length || row.reasoning || row.reasoningRef) messages.push(row)
+    if (text || row.runtimeNotice || row.tools?.length || row.images?.length || row.reasoning || row.reasoningRef)
+      messages.push(row)
   }
   const page: History = { messages, truncated: raw.truncated === true, goal: goal(raw) }
   if (Object.hasOwn(raw, "next_before_message_id")) {

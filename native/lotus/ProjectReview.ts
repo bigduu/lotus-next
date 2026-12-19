@@ -38,7 +38,7 @@ export function reviewable(scope: TicketScope, ticket: Ticket, req: PendingReque
   )
 }
 export function reviewCommand(
-  board: BoardPage,
+  board: Pick<BoardPage, "snapshot">,
   binding: ScopeBinding,
   inspected: Details,
   scope: TicketScope,

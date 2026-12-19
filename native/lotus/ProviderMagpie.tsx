@@ -1,5 +1,5 @@
 import { Button, Card, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
-import { cleanup, signal, Text, View } from "nsh"
+import { cleanup, effect, signal, Text, View } from "nsh"
 import {
   createMagpieHandoff,
   localMagpieOrigin,
@@ -23,7 +23,7 @@ const labels: Record<MagpieProtocol, string> = {
   gemini: "Gemini GenerateContent",
 }
 type Decision = { apply: MagpieApply; model: string; description: string } | { disconnect: MagpieDisconnect }
-function service(base: string) {
+export function magpieService(base: string) {
   async function request(path: string, init: RequestInit) {
     ensure(localMagpieOrigin(base, true), text("magpie_not_available"))
     const response = await sendRequest(base + "/api/v1" + path, init)
@@ -59,10 +59,11 @@ function message(receipt: MagpieReceipt) {
 export function ProviderMagpie(props: {
   base: string
   disabled: boolean
+  initialReview?: boolean
   apply: (action: (base: string, active: () => boolean) => Promise<Snapshot>) => Promise<void>
 }) {
   const base = props.base,
-    api = service(base)
+    api = magpieService(base)
   const reading = signal(false),
     review = signal<MagpieHandoff | null>(null),
     decision = signal<Decision | null>(null)
@@ -114,6 +115,12 @@ export function ProviderMagpie(props: {
       if (active()) reading.set(false)
     }
   }
+  let requested = props.initialReview
+  effect(() => {
+    if (!requested || blocked()) return
+    requested = false
+    void read()
+  })
   function ready() {
     return (
       !blocked() &&

@@ -2,7 +2,7 @@ import { type Glyph } from "../lotus-kit"
 import type { SettingsTab } from "../../src/solid/shell/settingsSections"
 import { settingsSearchTerms } from "../../src/shared/i18n/settingsSearch"
 import { ADVANCED_ONLY_SETTINGS_TABS } from "../../src/shared/store/experienceTabs"
-import { text, type LabelKey } from "./preferences"
+import { text, localize, type LabelKey } from "./preferences"
 import { request } from "./BambooSession"
 
 const sections: Record<SettingsTab, [LabelKey | "MCP", Glyph]> = {
@@ -48,7 +48,10 @@ const nativeHints: Partial<Record<SettingsTab, string>> = {
   clusters: "管理集群、节点与成员，查看连接和运行状态。",
   "config-share": "导出、预览或导入分享配置。导入前可检查冲突。",
 }
-export const hintFor = (tab: SettingsTab) => nativeHints[tab] ?? text(`settings_hint_${tab}`)
+export const hintFor = (tab: SettingsTab) => {
+  const shared = text(`settings_hint_${tab}`)
+  return localize(nativeHints[tab] ?? shared, shared)
+}
 export const glyph = (tab: SettingsTab) => sections[tab][1]
 const normalize = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "")
 export function filterGroups(query: string, advanced: boolean) {
@@ -69,19 +72,21 @@ export function filterGroups(query: string, advanced: boolean) {
 
 // Server controls are only mounted after an owner admission for this origin.
 // An open endpoint, a model catalog or a loopback address alone does not imply ownership.
-export async function checkOwner(base: string, observe?: (caps: string[]) => void) {
+export async function checkOwner(base: string, observe?: (caps: string[]) => void, version?: (value: string) => void) {
   const data = await (await request(base + "/api/v1/bootstrap")).json()
   const auth = data?.auth
   if (Array.isArray(data?.capabilities)) observe?.(data.capabilities.filter((v: unknown) => typeof v === "string"))
   if (typeof auth?.password_enabled !== "boolean" || typeof auth.device_auth_enabled !== "boolean") return false
   const hasAuth = auth.password_enabled || auth.device_auth_enabled
-  return Boolean(
+  const admitted = Boolean(
     data?.schema_version === 1 &&
-      data?.server?.product === "bamboo" &&
-      data?.api?.canonical_base_path === "/api/v1" &&
-      ((!hasAuth && auth.policy === "open" && auth.request_state === "local_bypass") ||
-        (hasAuth &&
-          auth.policy === "credential_required" &&
-          (auth.request_state === "authenticated" || auth.request_state === "local_bypass"))),
+    data?.server?.product === "bamboo" &&
+    data?.api?.canonical_base_path === "/api/v1" &&
+    ((!hasAuth && auth.policy === "open" && auth.request_state === "local_bypass") ||
+      (hasAuth &&
+        auth.policy === "credential_required" &&
+        (auth.request_state === "authenticated" || auth.request_state === "local_bypass"))),
   )
+  if (admitted && typeof data.server.version === "string") version?.(data.server.version)
+  return admitted
 }

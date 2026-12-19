@@ -1,6 +1,9 @@
 import { Button, Card, Icon, IconButton, Menu, Modal, SelectField, TextField, type Choice } from "../lotus-kit"
 import { Text, Scroll, View, signal, computed, cleanup, untracked, windowSize, type ScrollRef } from "nsh"
-import { text } from "./preferences"
+import { text, localize as l } from "./preferences"
+import { DiscussionInput } from "./DiscussionInput"
+import { LinkedMarkdown } from "./LinkActions"
+import { discussionRecovery, draftKey, type RoomDraft as Draft } from "./DiscussionRecovery"
 import { DiscussionDialog, type DialogChoice } from "./DiscussionDialog"
 import {
   discussionService,
@@ -11,7 +14,6 @@ import {
   postFor,
   type Binding,
   type RoomMessage,
-  type Post,
   type Member,
   type RoomActivity,
 } from "./DiscussionService"
@@ -20,6 +22,7 @@ import { ensure } from "./ProjectService"
 interface Host {
   base(): string
   owner(): boolean
+  localRecovery?(): boolean
   features(): string[]
   selected(): string
   select(id: string): void
@@ -27,12 +30,10 @@ interface Host {
   connecting(): boolean
   panel: { set(panel: null): void }
 }
-type Draft = { text: string; ids: string[]; pending?: Post }
 const empty = (): Draft => ({ text: "", ids: [] })
 const muted = "text-sm text-muted-foreground"
 const control = "flex-row items-center gap-2"
 const stamp = (v?: string | null) => (v && Number.isFinite(Date.parse(v)) ? new Date(v).toLocaleString() : "")
-const draftKey = (b: Binding) => JSON.stringify([b.group_id, b.member.id])
 function recipients(m: RoomMessage, members: Member[]) {
   return targets(m.post)
     .map(
@@ -41,7 +42,7 @@ function recipients(m: RoomMessage, members: Member[]) {
         (m.mention_members?.find((v) => v.id === id)?.name ||
           m.mention_name ||
           members.find((v) => v.id === id)?.name ||
-          "已离开成员"),
+          l("已离开成员", "Former member", "已離開的成員", "退出したメンバー", "Ancien membre", "पूर्व सदस्य")),
     )
     .join(" ")
 }
@@ -86,6 +87,7 @@ function Rooms(props: { chat: Host }) {
     last = 0
   const valid = () => live && base === c.base() && c.owner() && c.features().includes(roomFeature) && !c.connecting()
   const api = discussionService(base, c.features(), valid)
+  const recovery = discussionRecovery(base, c.localRecovery?.() === true)
   const rows = signal<Binding[]>([]),
     chosen = signal(""),
     members = signal<Member[]>([]),
@@ -114,19 +116,27 @@ function Rooms(props: { chat: Host }) {
     const room = active()
     if (room) {
       drafts.set(draftKey(room), d)
+      recovery.save(room, d)
       draft.set(d)
     }
   }
   const composed = () => draft().text.trim()
   const toName = (id: string) => members().find((m) => m.id === id)?.name
   const canSend = () =>
-    confirmed() && !!composed() && fits(composed(), 4096) && draft().ids.every((id) => !!toName(id)) && !blocked()
+    confirmed() &&
+    !!composed() &&
+    fits(composed(), 4096) &&
+    (draft().ids.length <= 1 || api.has("multi_mentions")) &&
+    draft().ids.every((id) => !!toName(id)) &&
+    !blocked()
   const items = computed(() =>
-    members().map((m) => ({
-      value: m.id,
-      label: "@" + m.name + (m.role ? " · " + m.role : ""),
-      disabled: draft().ids.includes(m.id),
-    })),
+    members()
+      .filter((m) => m.id !== active()?.member.id)
+      .map((m) => ({
+        value: m.id,
+        label: "@" + m.name + (m.role ? " · " + m.role : ""),
+        disabled: draft().ids.includes(m.id),
+      })),
   )
   const first = () => messages()[0]?.sequence ?? 1
   const latest = () => messages().at(-1)?.sequence ?? 0
@@ -142,11 +152,11 @@ function Rooms(props: { chat: Host }) {
   const choices = computed<Choice[]>(() => {
     if (!canManage()) return []
     return archive()
-      ? [{ id: "restore", label: "恢复讨论组" }]
+      ? [{ id: "restore", label: text("discussion_manage_restore") }]
       : [
-          { id: "rename", label: "重命名" },
+          { id: "rename", label: text("rename_0d0cbac2") },
           { id: "move", label: "移动到项目" },
-          { id: "archive", label: "归档" },
+          { id: "archive", label: text("archive_5292ab1a") },
           { id: "delete", label: "删除讨论组", danger: true },
         ]
   })
@@ -159,8 +169,10 @@ function Rooms(props: { chat: Host }) {
   }
   const mark = () => {
     const room = active()
-    if (room && !archive() && !roster() && follow && confirmed())
+    if (room && !archive() && !roster() && follow && confirmed() && seen().get(draftKey(room)) !== latest()) {
       seen.set(new Map(seen()).set(draftKey(room), latest()))
+      recovery.read(room, latest())
+    }
   }
   function reset() {
     revision++
@@ -179,6 +191,7 @@ function Rooms(props: { chat: Host }) {
       const room = active()
       if (room) {
         drafts.delete(draftKey(room))
+        recovery.forget(room)
         reset()
         chosen.set("")
         rows.update((list) => list.filter((r) => r.group_id !== room.group_id))
@@ -189,6 +202,7 @@ function Rooms(props: { chat: Host }) {
       rows.set([])
       chosen.set("")
       drafts.clear()
+      recovery.forget()
     }
     error.set(roomError(e, write))
   }
@@ -232,7 +246,8 @@ function Rooms(props: { chat: Host }) {
           m.post.operation_id === pending.operation_id &&
           m.author.id === room.member.id &&
           m.kind === "human" &&
-          m.post.text === pending.text,
+          m.post.text === pending.text &&
+          JSON.stringify(targets(m.post)) === JSON.stringify(targets(pending)),
       )
     ) {
       updateDraft(empty())
@@ -255,16 +270,36 @@ function Rooms(props: { chat: Host }) {
     archive.set(past)
     const list = await api.rooms(past)
     if (!valid()) return
-    rows.set(list)
     const updated = new Map(seen())
-    for (const b of list) if (!updated.has(draftKey(b))) updated.set(draftKey(b), b.last_sequence ?? 0)
+    await recovery.hydrate(list, drafts, updated)
+    if (!valid()) return
+    rows.set(list)
+    for (const b of list)
+      if (!updated.has(draftKey(b))) {
+        updated.set(draftKey(b), b.last_sequence ?? 0)
+        recovery.read(b, b.last_sequence ?? 0)
+      }
     seen.set(updated)
     await choose(list.find((b) => b.group_id === id)?.group_id ?? list[0]?.group_id ?? "")
+    if (valid() && !past && api.has("activity")) {
+      const guard = revision
+      void api
+        .activity()
+        .then((data) => {
+          if (valid() && revision === guard) activity.set(data)
+        })
+        .catch((e) => {
+          if (valid() && guard === revision && e instanceof Error && e.message === "lost") fail(e)
+        })
+    }
   }
   function finish(room: Binding | null, note?: string) {
     const choice = dialog()
     if (!choice || !live) return
-    if (!room && choice.room) drafts.delete(draftKey(choice.room))
+    if (!room && choice.room) {
+      drafts.delete(draftKey(choice.room))
+      recovery.forget(choice.room)
+    }
     dialog.set(null)
     q.set("")
     void run(async () => {
@@ -318,7 +353,17 @@ function Rooms(props: { chat: Host }) {
         await read("next")
       } catch (e) {
         fail(e)
-        if (valid()) notice.set("消息已发送，等待刷新。")
+        if (valid())
+          notice.set(
+            l(
+              "消息已发送，等待刷新。",
+              "Message sent. Waiting for an update.",
+              "訊息已傳送，等待更新。",
+              "送信しました。更新を待っています。",
+              "Message envoyé. En attente de mise à jour.",
+              "संदेश भेज दिया गया है। अपडेट का इंतज़ार है।",
+            ),
+          )
       }
     }, true)
   }
@@ -362,7 +407,7 @@ function Rooms(props: { chat: Host }) {
           <Button
             id="discussion-archive"
             compact
-            label={archive() ? "返回列表" : "已归档"}
+            label={archive() ? "返回列表" : text("archived_82395d42")}
             disabled={blocked()}
             onPress={() => void run(() => refresh("", !archive()))}
           />
@@ -392,7 +437,7 @@ function Rooms(props: { chat: Host }) {
                 <SelectField
                   id="discussion-picker"
                   compact
-                  label="讨论组"
+                  label={text("discussion_title")}
                   searchable
                   disabled={blocked()}
                   value={chosen()}
@@ -437,7 +482,12 @@ function Rooms(props: { chat: Host }) {
                       </If>
                     </View>
                     <If when={unread(r())}>
-                      <View class="size-2 rounded-full bg-primary" />
+                      <View
+                        testID={"room-unread-" + r().group_id}
+                        accessible
+                        accessibilityLabel={text("sidebar_unread_short")}
+                        class="size-2 rounded-full bg-primary"
+                      />
                     </If>
                   </View>
                 )}
@@ -464,7 +514,7 @@ function Rooms(props: { chat: Host }) {
                 <Icon name="chat" size={26} />
                 <Text class={muted}>
                   {busy()
-                    ? "正在读取…"
+                    ? text("loading_4927a53b")
                     : error()
                       ? "请检查连接后刷新"
                       : archive()
@@ -482,7 +532,7 @@ function Rooms(props: { chat: Host }) {
                 <Button
                   id="room-roster"
                   compact
-                  label={roster() ? "消息" : "成员 (" + members().length + ")"}
+                  label={roster() ? text("messages_4da199fa") : "成员 (" + members().length + ")"}
                   disabled={blocked() || !confirmed()}
                   onPress={() => {
                     roster.set(!roster())
@@ -522,7 +572,12 @@ function Rooms(props: { chat: Host }) {
               <View class="flex-1 items-center justify-center gap-3">
                 <Text class={muted}>恢复后可查看消息和成员。</Text>
                 <If when={canManage()}>
-                  <Button id="room-restore" label="恢复讨论组" disabled={blocked()} onPress={() => edit("restore")} />
+                  <Button
+                    id="room-restore"
+                    label={text("discussion_manage_restore")}
+                    disabled={blocked()}
+                    onPress={() => edit("restore")}
+                  />
                 </If>
               </View>
             </If>
@@ -544,7 +599,7 @@ function Rooms(props: { chat: Host }) {
                       <Button
                         id="room-invite"
                         compact
-                        label="邀请来宾"
+                        label={text("discussion_guest_invite")}
                         disabled={blocked()}
                         onPress={() => edit("invite")}
                       />
@@ -591,7 +646,7 @@ function Rooms(props: { chat: Host }) {
                               <Button
                                 id={"room-guest-" + m().id}
                                 compact
-                                label="来宾权限"
+                                label={text("discussion_guest_permissions")}
                                 disabled={blocked()}
                                 onPress={() => edit("guest", m())}
                               />
@@ -631,13 +686,22 @@ function Rooms(props: { chat: Host }) {
                     <Button
                       id="room-older"
                       compact
-                      label="加载更早的消息"
+                      label={text("load_earlier_messages")}
                       disabled={blocked()}
                       onPress={() => void run(() => read("older"))}
                     />
                   </If>
                   <If when={confirmed() && !messages().length}>
-                    <Text class={muted}>还没有消息，发送第一条消息开始讨论。</Text>
+                    <Text class={muted}>
+                      {l(
+                        "还没有消息，发送第一条消息开始讨论。",
+                        "No messages yet. Send the first one to start the discussion.",
+                        "尚無訊息。傳送第一則訊息以開始討論。",
+                        "まだメッセージがありません。最初のメッセージを送ってみましょう。",
+                        "Aucun message. Envoyez le premier pour démarrer la discussion.",
+                        "अभी कोई संदेश नहीं है। चर्चा शुरू करने के लिए पहला संदेश भेजें।",
+                      )}
+                    </Text>
                   </If>
                   <Each of={messages()} key={(m) => chosen() + "-" + m.sequence}>
                     {(m) => (
@@ -648,14 +712,16 @@ function Rooms(props: { chat: Host }) {
                         <View class="min-w-0 flex-1 gap-1.5">
                           <View class="flex-row flex-wrap items-center gap-2">
                             <Text class="text-sm font-medium text-foreground">
-                              {m().kind === "human" && m().author.id === active()?.member.id ? "你" : m().author.name}
+                              {m().kind === "human" && m().author.id === active()?.member.id
+                                ? text("discussion_you")
+                                : m().author.name}
                             </Text>
                             <Text class="text-xs text-muted-foreground">{stamp(m().created_at)}</Text>
                           </View>
                           <If when={!!targets(m().post).length}>
                             <Text class="text-sm font-medium text-primary">{recipients(m(), members())}</Text>
                           </If>
-                          <Text class="text-sm leading-5 text-foreground">{m().post.text}</Text>
+                          <LinkedMarkdown chat={c} id={"room-message-" + m().sequence} content={m().post.text} />
                         </View>
                       </View>
                     )}
@@ -670,7 +736,19 @@ function Rooms(props: { chat: Host }) {
                         {(id) => (
                           <Button
                             id={"room-unmention-" + id()}
-                            label={"@" + (toName(id()) || "已离开成员") + " ×"}
+                            label={
+                              "@" +
+                              (toName(id()) ||
+                                l(
+                                  "已离开成员",
+                                  "Former member",
+                                  "已離開的成員",
+                                  "退出したメンバー",
+                                  "Ancien membre",
+                                  "पूर्व सदस्य",
+                                )) +
+                              " ×"
+                            }
                             compact
                             disabled={blocked()}
                             onPress={() =>
@@ -681,16 +759,24 @@ function Rooms(props: { chat: Host }) {
                       </Each>
                     </View>
                   </If>
-                  <TextField
-                    testID="room-body"
-                    multiline
+                  <DiscussionInput
+                    id="room-body"
+                    label={text("discussion_message")}
+                    placeholder={l(
+                      "发送消息，输入 @ 提及成员",
+                      "Write a message, use @ to mention a member",
+                      "傳送訊息，輸入 @ 提及成員",
+                      "メッセージを入力。@ でメンバーを指定",
+                      "Écrire un message, @ pour mentionner un membre",
+                      "संदेश लिखें, सदस्य को टैग करने के लिए @ लिखें",
+                    )}
                     readonly={blocked() || !confirmed()}
-                    accessibilityLabel="讨论消息"
-                    placeholder="发送消息，使用下方 @ 选择成员"
                     value={draft().text}
-                    onChange={(e) => updateDraft({ ...draft(), text: e.value, pending: undefined })}
-                    variant="plain"
-                    class="h-16"
+                    selected={draft().ids}
+                    members={members().filter((member) => member.id !== active()?.member.id)}
+                    multiple={api.has("multi_mentions")}
+                    onChange={(text, ids) => updateDraft({ text, ids })}
+                    send={() => void send()}
                   />
                   <View class={control}>
                     <SelectField
@@ -698,11 +784,11 @@ function Rooms(props: { chat: Host }) {
                       compact
                       searchable
                       width={136}
-                      label="提及成员"
-                      placeholder="@ 成员"
+                      label={text("discussion_mention")}
+                      placeholder={l("@ 成员", "@ Member", "@ 成員", "@ メンバー", "@ Membre", "@ सदस्य")}
                       value=""
                       options={items()}
-                      disabled={blocked() || !confirmed()}
+                      disabled={blocked() || !confirmed() || draft().ids.length >= 24}
                       onChange={(id) =>
                         updateDraft({
                           text: draft().text,
@@ -711,13 +797,22 @@ function Rooms(props: { chat: Host }) {
                       }
                     />
                     <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
-                      {fits(composed(), 4096) ? "" : "超过 4,096 字节"}
+                      {fits(composed(), 4096)
+                        ? ""
+                        : l(
+                            "超过 4,096 字节",
+                            "Over 4,096 bytes",
+                            "超過 4,096 位元組",
+                            "4,096 バイトを超えています",
+                            "Plus de 4 096 octets",
+                            "4,096 बाइट से ज़्यादा",
+                          )}
                     </Text>
                     <Button
                       id="room-send"
                       compact
                       variant="primary"
-                      label={draft().pending ? "重试" : "发送"}
+                      label={draft().pending ? text("retry_b8784c8d") : text("message_action_send")}
                       disabled={!canSend()}
                       onPress={() => void send()}
                     />
@@ -739,16 +834,68 @@ function Rooms(props: { chat: Host }) {
       </If>
       <If when={leaving() !== null}>
         <Modal
-          title="离开讨论组？"
-          description="还有未发送或尚未确认的消息。离开后本地草稿将丢失。"
-          action="丢弃草稿并离开"
+          title={l(
+            "离开讨论组？",
+            "Leave this discussion?",
+            "離開討論群組？",
+            "ディスカッションを離れますか？",
+            "Quitter cette discussion ?",
+            "यह चर्चा छोड़ें?",
+          )}
+          description={
+            recovery.enabled
+              ? l(
+                  "还有未发送或尚未确认的消息，可在本机保留草稿 8 小时。",
+                  "Some messages are unsent or unconfirmed. You can keep drafts on this device for 8 hours.",
+                  "還有未傳送或未確認的訊息，可在本機保留草稿 8 小時。",
+                  "未送信または送信未確認のメッセージがあります。下書きをこの端末に 8 時間保存できます。",
+                  "Certains messages n’ont pas été envoyés ou confirmés. Vous pouvez conserver les brouillons sur cet appareil pendant 8 heures.",
+                  "कुछ संदेश भेजे नहीं गए हैं या उनकी पुष्टि बाकी है। इस डिवाइस पर ड्राफ़्ट 8 घंटे तक रख सकते हैं।",
+                )
+              : l(
+                  "还有未发送或尚未确认的消息。离开后本地草稿将丢失。",
+                  "Some messages are unsent or unconfirmed. Leaving will discard your local drafts.",
+                  "還有未傳送或未確認的訊息。離開後將清除本機草稿。",
+                  "未送信または送信未確認のメッセージがあります。離れると端末の下書きは削除されます。",
+                  "Certains messages n’ont pas été envoyés ou confirmés. Si vous quittez, vos brouillons locaux seront supprimés.",
+                  "कुछ संदेश भेजे नहीं गए हैं या उनकी पुष्टि बाकी है। बाहर निकलने पर लोकल ड्राफ़्ट मिट जाएँगे।",
+                )
+          }
+          action={l(
+            "丢弃草稿并离开",
+            "Discard drafts and leave",
+            "捨棄草稿並離開",
+            "下書きを破棄して離れる",
+            "Supprimer les brouillons et quitter",
+            "ड्राफ़्ट मिटाकर बाहर निकलें",
+          )}
           danger
           cancel={() => leaving.set(null)}
           confirm={() => {
+            recovery.discard()
             if (leaving()) c.select(leaving()!)
             c.panel.set(null)
           }}
-        />
+        >
+          <If when={recovery.enabled}>
+            <Button
+              id="discussion-keep"
+              variant="outline"
+              label={l(
+                "保留草稿并离开",
+                "Keep drafts and leave",
+                "保留草稿並離開",
+                "下書きを保存して離れる",
+                "Conserver les brouillons et quitter",
+                "ड्राफ़्ट रखकर बाहर निकलें",
+              )}
+              onPress={() => {
+                if (leaving()) c.select(leaving()!)
+                c.panel.set(null)
+              }}
+            />
+          </If>
+        </Modal>
       </If>
     </View>
   )

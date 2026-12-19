@@ -1,3 +1,4 @@
+import { runProjectDream, canDream, dreamRunning } from "./ProjectDream"
 import { DialogFrame, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
 import { loopback } from "./LocalChat"
 import { cleanup, effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh"
@@ -35,7 +36,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
   const sessions = () =>
     c
       .list()
-      .filter((s) => !term() || s.title?.toLowerCase().includes(term()))
+      .filter((s) => !term() || s.id.toLowerCase().includes(term()) || s.title?.toLowerCase().includes(term()))
       .slice(0, 40)
   effect(() => {
     const q = query().trim(),
@@ -92,6 +93,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
             onSubmit={() => {
               if (actions().length) p.run(actions()[0].id)
               else if (sessions().length) choose(sessions()[0].id)
+              else if (matches().length) choose(matches()[0].session_id, matches()[0].message_id)
             }}
           />
           <IconButton id="close-command" label="关闭" icon="close" onPress={p.close} />
@@ -172,6 +174,8 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     { id: "files", label: "工作区文件", disabled: c.localText() || !active() },
     { id: "review", label: "审查更改", disabled: c.localText() || !active() },
     { id: "actors", label: "子代理", disabled: c.localText() || !active() },
+    { id: "tasks", label: "任务依赖图", disabled: c.localText() || !active() },
+    ...(canDream(c) ? [{ id: "dream", label: "运行 Project Dream", disabled: dreamRunning(c) || locked() }] : []),
     { id: "workflows", label: "工作流", disabled: c.localText() || !active() },
     { id: "browser", label: "浏览器", disabled: c.localText() || !active() },
     { id: "reload", label: "重新载入会话", disabled: !active() || locked() },
@@ -204,6 +208,9 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     if (!options().some((v) => v.id === key && !v.disabled)) return
     close()
     switch (key) {
+      case "dream":
+        void runProjectDream(c)
+        break
       case "search":
         search.set(true)
         break
@@ -235,6 +242,7 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
         break
       case "side":
       case "actors":
+      case "tasks":
       case "review":
       case "files":
       case "workflows":

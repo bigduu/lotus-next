@@ -1,14 +1,17 @@
 import { Floating, hint, Icon, IconButton } from "../lotus-kit"
 import { Text, View, signal, effect, cleanup, windowSize } from "nsh"
-import { projectClient } from "./ProjectService"
+import { projectClient, supervisorId } from "./ProjectService"
+import { canDream, dreamRunning, runProjectDream } from "./ProjectDream"
+import { text, localize as l } from "./preferences"
 import type { Conversation } from "./conversation"
 export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }) {
   const c = props.chat,
     projectName = signal(""),
+    manager = signal(""),
     menu = signal(false)
   const project = () => c.info()?.projectId || c.projectId() || ""
   const path = () => c.info()?.workspace || c.workspacePath() || ""
-  const folder = () => path().split(/[\\/]/).filter(Boolean).pop() || "工作目录"
+  const folder = () => path().split(/[\\/]/).filter(Boolean).pop() || text("working_directory_3db7b06b")
   let current = 0
   cleanup(() => {
     current++
@@ -20,12 +23,16 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
       read = ++current
     menu.set(false)
     projectName.set("")
+    manager.set("")
     if (!owner || !id || !origin) return
     const live = () => current === read && c.base() === origin && project() === id && c.owner()
     void projectClient(origin, live)
       .list()
       .then((rows) => {
-        if (live()) projectName.set(rows.find((p) => p.id === id)?.name ?? "")
+        if (!live()) return
+        const row = rows.find((p) => p.id === id)
+        projectName.set(row?.name ?? "")
+        if (row?.status === "active" && row.project_manager_session_id) manager.set(row.project_manager_session_id)
       })
       .catch(() => {})
   })
@@ -40,7 +47,7 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
           class="h-8 max-w-[180px] justify-center rounded-md px-1 hover:bg-accent"
         >
           <Text class="truncate text-xs text-muted-foreground">
-            {projectName()} / {c.info()?.category || "未分类"}
+            {projectName()} / {c.info()?.category || text("project_category_none")}
           </Text>
         </View>
       </If>
@@ -55,8 +62,8 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
             accessible
             focusable
             testID="workspace-files"
-            accessibilityLabel="选择工作目录"
-            tooltip={hint("选择工作目录", menu(), "bottom")}
+            accessibilityLabel={text("select_working_directory_18240aa3")}
+            tooltip={hint(text("select_working_directory_18240aa3"), menu(), "bottom")}
             class={
               props.welcome
                 ? "h-8 max-w-[290px] flex-row items-center rounded-xl bg-muted px-3 hover:bg-accent"
@@ -68,20 +75,37 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
             </If>
             <If when={props.welcome || windowSize().width >= 960}>
               <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">
-                {props.welcome ? "项目 · " + (projectName() || (path() ? folder() : "不指定项目")) : folder()}
+                {props.welcome
+                  ? text("project_79f326be") +
+                    " · " +
+                    (projectName() || (path() ? folder() : text("no_project_4fdaa950")))
+                  : folder()}
               </Text>
             </If>
           </View>
         }
       >
         <View class="gap-2 p-2">
-          <Text class="text-sm font-medium text-foreground">工作目录</Text>
-          <Text class="text-xs text-muted-foreground">{path() || "默认工作目录"}</Text>
+          <Text class="text-sm font-medium text-foreground">{text("working_directory_3db7b06b")}</Text>
+          <Text class="text-xs text-muted-foreground">{path() || text("default_working_directory_3d80c40d")}</Text>
           <Each
             of={[
-              { key: "files", label: "工作区文件" },
-              { key: "folders", label: "选择项目和目录" },
-              { key: "trees", label: "管理工作树" },
+              { key: "files", label: text("workspace_files_c0c1e416") },
+              ...(canDream(c)
+                ? [{ key: "dream", label: text(dreamRunning(c) ? "project_dream_running" : "project_dream_run") }]
+                : []),
+              {
+                key: "folders",
+                label: l(
+                  "选择项目和目录",
+                  "Choose project and folder",
+                  "選擇專案與目錄",
+                  "プロジェクトとフォルダーを選択",
+                  "Choisir un projet et un dossier",
+                  "प्रोजेक्ट और फ़ोल्डर चुनें",
+                ),
+              },
+              { key: "trees", label: text("worktrees_title") },
             ].filter((v) => v.key !== "files" || !!c.selected())}
             key={(o) => o.key}
           >
@@ -91,10 +115,12 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
                 focusable
                 accessible
                 testID={"workspace-" + o().key + "-open"}
+                disabled={o().key === "dream" && dreamRunning(c)}
                 class="h-8 justify-center rounded-lg px-2 hover:bg-accent focus:bg-accent"
                 onPress={() => {
                   menu.set(false)
                   if (o().key === "files") c.inspect("files")
+                  else if (o().key === "dream") void runProjectDream(c)
                   else c.openProjects(o().key)
                 }}
               >
@@ -104,8 +130,11 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
           </Each>
         </View>
       </Floating>
+      <If when={c.owner() && !!c.selected() && (c.selected() === supervisorId || c.selected() === manager())}>
+        <IconButton id="session-work" label={text("project_work_title")} icon="board" onPress={() => c.openWork()} />
+      </If>
       <If when={!!c.selected()}>
-        <IconButton id="side-chat" label="打开侧聊" icon="chat" onPress={() => c.inspect("side")} />
+        <IconButton id="side-chat" label={text("side_chat_open")} icon="chat" onPress={() => c.inspect("side")} />
       </If>
     </View>
   )

@@ -1220,3 +1220,265 @@ for (const status of [403, 404])
     expect(app.requests().some((r) => r.url === base + "sessions/root-1")).toBe(true)
     expect(app.count("id:work-bind")).toBe(0)
   })
+
+for (const clear of [true, false])
+  test("planning writes an exact deadline or clears only the date, clear=" + clear, async () => {
+    const due = "2028-02-29T12:00:00+08:00"
+    const current = { ...ticket, expected_completion_at: clear ? due : null, priority: "high" }
+    const app = await start({
+      ...boardRoutes,
+      ["POST " + work + "project-board"]: {
+        body: {
+          ...page,
+          project_board_planning_v1: true,
+          data: { ...page.data, rows: [{ ticket: current, stage: "todo" }] },
+        },
+      },
+      ["POST " + work + "inspect"]: { body: { ...envelope, data: [{ ...inspection.data[0], ticket: current }] } },
+      ["POST " + work + "update"]: (r) => {
+        const command = JSON.parse(r.body!)
+        expect(command.operations).toEqual([
+          {
+            op: "set_planning_metadata",
+            ticket_id: "ticket",
+            expected_record_revision: 2,
+            priority: "high",
+            expected_completion_at: clear ? null : due,
+          },
+        ])
+        return { body: { operation_id: command.operation_id, committed_seq: 5, principal: "user:owner" } }
+      },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    await app.waitFor("id:ticket-ticket")
+    await app.press("id:ticket-ticket")
+    await app.waitFor("id:work-planning")
+    await app.press("id:work-planning")
+    expect(app.enabled("id:confirm")).toBe(false)
+    if (clear) await app.press("id:work-deadline-clear")
+    else await app.type("id:work-deadline", due)
+    await app.press("id:confirm")
+    await app.waitFor("text:工单已提交，请刷新查看新版本。")
+    expect(app.requests().filter((r) => r.url === work + "update").length).toBe(1)
+  })
+test("project output verification updates the contract only after explicit user consent", async () => {
+  const current = { ...ticket, contract: { ...ticket.contract, allowed_tools: ["Read"] } }
+  const app = await start({
+    ...boardRoutes,
+    ["POST " + work + "project-board"]: {
+      body: {
+        ...page,
+        scoped_actions_v2: { ticket: [{ ...page.scoped_actions_v2.ticket[0], action: "set_artifact_verification" }] },
+        data: { ...page.data, rows: [{ ticket: current, stage: "todo" }] },
+      },
+    },
+    ["POST " + work + "inspect"]: { body: { ...envelope, data: [{ ...inspection.data[0], ticket: current }] } },
+    ["POST " + work + "update"]: (r) => {
+      const command = JSON.parse(r.body!)
+      expect(command.operations).toEqual([
+        {
+          op: "set_artifact_verification",
+          work_id: "ticket",
+          expected_sha256: null,
+          required_new_files: ["reports/check.md"],
+        },
+        {
+          op: "update_contract",
+          work_id: "ticket",
+          contract: {
+            ...current.contract,
+            allowed_tools: ["Task", "Read", "Write"],
+            user_acceptance_required: true,
+          },
+        },
+      ])
+      return { body: { operation_id: command.operation_id, committed_seq: 5, principal: "user:owner" } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-outputs")
+  await app.press("id:work-outputs")
+  await app.type("id:work-output-paths", "reports/check.md")
+  expect(app.enabled("id:confirm")).toBe(false)
+  await app.press("id:work-outputs-consent")
+  await app.press("id:confirm")
+  await app.waitFor("text:工单已提交，请刷新查看新版本。")
+  expect(app.requests().filter((r) => r.url === work + "update").length).toBe(1)
+})
+test("local Codex handoff asks once and leaves the one-time claim to the copied command", async () => {
+  const app = await start({
+    ...boardRoutes,
+    ["POST " + work + "project-board"]: {
+      body: {
+        ...page,
+        codex_handoff_available: true,
+        scoped_actions_v2: { ticket: [{ ...page.scoped_actions_v2.ticket[0], action: "start" }] },
+      },
+    },
+    ["POST " + work + "codex-handoff"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({
+        project_id: "p1",
+        work_id: "ticket",
+        generation: 0,
+        record_revision: 2,
+        authority_epoch: 2,
+      })
+      return { body: { cwd: "/repo/owner's folder", offer_id: "01234567-89ab-cdef-0123-456789abcdef" } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-codex")
+  await app.press("id:work-codex")
+  expect(app.requests().some((r) => r.url.includes("codex-handoff"))).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("id:work-codex-copy")
+  expect(
+    app
+      .requests()
+      .filter((r) => r.url.includes("codex-handoff"))
+      .map((r) => r.url),
+  ).toEqual([work + "codex-handoff"])
+})
+test("a group can exist before a chat, and removing a different group preserves its chats", async () => {
+  const first = { id: "section:old", name: "旧组" }
+  const sidebar = { sections: [first], session_sections: { "root-1": first.id as string | null }, hidden_legacy: false }
+  let saved = { ...initial, sidebar }
+  const app = await start({
+    [item]: () => ({ body: saved }),
+    ["PATCH " + item]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(Object.keys(body)).toEqual(["sidebar"])
+      saved = { ...saved, ...body, revision: saved.revision + 1 }
+      return { body: saved }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-sections")
+  await app.type("id:section-name", "新组")
+  await app.press("id:section-create")
+  await app.waitFor("text:新组")
+  expect(saved.sidebar.session_sections["root-1"]).toBe(first.id)
+  await app.press("id:section-remove-section:old")
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.count("id:section-remove-section:old") === 0)
+  expect(saved.sidebar.session_sections["root-1"]).toBe(null)
+  expect(saved.sidebar.sections.map((s) => s.name)).toEqual(["新组"])
+  expect(app.requests().filter((r) => r.method === "PATCH").length).toBe(2)
+})
+
+const legacyBootstrap = { ...bootstrap, server: { product: "bamboo", version: "2026.12.4" } }
+const unbound = { ...ticket, contract: { ...ticket.contract, allowed_tools: ["Task"] } }
+const legacyPage = {
+  ...envelope,
+  codex_handoff_available: true,
+  data: { ...page.data, rows: [{ ticket: unbound, stage: "todo", context: null }] },
+}
+const legacyInspection = { ...inspection, data: [{ ...inspection.data[0], ticket: unbound }] }
+test("2026.12.4 enables known owner edits, local priority and an explicit checkout binding before the offer", async () => {
+  let context: unknown
+  const app = await start({
+    ...boardRoutes,
+    [base + "bootstrap"]: { body: legacyBootstrap },
+    ["POST " + work + "project-board"]: () => ({
+      body: context
+        ? {
+            ...legacyPage,
+            snapshot: { ...stamp, seq: 5 },
+            index_seq: 5,
+            data: { ...page.data, rows: [{ ticket: unbound, stage: "todo", context }] },
+          }
+        : legacyPage,
+    }),
+    ["POST " + work + "inspect"]: () => ({
+      body: context ? { ...legacyInspection, snapshot: { ...stamp, seq: 5 }, index_seq: 5 } : legacyInspection,
+    }),
+    ["POST " + work + "update"]: (r) => {
+      const command = JSON.parse(r.body!)
+      expect(command.operations).toEqual([
+        {
+          op: "set_project_context",
+          work_id: "ticket",
+          context: {
+            project_id: "p1",
+            project_revision: 3,
+            resource_revision: 1,
+            contract_revision: 1,
+            sources: {},
+            workspace_binding: { path: "/repo" },
+            contract: unbound.contract,
+          },
+        },
+      ])
+      context = command.operations[0].context
+      return { body: { operation_id: command.operation_id, committed_seq: 5, principal: "user:owner" } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-version")
+  await app.press("id:work-priority")
+  await app.press("role:option[高]")
+  expect(app.count("id:ticket-ticket")).toBe(0)
+  await app.press("id:work-priority")
+  await app.press("role:option[全部优先级]")
+  expect(app.requests().filter((r) => r.url.endsWith("project-board")).length).toBe(1)
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-associate")
+  expect(app.count("id:work-outputs")).toBe(1)
+  expect(app.count("id:work-planning")).toBe(1)
+  expect(app.count("id:work-start")).toBe(0)
+  expect(app.count("id:work-codex")).toBe(0)
+  await app.press("id:work-associate")
+  await app.press("id:confirm")
+  await app.waitFor("id:work-codex")
+  expect(app.requests().some((r) => r.url.includes("codex-handoff"))).toBe(false)
+})
+for (const denied of [true, false])
+  test("legacy support never overrides newer policy or unknown versions, denied=" + denied, async () => {
+    const app = await start({
+      ...boardRoutes,
+      [base + "bootstrap"]: { body: denied ? legacyBootstrap : bootstrap },
+      ["POST " + work + "project-board"]: {
+        body: denied
+          ? { ...legacyPage, ticket_owner_actions_v1: false, scoped_actions_v2: {} }
+          : { ...legacyPage, codex_handoff_available: false },
+      },
+      ["POST " + work + "inspect"]: { body: legacyInspection },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    await app.waitFor("id:ticket-ticket")
+    await app.press("id:ticket-ticket")
+    await app.waitFor("text:执行记录")
+    for (const cmd of ["outputs", "planning", "associate", "codex", "pause", "start"])
+      expect(app.count("id:work-" + cmd)).toBe(0)
+  })
+test("a changed server version cannot inherit an outstanding legacy confirmation", async () => {
+  let upgraded = false
+  const app = await start({
+    ...boardRoutes,
+    [base + "bootstrap"]: () => ({
+      body: upgraded ? { ...bootstrap, server: { product: "bamboo", version: "2026.12.5" } } : legacyBootstrap,
+    }),
+    ["POST " + work + "project-board"]: { body: legacyPage },
+    ["POST " + work + "inspect"]: { body: legacyInspection },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-planning")
+  await app.press("id:work-planning")
+  await app.type("id:work-deadline", "2027-01-01T00:00:00Z")
+  upgraded = true
+  await app.press("id:confirm")
+  await app.waitFor("id:work-error")
+  expect(app.requests().some((r) => r.url === work + "update")).toBe(false)
+})

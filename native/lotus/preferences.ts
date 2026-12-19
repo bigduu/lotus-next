@@ -30,7 +30,23 @@ export function text(key: LabelKey) {
   return dictionary()[key] ?? zhCnTranslation.translation.ui[key]
 }
 
+const language = signal<AppLocale>("zh-CN")
+
+/** Native-only copy. Shared strings should use text() and the Lotus dictionary. */
+export function localize(zh: string, en: string, tw = en, ja = en, fr = en, hi = en): string {
+  const variants: Record<AppLocale, string> = {
+    "zh-CN": zh,
+    "en-US": en,
+    "zh-TW": tw,
+    "ja-JP": ja,
+    "fr-FR": fr,
+    "hi-IN": hi,
+  }
+  return variants[language()]
+}
+
 function applyLocale(locale: AppLocale) {
+  language.set(locale)
   setLocale(locale)
   const strings = localizers[locale]()
   dictionary.set(strings)
@@ -46,6 +62,14 @@ function applyLocale(locale: AppLocale) {
     ...(locale === "zh-CN"
       ? {}
       : {
+          previousPage: "Previous page",
+          nextPage: "Next page",
+          openingPdf: "Opening PDF…",
+          pdfFailed: "Preview unavailable. Save to open this file.",
+          diagram: "Diagram",
+          source: "Source",
+          imageFailed: "Image unavailable",
+          viewImage: "View image",
           choose: label("select_4aea6b5f"),
           copyCode: label("copy_63d90d97"),
           editablePlaceholder: label("search_44ce7ae9") + " / " + label("customize_4eafa9e9"),

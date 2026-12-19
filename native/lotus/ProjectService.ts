@@ -14,6 +14,8 @@ export type ProjectSession = {
   title: string
   kind: string
   project_id?: string
+  worker_origin?: string | null
+  parent_session_id?: string | null
   created_at: string
   category?: string
   is_running: boolean
@@ -83,6 +85,7 @@ export function projectError(e: unknown, write = false) {
   if (code === "forbidden") return "仅 Bamboo 所有者可访问，请重新连接。"
   if (code === "conflict") return "数据已变更或路径冲突，请刷新后核对。"
   if (code === "unsupported") return "当前 Bamboo 版本不支持工单功能。"
+  if (code === "handoff-blocked") return "交接目录未关联、已变更或仍在使用。请核对项目工作目录后刷新。"
   if (code === "folder") return "无法访问该目录，请检查 Bamboo 所在主机的路径。"
   if (code === "rejected") return "Bamboo 拒绝了此操作，请核对输入和当前状态。"
   if (write) return "操作结果未确认，请先刷新核对。"
@@ -91,10 +94,15 @@ export function projectError(e: unknown, write = false) {
 export function projectClient(base: string, alive: () => boolean) {
   const valid = () => ensure(alive())
   let admitted = false
+  let version = ""
   const owner = async () => {
     valid()
-    admitted = await checkOwner(base)
+    let observed = ""
+    admitted = await checkOwner(base, undefined, (value) => {
+      observed = value
+    })
     valid()
+    version = admitted ? observed : ""
     if (!admitted) throw Error("forbidden")
   }
   async function call<T>(path: string, method = "GET", body?: unknown, revision?: number): Promise<T> {
@@ -126,6 +134,13 @@ export function projectClient(base: string, alive: () => boolean) {
     }
     if (response.status === 404 && ["tickets/scope", "tickets/project-board"].includes(path)) throw Error("unsupported")
     if ([409, 412].includes(response.status)) throw Error("conflict")
+    if (response.status === 423 && path === "tickets/codex-handoff") throw Error("handoff-blocked")
+    if (response.status === 422 && path === "tickets/inspect") {
+      const denial = await response.json().catch(() => null)
+      valid()
+      if (denial?.error?.message === "context_budget_exceeded" || denial?.message === "context_budget_exceeded")
+        throw Error("context_budget_exceeded")
+    }
     if ([400, 422].includes(response.status)) throw Error("rejected")
     if (!response.ok) throw Error("request")
     const result: T = await response.json()
@@ -331,6 +346,7 @@ export function projectClient(base: string, alive: () => boolean) {
   }
   return {
     owner,
+    version: () => version,
     call,
     approvals,
     pending,

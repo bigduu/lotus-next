@@ -6,6 +6,17 @@ import {
   type TicketScope as Scope,
 } from "../../src/services/tickets/types"
 import type { SprintFilter } from "../../src/services/tickets/sprintProtocol"
+import {
+  association,
+  canHandoff,
+  localClaim,
+  type ProjectContext,
+  canSetOutputs,
+  deliveryOperations,
+  outputPaths,
+  prepareHandoff,
+  validDeadline,
+} from "./ProjectDelivery"
 import { provenSubmission, reviewCommand, type RequestDecision } from "./ProjectReview"
 import { validActions, type ScopedAction } from "../../src/services/scopedActions"
 import {
@@ -27,7 +38,7 @@ interface Cursor {
   query_hash: string
   offset: number
 }
-interface Envelope<T> {
+export interface Envelope<T> {
   snapshot: Snapshot
   index_seq: number
   coverage: string
@@ -49,9 +60,13 @@ export type Ticket = {
   blocked?: { reason: string } | null
   active_assignment: string | null
   current_submission: string | null
+  accepted_submission?: string | null
   priority?: string
+  updated_seq?: number
   expected_completion_at?: string | null
-  contract: { title: string; objective: string; constraints: string[]; acceptance: string[] }
+  required_new_files?: string[]
+  expected_artifact_sha256?: string | null
+  contract: { title: string; objective: string; constraints: string[]; acceptance: string[]; allowed_tools?: string[] }
   draft_brief?: { open_questions: string[] } | null
 }
 const boardStages = ["todo", "doing", "testing", "done"] as const
@@ -64,6 +79,9 @@ export type BoardQuery = {
   sprintFilter?: SprintFilter
 }
 interface Row {
+  context?: ProjectContext | null
+  pending_context?: ProjectContext | null
+  adopted_context?: ProjectContext | null
   ticket: Ticket
   stage: (typeof boardStages)[number] | null
 }
@@ -73,6 +91,7 @@ interface Board extends Envelope<{ rows: Row[]; project_id: string; counts: Reco
   project_board_planning_v1?: boolean
   project_run_v1?: boolean
   ticket_owner_actions_v1?: boolean
+  codex_handoff_available?: boolean
   bind_execution_session_available?: boolean
 }
 interface Inspection extends Pick<WorkView, "requests" | "submissions" | "controls" | "sections"> {
@@ -90,7 +109,13 @@ export interface TicketScope {
   health?: string
   capabilities?: Scope["capabilities"]
   binding?: { scope_id: string; binding_revision: number; supervisor_session_id: string }
-  overview?: Envelope<{ work_count: number; open_questions: number; open_approvals: number; needs_acceptance: number }>
+  overview?: Envelope<{
+    pending_ingress?: { count: number; oldest: { message_id: string; proposal_saved: boolean } | null }
+    work_count: number
+    open_questions: number
+    open_approvals: number
+    needs_acceptance: number
+  }>
 }
 export function workUnavailable(s: TicketScope) {
   const a = s.availability
@@ -133,15 +158,18 @@ export const labels = {
   reopen: "重新打开",
   cancel: "取消工单",
   resolve_draft_questions: "答复草稿问题",
-  planning: "修改优先级",
+  planning: "修改计划",
+  outputs: "验证交付文件",
+  associate: "关联交接目录",
+  codex: "在 Codex 中继续",
   start: "启动执行",
   bind: "绑定当前会话并执行",
   accept: "验收提交",
   reject: "退回修改",
 }
 export type Command = keyof typeof labels
-const valid = (value: number, min = 0) => Number.isSafeInteger(value) && value >= min
-function matching(a: Snapshot, b: Snapshot) {
+export const valid = (value: number, min = 0) => Number.isSafeInteger(value) && value >= min
+export function matching(a: Snapshot, b: Snapshot) {
   return (
     typeof a?.commit === "string" &&
     !!a.commit &&
@@ -152,7 +180,7 @@ function matching(a: Snapshot, b: Snapshot) {
     a.authority_epoch === b.authority_epoch
   )
 }
-function complete(page: Envelope<unknown>) {
+export function complete(page: Envelope<unknown>) {
   return (
     ["complete", "authoritative_scope"].includes(page.coverage) &&
     valid(page.index_seq) &&
@@ -161,7 +189,7 @@ function complete(page: Envelope<unknown>) {
     page.omitted_count === 0
   )
 }
-function validTicket(t: Ticket) {
+export function validTicket(t: Ticket) {
   return (
     safeId(t?.id) &&
     !!t.scope_id &&
@@ -170,7 +198,21 @@ function validTicket(t: Ticket) {
     typeof t.contract.objective === "string"
   )
 }
-export function ticketActions(page: Board, t: Ticket, view?: Inspection) {
+// Bamboo 2026.12.4 predates the board's capability fields. Its owner endpoint
+// supports these exact operations, but no project-run or submission grants.
+// Any advertised policy (including an explicit denial) wins over this adapter.
+export function legacyBoard(page: Board, version: string) {
+  return (
+    version === "2026.12.4" &&
+    page.project_board_planning_v1 === undefined &&
+    page.ticket_owner_actions_v1 === undefined &&
+    page.project_run_v1 === undefined &&
+    page.scoped_actions_v2 === undefined &&
+    page.owner_actions === undefined
+  )
+}
+
+export function ticketActions(page: Board, t: Ticket, view?: Inspection, version = "") {
   if (t.kind !== "work" || t.archived !== false || !validTicket(t) || (!complete(page) && !page.next_cursor)) return []
   const grants =
     page.scoped_actions_v2 !== undefined
@@ -187,7 +229,27 @@ export function ticketActions(page: Board, t: Ticket, view?: Inspection) {
           .map((a) => a.action)
       : page.owner_actions?.[t.id]
   const options: Command[] = []
-  if (page.project_board_planning_v1 === true) options.push("planning")
+  const legacy = legacyBoard(page, version)
+  if (page.project_board_planning_v1 === true || legacy) options.push("planning")
+  if (canHandoff(page, t, grants)) {
+    const row = page.data.rows.find((r) => r.ticket.id === t.id)
+    if (
+      row?.context === null &&
+      !row.pending_context &&
+      !row.adopted_context &&
+      (legacy || grants?.includes("set_project_context"))
+    )
+      options.push("associate")
+    else options.push("codex")
+  }
+  if (legacy) {
+    if (canSetOutputs(t)) options.push("outputs")
+    if (!t.paused && !t.active_assignment && ["draft", "ready", "blocked"].includes(t.state)) options.push("pause")
+    if (t.paused && !t.active_assignment) options.push("resume")
+    if (t.state === "cancelled" && !t.active_assignment) options.push("reopen")
+    if (!["cancelled", "accepted"].includes(t.state) && !t.active_assignment) options.push("cancel")
+    return options
+  }
   if (!Array.isArray(grants)) return options
   if (t.state === "submitted" && t.active_assignment === null && provenSubmission(t, view)) {
     if (grants.includes("accept")) options.push("accept")
@@ -195,6 +257,7 @@ export function ticketActions(page: Board, t: Ticket, view?: Inspection) {
   }
   if (page.project_run_v1 === true && grants.includes("start")) options.push("start")
   if (page.ticket_owner_actions_v1 === true) {
+    if (grants.includes("set_artifact_verification") && canSetOutputs(t)) options.push("outputs")
     if (grants.includes("pause") && !t.paused && ["draft", "ready", "blocked", "active"].includes(t.state))
       options.push("pause")
     if (grants.includes("resume") && t.paused && !t.active_assignment) options.push("resume")
@@ -274,7 +337,7 @@ function validBoardRow({ ticket: t, stage }: Row, filters: ReturnType<typeof boa
     (!filters.priority || (t.priority ?? "medium") === filters.priority)
   )
 }
-export function projectBoardReader(call: ProjectClient["call"], projectId: string) {
+export function projectBoardReader(call: ProjectClient["call"], projectId: string, version: () => string = () => "") {
   // The final page has no cursor hash. Bind each continuation locally to the
   // original filters, including the exact instant used to evaluate deadlines.
   const queries = new WeakMap<Board, string>()
@@ -290,7 +353,10 @@ export function projectBoardReader(call: ProjectClient["call"], projectId: strin
       cursor: previous?.next_cursor ?? null,
       fixed_commit: previous?.snapshot.commit ?? null,
     })
-    if ((filters.order || filters.priority || filters.overdue_as_of) && page.project_board_planning_v1 !== true)
+    if (
+      (filters.order || filters.priority || (filters.overdue_as_of && !legacyBoard(page, version()))) &&
+      page.project_board_planning_v1 !== true
+    )
       throw Error("planning-unsupported")
     const rows = page.data?.rows
     const counts = page.data?.counts
@@ -358,7 +424,7 @@ export function projectBoardReader(call: ProjectClient["call"], projectId: strin
   }
 }
 export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string) {
-  const read = projectBoardReader(api.call, p.id)
+  const read = projectBoardReader(api.call, p.id, api.version)
   async function inspect(page: Board, t: Ticket) {
     const result = await api.call<Envelope<Inspection[]>>("tickets/inspect", "POST", {
       ids: [t.id],
@@ -394,7 +460,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     return fresh
   }
   async function checkedBinding(page: Board, t: Ticket, prior: TicketScope) {
-    await authority(page, t)
+    const project = await authority(page, t)
     const s = await api.call<TicketScope>("tickets/scope"),
       binding = s.binding
     ensure(
@@ -411,6 +477,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     if (binding.binding_revision !== prior.binding?.binding_revision || binding.scope_id !== prior.binding.scope_id)
       throw Error("conflict")
     return {
+      project,
       scope: s,
       binding: {
         scope_id: binding.scope_id,
@@ -431,10 +498,26 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     ensure(result.operation_id === command.operation_id && valid(result.committed_seq, page.snapshot.seq + 1))
     return result.committed_seq
   }
-  async function update(page: Board, t: Ticket, command: Command, input: string, view: Inspection, prior: TicketScope) {
-    ensure(ticketActions(page, t, view).includes(command))
-    const { binding } = await checkedBinding(page, t, prior)
-    let operation: object
+  async function handoff(page: Board, t: Ticket, prior: TicketScope) {
+    ensure(ticketActions(page, t, undefined, api.version()).includes("codex"))
+    await checkedBinding(page, t, prior)
+    ensure(ticketActions(page, t, undefined, api.version()).includes("codex"))
+    return prepareHandoff(api, origin, page, t)
+  }
+  async function update(
+    page: Board,
+    t: Ticket,
+    command: Command,
+    input: string,
+    view: Inspection,
+    prior: TicketScope,
+    deadline = t.expected_completion_at ?? "",
+  ) {
+    const version = api.version()
+    ensure(ticketActions(page, t, view, version).includes(command))
+    const { binding, project } = await checkedBinding(page, t, prior)
+    if (version !== api.version()) throw Error("conflict")
+    let operation: object | object[]
     if (command === "accept" || command === "reject") {
       const seen = provenSubmission(t, view)
       ensure(seen && JSON.stringify(seen) === JSON.stringify(provenSubmission(t, await inspect(page, t))))
@@ -448,14 +531,23 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
           : { evidence: ["The User reviewed and accepted this exact submission."] }),
       }
     } else if (command === "planning") {
-      ensure(["low", "medium", "high", "critical"].includes(input))
+      ensure(["low", "medium", "high", "critical"].includes(input) && validDeadline(deadline))
       operation = {
         op: "set_planning_metadata",
         ticket_id: t.id,
         expected_record_revision: t.record_revision,
         priority: input,
-        expected_completion_at: t.expected_completion_at ?? null,
+        expected_completion_at: deadline.trim() || null,
       }
+    } else if (command === "associate") {
+      ensure(
+        localClaim(origin) &&
+          p.resource_revision === project.resource_revision &&
+          JSON.stringify(association(p, t, input)) === JSON.stringify(association(project, t, input)),
+      )
+      operation = association(project, t, input)
+    } else if (command === "outputs") {
+      operation = deliveryOperations(t, outputPaths(input))
     } else if (command === "resolve_draft_questions") {
       ensure(input.trim() && new TextEncoder().encode(input.trim()).length <= 2048)
       operation = { op: command, work_id: t.id, expected_record_revision: t.record_revision, resolution: input.trim() }
@@ -476,7 +568,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
         binding,
         expected_seq: page.snapshot.seq,
         expected_epoch: page.snapshot.authority_epoch,
-        operations: [operation],
+        operations: Array.isArray(operation) ? operation : [operation],
       },
     )
     ensure(
@@ -595,7 +687,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     pending.delete(key(s))
     return "已绑定会话并提交执行请求"
   }
-  return { read, inspect, update, respond, plan, start, bindable, bind }
+  return { read, inspect, update, respond, plan, start, bindable, bind, handoff }
 }
 export type BoardPage = Board
 export type Details = Inspection

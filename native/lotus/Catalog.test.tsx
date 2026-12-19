@@ -1,3 +1,4 @@
+import { pinnedVersion, versionPattern } from "./CatalogPlugins"
 import { expect, open, test, type OpenOptions } from "nsh/test"
 
 const api = "http://127.0.0.1:19351/api/v1/"
@@ -417,13 +418,34 @@ test("MCP retained credentials cannot follow a different executable", async () =
   expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
 })
 
+test("manual plugin versions allow exact prereleases but keep official releases stable", () => {
+  for (const version of ["1.2.3", "0.0.1-alpha.0", "1.0.0+build.01", "2.0.0-rc.1+build.01"]) {
+    expect(pinnedVersion(version)).toBe(true)
+  }
+  expect(versionPattern.test("2.0.0-rc.1")).toBe(false)
+  for (const version of [
+    "latest",
+    "^1.2.3",
+    "1.2",
+    "01.2.3",
+    "1.2.3-01",
+    "1.2.3-a..b",
+    "1.2.3+",
+    "1.2.3+v+2",
+    "1.2.3/evil",
+    "1.2.3\n",
+  ]) {
+    expect(pinnedVersion(version)).toBe(false)
+  }
+})
+
 test("manual plugin install uses a pinned source once and verifies uninstall", async () => {
   const network = routes()
   const plugin = {
     id: "demo",
-    version: "1.2.3",
+    version: "1.2.3-rc.1+build.1",
     status: "installed",
-    source: { type: "npm", package: "example-plugin", version: "1.2.3" },
+    source: { type: "npm", package: "example-plugin", version: "1.2.3-rc.1+build.1" },
   }
   let present = false
   network[api + "plugins"] = () => ({ body: { plugins: present ? [plugin] : [] } })
@@ -441,7 +463,7 @@ test("manual plugin install uses a pinned source once and verifies uninstall", a
   await app.waitFor("id:catalog-empty")
   await app.press("id:catalog-create")
   await app.type("id:catalog-field-package", "example-plugin")
-  await app.type("id:catalog-field-version", "1.2.3")
+  await app.type("id:catalog-field-version", "1.2.3-rc.1+build.1")
   await app.press("id:confirm")
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)
   await app.press("id:confirm")

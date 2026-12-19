@@ -65,6 +65,10 @@ test("a pasted picture has a preview and is sent exactly once even with no text"
   await app.waitFor("id:photo-0")
   await app.press("id:photo-0")
   await app.waitFor("id:image-preview")
+  await app.press("id:zoom-image-plus")
+  await app.waitFor("text:125%")
+  await app.press("id:zoom-image-reset")
+  await app.waitUntil(() => !app.enabled("id:zoom-image-minus"))
   await app.press("id:close-preview")
   await app.waitUntil(() => !app.shows("id:image-preview"))
   await app.press("id:send")
@@ -310,7 +314,13 @@ test("web prompts retain the full default until edited and distinguish an explic
     page_epoch: 1,
     tab_id: "t",
   }
-  const page = { url: "https://example.org/", page_epoch: 1, active_tab_id: "t", profile_mode: "clean", storage_shared: false }
+  const page = {
+    url: "https://example.org/",
+    page_epoch: 1,
+    active_tab_id: "t",
+    profile_mode: "clean",
+    storage_shared: false,
+  }
   const replies: { text?: string }[] = []
   const snapshot = () => ({
     body: { ...page, pending_dialog: replies.length > 1 ? null : { ...prompt, dialog_id: String(replies.length) } },
@@ -998,3 +1008,71 @@ for (const status of ["active", "blocked", "budget_limited"])
     const write = app.requests().find((r) => r.method === "POST")!
     expect(new Headers(write.headers).get("if-match")).toBe(current.etag ?? null)
   })
+
+test("restore scoped dock, revoke Work and persist maximized and closed tools", async () => {
+  const key = JSON.stringify(["lotus.workbench.v1", false, base, "one"])
+  const saved = { active: "work", tabs: ["details", "tasks", "work"], expanded: true, open: true }
+  const network = stub()
+  network[api + "task/one"] = {
+    body: { session_id: "one", items: [{ id: "test", description: "Verify restore", status: "pending" }] },
+  }
+  const start = (storage: Record<string, string>) =>
+    open("./App.tsx", {
+      platform: "macos",
+      width: 1440,
+      height: 940,
+      storage: { "lotus.backend": base, ["lotus.session." + base]: "one", ...storage },
+      network,
+    })
+  const app = await start({
+    [key]: JSON.stringify(saved),
+    "lotus.layout.v1": JSON.stringify({ left: 235, right: 525, collapsed: false }),
+  })
+  await app.waitFor("id:open-tools-tasks")
+  await app.waitUntil(() => !app.shows("id:open-tools-work"))
+  expect(app.layout("id:right-panel")!.width).toBe(1440)
+  await app.press("id:maximize-panel")
+  await app.waitUntil(() => app.layout("id:right-panel")?.width === 525)
+  await app.press("id:open-tools-close-tasks")
+  await app.waitUntil(() => JSON.parse(app.storage()[key]).tabs.length === 1)
+  expect(JSON.parse(app.storage()[key])).toEqual({ tabs: ["details"], active: "details", open: true, expanded: false })
+  const again = await start(app.storage())
+  await again.waitFor("id:show-task-graph")
+  await again.press("id:close-panel")
+  await again.waitUntil(() => !JSON.parse(again.storage()[key]).open)
+})
+
+test("browser reads DOM again only for the same epoch and active tab", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const page = {
+    page_epoch: 3,
+    active_tab_id: "web",
+    title: "Report",
+    url: "https://example.org/",
+    tabs: [],
+    frame_seq: 0,
+    viewport: { width: 640, height: 320 },
+    profile_mode: "clean",
+    storage_shared: false,
+  }
+  let epoch = 3
+  const app = await opened({
+    ["PUT " + endpoint]: { body: page },
+    [endpoint]: () => ({ body: { ...page, page_epoch: epoch } }),
+    [endpoint + "/frame?after=0&wait_ms=1500"]: { status: 204 },
+    [endpoint + "/dom"]: () => ({ body: { ...page, snapshot: epoch === 3 ? "Current snapshot" : "Stale snapshot" } }),
+  })
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.press("id:browser-clean")
+  await app.waitUntil(() => app.enabled("id:browser-dom"))
+  await app.press("id:browser-dom")
+  await app.waitFor("text:Current snapshot")
+  await app.press("id:close-dom")
+  epoch = 4
+  await app.press("id:browser-dom")
+  await app.waitUntil(
+    () => app.requests().filter((r) => r.url === endpoint + "/dom").length === 2 && app.enabled("id:browser-dom"),
+  )
+  expect(app.texts().join().includes("Stale snapshot")).toBe(false)
+})

@@ -1,3 +1,8 @@
+import { drafts as recoveryRecords } from "./LocalRecovery"
+import { discardDiscussionDrafts } from "./DiscussionRecovery"
+import { composerRecovery, type Recalled } from "./ComposerRecovery"
+import { commandWait, canCancelCommand, cancelCommand } from "./CommandObservation"
+import { createDock } from "./WorkbenchLayout"
 import { pendingImports } from "./PendingImports"
 import { isLocalTextChatId, loopback, observeLocalTurn } from "./LocalChat"
 import { signIn, signOut, type SignIn } from "./Transport"
@@ -5,7 +10,7 @@ import { imageDraft, type Attachment } from "./attachments"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
-import { createPreferences } from "./preferences"
+import { createPreferences, localize as l } from "./preferences"
 import { batch, cleanup, computed, setColorScheme, signal, Storage } from "nsh"
 import {
   applyMessageChannelControl,
@@ -29,7 +34,8 @@ import {
 } from "./BambooSession"
 import * as api from "./BambooChat"
 
-export type InspectorTab = "details" | "files" | "actors" | "side" | "browser" | "workflows" | "review"
+export type InspectorTab =
+  "details" | "files" | "actors" | "side" | "browser" | "workflows" | "review" | "work" | "tasks"
 type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
@@ -42,7 +48,11 @@ type SideIntent = {
   signature: string
   id: string
 }
+type WorkReference = { work_id: string; id: string; title: string }
 type Draft = {
+  birth?: string
+  recall?: Recalled
+  reference?: WorkReference
   permission: PermissionMode
   pickedPermission?: boolean
   pickedModel?: boolean
@@ -82,12 +92,26 @@ interface Companion {
   applyPermissionDefault(mode: PermissionMode): void
   refreshDefaults(snapshot?: ProviderSnapshot): Promise<void>
 }
-export function createConversation(auxiliary = false) {
+export function createConversation(auxiliary = false, restoreBackend = true) {
   let companion: Companion | undefined, sibling: Companion | undefined
   function shareList(other: Companion) {
     sibling = other
   }
   const automation = signal<AutomationActions | null>(null)
+  const browserRequest = signal<{ base: string; session: string; url: string; id: string } | null>(null)
+  const workFocus = signal("")
+  const workReference = signal<WorkReference | undefined>(undefined)
+  function openWork(ticketId = "") {
+    workFocus.set(ticketId)
+    inspect("work")
+  }
+  function referenceWork(request: WorkReference) {
+    if (!base() || !selected() || !owner() || localText() || busy() || connecting() || !request.work_id || !request.id)
+      return
+    workReference.set({ ...request })
+    if (panel() === "session") dock.close()
+    else panel.set(null)
+  }
   const searchJump = signal<{ session: string; message: string } | null>(null)
   function mirror(other: Companion) {
     if (!auxiliary) companion = other
@@ -137,13 +161,18 @@ export function createConversation(auxiliary = false) {
   const inspectorTab = signal<InspectorTab>("details")
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
-    panel = signal<"settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null>(null)
+    panel = signal<
+      "settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null
+    >(null)
+  const dock = createDock(base, selected, inspectorTab, panel, auxiliary, () => void refreshTasks())
   const connecting = signal(false),
     busy = signal(false),
     loading = signal(false),
     online = signal(false)
   const running = signal(false),
     runId = signal<string | null>(null)
+  const monitoredCommand = computed(() => (running() ? null : commandWait(info(), rows())))
+  const canCancelWait = () => canCancelCommand(monitoredCommand()?.execSessionId) && !busy() && !connecting()
   const notice = signal(""),
     streamNotice = signal(""),
     truncated = signal(false)
@@ -174,6 +203,16 @@ export function createConversation(auxiliary = false) {
   const draftKey = (sid = selected()) =>
     base() + "\0" + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
   const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
+  const localRecovery = signal(false)
+  const recovery = composerRecovery({
+    enabled: localRecovery,
+    base,
+    session: selected,
+    info,
+    draft,
+    hasWork: () => !!workReference(),
+    transient: () => !!images.items().length || !!skillIds().length || !!prompt(),
+  })
   const target = (): Connection => ({ base: base(), session: selected() })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
@@ -198,7 +237,10 @@ export function createConversation(auxiliary = false) {
       old = drafts.get(key)
     drafts.set(key, {
       ...old,
+      birth: info()?.birth ?? old?.birth,
+      recall: recovery.recall(),
       text: draft(),
+      reference: workReference(),
       images: images.items(),
       skillIds: skillIds(),
       sideQuestion: sideQuestion(),
@@ -304,7 +346,26 @@ export function createConversation(auxiliary = false) {
     try {
       const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
+      const currentBirth = info()?.birth
+      const previousBirth = currentBirth ?? drafts.get(draftKey())?.birth
+      if (value.birth && previousBirth && value.birth !== previousBirth) {
+        recovery.leave()
+        drafts.delete(draftKey())
+        batch(() => {
+          if (!currentBirth) draft.set("")
+          else recovery.quarantine()
+          recovery.recall.set(undefined)
+          workReference.set(undefined)
+          images.replace([])
+          prompt.set("")
+          skillIds.set([])
+          sideQuestion.set("")
+          sideIntent.set(undefined)
+          sideQuote.set("")
+        })
+      }
       info.set(value)
+      void recovery.attach()
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
         list.update((items) =>
           items.map((item) => (item.id === ref.session ? { ...item, is_running: value.running } : item)),
@@ -374,17 +435,19 @@ export function createConversation(auxiliary = false) {
       notice.set("快速对话仅支持纯文字")
       return
     }
+    dock.activate(tab)
     inspectorTab.set(tab)
     panel.set("session")
-    if (tab === "details") void refreshTasks()
+    if (tab === "details" || tab === "tasks") void refreshTasks()
   }
   function openPanel(value: "settings" | "session") {
     if (value === "session" && localText()) {
       notice.set("快速对话仅支持纯文字")
       return
     }
+    if (value === "session" && panel() === "session") return dock.close()
     panel.set(panel() === value ? null : value)
-    if (panel() === "session") inspect()
+    if (panel() === "session") inspect(dock.current())
   }
   async function loadOlder() {
     const cursor = lines().window?.before,
@@ -417,18 +480,23 @@ export function createConversation(auxiliary = false) {
     }
   }
   function enter(sid: string, project = "", path = "", quick = false) {
+    recovery.leave()
     clearStream()
     const g = ++generation
     batch(() => {
       searchJump.set(null)
+      browserRequest.set(null)
+      workFocus.set("")
       contextOpen.set(false)
       showAutomation.set(false)
       quickDraft.set(!sid && quick)
       selected.set(sid)
+      dock.restore()
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
       const saved = drafts.get(draftKey(sid))
       command.set(null)
+      workReference.set(saved?.reference)
       sideQuestion.set(saved?.sideQuestion ?? "")
       sideIntent.set(saved?.sideIntent)
       sideQuote.set(saved?.sideQuote ?? "")
@@ -447,6 +515,7 @@ export function createConversation(auxiliary = false) {
       todo.set([])
       todoError.set("")
       taskLoading.set(false)
+      recovery.recall.set(saved?.recall)
       draft.set(saved?.text ?? "")
       pickedModel = saved?.pickedModel ?? false
       pickedPermission = saved?.pickedPermission ?? false
@@ -534,6 +603,7 @@ export function createConversation(auxiliary = false) {
     if (!base() || !sid || destroyed) return
     const key = base() + "\0" + sid
     drafts.delete(key)
+    recovery.forget(base(), sid)
     if (sid === selected()) enter("")
     ++listRead
     list.update((items) => items.filter((s) => s.id !== sid))
@@ -542,7 +612,10 @@ export function createConversation(auxiliary = false) {
     if (!base() || destroyed) return
     if (ids) {
       const gone = new Set(ids)
-      for (const sid of gone) drafts.delete(base() + "\0" + sid)
+      for (const sid of gone) {
+        drafts.delete(base() + "\0" + sid)
+        recovery.forget(base(), sid)
+      }
       ++listRead
       list.update((items) => items.filter((s) => !gone.has(s.id)))
       if (gone.has(selected())) enter("")
@@ -576,6 +649,9 @@ export function createConversation(auxiliary = false) {
     serviceGeneration++
     ++defaultsRead
     drafts.clear()
+    recovery.forget(base())
+    if (localRecovery()) void discardDiscussionDrafts(base())
+    localRecovery.set(false)
     defaultModel = undefined
     defaultEffort = "auto"
     defaultPermission = "default"
@@ -635,12 +711,24 @@ export function createConversation(auxiliary = false) {
       }
       if (!auxiliary && base() !== origin) signOut(base())
       remember()
+      recovery.leave()
+      if (!auxiliary && loopback(origin) && (auth?.secret || auth?.remote)) {
+        void discardDiscussionDrafts(origin)
+        void recoveryRecords.remove(origin)
+      }
       serviceGeneration++
       defaultModel = defaults?.model
       defaultUltra = provider?.ultra ?? false
       defaultEffort = provider?.routes.chat.effort ?? "auto"
       defaultPermission = defaults?.permission ?? "default"
       batch(() => {
+        localRecovery.set(
+          !auxiliary &&
+            !auth?.secret &&
+            !auth?.remote &&
+            loopback(origin) &&
+            (!base() || base() !== origin || localRecovery()),
+        )
         base.set(origin)
         owner.set(admitted)
         capabilities.set(caps)
@@ -720,6 +808,7 @@ export function createConversation(auxiliary = false) {
     if (!(await checkOwner(origin))) {
       if (sameService(revision)) {
         owner.set(false)
+        if (localRecovery()) void discardDiscussionDrafts(origin)
         applyPermissionDefault("default")
       }
       throw Error("无法确认设置权限，请重新连接")
@@ -741,20 +830,21 @@ export function createConversation(auxiliary = false) {
   const canSend = () =>
     Boolean(
       base() &&
-        !routingStale() &&
-        (!localText() ||
-          (loopback(base()) &&
-            !draft().trimStart().startsWith("/") &&
-            !images.items().length &&
-            !prompt() &&
-            !skillIds().length &&
-            (selected() || draftModel()))) &&
-        (draft().trim() || images.items().length) &&
-        !images.loading() &&
-        !busy() &&
-        !connecting() &&
-        !running() &&
-        (!selected() || (online() && info()?.canSend)),
+      !routingStale() &&
+      (!workReference() || (!!selected() && !localText() && owner())) &&
+      (!localText() ||
+        (loopback(base()) &&
+          !draft().trimStart().startsWith("/") &&
+          !images.items().length &&
+          !prompt() &&
+          !skillIds().length &&
+          (selected() || draftModel()))) &&
+      (draft().trim() || images.items().length) &&
+      !images.loading() &&
+      !busy() &&
+      !connecting() &&
+      !running() &&
+      (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
     if (busy() || connecting() || running() || routingStale()) return
@@ -780,6 +870,19 @@ export function createConversation(auxiliary = false) {
     ) {
       if (!selected()) {
         notice.set("请先打开一个会话")
+        return
+      }
+      if (workReference()) {
+        notice.set(
+          l(
+            "运行命令前请取消工单引用",
+            "Remove the work item reference before running a command.",
+            "執行命令前請取消工單引用。",
+            "コマンドを実行する前にチケットの参照を外してください。",
+            "Retirez la référence au ticket avant d’exécuter une commande.",
+            "कमांड चलाने से पहले वर्क आइटम का संदर्भ हटाएँ।",
+          ),
+        )
         return
       }
       if (images.loading() || images.items().length || skillIds().length || prompt()) {
@@ -844,6 +947,7 @@ export function createConversation(auxiliary = false) {
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
     const options = {
       model,
+      reference: workReference(),
       projectId: projectId(),
       workspacePath: workspacePath(),
       images: images.items(),
@@ -860,17 +964,21 @@ export function createConversation(auxiliary = false) {
         images.items().map((i) => i.id),
         skillIds(),
         prompt(),
+        workReference(),
         oldSid ? null : { ...options, images: undefined },
       ]),
       old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
-    drafts.set(key, { text, ...options, signature: sig, id })
+    drafts.set(key, { text, ...options, birth: info()?.birth, signature: sig, id })
+    recovery.submit()
     busy.set(true)
     notice.set("")
     try {
       const receipt = await api.submit(base(), oldSid || undefined, text, id, options)
       if (destroyed) return
+      recovery.finish(true)
       drafts.delete(key)
+      workReference.set(undefined)
       draft.set("")
       images.replace([])
       skillIds.set([])
@@ -891,9 +999,59 @@ export function createConversation(auxiliary = false) {
       void refreshList()
       if (sibling?.base() === base()) void sibling.refreshList()
     } catch (e) {
-      if (!destroyed) notice.set(messageOf(e))
+      if (!destroyed) {
+        recovery.finish(false)
+        notice.set(messageOf(e))
+      }
     } finally {
       if (!destroyed) busy.set(false)
+    }
+  }
+  async function stopBackgroundCommand() {
+    const g = generation,
+      ref = target(),
+      seen = info(),
+      handle = monitoredCommand()?.execSessionId
+    if (!ref.session || !seen || !handle || !canCancelWait()) return
+    busy.set(true)
+    try {
+      const latest = await readConfirmedSession(ref)
+      if (!valid(g)) return
+      if (
+        seen.created !== latest.created ||
+        seen.birth !== latest.birth ||
+        monitoredCommand()?.execSessionId !== handle ||
+        commandWait(latest, rows())?.execSessionId !== handle
+      )
+        throw Error(
+          l(
+            "后台命令状态已变化，请刷新后重试",
+            "The command status changed. Refresh and try again.",
+            "背景命令狀態已變更，請重新整理後再試。",
+            "バックグラウンドコマンドの状態が変わりました。更新して再試行してください。",
+            "L’état de la commande a changé. Actualisez et réessayez.",
+            "बैकग्राउंड कमांड की स्थिति बदल गई है। रीफ़्रेश करके फिर कोशिश करें।",
+          ),
+        )
+      await cancelCommand(ref, handle)
+      if (valid(g))
+        notice.set(
+          l(
+            "后台命令已停止",
+            "Background command stopped",
+            "背景命令已停止",
+            "バックグラウンドコマンドを停止しました",
+            "Commande en arrière-plan arrêtée",
+            "बैकग्राउंड कमांड रोक दी गई है",
+          ),
+        )
+    } catch (e) {
+      if (valid(g)) notice.set(messageOf(e))
+    } finally {
+      if (valid(g)) {
+        busy.set(false)
+        refreshCurrent()
+      }
     }
   }
   async function stop() {
@@ -924,7 +1082,16 @@ export function createConversation(auxiliary = false) {
     busy.set(true)
     notice.set("")
     try {
-      const result = await saveSession(ref, seen, edit)
+      const result = await saveSession(
+        ref,
+        seen,
+        edit,
+        () =>
+          valid(g) &&
+          (!("permission" in edit) ||
+            !(ref.session === "bamboo-default-supervisor" || seen.dispatchInherits) ||
+            owner()),
+      )
       if (valid(g)) {
         ++infoRead
         info.set(result)
@@ -941,9 +1108,10 @@ export function createConversation(auxiliary = false) {
     }
     return false
   }
-  async function choosePermission(mode: PermissionMode) {
+  async function choosePermission(mode: PermissionMode, inheritanceConfirmed = false) {
     if (busy() || connecting() || running()) return false
-    if (selected()) return save({ permission: mode })
+    if ((selected() === "bamboo-default-supervisor" || info()?.dispatchInherits === true) && !owner()) return false
+    if (selected()) return save({ permission: mode, inheritanceConfirmed })
     pickedPermission = true
     draftPermission.set(mode)
     return true
@@ -1032,7 +1200,7 @@ export function createConversation(auxiliary = false) {
       }
     })
     .catch(() => {})
-  if (!auxiliary)
+  if (!auxiliary && restoreBackend)
     void Storage.getItem(backendKey)
       .then((v) => {
         if (!destroyed && !connecting() && !base() && panel() !== "discussionGuest" && v) void connect(v)
@@ -1040,12 +1208,21 @@ export function createConversation(auxiliary = false) {
       .catch(() => {})
   return {
     preferences,
+    dock,
     localText,
+    localRecovery,
+    recall: recovery.choose,
+    canRestore: recovery.canRestore,
     startLocalChat,
     routingStale,
     invalidateRouting,
     restoreRouting,
     searchJump,
+    browserRequest,
+    workFocus,
+    openWork,
+    referenceWork,
+    workReference,
     shareList,
     mirror,
     peerLocked,
@@ -1109,6 +1286,9 @@ export function createConversation(auxiliary = false) {
     canSend,
     send,
     stop,
+    monitoredCommand,
+    canCancelWait,
+    stopBackgroundCommand,
     select,
     connect,
     disconnect,

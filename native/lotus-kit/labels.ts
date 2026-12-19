@@ -1,6 +1,14 @@
 import { signal } from "nsh"
 
 const defaults = {
+  previousPage: "上一页",
+  nextPage: "下一页",
+  openingPdf: "正在打开 PDF…",
+  pdfFailed: "无法预览此文档，请保存后查看。",
+  diagram: "图表",
+  source: "源代码",
+  imageFailed: "图片不可用",
+  viewImage: "查看图片",
   cancel: "取消",
   close: "关闭",
   choose: "请选择",
