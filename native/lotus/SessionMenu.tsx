@@ -2,7 +2,7 @@ import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { Clipboard, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import type { SessionItem } from "./BambooChat"
-import { readSession, request, sessionURL } from "./BambooSession"
+import { clearMessages, readSession, request, sessionURL } from "./BambooSession"
 import type { Conversation } from "./conversation"
 import { Menu, Modal, hint } from "./ui"
 import { Icon, type Glyph } from "./Icons"
@@ -25,8 +25,7 @@ async function apply(c: Conversation, base: string, id: string, action: Operatio
       await request(url, { method: "DELETE" })
       c.forgetSession(id)
     } else if (action === "clear") {
-      const receipt = await (await request(url + "/clear", { method: "POST" })).json()
-      if (receipt?.success !== true || receipt.session_id !== id) throw Error("无法核对清除结果，请刷新会话")
+      await clearMessages({ base, session: id })
       c.reloadSession(id, true)
     } else {
       const receipt = await (await request(url + "/regenerate-title?wait=true", { method: "POST" }, 35000)).json()

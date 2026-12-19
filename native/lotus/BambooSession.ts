@@ -1,3 +1,4 @@
+import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { ORDINARY_EFFORTS, type ModelGroup, type OrdinaryEffort, type PickerModelRef } from "./modelEffort"
 
 export interface Connection {
@@ -28,13 +29,17 @@ export type SessionEdit = { permission: PermissionMode } | { model: PickerModelR
 export const sessionURL = (connection: Connection) =>
   connection.base + "/api/v1/sessions/" + encodeURIComponent(connection.session)
 
-export async function request(url: string, init?: RequestInit, timeoutMs = 10000) {
-  const response = await fetch(url, {
+function sendRequest(url: string, init?: RequestInit, timeoutMs = 10000) {
+  return fetch(url, {
     ...init,
     redirect: "error",
     credentials: "omit",
     signal: AbortSignal.timeout(timeoutMs),
   })
+}
+
+export async function request(url: string, init?: RequestInit, timeoutMs = 10000) {
+  const response = await sendRequest(url, init, timeoutMs)
   if (response.status === 412 || response.status === 409) throw new Error("会话已变更，请核对最新设置后重试")
   if (!response.ok) throw new Error("Bamboo 返回 HTTP " + response.status)
   return response
@@ -81,6 +86,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       session.is_running === false &&
       session.has_pending_question === false &&
       session.has_pending_approval !== true &&
+      session.plan_mode?.status !== "awaiting_approval" &&
       session.execution_compatibility?.execution_allowed === true,
   )
   const waiting = session.has_pending_question === true || session.has_pending_approval === true
@@ -165,4 +171,40 @@ export async function editSidebar(connection: Connection, edit: SidebarEdit) {
     throw new Error("会话已更改，请核对最新状态")
   }
   return fresh
+}
+
+// A rejected clear and an unconfirmed write have different recovery paths.
+// Send once. Only discard the local transcript after reading back the store.
+export async function clearMessages(target: Connection) {
+  const url = sessionURL(target)
+  const response = await sendRequest(url + "/clear", { method: "POST" }).catch(() => null)
+  if (!response) throw Error(uiZhCn.conversation_clear_unknown)
+  const receipt = await response.json().catch(() => null)
+  if (response.status === 409) {
+    const code = receipt?.error?.code ?? receipt?.code
+    if (code === "session_clear_authority_conflict") throw Error(uiZhCn.conversation_clear_authority_conflict)
+    if (code === "session_execution_incompatible") throw Error(uiZhCn.conversation_clear_incompatible)
+  }
+  if ([404, 405, 501].includes(response.status)) throw Error(uiZhCn.conversation_clear_unsupported)
+  if (!response.ok || receipt?.success !== true || receipt.session_id !== target.session)
+    throw Error(uiZhCn.conversation_clear_unknown)
+  try {
+    const { session } = await (await request(url)).json()
+    const history = await (await request(target.base + "/api/v1/history/" + encodeURIComponent(target.session))).json()
+    if (
+      session?.id === target.session &&
+      session.is_running === false &&
+      !session.has_pending_question &&
+      session.token_usage == null &&
+      history?.session_id === target.session &&
+      Array.isArray(history.messages) &&
+      history.messages.length <= 1 &&
+      history.messages.every((m: { role: string }) => m.role === "system") &&
+      session.message_count === history.messages.length
+    )
+      return
+  } catch {
+    // The server already acknowledged the write. Never repeat it on a read error.
+  }
+  throw Error(uiZhCn.conversation_clear_readback_failed)
 }

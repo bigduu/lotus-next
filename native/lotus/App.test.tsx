@@ -23,7 +23,8 @@ const sessions = [
   { ...one, id: "bamboo-default-supervisor", title: "Supervisor" },
 ]
 const endpoint = base + "/api/v1/sessions/one"
-async function start(width = 1180, height = 812) {
+async function start(width = 1180, height = 812, clear: "blocked" | "confirmed" | "stale" = "blocked") {
+  let empty = false
   const app = await open("./App.tsx", {
     platform: "macos",
     width,
@@ -42,17 +43,31 @@ async function start(width = 1180, height = 812) {
         headers: { etag: '"3"' },
         body: { session: { ...sessions[1], activity: "waiting_user" } },
       },
-      [endpoint]: { headers: { etag: '"2"' }, body: { session: one } },
-      [endpoint + "/history?projection=messages"]: {
+      ["POST " + endpoint + "/clear"]: () => {
+        if (clear === "blocked")
+          return {
+            status: 409,
+            body: { error: { code: "session_clear_authority_conflict" }, retryable: false },
+          }
+        empty = clear === "confirmed"
+        return { body: { session_id: "one", success: true } }
+      },
+      [base + "/api/v1/history/one"]: () => ({
+        body: { session_id: "one", messages: empty ? [] : [{ role: "assistant" }] },
+      }),
+      [endpoint]: () => ({ headers: { etag: '"2"' }, body: { session: { ...one, message_count: empty ? 0 : 1 } } }),
+      [endpoint + "/history?projection=messages"]: () => ({
         body: {
           session_id: "one",
           projection: "messages",
           is_delta: false,
           truncated: false,
-          total_message_count: 1,
-          messages: [{ id: "reply", role: "assistant", content: "当前会话正文", created_at: new Date().toISOString() }],
+          total_message_count: empty ? 0 : 1,
+          messages: empty
+            ? []
+            : [{ id: "reply", role: "assistant", content: "当前会话正文", created_at: new Date().toISOString() }],
         },
-      },
+      }),
     },
   })
   await app.waitFor("text:当前会话正文")
@@ -122,3 +137,34 @@ test("the default Supervisor has no destructive actions", async () => {
   expect(app.shows("id:actions-bamboo-default-supervisor-delete")).toBe(false)
   expect(app.shows("id:actions-bamboo-default-supervisor-clear")).toBe(false)
 })
+
+test("a blocked clear keeps messages and never retries or deletes", async () => {
+  const app = await start()
+  await app.press("id:more-one")
+  await app.press("id:actions-one-clear")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:" + uiZhCn.conversation_clear_authority_conflict)
+  expect(app.shows("text:当前会话正文")).toBe(true)
+  const writes = app.requests().filter((r) => r.method !== "GET")
+  expect(writes.length).toBe(1)
+  expect(writes[0].url).toBe(endpoint + "/clear")
+  expect(writes[0].method).toBe("POST")
+})
+
+for (const outcome of ["confirmed", "stale"] as const)
+  test("clear requires a matching readback before dropping messages: " + outcome, async () => {
+    const app = await start(1180, 812, outcome)
+    await app.press("id:more-one")
+    await app.press("id:actions-one-clear")
+    await app.waitFor("id:confirm")
+    await app.press("id:confirm")
+    if (outcome === "confirmed") {
+      await app.waitUntil(() => !app.shows("text:当前会话正文") && app.enabled("id:permission"))
+    } else {
+      await app.waitFor("text:" + uiZhCn.conversation_clear_readback_failed)
+      expect(app.shows("text:当前会话正文")).toBe(true)
+    }
+    expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+    expect(app.requests().some((r) => r.url.endsWith("/api/v1/history/one"))).toBe(true)
+  })
