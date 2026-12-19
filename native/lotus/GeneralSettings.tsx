@@ -1,3 +1,4 @@
+import { Segments } from "./Segments"
 import { cleanup } from "nsh"
 import type { MetricsSummary } from "../../src/services/metrics/types"
 import { request } from "./BambooSession"
@@ -43,46 +44,6 @@ function Row(props: {
         </If>
       </View>
       {props.children}
-    </View>
-  )
-}
-function Segments(props: {
-  id: string
-  value: string
-  options: { value: string; label: string; icon?: Glyph }[]
-  change: (value: string) => void
-}) {
-  return (
-    <View
-      role="radiogroup"
-      class={
-        narrow() ? "shrink-0 flex-row self-start rounded-xl bg-card p-1" : "shrink-0 flex-row rounded-xl bg-card p-1"
-      }
-    >
-      <Each of={props.options} key={(o) => o.value}>
-        {(o) => (
-          <View
-            role="radio"
-            testID={props.id + "-" + o().value}
-            accessible
-            focusable
-            accessibilityLabel={o().label}
-            accessibilityState={{ checked: props.value === o().value }}
-            class={
-              props.value === o().value
-                ? "min-h-8 flex-row items-center gap-1 rounded-[10px] bg-background px-2.5 shadow-sm"
-                : "min-h-8 flex-row items-center gap-1 rounded-[10px] px-2.5 hover:bg-accent"
-            }
-            onPress={() => props.change(o().value)}
-            focusVisibleStyle={focusRing()}
-          >
-            <If when={!!o().icon}>
-              <Icon name={o().icon!} size={15} color={token("foreground")} />
-            </If>
-            <Text class="text-sm text-foreground">{o().label}</Text>
-          </View>
-        )}
-      </Each>
     </View>
   )
 }
@@ -270,6 +231,7 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
       <View class={card}>
         <Row icon="sun" title={text("appearance_86a63f23")} stack>
           <Segments
+            compact={narrow()}
             id="appearance"
             value={c.appearance()}
             options={[
@@ -309,6 +271,7 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
           stack
         >
           <Segments
+            compact={narrow()}
             id="mode"
             value={prefs().advanced ? "advanced" : "simple"}
             options={[

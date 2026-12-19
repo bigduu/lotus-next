@@ -1162,3 +1162,34 @@ test("project board hides the previous snapshot when a new query fails", async (
   expect(app.count("id:ticket-ticket")).toBe(0)
   expect(app.count("id:work-more")).toBe(0)
 })
+for (const status of [401, 403, 404])
+  test("board handles optional Sprint inventory status " + status + " before showing private tickets", async () => {
+    const app = await start({
+      ...boardRoutes,
+      ["POST " + work + "sprints/list"]: { status, body: { error: "sample server failure" } },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    if (status === 404) {
+      await app.waitFor("id:ticket-ticket")
+      expect(app.enabled("id:work-scope")).toBe(false)
+    } else {
+      await app.waitFor("id:work-error")
+      expect(app.count("id:ticket-ticket")).toBe(0)
+      expect(app.count("id:work-sprints")).toBe(0)
+    }
+    expect(app.texts().join("").includes("sample server failure")).toBe(false)
+  })
+test("Sprint detail access loss clears the previously loaded board and actions", async () => {
+  const app = await start({ ...sprintRoutes, ["POST " + work + "sprints/inspect"]: { status: 403 } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-open-s1")
+  await app.press("id:sprint-open-s1")
+  await app.waitFor("id:work-error")
+  expect(app.count("id:sprint-create")).toBe(0)
+  expect(app.count("id:ticket-ticket")).toBe(0)
+  expect(app.count("id:work-sprints")).toBe(0)
+})

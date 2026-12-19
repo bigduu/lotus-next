@@ -33,6 +33,8 @@ type Props = {
   api: ProjectClient
   scope: TicketScope
   board: BoardPage
+  initial: SprintPage | null
+  forbidden: () => void
   project: ProjectManifest
   disabled: boolean
   write: (work: () => Promise<number>) => void
@@ -57,8 +59,7 @@ function canWrite(scope: TicketScope, board: BoardPage) {
     ["complete", "authoritative_scope"].includes(o.coverage)
   )
 }
-export function ProjectSprints(props: Props) {
-  const { api, scope, board, project } = props
+export function projectSprintClient(api: ProjectClient) {
   const { sprintClient } = createSprintClient(
     {
       get: <T,>(path: string) => api.call<T>(path),
@@ -67,7 +68,12 @@ export function ProjectSprints(props: Props) {
     },
     () => Error("invalid"),
   )
-  const list = signal<SprintPage | null>(null),
+  return sprintClient
+}
+export function ProjectSprints(props: Props) {
+  const { api, scope, board, project } = props
+  const sprintClient = projectSprintClient(api)
+  const list = signal<SprintPage | null>(props.initial),
     detail = signal<SprintView | null>(null),
     loading = signal(false),
     error = signal("")
@@ -117,12 +123,13 @@ export function ProjectSprints(props: Props) {
         if (alive) list.set(page)
       }
     } catch (e) {
-      if (alive) error.set(projectError(e))
+      if (alive && e instanceof Error && e.message === "forbidden") props.forbidden()
+      else if (alive) error.set(projectError(e))
     } finally {
       if (alive) loading.set(false)
     }
   }
-  untracked(() => void read())
+  if (!props.initial) untracked(() => void read())
   function open(key: SprintAction["op"], id = "") {
     if (!enabled()) return
     const def = current()?.definition

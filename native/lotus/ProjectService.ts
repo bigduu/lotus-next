@@ -78,6 +78,7 @@ function verify(p: ProjectManifest, id?: string) {
 }
 export function projectError(e: unknown, write = false) {
   const code = e instanceof Error ? e.message : ""
+  if (code === "planning-unsupported") return "当前 Bamboo 版本不支持工单排序和时间筛选，请重置筛选。"
   if (code === "sprint-unlinked") return "当前工单范围尚未关联此项目。请先在项目经理会话中建立关联工单，再刷新。"
   if (code === "forbidden") return "仅 Bamboo 所有者可访问，请重新连接。"
   if (code === "conflict") return "数据已变更或路径冲突，请刷新后核对。"
