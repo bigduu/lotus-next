@@ -3,6 +3,7 @@ import type { uiText as translate } from "@shared/i18n/text"
 import {
   findProviderSnapshotRelationIssues,
   getRuntimeModelIds,
+  parseProviderInstancesConfig,
   PROVIDER_DEFAULT_MODEL_REF_KEYS,
   type DefaultsConfig,
   type ProviderDefaultModelRefKey,
@@ -11,6 +12,7 @@ import {
 } from "@shared/types/providerConfig"
 import type { ProviderModelRef } from "@shared/types/providerModelRef"
 import { apiClient } from "@services/api"
+import { settingsService } from "@services/config/SettingsService"
 import { providerStore } from "@shared/store/appStore/slices/providerState"
 
 type UiText = typeof translate
@@ -188,38 +190,60 @@ export function validateDefaults(
   return undefined
 }
 
-export async function saveDefaults(draft: DefaultsDraft, baseline: DefaultsDraft, text: UiText) {
+export const sameRef = (a: DraftRef, b: DraftRef) =>
+  a.provider === b.provider && a.model.trim() === b.model.trim() && a.reasoningEffort === b.reasoningEffort
+
+export const withChat = (draft: DefaultsDraft, chat: DraftRef): DefaultsDraft =>
+  ({ ...draft, roles: { ...draft.roles, chat } })
+
+export class ChatDefaultConflict extends Error {}
+
+const changedRef = (value: DraftRef, previous: DraftRef) => ({
+  ...payloadRef(value),
+  ...(!value.reasoningEffort && previous.reasoningEffort ? { reasoning_effort: null } : {}),
+})
+
+export async function saveDefaults(draft: DefaultsDraft, baseline: DefaultsDraft, text: UiText, compatibilitySync: boolean) {
+  // Read the canonical binding even if the handoff poll has not run yet.
+  // Bamboo rewrites model_limits.json on older hosts, so carry that sidecar.
+  const [current, providers] = await Promise.all([
+    apiClient.get<{ model_limits?: unknown }>("/bamboo/config", { cache: "no-store" }),
+    settingsService.getProviderInstances(),
+  ])
+  const latest = parseProviderInstancesConfig(providers)
+  const chat = copyRef(latest.defaults?.chat)
+  const editedChat = !sameRef(draft.roles.chat, baseline.roles.chat)
+  const movedChat = !sameRef(chat, baseline.roles.chat)
+  if (editedChat && movedChat) throw new ChatDefaultConflict(text("settings_field_conflict"))
+  const selected = editedChat ? draft : withChat(draft, chat)
+  const invalid = validateDefaults(latest, selected, findProviderSnapshotRelationIssues(latest), text)
+  if (invalid) throw new Error(invalid)
+
+  // Send only edits. A newer Host switch between GET and POST must survive
+  // unrelated task changes, including a switch to another physical provider.
+  const syncChat = editedChat || (compatibilitySync && !movedChat && latest.default_provider_instance_id !== chat.provider)
   const payload: Record<string, unknown> = {}
   for (const role of ROLES) {
-    const value = draft.roles[role.key]
-    const filled = value.provider !== "" && value.model.trim() !== ""
-    payload[role.key] = filled
-      ? payloadRef(value)
-      : null
+    const value = selected.roles[role.key]
+    const previous = baseline.roles[role.key]
+    if (role.key === "chat" ? !syncChat : sameRef(value, previous)) continue
+    payload[role.key] = value.provider ? changedRef(value, previous) : null
   }
-  const chat = draft.roles.chat
-  if (!chat.reasoningEffort && baseline.roles.chat.reasoningEffort) {
-    payload.chat = { ...payloadRef(chat), reasoning_effort: null }
-  }
-  payload.subagent_models = Object.fromEntries(
-    Object.entries(draft.subagentModels).map(([subagent, value]) => [
-      subagent,
-      payloadRef(value),
-    ]),
-  )
-
-  // Bamboo rewrites model_limits.json on every config write, so carry the
-  // current value to avoid deleting an unrelated authoritative sidecar.
-  const current = await apiClient.get<{ model_limits?: unknown }>("/bamboo/config")
-  const chatUltraChanged = draft.chatUltra !== baseline.chatUltra
-  await apiClient.post("/bamboo/config", {
-    defaults: payload,
-    ...(chatUltraChanged ? { features: { chat_ultra_by_default: draft.chatUltra } } : {}),
-    // Bamboo still needs this compatibility route internally. The Chat
-    // model preference is the sole user choice, so keep both values atomic.
-    default_provider_instance: draft.roles.chat.provider,
-    ...(current?.model_limits !== undefined ? { model_limits: current.model_limits } : {}),
+  const agents = Object.entries(selected.subagentModels).flatMap(([name, value]) => {
+    const previous = baseline.subagentModels[name] ?? emptyRef()
+    return sameRef(value, previous) ? [] : [[name, changedRef(value, previous)]]
   })
+  if (agents.length) payload.subagent_models = Object.fromEntries(agents)
+
+  const chatUltraChanged = draft.chatUltra !== baseline.chatUltra
+  if (Object.keys(payload).length || chatUltraChanged) {
+    await apiClient.post("/bamboo/config", {
+      ...(Object.keys(payload).length ? { defaults: payload } : {}),
+      ...(chatUltraChanged ? { features: { chat_ultra_by_default: draft.chatUltra } } : {}),
+      ...(syncChat ? { default_provider_instance: selected.roles.chat.provider } : {}),
+      ...(current?.model_limits !== undefined ? { model_limits: current.model_limits } : {}),
+    })
+  }
 
   const refreshed = await providerStore.getState().loadProviderInstances()
   if (chatUltraChanged && refreshed.features?.chat_ultra_by_default !== draft.chatUltra) {

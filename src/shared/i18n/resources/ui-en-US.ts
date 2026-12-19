@@ -43,6 +43,7 @@ export const uiEnUs = {
   "settings_field_conflict": "This setting changed elsewhere. Your draft is preserved. Reload and review it.",
   "settings_invalid_file": "Invalid configuration file. Using the last valid settings.",
   "settings_discard_reload": "Discard drafts and reload",
+  "settings_reload_chat_default": "Reload only the default chat model",
   "startup_failed": "Lotus Next could not start",
   "startup_recovery_hint": "Try reloading first. Reset layout restores the default workbench and environment panels for all conversations on this server. Your messages and drafts stay intact.",
   "startup_reload": "Reload",

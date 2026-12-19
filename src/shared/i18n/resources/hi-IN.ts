@@ -70,6 +70,7 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
     "settings_field_conflict": "यह सेटिंग कहीं और बदली गई है। आपका ड्राफ़्ट सुरक्षित है। फिर से लोड करके जाँचें।",
     "settings_invalid_file": "कॉन्फ़िगरेशन फ़ाइल अमान्य है। पिछली मान्य सेटिंग इस्तेमाल हो रही हैं।",
     "settings_discard_reload": "ड्राफ़्ट हटाकर फिर से लोड करें",
+    "settings_reload_chat_default": "केवल डिफ़ॉल्ट चैट मॉडल फिर से लोड करें",
     browser_profile_closed: "इस चैट का ब्राउज़र बंद है",
     browser_profile_open_clean: "क्लीन सत्र खोलें",
     browser_profile_refresh: "स्थिति दोबारा देखें",

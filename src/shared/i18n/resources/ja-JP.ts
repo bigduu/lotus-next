@@ -70,6 +70,7 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
     "settings_field_conflict": "同じ設定が別の場所で変更されました。下書きは保持されています。再読み込みして確認してください。",
     "settings_invalid_file": "設定ファイルが無効です。直前の有効な設定を使用しています。",
     "settings_discard_reload": "下書きを破棄して再読み込み",
+    "settings_reload_chat_default": "チャットの既定モデルのみ再読み込み",
     browser_profile_closed: "このチャットのブラウザーは閉じています",
     browser_profile_open_clean: "クリーンセッションを開く",
     browser_profile_refresh: "状態を再取得",

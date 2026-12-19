@@ -268,12 +268,16 @@ function Providers(props: Props) {
   const renaming = signal<Instance | null>(null)
   const title = signal("")
   let lastReview = props.magpieReview
+  let refreshPending = false
   effect(() => {
     const next = props.magpieReview
-    const changed = next && magpieBindingChanged(lastReview ?? undefined, next)
+    if (next && magpieBindingChanged(lastReview ?? undefined, next)) refreshPending = true
     lastReview = next
-    if (changed && !form.busy() && !form.dirty() && !editing() && !renaming() && !removing() && !toggle())
-      form.reload()
+    // Coalesce changes while a draft, dialog or request owns the form. The
+    // blocking signals also wake this effect on cancel, even at the same revision.
+    if (!refreshPending || form.busy() || form.dirty() || editing() || renaming() || removing() || toggle()) return
+    refreshPending = false
+    form.reload()
   })
   function closeName() {
     if (form.busy()) return

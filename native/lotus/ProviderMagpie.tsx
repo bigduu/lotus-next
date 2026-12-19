@@ -65,9 +65,9 @@ export function ProviderMagpie(props: {
   let observed: MagpieHandoff | null | undefined
   effect(() => {
     const current = props.latest
-    if (observed === current) return
+    if (observed === current || blocked() || decision()) return
     observed = current
-    if (blocked() || decision() || error() || (review() && !followStatus())) return
+    if (error() || (review() && !followStatus())) return
     if (magpieFollowStatus(current)) {
       review.set(current ?? null)
       status.set("")

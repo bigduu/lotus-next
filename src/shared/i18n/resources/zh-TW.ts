@@ -70,6 +70,7 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
     "settings_field_conflict": "此設定已在其他地方變更。已保留草稿，請重新載入並確認。",
     "settings_invalid_file": "設定檔無效，正在使用上次有效的設定。",
     "settings_discard_reload": "捨棄草稿並重新載入",
+    "settings_reload_chat_default": "僅重新載入對話預設模型",
     browser_profile_closed: "目前對話的瀏覽器已關閉",
     browser_profile_open_clean: "開啟乾淨工作階段",
     browser_profile_refresh: "重新讀取狀態",

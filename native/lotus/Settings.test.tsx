@@ -216,6 +216,28 @@ test("Magpie refreshes a clean provider form and new chat from the confirmed Hos
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)
 }, 25000)
 
+test("Magpie defers a provider refresh until editing is cancelled at the same revision", async () => {
+  const magpie = { model: "alpha" }
+  const app = await start(1180, true, false, "default", false, false, magpie)
+  await app.press("id:show-settings")
+  await app.press("id:tab-providers")
+  await app.waitFor("id:magpie-disconnect")
+  await app.press("id:instance-edit-local")
+  await app.waitFor("id:modal")
+  const reads = () => app.requests().filter((r) => r.url === route).length
+  const before = reads()
+  magpie.model = "beta"
+  // The conversation watcher fetches the new binding while the editor is open.
+  await app.waitUntil(() => reads() > before, { timeout: 12000 })
+  expect(app.shows("id:modal")).toBe(true)
+  const afterSwitch = reads()
+  await app.press("id:cancel")
+  await app.waitUntil(() => reads() > afterSwitch, { timeout: 1500 })
+  await app.waitFor("text:beta")
+  await app.waitFor("text:模型：beta")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+}, 25000)
+
 test("draft prediction is opt-in, ignores slash commands, and only inserts a suggestion on demand", async () => {
   const app = await start()
   await app.type("id:message-input", "不发送")

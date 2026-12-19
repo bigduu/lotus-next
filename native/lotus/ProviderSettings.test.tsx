@@ -81,6 +81,61 @@ test("provider dropdown commits only the changed role then verifies a fresh snap
   expect(JSON.parse(post[0].body!)).toEqual({ defaults: { chat: { ...payload.defaults.chat, model: "beta" } } })
 })
 
+test("a Host switch during a task edit keeps the new provider and writes only that task", async () => {
+  const fast = { provider: "local", model: "alpha" }
+  const next = { provider: "magpie-b", model: "new-chat" }
+  let switched = false, updated = false
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: {
+        ...payload,
+        default_provider_instance_id: switched ? next.provider : "local",
+        instances: switched ? [
+          ...payload.instances,
+          { ...payload.instances[0], id: next.provider, label: "Magpie B", config: { runtime_models: [next.model] } },
+        ] : payload.instances,
+        defaults: { chat: switched ? next : payload.defaults.chat, fast: updated ? { ...fast, model: "beta" } : fast },
+      },
+    }),
+    ["POST " + api + "bamboo/config"]: () => {
+      updated = true
+      return { body: {} }
+    },
+  })
+  await app.waitFor("id:provider-advanced")
+  await app.press("id:provider-advanced")
+  await app.press("id:fast-model")
+  await app.waitFor("id:fast-model-search")
+  await app.press("role:option[beta]")
+  await app.waitFor("text:edited-0")
+  switched = true
+  await app.press("id:provider-save")
+  await app.waitFor("text:clean-1")
+  await app.waitFor("text:new-chat")
+  const post = app.requests().filter((r) => r.method === "POST")
+  expect(post.length).toBe(1)
+  expect(JSON.parse(post[0].body!)).toEqual({ defaults: { fast: { ...fast, model: "beta" } } })
+})
+
+test("concurrent Chat edits fail closed with a preserved draft", async () => {
+  let switched = false
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: switched ? { ...payload, defaults: { chat: { ...payload.defaults.chat, reasoning_effort: "low" } } } : payload,
+    }),
+  })
+  await app.waitFor("id:chat-model")
+  await app.press("id:chat-model")
+  await app.waitFor("id:chat-model-search")
+  await app.press("role:option[beta]")
+  await app.waitFor("text:edited-0")
+  switched = true
+  await app.press("id:provider-save")
+  await app.waitFor("text:" + conflict)
+  expect(app.shows("text:edited-0")).toBe(true)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
 test("retry edits a single observed field and accepts only an acknowledged value", async () => {
   const app = await fixture("retry", {
     [core]: { body: { data: { llm_retry: policy } } },
