@@ -76,6 +76,8 @@ function goal(data: Record<string, unknown>): Goal | undefined {
     enabled: config ? config.enabled === true : !!active,
     status: nonempty(active?.status) ? active.status : "",
     continuations: count(active?.continuation_count) ? active.continuation_count : 0,
+    createdAt: nonempty(active?.created_at) ? active.created_at : undefined,
+    updatedAt: nonempty(active?.updated_at) ? active.updated_at : undefined,
     last: isRecord(last) && nonempty(last.next_action) ? excerpt(last.next_action) : undefined,
   }
 }

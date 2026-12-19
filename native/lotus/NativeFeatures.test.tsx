@@ -1,7 +1,8 @@
 import { reviewProposal } from "./WorkflowPanel"
 import { browserFrame, webAddress } from "./BrowserPanel"
-import { test, open, expect, type OpenOptions } from "nsh/test"
+import { test, open, expect, type App, type OpenOptions } from "nsh/test"
 import { boundId, operationId, settledEpoch } from "./RootMode"
+import { goalReview } from "./GoalReview"
 
 const base = "http://127.0.0.1:19365",
   api = base + "/api/v1/",
@@ -107,17 +108,20 @@ test("a mode receipt is scoped to its exact operation, epoch and requested mode"
     expect(settledEpoch({ ...good, ...delta }, op)).toBe(null)
 })
 
-async function opened(routes: ReturnType<typeof stub> = {}, caps: string[] = [], selected = "one") {
+function openSession(routes: ReturnType<typeof stub>, caps: string[] = [], selected = "one") {
   const network = stub()
   const initial = network[api + "bootstrap"] as { body: Record<string, unknown> }
   initial.body.capabilities = caps
-  const app = await open("./App.tsx", {
+  return open("./App.tsx", {
     platform: "macos",
     width: 1180,
     height: 812,
     storage: { "lotus.backend": base, ["lotus.session." + base]: selected },
     network: { ...network, ...routes },
   })
+}
+async function opened(routes: ReturnType<typeof stub> = {}, caps: string[] = [], selected = "one") {
+  const app = await openSession(routes, caps, selected)
   await app.waitUntil(() => app.enabled("id:permission"))
   return app
 }
@@ -688,3 +692,309 @@ test("workflow confirmation discloses arguments, removed steps and budget differ
   ])
     expect(review.includes(key)).toBe(true)
 })
+
+const created = "2026-12-19T05:06:07.123456789Z"
+const updated = "2026-12-19T05:07:00.123456789+00:00"
+const orchestration = session + "/orchestration"
+const resume = session + "/goal/resume"
+const history = api + "history/one"
+const objective = "验证交付结果"
+const review = {
+  session_id: "one",
+  created_at: created,
+  observed_at: "2026-12-19T05:08:00.123456789Z",
+  delivery_status: "completed_with_open_loops",
+  goal_delivery_v1: { checkpoint_status: "complete", needs_reverification: true },
+  guardian_review_v1: {
+    phase: "reviewed",
+    last_verdict: "approved",
+    last_finding_count: 0,
+    findings: ["private-review"],
+  },
+  next_action: "private-review",
+}
+const verified = {
+  ...review,
+  delivery_status: "verified",
+  goal_delivery_v1: { checkpoint_status: "complete", needs_reverification: false },
+  guardian_review_v1: { ...review.guardian_review_v1, last_verdict: "rejected", last_finding_count: 2 },
+}
+test("Goal review reads only compatible, session-bound delivery and public review fields", () => {
+  const summary = (row: unknown) => goalReview("one", created, row, updated)
+  expect(summary(review)).toEqual({
+    needsReverification: true,
+    observedAt: review.observed_at,
+    guardian: { verdict: "approved", findingCount: 0 },
+  })
+  for (const data of [
+    { ...review, session_id: "two" },
+    { ...review, created_at: "2026-12-19T05:06:07.123456790Z" },
+  ])
+    expect(() => summary(data)).toThrow()
+  for (const delivery of [null, {}, { checkpoint_status: "complete", needs_reverification: "true" }])
+    expect(summary({ ...review, goal_delivery_v1: delivery })).toEqual({
+      guardian: { verdict: "approved", findingCount: 0 },
+    })
+  for (const invalid of [
+    { last_verdict: "private-review", last_finding_count: 0 },
+    { last_verdict: "approved", last_finding_count: -1 },
+    { last_verdict: "rejected", last_finding_count: 1.5 },
+  ])
+    expect(summary({ ...review, guardian_review_v1: invalid })).toEqual({
+      needsReverification: true,
+      observedAt: review.observed_at,
+    })
+  expect(summary({ ...review, delivery_status: "verified" }).needsReverification).toBe(undefined)
+})
+test("Goal review retains nanosecond precision across the two Bamboo timestamp formats", () => {
+  const compare = (observed_at: string) =>
+    goalReview("one", created, { ...review, observed_at }, updated).needsReverification
+  expect(compare("2026-12-19T05:07:00.123456788Z")).toBe(undefined)
+  expect(compare("2026-12-19T05:07:00.123456789Z")).toBe(true)
+  for (const invalid of ["2030", "2030-02-30T00:00:00Z", "2030-01-01T00:00:00", "2030-01-01T24:00:00Z"]) {
+    expect(compare(invalid)).toBe(undefined)
+    expect(goalReview("one", created, review, invalid).needsReverification).toBe(undefined)
+  }
+})
+function goalScenario() {
+  const config = { goal: objective, enabled: true, auto_continue_enabled: true }
+  const current = {
+    session: {
+      ...snap,
+      created_at: created,
+      has_pending_approval: false,
+      plan_mode: undefined as { status: string } | undefined,
+      gold_config: { ...config },
+    },
+    etag: '"18446744073709551615"' as string | undefined,
+    resumeStatus: 200,
+    goal: { objective, status: "complete", continuation_count: 1, created_at: created, updated_at: updated },
+    config,
+    status: review as typeof review | undefined,
+    action: "resume",
+  }
+  return {
+    current,
+    start: () =>
+      openSession({
+        [session]: () => ({
+          headers: current.etag ? { etag: current.etag } : undefined,
+          body: { session: current.session },
+        }),
+        [history]: () => ({
+          body: { session_id: "one", messages: [], gold_config: current.config, goal_state: current.goal },
+        }),
+        [orchestration]: () => (current.status ? { body: current.status } : { status: 404 }),
+        ["POST " + resume]: () => ({
+          status: current.resumeStatus,
+          body: {
+            session_id: "one",
+            status: "accepted",
+            goal_command: { action: current.action, should_execute: false },
+          },
+        }),
+      }),
+  }
+}
+
+function goalWrites(app: App) {
+  return app
+    .requests()
+    .filter((r) => r.method !== "GET")
+    .map((r) => r.url)
+}
+
+test("Goal review shows a complete checkpoint and independent Guardian result before an explicit button press", async () => {
+  const { start, current } = goalScenario()
+  const app = await start()
+  await app.waitFor("text:目标 · 已完成")
+  await app.waitFor("id:goal-resume")
+  expect(app.shows("text:重新验证目标")).toBe(true)
+  expect(app.shows("text:交付证据 · 需要重新验证")).toBe(true)
+  expect(app.shows("text:Guardian 最近评审 · 通过 · 0 个问题")).toBe(true)
+  expect(app.texts().join("").includes("private-review")).toBe(false)
+  await app.press("id:goal-resume")
+  await app.waitFor("id:confirm")
+  await app.press("id:cancel")
+  expect(goalWrites(app)).toEqual([])
+  await app.press("id:goal-resume")
+  await app.waitFor("id:confirm")
+  current.status = { ...review, guardian_review_v1: verified.guardian_review_v1 }
+  const cursor = app.requests().length
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.requests().some((r) => r.method === "POST"))
+  const after = app.requests().slice(cursor)
+  const writes = after.filter((r) => r.method !== "GET")
+  expect(writes.map((r) => r.url)).toEqual([resume])
+  expect(writes[0].body == null).toBe(true)
+  expect(new Headers(writes[0].headers).get("if-match")).toBe(current.etag)
+  const checks = after.slice(
+    0,
+    after.findIndex((r) => r.method === "POST"),
+  )
+  for (const url of [session, history, orchestration])
+    expect(checks.some((r) => r.url === url && new Headers(r.headers).get("cache-control") === "no-cache")).toBe(true)
+})
+
+test("Goal review routes /goal resume through one confirmation and one dedicated request", async () => {
+  const app = await goalScenario().start()
+  await app.waitFor("text:目标 · 已完成")
+  await app.type("id:message-input", "/goal resume")
+  await app.keyboard.press("enter")
+  await app.waitFor("id:confirm")
+  await app.keyboard.press("enter")
+  expect(goalWrites(app)).toEqual([])
+  expect(app.value("id:message-input")).toBe("/goal resume")
+  if (!app.shows("id:confirm")) await app.submit("id:message-input")
+  await app.waitFor("id:confirm")
+  expect(app.count("id:confirm")).toBe(1)
+  await app.press("id:confirm")
+  await app.waitUntil(() => app.value("id:message-input") === "")
+  expect(goalWrites(app)).toEqual([resume])
+})
+
+test("Goal review keeps valid delivery closed despite a rejected Guardian verdict", async () => {
+  const { start, current } = goalScenario()
+  current.status = verified
+  const app = await start()
+  await app.waitFor("text:目标 · 已完成")
+  expect(app.shows("id:goal-resume")).toBe(false)
+  await app.type("id:message-input", "/goal resume")
+  await app.keyboard.press("enter")
+  await app.waitFor("text:当前目标没有可恢复的检查点。")
+  expect(app.shows("text:交付证据 · 无需重新验证")).toBe(true)
+  expect(app.shows("text:Guardian 最近评审 · 未通过 · 2 个问题")).toBe(true)
+  expect(app.shows("id:confirm")).toBe(false)
+  expect(goalWrites(app)).toEqual([])
+})
+
+test("Goal review refreshes delivery on /goal status even when history did not change", async () => {
+  const { start, current } = goalScenario()
+  current.status = verified
+  const app = await start()
+  await app.waitFor("text:交付证据 · 无需重新验证")
+  current.status = review
+  await app.type("id:message-input", "/goal status")
+  await app.keyboard.press("enter")
+  await app.waitFor("id:modal >> text:交付证据 · 需要重新验证")
+  await app.press("id:cancel")
+  await app.waitFor("id:goal-resume")
+  expect(goalWrites(app)).toEqual([])
+})
+
+test("Goal review shows a Guardian decision without a Goal and exposes no private findings", async () => {
+  const app = await opened({
+    [session]: { headers: { etag: '"2"' }, body: { session: { ...snap, created_at: created } } },
+    [orchestration]: { body: { ...verified, goal_delivery_v1: undefined } },
+  })
+  await app.waitFor("text:Guardian 最近评审 · 未通过 · 2 个问题")
+  expect(app.texts().join("").includes("private-review")).toBe(false)
+  expect(app.shows("id:goal-resume")).toBe(false)
+})
+
+type GoalChange = (state: ReturnType<typeof goalScenario>["current"]) => void
+const duringConfirmation: Record<string, GoalChange> = {
+  verified: (state) => (state.status = verified),
+  missing: (state) => (state.status = undefined),
+  "older observation": (state) => (state.status = { ...review, observed_at: "2026-12-19T05:06:30Z" }),
+  "older than confirmation by one nanosecond": (state) =>
+    (state.status = { ...review, observed_at: "2026-12-19T05:08:00.123456788Z" }),
+  "other session": (state) => (state.status = { ...review, session_id: "two" }),
+  recreated: (state) => (state.session.created_at = "2026-12-19T05:12:00Z"),
+  "new birth": (state) => (state.session.root_mode_birth_token = "42".repeat(32)),
+  "new checkpoint": (state) => (state.goal.updated_at = "2026-12-19T05:07:01Z"),
+  "new goal": (state) => (state.goal.objective = state.config.goal = "新的目标"),
+  "final session objective": (state) => (state.session.gold_config.goal = "新的目标"),
+  "final session disabled": (state) => (state.session.gold_config.enabled = false),
+  "final session manual": (state) => (state.session.gold_config.auto_continue_enabled = false),
+  "final session revision changed": (state) => (state.etag = '"18446744073709551614"'),
+  "final session revision missing": (state) => (state.etag = undefined),
+  "final session revision weak": (state) => (state.etag = 'W/"2"'),
+  approval: (state) => (state.session.has_pending_approval = true),
+  "pending question": (state) => (state.session.has_pending_question = true),
+  "pending plan": (state) => (state.session.plan_mode = { status: "awaiting_approval" }),
+  running: (state) => (state.session.is_running = true),
+  "execution revoked": (state) => (state.session.execution_compatibility = { execution_allowed: false }),
+}
+for (const [change, apply] of Object.entries(duringConfirmation))
+  test("Goal review refuses a mid-dialog change: " + change, async () => {
+    const { start, current } = goalScenario()
+    const app = await start()
+    await app.waitFor("id:goal-resume")
+    await app.type("id:message-input", "/goal resume")
+    await app.keyboard.press("enter")
+    await app.waitFor("id:confirm")
+    apply(current)
+    const cursor = app.requests().length
+    await app.press("id:confirm")
+    await app.waitUntil(() => app.enabled("id:message-input"))
+    const checks = app.requests().slice(cursor)
+    expect(checks.some((r) => r.url === orchestration)).toBe(true)
+    expect(goalWrites(app)).toEqual([])
+    expect(app.value("id:message-input")).toBe("/goal resume")
+  })
+
+const unavailable: Record<string, GoalChange> = {
+  missing: duringConfirmation.missing,
+  "no strong session revision": (state) => (state.etag = 'W/"2"'),
+  incompatible: (state) =>
+    (state.status = { ...review, goal_delivery_v1: { ...review.goal_delivery_v1, checkpoint_status: "active" } }),
+  manual: (state) => (state.config.auto_continue_enabled = false),
+  paused: (state) => (state.config.enabled = false),
+  waiting: (state) => (state.goal.status = "need_input"),
+}
+for (const [input, apply] of Object.entries(unavailable))
+  test("Goal review never resumes with " + input + " evidence or settings", async () => {
+    const { start, current } = goalScenario()
+    apply(current)
+    const app = await start()
+    await app.waitFor("id:goal-edit")
+    await app.type("id:message-input", "/goal resume")
+    await app.keyboard.press("enter")
+    await app.waitFor("text:当前目标没有可恢复的检查点。")
+    expect(app.shows("id:goal-resume") || app.shows("id:confirm")).toBe(false)
+    expect(goalWrites(app)).toEqual([])
+  })
+
+test("Goal review treats a status-only reply as a no-op and never starts an extra turn", async () => {
+  const { start, current } = goalScenario()
+  current.action = "status"
+  const app = await start()
+  await app.waitFor("id:goal-resume")
+  await app.press("id:goal-resume")
+  await app.press("id:confirm")
+  await app.waitFor("text:交付证据已更新，无需继续运行。")
+  expect(goalWrites(app)).toEqual([resume])
+})
+
+test("Goal review does not retry a rejected If-Match or discard the explicit command", async () => {
+  const { start, current } = goalScenario()
+  current.resumeStatus = 412
+  const app = await start()
+  await app.waitFor("id:goal-resume")
+  await app.type("id:message-input", "/goal resume")
+  await app.keyboard.press("enter")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:操作未确认，请核对最新状态后再试。")
+  expect(goalWrites(app)).toEqual([resume])
+  expect(app.value("id:message-input")).toBe("/goal resume")
+  const write = app.requests().find((r) => r.method === "POST")!
+  expect(new Headers(write.headers).get("if-match")).toBe(current.etag)
+})
+
+for (const status of ["active", "blocked", "budget_limited"])
+  test("Goal review preserves ordinary recovery without orchestration support: " + status, async () => {
+    const { start, current } = goalScenario()
+    current.goal.status = status
+    current.status = undefined
+    if (status === "blocked") current.etag = undefined
+    const app = await start()
+    await app.waitFor("text:继续执行目标")
+    await app.press("id:goal-resume")
+    await app.press("id:confirm")
+    await app.waitUntil(() => app.requests().some((r) => r.method === "POST"))
+    expect(goalWrites(app)).toEqual([resume])
+    const write = app.requests().find((r) => r.method === "POST")!
+    expect(new Headers(write.headers).get("if-match")).toBe(current.etag ?? null)
+  })
