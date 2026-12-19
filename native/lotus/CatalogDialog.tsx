@@ -8,6 +8,7 @@ import type { Action, Values } from "./CatalogActions"
 
 export function CatalogDialog(props: {
   action: Omit<Action, "apply">
+  preflight?: (v: Values) => Promise<string>
   busy: boolean
   dirty: (dirty: boolean) => void
   cancel: () => void
@@ -47,13 +48,28 @@ export function CatalogDialog(props: {
       if (alive) checking.set(false)
     }
   }
+  function errorText(failure: unknown) {
+    error.set(failure instanceof SettingError ? failure.message : "检查未完成，请稍后重试。")
+  }
   async function confirm() {
     if (busy()) return
     error.set("")
     try {
       const message = action.review(values())
       if (!review()) {
-        notice.set(message)
+        if (props.preflight) {
+          checking.set(true)
+          try {
+            const result = await props.preflight(values())
+            if (!alive) return
+            notice.set(message + "\n" + result)
+          } catch (error) {
+            if (alive) errorText(error)
+            return
+          } finally {
+            if (alive) checking.set(false)
+          }
+        } else notice.set(message)
         review.set(true)
         return
       }
@@ -79,7 +95,7 @@ export function CatalogDialog(props: {
       danger={review() && action.danger}
       disabled={busy()}
       cancel={cancel}
-      action={props.busy ? "处理中…" : review() ? (action.action ?? "确认保存") : "下一步"}
+      action={checking() ? "检查中…" : props.busy ? "处理中…" : review() ? (action.action ?? "确认保存") : "下一步"}
       confirm={() => void confirm()}
     >
       <Scroll class="shrink" style={{ maxHeight: Math.max(64, windowSize().height - 202) }}>

@@ -467,7 +467,12 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
             details: [
               item.description ? label(item.description) : "暂无说明",
               "质量评分  " + score,
-              "关联工具  " + list(definition?.tool_refs ?? []).length,
+              ...(definition?.license ? ["许可  " + label(definition.license)] : []),
+              ...(definition?.compatibility ? ["兼容性  " + label(definition.compatibility)] : []),
+              "关联工具  " +
+                (list(definition?.tool_refs ?? [])
+                  .map((t) => label(t))
+                  .join("、") || "无"),
             ],
             toggle: editable ? { enabled } : undefined,
           }

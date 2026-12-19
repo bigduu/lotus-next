@@ -26,7 +26,13 @@ function Fixture() {
         <Text>{dirty() ? "待保存" : "已同步"}</Text>
       </View>
       <Scroll class="min-h-0 flex-1">
-        <CatalogSettings tab={section()} base={host()} onDirty={dirty.set} onSaved={() => saved.update((n) => n + 1)} />
+        <CatalogSettings
+          sessionId="child-1"
+          tab={section()}
+          base={host()}
+          onDirty={dirty.set}
+          onSaved={() => saved.update((n) => n + 1)}
+        />
       </Scroll>
     </View>
   )

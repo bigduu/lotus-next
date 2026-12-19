@@ -1,3 +1,4 @@
+import { ProjectMemories } from "./CatalogMemories"
 import { SettingError, unconfirmed } from "./ProviderAPI"
 import { OfficialControls } from "./CatalogOfficial"
 import { CatalogDialog } from "./CatalogDialog"
@@ -17,6 +18,7 @@ import { focusRing } from "./theme"
 import { Button, Modal } from "./ui"
 
 interface CatalogProps {
+  sessionId?: string
   tab: string
   base: string
   onWriting?: (writing: boolean) => void
@@ -230,6 +232,15 @@ export function CatalogSettings(props: CatalogProps) {
     ++generation
     props.onDirty?.(false)
   })
+  async function updateMemoryCounts() {
+    const seq = generation
+    try {
+      const latest = await loadCatalog(props.base, "jiandu")
+      if (seq === generation && props.tab === "jiandu" && !busy()) page.set(latest)
+    } catch {
+      if (seq === generation) error.set("无法刷新汇总数据。")
+    }
+  }
   const context = (row?: Entry): Context => ({ base: props.base, tab: props.tab, page: page()!, row })
   function actions(row: Entry): Action[] {
     if (loadedTab !== props.tab || !page()?.rows.includes(row)) return []
@@ -386,6 +397,23 @@ export function CatalogSettings(props: CatalogProps) {
         <Text class="text-sm text-muted-foreground">
           {loading() ? "正在读取…" : writing() ? "正在保存…" : notice()}
         </Text>
+      </If>
+      <If when={props.tab === "jiandu"}>
+        <Each of={[JSON.stringify([props.base, props.sessionId])]} key={(key) => key}>
+          {() => (
+            <ProjectMemories
+              sessionId={props.sessionId ?? ""}
+              base={props.base}
+              busy={busy()}
+              onDirty={commandDirty.set}
+              onWriting={(v) => {
+                writing.set(v)
+                props.onWriting?.(v)
+              }}
+              onChange={() => void updateMemoryCounts()}
+            />
+          )}
+        </Each>
       </If>
       <If when={Boolean(page())}>
         <If when={props.tab === "jiandu"}>

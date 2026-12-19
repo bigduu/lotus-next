@@ -532,3 +532,148 @@ test("removal of a permission rule compares the observed revision and preserves 
   await app.waitFor("text:策略更新 1")
   expect(app.shows("text:Read")).toBe(false)
 })
+const memoryItem = {
+  id: "project-memory",
+  title: "原生界面",
+  type: "project",
+  status: "active",
+  scope: "project",
+  project_key: "project-1",
+  summary: "统一现有入口",
+  tags: ["settings"],
+}
+function projectMemoryNetwork() {
+  const network = routes(),
+    actions: string[] = []
+  let project = "project-1",
+    archived = false
+  for (const [id, kind] of [
+    ["child-1", "child"],
+    ["root-1", "root"],
+  ]) {
+    network[api + "sessions/" + id] = () => ({
+      body: { session: { id, kind, title: "项目对话", project_id: project, root_session_id: "root-1" } },
+    })
+  }
+  network["POST " + api + "tools/execute"] = (r) => {
+    const body = JSON.parse(r.body!)
+    expect(body.tool_name).toBe("memory")
+    expect(body.session_id).toBe("root-1")
+    const params = Object.fromEntries(
+      body.parameters.map((entry: { name: string; value: string }) => [entry.name, JSON.parse(entry.value)]),
+    )
+    expect(params.project_key).toBe(undefined)
+    const action = params.action
+    actions.push(action)
+    const reply = (payload: unknown) => ({
+      body: {
+        result: JSON.stringify({
+          tool_name: "memory",
+          display_preference: "Default",
+          success: true,
+          result: JSON.stringify(payload),
+        }),
+      },
+    })
+    if (action === "query") {
+      const items = archived ? [] : [memoryItem]
+      return reply({
+        action,
+        success: true,
+        data: {
+          items,
+          returned_count: items.length,
+          matched_count: items.length,
+          remaining_count: 0,
+          truncated: false,
+        },
+      })
+    }
+    if (action === "get")
+      return reply({
+        action,
+        id: memoryItem.id,
+        memory: {
+          frontmatter: {
+            ...memoryItem,
+            created_at: "2026-10-01T10:20:30Z",
+            updated_at: "2026-11-02T10:20:30Z",
+            retrieval: { keywords: ["界面"], entities: ["Lotus"] },
+          },
+          body: "原生组件规范",
+          body_truncated: false,
+          retrieval_metadata_truncated: false,
+        },
+      })
+    if (action === "write") {
+      expect(params.options).toEqual({ allow_merge_if_similar: false })
+      return reply({ action, memory: { ...memoryItem, id: "new", title: params.title } })
+    }
+    expect(action).toBe("purge")
+    expect(params.mode).toBe("archived")
+    archived = true
+    return reply({ action, id: memoryItem.id, status: "archived" })
+  }
+  return {
+    network,
+    actions,
+    reassign: () => {
+      project = "project-2"
+    },
+  }
+}
+test("project memory queries use the root session and archive only after rechecking the detail", async () => {
+  const { network, actions } = projectMemoryNetwork()
+  const app = await start(network)
+  await app.press("id:tab-jiandu")
+  await app.waitFor("text:全局记忆")
+  await app.press("id:memory-open")
+  await app.waitFor("text:原生界面")
+  await app.press("id:memory-detail-project-memory")
+  await app.waitFor("text:原生组件规范")
+  await app.press("id:memory-archive")
+  expect(actions).toEqual(["query", "get"])
+  await app.press("id:confirm")
+  await app.waitFor("text:已归档项目记忆")
+  await app.waitUntil(() => actions.length === 5)
+  expect(actions).toEqual(["query", "get", "get", "purge", "query"])
+})
+for (const changed of [true, false])
+  test(
+    changed
+      ? "project reassignment cancels an approved memory write"
+      : "project memory creation checks overlap before approval",
+    async () => {
+      const mock = projectMemoryNetwork()
+      const app = await start(mock.network)
+      await app.press("id:tab-jiandu")
+      await app.waitFor("text:全局记忆")
+      await app.press("id:memory-open")
+      await app.waitFor("text:原生界面")
+      await app.press("id:memory-create")
+      await app.type("id:catalog-field-title", "操作规范")
+      await app.type("id:catalog-field-content", "保留用户操作中的确认流程")
+      await app.press("id:confirm")
+      await app.waitUntil(() => app.texts().some((t) => t.includes("发现相似记忆")))
+      expect(mock.actions).toEqual(["query", "query", "query"])
+      if (changed) mock.reassign()
+      await app.press("id:confirm")
+      await app.waitFor(changed ? "id:memory-error" : "text:已创建项目记忆")
+      expect(mock.actions.includes("write")).toBe(!changed)
+    },
+  )
+test("skill search indexes the explicit tools, license, and compatibility", async () => {
+  const network = routes()
+  network[skillPath] = {
+    body: {
+      skills: [{ id: "writer", name: "写作", license: "MIT", compatibility: "macOS", tool_refs: ["document_read"] }],
+    },
+  }
+  const app = await start(network)
+  await app.press("id:tab-skills")
+  await app.waitFor("text:写作")
+  await app.type("id:catalog-search", "document_read")
+  expect(app.shows("text:写作")).toBe(true)
+  await app.press("id:catalog-card-0")
+  await app.waitUntil(() => app.texts().some((t) => t.includes("许可  MIT")))
+})
