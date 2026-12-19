@@ -1,3 +1,4 @@
+import { SupervisorDirectory } from "./SupervisorDirectory"
 import { ProjectRoots } from "./ProjectRoots"
 import { Scroll, Text, View, signal, computed, cleanup, untracked, windowSize } from "nsh"
 import { Input } from "nsh/base"
@@ -34,7 +35,7 @@ interface ProjectHost {
   panel: { set(value: null): void }
   setWorkspace(project: string, path: string): void
   select(id: string): void
-  list(): { id: string; project_id?: string | null }[]
+  list(): { id: string; project_id?: string | null; title?: string; created_at?: string }[]
 }
 const tabs = [
   { value: "sessions", label: "会话" },
@@ -433,6 +434,13 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                       onPress={() => manager()}
                     />
                   </View>
+                  <SupervisorDirectory
+                    base={base}
+                    projects={projects()}
+                    sessions={c.list().map((s) => ({ ...s, title: s.title ?? s.id }))}
+                    locked={sessionBusy()}
+                    lock={busy.set}
+                  />
                   <ProjectWork
                     pending={(sid, birth) => void task(async () => jump(await api.pending(sid, birth)))}
                     origin={base}

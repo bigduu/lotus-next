@@ -843,3 +843,172 @@ test("default Git chat opens only after explicit creation and verified CAS bindi
   expect(app.requests().filter((r) => r.url === item + "/workspaces").length).toBe(1)
   expect(app.requests().filter((r) => r.method === "POST" && r.url === item + "/worktrees").length).toBe(1)
 })
+const managerUrl = base + "supervisor/default/"
+const supervisor = { session_id: "bamboo-default-supervisor", incarnation_id: "f0315250-349e-4240-ad0f-d58b94268a11" }
+function access(revision = 2, allowed = ["p1"], live = true) {
+  const scope = { supervisor, state_revision: revision, allowed_projects: allowed }
+  const owner_authorization = {
+    available: true,
+    required: true,
+    kind: "existing_access",
+    http_registration: false,
+    code: null,
+  }
+  const projectScope = {
+    scope,
+    owner_authorization,
+    code: allowed.length ? "project_scope_configured" : "project_scope_uninitialized",
+    capabilities: { project_scope_v1: true, supervised_root_create_v1: true, project_scope_http_write_v1: true },
+  }
+  const directory = {
+    scope,
+    owner_authorization,
+    capabilities: { managed_sessions_http_v1: true },
+    sessions: live
+      ? [
+          {
+            session_id: sample.id,
+            link_revision: revision,
+            enabled: true,
+            authorized: true,
+            target_created_at: sample.created_at,
+            target_metadata_version: 1,
+            target_project_id: "p1",
+          },
+        ]
+      : [],
+  }
+  return { directory, projectScope }
+}
+test("Supervisor link changes need review, a scoped receipt and an authorized readback", async () => {
+  let enabled = false,
+    revision = 2
+  const data = () => access(revision, ["p1"], enabled)
+  const app = await start({
+    [managerUrl + "scope"]: () => ({ body: data().projectScope }),
+    [managerUrl + "sessions"]: () => ({ body: data().directory }),
+    ["PUT " + managerUrl + "sessions/root-1"]: (r) => {
+      const request = JSON.parse(r.body!)
+      expect(request).toEqual({
+        incarnation_id: supervisor.incarnation_id,
+        expected_state_revision: revision,
+        enabled: !enabled,
+      })
+      enabled = request.enabled
+      revision++
+      return {
+        body: {
+          receipt: { supervisor, state_revision: revision, link_revision: enabled ? revision : null, changed: true },
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitUntil(() => app.enabled("id:scope-load"))
+  await app.press("id:scope-load")
+  await app.waitFor("id:scope-attach-root-1")
+  await app.press("id:scope-attach-root-1")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("id:scope-detach-root-1")
+  await app.press("id:scope-detach-root-1")
+  await app.press("id:confirm")
+  await app.waitFor("id:scope-attach-root-1")
+  expect(revision).toBe(4)
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(2)
+})
+test("Supervisor project edits reject changed scope before writing", async () => {
+  let revision = 2
+  const app = await start({
+    [managerUrl + "scope"]: () => ({ body: access(revision).projectScope }),
+    [managerUrl + "sessions"]: () => ({ body: access(revision).directory }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitUntil(() => app.enabled("id:scope-load"))
+  await app.press("id:scope-load")
+  await app.waitFor("id:scope-project-p1")
+  await app.press("id:scope-project-p1")
+  revision = 3
+  await app.press("id:confirm")
+  await app.waitFor("text:尚未核实更改，请刷新并核对管理范围。")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+})
+test("current-user Supervisor access has no attach controls and only reads identity-bound history", async () => {
+  const { projectScope, directory } = access()
+  const target = {
+    session_id: sample.id,
+    created_at: sample.created_at,
+    kind: "root",
+    root_session_id: sample.id,
+    parent_session_id: null,
+    authority_sha256: "a".repeat(64),
+    ancestry_sha256: "b".repeat(64),
+    metadata_version: 1,
+    project_id: "p1",
+  }
+  const managed = { kind: "current_user", requires_session_attachment: false }
+  const app = await start({
+    [managerUrl + "scope"]: {
+      body: {
+        ...projectScope,
+        code: "current_user_scope_ready",
+        capabilities: { ...projectScope.capabilities, supervisor_current_user_scope_v1: true },
+        management_access: {
+          ...managed,
+          default_all_projects: true,
+          default_all_sessions: true,
+          requires_project_authorization: false,
+          orchestration_revision: 2,
+        },
+      },
+    },
+    [managerUrl + "sessions"]: {
+      body: {
+        ...directory,
+        legacy_links: {},
+        next_after: null,
+        management_access: managed,
+        capabilities: {
+          ...directory.capabilities,
+          supervisor_current_user_scope_v1: true,
+          current_user_bound_history_v1: true,
+        },
+        sessions: [
+          {
+            ...directory.sessions[0],
+            kind: "root",
+            root_session_id: sample.id,
+            parent_session_id: null,
+            link_revision: 0,
+            authorization_error: null,
+            current_user_target: target,
+          },
+        ],
+      },
+    },
+    ["POST " + managerUrl + "sessions/root-1/history"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({ supervisor, target })
+      return {
+        body: {
+          session_id: sample.id,
+          history_snapshot_source: "durable",
+          supervisor,
+          current_user_target: target,
+          messages: [{ role: "user", content: "绑定记录" }],
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-supervisor")
+  await app.waitUntil(() => app.enabled("id:scope-load"))
+  await app.press("id:scope-load")
+  await app.waitFor("id:scope-view-root-1")
+  expect(app.shows("id:scope-detach-root-1")).toBe(false)
+  expect(app.shows("id:scope-project-p1")).toBe(false)
+  await app.press("id:scope-view-root-1")
+  await app.waitFor("text:你 · 绑定记录")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+})

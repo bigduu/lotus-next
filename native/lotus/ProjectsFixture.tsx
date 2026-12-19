@@ -12,7 +12,7 @@ function Fixture() {
     projectId: project,
     workspacePath: path,
     selected,
-    list: () => [],
+    list: () => [{ id: "root-1", title: "已知会话", project_id: "p1", created_at: "2026-01-01T00:00:00.000Z" }],
     features: () => ["work_session_binding", "worktree_root_validation"],
     connecting: () => false,
     busy: () => false,
