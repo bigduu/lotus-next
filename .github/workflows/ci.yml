@@ -160,7 +160,7 @@ jobs:
       - name: Verify the all-surface browser shard
         env:
           PLAYWRIGHT_JSON_OUTPUT_NAME: browser-results.json
-        run: npm run test:e2e:built -- --shard=${{ matrix.shard }}/4 --reporter=line,html,json
+        run: node scripts/browser-shards.mjs run
 
       - name: Verify controlled Project Work component fixtures
         if: ${{ matrix.shard == 1 }}
