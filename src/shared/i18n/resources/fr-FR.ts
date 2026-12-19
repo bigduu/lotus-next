@@ -6,6 +6,12 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "provider_protocol": "API OpenAI",
+    "provider_protocol_legacy": "Mode historique (automatique)",
+    "provider_protocol_unknown": "Protocole non confirmé",
+    "provider_protocol_unconfirmed": "Le protocole utilisé par cet hôte est inconnu. Les règles enregistrées sont en lecture seule.",
+    "provider_protocol_inactive": "Ces règles restent inactives tant qu’une API est imposée.",
+    "provider_protocol_reactivate": "L’enregistrement réactivera les règles Responses-only et le basculement automatique.",
     "cache_diag_title": "Diagnostic du cache",
     "cache_diag_recent": "Part en cache des {{total}} derniers appels",
     "cache_diag_share": "Part des entrées lues en cache",

@@ -6,6 +6,12 @@ const buildHiTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "provider_protocol": "OpenAI API",
+    "provider_protocol_legacy": "पुराना मोड (स्वचालित)",
+    "provider_protocol_unknown": "प्रोटोकॉल की पुष्टि नहीं हुई",
+    "provider_protocol_unconfirmed": "इस होस्ट के प्रोटोकॉल की पुष्टि नहीं हुई है। सहेजे गए नियम केवल देख सकते हैं।",
+    "provider_protocol_inactive": "API चुने जाने पर ये नियम लागू नहीं होते।",
+    "provider_protocol_reactivate": "सहेजने पर Responses-only नियम और स्वचालित फ़ॉलबैक फिर से चालू हो जाएँगे।",
     "cache_diag_title": "कैश निदान",
     "cache_diag_recent": "पिछले {{total}} कॉल में कैश से पढ़ा गया हिस्सा",
     "cache_diag_share": "कैश से पढ़े गए इनपुट का अनुपात",

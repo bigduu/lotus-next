@@ -6,6 +6,12 @@ export const buildZhTwTranslation = (zhCnTranslation: ZhCnBaseTranslation) => ({
   ...zhCnTranslation,
   ui: {
     ...zhCnTranslation.ui,
+    "provider_protocol": "OpenAI 介面",
+    "provider_protocol_legacy": "相容模式（自動選擇）",
+    "provider_protocol_unknown": "協定未確認",
+    "provider_protocol_unconfirmed": "無法確認此 Host 實際使用的協定。已儲存的規則僅供檢視。",
+    "provider_protocol_inactive": "已指定介面，以下規則暫不生效。",
+    "provider_protocol_reactivate": "儲存後將重新啟用 Responses-only 規則與自動回退。",
     "cache_diag_title": "快取診斷",
     "cache_diag_recent": "最近 {{total}} 次呼叫 · 快取讀取占比",
     "cache_diag_share": "輸入中從快取讀取的比例",

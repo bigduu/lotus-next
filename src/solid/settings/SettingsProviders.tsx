@@ -24,7 +24,7 @@ import { useBambooCapabilities } from "../bootstrap/Root"
 import { MagpieSetup } from "./MagpieSetup"
 import { DefaultsEditor } from "./DefaultsEditor"
 import { InstanceEditor } from "./InstanceEditor"
-import type { InstanceSavePayload } from "./instanceDraft"
+import { openAiProtocol, openAiProtocolCapability, protocolLabel, type InstanceSavePayload } from "./instanceDraft"
 import type { ModelDiscoveryNotice } from "./RuntimeModelsEditor"
 import {
   deferProviderCreateAttempt, newProviderCreateOperationId, readProviderCreateRequest, rememberProviderCreateAttempt,
@@ -553,6 +553,12 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                 providerType: providerType(), index: ids.indexOf(id()) + 1, count: ids.length,
               })
             })
+            const protocol = () => {
+              if (instance().type !== "openai") return
+              const mode = openAiProtocol(instance().config.openai_wire_protocol)
+              if (mode && capabilities.includes(openAiProtocolCapability)) return protocolLabel(mode, text)
+              if (mode !== "legacy") return text("provider_protocol_unknown")
+            }
             const switchName = () => {
               const context = duplicateContext()
               return text("enable_57077dfa", { v0: context ? `${name()} (${context})` : name() })
@@ -576,7 +582,10 @@ export function SettingsProviders(props: { onModelReady?: () => void }) {
                           <Badge variant="secondary" class="shrink-0 px-1.5 text-[10px]">{text("disabled_a8c3698b")}</Badge>
                         </Show>
                       </div>
-                      <div class="text-xs text-muted-foreground">{duplicateContext() ?? providerType()}</div>
+                      <div class="text-xs text-muted-foreground">
+                        {duplicateContext() ?? providerType()}
+                        <Show when={protocol()}>{(label) => <span> · {label()}</span>}</Show>
+                      </div>
                     </div>
                     <Switch checked={instance().enabled} readOnly={providerActionsLocked()}
                       class={cn("shrink-0", providerActionsLocked() && "opacity-50")}
