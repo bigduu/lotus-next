@@ -25,7 +25,7 @@ import type { Conversation } from "./conversation"
 import { BambooResponseError, request } from "./BambooSession"
 import { settledBrowserImage } from "./BrowserPresentation"
 import { browserViewportForPane } from "../../src/lib/browserViewport"
-import { withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
+import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
 
 function numberHeader(r: Response, name: string) {
   const value = r.headers.get(name)
@@ -270,11 +270,13 @@ export function BrowserPanel(p: { chat: Conversation }) {
       const result = await io
         .read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"), 45000)
         .catch((error) => {
-          if (error instanceof BambooResponseError && error.status === 503) throw Error(browserText("unavailable"))
+          if (error instanceof BambooResponseError && error.status === 503)
+            throw new PanelError(() => browserText("unavailable"))
           throw error
         })
       const profile = readBrowserProfileReport(result)
-      if (profile.kind !== "reported" || profile.mode !== mode) throw Error(browserText("unknownRequest"))
+      if (profile.kind !== "reported" || profile.mode !== mode)
+        throw new PanelError(() => browserText("unknownRequest"))
       apply(result)
       restart()
     })
@@ -344,6 +346,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
     frame()?.height === state()?.viewport?.height &&
     frame()?.epoch === state()?.page_epoch &&
     frame()?.tab === (state()?.active_tab_id ?? "")
+  const canFit = () => ready() && !state()?.native_view_id && bounds().width >= 160 && bounds().height >= 120
   const input = (value: BrowserInput, done?: () => void) => {
     const page = state()
     if (!page || dom() || (!ready() && !sending) || queue.length >= 128) return
@@ -481,9 +484,9 @@ export function BrowserPanel(p: { chat: Conversation }) {
               "Adapter la page au panneau",
               "पेज को पैनल के आकार में ढालें",
             )}
-            disabled={!ready() || bounds().width < 160 || bounds().height < 120}
+            disabled={!canFit()}
             onPress={() => {
-              if (!ready()) return
+              if (!canFit()) return
               const page = state()!
               const target = browserViewportForPane(
                 bounds(),

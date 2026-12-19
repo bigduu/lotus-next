@@ -1,3 +1,4 @@
+import { uiEnUs } from "../../src/shared/i18n/resources/ui-en-US"
 import { open, test, expect, type OpenOptions } from "nsh/test"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 
@@ -166,6 +167,40 @@ for (const outcome of ["confirmed", "recreated", "unknown", "revoked"] as const)
       expect(app.requests().filter((r) => r.method === "POST").length).toBe(writes.length)
       if (outcome !== "unknown") expect(app.enabled("id:system-clear-current")).toBe(false)
     }
+  })
+
+for (const [outcome, reply, description] of [
+  [
+    "conflicting authority",
+    { status: 409, body: { error: { code: "session_clear_authority_conflict" } } },
+    uiEnUs.conversation_clear_authority_conflict,
+  ],
+  [
+    "acknowledged but unverified",
+    { body: { session_id: "one", success: true } },
+    uiEnUs.conversation_clear_readback_failed,
+  ],
+] as const)
+  test("system clear preserves the English recovery path for " + outcome, async () => {
+    const app = await session({}, { ["POST " + endpoint + "/clear"]: reply })
+    await app.press("id:select-english")
+    await app.waitFor("text:" + uiEnUs.conversation_clear_action)
+    await app.waitUntil(() => app.enabled("id:system-clear-current"))
+    await app.press("id:system-clear-current")
+    await app.waitFor("id:confirm")
+    await app.press("id:confirm")
+    await app.waitFor("id:system-clear-notice")
+    expect(app.shows("text:" + description)).toBe(true)
+    expect(app.shows("text:原始消息")).toBe(true)
+    expect(app.enabled("id:system-clear-current")).toBe(false)
+    await app.press("id:system-refresh-current")
+    await app.waitFor("text:ready")
+    expect(
+      app
+        .requests()
+        .filter((r) => r.method !== "GET")
+        .map((r) => r.url),
+    ).toEqual([endpoint + "/clear"])
   })
 
 const path = api + "projects/p1/scan"

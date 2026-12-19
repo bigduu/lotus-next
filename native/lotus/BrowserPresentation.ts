@@ -35,6 +35,11 @@ export async function settledBrowserImage(
     return null
   const response = await capture()
   if (!active()) return null
+  // Older hosts do not report image dimensions. Verify each reported axis.
+  const width = response.headers.get("X-Viewport-Width")
+  const height = response.headers.get("X-Viewport-Height")
+  if ((width !== null && width !== String(first.width)) || (height !== null && height !== String(first.height)))
+    return null
   const { blob } = await readPageImage(page, response)
   if (!active()) return null
   const latest = await current()

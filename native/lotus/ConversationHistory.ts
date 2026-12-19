@@ -1,6 +1,6 @@
 import { hasUserInputEnvelope } from "../../src/lib/chat/userInputEnvelope"
 import { runtimeNoticeFromMetadata } from "../../src/lib/chat/runtimeNotices"
-import { request, sessionURL, type Connection } from "./BambooSession"
+import { BambooResponseError, request, sessionURL, type Connection } from "./BambooSession"
 import {
   isRecord,
   parseMessageHistory,
@@ -208,7 +208,7 @@ export async function readHistory(target: Connection, before?: string): Promise<
       15000,
     )
   } catch (error) {
-    if (before || !(error instanceof Error) || !error.message.endsWith("HTTP 404")) throw error
+    if (before || !(error instanceof BambooResponseError) || error.status !== 404) throw error
     const result = await request(sessionURL(target) + "/history?projection=messages")
     return parseMessageHistory(target.session, await result.json())
   }

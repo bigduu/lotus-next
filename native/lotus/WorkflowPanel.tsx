@@ -21,8 +21,12 @@ import type { Conversation } from "./conversation"
 import { PanelError, withPanel, jsonBody } from "./WorkbenchParts"
 import { sensitive } from "./ConversationHistory"
 
-const tr: WorkflowText = (key, values) =>
-  text(key as LabelKey).replace(/{{\s*(\w+)\s*}}/g, (_, k: string) => String(values?.[k] ?? ""))
+const tr: WorkflowText = (key, values) => {
+  // The shared protocols ask for this string only to throw a validation error.
+  // Keep the label until render so switching locale does not replay the request.
+  if (key === "workflow_run_invalid_response") throw new PanelError(() => text(key))
+  return text(key as LabelKey).replace(/{{\s*(\w+)\s*}}/g, (_, k: string) => String(values?.[k] ?? ""))
+}
 const keyOf = (entry: WorkflowCatalogEntry) => JSON.stringify([entry.source, entry.id, entry.revision])
 const entryLabel = (entry: WorkflowCatalogEntry) =>
   entry.name + "  ·  " + text(("workflow_picker_source_" + entry.source) as LabelKey) + " · r" + entry.revision

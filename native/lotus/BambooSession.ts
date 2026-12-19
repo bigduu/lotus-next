@@ -73,22 +73,24 @@ export function bambooStatus(status: number) {
   )
 }
 
+function responseMessage(status: number) {
+  return status === 412 || status === 409
+    ? localize(
+        "会话已变更，请核对最新设置后重试",
+        "The session changed. Check the latest settings and try again.",
+        "工作階段已變更，請確認最新設定後再試。",
+        "セッションが変更されました。最新の設定を確認して再試行してください。",
+        "La session a changé. Vérifiez les paramètres et réessayez.",
+        "सत्र बदल गया है। नई सेटिंग जाँचें और फिर कोशिश करें।",
+      )
+    : bambooStatus(status)
+}
 export class BambooResponseError extends Error {
-  readonly status: number
-  constructor(status: number) {
-    super(
-      status === 412 || status === 409
-        ? localize(
-            "会话已变更，请核对最新设置后重试",
-            "The session changed. Check the latest settings and try again.",
-            "工作階段已變更，請確認最新設定後再試。",
-            "セッションが変更されました。最新の設定を確認して再試行してください。",
-            "La session a changé. Vérifiez les paramètres et réessayez.",
-            "सत्र बदल गया है। नई सेटिंग जाँचें और फिर कोशिश करें।",
-          )
-        : bambooStatus(status),
-    )
-    this.status = status
+  constructor(readonly status: number) {
+    super(responseMessage(status))
+  }
+  translate() {
+    return responseMessage(this.status)
   }
 }
 
@@ -443,6 +445,19 @@ export async function editSidebar(
   return fresh
 }
 
+type ClearFailure =
+  | "conversation_clear_authority_conflict"
+  | "conversation_clear_unknown"
+  | "conversation_clear_incompatible"
+  | "conversation_clear_unsupported"
+  | "conversation_clear_readback_failed"
+
+export class SessionClearError extends Error {
+  constructor(readonly code: ClearFailure) {
+    super(text(code))
+  }
+}
+
 // A rejected clear and an unconfirmed write have different recovery paths.
 // Send once. Only discard the local transcript after reading back the store.
 export async function clearMessages(target: Connection, etag: string, verified: (session: unknown) => boolean) {
@@ -450,20 +465,21 @@ export async function clearMessages(target: Connection, etag: string, verified: 
   const response = await sendRequest(url + "/clear", { method: "POST", headers: { "If-Match": etag } }).catch(
     () => null,
   )
-  if (!response) throw Error(text("conversation_clear_unknown"))
+  if (!response) throw new SessionClearError("conversation_clear_unknown")
   const receipt = await response.json().catch(() => null)
   if (response.status === 409) {
     const code = receipt?.error?.code ?? receipt?.code
-    if (code === "session_clear_authority_conflict") throw Error(text("conversation_clear_authority_conflict"))
-    if (code === "session_execution_incompatible") throw Error(text("conversation_clear_incompatible"))
+    if (code === "session_clear_authority_conflict")
+      throw new SessionClearError("conversation_clear_authority_conflict")
+    if (code === "session_execution_incompatible") throw new SessionClearError("conversation_clear_incompatible")
   }
-  if ([404, 405, 501].includes(response.status)) throw Error(text("conversation_clear_unsupported"))
+  if ([404, 405, 501].includes(response.status)) throw new SessionClearError("conversation_clear_unsupported")
   if (!response.ok || receipt?.success !== true || receipt.session_id !== target.session)
-    throw Error(text("conversation_clear_unknown"))
+    throw new SessionClearError("conversation_clear_unknown")
   try {
     const headers = { "Cache-Control": "no-cache" }
     const { session } = await (await request(url, { headers })).json()
-    if (!verified(session)) throw Error(text("conversation_clear_readback_failed"))
+    if (!verified(session)) throw new SessionClearError("conversation_clear_readback_failed")
     const history = await (
       await request(target.base + "/api/v1/history/" + encodeURIComponent(target.session), { headers })
     ).json()
@@ -482,5 +498,5 @@ export async function clearMessages(target: Connection, etag: string, verified: 
   } catch {
     // The server already acknowledged the write. Never repeat it on a read error.
   }
-  throw Error(text("conversation_clear_readback_failed"))
+  throw new SessionClearError("conversation_clear_readback_failed")
 }

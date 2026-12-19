@@ -1209,3 +1209,75 @@ test("browser unavailable uses the HTTP status independently of the locale and h
   expect(app.texts().join("").includes("private-note-from-the-service")).toBe(false)
   expect(app.requests().filter((r) => r.url.startsWith(endpoint)).length).toBe(1)
 })
+
+test("Hindi sessions still recover projected history on a legacy 404", async () => {
+  const projection = session + "/history?projection=messages"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+      "lotus.preferences.v1": JSON.stringify({ locale: "hi-IN" }),
+    },
+    network: {
+      ...stub(),
+      [api + "history/one"]: { status: 404, delay: 100 },
+      [projection]: {
+        body: {
+          session_id: "one",
+          projection: "messages",
+          is_delta: false,
+          total_message_count: 1,
+          truncated: false,
+          messages: [
+            { id: "reply", role: "assistant", content: "Recovered history", created_at: "2026-12-19T03:00:00Z" },
+          ],
+        },
+      },
+    },
+  })
+  await app.waitFor("text:Recovered history")
+  expect(app.requests().filter((r) => r.url === projection).length).toBe(1)
+  expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
+})
+
+test("only the host can resize its attached native browser view", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const response = {
+    body: {
+      title: "Host view",
+      url: "https://example.test/",
+      active_tab_id: "main",
+      page_epoch: 17,
+      frame_seq: 1,
+      native_view_id: "local",
+      viewport: { width: 1000, height: 720 },
+      profile_mode: "clean",
+      storage_shared: false,
+    },
+  }
+  const app = await opened({
+    ["PUT " + endpoint]: response,
+    [endpoint]: response,
+    [endpoint + "/frame?after=0&wait_ms=1500"]: {
+      headers: {
+        "content-type": "image/jpeg",
+        "X-Viewport-Width": "1000",
+        "X-Viewport-Height": "720",
+        "X-Frame-Seq": "1",
+        "X-Page-Epoch": "17",
+        "X-Tab-Id": "main",
+      },
+      body: "frame",
+    },
+    [endpoint + "/frame?after=1&wait_ms=1500"]: { status: 204 },
+  })
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.press("id:browser-clean")
+  await app.waitUntil(() => app.enabled("id:browser-enter"))
+  expect(app.enabled("id:browser-fit")).toBe(false)
+  expect(app.requests().some((r) => r.url === endpoint + "/viewport")).toBe(false)
+})

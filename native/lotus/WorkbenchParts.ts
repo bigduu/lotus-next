@@ -1,7 +1,7 @@
 import { panelMessage } from "./WorkbenchLabels"
 import { localize as l } from "./preferences"
 import { cleanup, signal } from "nsh"
-import { request, sessionURL, type Connection } from "./BambooSession"
+import { BambooResponseError, request, sessionURL, type Connection } from "./BambooSession"
 import type { Conversation } from "./conversation"
 
 export class PanelError extends Error {
@@ -69,20 +69,36 @@ export function withPanel(chat: Conversation) {
   }
   async function send(path: string, init?: RequestInit, timeoutMs = 15000) {
     ensureActive()
+    const deadline = AbortSignal.timeout(timeoutMs)
     const result = await request(path, {
       ...init,
-      signal: AbortSignal.any([
-        controller.signal,
-        AbortSignal.timeout(timeoutMs),
-        ...(init?.signal ? [init.signal] : []),
-      ]),
+      signal: AbortSignal.any([controller.signal, deadline, ...(init?.signal ? [init.signal] : [])]),
+    }).catch((error) => {
+      if (deadline.aborted && alive())
+        throw new PanelError(() =>
+          l(
+            "请求超时，请刷新并确认当前状态。",
+            "The request timed out. Refresh to check the current state.",
+            "請求逾時，請重新整理並確認目前的狀態。",
+            "リクエストがタイムアウトしました。更新して現在の状態を確認してください。",
+            "Le délai a expiré. Actualisez la page pour vérifier l’état actuel.",
+            "अनुरोध का समय समाप्त हो गया। मौजूदा स्थिति जाँचने के लिए रीफ़्रेश करें।",
+          ),
+        )
+      throw error
     })
     ensureActive()
     return result
   }
   async function read<T>(path: string, init?: RequestInit, timeoutMs?: number): Promise<T> {
     const result = await send(path, init, timeoutMs)
-    return result.status === 204 ? (undefined as T) : result.json()
+    if (result.status === 204) return undefined as T
+    try {
+      return await result.json()
+    } catch {
+      // A parser error can include bytes from an untrusted response.
+      requireRecord(false)
+    }
   }
   async function run(work: () => Promise<void>) {
     if (!alive() || pending()) return
@@ -95,17 +111,19 @@ export function withPanel(chat: Conversation) {
         error.set(
           e instanceof PanelError
             ? e.translate
-            : e instanceof Error
-              ? e.message
-              : () =>
-                  l(
-                    "无法读取服务信息",
-                    "Cannot read service information.",
-                    "無法讀取服務資訊",
-                    "サービス情報を取得できません。",
-                    "Informations sur le service indisponibles.",
-                    "सेवा की जानकारी उपलब्ध नहीं है।",
-                  ),
+            : e instanceof BambooResponseError
+              ? () => e.translate()
+              : e instanceof Error
+                ? e.message
+                : () =>
+                    l(
+                      "无法读取服务信息",
+                      "Cannot read service information.",
+                      "無法讀取服務資訊",
+                      "サービス情報を取得できません。",
+                      "Informations sur le service indisponibles.",
+                      "सेवा की जानकारी उपलब्ध नहीं है।",
+                    ),
         )
     } finally {
       if (alive()) pending.set(false)

@@ -110,3 +110,23 @@ test("fit uses the same viewport limits as Lotus with optional device density", 
   })
   expect(browserViewportForPane({ width: 2400, height: 1600 })).toEqual({ width: 1200, height: 800 })
 })
+
+test("reject an incorrectly sized still from the same tab and epoch", async () => {
+  for (const [key, value] of [
+    ["X-Viewport-Width", "960"],
+    ["X-Viewport-Height", "300"],
+    ["X-Viewport-Height", ""],
+  ]) {
+    const frame = await capture()
+    frame.headers.set(key, value)
+    expect(
+      await settledBrowserImage(
+        page,
+        first,
+        () => true,
+        async () => frame,
+        async () => page,
+      ),
+    ).toBe(null)
+  }
+})
