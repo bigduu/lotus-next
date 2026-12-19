@@ -23,6 +23,7 @@ export interface SendOptions {
   effort: OrdinaryEffort
   ultra: boolean
   permission: PermissionMode
+  inheritPermission?: boolean
 }
 export interface TaskItem {
   id: string
@@ -35,20 +36,27 @@ export function backendOrigin(address: string) {
   if (!["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("请输入本机 Bamboo 的服务地址")
   return origin
 }
-export async function sessions(base: string, offset = 0): Promise<{ items: SessionItem[]; total: number }> {
+export async function sessions(
+  base: string,
+  offset = 0,
+): Promise<{ items: SessionItem[]; total: number; supportsStateFirst: boolean }> {
   const response = await request(base + "/api/v1/sessions?kind=root&limit=60&offset=" + offset)
   const value = await response.json()
   if (!Array.isArray(value.sessions) || !Number.isSafeInteger(value.total)) throw new Error("无法读取会话列表")
   return {
     items: value.sessions.filter((item: SessionItem) => typeof item.id === "string" && item.id),
     total: value.total,
+    supportsStateFirst: Array.isArray(value.features) && value.features.includes("context_state_first"),
   }
 }
-export async function defaults(base: string): Promise<PickerModelRef | undefined> {
+export async function defaults(base: string): Promise<{ model?: PickerModelRef; permission: PermissionMode }> {
   const value = await (await request(base + "/api/v1/execute/defaults")).json()
-  return typeof value.model === "string" && typeof value.provider === "string"
-    ? { model: value.model, provider: value.provider }
-    : undefined
+  const mode = value.default_session_permission_mode
+  const model =
+    typeof value.model === "string" && typeof value.provider === "string"
+      ? { model: value.model, provider: value.provider }
+      : undefined
+  return { model, permission: mode === "auto" || mode === "bypass" ? mode : "default" }
 }
 export async function history(target: Connection) {
   const result = await request(sessionURL(target) + "/history?projection=messages")
@@ -76,9 +84,9 @@ export async function submit(
         model: options.model?.model,
         provider: options.model?.provider,
         model_ref: options.model,
-        permission_mode: options.permission,
+        permission_mode: options.inheritPermission ? undefined : options.permission,
         reasoning_effort: options.effort === "auto" ? undefined : options.effort,
-        thinking_mode: options.ultra ? "ultra" : undefined,
+        thinking_mode: options.ultra ? "ultra" : "standard",
       }
   const response = await request(base + "/api/v1/chat", {
     method: "POST",

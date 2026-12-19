@@ -1,6 +1,28 @@
 import { Canvas, Path2D, token } from "nsh"
 
 const strokes = {
+  tune: "M4 6h4m4 0h8M4 18h8m4 0h4M8 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+  bell: "M4 17h16l-2-3V9a6 6 0 1 0-12 0v5ZM10 20q2 2 4 0",
+  cpu: "M5 5h14v14H5ZM9 9h6v6H9ZM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",
+  gauge: "M3 18a10 10 0 1 1 18 0ZM12 14l5-5",
+  plug: "M9 3v5m6-5v5M6 8h12v4a6 6 0 0 1-6 6v3m0-3a6 6 0 0 1-6-6Z",
+  blocks: "M3 5h7v7H3Zm0 10h7v6H3Zm10 0h7v6h-7ZM17 2l5 5-5 5-5-5Z",
+  book: "M12 6q-5-3-10-1v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  page: "M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6m-6 4h5",
+  database: "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0",
+  globe: "M2 12a10 10 0 1 0 20 0 10 10 0 1 0-20 0h20M12 2q-9 10 0 20 9-10 0-20",
+  network: "M9 3h6v5H9ZM3 16h6v5H3Zm12 0h6v5h-6ZM12 8v4m-6 4v-4h12v4",
+  monitor: "M3 4h18v13H3Zm9 13v4m-4 0h8",
+  share:
+    "M3 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M15 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0m0 14a3 3 0 1 0 6 0 3 3 0 1 0-6 0M9 11l6-4m-6 6 6 4",
+  chart: "M3 3v18h18M8 17v-5m5 5V5m5 12V9",
+  sun: "M7 12a5 5 0 1 0 10 0 5 5 0 1 0-10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
+  moon: "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10",
+  fade: "M6 8l6-5 6 5M6 16l6 5 6-5",
+  language: "M3 5h11M8 3v2m4 0Q10 13 3 17M5 8q2 4 6 6M11 21l5-12 5 12m-8-4h6",
+  keyboard: "M2 5h20v14H2ZM6 9h.5m3 0h.5m3 0h.5m3 0h.5M6 12h.5m3 0h.5m3 0h.5m3 0h.5M8 15h8",
+  palette: "M12 2a10 10 0 1 0 0 20c4 0-2-6 3-6h2c8 0 5-14-5-14ZM7 11h.1M10 7h.1M15 7h.1M18 11h.1",
+  arrowLeft: "M20 12H4M11 5l-7 7 7 7",
   back: "M15 18l-6-6 6-6",
   next: "M9 18l6-6-6-6",
   check: "M20 6 9 17l-5-5",

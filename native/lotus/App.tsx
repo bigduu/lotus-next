@@ -1,5 +1,7 @@
+import { text as tr } from "./preferences"
 import { Text, View, mount, signal, windowSize } from "nsh"
-import { createConversation } from "./conversation"
+import { Settings } from "./Settings"
+import { createConversation, type Conversation } from "./conversation"
 import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
 import { IconButton } from "./Icons"
@@ -9,13 +11,22 @@ import { Button } from "./ui"
 import { installTheme } from "./theme"
 
 function App() {
-  const c = createConversation(),
+  const c = createConversation()
+  const collapsed = signal(false)
+  return (
+    <If when={c.panel() === "settings" || c.panel() === "connection"} else={<Chat chat={c} collapsed={collapsed} />}>
+      <Settings chat={c} initial={c.panel() === "connection" ? "system" : "general"} />
+    </If>
+  )
+}
+function Chat(props: { chat: Conversation; collapsed: ReturnType<typeof signal<boolean>> }) {
+  const c = props.chat,
     nav = signal(false),
-    collapsed = signal(false)
+    collapsed = props.collapsed
   const desktop = () => windowSize().width >= 768
   const docked = () => desktop() && !collapsed()
   const canDock = () => windowSize().width - (docked() ? 289 : 0) >= 800
-  const paneWidth = () => Math.min(c.panel() === "session" ? 474 : 360, windowSize().width)
+  const paneWidth = () => Math.min(474, windowSize().width)
   const closeNav = () => nav.set(false)
   const toggle = () => {
     if (desktop()) collapsed.set(!collapsed())
@@ -35,12 +46,12 @@ function App() {
             <IconButton id="toggle-nav" label="打开侧栏" icon="panel" onPress={toggle} />
           </If>
           <Text testID="chat-title" class="min-w-0 flex-1 truncate text-base font-semibold text-foreground">
-            {c.info()?.title || c.list().find((s) => s.id === c.selected())?.title || "新会话"}
+            {c.info()?.title || c.list().find((s) => s.id === c.selected())?.title || tr("new_session_c57c30bc")}
           </Text>
           <If when={desktop()}>
             <IconButton
               id="focus"
-              label="专注对话"
+              label={tr("conversation_focus")}
               icon="focus"
               onPress={() => {
                 c.panel.set(null)
@@ -48,8 +59,18 @@ function App() {
               }}
             />
           </If>
-          <IconButton id="show-settings" label="系统设置" icon="settings" onPress={() => c.openPanel("settings")} />
-          <IconButton id="inspector" label="检查器" icon="right" onPress={() => c.openPanel("session")} />
+          <IconButton
+            id="show-settings"
+            label={tr("system_settings_68ea5dd4")}
+            icon="settings"
+            onPress={() => c.openPanel("settings")}
+          />
+          <IconButton
+            id="inspector"
+            label={tr("inspector_fc48a7f2")}
+            icon="right"
+            onPress={() => c.openPanel("session")}
+          />
         </View>
         <If
           when={Boolean(c.selected())}
@@ -63,7 +84,7 @@ function App() {
                   variant="primary"
                   id="open-connection"
                   label="设置服务地址"
-                  onPress={() => c.panel.set("settings")}
+                  onPress={() => c.panel.set("connection")}
                 />
               </If>
             </View>
@@ -78,10 +99,10 @@ function App() {
         </If>
         <Composer chat={c} />
       </View>
-      <If when={Boolean(c.panel()) && canDock()}>
+      <If when={c.panel() === "session" && canDock()}>
         <SidePanel chat={c} width={paneWidth()} />
       </If>
-      <If when={Boolean(c.panel()) && !canDock()}>
+      <If when={c.panel() === "session" && !canDock()}>
         <View class="absolute inset-0 flex-row justify-end">
           <View
             testID="panel-backdrop"

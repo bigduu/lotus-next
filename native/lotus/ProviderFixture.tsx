@@ -1,0 +1,33 @@
+// The test harness owns the entire network. The fixture does not read Lotus storage.
+import { mount, Scroll, signal, Text, View } from "nsh"
+import { ProviderSettings } from "./ProviderSettings"
+import { installTheme } from "./theme"
+function Fixture() {
+  const tab = signal("")
+  const dirty = signal(false),
+    saved = signal(0)
+  return (
+    <View class="flex-1">
+      <View class="flex-row gap-3">
+        <Each of={["providers", "model-limits", "retry"]} key={(name) => name}>
+          {(name) => (
+            <View testID={name()} onPress={() => tab.set(name())}>
+              <Text>{name()}</Text>
+            </View>
+          )}
+        </Each>
+        <Text>{(dirty() ? "edited" : "clean") + "-" + saved()}</Text>
+      </View>
+      <Scroll class="flex-1">
+        <ProviderSettings
+          tab={tab()}
+          base="http://127.0.0.1:19329"
+          onDirty={(value) => dirty.set(value)}
+          onSaved={() => saved.set(saved() + 1)}
+        />
+      </Scroll>
+    </View>
+  )
+}
+installTheme()
+mount(Fixture)

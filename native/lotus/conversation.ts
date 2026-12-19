@@ -1,3 +1,6 @@
+import { checkOwner } from "./settingsCatalog"
+import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
+import { createPreferences } from "./preferences"
 import { batch, cleanup, computed, setColorScheme, signal, Storage } from "nsh"
 import {
   applyMessageChannelControl,
@@ -27,6 +30,9 @@ const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 type Draft = {
   permission: PermissionMode
+  pickedPermission?: boolean
+  pickedModel?: boolean
+  pickedEffort?: boolean
   text: string
   signature?: string
   id?: string
@@ -36,11 +42,13 @@ type Draft = {
 }
 
 export function createConversation() {
+  const preferences = createPreferences()
   const base = signal(""),
     address = signal("http://127.0.0.1:9562"),
     selected = signal("")
   const list = signal<api.SessionItem[]>([]),
     total = signal(0),
+    supportsStateFirst = signal(false),
     groups = signal<ModelGroup[]>([])
   const info = signal<SessionSnapshot | null>(null),
     lines = signal<MessageTranscriptState>(emptyMessageTranscript())
@@ -52,7 +60,7 @@ export function createConversation() {
   const permission = () => (selected() ? (info()?.permission ?? null) : draftPermission())
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
-    panel = signal<"settings" | "session" | null>(null)
+    panel = signal<"settings" | "connection" | "session" | null>(null)
   const connecting = signal(false),
     busy = signal(false),
     loading = signal(false),
@@ -74,6 +82,13 @@ export function createConversation() {
     listRead = 0
   let closeStream: (() => void) | undefined, settleTimer: ReturnType<typeof setTimeout> | undefined
   let defaultModel: PickerModelRef | undefined,
+    defaultPermission: PermissionMode = "default",
+    pickedModel = false,
+    pickedPermission = false,
+    pickedEffort = false,
+    defaultUltra = false,
+    defaultEffort: OrdinaryEffort = "auto",
+    defaultsRead = 0,
     destroyed = false,
     themeRevision = 0
   const draftKey = () => base() + "\0" + selected()
@@ -96,6 +111,9 @@ export function createConversation() {
     drafts.set(key, {
       ...old,
       text: draft(),
+      pickedModel,
+      pickedPermission,
+      pickedEffort,
       model: draftModel(),
       permission: draftPermission(),
       effort: draftEffort(),
@@ -113,6 +131,7 @@ export function createConversation() {
       for (const item of page.items) unique.set(item.id, item)
       list.set([...unique.values()])
       total.set(page.total)
+      supportsStateFirst.set(page.supportsStateFirst)
     } catch (e) {
       if (sameService(service) && seq === listRead) notice.set(messageOf(e))
     }
@@ -204,10 +223,15 @@ export function createConversation() {
       todoError.set("")
       taskLoading.set(false)
       draft.set(saved?.text ?? "")
-      draftModel.set(saved?.model ?? defaultModel)
-      draftPermission.set(saved?.permission ?? "default")
-      draftEffort.set(saved?.effort ?? "auto")
-      draftUltra.set(saved?.ultra ?? false)
+      pickedModel = saved?.pickedModel ?? false
+      pickedPermission = saved?.pickedPermission ?? false
+      pickedEffort = saved?.pickedEffort ?? false
+      draftModel.set(saved && (pickedModel || saved.text) ? saved.model : defaultModel)
+      draftPermission.set(
+        saved ? inheritedPermission(saved.permission, saved.text, pickedPermission) : defaultPermission,
+      )
+      draftEffort.set(saved && (pickedEffort || saved.text) ? saved.effort : defaultEffort)
+      draftUltra.set(saved && (pickedEffort || saved.text) ? saved.ultra : defaultUltra)
     })
     if (base()) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
     if (!sid) return
@@ -302,21 +326,28 @@ export function createConversation() {
     connecting.set(true)
     notice.set("")
     try {
-      const [page, catalog, model, last] = await Promise.all([
+      const [page, catalog, defaults, last, provider] = await Promise.all([
         api.sessions(origin),
         readGroups({ base: origin, session: "" }),
         api.defaults(origin).catch(() => undefined),
         Storage.getItem(sessionKey(origin)).catch(() => null),
+        checkOwner(origin)
+          .then((owner) => (owner ? loadSnapshot(origin) : undefined))
+          .catch(() => undefined),
       ])
       if (destroyed) return
       remember()
       serviceGeneration++
-      defaultModel = model
+      defaultModel = defaults?.model
+      defaultUltra = provider?.ultra ?? false
+      defaultEffort = provider?.routes.chat.effort ?? "auto"
+      defaultPermission = defaults?.permission ?? "default"
       batch(() => {
         base.set(origin)
         address.set(origin)
         list.set(page.items)
         total.set(page.total)
+        supportsStateFirst.set(page.supportsStateFirst)
         groups.set(catalog)
         panel.set(null)
         enter(last && page.items.some((s) => s.id === last) ? last : "")
@@ -326,6 +357,42 @@ export function createConversation() {
       if (!destroyed) notice.set(messageOf(e))
     } finally {
       if (!destroyed) connecting.set(false)
+    }
+  }
+  // Tightening policy takes effect even for an inherited draft. A new, more
+  // permissive policy must not silently elevate a message already being written.
+  function inheritedPermission(current: PermissionMode, message: string, manual: boolean) {
+    const rank = { default: 0, bypass: 1, auto: 2 }
+    return manual || (message && rank[current] < rank[defaultPermission]) ? current : defaultPermission
+  }
+  function applyPermissionDefault(mode: PermissionMode) {
+    defaultPermission = mode
+    if (!selected()) draftPermission.set(inheritedPermission(draftPermission(), draft(), pickedPermission))
+  }
+  // The verified provider snapshot is authoritative. Refreshing display names
+  // in the catalog is independent of the saved routing and permission policy.
+  async function refreshDefaults(snapshot?: ProviderSnapshot) {
+    if (!snapshot) return
+    const origin = base(),
+      service = serviceGeneration,
+      seq = ++defaultsRead
+    const { provider, model, effort } = snapshot.routes.chat
+    defaultModel = provider && model ? { provider, model } : undefined
+    defaultEffort = effort
+    defaultUltra = snapshot.ultra
+    if (!selected() && !draft() && !busy() && !connecting())
+      batch(() => {
+        if (!pickedModel) draftModel.set(defaultModel)
+        if (!pickedEffort) {
+          draftEffort.set(defaultEffort)
+          draftUltra.set(defaultUltra)
+        }
+      })
+    try {
+      const catalog = await readGroups({ base: origin, session: "" })
+      if (sameService(service) && seq === defaultsRead) groups.set(catalog)
+    } catch {
+      if (sameService(service) && seq === defaultsRead) notice.set("无法刷新模型目录，请重新连接 Bamboo")
     }
   }
   const canSend = () =>
@@ -344,7 +411,17 @@ export function createConversation() {
       oldSid = selected(),
       key = draftKey(),
       model = draftModel()
-    const options = { model, permission: draftPermission(), effort: draftEffort(), ultra: draftUltra() }
+    // Never replay an inherited elevation as an explicit override. Bamboo
+    // stamps its durable policy even when a previous readback timed out.
+    const inheritPermission =
+      !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
+    const options = {
+      model,
+      permission: draftPermission(),
+      inheritPermission,
+      effort: draftEffort(),
+      ultra: draftUltra(),
+    }
     const sig = JSON.stringify([text, oldSid ? null : options]),
       old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
@@ -422,6 +499,7 @@ export function createConversation() {
   async function choosePermission(mode: PermissionMode) {
     if (busy() || connecting() || running()) return false
     if (selected()) return save({ permission: mode })
+    pickedPermission = true
     draftPermission.set(mode)
     return true
   }
@@ -452,13 +530,17 @@ export function createConversation() {
   const pin = (sid: string, pinned: boolean) => sidebar(sid, { pinned })
   function chooseModel(model: PickerModelRef) {
     if (selected()) void save({ model })
-    else draftModel.set(model)
+    else {
+      pickedModel = true
+      draftModel.set(model)
+    }
   }
   function chooseEffort(effort: PickerSelection) {
     if (selected()) {
       if (effort !== "ultra") void save({ effort })
       return
     }
+    pickedEffort = true
     draftUltra.set(effort === "ultra")
     if (effort !== "ultra") draftEffort.set(effort)
   }
@@ -483,6 +565,7 @@ export function createConversation() {
     })
     .catch(() => {})
   return {
+    preferences,
     reloadSession,
     forgetSession,
     rename,
@@ -494,6 +577,7 @@ export function createConversation() {
     selected,
     list,
     total,
+    supportsStateFirst,
     groups,
     info,
     rows,
@@ -524,6 +608,8 @@ export function createConversation() {
     chooseEffort,
     theme,
     openPanel,
+    refreshDefaults,
+    applyPermissionDefault,
     refreshTasks,
     refreshList,
   }

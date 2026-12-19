@@ -1,0 +1,610 @@
+import { request, type PermissionMode } from "./BambooSession"
+import { permissionModes } from "../../src/shared/i18n/permissionModes"
+import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
+
+type Data = Record<string, unknown>
+type Rule = { pattern: string; match_type: string; enabled: boolean }
+type Policy = { revision: number; mode: PermissionMode; handoff?: boolean }
+export type Entry = {
+  id: string
+  title: string
+  summary: string
+  category: string
+  details: string[]
+  fraction?: number
+  rename?: boolean
+  toggle?: { enabled: boolean; stamp?: string }
+}
+export type Page = {
+  rows: Entry[]
+  summary?: string
+  policy?: Policy
+  ask?: string[]
+  rules?: Rule[]
+}
+export type Change =
+  | { type: "toggle"; entry: Entry }
+  | { type: "ask"; rule: string }
+  | { type: "rename"; entry: Entry; name: string }
+  | { type: "mode"; value: string }
+  | { type: "handoff"; value: boolean }
+  | { type: "mask"; pattern: string; match: string }
+  | { type: "prompt"; name: string; content: string }
+
+export const modes = permissionModes.map(({ value, label, hint }) => ({
+  value,
+  label: uiZhCn[label],
+  hint: uiZhCn[hint],
+}))
+const endpoints: Record<string, string> = {
+  mcp: "mcp/servers",
+  plugins: "plugins",
+  skills: "skills?include_disabled=true&include_management=true&refresh=true",
+  prompts: "prompt-presets",
+  schedules: "schedules",
+  jiandu: "metrics/memory/summary",
+  permissions: "bamboo/permission/default-session-mode",
+  masking: "bamboo/keyword-masking",
+}
+const url = (base: string, path: string) => base + "/api/v1/" + path
+function check(value: unknown): asserts value {
+  if (!value) throw Error("无效的设置响应")
+}
+function object(value: unknown): Data {
+  check(value && typeof value === "object" && !Array.isArray(value))
+  return value as Data
+}
+function list(value: unknown): unknown[] {
+  check(Array.isArray(value))
+  return value
+}
+function string(value: unknown) {
+  check(typeof value === "string" && value.trim())
+  return value
+}
+function count(value: unknown) {
+  check(typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+  return value
+}
+function bool(value: unknown) {
+  check(typeof value === "boolean")
+  return value
+}
+const enabledLabel = (enabled: boolean) => (enabled ? "已启用" : "已停用")
+function label(value: unknown) {
+  const text = string(value)
+  // No raw URLs, launch arguments, error strings, rule bodies or credentials in cards.
+  return /:\/\/|(?:bearer\s|password|token\s*[:=]|api[_-]?key\s*[:=]|sk-[a-z0-9_-]{8,})/i.test(text)
+    ? "内容已隐藏"
+    : text
+}
+function date(value: unknown) {
+  if (value == null) return "暂无"
+  const d = new Date(string(value))
+  check(Number.isFinite(d.getTime()))
+  return d.toLocaleString()
+}
+async function get(base: string, path: string) {
+  return object(await (await request(url(base, path), { cache: "no-store" })).json())
+}
+async function write(base: string, path: string, method: string, body?: unknown) {
+  const result = await request(
+    url(base, path),
+    {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    30000,
+  )
+  return object(await result.json())
+}
+function records(value: unknown) {
+  const ids = new Set<string>()
+  return list(value).map((raw) => {
+    const item = object(raw),
+      id = string(item.id)
+    check(!ids.has(id))
+    ids.add(id)
+    return { item, id, title: label(item.name || id) }
+  })
+}
+const breakdownLabels: Record<string, string> = {
+  global: "全局记忆",
+  project: "项目记忆",
+  user: "用户偏好",
+  feedback: "反馈",
+  reference: "参考资料",
+  active: "有效",
+  stale: "过时",
+  superseded: "已替代",
+  contradicted: "存在冲突",
+  archived: "已归档",
+}
+function overview(data: Data): Page {
+  check(data.scope == null && data.project_key == null)
+  const total = count(data.total_memories),
+    projects = count(data.project_count)
+  function breakdown(name: string, source: unknown, keys: string[]) {
+    const values = object(source)
+    check(Object.keys(values).every((k) => keys.includes(k)))
+    const items = keys.map((k) => count(values[k] === undefined ? 0 : values[k]))
+    check(items.reduce((a, b) => a + b, 0) === total)
+    return keys.map((key, i) => ({
+      id: name + key,
+      title: breakdownLabels[key],
+      category: name,
+      summary: items[i] + " 条",
+      fraction: total ? items[i] / total : 0,
+      details: ["占记忆总数 " + (total ? ((100 * items[i]) / total).toFixed(1) : 0) + "%"],
+    }))
+  }
+  const rows = [
+    ...breakdown("范围", data.by_scope, ["global", "project"]),
+    ...breakdown("类型", data.by_type, ["user", "feedback", "project", "reference"]),
+    ...breakdown("状态", data.by_status, ["active", "stale", "superseded", "contradicted", "archived"]),
+  ]
+  return {
+    rows: total ? rows : [],
+    summary:
+      "共 " +
+      total +
+      " 条记忆 · " +
+      projects +
+      " 个项目\n最近索引  " +
+      date(data.last_reindex_at) +
+      "    最近整理  " +
+      date(data.last_dream_at),
+  }
+}
+function policy(data: Data): Policy {
+  check(data.status === undefined || data.status === "healthy" || data.status === "missing")
+  const mode = modes.find((m) => m.value === data.mode)?.value
+  check(mode)
+  return {
+    revision: count(data.revision),
+    mode,
+    handoff:
+      data.supervisor_approval_handoff_enabled === undefined
+        ? undefined
+        : bool(data.supervisor_approval_handoff_enabled),
+  }
+}
+function readRules(data: Data): Rule[] {
+  return list(data.entries).map((raw) => {
+    const x = object(raw)
+    check(x.match_type === "exact" || x.match_type === "regex")
+    return { pattern: string(x.pattern), match_type: x.match_type, enabled: bool(x.enabled) }
+  })
+}
+const mcpStates: Record<string, string> = {
+  ready: "已连接",
+  connecting: "连接中",
+  degraded: "服务降级",
+  error: "连接异常",
+  stopped: "已停止",
+}
+const serviceStates: Record<string, string> = {
+  starting: "正在启动",
+  running: "运行中",
+  degraded: "服务降级",
+  crashed: "已崩溃",
+  restarting: "重启中",
+  stopping: "正在停止",
+  stopped: "已停止",
+}
+const sourceNames: Record<string, string> = {
+  local_dir: "本地目录",
+  local_archive: "本地压缩包",
+  url: "远程下载",
+  npm: "npm",
+}
+const frequencies: Record<string, string> = {
+  daily: "每天",
+  weekly: "每周",
+  monthly: "每月",
+  cron: "Cron",
+  once: "单次",
+  interval: "定时",
+}
+function schedule(trigger: Data) {
+  const type = string(trigger.type)
+  if (type === "interval") return "每 " + count(trigger.every_seconds) + " 秒"
+  if (type === "once") return "单次 · " + date(trigger.at)
+  const weekdays: Record<string, string> = {
+    mon: "一",
+    tue: "二",
+    wed: "三",
+    thu: "四",
+    fri: "五",
+    sat: "六",
+    sun: "日",
+  }
+  const tag =
+    type === "weekly"
+      ? "每周" +
+        list(trigger.weekdays)
+          .map((d) => weekdays[string(d)] ?? "?")
+          .join("、")
+      : type === "monthly"
+        ? "每月" + list(trigger.days).map(count).join("、") + "日"
+        : (frequencies[type] ?? "定时")
+  if (type === "cron" && typeof trigger.expr === "string" && /^[\d*\s,?/-]+$/.test(trigger.expr))
+    return tag + " " + trigger.expr
+  if (trigger.hour != null && trigger.minute != null)
+    return (
+      tag + " " + String(count(trigger.hour)).padStart(2, "0") + ":" + String(count(trigger.minute)).padStart(2, "0")
+    )
+  return tag
+}
+function skillConfig(data: Data) {
+  const skills = data.skills === undefined ? {} : object(data.skills)
+  const disabled = new Set(skills.disabled === undefined ? [] : list(skills.disabled).map((v) => string(v).trim()))
+  return { skills, disabled }
+}
+// A display label can be redacted or shared. Only compare original names
+// when checking the service state before and after a rename.
+const entryNames = new WeakMap<Entry, string>()
+function named(row: Entry, name: unknown) {
+  entryNames.set(row, string(name || row.id))
+  return row
+}
+function promptPage(data: Data): Page {
+  return {
+    rows: records(data.prompts).map(({ id, title, item }) => {
+      check(typeof item.content === "string")
+      const content = item.content
+      return named(
+        {
+          id,
+          title,
+          rename: item.is_default === false && id !== "general_assistant",
+          category: bool(item.is_default) ? "默认" : "自定义",
+          summary: Array.from(content).length + " 字",
+          details: ["预设 ID  " + label(id), "共 " + content.split("\n").length + " 行 · 正文已隐藏"],
+        },
+        item.name,
+      )
+    }),
+  }
+}
+// Keep the private launch arguments out of renderable entries. Do not connect
+// a replacement command or URL that appeared while the dialog was open.
+const launchTargets = new WeakMap<Entry, string>()
+export async function loadCatalog(base: string, tab: string): Promise<Page> {
+  check(base && Object.prototype.hasOwnProperty.call(endpoints, tab))
+  const data = await get(base, endpoints[tab])
+  switch (tab) {
+    case "mcp":
+      return {
+        rows: records(data.servers).map(({ id, item, title }) => {
+          const config = object(item.config),
+            transport = object(config.transport),
+            runtime = object(item.runtime ?? item),
+            enabled = bool(item.enabled)
+          check(config.id === undefined || config.id === id)
+          const type = string(transport.type)
+          check(config.enabled === undefined || config.enabled === enabled)
+          check(["stdio", "streamablehttp", "streamable_http"].includes(type))
+          const status = mcpStates[string(runtime.status).toLowerCase()] ?? "状态未知"
+          const channel = type === "stdio" ? "标准输入输出" : "Streamable HTTP"
+          if (type === "stdio") {
+            string(transport.command)
+            check(transport.args === undefined || list(transport.args).every((a) => typeof a === "string"))
+          } else string(transport.url)
+          const row: Entry = {
+            id,
+            title,
+            category: enabledLabel(enabled),
+            summary: channel + " · " + status,
+            details: [
+              "工具数量  " + count(runtime.tool_count ?? 0),
+              "重新启动  " + count(runtime.restart_count ?? 0) + " 次",
+              "上次检查  " + date(runtime.last_ping_at),
+            ],
+            toggle: { enabled, stamp: channel },
+          }
+          launchTargets.set(row, JSON.stringify([transport.command, transport.args, transport.cwd, transport.url]))
+          return row
+        }),
+      }
+    case "plugins":
+      return {
+        rows: records(data.plugins).map(({ id, item, title }) => {
+          const source = object(item.source),
+            resources = object(item.registered ?? {})
+          check(item.status === "installed" || item.status === "installing")
+          const origin = sourceNames[string(source.type)] ?? "其他来源"
+          const amount = (key: string) => list(resources[key] ?? []).length
+          const services = list(item.service_status ?? []).map((value) => {
+            const service = object(value)
+            return (
+              label(service.id) +
+              " · " +
+              (serviceStates[string(service.state)] ?? "未知") +
+              " · 重启 " +
+              count(service.restart_count) +
+              " 次"
+            )
+          })
+          return {
+            id,
+            title,
+            category: item.status === "installed" ? "已安装" : "安装中",
+            summary: origin + " · " + label(item.version),
+            details: [
+              "插件 ID  " + label(id),
+              "MCP 服务 " + amount("mcp_server_ids") + "    技能 " + amount("skill_dirs"),
+              "提示词 " + amount("preset_ids") + "    工作流 " + amount("workflow_filenames"),
+              ...services,
+            ],
+          }
+        }),
+      }
+    case "skills": {
+      const { disabled } = skillConfig(await get(base, "bamboo/config"))
+      const definitions = new Map(records(data.skills).map((r) => [r.id, r.item]))
+      const managed = data.management != null
+      return {
+        rows: records(managed ? object(data.management).entries : data.skills).map(({ id, item, title }) => {
+          const definition = definitions.get(id)
+          const editable =
+            Boolean(definition) && (!managed || item.availability === "ready" || item.availability === "retained")
+          const enabled = !disabled.has(id),
+            quality = object(item.quality ?? {})
+          const score =
+            quality.state === "rated" &&
+            quality.score_version === 1 &&
+            typeof quality.score === "number" &&
+            quality.score <= 100
+              ? count(quality.score) + " / 100"
+              : "暂无评分"
+          return {
+            id,
+            title,
+            category: editable ? enabledLabel(enabled) : "仅查看",
+            summary: item.availability === "retained" ? "保留的版本" : label(id),
+            details: [
+              item.description ? label(item.description) : "暂无说明",
+              "质量评分  " + score,
+              "关联工具  " + list(definition?.tool_refs ?? []).length,
+            ],
+            toggle: editable ? { enabled } : undefined,
+          }
+        }),
+      }
+    }
+    case "prompts":
+      return promptPage(data)
+    case "schedules":
+      return {
+        rows: records(data.schedules).map(({ id, title, item }) => {
+          const state = object(item.state),
+            enabled = bool(item.enabled)
+          return named(
+            {
+              id,
+              title,
+              rename: true,
+              summary: schedule(object(item.trigger)) + (item.timezone ? " · " + label(item.timezone) : ""),
+              category: enabled ? "已启用" : "已暂停",
+              details: [
+                "下次执行  " + date(state.next_fire_at),
+                "最近完成  " + date(state.last_finished_at),
+                "共运行 " +
+                  count(state.total_run_count) +
+                  " 次 · 成功 " +
+                  count(state.total_success_count) +
+                  " 次 · 失败 " +
+                  count(state.total_failure_count) +
+                  " 次",
+              ],
+              toggle: { enabled, stamp: string(item.updated_at) },
+            },
+            item.name,
+          )
+        }),
+      }
+    case "jiandu":
+      return overview(data)
+    case "permissions": {
+      const response = await get(base, "bamboo/permission/ask-rules")
+      const rules = list(response.rules).map(string)
+      const current = policy(data)
+      if (response.revision !== undefined) check(response.revision === current.revision)
+      return {
+        policy: current,
+        ask: response.revision === undefined ? undefined : rules,
+        summary: "附加审批规则（" + rules.length + "）",
+        rows: rules.map((rule, i) => {
+          const tool = /^([a-zA-Z0-9_.-]+)\(/.exec(rule)?.[1]
+          return {
+            id: String(i),
+            title: tool ? label(tool) : "规则 " + (i + 1),
+            category: tool ? "工具调用" : "通用",
+            summary: current.mode === "auto" ? "默认模式下跳过" : "强制确认",
+            details: ["规则 " + (i + 1) + " · 匹配内容已隐藏", "采用「不再询问」时，强制确认规则也会被跳过。"],
+          }
+        }),
+      }
+    }
+    case "masking": {
+      const rules = readRules(data)
+      return {
+        rules,
+        summary: "在内容发给模型或写入日志前替换敏感文本。",
+        rows: rules.map((r, i) => ({
+          id: String(i),
+          title: "规则 " + (i + 1),
+          category: enabledLabel(r.enabled),
+          summary: r.match_type === "exact" ? "精确匹配" : "正则表达式",
+          details: ["匹配内容已隐藏"],
+        })),
+      }
+    }
+    default:
+      throw Error("未识别的设置页")
+  }
+}
+
+const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+function pathId(id: string) {
+  check(id !== "." && id !== ".." && !/[\\/]/.test(id) && !Array.from(id).some((c) => c.charCodeAt(0) < 32))
+  return encodeURIComponent(id)
+}
+export async function saveCatalog(
+  base: string,
+  tab: string,
+  seen: Page,
+  change: Change,
+  active: () => boolean,
+): Promise<Page> {
+  const path = endpoints[tab]
+  check(base && path && active())
+  // Every command is single-shot. A read failure never triggers a second mutation.
+  if (change.type === "mode" || change.type === "handoff") {
+    const current = seen.policy
+    check(tab === "permissions" && current)
+    if (change.type === "mode") check(modes.some((m) => m.value === change.value))
+    else check(current.handoff !== undefined)
+    const endpoint = change.type === "mode" ? path : "bamboo/permission/supervisor-handoff"
+    const fields = change.type === "mode" ? { mode: change.value } : { enabled: change.value }
+    const ack = policy(await write(base, endpoint, "PUT", { ...fields, expected_revision: current.revision }))
+    check(ack.revision >= current.revision && ack[change.type] === change.value)
+    const refreshed = await loadCatalog(base, tab)
+    check(
+      refreshed.policy && refreshed.policy.revision >= ack.revision && refreshed.policy[change.type] === change.value,
+    )
+    return refreshed
+  }
+  if (change.type === "ask") {
+    const current = seen.policy,
+      previous = seen.ask
+    const rule = string(change.rule).trim()
+    check(tab === "permissions" && current && previous && !previous.includes(rule))
+    const rules = [...previous, rule]
+    const reply = await write(base, "bamboo/permission/ask-rules", "PUT", {
+      rules,
+      expected_revision: current.revision,
+    })
+    const revision = count(reply.revision)
+    check(revision >= current.revision && equal(reply.rules, rules))
+    const refreshed = await loadCatalog(base, tab)
+    check(refreshed.policy && refreshed.policy.revision >= revision && equal(refreshed.ask, rules))
+    return refreshed
+  }
+  if (change.type === "rename") {
+    const row = change.entry,
+      name = string(change.name).trim()
+    check((tab === "schedules" || tab === "prompts") && row.rename && seen.rows.includes(row))
+    const id = pathId(row.id)
+    const before = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
+    check(before?.rename && entryNames.has(row) && entryNames.get(before) === entryNames.get(row) && active())
+    const reply = await write(base, path + "/" + id, "PATCH", { name })
+    const stored = tab === "prompts" ? object(reply.prompt) : reply
+    check(stored.id === row.id && stored.name === name)
+    const refreshed = await loadCatalog(base, tab)
+    const after = refreshed.rows.find((r) => r.id === row.id)
+    check(after && entryNames.get(after) === name)
+    return refreshed
+  }
+  if (change.type === "prompt") {
+    check(tab === "prompts")
+    const name = string(change.name).trim(),
+      content = string(change.content).trim()
+    const created = object((await write(base, path, "POST", { name, content })).prompt)
+    check(created.name === name && created.content === content && created.is_default === false)
+    const id = string(created.id)
+    check(!seen.rows.some((r) => r.id === id))
+    const data = await get(base, path)
+    const stored = records(data.prompts).find((r) => r.id === id)?.item
+    check(stored?.name === name && stored.content === content && stored.is_default === false)
+    return promptPage(data)
+  }
+  if (change.type === "mask") {
+    check(tab === "masking" && seen.rules && ["exact", "regex"].includes(change.match))
+    const pattern = string(change.pattern)
+    check(!seen.rules.some((r) => r.pattern === pattern && r.match_type === change.match))
+    const next = [...seen.rules, { pattern, match_type: change.match, enabled: true }]
+    const validation = await write(base, path + "/validate", "POST", next)
+    check(validation.valid === true && active())
+    const current = readRules(await get(base, path))
+    check(equal(current, seen.rules) && active())
+    check(equal(readRules(await write(base, path, "POST", next)), next))
+    const refreshed = await loadCatalog(base, tab)
+    check(equal(refreshed.rules, next))
+    return refreshed
+  }
+  const row = change.entry
+  check(row.toggle && seen.rows.includes(row) && ["skills", "mcp", "schedules"].includes(tab))
+  const id = pathId(row.id),
+    enabled = !row.toggle.enabled
+  const current = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
+  check(current?.title === row.title && equal(current.toggle, row.toggle) && active())
+  if (tab === "schedules") {
+    check(entryNames.get(current) === entryNames.get(row))
+    const reply = await write(base, path + "/" + id, "PATCH", { enabled })
+    check(reply.id === row.id && reply.enabled === enabled)
+  } else if (tab === "mcp") {
+    check(launchTargets.has(row) && launchTargets.get(row) === launchTargets.get(current))
+    const reply = await write(base, path + "/" + id + (enabled ? "/connect" : "/disconnect"), "POST")
+    check(reply.server_id === row.id)
+  } else {
+    const config = await get(base, "bamboo/config")
+    const { skills, disabled } = skillConfig(config)
+    check(disabled.has(row.id) === enabled && active())
+    if (enabled) disabled.delete(row.id)
+    else disabled.add(row.id)
+    // Preserve model limits for compatibility with older Bamboo versions.
+    // Never replay the rest of a redacted Bamboo config.
+    await write(base, "bamboo/config", "POST", {
+      skills: { ...skills, disabled: [...disabled].sort() },
+      model_limits: config.model_limits,
+    })
+  }
+  const refreshed = await loadCatalog(base, tab)
+  check(refreshed.rows.find((r) => r.id === row.id)?.toggle?.enabled === enabled)
+  return refreshed
+}
+
+const runStates: Record<string, string> = {
+  queued: "排队中",
+  running: "执行中",
+  success: "成功",
+  failed: "失败",
+  skipped: "已跳过",
+  missed: "错过",
+  cancelled: "已取消",
+}
+export async function inspectCatalog(base: string, tab: string, id: string): Promise<string> {
+  if (tab === "mcp") {
+    const response = await get(base, "mcp/servers/" + pathId(id) + "/tools")
+    const names = list(response.tools).map((raw) => {
+      const tool = object(raw)
+      check(tool.server_id === id)
+      return label(tool.original_name)
+    })
+    return names.length ? names.sort().join(" · ") : "暂无可用工具"
+  }
+  if (tab === "schedules") {
+    const response = await get(base, "schedules/" + pathId(id) + "/runs")
+    check(response.schedule_id === id)
+    const runs = list(response.runs).map((raw) => {
+      const run = object(raw)
+      check(run.schedule_id === id)
+      return { time: string(run.scheduled_for), state: runStates[string(run.status)] ?? "未知" }
+    })
+    return runs.length
+      ? runs
+          .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+          .slice(0, 10)
+          .map((r) => date(r.time) + " · " + r.state)
+          .join("\n")
+      : "暂无运行记录"
+  }
+  check(tab === "plugins" && (id === "jiandu" || id === "nova"))
+  const result = await get(base, "plugins/official/" + id + "/release")
+  const version = string(result.version)
+  check(result.id === id && /^\d+\.\d+\.\d+$/.test(version))
+  return "官方版本  " + version
+}

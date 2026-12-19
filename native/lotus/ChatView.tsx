@@ -135,8 +135,12 @@ function Row(props: { row: TranscriptRow; live: boolean }) {
         </View>
       }
     >
-      <View selectable class="self-end rounded-2xl bg-secondary px-3.5 py-2.5" style={{ maxWidth: "85%" }}>
-        <Text testID={"user-" + props.row.id} class="text-base text-foreground">
+      <View
+        selectable
+        class="self-end rounded-2xl px-3.5 py-2.5"
+        style={{ maxWidth: "85%", backgroundColor: token("user-message-background") }}
+      >
+        <Text testID={"user-" + props.row.id} class="text-base" style={{ color: token("user-message-foreground") }}>
           {props.row.content}
         </Text>
       </View>
