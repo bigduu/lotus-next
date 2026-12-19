@@ -51,7 +51,11 @@ npm run dev -- --host 127.0.0.1
 
 ### macOS 原生预览
 
-安装 [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) 和同版 macOS 运行库。在 `native/lotus` 下执行 `nsh run --target macos`，点「设置服务地址」连接本机已启动的 Bamboo。当前 AppKit 界面支持中文文本会话、流式 Markdown、会话操作、模型与权限菜单和外观设置。地址支持 localhost 或 127.0.0.1。工具卡片、附件、项目管理、已有会话切换 Ultra 和远程登录尚未接入。
+安装 [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) 和同版 macOS 运行库。在 `native/lotus` 下执行 `nsh run --target macos`，点「设置服务地址」连接本机已启动的 Bamboo。当前 AppKit 界面支持文本会话、流式 Markdown、会话操作、模型与权限菜单和可搜索的设置页。地址支持 localhost 或 127.0.0.1。工具卡片、附件、项目管理、已有会话切换 Ultra 和远程登录尚未接入。
+
+设置沿用 Lotus 的 7 个分组和 18 个入口。语言、外观、配色、体验模式和聊天输入预测保存在本机。开启输入预测后，Bamboo 可将草稿与会话上下文发送给 Fast 模型。部分界面仍使用中文。获得本机服务的管理权限后才能操作服务端设置。保存默认模型、权限或环境变量等设置会修改当前连接的 Bamboo 服务。
+
+本预览版支持修改已有提供方的默认模型和名称。新增提供方和管理凭据仍需使用 Lotus。插件页支持查看和查询版本，简牍页显示汇总统计，配置分享支持导出和预览，集群页支持浏览和建组。
 
 在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos` 验证。执行 `nsh package --target macos --sign -` 可生成本地签名的应用。Bamboo 需单独启动，npm 包仍只发布网页资源。
 

@@ -1,3 +1,4 @@
+import { text as tr } from "./preferences"
 import { focusRing } from "./theme"
 import {
   cleanup,
@@ -21,13 +22,12 @@ import {
   type ModelPickerProps,
   type PickerSelection,
 } from "./modelEffort"
-import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { EffortSlider } from "./EffortSlider"
 import { Icon } from "./Icons"
 import { Floating, hint } from "./ui"
 
 type Page = "effort" | "models" | "levels"
-const description = (level: PickerSelection) => uiZhCn[`effort_hint_${level}`]
+const description = (level: PickerSelection) => tr(`effort_hint_${level}`)
 
 export function ModelEffortPicker(props: ModelPickerProps) {
   const state = modelPickerState(props)
@@ -39,10 +39,9 @@ export function ModelEffortPicker(props: ModelPickerProps) {
   const rows = computed(() => state.filter(query()))
   const displayedIndex = () => (state.effortDisabled() ? state.index() : (preview() ?? state.index()))
   const displayed = () => state.efforts()[displayedIndex()] ?? state.selected()
-  const currentLabel = () =>
-    state.unconfirmed() ? uiZhCn.unconfirmed_c098e854 : uiZhCn[effortLabels[state.selected()]]
-  const displayLabel = () => (state.unconfirmed() ? currentLabel() : uiZhCn[effortLabels[displayed()]])
-  const model = () => props.model || uiZhCn.select_a_model_1afed6a8
+  const currentLabel = () => (state.unconfirmed() ? tr("unconfirmed_c098e854") : tr(effortLabels[state.selected()]))
+  const displayLabel = () => (state.unconfirmed() ? currentLabel() : tr(effortLabels[displayed()]))
+  const model = () => props.model || tr("select_a_model_1afed6a8")
   const shortName = () => model().split("/").pop() || model()
   const selected = () => model() + " · " + currentLabel()
   // Native inputs consume caret keys before onKeyDown. Scope these bindings
@@ -127,7 +126,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
           testID="model-effort-picker"
           role="button"
           focusable
-          accessibilityLabel={uiZhCn.model_and_reasoning_effort + " · " + selected()}
+          accessibilityLabel={tr("model_and_reasoning_effort") + " · " + selected()}
           accessibilityDescription={state.providerLabel()}
           tooltip={hint(selected(), open())}
           disabled={state.triggerDisabled()}
@@ -155,14 +154,14 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                   testID="picker-back"
                   role="button"
                   focusable
-                  accessibilityLabel={uiZhCn.back_2d1d8c1e}
+                  accessibilityLabel={tr("back_2d1d8c1e")}
                   onPress={() => changePage("effort")}
                   class="size-7 items-center justify-center rounded-full hover:bg-accent"
                 >
                   <Icon name="back" />
                 </View>
                 <Text class="text-sm text-muted-foreground">
-                  {page() === "models" ? uiZhCn.select_a_model_1afed6a8 : uiZhCn.reasoning_level_c8c14507}
+                  {page() === "models" ? tr("select_a_model_1afed6a8") : tr("reasoning_level_c8c14507")}
                 </Text>
               </View>
               <If
@@ -178,7 +177,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                           }}
                           focusable
                           role="button"
-                          accessibilityLabel={uiZhCn[effortLabels[level()]]}
+                          accessibilityLabel={tr(effortLabels[level()])}
                           accessibilityDescription={description(level())}
                           accessibilityState={{
                             selected: !state.unconfirmed() && state.selected() === level(),
@@ -202,7 +201,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                           classList={{ "bg-accent": !state.unconfirmed() && state.selected() === level() }}
                         >
                           <View class="min-w-0 flex-1">
-                            <Text class="text-sm font-medium text-foreground">{uiZhCn[effortLabels[level()]]}</Text>
+                            <Text class="text-sm font-medium text-foreground">{tr(effortLabels[level()])}</Text>
                             <Text class="text-xs text-muted-foreground">{description(level())}</Text>
                           </View>
                           <If when={!state.unconfirmed() && state.selected() === level()}>
@@ -225,8 +224,8 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                     }}
                     autoFocus
                     testID="model-search"
-                    accessibilityLabel={uiZhCn.search_models_93a8734c}
-                    placeholder={uiZhCn.search_models_8ec7b052}
+                    accessibilityLabel={tr("search_models_93a8734c")}
+                    placeholder={tr("search_models_8ec7b052")}
                     class="min-w-0 flex-1 text-xs text-foreground"
                     value={query()}
                     onChange={(e) => query.set(e.value)}
@@ -244,7 +243,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                     <View
                       role="button"
                       focusable
-                      accessibilityLabel={uiZhCn.clear_model_search_ff2b5895}
+                      accessibilityLabel={tr("clear_model_search_ff2b5895")}
                       onPress={() => {
                         query.set("")
                         search?.focus()
@@ -256,13 +255,13 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                   </If>
                 </View>
                 <Scroll
-                  accessibilityLabel={uiZhCn.model_list_ea4bf042}
+                  accessibilityLabel={tr("model_list_ea4bf042")}
                   testID="model-list"
                   style={{ maxHeight: listHeight() }}
                 >
                   <If when={!rows().length}>
                     <Text class="px-3 py-6 text-center text-xs text-muted-foreground">
-                      {uiZhCn.no_matching_models_4b5e0ae1}
+                      {tr("no_matching_models_4b5e0ae1")}
                     </Text>
                   </If>
                   <Each of={rows()} key={(g) => g.provider}>
@@ -331,7 +330,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
               sliderRef={(ref) => {
                 slider = ref
               }}
-              label={uiZhCn.reasoning_level_c8c14507}
+              label={tr("reasoning_level_c8c14507")}
               description={state.unconfirmed() ? undefined : description(displayed())}
               valueLabel={displayLabel()}
               accent={effortAccents[displayed()] ?? token("muted-foreground")}
@@ -369,7 +368,7 @@ export function ModelEffortPicker(props: ModelPickerProps) {
               <View
                 role="button"
                 focusable
-                accessibilityLabel={uiZhCn.restore_auto_reasoning}
+                accessibilityLabel={tr("restore_auto_reasoning")}
                 disabled={state.effortDisabled() || state.selected() === "auto"}
                 onPress={() => {
                   slider?.focus()
@@ -378,17 +377,17 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                 class="h-8 flex-row items-center gap-1 rounded-md px-1 hover:bg-accent disabled:opacity-40"
               >
                 <Icon name="reset" size={14} />
-                <Text class="text-xs text-muted-foreground">{uiZhCn.auto_7eb336e4}</Text>
+                <Text class="text-xs text-muted-foreground">{tr("auto_7eb336e4")}</Text>
               </View>
               <View
                 role="button"
                 testID="effort-levels"
                 focusable
-                accessibilityLabel={uiZhCn.effort_levels}
+                accessibilityLabel={tr("effort_levels")}
                 onPress={() => changePage("levels")}
                 class="h-8 flex-row items-center rounded-md px-1 hover:bg-accent"
               >
-                <Text class="text-xs font-medium text-foreground">{uiZhCn.effort_levels}</Text>
+                <Text class="text-xs font-medium text-foreground">{tr("effort_levels")}</Text>
                 <Icon name="next" size={12} />
               </View>
             </View>

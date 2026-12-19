@@ -44,11 +44,14 @@ export async function sessions(base: string, offset = 0): Promise<{ items: Sessi
     total: value.total,
   }
 }
-export async function defaults(base: string): Promise<PickerModelRef | undefined> {
+export async function defaults(base: string): Promise<{ model?: PickerModelRef; permission: PermissionMode }> {
   const value = await (await request(base + "/api/v1/execute/defaults")).json()
-  return typeof value.model === "string" && typeof value.provider === "string"
-    ? { model: value.model, provider: value.provider }
-    : undefined
+  const mode = value.default_session_permission_mode
+  const model =
+    typeof value.model === "string" && typeof value.provider === "string"
+      ? { model: value.model, provider: value.provider }
+      : undefined
+  return { model, permission: mode === "auto" || mode === "bypass" ? mode : "default" }
 }
 export async function history(target: Connection) {
   const result = await request(sessionURL(target) + "/history?projection=messages")

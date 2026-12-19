@@ -1,0 +1,201 @@
+import { expect, open, test } from "nsh/test"
+import { settingsScopes } from "../../src/solid/shell/settingsSections"
+import { filterGroups, groups } from "./settingsCatalog"
+
+const base = "http://127.0.0.1:19333"
+const api = base + "/api/v1/"
+const prefs = "lotus.preferences.v1"
+const route = api + "bamboo/settings/provider-instances"
+const predict = api + "chat/draft-completion"
+
+async function start(width = 1180, owner = true, enabled = false) {
+  let model = "alpha"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width,
+    height: width < 768 ? 370 : 980,
+    storage: { "lotus.backend": base, [prefs]: JSON.stringify({ completion: enabled }) },
+    network: {
+      [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [], total: 0 } },
+      [api + "execute/defaults"]: () => ({
+        body: { provider: "local", model, default_session_permission_mode: model === "beta" ? "bypass" : "default" },
+      }),
+      [base + "/v1/bamboo/provider-catalog"]: {
+        body: {
+          providers: [{ id: "local", enabled: true, display_name: "本地模型" }],
+          models: ["alpha", "beta"].map((model) => ({ reference: { provider: "local", model } })),
+        },
+      },
+      [api + "bootstrap"]: {
+        body: {
+          schema_version: 1,
+          api: { canonical_base_path: "/api/v1" },
+          server: { product: "bamboo" },
+          auth: { policy: "open", request_state: owner ? "local_bypass" : "unauthenticated" },
+        },
+      },
+      [route]: () => ({
+        body: {
+          default_provider_instance_id: "local",
+          instances: [
+            {
+              id: "local",
+              type: "openai",
+              label: "本地模型",
+              enabled: true,
+              config: { runtime_models: ["alpha", "beta"] },
+            },
+          ],
+          defaults: { chat: { provider: "local", model } },
+        },
+      }),
+      ["POST " + api + "bamboo/config"]: () => {
+        model = "beta"
+        return { body: {} }
+      },
+      ["POST " + predict]: { body: { suffix: "测试一下" } },
+    },
+  })
+  await app.waitUntil(() => app.enabled("id:permission"))
+  return app
+}
+
+test("settings has one destination for each Lotus section, including search in simple mode", () => {
+  expect(groups.flatMap((g) => g.tabs).sort()).toEqual(Object.keys(settingsScopes).sort())
+  expect(
+    filterGroups("", false)
+      .flatMap((g) => g.tabs)
+      .includes("masking"),
+  ).toBe(false)
+  expect(filterGroups("关键 词掩码", false).flatMap((g) => g.tabs)).toEqual(["masking"])
+})
+
+test("appearance, locale and palette follow settings back into a preserved draft", async () => {
+  const app = await start()
+  await app.type("id:message-input", "原来的草稿")
+  await app.press("id:settings")
+  await app.waitFor("id:configure-model")
+  await app.press("id:appearance-dark")
+  await app.press("id:accent-teal")
+  await app.press("id:bubble-custom")
+  await app.clear("id:bubble-hex")
+  await app.type("id:bubble-hex", "#abcdef")
+  await app.press("role:combobox[语言]")
+  await app.waitFor("role:option[English]")
+  expect(app.count("role:option")).toBe(6)
+  await app.press("role:option[English]")
+  await app.waitFor("text:General")
+  expect(app.storage()["lotus.appearance"]).toBe("dark")
+  await app.waitUntil(() => JSON.parse(app.storage()[prefs]).locale === "en-US")
+  const state = JSON.parse(app.storage()[prefs])
+  expect([state.accent, state.bubble, state.customBubble]).toEqual(["teal", "custom", "#abcdef"])
+  await app.press("id:settings-back")
+  await app.waitFor("text:New session")
+  expect(app.value("id:message-input")).toBe("原来的草稿")
+})
+
+test("fold, deep search and unlock advanced sections without loading private config for a non-owner", async () => {
+  const app = await start(1180, false)
+  await app.press("id:show-settings")
+  await app.press("id:settings-fold")
+  await app.waitUntil(() => !app.shows("id:tab-general"))
+  await app.press("id:mode-simple")
+  await app.type("id:settings-search", "skills")
+  await app.waitFor("id:tab-skills")
+  await app.press("id:tab-skills")
+  await app.waitFor("id:connect-from-tab")
+  expect(JSON.parse(app.storage()[prefs]).advanced).toBe(true)
+  await app.press("id:tab-mcp")
+  await app.press("id:connect-from-tab")
+  await app.waitFor("id:backend-url")
+  expect(
+    app.requests().some((r) => r.url.includes("/mcp") || r.url.includes("/skills") || r.url.includes("/bamboo/config")),
+  ).toBe(false)
+})
+
+test("searchable category at compact height selects with Return and fits the window", async () => {
+  const app = await start(560, false)
+  await app.press("id:show-settings")
+  await app.press("id:settings-category")
+  await app.waitFor("id:settings-category-search")
+  await app.type("id:settings-category-search", "MCP")
+  await app.waitFor("role:option[MCP]")
+  const frame = app.layout("role:option[MCP]")!
+  expect(frame.x >= 0 && frame.y >= 0 && frame.x + frame.width <= 560 && frame.y + frame.height <= 370).toBe(true)
+  await app.keyboard.press("enter")
+  await app.waitFor("id:connect-from-tab")
+  await app.press("id:settings-category")
+  await app.waitFor("id:settings-category-search")
+  expect(app.value("id:settings-category-search")).toBe("")
+  await app.keyboard.press("escape")
+  await app.waitUntil(() => !app.shows("id:settings-category-search"))
+})
+
+for (const hasDraft of [false, true])
+  test("verified defaults refresh only a pristine chat, drafted=" + hasDraft, async () => {
+    const app = await start()
+    if (hasDraft) await app.type("id:message-input", "保留当前模型和权限")
+    await app.press("id:show-settings")
+    await app.waitFor("id:configure-model")
+    await app.press("id:tab-providers")
+    await app.waitFor("id:chat-model")
+    await app.press("id:chat-model")
+    await app.waitFor("id:chat-model-search")
+    await app.type("id:chat-model-search", "beta")
+    await app.press("role:option[beta]")
+    await app.waitUntil(() => app.enabled("id:provider-save"))
+    await app.press("id:settings-back")
+    await app.waitFor("id:modal")
+    await app.press("id:cancel")
+    await app.waitUntil(() => !app.shows("id:modal"))
+    expect(app.enabled("id:provider-save")).toBe(true)
+    await app.press("id:provider-save")
+    await app.waitFor("text:已保存")
+    await app.waitUntil(() => app.requests().filter((r) => r.url === api + "execute/defaults").length === 2)
+    await app.press("id:settings-back")
+    await app.waitFor(hasDraft ? "text:按需确认" : "text:仅强制确认")
+    expect(
+      app
+        .texts()
+        .join("")
+        .includes(hasDraft ? "alpha" : "beta"),
+    ).toBe(true)
+    expect(app.value("id:message-input")).toBe(hasDraft ? "保留当前模型和权限" : "")
+  })
+
+test("draft prediction is opt-in, ignores slash commands, and only inserts a suggestion on demand", async () => {
+  const app = await start()
+  await app.type("id:message-input", "不发送")
+  await app.wait(800)
+  expect(app.requests().some((r) => r.url === predict)).toBe(false)
+  await app.press("id:show-settings")
+  await app.press("id:draft-completion")
+  await app.press("id:settings-back")
+  await app.clear("id:message-input")
+  await app.type("id:message-input", "/help")
+  await app.wait(800)
+  expect(app.requests().some((r) => r.url === predict)).toBe(false)
+  await app.clear("id:message-input")
+  await app.type("id:message-input", "请帮我")
+  await app.waitFor("id:draft-suggestion")
+  expect(app.value("id:message-input")).toBe("请帮我")
+  await app.keyboard.press("tab")
+  await app.waitUntil(() => app.value("id:message-input") === "请帮我测试一下")
+  expect(
+    app
+      .requests()
+      .filter((r) => r.method === "POST")
+      .map((r) => r.url),
+  ).toEqual([predict])
+}, 18000)
+
+test("off-line connection lands at the backend field and refuses a remote origin", async () => {
+  const app = await open("./App.tsx", { platform: "macos", width: 1000, height: 760 })
+  await app.press("id:open-connection")
+  await app.waitFor("id:backend-url")
+  await app.clear("id:backend-url")
+  await app.type("id:backend-url", "https://example.org")
+  await app.press("id:connect")
+  await app.waitFor("text:请输入本机 Bamboo 的服务地址")
+  expect(app.requests().length).toBe(0)
+})

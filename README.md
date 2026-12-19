@@ -53,7 +53,11 @@ The explicit host option keeps this development server on loopback; the reposito
 
 ### macOS native preview
 
-Use [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) with its matching macOS runtime. From `native/lotus`, run `nsh run --target macos`, choose **设置服务地址** and connect to a local Bamboo server. The Chinese AppKit interface supports text chat, streamed Markdown, session actions, model and permission menus, and appearance settings. It accepts loopback connections to localhost or 127.0.0.1. Tool cards, attachments, project management, switching an existing chat to Ultra, and remote sign-in remain outside this preview.
+Use [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) with its matching macOS runtime. From `native/lotus`, run `nsh run --target macos`, choose **设置服务地址** and connect to a local Bamboo server. The AppKit interface supports text chat, streamed Markdown, session actions, model and permission menus, and a searchable settings window. It accepts loopback connections to localhost or 127.0.0.1. Tool cards, attachments, project management, switching an existing chat to Ultra, and remote sign-in remain outside this preview.
+
+Settings has the same seven groups and 18 destinations as Lotus. Language, appearance, colours, experience mode and optional draft predictions are stored on this device. Enabling prediction lets Bamboo send draft text and session context to its Fast model. Some screens still use Chinese. Server controls require an admitted local connection. Saving changes such as model defaults, permissions or environment variables updates the connected Bamboo server.
+
+This preview edits existing provider routes and labels. Provider creation and credential management remain in Lotus. Plugins and Jiandu expose version information and aggregate counts respectively. Configuration sharing supports export and preview. Cluster controls support browsing and creating groups.
 
 Run `nsh check`, `nsh test` and `nsh test --target macos` in the same directory. To make a locally signed app use `nsh package --target macos --sign -`. The standalone app requires a separately running Bamboo server. The npm build continues to ship only web assets.
 

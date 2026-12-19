@@ -1,3 +1,4 @@
+import { createPreferences } from "./preferences"
 import { batch, cleanup, computed, setColorScheme, signal, Storage } from "nsh"
 import {
   applyMessageChannelControl,
@@ -27,6 +28,8 @@ const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 type Draft = {
   permission: PermissionMode
+  pickedPermission?: boolean
+  pickedModel?: boolean
   text: string
   signature?: string
   id?: string
@@ -36,6 +39,7 @@ type Draft = {
 }
 
 export function createConversation() {
+  const preferences = createPreferences()
   const base = signal(""),
     address = signal("http://127.0.0.1:9562"),
     selected = signal("")
@@ -52,7 +56,7 @@ export function createConversation() {
   const permission = () => (selected() ? (info()?.permission ?? null) : draftPermission())
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
-    panel = signal<"settings" | "session" | null>(null)
+    panel = signal<"settings" | "connection" | "session" | null>(null)
   const connecting = signal(false),
     busy = signal(false),
     loading = signal(false),
@@ -74,6 +78,10 @@ export function createConversation() {
     listRead = 0
   let closeStream: (() => void) | undefined, settleTimer: ReturnType<typeof setTimeout> | undefined
   let defaultModel: PickerModelRef | undefined,
+    defaultPermission: PermissionMode = "default",
+    pickedModel = false,
+    pickedPermission = false,
+    defaultsRead = 0,
     destroyed = false,
     themeRevision = 0
   const draftKey = () => base() + "\0" + selected()
@@ -96,6 +104,8 @@ export function createConversation() {
     drafts.set(key, {
       ...old,
       text: draft(),
+      pickedModel,
+      pickedPermission,
       model: draftModel(),
       permission: draftPermission(),
       effort: draftEffort(),
@@ -204,8 +214,10 @@ export function createConversation() {
       todoError.set("")
       taskLoading.set(false)
       draft.set(saved?.text ?? "")
-      draftModel.set(saved?.model ?? defaultModel)
-      draftPermission.set(saved?.permission ?? "default")
+      pickedModel = saved?.pickedModel ?? false
+      pickedPermission = saved?.pickedPermission ?? false
+      draftModel.set(saved && (pickedModel || saved.text) ? saved.model : defaultModel)
+      draftPermission.set(saved && (pickedPermission || saved.text) ? saved.permission : defaultPermission)
       draftEffort.set(saved?.effort ?? "auto")
       draftUltra.set(saved?.ultra ?? false)
     })
@@ -302,7 +314,7 @@ export function createConversation() {
     connecting.set(true)
     notice.set("")
     try {
-      const [page, catalog, model, last] = await Promise.all([
+      const [page, catalog, defaults, last] = await Promise.all([
         api.sessions(origin),
         readGroups({ base: origin, session: "" }),
         api.defaults(origin).catch(() => undefined),
@@ -311,7 +323,8 @@ export function createConversation() {
       if (destroyed) return
       remember()
       serviceGeneration++
-      defaultModel = model
+      defaultModel = defaults?.model
+      defaultPermission = defaults?.permission ?? "default"
       batch(() => {
         base.set(origin)
         address.set(origin)
@@ -326,6 +339,26 @@ export function createConversation() {
       if (!destroyed) notice.set(messageOf(e))
     } finally {
       if (!destroyed) connecting.set(false)
+    }
+  }
+  // Apply saved defaults only to a pristine new chat. Never retarget a pending message.
+  async function refreshDefaults() {
+    const origin = base(),
+      service = serviceGeneration,
+      seq = ++defaultsRead
+    try {
+      const [catalog, defaults] = await Promise.all([readGroups({ base: origin, session: "" }), api.defaults(origin)])
+      if (!sameService(service) || seq !== defaultsRead) return
+      defaultModel = defaults.model
+      defaultPermission = defaults.permission
+      batch(() => {
+        groups.set(catalog)
+        if (selected() || draft() || busy() || connecting()) return
+        if (!pickedModel) draftModel.set(defaultModel)
+        if (!pickedPermission) draftPermission.set(defaultPermission)
+      })
+    } catch {
+      if (sameService(service) && seq === defaultsRead) notice.set("无法刷新会话默认配置，请重新连接 Bamboo")
     }
   }
   const canSend = () =>
@@ -422,6 +455,7 @@ export function createConversation() {
   async function choosePermission(mode: PermissionMode) {
     if (busy() || connecting() || running()) return false
     if (selected()) return save({ permission: mode })
+    pickedPermission = true
     draftPermission.set(mode)
     return true
   }
@@ -452,7 +486,10 @@ export function createConversation() {
   const pin = (sid: string, pinned: boolean) => sidebar(sid, { pinned })
   function chooseModel(model: PickerModelRef) {
     if (selected()) void save({ model })
-    else draftModel.set(model)
+    else {
+      pickedModel = true
+      draftModel.set(model)
+    }
   }
   function chooseEffort(effort: PickerSelection) {
     if (selected()) {
@@ -483,6 +520,7 @@ export function createConversation() {
     })
     .catch(() => {})
   return {
+    preferences,
     reloadSession,
     forgetSession,
     rename,
@@ -524,6 +562,7 @@ export function createConversation() {
     chooseEffort,
     theme,
     openPanel,
+    refreshDefaults,
     refreshTasks,
     refreshList,
   }

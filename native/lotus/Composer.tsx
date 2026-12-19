@@ -1,20 +1,21 @@
+import { createDraftCompletion } from "./draftCompletion"
+import { text as tr } from "./preferences"
 import { Text, View, effect, signal, windowSize } from "nsh"
 import { Input } from "nsh/base"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
-import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { Icon, IconButton } from "./Icons"
 import { Menu, Modal, hint } from "./ui"
 import type { Conversation } from "./conversation"
 import { ModelEffortPicker } from "./ModelEffortPicker"
 
-const options = permissionModes.map((m) => ({ id: m.value, label: uiZhCn[m.label], description: uiZhCn[m.hint] }))
+const options = () => permissionModes.map((m) => ({ id: m.value, label: tr(m.label), description: tr(m.hint) }))
 function Permission(props: { chat: Conversation; locked: boolean }) {
   const c = props.chat,
     open = signal(false)
   const pending = signal<string | null>(null)
   const revision = () => JSON.stringify([c.base(), c.selected(), c.info()?.etag])
   const disabled = () => props.locked || !c.permission()
-  const label = () => options.find((o) => o.id === c.permission())?.label ?? "权限模式"
+  const label = () => options().find((o) => o.id === c.permission())?.label ?? "权限模式"
   effect(() => {
     if (disabled() || (pending() && pending() !== revision())) {
       pending.set(null)
@@ -28,7 +29,7 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
         open={open()}
         setOpen={open.set}
         selected={c.permission() ?? undefined}
-        label={c.selected() ? uiZhCn.permission_scope_session : uiZhCn.permission_scope_next}
+        label={c.selected() ? tr("permission_scope_session") : tr("permission_scope_next")}
         placement="top"
         width={320}
         trigger={
@@ -47,7 +48,7 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
             <Icon name="down" size={12} />
           </View>
         }
-        options={options}
+        options={options()}
         choose={(key) => {
           if (disabled() || key === c.permission()) return
           if (key === "auto") pending.set(revision())
@@ -62,7 +63,7 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
           action="跳过所有确认"
           description={
             "开启「不再询问」（Auto）后，「" +
-            (c.info()?.title || "新会话") +
+            (c.info()?.title || tr("new_session_c57c30bc")) +
             "」运行工具时会跳过所有审批，包括高风险操作和强制确认规则。明确禁止规则、Plan/Guardian 只读边界、认证和操作系统 / 沙箱限制仍然生效。"
           }
           cancel={() => pending.set(null)}
@@ -81,6 +82,7 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
 export function Composer(props: { chat: Conversation }) {
   const c = props.chat,
     history = signal(false)
+  const completion = createDraftCompletion(c)
   const locked = () =>
     !c.base() || c.busy() || c.connecting() || c.running() || Boolean(c.selected() && !c.info()?.editable)
   const messages = () =>
@@ -94,16 +96,35 @@ export function Composer(props: { chat: Conversation }) {
       <View testID="composer" class="rounded-2xl border border-input bg-card p-1.5 shadow-sm">
         <Input
           testID="message-input"
+          ref={completion.ref}
+          onFocus={() => completion.focused.set(true)}
+          onBlur={() => completion.focused.set(false)}
+          onCompositionChange={(e) => completion.composing.set(e.composing)}
+          onSelectionChange={completion.selection}
           accessibilityLabel="消息"
           multiline
           submitBehavior="submit"
           value={c.draft()}
-          placeholder={c.base() ? "发送消息…" : "连接 Bamboo 后开始对话"}
+          placeholder={c.base() ? tr("send_a_message_ae2f86f0") : "连接 Bamboo 后开始对话"}
           disabled={!c.base() || c.busy() || c.connecting()}
           onChange={(e) => c.draft.set(e.value)}
           onSubmit={() => void c.send()}
           class="h-11 w-full px-2 pt-2 text-base text-foreground"
         />
+        <If when={!!completion.suffix()}>
+          <View
+            testID="draft-suggestion"
+            role="button"
+            accessible
+            focusable={false}
+            accessibilityLabel={tr("chat_draft_completion_announcement").replace("{{suffix}}", completion.suffix())}
+            class="mx-1 mb-1 h-8 flex-row items-center gap-2 rounded-lg bg-accent px-2"
+            onPress={completion.accept}
+          >
+            <Text class="flex-1 truncate text-sm text-muted-foreground">{completion.suffix()}</Text>
+            <Text class="text-xs font-medium text-muted-foreground">→ Tab</Text>
+          </View>
+        </If>
         <View class="flex-row items-center gap-1">
           <Permission chat={c} locked={locked()} />
           <If when={windowSize().width > 440}>
@@ -120,9 +141,9 @@ export function Composer(props: { chat: Conversation }) {
                   role="button"
                   focusable
                   accessible
-                  accessibilityLabel="已发送文本历史"
+                  accessibilityLabel={tr("composer_sent_text_history")}
                   class="size-8 items-center justify-center rounded-lg hover:bg-accent"
-                  tooltip={hint("已发送文本历史", history())}
+                  tooltip={hint(tr("composer_sent_text_history"), history())}
                 >
                   <Icon name="history" />
                 </View>
@@ -156,7 +177,7 @@ export function Composer(props: { chat: Conversation }) {
           <IconButton
             id={c.running() ? "stop" : "send"}
             primary
-            label={c.running() ? "停止生成" : "发送消息"}
+            label={c.running() ? tr("stop_generation_9ad0aac3") : tr("message_action_send")}
             icon={c.running() ? "stop" : "send"}
             disabled={c.running() ? c.busy() || c.connecting() : !c.canSend()}
             onPress={() => {

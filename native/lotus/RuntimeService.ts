@@ -1,0 +1,501 @@
+import type {
+  ModelMetrics,
+  SessionMetrics,
+  MetricsSummary,
+  UnifiedSummary,
+  UnifiedTimelinePoint,
+} from "../../src/services/metrics/types"
+type FabricCluster = { name: string; node_ids?: string[] }
+type FabricNode = {
+  id: string
+  label: string
+  enabled: boolean
+  state?: { status: string }
+  placement: { type: string }
+  trust_level: string
+  deploy?: { auto_recover: boolean }
+}
+
+export const preferences = {
+  enabled: "允许通知",
+  on_clarification: "需要澄清",
+  on_tool_approval: "工具审批",
+  on_context_pressure: "上下文空间不足",
+  on_subagent_complete: "子代理完成",
+  on_background_task_complete: "后台任务完成",
+  on_run_complete: "运行完成",
+  on_run_failed: "运行失败",
+}
+export const strategies = [
+  { value: "summary", label: "完整摘要" },
+  { value: "message_summary", label: "消息摘要" },
+  { value: "retrieval_window", label: "检索窗口" },
+  { value: "state_first", label: "状态优先" },
+]
+type Preferences = Record<keyof typeof preferences, boolean>
+type Env = { name: string; secret: boolean; has_value: boolean }
+type Provider = { id: string; label: string; type: string }
+type Channel = { enabled?: boolean; credential?: { configured: boolean } }
+const subagentFields = { max_concurrent: "最大并发数", max_idle_secs: "空闲超时（秒）", max_total_secs: "总时限（秒）" }
+const streamFields = {
+  first_semantic_timeout_secs: "首次响应超时（秒）",
+  semantic_idle_timeout_secs: "内容空闲超时（秒）",
+  transport_idle_timeout_secs: "传输空闲超时（秒）",
+}
+type System = {
+  context_management?: { strategy?: string; trigger_usage_ratio?: number; target_usage_ratio?: number }
+  hooks?: { image_fallback?: { enabled?: boolean; mode?: string } }
+  memory?: { auto_dream_enabled?: boolean; auto_dream_interval_secs?: number }
+  features?: { async_message_summary?: boolean }
+  stream_timeout?: Partial<Record<keyof typeof streamFields, number>>
+  subagents?: Partial<Record<keyof typeof subagentFields, number>>
+  http_proxy?: string
+  https_proxy?: string
+}
+
+export type Line = {
+  id: string
+  name: string
+  detail: string
+  kind: string
+  checked?: boolean
+  pick?: boolean
+  numeric?: number | null
+}
+export interface Snapshot {
+  rows: Line[]
+  revision?: number
+  prefs?: Preferences
+  strategy?: string
+  memoryMissing?: boolean
+  stats?: string
+  warning?: string
+}
+const prefPath = "notifications/preferences",
+  envPath = "bamboo/env-vars",
+  sections = "bamboo/config/sections/",
+  share = "bamboo/config/share/"
+const flag = (v: unknown) => (v === true ? "已启用" : v === false ? "已关闭" : "默认")
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—")
+const status: Record<string, string> = {
+  running: "运行中",
+  not_deployed: "未部署",
+  deploying: "部署中",
+  failed: "失败",
+  stopped: "已停止",
+  unreachable: "不可达",
+  completed: "已完成",
+  error: "出错",
+  cancelled: "已取消",
+  awaiting_response: "等待回复",
+}
+const revision = (v: number) => {
+  if (!Number.isSafeInteger(v) || v < 0) throw Error()
+  return v
+}
+
+export function runtimeService(base: string, alive: () => boolean) {
+  async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    if (!alive()) throw Error()
+    const response = await fetch(base + "/api/v1/" + path, {
+      method,
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(12000),
+      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
+    })
+    if (!alive()) throw Error()
+    if (response.status === 409 || response.status === 412) throw Error("conflict")
+    if (!response.ok) throw Error()
+    return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
+  }
+  const optional = <T>(path: string) => call<T>(path).catch(() => null)
+  async function preferenceData() {
+    const raw = await call<Preferences>(prefPath)
+    const keys = Object.keys(preferences) as (keyof Preferences)[]
+    if (keys.some((k) => typeof raw[k] !== "boolean") || Object.keys(raw).length !== keys.length) throw Error()
+    return raw
+  }
+  async function notifications(): Promise<Snapshot> {
+    const [prefs, channels] = await Promise.all([
+      preferenceData(),
+      optional<{ data: Record<string, Channel> }>("bamboo/config/notifications"),
+    ])
+    const rows: Line[] = (Object.keys(preferences) as (keyof Preferences)[]).map((id) => ({
+      kind: "通知事件",
+      name: preferences[id],
+      id,
+      checked: prefs[id],
+      detail: id === "enabled" ? "由 Bamboo 统一管理通知策略" : "",
+    }))
+    for (const [id, name] of [
+      ["desktop", "桌面"],
+      ["bark", "Bark"],
+      ["ntfy", "ntfy"],
+    ]) {
+      const channel = channels?.data?.[id]
+      if (channel)
+        rows.push({
+          kind: "通知渠道",
+          id,
+          name,
+          detail:
+            flag(channel.enabled) +
+            (channel.credential ? (channel.credential.configured ? " · 已配置凭据" : " · 未配置凭据") : ""),
+        })
+    }
+    return { rows, prefs, warning: channels ? "" : "未能读取通知渠道" }
+  }
+  async function env(): Promise<Snapshot> {
+    const v = await call<{ revision: number; entries: Env[] }>(envPath)
+    // Missing sensitivity metadata must never turn a credential into a plain variable.
+    if (
+      v.entries.some(
+        (entry) =>
+          typeof entry.name !== "string" ||
+          !entry.name ||
+          typeof entry.secret !== "boolean" ||
+          typeof entry.has_value !== "boolean",
+      )
+    )
+      throw Error()
+    return {
+      revision: revision(v.revision),
+      rows: v.entries.map(({ name, secret, has_value }) => ({
+        id: name,
+        name,
+        kind: secret ? "密钥" : "普通变量",
+        detail: has_value ? "已设置" : "未设置",
+      })),
+    }
+  }
+  async function clusters(): Promise<Snapshot> {
+    const { revision: rev, data } = await call<{
+      revision: number
+      data: { nodes: FabricNode[]; clusters?: FabricCluster[] }
+    }>(sections + "cluster-fabric")
+    const rows = data.nodes.map(({ id, label, enabled, state, placement, trust_level, deploy }) => ({
+      id,
+      name: label || id,
+      kind: placement.type === "local" ? "本机节点" : "SSH 节点",
+      detail: [
+        id,
+        flag(enabled),
+        status[state?.status || "not_deployed"] || "未知",
+        trust_level === "trusted" ? "可信" : "未信任",
+        deploy?.auto_recover ? "自动恢复" : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    }))
+    return {
+      revision: revision(rev),
+      rows: [
+        ...(data.clusters || []).map(({ name, node_ids }) => ({
+          id: "cluster:" + name,
+          name,
+          kind: "集群",
+          detail: node_ids?.join("、") || "暂无节点",
+        })),
+        ...rows,
+      ],
+    }
+  }
+  async function system(): Promise<Snapshot> {
+    const c = await call<System>("bamboo/config")
+    const context = c.context_management,
+      fallback = c.hooks?.image_fallback,
+      memory = c.memory
+    const rows: Line[] = [
+      {
+        id: "context",
+        name: "上下文管理策略",
+        kind: "上下文",
+        detail:
+          context?.trigger_usage_ratio != null ? "触发比例 " + Math.round(context.trigger_usage_ratio * 100) + "%" : "",
+      },
+      { id: "summary", name: "异步消息摘要", kind: "上下文", detail: flag(c.features?.async_message_summary) },
+      {
+        id: "image",
+        name: "图片回退",
+        kind: "工具",
+        checked: fallback?.enabled,
+        detail: fallback?.mode === "placeholder" ? "使用占位符" : flag(fallback?.enabled),
+      },
+      {
+        id: "dream",
+        name: "定期整理记忆",
+        kind: "记忆",
+        checked: memory?.auto_dream_enabled ?? true,
+        detail: "后台自动整理会话记忆",
+      },
+      {
+        id: "auto_dream_interval_secs",
+        name: "整理间隔（秒）",
+        kind: "记忆",
+        numeric: memory?.auto_dream_interval_secs ?? null,
+        detail: memory?.auto_dream_interval_secs ? count(memory.auto_dream_interval_secs) : "默认 1,800",
+      },
+      ...Object.entries(subagentFields).map(([id, name]) => {
+        const numeric = c.subagents?.[id as keyof typeof subagentFields] ?? null
+        return { id, name, numeric, kind: "子代理", detail: numeric === null ? "默认" : count(numeric) }
+      }),
+      ...Object.entries(streamFields).flatMap(([id, name]) => {
+        const numeric = c.stream_timeout?.[id as keyof typeof streamFields]
+        return typeof numeric === "number" ? [{ id, name, numeric, kind: "流式响应", detail: count(numeric) }] : []
+      }),
+      { id: "http", name: "HTTP 代理", kind: "网络", detail: c.http_proxy ? "已配置" : "未配置" },
+      { id: "https", name: "HTTPS 代理", kind: "网络", detail: c.https_proxy ? "已配置" : "未配置" },
+    ]
+    return { rows, strategy: context?.strategy, memoryMissing: c.memory == null }
+  }
+  async function inventory(): Promise<Snapshot> {
+    const [providers, vars] = await Promise.all([
+      call<{ instances: Provider[] }>("bamboo/settings/provider-instances"),
+      env(),
+    ])
+    return {
+      rows: [
+        ...providers.instances.map(({ id, label, type }) => ({
+          id: "provider:" + id,
+          name: label || id,
+          kind: "提供商",
+          detail: id + " · " + type,
+          pick: true,
+        })),
+        ...vars.rows.map((v) => ({
+          id: "env:" + v.name,
+          name: v.name,
+          kind: "环境变量",
+          detail: "仅名称 · " + v.kind,
+          pick: true,
+        })),
+      ],
+    }
+  }
+  async function metrics(days: number): Promise<Snapshot> {
+    const today = new Date(),
+      end = today.toISOString().slice(0, 10)
+    today.setUTCDate(today.getUTCDate() - days + 1)
+    const date = "?start_date=" + today.toISOString().slice(0, 10) + "&end_date=" + end
+    const [summary, models, sessions, trend] = await Promise.all([
+      optional<UnifiedSummary>("metrics/v2/summary" + date),
+      optional<ModelMetrics[]>("metrics/by-model" + date),
+      optional<SessionMetrics[]>("metrics/sessions" + date + "&limit=100"),
+      optional<UnifiedTimelinePoint[]>("metrics/v2/timeline?days=" + days + "&end_date=" + end),
+    ])
+    const chat = summary?.chat || (await optional<MetricsSummary>("metrics/summary" + date))
+    if (!chat && !models && !sessions && !trend) throw Error()
+    const combined = summary?.combined
+    const stats = combined
+      ? "总计 " +
+        count(combined.total_tokens) +
+        " tokens   ·   " +
+        count(combined.total_requests) +
+        " 次请求   ·   " +
+        count(combined.total_errors) +
+        " 次错误"
+      : chat
+        ? "聊天 " +
+          count(chat.total_tokens?.total_tokens) +
+          " tokens   ·   " +
+          count(chat.total_sessions) +
+          " 个会话   ·   " +
+          count(chat.total_tool_calls) +
+          " 次工具调用"
+        : ""
+    const rows: Line[] = []
+    if (chat)
+      rows.push({
+        id: "chat",
+        kind: "概览",
+        name: "聊天",
+        detail:
+          "输入 " +
+          count(chat.total_tokens?.prompt_tokens) +
+          " · 输出 " +
+          count(chat.total_tokens?.completion_tokens) +
+          " · 压缩节省 " +
+          count(chat.total_tokens_saved) +
+          " tokens",
+      })
+    for (const m of models || [])
+      rows.push({
+        id: "model:" + m.model,
+        name: m.model,
+        kind: "模型",
+        detail:
+          count(m.tokens?.total_tokens) +
+          " tokens · " +
+          count(m.sessions) +
+          " 个会话 · " +
+          count(m.rounds) +
+          " 轮 · " +
+          count(m.tool_calls) +
+          " 次工具调用",
+      })
+    for (const m of trend || [])
+      rows.push({
+        id: "day:" + m.date,
+        name: m.date,
+        kind: "每日趋势",
+        detail: count(m.total_tokens) + " tokens · 聊天 " + count(m.chat_tokens) + " · 转发 " + count(m.forward_tokens),
+      })
+    for (const s of sessions || [])
+      rows.push({
+        id: "s:" + s.session_id,
+        name: s.model + " · " + (status[s.status] || "未知"),
+        kind: "会话",
+        detail:
+          s.session_id +
+          " · " +
+          count(s.total_token_usage?.total_tokens) +
+          " tokens · " +
+          count(s.total_rounds) +
+          " 轮",
+      })
+    return {
+      rows,
+      stats,
+      warning: !combined || !models || !sessions || !trend ? "部分指标不可用，仅显示已返回的数据。" : "",
+    }
+  }
+  async function load(tab: string, days: number) {
+    switch (tab) {
+      case "env":
+        return env()
+      case "clusters":
+        return clusters()
+      case "config-share":
+        return inventory()
+      case "notifications":
+        return notifications()
+      case "metrics":
+        return metrics(days)
+      case "system":
+        return system()
+      default:
+        throw Error()
+    }
+  }
+  async function setting(view: Snapshot, id: string, next: string | boolean) {
+    if (view.prefs) {
+      const fresh = await preferenceData()
+      if (
+        !Object.hasOwn(preferences, id) ||
+        Object.keys(preferences).some((k) => fresh[k as keyof Preferences] !== view.prefs?.[k as keyof Preferences])
+      )
+        throw Error("conflict")
+      await call(prefPath, "PUT", { ...fresh, [id]: next })
+      return
+    }
+    const prev = view.rows.find((r) => r.id === id)?.checked
+    if (id === "context") {
+      const shape = (strategy: string | undefined) => ({ context_management: { strategy } })
+      await call(sections + "core", "PATCH", { base: shape(view.strategy), changes: shape(String(next)) })
+    } else if (prev !== undefined && (id === "image" || id === "dream")) {
+      const shape = (enabled: boolean) =>
+        id === "image" ? { image_fallback: { enabled } } : { auto_dream_enabled: enabled }
+      await call(sections + (id === "image" ? "hooks" : "memory"), "PATCH", {
+        base: id === "dream" && view.memoryMissing ? null : shape(prev),
+        changes: shape(Boolean(next)),
+      })
+    } else throw Error()
+  }
+  async function limit(view: Snapshot, id: string, value: number | null) {
+    const previous = view.rows.find((r) => r.id === id)?.numeric
+    if (previous === undefined || value === previous) throw Error()
+    if (Object.hasOwn(subagentFields, id)) {
+      await call(sections + "subagents", "PATCH", { base: { [id]: previous }, changes: { [id]: value } })
+    } else if (Object.hasOwn(streamFields, id) && value !== null) {
+      await call(sections + "core", "PATCH", {
+        base: { stream_timeout: { [id]: previous } },
+        changes: { stream_timeout: { [id]: value } },
+      })
+    } else if (id === "auto_dream_interval_secs" && value !== null && value >= 60) {
+      await call(sections + "memory", "PATCH", {
+        base: view.memoryMissing ? null : { [id]: previous },
+        changes: { [id]: value },
+      })
+    } else throw Error()
+  }
+  async function variable(rev: number, name: string, value: string, secret: boolean) {
+    await call(envPath, "POST", {
+      expected_revision: rev,
+      name,
+      secret,
+      ...(secret ? { credential_change: { action: "replace", value } } : { value }),
+    })
+  }
+  async function remove(rev: number, name: string) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw Error()
+    await call(envPath + "/" + encodeURIComponent(name) + "?expected_revision=" + rev, "DELETE")
+  }
+  async function create(rev: number, name: string, node: string) {
+    await call("bamboo/settings/clusters", "POST", { name, expected_revision: rev, node_ids: node ? [node] : [] })
+  }
+  // Only project counts into the preview. Never display server origins or credential material.
+  async function preview(share_string: string, expected?: string[]) {
+    if (!share_string.startsWith("BAMBOO-SHARE:1:") || new TextEncoder().encode(share_string).length > 1048576)
+      throw Error()
+    type Entry = { conflict: boolean }
+    type Preview = {
+      contains_secrets: boolean
+      providers: (Entry & { id: string; has_api_key: boolean; has_base_url: boolean })[]
+      env: (Entry & { name: string; has_value: boolean })[]
+      scenarios: Entry[]
+      subagent_models: Entry[]
+    }
+    const { preview: p } = await call<{ preview: Preview }>(share + "preview", "POST", { share_string })
+    const groups = [p.providers, p.env, p.scenarios, p.subagent_models]
+    if (
+      groups.some(
+        (group) =>
+          !Array.isArray(group) || group.length > 256 || group.some((item) => typeof item.conflict !== "boolean"),
+      ) ||
+      typeof p.contains_secrets !== "boolean"
+    )
+      throw Error()
+    if (expected) {
+      const keys = new Set([
+        ...p.providers.map((item) => "provider:" + item.id),
+        ...p.env.map((item) => "env:" + item.name),
+      ])
+      if (
+        p.contains_secrets ||
+        p.providers.some((item) => item.has_api_key !== false || item.has_base_url !== false) ||
+        p.env.some((item) => item.has_value !== false) ||
+        p.scenarios.length ||
+        p.subagent_models.length ||
+        keys.size !== expected.length ||
+        expected.some((key) => !keys.has(key))
+      )
+        throw Error()
+    }
+    const conflicts = groups.flat().filter((item) => item.conflict).length
+    return (
+      "预览 · " +
+      p.providers.length +
+      " 个提供商 · " +
+      p.env.length +
+      " 个变量 · " +
+      (p.scenarios.length + p.subagent_models.length) +
+      " 个模型映射 · " +
+      conflicts +
+      " 项冲突" +
+      (p.contains_secrets ? " · 包含密钥" : "") +
+      "。未导入任何配置。"
+    )
+  }
+  async function exportShare(ids: string[]) {
+    const providers = ids.filter((id) => id.startsWith("provider:")).map((id) => id.slice(9))
+    const env = Object.fromEntries(ids.filter((id) => id.startsWith("env:")).map((id) => [id.slice(4), false]))
+    const { share_string } = await call<{ share_string: string }>(share + "export", "POST", {
+      selection: { providers, env, provider_base_urls: [], provider_api_keys: [], scenarios: [], subagent_models: [] },
+      include_secrets: false,
+    })
+    await preview(share_string, ids)
+    return share_string
+  }
+  return { load, limit, setting, variable, remove, create, exportShare, preview }
+}

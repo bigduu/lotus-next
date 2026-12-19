@@ -1,0 +1,224 @@
+import { ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
+import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
+
+export class SettingError extends Error {}
+export function ensure(condition: unknown, message = "Bamboo 返回的设置格式不兼容"): asserts condition {
+  if (!condition) throw new SettingError(message)
+}
+
+export const object = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+
+export const conflict = zh.settings_field_conflict
+export const unconfirmed = "保存结果未确认，请重新加载并核对设置。"
+
+// Keep server diagnostics, connection metadata and credential fields out of the UI.
+export async function api(base: string, path: string, method = "GET", payload?: unknown): Promise<unknown> {
+  const response = await fetch(base + "/api/v1/" + path, {
+    method,
+    redirect: "error",
+    credentials: "omit",
+    signal: AbortSignal.timeout(10000),
+    headers: { "Cache-Control": "no-cache", ...(payload === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  })
+  ensure(response.status !== 409 && response.status !== 412, conflict)
+  ensure(response.ok, "Bamboo 返回 HTTP " + response.status)
+  if (response.status === 204) return null
+  return response.json()
+}
+
+export async function section(base: string, name: "core" | "model-limits", edit?: { base: unknown; changes: unknown }) {
+  const result = await api(base, "bamboo/config/sections/" + name, edit ? "PATCH" : "GET", edit)
+  ensure(object(result) && "data" in result)
+  // A missing sidecar uses the effective defaults until its first edit.
+  ensure(
+    !result.status || result.status === "healthy" || (!edit && result.status === "missing"),
+    zh.settings_invalid_file,
+  )
+  return result.data
+}
+
+export const purposes = {
+  chat: zh.chat_required_e8946535,
+  fast: zh.fast_db945cfe,
+  vision: zh.vision_209c47b5,
+  sub_agent: zh.sub_agent_acd37b4c,
+  task_summary: zh.task_summary_6c36c26b,
+  memory_background: zh.memory_background_86e700b0,
+  planning: zh.planning_29d38fc5,
+  search: zh.search_44ce7ae9,
+  code_review: zh.code_review_1fa3244c,
+  work_review: zh.work_review_model_purpose,
+}
+export type Route = { provider: string; model: string; effort: OrdinaryEffort }
+export type Instance = { id: string; label: string; type: string; enabled: boolean; models: string[] }
+export type Defaults = { routes: Record<string, Route>; ultra: boolean }
+export type Snapshot = Defaults & { instances: Instance[]; primary: string | null }
+
+export const emptyRoute = (): Route => ({ provider: "", model: "", effort: "auto" })
+function readRoute(value: unknown): Route {
+  if (value == null) return emptyRoute()
+  ensure(
+    object(value) &&
+      typeof value.provider === "string" &&
+      value.provider.trim() &&
+      typeof value.model === "string" &&
+      value.model.trim(),
+  )
+  const effort = value.reasoning_effort ?? "auto"
+  ensure(ORDINARY_EFFORTS.some((entry) => entry === effort))
+  return { provider: value.provider, model: value.model, effort: effort as OrdinaryEffort }
+}
+const prefix = "subagent:"
+export function parseSnapshot(raw: unknown): Snapshot {
+  ensure(object(raw) && Array.isArray(raw.instances))
+  const defaults = raw.defaults ?? {}
+  ensure(object(defaults) && (!raw.defaults || defaults.chat))
+  const agents = defaults.subagent_models ?? {}
+  ensure(object(agents))
+  const routes = Object.fromEntries([
+    ...Object.keys(purposes).map((key) => [key, readRoute(defaults[key])] as const),
+    ...Object.entries(agents).map(([name, ref]) => [prefix + name, readRoute(ref)] as const),
+  ])
+  const primary = raw.default_provider_instance_id ?? null
+  ensure(primary === null || typeof primary === "string")
+  const features = raw.features ?? {}
+  ensure(
+    object(features) &&
+      (features.chat_ultra_by_default === undefined || typeof features.chat_ultra_by_default === "boolean"),
+  )
+  // Retired Copilot aliases can still be referenced on older hosts. Keep
+  // their broken mappings editable but never offer them as routing targets.
+  const instances: Instance[] = raw.instances
+    .filter((item) => !object(item) || item.type !== "copilot")
+    .map((item: unknown) => {
+      ensure(
+        object(item) &&
+          typeof item.id === "string" &&
+          item.id.trim() &&
+          typeof item.label === "string" &&
+          typeof item.type === "string" &&
+          ["openai", "anthropic", "gemini", "bodhi"].includes(item.type) &&
+          typeof item.enabled === "boolean" &&
+          object(item.config),
+      )
+      const cfg = item.config
+      // Match Lotus runtime admission. Discovery alone never grants a routing choice.
+      const ids =
+        cfg.runtime_models === undefined
+          ? [
+              cfg.model,
+              cfg.fast_model,
+              cfg.vision_model,
+              ...Object.values(routes)
+                .filter((r) => r.provider === item.id)
+                .map((r) => r.model),
+            ].filter(Boolean)
+          : cfg.runtime_models
+      ensure(Array.isArray(ids) && ids.every((v) => typeof v === "string" && v.trim()))
+      return {
+        id: item.id,
+        label: item.label,
+        type: item.type,
+        enabled: item.enabled,
+        models: [...new Set(ids.map((v: string) => v.trim()))],
+      }
+    })
+  ensure(new Set(instances.map((i) => i.id)).size === instances.length)
+  return { instances, primary, ultra: features.chat_ultra_by_default === true, routes }
+}
+
+const path = "bamboo/settings/provider-instances"
+export async function loadSnapshot(base: string) {
+  return parseSnapshot(await api(base, path))
+}
+
+export function buildDefaultsEdit(original: Snapshot, draft: Defaults) {
+  const roles: Record<string, unknown> = {}
+  const agents: Array<[string, unknown]> = []
+  for (const [key, ref] of Object.entries(draft.routes)) {
+    const prev = original.routes[key]
+    const custom = key.startsWith(prefix)
+    const cleared = !ref.provider && !ref.model
+    const label = custom ? key.slice(prefix.length) : purposes[key as keyof typeof purposes]
+    if (cleared) ensure(!custom && key !== "chat", label + "需要选择提供方和模型")
+    else
+      ensure(
+        original.instances.some((i) => i.enabled && i.id === ref.provider && i.models.includes(ref.model)),
+        label + "需要选择已启用的提供方和运行时模型",
+      )
+    if (prev.provider === ref.provider && prev.model === ref.model && prev.effort === ref.effort) continue
+    const value = cleared
+      ? null
+      : {
+          provider: ref.provider,
+          model: ref.model,
+          ...(ref.effort !== "auto"
+            ? { reasoning_effort: ref.effort }
+            : prev.effort !== "auto"
+              ? { reasoning_effort: null }
+              : {}),
+        }
+    if (custom) agents.push([key.slice(prefix.length), value])
+    else roles[key] = value
+  }
+  if (agents.length) roles.subagent_models = Object.fromEntries(agents)
+  return {
+    ...(Object.keys(roles).length ? { defaults: roles } : {}),
+    ...(original.primary !== draft.routes.chat.provider
+      ? { default_provider_instance: draft.routes.chat.provider }
+      : {}),
+    ...(original.ultra !== draft.ultra ? { features: { chat_ultra_by_default: draft.ultra } } : {}),
+  }
+}
+
+export async function saveDefaults(base: string, original: Snapshot, draft: Defaults, active: () => boolean) {
+  const edit = buildDefaultsEdit(original, draft)
+  // The root settings API has no revision parameter. Preflight the projection,
+  // write only edited fields and verify the canonical readback after the write.
+  const current = await loadSnapshot(base)
+  ensure(active() && JSON.stringify(original) === JSON.stringify(current), conflict)
+  if (Object.keys(edit).length) await api(base, "bamboo/config", "POST", edit)
+  ensure(active(), unconfirmed)
+  const fresh = await loadSnapshot(base)
+  ensure(
+    fresh.ultra === draft.ultra &&
+      fresh.primary === draft.routes.chat.provider &&
+      Object.entries(draft.routes).every(([key, v]) => JSON.stringify(fresh.routes[key]) === JSON.stringify(v)),
+    unconfirmed,
+  )
+  return fresh
+}
+
+export async function toggleInstance(base: string, instance: Instance, active: () => boolean) {
+  ensure(![".", ".."].includes(instance.id))
+  await api(base, path + "/" + encodeURIComponent(instance.id), "PUT", {
+    enabled: !instance.enabled,
+    base: { type: instance.type, enabled: instance.enabled },
+  })
+  ensure(active(), unconfirmed)
+  const fresh = await loadSnapshot(base)
+  ensure(
+    fresh.instances.some((i) => i.id === instance.id && i.enabled === !instance.enabled),
+    unconfirmed,
+  )
+  return fresh
+}
+
+export async function renameInstance(base: string, instance: Instance, name: string, active: () => boolean) {
+  ensure(![".", ".."].includes(instance.id) && name.trim(), "请填写提供方名称。")
+  const label = name.trim()
+  await api(base, path + "/" + encodeURIComponent(instance.id), "PUT", {
+    label,
+    config: {},
+    base: { type: instance.type, label: instance.label, config: {} },
+  })
+  ensure(active(), unconfirmed)
+  const fresh = await loadSnapshot(base)
+  ensure(
+    fresh.instances.some((i) => i.id === instance.id && i.label === label),
+    unconfirmed,
+  )
+  return fresh
+}

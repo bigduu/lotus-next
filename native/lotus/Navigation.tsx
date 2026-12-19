@@ -1,3 +1,4 @@
+import { text as tr } from "./preferences"
 import { Scroll, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import { Icon, IconButton } from "./Icons"
@@ -32,7 +33,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
           disabled={!c.base() || c.connecting()}
           onPress={() => void c.refreshList()}
         />
-        <IconButton id="collapse" label="收起侧栏" icon="panel" onPress={props.collapse} />
+        <IconButton id="collapse" label={tr("collapse_sidebar_bb0b6e36")} icon="panel" onPress={props.collapse} />
       </View>
       <View class="gap-2 px-3">
         <View
@@ -56,7 +57,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
           role="button"
           accessible
           focusable
-          accessibilityLabel="新建会话"
+          accessibilityLabel={tr("new_session_58e21b87")}
           disabled={!c.base() || c.busy() || c.connecting()}
           class="h-[38px] flex-row items-center gap-2 rounded-2xl border border-border bg-background px-3 shadow-sm hover:bg-accent disabled:opacity-50"
           onPress={() => {
@@ -65,15 +66,15 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
           }}
         >
           <Icon name="new" color={token("foreground")} />
-          <Text class="flex-1 text-sm font-medium text-foreground">新建会话</Text>
+          <Text class="flex-1 text-sm font-medium text-foreground">{tr("new_session_58e21b87")}</Text>
         </View>
         <View class="h-9 flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent">
           <Icon name="search" />
           <Input
             testID="search-sessions"
-            accessibilityLabel="搜索会话"
+            accessibilityLabel={tr("search_sessions_feb95554")}
             value={query()}
-            placeholder="搜索会话"
+            placeholder={tr("search_sessions_feb95554")}
             onChange={(e) => query.set(e.value)}
             class="h-8 min-w-0 flex-1 text-sm text-foreground"
           />
@@ -81,7 +82,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
             <IconButton
               id="clear-search"
               icon="close"
-              label="清空搜索"
+              label={tr("clear_search_b6f00afa")}
               onPress={() => {
                 query.set("")
               }}
@@ -96,7 +97,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
                   role="button"
                   focusable
                   accessible
-                  accessibilityLabel={v() ? "置顶" : "最近"}
+                  accessibilityLabel={v() ? tr("pin_173f88d2") : tr("recent_997a5e6e")}
                   onPress={() => pinned.set(v())}
                   accessibilityState={{ selected: v() === pinned() }}
                   class={
@@ -106,7 +107,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
                   }
                 >
                   <Icon name={v() ? "pin" : "calendar"} size={14} />
-                  <Text class="text-xs text-foreground">{v() ? "置顶" : "最近"}</Text>
+                  <Text class="text-xs text-foreground">{v() ? tr("pin_173f88d2") : tr("recent_997a5e6e")}</Text>
                 </View>
               )}
             </Each>
@@ -133,7 +134,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
               focusable
               onPress={() => void c.refreshList(true)}
             >
-              <Text class="text-sm text-muted-foreground">加载更多会话</Text>
+              <Text class="text-sm text-muted-foreground">{tr("supervisor_sessions_more")}</Text>
             </View>
           </If>
         </If>
@@ -143,7 +144,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
         role="button"
         accessible
         focusable
-        accessibilityLabel="系统设置"
+        accessibilityLabel={tr("system_settings_68ea5dd4")}
         onPress={() => {
           props.close()
           c.openPanel("settings")
@@ -151,7 +152,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
         class="h-[52px] flex-row items-center gap-2 border-t border-border px-6 hover:bg-accent"
       >
         <Icon name="settings" color={token("foreground")} />
-        <Text class="text-sm font-medium text-foreground">系统设置</Text>
+        <Text class="text-sm font-medium text-foreground">{tr("system_settings_68ea5dd4")}</Text>
       </View>
     </View>
   )
