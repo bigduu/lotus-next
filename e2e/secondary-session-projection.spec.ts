@@ -342,6 +342,15 @@ test("selected child activity stays compact through tool bursts and terminal sta
   await list.locator("summary").first().press("Space")
   await expect(list).toContainText("耗时 42 毫秒")
   await expect(list.locator("details[open]")).toHaveCount(1)
+  // Global keyboard focus extends 7px outside a summary. Leave space
+  // within the scroller and above the disclosed timing information.
+  expect(await list.evaluate(element => {
+    const bounds = element.getBoundingClientRect()
+    const summary = element.querySelector("details[open] summary")!
+    const box = summary.getBoundingClientRect()
+    return Math.min(box.top - bounds.top, box.left - bounds.left, bounds.right - box.right,
+      summary.nextElementSibling!.querySelector("code")!.getBoundingClientRect().top - box.bottom)
+  })).toBeGreaterThanOrEqual(7)
   await page.screenshot({ path: info.outputPath("expanded.png"), animations: "disabled" })
   expect(histories).toBe(1)
   expect(snapshots).toBe(before)
