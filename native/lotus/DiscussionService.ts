@@ -58,9 +58,9 @@ export const roomFeature = "agent_discussions_v1"
 export const supports = (features: string[], name: string) => features.includes("agent_discussion_" + name + "_v1")
 const validNumber = (value: number) => Number.isSafeInteger(value) && value >= 0
 const distinct = (items: string[]) => items.every(safeId) && new Set(items).size === items.length
-const validMember = (m: Member) =>
+export const validMember = (m: Member) =>
   safeId(m?.id) && typeof m.name === "string" && !!m.name.trim() && typeof m.role === "string"
-const participant = (p: Permissions) =>
+export const participant = (p: Permissions) =>
   typeof p.read === "boolean" && typeof p.post === "boolean" && typeof p.invite === "boolean" && (p.read || p.post)
 const permits = (p: Permissions, r: Permissions) => p.read === r.read && p.post === r.post && p.invite === r.invite
 const validPost = (m: RoomMessage) =>
@@ -69,7 +69,13 @@ const validPost = (m: RoomMessage) =>
   validMember(m.author) &&
   ["human", "agent"].includes(m.kind) &&
   typeof m.post.text === "string" &&
-  safeId(m.post.operation_id)
+  safeId(m.post.operation_id) &&
+  (m.post.mention == null || safeId(m.post.mention)) &&
+  (m.post.mentions === undefined || (Array.isArray(m.post.mentions) && distinct(m.post.mentions))) &&
+  (m.mention_name === undefined || typeof m.mention_name === "string") &&
+  (m.mention_members === undefined || (Array.isArray(m.mention_members) && m.mention_members.every(validMember))) &&
+  typeof m.created_at === "string" &&
+  Number.isFinite(Date.parse(m.created_at))
 export const fits = (s: string, max: number) => !s.includes("\0") && new TextEncoder().encode(s).length <= max
 export function targets(post: Post) {
   return post.mention ? [post.mention] : (post.mentions ?? [])
@@ -84,6 +90,38 @@ export function postFor(body: string, ids: string[], previous?: Post) {
     mention: ids.length === 1 ? ids[0] : null,
     ...(ids.length > 1 ? { mentions: [...ids] } : {}),
   }
+}
+type Participant = Pick<Binding, "group_id" | "member">
+export function validatePage(room: Participant, result: RoomPage, after?: number) {
+  ensure(
+    result.group_id === room.group_id &&
+      validNumber(result.last_sequence) &&
+      Array.isArray(result.members) &&
+      result.members.every(validMember) &&
+      distinct(result.members.map((m) => m.id)) &&
+      result.members.some((m) => m.id === room.member.id) &&
+      Array.isArray(result.messages),
+  )
+  const cursor = after ?? result.last_sequence - result.messages.length
+  ensure(
+    (after !== undefined || result.last_sequence === 0 || result.messages.length > 0) &&
+      validNumber(cursor) &&
+      result.messages.every((m, i) => validPost(m) && m.sequence === cursor + i + 1) &&
+      cursor + result.messages.length <= result.last_sequence &&
+      (result.messages.length || cursor === result.last_sequence),
+  )
+  return result
+}
+export function validateReceipt(room: Participant, post: Post, saved: RoomMessage) {
+  ensure(
+    validPost(saved) &&
+      saved.kind === "human" &&
+      saved.author.id === room.member.id &&
+      saved.post.operation_id === post.operation_id &&
+      saved.post.text === post.text &&
+      JSON.stringify(targets(saved.post)) === JSON.stringify(targets(post)),
+  )
+  return saved
 }
 const roomPath = (id: string) => {
   ensure(safeId(id))
@@ -330,37 +368,12 @@ export function discussionService(base: string, features: string[], alive: () =>
   }
   async function read(room: Binding, after?: number) {
     const result = await call<RoomPage>(roomPath(room.group_id) + (after === undefined ? "" : "?after=" + after))
-    ensure(
-      result.group_id === room.group_id &&
-        validNumber(result.last_sequence) &&
-        Array.isArray(result.members) &&
-        result.members.every(validMember) &&
-        distinct(result.members.map((m) => m.id)) &&
-        result.members.some((m) => m.id === room.member.id) &&
-        Array.isArray(result.messages),
-    )
-    const cursor = after ?? result.last_sequence - result.messages.length
-    ensure(
-      (after !== undefined || result.last_sequence === 0 || result.messages.length > 0) &&
-        validNumber(cursor) &&
-        result.messages.every((m, i) => validPost(m) && m.sequence === cursor + i + 1) &&
-        cursor + result.messages.length <= result.last_sequence &&
-        (result.messages.length || cursor === result.last_sequence),
-    )
-    return result
+    return validatePage(room, result, after)
   }
   async function post(room: Binding, post: Post) {
     ensure(!post.mentions?.length || has("multi_mentions"))
     const saved = await call<RoomMessage>(roomPath(room.group_id) + "/messages", "POST", post)
-    ensure(
-      validPost(saved) &&
-        saved.kind === "human" &&
-        saved.author.id === room.member.id &&
-        saved.post.operation_id === post.operation_id &&
-        saved.post.text === post.text &&
-        JSON.stringify(targets(saved.post)) === JSON.stringify(targets(post)),
-    )
-    return saved
+    validateReceipt(room, post, saved)
   }
   return {
     verify,
