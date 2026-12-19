@@ -5,6 +5,7 @@ import {
   conflict,
   ensure,
   loadSnapshot,
+  metadata,
   object,
   providerPath,
   safeEndpoint,
@@ -34,11 +35,26 @@ export const blankProvider = (item?: Instance) => {
     models: item?.models ?? [],
     fast: value("fast_model"),
     vision: value("vision_model"),
+    target: value("target_provider"),
+    supports: item?.visionSupport ?? ({} as Record<string, boolean | null>),
+    liteLLM: item?.liteLLM,
+    overrides: "",
+    overrideMode: "keep",
     responses: Array.isArray(fields.responses_only_models) ? fields.responses_only_models.join("\n") : "",
   }
 }
 export type ProviderDraft = ReturnType<typeof blankProvider>
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+function equivalent(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => equivalent(v, b[i]))
+  if (object(a) && object(b))
+    return (
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.keys(a).every((k) => Object.hasOwn(b, k) && equivalent(a[k], b[k]))
+    )
+  return false
+}
 function instancePath(item: Instance) {
   ensure(![".", ".."].includes(item.id) && !/[\\/]/.test(item.id))
   return providerPath + "/" + encodeURIComponent(item.id)
@@ -88,6 +104,11 @@ export function providerEdit(
   ensure(!draft.clear || (!!item?.configured && !draft.enabled && !key), "停用实例后才能移除密钥。")
   ensure(!draft.enabled || key || item?.configured, "启用实例需要 API Key。")
   ensure(!item?.hiddenOrigin || (!key && !endpoint), "无法安全显示当前地址，请勿更改连接或密钥。")
+  if (item?.overridesConfigured && draft.overrideMode === "keep" && endpoint !== initial.endpoint)
+    ensure(
+      endpoint && initial.endpoint && new URL(endpoint).origin === new URL(initial.endpoint).origin,
+      "更换服务地址前请替换或清除请求覆盖配置。",
+    )
   if (item?.configured && endpoint !== initial.endpoint && !key && !draft.clear) {
     ensure(
       endpoint && initial.endpoint && new URL(endpoint).origin === new URL(initial.endpoint).origin,
@@ -114,6 +135,42 @@ export function providerEdit(
     if (item ? equal(displayed ?? prev, next) : next === null) return
     config[name] = next
     original[name] = prev
+  }
+  function advanced(name: string, value: unknown) {
+    config[name] = value
+    original[name] = metadata(item, name)
+  }
+  if (draft.type === "bodhi" && draft.target !== initial.target) {
+    ensure(!draft.target || kinds.some((k) => k.value === draft.target))
+    field("target_provider", draft.target || null)
+  }
+  const caps = Object.fromEntries(
+    models
+      .filter((id) => Object.hasOwn(draft.supports, id) && draft.supports[id] !== initial.supports[id])
+      .map((id) => [id, { supports_vision: draft.supports[id] }]),
+  )
+  if (Object.keys(caps).length) advanced("model_capabilities", caps)
+  if (draft.liteLLM !== initial.liteLLM) {
+    ensure(typeof initial.liteLLM === "boolean" && typeof draft.liteLLM === "boolean")
+    advanced("litellm_wire_types", draft.liteLLM)
+  }
+  if (draft.overrideMode === "clear") {
+    ensure(item?.overridesConfigured)
+    advanced("request_overrides", null)
+  } else if (draft.overrideMode === "replace") {
+    let data: unknown
+    try {
+      data = JSON.parse(draft.overrides)
+    } catch {
+      throw new SettingError("请求覆盖配置需为有效的 JSON 对象。")
+    }
+    ensure(
+      object(data) &&
+        Object.keys(data).length &&
+        Object.keys(data).every((k) => ["common", "endpoints", "rules"].includes(k)),
+      "请检查请求覆盖配置的字段。",
+    )
+    advanced("request_overrides", data)
   }
   field("base_url", endpoint || null)
   field("model", draft.model || null)
@@ -218,6 +275,23 @@ export async function saveProvider(
   ensure(!((draft.key.trim() && !found.configured) || (draft.clear && found.configured)), unconfirmed)
   for (const [name, value] of Object.entries(edit.config)) {
     if (["credential_change", "api_key"].includes(name)) continue
+    if (name === "model_capabilities" && object(value)) {
+      ensure(
+        Object.entries(value).every(
+          ([model, cap]) => object(cap) && found.visionSupport[model] === cap.supports_vision,
+        ),
+        unconfirmed,
+      )
+      continue
+    }
+    if (name === "litellm_wire_types") {
+      ensure(found.liteLLM === value, unconfirmed)
+      continue
+    }
+    if (name === "request_overrides") {
+      ensure(equivalent(metadata(found, name), value), unconfirmed)
+      continue
+    }
     const actual = found.fields[name] ?? (name === "responses_only_models" ? [] : null)
     ensure(equal(value, actual), unconfirmed)
   }

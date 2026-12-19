@@ -392,3 +392,79 @@ test("credential replacement pins the observed endpoint and never moves a stored
     config: { base_url: "https://example.org/v1", credential_change: { action: "replace", value: "mock-replacement" } },
   })
 })
+
+test("vision support patches the chosen model only and preserves siblings in the observed field base", async () => {
+  const first = payload.instances[0]
+  let changed = false
+  const current = { alpha: { supports_vision: true, note: "kept" }, beta: { supports_vision: null } }
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: {
+        ...payload,
+        instances: [
+          {
+            ...first,
+            config: {
+              ...first.config,
+              api_key_configured: true,
+              model_capabilities: changed ? { ...current, beta: { supports_vision: false } } : current,
+            },
+          },
+        ],
+      },
+    }),
+    ["PUT " + providers + "/local"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({
+        base: { type: "openai", config: { model_capabilities: current } },
+        config: { model_capabilities: { beta: { supports_vision: false } } },
+      })
+      changed = true
+      return { body: first }
+    },
+  })
+  await app.waitFor("id:instance-edit-local")
+  await app.press("id:instance-edit-local")
+  await app.press("id:instance-vision-1")
+  await app.press("role:option[不支持视觉]")
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+})
+test("a preset suggests models without silently granting runtime model access", async () => {
+  const app = await fixture("providers", { [providers]: { body: payload } })
+  await app.waitFor("id:instance-add")
+  await app.press("id:instance-add")
+  await app.press("id:instance-preset")
+  await app.press("role:option[DeepSeek]")
+  await app.press("id:instance-admit")
+  await app.waitFor("role:option[deepseek-reasoner]")
+  expect(app.shows("id:instance-remove-0")).toBe(false)
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+})
+test("request overrides remain write-only, provider experiments require support and origin changes are guarded", () => {
+  const first = payload.instances[0]
+  const state = parseSnapshot({
+    ...payload,
+    instances: [
+      {
+        ...first,
+        experiments: { litellm_wire_types: false },
+        config: {
+          ...first.config,
+          api_key_configured: true,
+          base_url: "https://first.example",
+          request_overrides: { common: { headers: { Authorization: "never-render" } } },
+        },
+      },
+    ],
+  })
+  const item = state.instances[0],
+    draft = blankProvider(item)
+  expect(JSON.stringify(state).includes("never-render")).toBe(false)
+  expect(JSON.stringify(draft).includes("never-render")).toBe(false)
+  invalid(() => providerEdit(state, item, { ...draft, key: "new-key", endpoint: "https://second.example" }))
+  invalid(() => providerEdit(state, item, { ...draft, overrideMode: "replace", overrides: "not json" }))
+  expect(providerEdit(state, item, { ...draft, liteLLM: true })).toEqual({
+    base: { type: "openai", config: { litellm_wire_types: null } },
+    config: { litellm_wire_types: true },
+  })
+})

@@ -1,3 +1,5 @@
+import { vendorPresets } from "../../src/lib/providerPresetData"
+import { text } from "./preferences"
 import { cleanup, computed, Scroll, signal, Text, View, windowSize } from "nsh"
 import { Input } from "nsh/base"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
@@ -46,6 +48,9 @@ const legacy = [
 ] as const
 export function ProviderForm(props: Props) {
   const item = props.item
+  const presets = vendorPresets(text).filter((p) => !item || item.type === p.provider_type)
+  const presetId = signal("")
+  const preset = () => presets.find((p) => p.id === presetId())
   const initial = blankProvider(item)
   const draft = signal(initial)
   const auth = signal(item?.configured ? "keep" : "replace")
@@ -78,6 +83,34 @@ export function ProviderForm(props: Props) {
     submitted.set(false)
     props.onDirty(JSON.stringify(draft()) !== JSON.stringify(initial))
   }
+  function applyPreset(id: string) {
+    if (busy()) return
+    const old = preset()
+    presetId.set(id)
+    const next = preset()
+    if (!next) return
+    const clear = draft().endpoint !== next.base_url
+    if (clear) {
+      discovered.set([])
+      info.set("")
+    }
+    edit({
+      label: !item && (!draft().label || draft().label === old?.label) ? next.label : draft().label,
+      type: next.provider_type,
+      endpoint: next.base_url,
+      key: clear ? "" : draft().key,
+      responses: next.provider_type === "openai" ? draft().responses : "",
+    })
+  }
+  const sensitive = () =>
+    !!(
+      draft().key ||
+      draft().clear ||
+      draft().endpoint !== initial.endpoint ||
+      (item && item.enabled !== draft().enabled) ||
+      draft().overrideMode !== "keep" ||
+      draft().target !== initial.target
+    )
   const validation = computed(() => {
     if (auth() === "replace" && item?.configured && !draft().key.trim()) return "请输入新的 API Key。"
     try {
@@ -89,13 +122,7 @@ export function ProviderForm(props: Props) {
   })
   const save = () => {
     if (busy() || validation()) return
-    if (
-      !confirm() &&
-      (draft().key ||
-        draft().clear ||
-        draft().endpoint !== initial.endpoint ||
-        (item && item.enabled !== draft().enabled))
-    ) {
+    if (!confirm() && sensitive()) {
       confirm.set(true)
       return
     }
@@ -112,7 +139,12 @@ export function ProviderForm(props: Props) {
     )
   }
   const choices = () => [none, ...modelChoices(draft().models)]
-  const opts = () => modelChoices(discovered().filter((id) => !draft().models.includes(id)))
+  const opts = () =>
+    modelChoices(
+      [...new Set([...discovered(), ...(preset()?.suggested_models ?? [])])].filter(
+        (id) => !draft().models.includes(id),
+      ),
+    )
   const add = (id: string) => {
     const next = id.trim()
     if (next && !draft().models.includes(next)) edit({ models: [...draft().models, next] })
@@ -147,34 +179,32 @@ export function ProviderForm(props: Props) {
     }
   }
   const savedConnection = () =>
-    item?.enabled && draft().endpoint === initial.endpoint && auth() !== "clear" && !draft().key
+    item?.enabled &&
+    draft().endpoint === initial.endpoint &&
+    draft().target === initial.target &&
+    draft().overrideMode === "keep" &&
+    auth() !== "clear" &&
+    !draft().key
   const impact = () =>
-    draft().clear
-      ? "移除已保存的 API Key。此操作无法撤销。"
-      : (draft().key
-          ? "保存新 API Key"
-          : item && item.enabled !== draft().enabled
-            ? draft().enabled
-              ? "启用实例"
-              : "停用实例"
-            : "更改连接地址") +
-        "，后续模型请求将使用 " +
-        (draft().endpoint || "提供方默认地址") +
-        "。"
+    [
+      draft().clear ? "移除已保存的 API Key，此操作无法撤销。" : draft().key ? "保存新 API Key。" : "",
+      item && item.enabled !== draft().enabled ? (draft().enabled ? "启用实例。" : "停用实例。") : "",
+      draft().overrideMode === "clear"
+        ? "清除已保存的请求覆盖配置。"
+        : draft().overrideMode === "replace"
+          ? "替换请求覆盖配置，后续请求将采用新的请求头和参数。"
+          : "",
+      draft().target !== initial.target ? "更改上游提供方。" : "",
+      "后续模型请求将使用 " + (draft().endpoint || "提供方默认地址") + "。",
+    ]
+      .filter(Boolean)
+      .join("\n")
   return (
     <Modal
       title={confirm() ? "确认连接设置" : item ? "编辑提供方" : "添加提供方"}
       width={560}
-      action={
-        confirm()
-          ? "确认保存"
-          : draft().key || draft().clear || draft().endpoint !== initial.endpoint
-            ? "下一步"
-            : item
-              ? "保存"
-              : "添加"
-      }
-      danger={confirm() && draft().clear}
+      action={confirm() ? "确认保存" : sensitive() ? "下一步" : item ? "保存" : "添加"}
+      danger={confirm() && (draft().clear || draft().overrideMode === "clear")}
       disabled={busy() || !!validation() || (!!item && JSON.stringify(draft()) === JSON.stringify(initial))}
       confirm={save}
       cancel={close}
@@ -184,6 +214,21 @@ export function ProviderForm(props: Props) {
         else={
           <Scroll class="shrink" style={{ maxHeight: Math.max(80, windowSize().height - 215) }}>
             <View class="gap-2.5 px-1">
+              <If when={!!presets.length && !item?.hiddenOrigin}>
+                <Text class="text-xs text-muted-foreground">提供方预设</Text>
+                <SelectField
+                  id="instance-preset"
+                  label="提供方预设"
+                  options={[{ value: "", label: "自定义" }, ...presets.map((p) => ({ value: p.id, label: p.label }))]}
+                  searchable
+                  disabled={busy()}
+                  value={presetId()}
+                  onChange={applyPreset}
+                />
+                <If when={!!preset()?.note}>
+                  <Text class="text-xs text-muted-foreground">{preset()?.note}</Text>
+                </If>
+              </If>
               <If when={!item}>
                 <Text class="text-xs text-muted-foreground">服务类型</Text>
                 <SelectField
@@ -192,7 +237,10 @@ export function ProviderForm(props: Props) {
                   options={kinds}
                   disabled={busy()}
                   value={draft().type}
-                  onChange={(type) => edit({ type, endpoint: "", key: "", responses: "" })}
+                  onChange={(type) => {
+                    presetId.set("")
+                    edit({ type, endpoint: "", key: "", responses: "" })
+                  }}
                 />
               </If>
               <Text class="text-xs text-muted-foreground">名称</Text>
@@ -213,8 +261,24 @@ export function ProviderForm(props: Props) {
                 class={settingsField}
                 value={draft().endpoint}
                 disabled={busy() || item?.hiddenOrigin}
-                onChange={(e) => edit({ endpoint: e.value })}
+                onChange={(e) => {
+                  presetId.set("")
+                  discovered.set([])
+                  info.set("")
+                  edit({ endpoint: e.value })
+                }}
               />
+              <If when={draft().type === "bodhi"}>
+                <Text class="text-xs text-muted-foreground">上游提供方</Text>
+                <SelectField
+                  id="instance-target"
+                  label="上游提供方"
+                  options={[none, ...kinds]}
+                  value={draft().target}
+                  disabled={busy()}
+                  onChange={(target) => edit({ target })}
+                />
+              </If>
               <Text class="text-xs text-muted-foreground">状态</Text>
               <SelectField
                 id="instance-state"
@@ -290,6 +354,22 @@ export function ProviderForm(props: Props) {
                 {(id, i) => (
                   <View class="flex-row items-center gap-2">
                     <Text class="flex-1 truncate text-sm text-foreground">{id()}</Text>
+                    <SelectField
+                      id={"instance-vision-" + i()}
+                      label={id() + " 视觉能力"}
+                      width={116}
+                      compact
+                      value={String(draft().supports[id()] ?? "unknown")}
+                      disabled={busy()}
+                      options={[
+                        { value: "unknown", label: "视觉未确认" },
+                        { value: "true", label: "支持视觉" },
+                        { value: "false", label: "不支持视觉" },
+                      ]}
+                      onChange={(v) =>
+                        edit({ supports: { ...draft().supports, [id()]: v === "unknown" ? null : v === "true" } })
+                      }
+                    />
                     <If when={item?.models.includes(id()) && savedConnection()}>
                       <Button
                         compact
@@ -350,6 +430,47 @@ export function ProviderForm(props: Props) {
                     </View>
                   )}
                 </Each>
+                <If when={item?.liteLLM !== undefined}>
+                  <Text class="text-xs text-muted-foreground">{text("provider_experiments_litellm")}</Text>
+                  <SelectField
+                    id="instance-litellm"
+                    label="LiteLLM"
+                    disabled={busy()}
+                    options={[
+                      { value: "on", label: "开启" },
+                      { value: "off", label: "关闭" },
+                    ]}
+                    value={draft().liteLLM ? "on" : "off"}
+                    onChange={(v) => edit({ liteLLM: v === "on" })}
+                  />
+                  <Text class="text-xs text-muted-foreground">{text("provider_experiments_litellm_hint")}</Text>
+                </If>
+                <Text class="text-xs text-muted-foreground">请求覆盖配置</Text>
+                <SelectField
+                  id="instance-overrides"
+                  label="请求覆盖配置"
+                  disabled={busy()}
+                  value={draft().overrideMode}
+                  options={[
+                    { value: "keep", label: item?.overridesConfigured ? "保留当前配置" : "不设置" },
+                    { value: "replace", label: "设置 JSON" },
+                    ...(item?.overridesConfigured ? [{ value: "clear", label: "清除" }] : []),
+                  ]}
+                  onChange={(overrideMode) => edit({ overrideMode, overrides: "" })}
+                />
+                <If when={draft().overrideMode === "replace"}>
+                  <Input
+                    testID="instance-overrides-json"
+                    masked
+                    accessibilityLabel="新的请求覆盖配置"
+                    value={draft().overrides}
+                    readonly={busy()}
+                    class={settingsField}
+                    placeholder='{"common":{…}}'
+                    onChange={(e) => edit({ overrides: e.value })}
+                  />
+                  <Text class="text-xs text-muted-foreground">将整体替换现有配置。凭据请使用环境变量引用。</Text>
+                </If>
                 <If when={draft().type === "openai"}>
                   <Text class="text-xs text-muted-foreground">仅使用 Responses API 的模型，每行一个</Text>
                   <Input

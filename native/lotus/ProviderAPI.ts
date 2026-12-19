@@ -59,7 +59,15 @@ export type Instance = {
   configured: boolean
   fields: Record<string, string | string[]>
   hiddenOrigin: boolean
+  visionSupport: Record<string, boolean | null>
+  liteLLM?: boolean
+  overridesConfigured: boolean
 }
+// Keep server-provided override values out of form state and rendered labels.
+// They are used only as the conditional base when that exact option is replaced.
+const originals = new WeakMap<Instance, Record<string, unknown>>()
+export const metadata = (instance: Instance | undefined, name: string) =>
+  instance ? (originals.get(instance)?.[name] ?? null) : null
 function instanceFields(cfg: Record<string, unknown>) {
   const fields: Instance["fields"] = {}
   for (const key of ["model", "fast_model", "vision_model", "reasoning_effort", "target_provider"]) {
@@ -160,14 +168,35 @@ export function parseSnapshot(raw: unknown): Snapshot {
             ].filter(Boolean)
           : cfg.runtime_models
       ensure(Array.isArray(ids) && ids.every((v) => typeof v === "string" && v.trim()))
-      return {
+      const caps = object(cfg.model_capabilities) ? cfg.model_capabilities : {}
+      const visionSupport = Object.fromEntries(
+        Object.entries(caps).flatMap(([model, entry]) => {
+          if (!object(entry)) return []
+          const supported = entry.supports_vision
+          return typeof supported === "boolean" || supported === null ? [[model, supported]] : []
+        }),
+      )
+      const liteLLM =
+        object(item.experiments) && typeof item.experiments.litellm_wire_types === "boolean"
+          ? item.experiments.litellm_wire_types
+          : undefined
+      const instance: Instance = {
         id: item.id,
         label: item.label,
         type: item.type,
         enabled: item.enabled,
         models: [...new Set(ids.map((v: string) => v.trim()))],
         ...instanceFields(cfg),
+        visionSupport,
+        liteLLM,
+        overridesConfigured: cfg.request_overrides != null,
       }
+      originals.set(instance, {
+        model_capabilities: cfg.model_capabilities,
+        litellm_wire_types: cfg.litellm_wire_types,
+        request_overrides: cfg.request_overrides,
+      })
+      return instance
     })
   ensure(new Set(instances.map((i) => i.id)).size === instances.length)
   return {
