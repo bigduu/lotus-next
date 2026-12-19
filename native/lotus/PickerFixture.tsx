@@ -1,4 +1,5 @@
-import { mount, signal, Text, View } from "nsh"
+import { host, mount, signal, Text, View } from "nsh"
+import { setLocale } from "nsh/i18n"
 import { ModelEffortPicker } from "./ModelEffortPicker"
 import type { OrdinaryEffort, PickerModelRef, PickerSelection } from "./modelEffort"
 import { installTheme } from "./theme"
@@ -45,5 +46,7 @@ function PickerFixture() {
   )
 }
 
+// Real AppKit uses the Mac's language preferences even with open({ locale }).
+if (typeof host.params.locale === "string") setLocale(host.params.locale)
 installTheme()
 mount(PickerFixture)
