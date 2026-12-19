@@ -1,5 +1,6 @@
 import { request, sessionURL, validRevision, type Connection } from "./BambooSession"
 import { attachment, readHistory, sensitive } from "./ConversationHistory"
+import { canResumeGoal, goalReview } from "./GoalReview"
 import { isRecord, type Goal } from "./messageProjection"
 import {
   readSessionLoopStatus,
@@ -386,23 +387,32 @@ export function sessionActions(target: Connection, active: () => boolean) {
     )
     check(continued(reply.status) || reply.status === "accepted" || reply.status === "queued")
   }
-  async function resumeGoal(current: Goal | undefined, birth?: string) {
-    check(
-      current?.enabled &&
-        current.config?.auto_continue_enabled === true &&
-        ["blocked", "budget_limited", "active"].includes(current.status) &&
-        JSON.stringify((await readHistory(target)).goal) === JSON.stringify(current),
-    )
-    await verify(birth, true)
+  async function readGoalReview(created: string, updatedAt?: string) {
+    return goalReview(sid, created, await call(path + "/orchestration"), updatedAt)
+  }
+  async function resumeGoal(current: Goal | undefined, birth?: string, created?: string) {
+    // A checkout or Ticket can change without a session metadata write.
+    // Read delivery first, then recheck the saved checkpoint and all session gates.
+    const complete = current?.status === "complete"
+    let needsReverification: boolean | undefined
+    if (complete) {
+      check(birth && created)
+      needsReverification = (await readGoalReview(created, current.updatedAt)).needsReverification
+    }
+    check(canResumeGoal(current, needsReverification))
+    check(JSON.stringify((await readHistory(target)).goal) === JSON.stringify(current))
+    const session = await verify(birth, true)
+    if (complete) check(session.created_at === created)
     const result = await call(path + "/goal/resume", "POST")
     check(
       isRecord(result) &&
         result.session_id === sid &&
         isRecord(result.goal_command) &&
-        result.goal_command.action === "resume" &&
+        (result.goal_command.action === "resume" || (complete && result.goal_command.action === "status")) &&
         result.goal_command.should_execute === false &&
         result.status === "accepted",
     )
+    return result.goal_command.action === "resume"
   }
   return {
     pending,
@@ -415,6 +425,7 @@ export function sessionActions(target: Connection, active: () => boolean) {
     loop,
     hasLoop,
     saveGoal,
+    readGoalReview,
     resumeGoal,
     configureGoal,
   }

@@ -29,6 +29,8 @@ export interface Goal {
   status: string
   enabled: boolean
   continuations: number
+  createdAt?: string
+  updatedAt?: string
   last?: string
 }
 interface HistoryWindow {

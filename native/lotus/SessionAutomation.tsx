@@ -1,9 +1,10 @@
-import { cleanup, signal, Text, View, effect, untracked } from "nsh"
+import { cleanup, computed, signal, Text, View, effect, untracked } from "nsh"
 import { Input } from "nsh/base"
 import { SelectField } from "./SelectField"
 import { Button, Modal } from "./ui"
 import type { ActionContext } from "./ConversationActions"
 import type { Goal } from "./messageProjection"
+import { canResumeGoal, type GoalReview } from "./GoalReview"
 import { validRevision } from "./BambooSession"
 import {
   parseSessionLoopCommand,
@@ -12,7 +13,7 @@ import {
 } from "../../src/services/chat/sessionLoop"
 
 type GoalCommand = "on" | "off" | "clear" | "set_prompt"
-type Dialog = GoalCommand | "status" | "goal" | "resume-goal" | "loop" | "stop" | "resume"
+type Dialog = GoalCommand | "status" | "goal" | "resume-goal" | "reverify-goal" | "loop" | "stop" | "resume"
 const labels: Record<Dialog, string> = {
   on: "启用自动目标",
   off: "暂停目标",
@@ -21,6 +22,7 @@ const labels: Record<Dialog, string> = {
   status: "循环状态",
   goal: "设置目标",
   "resume-goal": "继续执行目标",
+  "reverify-goal": "重新验证目标",
   loop: "创建循环",
   stop: "停止循环",
   resume: "恢复循环",
@@ -41,7 +43,8 @@ function goalLabel(g?: Goal) {
 export function SessionAutomation(props: { ctx: ActionContext }) {
   const { c, api, write, disabled, info, active, changed, refresh } = props.ctx
   const expanded = () => !c.automation
-  const goal = () => c.lines().goal
+  const goal = computed(() => c.lines().goal)
+  const created = computed(() => info()?.created)
   const locked = () => disabled() || c.running() || c.loading() || !!info()?.waiting || !info()?.canSend
   const sourceDraft = signal(""),
     visible = signal<Dialog | null>(null),
@@ -76,16 +79,36 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
     changed()
     untracked(() => void update())
   })
+  const review = signal<GoalReview | null>(null)
+  let reviewEpoch = 0
+  async function updateReview() {
+    const version = ++reviewEpoch
+    const identity = created()
+    review.set(null)
+    if (!identity || !active() || c.loading() || c.running()) return
+    const snapshot = await api.readGoalReview(identity, goal()?.updatedAt).catch(() => ({}))
+    if (active() && version === reviewEpoch && created() === identity) review.set(snapshot)
+  }
+  effect(() => {
+    changed()
+    goal()
+    created()
+    c.loading()
+    untracked(() => void updateReview())
+  })
+  const complete = () => goal()?.status === "complete"
+  const canResume = () => canResumeGoal(goal(), info()?.birth ? review()?.needsReverification : undefined)
+  const resumeDialog = () => (complete() ? "reverify-goal" : "resume-goal")
   let observedGoal: Goal | undefined, etag: string | null, observedLoop: SessionLoopStatus["loop"]
-  const canResume = () =>
-    goal()?.enabled &&
-    goal()?.config?.auto_continue_enabled === true &&
-    ["blocked", "budget_limited", "active"].includes(goal()?.status ?? "")
+  let observedCreated: string | undefined, observedBirth: string | undefined
   let pendingGoal: { id: string; text: string } | undefined
   const noExtras = () => !c.prompt?.() && !c.skillIds?.().length && !c.images?.items().length && !c.images?.loading()
   function open(dialog: Dialog, command = "") {
     sourceDraft.set(command)
     observedGoal = goal()
+    observedCreated = created()
+    observedBirth = info()?.birth
+    if (dialog === "goal" && complete()) void updateReview()
     autoAnswer.set(observedGoal?.config?.auto_answer_enabled === true)
     etag = info()?.etag ?? null
     observedLoop = loop()
@@ -104,6 +127,16 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
     }
     visible.set(dialog)
   }
+  async function resumeCommand(text: string) {
+    const checkpoint = goal()
+    if (complete() && !canResume()) await updateReview()
+    if (!active() || locked() || visible() || text !== c.draft() || !noExtras()) return
+    if (!canResume() || checkpoint !== goal()) {
+      c.notice.set("当前目标没有可恢复的检查点。")
+      return
+    }
+    open(resumeDialog(), text)
+  }
   effect(() => {
     const request = c.command?.()
     if (!request) return
@@ -114,11 +147,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
       if (/^\/goal(?:\s|$)/i.test(text)) {
         const arg = text.slice(5).trim().toLowerCase()
         if (arg === "resume") {
-          if (!canResume()) {
-            c.notice.set("当前目标没有可恢复的检查点。")
-            return
-          }
-          open("resume-goal", request.text)
+          void resumeCommand(request.text)
         } else if (!arg || arg === "status" || (!goal() && ["on", "enable", "enabled"].includes(arg)))
           open("goal", request.text)
         else {
@@ -168,6 +197,14 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
   const valid = () => {
     if (locked() || (sourceDraft() && (sourceDraft() !== c.draft() || !noExtras()))) return false
     switch (visible()) {
+      case "resume-goal":
+      case "reverify-goal":
+        return (
+          canResume() &&
+          observedBirth === info()?.birth &&
+          observedCreated === created() &&
+          JSON.stringify(observedGoal) === JSON.stringify(goal())
+        )
       case "goal":
         return validRevision(etag) && !!task().trim()
       case "loop":
@@ -210,8 +247,9 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
         if (!pendingGoal || pendingGoal.text !== text) pendingGoal = { text, id: crypto.randomUUID() }
         await api.configureGoal(observedGoal, dialog, "/goal " + text.trim().slice(5).trim(), pendingGoal.id, birth)
         pendingGoal = undefined
-      } else if (dialog === "resume-goal") {
-        await api.resumeGoal(observedGoal, birth)
+      } else if (dialog === "resume-goal" || dialog === "reverify-goal") {
+        const resumed = await api.resumeGoal(observedGoal, observedBirth, observedCreated)
+        if (active() && !resumed) c.notice.set("交付证据已更新，无需继续运行。")
       } else {
         if (JSON.stringify(observedLoop) !== JSON.stringify(await api.loop())) throw Error()
         const command: SessionLoopCommand =
@@ -252,8 +290,34 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
   cleanup(() => {
     if (c.automation?.() === controls) c.automation.set(null)
   })
+  function ReviewSummary() {
+    const guardian = () => review()?.guardian
+    return (
+      <>
+        <If when={complete() && goal()?.enabled && !!review()}>
+          <Text class="text-xs text-muted-foreground">
+            {review()?.needsReverification === true
+              ? "交付证据 · 需要重新验证"
+              : review()?.needsReverification === false
+                ? "交付证据 · 无需重新验证"
+                : "交付证据 · 暂无法核实"}
+          </Text>
+        </If>
+        <If when={!!guardian()}>
+          <Text class="text-xs text-muted-foreground">
+            {"Guardian 最近评审 · " +
+              (guardian()?.verdict === "approved" ? "通过" : "未通过") +
+              " · " +
+              guardian()?.findingCount +
+              " 个问题"}
+          </Text>
+        </If>
+      </>
+    )
+  }
   return (
     <View class="items-end gap-1">
+      <ReviewSummary />
       <View class="flex-row flex-wrap items-center justify-end gap-2">
         <If when={!!goal() || (expanded() && !locked() && validRevision(info()?.etag ?? null))}>
           <Button
@@ -266,10 +330,10 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
           <If when={canResume()}>
             <Button
               id="goal-resume"
-              label="继续执行目标"
+              label={labels[resumeDialog()]}
               compact
               disabled={locked()}
-              onPress={() => open("resume-goal")}
+              onPress={() => open(resumeDialog())}
             />
           </If>
         </If>
@@ -317,6 +381,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
             </Text>
           </If>
           <If when={visible() === "goal"}>
+            <ReviewSummary />
             <Text class="text-sm text-foreground">目标描述</Text>
             <Input
               testID="goal-text"
@@ -356,8 +421,14 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
               <Text class="text-sm text-muted-foreground">{goal()?.last}</Text>
             </If>
           </If>
-          <If when={visible() === "resume-goal"}>
-            <Text class="text-sm text-foreground">{"将按当前目标开始新的运行。\n" + (goal()?.objective ?? "")}</Text>
+          <If when={visible() === "resume-goal" || visible() === "reverify-goal"}>
+            <Text class="text-sm text-foreground">
+              {(visible() === "reverify-goal"
+                ? "上次目标评估已完成。将开始新的运行，重新验证交付证据，可能产生模型费用。"
+                : "将按当前目标开始新的运行。") +
+                "\n" +
+                (observedGoal?.objective ?? "")}
+            </Text>
           </If>
           <If when={visible() === "loop"}>
             <Input

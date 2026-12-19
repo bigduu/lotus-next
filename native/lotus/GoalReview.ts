@@ -1,0 +1,54 @@
+import { isRecord, type Goal } from "./messageProjection"
+
+export interface GoalReview {
+  needsReverification?: boolean
+  guardian?: { verdict: "approved" | "rejected"; findingCount: number }
+}
+
+// The orchestration response can contain private evidence and task details.
+// Project only the two independent summaries for this session lifetime.
+export function goalReview(sid: string, created: string, raw: unknown, updatedAt?: string): GoalReview {
+  if (!isRecord(raw) || raw.session_id !== sid || raw.created_at !== created || !Number.isFinite(Date.parse(created)))
+    throw Error("无法核对会话身份")
+  const result: GoalReview = {}
+  const delivery = raw.goal_delivery_v1
+  // A snapshot taken before this checkpoint cannot describe its current delivery.
+  if (
+    isRecord(delivery) &&
+    delivery.checkpoint_status === "complete" &&
+    updatedAt &&
+    typeof raw.observed_at === "string" &&
+    Date.parse(raw.observed_at) >= Date.parse(updatedAt)
+  ) {
+    const status = raw.delivery_status
+    if (
+      delivery.needs_reverification === true &&
+      (status === "completed_with_open_loops" || status === "awaiting_evidence")
+    )
+      result.needsReverification = true
+    if (delivery.needs_reverification === false && (status === "verified" || status === "untracked"))
+      result.needsReverification = false
+  }
+  const review = raw.guardian_review_v1
+  if (isRecord(review)) {
+    const verdict = review.last_verdict
+    const findingCount = review.last_finding_count
+    if (
+      (verdict === "approved" || verdict === "rejected") &&
+      typeof findingCount === "number" &&
+      Number.isSafeInteger(findingCount) &&
+      findingCount >= 0
+    )
+      result.guardian = { verdict, findingCount }
+  }
+  return result
+}
+
+export function canResumeGoal(goal: Goal | undefined, needsReverification?: boolean): goal is Goal {
+  return (
+    goal?.enabled === true &&
+    goal.config?.auto_continue_enabled === true &&
+    (["blocked", "budget_limited", "active"].includes(goal.status) ||
+      (goal.status === "complete" && needsReverification === true))
+  )
+}
