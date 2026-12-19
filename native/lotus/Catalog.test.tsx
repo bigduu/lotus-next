@@ -677,3 +677,53 @@ test("skill search indexes the explicit tools, license, and compatibility", asyn
   await app.press("id:catalog-card-0")
   await app.waitUntil(() => app.texts().some((t) => t.includes("许可  MIT")))
 })
+test("MCP JSON merge summarizes only public ids before submitting and verifies the returned inventory", async () => {
+  const network = routes()
+  const json = { mcpServers: { extra: { command: "fixture", disabled: true, env: { TOKEN: "never-render" } } } }
+  let added = false
+  network[mcp] = () => ({
+    body: {
+      servers: added
+        ? [
+            server(false),
+            {
+              ...server(false),
+              id: "extra",
+              name: "Extra",
+              config: { transport: { type: "stdio", command: "fixture", args: [], env: { TOKEN: "***" } } },
+            },
+          ]
+        : [server(false)],
+    },
+  })
+  network["POST " + mcp + "/import"] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({ mode: "merge", ...json })
+    added = true
+    return { body: { mode: "merge", added: 1, updated: 0, removed: 0, server_ids: ["extra"] } }
+  }
+  const app = await start(network)
+  await app.press("id:catalog-import")
+  await app.type("id:catalog-field-json", JSON.stringify(json))
+  await app.press("id:confirm")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(added).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:Extra")
+})
+test("MCP replacement will not erase servers that appeared after review", async () => {
+  const network = routes()
+  let changed = false
+  network[mcp] = () => ({
+    body: { servers: changed ? [server(false), { ...server(false), id: "later" }] : [server(false)] },
+  })
+  const app = await start(network)
+  await app.press("id:catalog-import")
+  await app.press("id:catalog-field-mode")
+  await app.press("text:完全替换现有服务")
+  await app.type("id:catalog-field-json", JSON.stringify({ mcpServers: { extra: { command: "fixture" } } }))
+  await app.press("id:confirm")
+  changed = true
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-action-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})

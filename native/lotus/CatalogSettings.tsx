@@ -1,3 +1,4 @@
+import { mcpImport } from "./CatalogMcpImport"
 import { ProjectMemories } from "./CatalogMemories"
 import { SettingError, unconfirmed } from "./ProviderAPI"
 import { OfficialControls } from "./CatalogOfficial"
@@ -361,6 +362,15 @@ export function CatalogSettings(props: CatalogProps) {
         </Text>
         <If when={Boolean(page()) && !editing() && canAdd() && !rename()}>
           <Button compact id="catalog-add" variant="primary" label={addTitle()} disabled={busy()} onPress={startEdit} />
+        </If>
+        <If when={!!page() && props.tab === "mcp"}>
+          <Button
+            compact
+            id="catalog-import"
+            label="导入 JSON"
+            disabled={busy()}
+            onPress={() => command.set(mcpImport(context()))}
+          />
         </If>
         <If when={!!page() && ["mcp", "plugins", "schedules"].includes(props.tab)}>
           <Button
