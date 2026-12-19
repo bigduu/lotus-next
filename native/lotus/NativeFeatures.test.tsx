@@ -231,6 +231,72 @@ test("a missing Bamboo browser service cannot start a local fallback or silently
   expect(app.requests().filter((r) => r.url.startsWith(endpoint)).length).toBe(1)
   expect(app.shows("id:browser-surface")).toBe(false)
 })
+for (const [width, height] of [
+  [400, 732],
+  [1000, 720],
+]) {
+  test(`browser fits a ${width}x${height} viewport above the input row and maps clicks to the host`, async () => {
+    const endpoint = api + "browser/sessions/one"
+    const tab = { tab_id: "main", active: true, title: "测试页面", url: "https://example.test/" }
+    const page = {
+      body: {
+        title: tab.title,
+        url: tab.url,
+        active_tab_id: tab.tab_id,
+        tabs: [tab],
+        page_epoch: 3,
+        frame_seq: 1,
+        viewport: { width, height },
+        profile_mode: "clean",
+        storage_shared: false,
+      },
+    }
+    const app = await opened({
+      ["PUT " + endpoint]: page,
+      [endpoint]: page,
+      [endpoint + "/frame?after=0&wait_ms=1500"]: {
+        headers: {
+          "content-type": "image/jpeg",
+          "X-Viewport-Width": String(width),
+          "X-Viewport-Height": String(height),
+          "X-Frame-Seq": "1",
+          "X-Page-Epoch": "3",
+          "X-Tab-Id": tab.tab_id,
+        },
+        // NSH's network stub sends text or JSON. Layout reads the viewport headers.
+        body: "frame",
+      },
+      [endpoint + "/frame?after=1&wait_ms=1500"]: { status: 204 },
+      ["POST " + endpoint + "/input"]: page,
+    })
+    await app.press("id:more-chat")
+    await app.press("id:chat-menu-browser")
+    await app.press("id:browser-clean")
+    await app.waitUntil(() => app.enabled("id:browser-enter"))
+    const surface = app.layout("id:browser-surface")!
+    const enter = app.layout("id:browser-enter")!
+    for (const frame of [surface, enter]) {
+      expect(frame.hidden || frame.clipped).toBe(false)
+      expect(frame.width > 0 && frame.height > 0 && frame.x >= 0 && frame.y >= 0).toBe(true)
+      expect(frame.x + frame.width <= 1180 && frame.y + frame.height <= 812).toBe(true)
+    }
+    expect(surface.y + surface.height <= enter.y).toBe(true)
+    expect(Math.abs(surface.width / surface.height - width / height) < 0.005).toBe(true)
+    const x = Math.round(surface.width * 0.73)
+    const y = Math.round(surface.height * 0.39)
+    await app.press("id:browser-surface", { position: { x, y } })
+    const clicks = () => app.requests().filter((r) => r.url === endpoint + "/input" && r.method === "POST")
+    await app.waitUntil(() => clicks().length > 0)
+    expect(clicks().map((r) => JSON.parse(r.body!))).toEqual([
+      {
+        kind: "click",
+        x: Math.floor((x * width) / surface.width),
+        y: Math.floor((y * height) / surface.height),
+        expected_epoch: 3,
+      },
+    ])
+  })
+}
 test("web prompts retain the full default until edited and distinguish an explicit empty answer", async () => {
   const endpoint = api + "browser/sessions/one"
   const prompt = {

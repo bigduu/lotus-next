@@ -1057,3 +1057,166 @@ test("current-user Supervisor access has no attach controls and only reads ident
   await app.waitFor("text:你 · 绑定记录")
   expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
 })
+
+const boardEndpoint = work + "project-board"
+const planningBoard = {
+  ...page,
+  project_board_planning_v1: true,
+  data: {
+    ...page.data,
+    rows: [
+      {
+        ticket: { ...ticket, priority: "high", expected_completion_at: "2025-01-01T00:00:00Z" },
+        stage: "todo",
+      },
+    ],
+  },
+}
+
+async function openBoard(width = 1180, failNext = false) {
+  let reads = 0
+  const app = await start(
+    {
+      ...sprintRoutes,
+      ["POST " + boardEndpoint]: () => (failNext && reads++ > 0 ? { status: 503 } : { body: planningBoard }),
+    },
+    width,
+  )
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  const queries = () =>
+    app
+      .requests()
+      .filter((r) => r.url === boardEndpoint)
+      .map((r) => JSON.parse(r.body!))
+  async function change(id: string, option?: string) {
+    const before = queries().length
+    await app.waitUntil(() => app.shows("id:" + id) && app.enabled("id:" + id))
+    await app.press("id:" + id)
+    if (option) {
+      await app.waitFor("role:option[" + option + "]")
+      await app.press("role:option[" + option + "]")
+    }
+    await app.waitUntil(() => queries().length > before && app.enabled("id:work-refresh"))
+    expect(queries().length).toBe(before + 1)
+    return queries().at(-1)
+  }
+  return { app, queries, change }
+}
+
+test("project board and list share one snapshot and keep local search", async () => {
+  const { app, queries } = await openBoard()
+  for (const lane of ["todo", "doing", "testing", "done"]) expect(app.count("id:work-lane-" + lane)).toBe(1)
+  expect(app.count("id:overdue-ticket")).toBe(1)
+  await app.type("id:work-search", "弹窗")
+  await app.press("id:work-list")
+  await app.waitUntil(() => !app.count("id:work-lane-todo"))
+  expect(app.count("id:ticket-ticket")).toBe(1)
+  expect(app.value("id:work-search")).toBe("弹窗")
+  expect(app.count("id:overdue-ticket")).toBe(1)
+  await app.press("id:work-board")
+  await app.waitFor("id:work-lane-todo")
+  await app.type("id:work-search", "未匹配")
+  await app.waitUntil(() => !app.count("id:ticket-ticket"))
+  expect(queries().length).toBe(1)
+})
+
+test("project board controls and first ticket fit a compact window", async () => {
+  const { app } = await openBoard(510)
+  for (const id of ["work-list", "work-search", "work-state", "ticket-ticket"]) {
+    const frame = app.layout("id:" + id)!
+    expect(frame.width > 0 && frame.x >= 0 && frame.x + frame.width <= 510).toBe(true)
+  }
+  await app.press("id:work-list")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-back")
+})
+
+test("project board planning requests compose server filters and reset to the first page", async () => {
+  const { queries, change } = await openBoard()
+  const initialQuery = queries()[0]
+  expect(initialQuery.include_cancelled).toBe(false)
+  expect(initialQuery.cursor).toBe(null)
+  expect(initialQuery.fixed_commit).toBe(null)
+  expect(await change("work-order", "优先级从高到低")).toEqual({ ...initialQuery, order: "priority" })
+  const combined = { ...initialQuery, order: "priority", priority: "high" }
+  expect(await change("work-priority", "高")).toEqual(combined)
+  const overdue = await change("work-deadline", "已逾期")
+  expect(overdue).toEqual({ ...combined, overdue_as_of: new Date(overdue.overdue_as_of).toISOString() })
+  expect(await change("work-cancelled")).toEqual({ ...overdue, include_cancelled: true })
+  const refreshed = await change("work-refresh")
+  expect(Date.parse(refreshed.overdue_as_of) > Date.parse(overdue.overdue_as_of)).toBe(true)
+  expect(refreshed).toEqual({ ...combined, include_cancelled: true, overdue_as_of: refreshed.overdue_as_of })
+  expect(await change("work-reset")).toEqual(initialQuery)
+})
+
+test("project board sends the selected Sprint ID and replaces it when choosing backlog", async () => {
+  const { app, change } = await openBoard()
+  const sprint = await change("work-scope", "交互 · 进行中")
+  expect(sprint.sprint_filter).toEqual({ kind: "sprint", sprint_id: activeSprint.id })
+  const backlog = await change("work-scope", "待规划工单")
+  expect(backlog.sprint_filter).toEqual({ kind: "backlog" })
+  expect(app.requests().some((r) => r.url === work + "sprints/command")).toBe(false)
+})
+
+test("project board hides the previous snapshot when a new query fails", async () => {
+  const { app } = await openBoard(1180, true)
+  await app.press("id:work-cancelled")
+  await app.waitFor("id:work-error")
+  expect(app.count("id:ticket-ticket")).toBe(0)
+  expect(app.count("id:work-more")).toBe(0)
+})
+for (const status of [401, 403, 404])
+  test("board handles optional Sprint inventory status " + status + " before showing private tickets", async () => {
+    const app = await start({
+      ...boardRoutes,
+      ["POST " + work + "sprints/list"]: { status, body: { error: "sample server failure" } },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    if (status === 404) {
+      await app.waitFor("id:ticket-ticket")
+      expect(app.enabled("id:work-scope")).toBe(false)
+    } else {
+      await app.waitFor("id:work-error")
+      expect(app.count("id:ticket-ticket")).toBe(0)
+      expect(app.count("id:work-sprints")).toBe(0)
+    }
+    expect(app.texts().join("").includes("sample server failure")).toBe(false)
+  })
+test("Sprint detail access loss clears the previously loaded board and actions", async () => {
+  const app = await start({ ...sprintRoutes, ["POST " + work + "sprints/inspect"]: { status: 403, delay: 1300 } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-open-s1")
+  await app.press("id:sprint-open-s1")
+  expect(app.enabled("id:work-sprints")).toBe(false)
+  expect(app.enabled("id:work-refresh")).toBe(false)
+  await app.waitFor("id:work-error")
+  expect(app.count("id:sprint-create")).toBe(0)
+  expect(app.count("id:ticket-ticket")).toBe(0)
+  expect(app.count("id:work-sprints")).toBe(0)
+})
+
+for (const status of [403, 404])
+  test("optional session probe distinguishes lost access from a missing binding " + status, async () => {
+    const app = await start({ ...boardRoutes, [base + "sessions/root-1"]: { status } })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    await app.waitFor("id:ticket-ticket")
+    await app.press("id:ticket-ticket")
+    if (status === 403) {
+      await app.waitFor("id:work-error")
+      expect(app.count("text:执行记录")).toBe(0)
+      expect(app.count("id:work-pause")).toBe(0)
+      expect(app.count("id:work-sprints")).toBe(0)
+    } else {
+      await app.waitFor("id:work-pause")
+      expect(app.count("id:work-error")).toBe(0)
+    }
+    expect(app.requests().some((r) => r.url === base + "sessions/root-1")).toBe(true)
+    expect(app.count("id:work-bind")).toBe(0)
+  })
