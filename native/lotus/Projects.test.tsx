@@ -536,3 +536,111 @@ test("unsettled submission effects cannot be accepted or rejected", async () => 
   expect(app.count("id:work-accept")).toBe(0)
   expect(app.count("id:work-reject")).toBe(0)
 })
+const activeSprint = {
+  id: "s1",
+  project_id: "p1",
+  revision: 2,
+  definition: { name: "交互", goal: "原生弹窗", starts_at: null, ends_at: null },
+  status: "active",
+  created_seq: 1,
+  updated_seq: 3,
+  member_count: 1,
+  closure_counts: null,
+}
+const sprintRoutes = {
+  ...boardRoutes,
+  ["POST " + work + "sprints/list"]: { body: { ...envelope, data: [activeSprint] } },
+  ["POST " + work + "sprints/inspect"]: {
+    body: {
+      ...envelope,
+      data: {
+        sprint: { ...activeSprint, history: [], closure: null, members: ["ticket"] },
+        current_members: { ticket: { ...ticket, paused: false, accepted: false } },
+        current_counts: { total: 1, unfinished: 1, cancelled: 0, accepted: 0, pending_acceptance: 0, blocked: 0 },
+      },
+    },
+  },
+}
+test("Sprint creation validates UTC dates and confirms a canonical single-shot receipt", async () => {
+  const app = await start({
+    ...sprintRoutes,
+    ["POST " + work + "sprints/command"]: (r) => {
+      const body = JSON.parse(r.body!)
+      return {
+        body: {
+          operation: {
+            operation_id: body.operation_id,
+            committed_seq: 5,
+            principal: "user:owner",
+            request_hash: "hash",
+            ids: { sprint: body.sprint_id },
+            canonical_request: JSON.stringify(["sprint", body]),
+          },
+          closure: null,
+        },
+      }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-create")
+  await app.press("id:sprint-create")
+  await app.type("id:sprint-name", "第二轮")
+  await app.type("id:sprint-goal", "验收")
+  await app.type("id:sprint-date-start", "2026-05-01T09:0")
+  expect(app.enabled("id:confirm")).toBe(false)
+  await app.type("id:sprint-date-start", "0")
+  await app.press("id:confirm")
+  await app.waitFor("text:Sprint 已提交，请刷新查看结果。")
+  const writes = app.requests().filter((r) => r.url === work + "sprints/command")
+  expect(writes.length).toBe(1)
+  const body = JSON.parse(writes[0].body!)
+  expect(body.action).toEqual({
+    op: "create",
+    definition: { name: "第二轮", goal: "验收", starts_at: Date.UTC(2026, 4, 1, 9) / 1000, ends_at: null },
+  })
+  expect(body.expected_seq).toBe(4)
+  expect(body.expected_epoch).toBe(2)
+  expect(body.binding).toEqual(scope.binding)
+})
+test("Sprint closure requires a destination per unfinished ticket and rejects a changed scope", async () => {
+  let reads = 0
+  const app = await start({
+    ...sprintRoutes,
+    [work + "scope"]: () => ({
+      body: reads++ === 0 ? scope : { ...scope, binding: { ...scope.binding, binding_revision: 2 } },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-open-s1")
+  await app.press("id:sprint-open-s1")
+  await app.waitFor("id:sprint-close")
+  await app.press("id:sprint-close")
+  expect(app.enabled("id:confirm")).toBe(false)
+  await app.press("id:sprint-move-ticket")
+  await app.press("role:option[待办池]")
+  await app.press("id:confirm")
+  await app.waitFor("id:work-error")
+  expect(app.requests().some((r) => r.url === work + "sprints/command")).toBe(false)
+  const read = app.requests().find((r) => r.url === work + "sprints/inspect")
+  expect(JSON.parse(read!.body!).fixed_commit).toBe(stamp.commit)
+})
+test("Sprint list rejects another commit even from the same project", async () => {
+  const app = await start({
+    ...sprintRoutes,
+    ["POST " + work + "sprints/list"]: {
+      body: { ...envelope, snapshot: { ...stamp, commit: "unrelated" }, data: [activeSprint] },
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:work-sprints")
+  await app.press("id:work-sprints")
+  await app.waitFor("id:sprint-error")
+  expect(app.count("id:sprint-create")).toBe(0)
+})

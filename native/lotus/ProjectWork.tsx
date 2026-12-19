@@ -1,3 +1,4 @@
+import { ProjectSprints } from "./ProjectSprints"
 import { approval, reviewable, type RequestDecision } from "./ProjectReview"
 import { Text, View, signal, computed, cleanup, untracked } from "nsh"
 import { Input } from "nsh/base"
@@ -105,6 +106,8 @@ export function ProjectWork(props: Props) {
     draft = signal(""),
     plan = signal<RunPlan | null>(null),
     section = signal("")
+  let sprintCommit = 0
+  const sprintMode = signal(false)
   const response = signal<RequestDecision | null>(null)
   const replyLabel = () =>
     response()?.reply === "approve" ? "批准本次操作" : response()?.reply === "deny" ? "拒绝本次操作" : "答复问题"
@@ -180,6 +183,10 @@ export function ProjectWork(props: Props) {
     }
     const next = await service.read(more && page() ? page()! : undefined)
     if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
+    if (next.snapshot.seq < sprintCommit) {
+      if (alive) message.set("Sprint 已提交，请刷新查看结果。")
+      return
+    }
     if (alive) page.set(next)
   }
   // Mounting may happen while the owning page is finishing a manifest load.
@@ -275,6 +282,15 @@ export function ProjectWork(props: Props) {
               page()!.data.counts.blocked
             : "项目工单"}
         </Text>
+        <If when={!!page() && !selected()}>
+          <Button
+            id="work-sprints"
+            compact
+            label={sprintMode() ? "返回工单" : "Sprint"}
+            disabled={disabled()}
+            onPress={() => sprintMode.set(!sprintMode())}
+          />
+        </If>
         <Button id="work-refresh" compact label="刷新" onPress={() => void run(() => load())} disabled={disabled()} />
       </View>
       <If when={busy()}>
@@ -416,7 +432,26 @@ export function ProjectWork(props: Props) {
           </View>
         </If>
       </If>
-      <If when={!!page() && !selected()}>
+      <If when={!!page() && !selected() && sprintMode()}>
+        <ProjectSprints
+          api={api}
+          scope={scope()!}
+          board={page()!}
+          project={p}
+          disabled={disabled()}
+          write={(work) =>
+            void run(async () => {
+              const committed = await work()
+              sprintCommit = committed
+              if (!alive) return
+              await load()
+              if (alive && page())
+                message.set(page()!.snapshot.seq >= committed ? "Sprint 已更新" : "Sprint 已提交，请刷新查看结果。")
+            }, true)
+          }
+        />
+      </If>
+      <If when={!!page() && !selected() && !sprintMode()}>
         <View class="flex-row items-center gap-2">
           <View class="min-w-0 flex-1">
             <Input
