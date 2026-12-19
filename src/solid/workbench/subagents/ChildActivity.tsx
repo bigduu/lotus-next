@@ -1,6 +1,6 @@
 import { Dynamic } from "@solidjs/web"
 import { createMemo, createSignal, For, Show, untrack } from "solid-js"
-import { ChevronDown } from "@lucide/solid"
+import { ChevronDown, ChevronRight } from "@lucide/solid"
 import { cn } from "@/lib/utils"
 import type { PublicActorSnapshotNode } from "@services/chat/actorSnapshot"
 import type { ActorTreeNode } from "@services/chat/actorTreeView"
@@ -32,12 +32,12 @@ function ToolRow(props: { call: ChildToolCall; running: boolean }) {
     return text(props.running ? "running_1f0eb99b" : "unconfirmed_c098e854")
   }
   return (
-    <details class="group border-b border-border/50 last:border-0" data-child-tool={props.call.status === "running" && !props.running ? "unconfirmed" : props.call.status}>
+    <details class="border-b border-border/60 last:border-0" data-child-tool={props.call.status === "running" && !props.running ? "unconfirmed" : props.call.status}>
       <summary class="flex cursor-pointer list-none items-center gap-2 rounded px-1 py-1.5 ring-inset focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Dynamic component={tool().icon} class="size-3.5 shrink-0" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">{props.call.label === "Tool" ? text("tool_5ca6730d") : tool().label}</span>
         <span class={cn("shrink-0", props.call.status === "failed" ? "text-destructive" : "text-muted-foreground")}>{status()}</span>
-        <ChevronDown class="size-3 shrink-0 group-open:rotate-180" aria-hidden="true" />
+        <ChevronRight class="file-disclosure size-3 shrink-0" aria-hidden="true" />
       </summary>
       <div class="flex gap-2 px-6 pb-2 text-muted-foreground">
         <code>{props.call.label}</code>
@@ -87,7 +87,7 @@ export function ChildActivityStrip(props: ActivityProps & { streaming: boolean }
         </button>
       </div>
       <Show when={expanded()}>
-        <div data-child-tool-list="" class="h-[min(8rem,22dvh)] overflow-auto overscroll-contain pb-2">
+        <div data-child-tool-list="" style={{ height: "min(8rem, 22dvh)" }} class="overflow-auto overscroll-contain pb-2">
           <Show when={calls().length > 0} fallback={<p class="px-1 py-3 text-muted-foreground">{text("child_no_activity")}</p>}>
             <For each={calls()} keyed={call => call.id}>{call => <ToolRow call={call()} running={running()} />}</For>
           </Show>

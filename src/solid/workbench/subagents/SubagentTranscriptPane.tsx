@@ -1,6 +1,7 @@
-import { createEffect, createMemo, Match, Show, Switch, untrack } from "solid-js"
+import { createEffect, createMemo, createSignal, Match, Show, Switch, untrack } from "solid-js"
 import { ChevronDown, LoaderCircle, RefreshCw } from "@lucide/solid"
 
+import { activityScope } from "@services/chat/childActivity"
 import { messageOccurrenceKey } from "@shared/types/chatMessages"
 
 import { MessageBody } from "../../chat/MessageBody"
@@ -26,7 +27,13 @@ export function SubagentTranscriptPane(props: SubagentTranscriptPaneProps) {
   const transcript = createSubagentTranscript(() => props.sessionId)
   const anchor = untrack(() => props.readingAnchor)
   const sticky = createStickyHistoryFollow(!anchor)
-  const streaming = createMemo(() => transcript.streaming)
+  // The transcript survives successive activations of the same Child.
+  // A retained answer must not mark its successor as already responding.
+  const scope = createMemo(() => props.node ? activityScope(props.node) : null)
+  const [answerScope, setAnswerScope] = createSignal<string | null>(null)
+  const messageId = createMemo(() => transcript.streamingMessageId)
+  createEffect(messageId, id => { setAnswerScope(id === null ? null : scope()) })
+  const streaming = () => answerScope() !== null && answerScope() === scope()
   const entries = createMemo(() => transcript.messages
     .filter((message) => message.role !== "system")
     .map((message) => ({ key: messageOccurrenceKey(message), message })))

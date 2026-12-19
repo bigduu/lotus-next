@@ -58,7 +58,7 @@ export function createActorSnapshot(
   let snapshotRef: ActorSubtreeSnapshot | null = null
   // Keep the latest unresolved Actor observation tied to its subscription,
   // even when another Child is selected. A tree snapshot cannot repair replay.
-  let workerGap: { reason: ActorSnapshotGapReason; actorId: string } | null = null
+  let workerGap: { reason: ActorSnapshotGapReason; actorId: string; reread: boolean } | null = null
   /** undefined means no tree gap; null means the old Root has no proof cursor. */
   let requiredTreeCursor: string | null | undefined = undefined
   let lastCountHint: { rootId: string | null; count: number | null } = { rootId: null, count: null }
@@ -68,6 +68,7 @@ export function createActorSnapshot(
     if (!current.rootId || !current.active) return
     const id = current.rootId
     const version = ++generation
+    const observedGap = workerGap
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null }
     request?.abort()
     const controller = new AbortController()
@@ -85,6 +86,9 @@ export function createActorSnapshot(
         return
       }
       snapshotRef = snapshot
+      // A read started after this gap confirms current lifecycle only. A
+      // newer gap during the request still needs its own covering read.
+      if (observedGap && observedGap === workerGap) observedGap.reread = true
       retryAttempts = 0
       if (requiredTreeCursor !== undefined &&
         actorTreeCursorCovers(snapshot.stream_cursor, requiredTreeCursor)) {
@@ -250,7 +254,7 @@ export function createActorSnapshot(
     let live = true
     const markGap = (reason: ActorSnapshotGapReason) => {
       if (!live || scope().rootId !== rootId || scope().interestedActorId !== interestedActorId || !scope().active) return
-      workerGap = { reason, actorId: interestedActorId }
+      workerGap = { reason, actorId: interestedActorId, reread: false }
       setState((previous) => previous.rootId === rootId ? {
         ...previous, gapReason: reason, gapActorId: interestedActorId,
       } : previous)
@@ -306,5 +310,12 @@ export function createActorSnapshot(
     const { snapshot, loading, error, gapReason } = visible()
     return Boolean(active() && snapshot && snapshot === snapshotRef && !error && !gapReason && (!loading || previous))
   })
-  return { state: visible, authorizedActor, refresh, showRefresh, motionReady }
+  // The replay warning stays visible even when a subsequent snapshot
+  // establishes current status. Never override unproven tree continuity.
+  const statusReady = createMemo<boolean>(previous => {
+    const { snapshot, loading, error, gapActorId } = visible()
+    return motionReady() || Boolean(active() && snapshot && snapshot === snapshotRef && !error &&
+      gapActorId && workerGap?.reread && requiredTreeCursor === undefined && (!loading || previous))
+  })
+  return { state: visible, authorizedActor, refresh, showRefresh, motionReady, statusReady }
 }

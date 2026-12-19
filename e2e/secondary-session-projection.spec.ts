@@ -374,12 +374,21 @@ test("selected child activity stays compact through tool bursts and terminal sta
   update([started])
   await expect(list.locator("[data-child-tool=completed]")).toHaveCount(1)
   await expect(list.locator("[data-child-tool]")).toHaveCount(1)
+  // A late visible replay may still be present when the actor advances.
+  send({ ch: "message." + childId, seq: 1, event: { type: "snapshot", version: 1, history_committed: false,
+    messages: [{ id: "earlier", content: "Earlier activation", created_at: at }] } })
+  await expect(panel.getByText("Earlier activation")).toBeVisible()
   const previous = node.activation!
   current.snapshot_id = "as1-" + "c".repeat(64)
   node.logical_state = "active"
   node.revision.actor_directory_revision = 4
   node.activation = { activation_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", attempt: 2, status: "reserved" }
-  send({ ch: actor, seq: 2, control: { type: "actor_snapshot_required", reason: "initial", cursor: 2 } })
+  send({ ch: actor, seq: 2, event: {
+    type: "actor_changed", actor_id: childId, root_actor_id: rootId, parent_actor_id: rootId,
+    activation_id: node.activation.activation_id, attempt: 2, event_id: "ae1-" + "b".repeat(64), class: "lifecycle",
+  } })
+  const gap = panel.locator(`[data-actor-gap-origin="${childId}"]`)
+  await expect(gap).toBeVisible()
   await expect(status).toHaveText("排队中")
   await expect.poll(() => sent("subscribe")).toBe(3)
   await expect(list.locator("[data-child-tool]")).toHaveCount(0)
@@ -388,6 +397,42 @@ test("selected child activity stays compact through tool bursts and terminal sta
   update([failed])
   await expect(list.locator("[data-child-tool=failed]")).toHaveCount(1)
   await expect(list.locator("[data-child-tool=completed]")).toHaveCount(0)
+
+  node.activation.status = "running"
+  node.revision.actor_directory_revision = 5
+  current.snapshot_id = "as1-" + "9".repeat(64)
+  send({ ch: actor, seq: 3, control: { type: "actor_snapshot_required", reason: "initial", cursor: 3 } })
+  await expect(status).toHaveText("运行中 · 等待输出")
+  send({ ch: "message." + childId, seq: 2, event: { type: "started", version: 2, message_id: "second", created_at: at } })
+  send({ ch: "message." + childId, seq: 3, event: { type: "delta", version: 3, message_id: "second", offset: 0, content: "New response", created_at: at } })
+  await expect(status).toHaveText("运行中 · 正在回答…")
+
+  // Replay for the previous Child remains unproven, even after a fresh
+  // authorized tree establishes another Child's lifecycle.
+  const nested = current.nodes[2]
+  nested.activation = { activation_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", attempt: 1, status: "running" }
+  nested.logical_state = "active"
+  nested.revision.actor_directory_revision = 1
+  current.snapshot_id = "as1-" + "d".repeat(64)
+  await panel.getByRole("button", { name: "切换子代理", exact: true }).click()
+  await page.getByRole("option", { name: /Nested writer/ }).click()
+  await expect.poll(() => sent("subscribe", "actor." + nestedId)).toBe(1)
+  const refresh = (seq: number) => send({ ch: "actor." + nestedId, seq,
+    control: { type: "actor_snapshot_required", reason: "initial", cursor: seq } })
+  refresh(1)
+  await expect.poll(() => sent("subscribe", "activity." + nestedId)).toBe(1)
+  send({ ch: "activity." + nestedId, seq: 1, event: { type: "child_activity", actor_id: nestedId,
+    root_actor_id: rootId, parent_actor_id: childId, activation_id: nested.activation.activation_id,
+    attempt: 1, truncated: false, calls: [call(90, "Read")] } })
+  await expect(status).toHaveText("运行中 · 读取文件")
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  nested.logical_state = "cold"
+  nested.activation.status = "succeeded"
+  nested.revision.actor_directory_revision = 2
+  current.snapshot_id = "as1-" + "e".repeat(64)
+  refresh(2)
+  await expect(status).toHaveText("已完成")
+  await expect(gap).toBeVisible()
   expect(observation.pageErrors).toEqual([])
 })
 
@@ -433,5 +478,14 @@ test("activity updates preserve child reading position and release interests whe
   await expect(strip.locator("[data-child-tool]")).toHaveCount(0)
   await expect(transcript.locator("[data-history-entry-key=" + JSON.stringify(anchor[0]) + "]")).toBeInViewport()
   expect(projected).toEqual([childId, childId])
+  update(1)
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(1)
+  await socket.close({ code: 1012, reason: "fixture Child reconnect" })
+  await expect.poll(() => count("subscribe")).toBe(3)
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(0)
+  update(1)
+  await expect(strip.locator("[data-child-tool]")).toHaveCount(1)
+  expect(observation.webSocketUrls).toHaveLength(2)
   expect(observation.pageErrors).toEqual([])
 })

@@ -31,7 +31,7 @@ export interface SubagentTranscript {
   loading: boolean
   error: string | null
   truncated: boolean
-  streaming: boolean
+  streamingMessageId: string | null
   retry: () => void
 }
 
@@ -159,8 +159,10 @@ export function createSubagentTranscript(currentSessionId: Accessor<string | nul
     get loading() { return visible().loading },
     get error() { return visible().error },
     get truncated() { return visible().truncated },
-    get streaming() {
-      return visible().transcript.terminal === null && visible().transcript.live.some((message) => message.content.length > 0)
+    get streamingMessageId() {
+      const { terminal, live } = visible().transcript
+      const last = live.at(-1)
+      return terminal === null && last?.content.length ? last.id : null
     },
     retry: () => retryCurrent(),
   }

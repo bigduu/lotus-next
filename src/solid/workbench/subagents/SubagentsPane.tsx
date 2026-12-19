@@ -97,7 +97,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
   const locale = createUiLocale()
   const interestedActor = () => props.selection.view === "messages" && props.selection.childId !== props.rootId
     ? props.selection.childId : null
-  const { state, authorizedActor, refresh, showRefresh, motionReady } = createActorSnapshot(
+  const { state, authorizedActor, refresh, showRefresh, motionReady, statusReady } = createActorSnapshot(
     () => props.rootId, () => props.active, interestedActor, () => props.descendantCount,
   )
   const snapshot = createMemo(() => state().snapshot)
@@ -222,7 +222,7 @@ export function SubagentsPane(props: SubagentsPaneProps) {
             child={child()!}
             node={snapshot()?.nodes.find(item => item.actor_id === actorId)}
             expandedChildren={props.expandedChildren}
-            unconfirmed={!motionReady()}
+            unconfirmed={!statusReady()}
             readingAnchor={props.readingAnchors.get(actorId)}
             onReadingAnchor={(anchor) => {
               if (anchor) props.readingAnchors.set(actorId, anchor)
