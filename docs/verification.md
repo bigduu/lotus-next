@@ -15,6 +15,38 @@ npm run test:e2e:built
 [Feature CI](../.github/workflows/ci.yml) retains browser reports and per-shard
 results. [Artifact manifest](../scripts/artifact-manifest.mjs) · [Bundle budget](../scripts/bundle-budget.mjs)
 
+## What the architecture check covers
+
+Run `npm run architecture:check` to catch accidental changes in reviewed web
+code. The [checker](../scripts/check-architecture.mjs) inspects selected source
+and root files, compares per-file counts of operations such as WebSocket
+construction against the expected inventory and checks startup order.
+A pass means those rules found no violations in the files read.
+It assumes reviewers trust the build, dependencies and module layout. When
+aliases, build hooks, symlinks or competing file, index and package names
+change, verify which modules the production build actually loads.
+
+For notification channels, keep the [editor](../src/solid/settings/notifications/ChannelsSection.tsx)
+on the [dedicated service](../src/services/notification/notificationChannelsApi.ts).
+The [fixtures](../scripts/check-architecture.test.mjs) check imports and direct
+`apiClient` calls. They accept `get` and `putOnce` on
+`bamboo/config/notifications` and `post` on `notifications/test`. They reject
+whole-config calls and unresolved routes in that service. The
+[browser tests](../e2e/notification-channels.spec.ts) also watch for requests
+to `/api/v1/bamboo/config` during the flows they exercise.
+
+Static rules cannot confine arbitrary JavaScript. Values can travel through
+objects, descriptors or reflection, and a frame may expose another window
+with browser APIs such as Beacon. Running untrusted code would require an
+isolated runtime that restricts network and host access, with authorization
+enforced by the host.
+
+Extend a rule only for a concrete regression. Open a separate, focused issue
+with a failing example and a nearby legitimate use that must still pass.
+Keep ordinary uses of clipboard, browser metadata, local names, stream
+descriptors and timers working. Avoid trying to model every way JavaScript
+can reach a browser API.
+
 ## Code renderer payload
 
 For a separate measurement, run the isolated session fixture on desktop and
