@@ -640,6 +640,16 @@ export function createConversation(auxiliary = false) {
   async function send() {
     if (busy() || connecting() || running() || routingStale()) return
     const input = draft().trim()
+    if (!selected() && /^\/goal(?:\s|$)/i.test(input)) {
+      if (images.loading() || images.items().length || skillIds().length || prompt()) {
+        notice.set("运行命令前请移除图片、技能或提示词")
+        return
+      }
+      if (/^(?:status|off|disable|disabled|clear|reset|resume|on|enable|enabled)?$/i.test(input.slice(5).trim())) {
+        notice.set("请先打开会话，或在 /goal 后输入目标")
+        return
+      }
+    }
     if (
       base() &&
       /^\/(compact$|workflow$|side(?:\s|$)|loop(?:\s|$)|goal(?:\s|$))/i.test(input) &&

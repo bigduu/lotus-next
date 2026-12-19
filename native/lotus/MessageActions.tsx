@@ -219,7 +219,7 @@ export function MessageActions(props: { chat: InteractiveConversation; row: Tran
             testID={"message-actions-" + props.row.id}
             accessibilityLabel="消息操作"
             tooltip={hint("消息操作", menu())}
-            class="size-6 items-center justify-center rounded-lg opacity-50 hover:bg-accent hover:opacity-100 focus:opacity-100"
+            class="size-6 items-center justify-center rounded-lg opacity-0 hover:bg-accent hover:opacity-100 focus:opacity-100"
           >
             <Icon name="more" size={14} />
           </View>

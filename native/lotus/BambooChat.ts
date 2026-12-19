@@ -20,6 +20,10 @@ export interface SessionItem {
   workspace_path?: string | null
   pinned?: boolean
   is_running?: boolean
+  last_activity_at?: string
+  updated_at?: string
+  last_run_status?: string
+  has_pending_question?: boolean
   thinking_mode?: string
 }
 export interface SendOptions {
@@ -120,7 +124,7 @@ export async function submit(
     typeof receipt.session_id !== "string" ||
     !receipt.session_id ||
     (session && receipt.session_id !== session) ||
-    (receipt.message_id != null && (typeof receipt.message_id !== "string" || !receipt.message_id)) ||
+    (receipt.message_id != null && receipt.message_id !== id) ||
     !["started", "already_running", "completed", "accepted", "queued", "start_failed"].includes(receipt.status)
   ) {
     throw new Error("无法确认消息归属")

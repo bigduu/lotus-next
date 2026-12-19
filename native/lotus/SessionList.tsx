@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh"
 import { Icon, IconButton } from "./Icons"
-import { hint, Menu, Modal } from "./ui"
+import { Menu, Modal } from "./ui"
 import { text as tr } from "./preferences"
 import type { Conversation } from "./conversation"
 import { SessionRow } from "./SessionMenu"
@@ -65,7 +65,13 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
   const owner = () => c.owner?.() === true && !!c.base()
   const query = () => props.query.trim().toLowerCase()
   const projectAvailable = computed(() => owner() && c.list().some((s: Listed) => !!s.project_id))
-  const tabs = computed<Tab[]>(() => (projectAvailable() ? ["recent", "pin", "project"] : ["recent", "pin"]))
+  const tabs = computed<Tab[]>(() =>
+    projectAvailable()
+      ? c.list().some((item) => item.pinned) || mode() === "pin"
+        ? ["recent", "pin", "project"]
+        : ["recent", "project"]
+      : ["recent", "pin"],
+  )
   const tab = () => (mode() === "project" && !projectAvailable() ? "recent" : mode())
   const tabName = (v: Tab) => (v === "project" ? "项目" : v === "pin" ? tr("pin_173f88d2") : tr("recent_997a5e6e"))
   const items = computed(() => {
@@ -82,6 +88,17 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
             .includes(search),
       ) as Listed[]
   })
+  const section = () => {
+    if (
+      tab() === "recent" &&
+      items().length &&
+      items().every(
+        (s) => new Date(s.last_activity_at || s.updated_at || "").toDateString() === new Date().toDateString(),
+      )
+    )
+      return "今天"
+    return tabName(tab()) + "会话"
+  }
   const entries = computed<Entry[]>(() =>
     tab() === "project" ? grouped(items(), groups(), folds(), query()) : items().map((item) => ({ type: "row", item })),
   )
@@ -282,10 +299,32 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
               )}
             </Each>
           </View>
-          <IconButton id="toggle-list" label="展开或收起会话" icon="list" onPress={() => expanded.set(!expanded())} />
+          <If
+            when={c.list().some((item) => !!member(c.base(), item))}
+            else={
+              <IconButton
+                id="toggle-list"
+                label="展开或收起会话"
+                icon="list"
+                onPress={() => expanded.set(!expanded())}
+              />
+            }
+          >
+            <IconButton
+              id="select-sessions"
+              label="多选会话"
+              icon="list"
+              disabled={busy()}
+              onPress={() => {
+                expanded.set(true)
+                result.set("")
+                selection.set({ base: c.base(), targets: [] })
+              }}
+            />
+          </If>
         </If>
       </View>
-      <Scroll class="mt-3.5 min-h-0 flex-1 px-2">
+      <Scroll class="mt-2 min-h-0 flex-1 px-2">
         <View class="h-7 flex-row items-center gap-1 px-2">
           <View
             class="h-full min-w-0 flex-1 flex-row items-center"
@@ -296,28 +335,8 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
             onPress={() => expanded.set(!expanded())}
           >
             <Icon name={expanded() ? "down" : "next"} size={12} />
-            <Text class="text-xs text-muted-foreground">{tabName(tab()) + "会话"}</Text>
+            <Text class="text-xs text-muted-foreground">{section()}</Text>
           </View>
-          <If when={!selection() && c.list().some((item) => !!member(c.base(), item))}>
-            <View
-              testID="select-sessions"
-              role="button"
-              accessible
-              focusable
-              accessibilityLabel="多选会话"
-              tooltip={hint("多选会话")}
-              class="h-6 flex-row items-center gap-1 rounded-lg px-1 hover:bg-accent"
-              disabled={busy()}
-              onPress={() => {
-                expanded.set(true)
-                result.set("")
-                selection.set({ base: c.base(), targets: [] })
-              }}
-            >
-              <Icon name="check" size={12} />
-              <Text class="text-xs text-muted-foreground">多选</Text>
-            </View>
-          </If>
         </View>
         <If when={!!result()}>
           <Text class="p-2 text-xs text-muted-foreground">{result()}</Text>

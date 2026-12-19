@@ -191,7 +191,10 @@ function timeLabel(iso?: string) {
   const value = new Date(iso)
   if (!Number.isFinite(value.getTime())) return ""
   const age = Date.now() - value.getTime()
-  return age >= 0 && age < 60000 ? "刚刚" : value.toLocaleString()
+  if (age >= 0 && age < 60000) return "刚刚"
+  if (age >= 0 && age < 3600000) return Math.floor(age / 60000) + "分钟前"
+  if (age >= 0 && age < 86400000) return Math.floor(age / 3600000) + "小时前"
+  return value.toLocaleString()
 }
 export type InteractiveConversation = Conversation & {
   images?: {

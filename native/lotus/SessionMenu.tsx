@@ -121,7 +121,23 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
               }}
               class="h-full min-w-0 flex-1 flex-row items-center gap-2"
             >
-              <Icon name={props.session.pinned ? "pin" : "chat"} size={14} />
+              <Icon
+                name={
+                  props.session.pinned
+                    ? "pin"
+                    : props.session.has_pending_question
+                      ? "help"
+                      : props.session.is_running
+                        ? "bolt"
+                        : props.session.last_run_status === "error"
+                          ? "alert"
+                          : "chat"
+                }
+                size={14}
+                color={
+                  props.session.last_run_status === "error" && !props.session.pinned ? token("destructive") : undefined
+                }
+              />
               <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{title()}</Text>
             </View>
             <Menu
@@ -138,7 +154,11 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                   accessible
                   accessibilityLabel="会话操作"
                   disabled={locked()}
-                  class="size-6 items-center justify-center rounded-md hover:bg-card"
+                  class={
+                    active() || open()
+                      ? "size-6 items-center justify-center rounded-md hover:bg-card"
+                      : "size-6 items-center justify-center rounded-md opacity-0 hover:opacity-100 focus:opacity-100"
+                  }
                   tooltip={hint("会话操作", open())}
                 >
                   <Icon name="more" />

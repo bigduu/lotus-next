@@ -1,3 +1,5 @@
+import { reviewProposal } from "./WorkflowPanel"
+import { browserFrame, webAddress } from "./BrowserPanel"
 import { test, open, expect, type OpenOptions } from "nsh/test"
 import { boundId, operationId, settledEpoch } from "./RootMode"
 
@@ -315,4 +317,193 @@ test("closing and reopening split retains a separate draft and inspector for the
   await app.press("id:close-split")
   await app.waitUntil(() => !app.shows("id:second-pane"))
   expect(app.value("id:message-input")).toBe("只在主会话")
+})
+
+test("a goal control cannot create a session or consume a photo draft", async () => {
+  const app = await opened({}, [], "")
+  await app.type("id:message-input", "/goal off")
+  await app.press("id:send")
+  await app.waitFor("text:请先打开会话，或在 /goal 后输入目标")
+  await app.clear("id:message-input")
+  await app.type("id:message-input", "/goal Describe this")
+  await app.paste("id:message-input", { files: ["./fixtures/icon.png"] })
+  await app.waitFor("id:photo-0")
+  await app.press("id:send")
+  await app.waitFor("text:运行命令前请移除图片、技能或提示词")
+  expect(app.shows("id:photo-0")).toBe(true)
+  expect(app.requests().some((r) => r.url === api + "chat")).toBe(false)
+})
+test("a mismatched message id preserves the exact draft and the idempotency key", async () => {
+  const app = await opened(
+    { ["POST " + api + "chat"]: { body: { session_id: "one", message_id: "other", status: "started" } } },
+    [],
+    "",
+  )
+  await app.type("id:message-input", "one draft")
+  await app.press("id:send")
+  await app.waitFor("text:无法确认消息归属")
+  expect(app.value("id:message-input")).toBe("one draft")
+  await app.press("id:send")
+  await app.waitUntil(() => app.requests().filter((r) => r.url === api + "chat").length === 2)
+  const writes = app.requests().filter((r) => r.url === api + "chat")
+  expect(JSON.parse(writes[0].body!).message_id).toBe(JSON.parse(writes[1].body!).message_id)
+})
+test("password login verifies the returned cookie and drops the credential and all drafts on disconnect", async () => {
+  const network = stub(),
+    bootstrap = api + "bootstrap"
+  network[bootstrap] = (r) => {
+    const auth = new Headers(r.headers).get("cookie") === "bamboo_access_verified=opaque"
+    return {
+      body: {
+        schema_version: 1,
+        api: { canonical_base_path: "/api/v1" },
+        server: { product: "bamboo" },
+        auth: {
+          policy: "credential_required",
+          password_enabled: true,
+          device_auth_enabled: false,
+          verify_path: "/api/v1/bamboo/access/verify",
+          request_state: auth ? "authenticated" : "required",
+        },
+      },
+    }
+  }
+  network["POST " + api + "bamboo/access/verify"] = {
+    headers: { "Set-Cookie": "bamboo_access_verified=opaque; Path=/; HttpOnly" },
+    body: { success: true },
+  }
+  const app = await open("./App.tsx", { platform: "macos", width: 1180, height: 812, network })
+  await app.press("id:open-connection")
+  await app.clear("id:backend-url")
+  await app.type("id:backend-url", base)
+  await app.type("id:auth-value", "test-password")
+  await app.press("id:connect")
+  await app.waitUntil(() => app.enabled("id:permission"))
+  const req = app.requests().find((r) => r.url === api + "sessions?kind=root&limit=60&offset=0")
+  expect(new Headers(req?.headers).get("cookie")).toBe("bamboo_access_verified=opaque")
+  expect(app.texts().join("").includes("test-password")).toBe(false)
+  await app.type("id:message-input", "private draft")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-split")
+  await app.waitFor("id:second-pane")
+  await app.waitUntil(() => app.enabled("id:second-inspector"))
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-settings")
+  await app.type("id:settings-search", "system")
+  await app.press("id:tab-system")
+  await app.waitFor("id:disconnect")
+  await app.press("id:disconnect")
+  await app.press("id:confirm")
+  await app.waitUntil(() => !app.shows("id:disconnect"))
+  await app.press("id:settings-back")
+  await app.waitFor("id:open-connection")
+  expect(app.shows("id:second-pane")).toBe(false)
+  expect(app.value("id:message-input")).toBe("")
+})
+test("remote authentication rejects a noncanonical verify endpoint before sending a secret", async () => {
+  const host = "https://demo.example"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    network: {
+      [host + "/api/v1/bootstrap"]: {
+        body: {
+          schema_version: 1,
+          api: { canonical_base_path: "/api/v1" },
+          server: { product: "bamboo" },
+          auth: {
+            policy: "credential_required",
+            password_enabled: true,
+            device_auth_enabled: false,
+            verify_path: "/other",
+            request_state: "required",
+          },
+        },
+      },
+    },
+  })
+  await app.press("id:open-connection")
+  await app.press("id:connection-mode")
+  await app.press("role:option[远程 HTTPS]")
+  await app.clear("id:backend-url")
+  await app.type("id:backend-url", host)
+  await app.type("id:auth-value", "test-only")
+  await app.press("id:connect")
+  await app.waitFor("text:该服务未启用密码验证")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("reject browser frames from stale tabs or page epochs, and invalid addresses", async () => {
+  const state = {
+    page_epoch: 3,
+    active_tab_id: "main",
+    title: "",
+    url: "https://example.test",
+    viewport: { width: 320, height: 240 },
+    frame_seq: 6,
+    can_go_back: false,
+    can_go_forward: false,
+  }
+  const frame = (epoch = "3", tab = "main", seq = "6") =>
+    new Response(new Uint8Array([255, 216, 255, 217]), {
+      headers: {
+        "X-Viewport-Width": "320",
+        "X-Viewport-Height": "240",
+        "X-Frame-Seq": seq,
+        "X-Page-Epoch": epoch,
+        "X-Tab-Id": tab,
+        "content-type": "image/jpeg",
+      },
+    })
+  for (const response of [frame("2"), frame("3", "other"), frame("3", "main", "4")]) {
+    let failed = false
+    try {
+      await browserFrame(response, state, 4)
+    } catch {
+      failed = true
+    }
+    expect(failed).toBe(true)
+  }
+  expect((await browserFrame(frame(), state, 4))?.seq).toBe(6)
+  for (const target of ["file:///tmp/demo", "https://name@test.example"]) {
+    let failed = false
+    try {
+      webAddress(target)
+    } catch {
+      failed = true
+    }
+    expect(failed).toBe(true)
+  }
+})
+test("workflow confirmation discloses arguments, removed steps and budget differences", () => {
+  const step = { id: "verify", type: "tool", tool: "shell" }
+  const review = reviewProposal({
+    decision: "draft",
+    project_id: "project",
+    description: "new",
+    definition: { id: "demo", revision: 2, budget: 22, steps: [{ ...step, args: { task: "new target" } }] },
+    base: {
+      definition: {
+        id: "demo",
+        revision: 1,
+        budget: 11,
+        steps: [
+          { ...step, args: { task: "old target" } },
+          { id: "cleanup", type: "tool" },
+        ],
+      },
+      description: "old",
+      content_digest: "prev",
+      skill_digest: "skill",
+    },
+  })
+  for (const key of [
+    "修改步骤  verify",
+    "删除步骤  cleanup",
+    "old target",
+    "new target",
+    '"budget": 11',
+    '"budget": 22',
+  ])
+    expect(review.includes(key)).toBe(true)
 })
