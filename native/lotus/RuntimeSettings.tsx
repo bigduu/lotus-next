@@ -1,6 +1,9 @@
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
 import { SettingError } from "./ProviderAPI"
 import { advancedCommands } from "./RuntimeAdvanced"
+import type { Conversation } from "./conversation"
+import { CurrentSession } from "./RuntimeMaintenance"
+import { ProjectScan } from "./RuntimeScan"
 import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
@@ -9,6 +12,7 @@ import type { Values } from "./CatalogActions"
 import { RuntimeImport } from "./RuntimeImport"
 import { settingsCard, settingsField } from "./settingsStyle"
 import {
+  appInfo,
   Clipboard,
   Notifications,
   cleanup,
@@ -28,6 +32,7 @@ import { contextConfirmed, runtimeService, strategies, type Line, type Snapshot 
 import { focusRing } from "./theme"
 
 interface Props {
+  chat?: Conversation
   advanced?: boolean
   onSessionsChanged?: (ids?: string[]) => Promise<void>
   tab: string
@@ -174,6 +179,10 @@ function Remote(props: Props) {
     custom = signal<{ days: number; end: string } | null>(null),
     inspected = signal("")
   const snapshot = signal<Snapshot>({ rows: [] })
+  function maintenanceWriting(value: boolean) {
+    busy.set(value)
+    props.onWriting?.(value)
+  }
   const currentStrategy = () => snapshot().effectiveStrategy ?? snapshot().context?.strategy ?? "retrieval_window"
   const filter = signal(""),
     query = signal(""),
@@ -444,6 +453,17 @@ function Remote(props: Props) {
             )}
           </Each>
         </View>
+        <If
+          when={
+            typeof snapshot().advanced?.features.ticket_mutation === "boolean" &&
+            typeof snapshot().advanced?.features.ticket_dispatch === "boolean"
+          }
+        >
+          <ProjectScan base={base} disabled={busy()} writing={maintenanceWriting} />
+        </If>
+        <If when={!!props.chat}>
+          <CurrentSession chat={props.chat!} base={base} disabled={busy()} writing={maintenanceWriting} />
+        </If>
         <RuntimeAccess
           base={base}
           disabled={busy()}
@@ -786,6 +806,7 @@ function Remote(props: Props) {
 }
 
 export function RuntimeSettings(props: Props) {
+  const app = appInfo()
   return (
     <View class="gap-4">
       <If when={props.tab === "notifications"}>
@@ -798,7 +819,12 @@ export function RuntimeSettings(props: Props) {
             {(platform.os === "macos" ? "macOS" : platform.os) +
               " " +
               platform.version +
-              "   ·   Lotus Native   ·   " +
+              "   ·   " +
+              (app.name ?? "Lotus Native") +
+              (app.version ? " v" + app.version : "") +
+              (app.build == null ? "" : " (" + app.build + ")") +
+              (app.development ? " · 开发版" : "") +
+              "   ·   " +
               windowSize().width +
               " × " +
               windowSize().height}
@@ -819,6 +845,7 @@ export function RuntimeSettings(props: Props) {
         >
           {() => (
             <Remote
+              chat={props.chat}
               base={props.base}
               tab={props.tab}
               advanced={props.advanced}

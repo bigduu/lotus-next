@@ -468,6 +468,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                   </If>
                   <If when={runtime.includes(current())}>
                     <RuntimeSettings
+                      chat={c}
                       advanced={advanced()}
                       onSessionsChanged={async (ids) => {
                         const origin = c.base()
