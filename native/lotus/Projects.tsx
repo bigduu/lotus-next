@@ -1,3 +1,5 @@
+import { resourceCount, projectText, type ProjectMessage } from "./locales/project"
+import { supervisorLabels } from "./SupervisorLabels"
 import { Button, Card, Icon, IconButton, SelectField, TextField } from "../lotus-kit"
 import { ProjectSections } from "./ProjectSections"
 import { SupervisorDirectory } from "./SupervisorDirectory"
@@ -9,7 +11,7 @@ import { ProjectWork } from "./ProjectWork"
 import {
   hostPath,
   projectClient,
-  projectError,
+  projectErrorKey,
   ensure,
   type ProjectSummary,
   type ProjectManifest,
@@ -36,20 +38,62 @@ interface ProjectHost {
   list(): { id: string; project_id?: string | null; title?: string; created_at?: string }[]
 }
 const tabs = [
-  { value: "sessions", label: "会话" },
-  { value: "work", label: "工单" },
-  { value: "sections", label: "分组" },
-  { value: "folders", label: "工作区" },
-  { value: "trees", label: "工作树" },
-  { value: "resources", label: "资源" },
+  {
+    value: "sessions",
+    get label() {
+      return text("sessions_c980de33")
+    },
+  },
+  {
+    value: "work",
+    get label() {
+      return text("project_work_title")
+    },
+  },
+  {
+    value: "sections",
+    get label() {
+      return text("org_plan_group")
+    },
+  },
+  {
+    value: "folders",
+    get label() {
+      return text("workflow_picker_source_workspace")
+    },
+  },
+  {
+    value: "trees",
+    get label() {
+      return projectText("tree")
+    },
+  },
+  {
+    value: "resources",
+    get label() {
+      return projectText("resources")
+    },
+  },
 ]
 const resources: Record<string, string> = {
-  settings: "设置",
-  skills: "技能",
-  commands: "命令",
-  memory: "记忆",
-  artifacts: "产物",
-  state: "状态",
+  get settings() {
+    return text("settings_df3d58c7")
+  },
+  get skills() {
+    return text("skills_99aea2f9")
+  },
+  get commands() {
+    return text("command_928f87d4")
+  },
+  get memory() {
+    return text("settings_group_tasks")
+  },
+  get artifacts() {
+    return projectText("artifacts")
+  },
+  get state() {
+    return text("status_6320b4a8")
+  },
 }
 const muted = "text-sm text-muted-foreground"
 export function Projects(props: { chat: ProjectHost }) {
@@ -80,7 +124,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
     dialog = signal<ProjectPrompt | null>(null)
   const filter = signal(""),
     busy = signal(false),
-    error = signal(""),
+    error = signal<ProjectMessage>(""),
     notice = signal(""),
     epoch = signal(0),
     admitted = signal(false)
@@ -94,7 +138,10 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
     ),
   )
   const options = computed(() =>
-    projects().map((p) => ({ value: p.id, label: p.name + (p.status === "archived" ? " · 已归档" : "") })),
+    projects().map((p) => ({
+      value: p.id,
+      label: p.name + (p.status === "archived" ? " · " + supervisorLabels.archived : ""),
+    })),
   )
   const reset = () => {
     notice.set("")
@@ -115,7 +162,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
           projects.set([])
           project.set(null)
         }
-        error.set(projectError(e, write))
+        error.set(projectErrorKey(e, write))
       }
     } finally {
       if (alive) busy.set(false)
@@ -184,11 +231,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
       if (!trees.repositories.some((r) => !r.error && hostPath(r.path)) || !trees.default_root) {
         tab.set("trees")
         inventory.set(trees)
-        notice.set(
-          !trees.default_root
-            ? "请先设置工作树根目录，或选择现有工作树。"
-            : "没有可用的源仓库，请检查项目的 Git 目录。",
-        )
+        notice.set(!trees.default_root ? projectText("setRoot") : projectText("noRepo"))
         return
       }
       dialog.set({
@@ -217,8 +260,8 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   const data = signal<Awaited<ReturnType<ProjectClient["resources"]>> | null>(null)
   const ownerTab = () => admitted() && id() === "@supervisor"
   const categoryOptions = computed(() => [
-    { value: "", label: "全部分类" },
-    { value: "none", label: "未分类" },
+    { value: "", label: projectText("allCategories") },
+    { value: "none", label: text("project_category_none") },
     ...categories().map((t) => ({ value: "#" + t.name, label: t.name + " (" + t.session_count + ")" })),
   ])
   const shown = computed(() =>
@@ -291,13 +334,19 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
             : "h-12 flex-row items-center gap-2 border-b border-border px-3"
         }
       >
-        <IconButton id="projects-back" label="返回会话" icon="arrowLeft" onPress={back} disabled={sessionBusy()} />
+        <IconButton
+          id="projects-back"
+          label={projectText("backChat")}
+          icon="arrowLeft"
+          onPress={back}
+          disabled={sessionBusy()}
+        />
         <Text class="min-w-0 flex-1 text-base font-semibold text-foreground">{text("project_79f326be")}</Text>
         <If when={admitted()}>
           <Button
             id="project-workspace"
             compact
-            label="独立工作区"
+            label={projectText("standalone")}
             disabled={sessionBusy()}
             onPress={() => dialog.set({ type: "workspace", path: !c.selected() ? c.workspacePath() : "" })}
           />
@@ -312,7 +361,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
         </If>
         <IconButton
           id="project-refresh"
-          label="刷新项目"
+          label={projectText("refreshProjects")}
           icon="refresh"
           disabled={sessionBusy() || !base}
           onPress={() => void refresh()}
@@ -323,8 +372,8 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
           <View class="w-[244px] gap-3 border-r border-border bg-sidebar px-3 py-4">
             <TextField
               testID="project-query"
-              accessibilityLabel="搜索项目"
-              placeholder="搜索项目或路径"
+              accessibilityLabel={text("picker_search_projects")}
+              placeholder={projectText("searchPaths")}
               value={filter()}
               onChange={(e) => filter.set(e.value)}
             />
@@ -350,7 +399,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                 {(state) => (
                   <If when={filtered().some((p) => p.status === state())}>
                     <Text class="px-3 py-2 text-xs text-muted-foreground">
-                      {state() === "active" ? "项目" : "已归档"}
+                      {state() === "active" ? text("project_79f326be") : supervisorLabels.archived}
                     </Text>
                     <Each of={filtered().filter((p) => p.status === state())} key={(p) => p.id}>
                       {(p) => (
@@ -383,7 +432,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                 )}
               </Each>
               <If when={!!filter() && !filtered().length}>
-                <Text class="p-3 text-xs text-muted-foreground">无匹配项目</Text>
+                <Text class="p-3 text-xs text-muted-foreground">{projectText("noProjectMatch")}</Text>
               </If>
             </Scroll>
           </View>
@@ -395,7 +444,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                 searchable
                 compact
                 id="project-picker"
-                label="项目"
+                label={text("project_79f326be")}
                 options={[{ value: "@supervisor", label: "Supervisor" }, ...options()]}
                 value={id()}
                 onChange={(v) => void changeProject(v)}
@@ -407,26 +456,26 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
             <View class={desktop() ? "mx-auto w-full max-w-[976px] gap-4 p-7" : "gap-3 p-3"}>
               <If when={!!error()}>
                 <Text testID="project-error" class="text-sm text-destructive">
-                  {error()}
+                  {projectText(error())}
                 </Text>
               </If>
               <If when={!!notice()}>
                 <Text class={muted}>{notice()}</Text>
               </If>
               <If when={busy()}>
-                <Text class={muted}>正在加载…</Text>
+                <Text class={muted}>{projectText("loading")}</Text>
               </If>
               <If when={!base || (admitted() && !id())}>
-                <Text class={muted}>{base ? "还没有项目，选择「新建项目」开始。" : "请先连接 Bamboo。"}</Text>
+                <Text class={muted}>{base ? projectText("noProjects") : projectText("connectFirst")}</Text>
               </If>
               <If when={ownerTab()}>
                 <View class="gap-3">
                   <Text class="text-2xl font-semibold text-foreground">Supervisor</Text>
                   <Card>
-                    <Text class={muted}>在专属会话中协调跨项目工作。首次打开会创建 Supervisor 会话。</Text>
+                    <Text class={muted}>{projectText("supervisorHint")}</Text>
                     <Button
                       id="supervisor-open"
-                      label="打开 Supervisor 会话"
+                      label={projectText("openSupervisor")}
                       variant="primary"
                       disabled={sessionBusy()}
                       onPress={() => manager()}
@@ -458,7 +507,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                       <IconButton
                         id="project-edit"
                         icon="edit"
-                        label="编辑项目"
+                        label={text("edit_project_577feeef")}
                         disabled={sessionBusy()}
                         onPress={() => dialog.set({ type: "edit", project: project()! })}
                       />
@@ -466,12 +515,12 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     <Button
                       id="project-archive"
                       compact
-                      label={active() ? "归档" : "恢复"}
+                      label={active() ? text("archive_5292ab1a") : text("restore_e0534b8a")}
                       disabled={sessionBusy()}
                       onPress={() => dialog.set({ type: active() ? "archive" : "unarchive", project: project()! })}
                     />
                   </View>
-                  <Text class={muted}>{project()?.project_path || "尚未配置主目录"}</Text>
+                  <Text class={muted}>{project()?.project_path || projectText("noPrimary")}</Text>
                   <If when={!!project()?.description}>
                     <Text class={muted}>{project()?.description}</Text>
                   </If>
@@ -479,7 +528,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     <View class="mt-1 flex-row flex-wrap gap-2">
                       <Button
                         id="project-chat"
-                        label={project()?.new_chat_worktree ? "新建工作树会话" : text("new_session_58e21b87")}
+                        label={project()?.new_chat_worktree ? projectText("newTreeChat") : text("new_session_58e21b87")}
                         variant="primary"
                         disabled={sessionBusy() || !canDraft()}
                         onPress={() =>
@@ -488,7 +537,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                       />
                       <Button
                         id="project-manager"
-                        label="项目经理"
+                        label={text("project_manager_chat")}
                         disabled={sessionBusy()}
                         onPress={() => manager(project()!)}
                       />
@@ -548,8 +597,8 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     <View class={desktop() ? "min-w-0 flex-1" : ""}>
                       <TextField
                         testID="project-session-search"
-                        accessibilityLabel="搜索已加载会话"
-                        placeholder="搜索已加载会话"
+                        accessibilityLabel={projectText("searchSessions")}
+                        placeholder={projectText("searchSessions")}
                         value={query()}
                         onChange={(e) => query.set(e.value)}
                       />
@@ -557,7 +606,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     <If when={!!categories().length}>
                       <SelectField
                         id="project-category"
-                        label="会话分类"
+                        label={text("project_category")}
                         value={category()}
                         options={categoryOptions()}
                         width={desktop() ? 165 : undefined}
@@ -579,7 +628,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                           role="button"
                           focusable
                           accessible
-                          accessibilityLabel={s().title || "未命名会话"}
+                          accessibilityLabel={s().title || projectText("unnamed")}
                           disabled={sessionBusy()}
                           onPress={() => open(s())}
                           class="flex-row items-center gap-3 rounded-xl px-3 py-3 hover:bg-accent focus:bg-accent"
@@ -587,7 +636,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                           <Icon name="chat" />
                           <View class="min-w-0 flex-1 gap-1">
                             <Text class="truncate text-sm font-medium text-foreground">
-                              {s().title || "未命名会话"}
+                              {s().title || projectText("unnamed")}
                             </Text>
                             <Text class="truncate text-xs text-muted-foreground">
                               {[s().category, s().workspace_path || project()?.project_path]
@@ -596,7 +645,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                             </Text>
                           </View>
                           <If when={s().is_running}>
-                            <Text class="text-xs text-muted-foreground">运行中</Text>
+                            <Text class="text-xs text-muted-foreground">{text("workflow_run_status_running")}</Text>
                           </If>
                           <Icon name="next" size={14} />
                         </View>
@@ -604,13 +653,13 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     </Each>
                     <If when={!busy() && !error() && !shown().length}>
                       <Text class="p-4 text-sm text-muted-foreground">
-                        {query() ? "未找到匹配的会话" : "暂无项目会话"}
+                        {query() ? projectText("noSessionMatch") : projectText("noSessions")}
                       </Text>
                     </If>
                     <If when={offset() < recent().total}>
                       <Button
                         id="project-sessions-more"
-                        label="加载更多"
+                        label={text("project_work_more")}
                         disabled={sessionBusy()}
                         onPress={() => void task(() => fetchSessions(api, id(), true))}
                       />
@@ -620,12 +669,14 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                 <If when={tab() === "folders"}>
                   <Card>
                     <View class="flex-row items-center gap-2">
-                      <Text class="flex-1 text-base font-medium text-foreground">项目工作区</Text>
+                      <Text class="flex-1 text-base font-medium text-foreground">
+                        {projectText("projectWorkspaces")}
+                      </Text>
                       <If when={active()}>
                         <Button
                           id="project-bind"
                           compact
-                          label="绑定目录"
+                          label={text("attach_directory_66c84cb7")}
                           disabled={sessionBusy()}
                           onPress={() => dialog.set({ type: "bind", project: project()! })}
                         />
@@ -633,21 +684,23 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     </View>
                     <Each
                       of={[
-                        ...(project()?.project_path ? [{ path: project()!.project_path!, label: "主目录" }] : []),
+                        ...(project()?.project_path
+                          ? [{ path: project()!.project_path!, label: text("worktrees_folder_home") }]
+                          : []),
                         ...(project()?.workspace_bindings ?? []),
                       ]}
                       key={(w) => w.path}
                     >
                       {(w) => (
                         <View class="gap-2 border-t border-border py-2">
-                          <Text class="text-sm text-foreground">{w().label || "附加目录"}</Text>
+                          <Text class="text-sm text-foreground">{w().label || projectText("extraFolder")}</Text>
                           <Text class={muted}>{w().path}</Text>
                           <If when={active()}>
                             <View class="flex-row gap-2">
                               <Button
                                 id={"folder-chat-" + w().path}
                                 compact
-                                label="新建会话"
+                                label={text("new_session_58e21b87")}
                                 disabled={sessionBusy() || !canDraft()}
                                 onPress={() => start(w().path)}
                               />
@@ -655,7 +708,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                                 <Button
                                   id={"folder-unbind-" + w().path}
                                   compact
-                                  label="解除绑定"
+                                  label={projectText("unlink")}
                                   disabled={sessionBusy()}
                                   onPress={() => dialog.set({ type: "unbind", project: project()!, path: w().path })}
                                 />
@@ -670,18 +723,18 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                 <If when={tab() === "trees" && !!inventory()}>
                   <Card>
                     <View class="flex-row flex-wrap items-center gap-2">
-                      <Text class="flex-1 text-base font-medium text-foreground">Git 工作树</Text>
+                      <Text class="flex-1 text-base font-medium text-foreground">{projectText("gitTrees")}</Text>
                       <If when={active()}>
                         <ProjectRoots
                           api={api}
                           project={project()!}
                           disabled={sessionBusy()}
                           validation={c.features().includes("worktree_root_validation")}
-                          updated={() => void refresh(id(), "工作树设置已保存")}
+                          updated={() => void refresh(id(), projectText("treeSaved"))}
                         />
                         <Button
                           id="tree-create"
-                          label="创建工作树"
+                          label={projectText("createTree")}
                           compact
                           disabled={
                             sessionBusy() || !inventory()?.repositories.some((r) => !r.error && hostPath(r.path))
@@ -697,21 +750,29 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                         />
                       </If>
                     </View>
-                    <Text class={muted}>{"默认根目录 · " + (inventory()?.default_root || "未设置")}</Text>
+                    <Text class={muted}>
+                      {projectText("defaultRoot") + " · " + (inventory()?.default_root || text("not_set_2f5f1d6f"))}
+                    </Text>
                     <If when={!inventoryRows().length}>
-                      <Text class={muted}>没有可用的工作树</Text>
+                      <Text class={muted}>{projectText("noTree")}</Text>
                     </If>
                     <Each of={inventoryRows()} key={(t) => JSON.stringify([t.repo, t.path])}>
                       {(t) => (
                         <View class="gap-2 border-t border-border py-2">
-                          <Text class="text-sm font-medium text-foreground">{t().branch || "游离 HEAD"}</Text>
+                          <Text class="text-sm font-medium text-foreground">
+                            {t().branch || text("worktrees_detached")}
+                          </Text>
                           <Text class={muted}>{t().path}</Text>
                           <Text class="text-xs text-muted-foreground">
                             {[
-                              t().occupied ? "已有会话" : "未占用",
-                              t().dirty === true ? "有未提交更改" : t().dirty === false ? "干净" : "状态未知",
-                              t().locked ? "已锁定" : "",
-                              t().error ? "不可用" : "",
+                              t().occupied ? projectText("occupied") : projectText("free"),
+                              t().dirty === true
+                                ? projectText("dirty")
+                                : t().dirty === false
+                                  ? text("worktrees_clean")
+                                  : text("lifecycle_unknown_2217e6e4"),
+                              t().locked ? projectText("locked") : "",
+                              t().error ? text("host_folder_unavailable") : "",
                             ]
                               .filter(Boolean)
                               .join(" · ")}
@@ -737,7 +798,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                                   <Button
                                     id={"tree-bind-" + t().path}
                                     compact
-                                    label="绑定工作区"
+                                    label={projectText("linkWorkspace")}
                                     disabled={sessionBusy()}
                                     onPress={() => dialog.set({ type: "bind", path: t().path, project: project()! })}
                                   />
@@ -746,7 +807,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                                 <Button
                                   id={"tree-chat-" + t().path}
                                   compact
-                                  label="在此新建会话"
+                                  label={projectText("newHere")}
                                   disabled={sessionBusy() || !canDraft()}
                                   onPress={() => start(t().path, true)}
                                 />
@@ -760,12 +821,14 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                 </If>
                 <If when={tab() === "resources" && !!data()}>
                   <Card>
-                    <Text class="text-base font-medium text-foreground">共享资源</Text>
+                    <Text class="text-base font-medium text-foreground">{projectText("shared")}</Text>
                     <Each of={data()?.resources ?? []} key={(r) => r.kind}>
                       {(r) => (
                         <View class="flex-row items-center gap-3 border-t border-border py-2">
                           <Text class="flex-1 text-sm text-foreground">{resources[r().kind] || r().kind}</Text>
-                          <Text class={muted}>{r().present ? r().item_count + " 项" : "尚未配置"}</Text>
+                          <Text class={muted}>
+                            {r().present ? resourceCount(r().item_count) : projectText("notConfigured")}
+                          </Text>
                         </View>
                       )}
                     </Each>
@@ -801,11 +864,11 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
             dialog.set(null)
             filter.set("")
             if (p.id !== id()) tab.set("sessions")
-            void refresh(p.id, "项目已更新")
+            void refresh(p.id, projectText("saved"))
           }}
           created={(path) => {
             dialog.set(null)
-            void refresh(id(), "已创建工作树 " + path)
+            void refresh(id(), projectText("createdTree") + " " + path)
           }}
         />
       </If>

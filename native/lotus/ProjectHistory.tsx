@@ -1,3 +1,5 @@
+import { projectText } from "./locales/project"
+import { text, localize } from "./preferences"
 import { signal, Text, View } from "nsh"
 import { Button, Modal, TextField } from "../lotus-kit"
 import { ProjectArtifacts } from "./ProjectArtifacts"
@@ -22,7 +24,11 @@ export function ProjectHistory(props: {
   const replyAllowed = (req: RequestDecision["request"]) => props.replyAllowed(req)
   const response = signal<RequestDecision | null>(null)
   const replyLabel = () =>
-    response()?.reply === "approve" ? "批准本次操作" : response()?.reply === "deny" ? "拒绝本次操作" : "答复问题"
+    response()?.reply === "approve"
+      ? projectText("approve")
+      : response()?.reply === "deny"
+        ? projectText("deny")
+        : projectText("reply")
   function sendReply() {
     const decision = response()
     if (
@@ -43,28 +49,34 @@ export function ProjectHistory(props: {
       <Each of={view()?.requests ?? []} key={(r) => r.id}>
         {(r) => (
           <View class="gap-2">
-            <Text class={title}>{(r().status === "open" ? "待处理" : r().status) + " · " + r().prompt}</Text>
+            <Text class={title}>
+              {(r().status === "open" ? text("ticket_pending_999a459c") : r().status) + " · " + r().prompt}
+            </Text>
             <If when={!!approval(r())}>
               <Text class={muted}>{approval(r())?.kind + " → " + approval(r())?.target}</Text>
               <Text class={muted}>
-                {"风险 · " +
+                {projectText("risk") +
+                  " · " +
                   approval(r())?.risk +
-                  "　权限 · " +
-                  (approval(r())?.permissions?.join("、") || "无额外权限")}
+                  "　" +
+                  projectText("permissions") +
+                  " · " +
+                  (approval(r())?.permissions?.join(localize("、", ", ", "、", "、", ", ", ", ")) ||
+                    text("ticket_no_additional_permissions_25c9693a"))}
               </Text>
               <If when={!!approval(r())?.amount}>
-                <Text class={muted}>{"金额 · " + approval(r())?.amount}</Text>
+                <Text class={muted}>{projectText("amount") + " · " + approval(r())?.amount}</Text>
               </If>
-              <Text class={muted}>{"数据摘要 · " + approval(r())?.data_hash}</Text>
+              <Text class={muted}>{projectText("digest") + " · " + approval(r())?.data_hash}</Text>
             </If>
             <If when={!!r().answer}>
-              <Text class={muted}>{"答复 · " + r().answer}</Text>
+              <Text class={muted}>{projectText("answer") + " · " + r().answer}</Text>
             </If>
             <If when={!!props.reference && r().status === "open"}>
               <Button
                 compact
                 id={"work-reference-" + r().id}
-                label="在消息中引用"
+                label={projectText("reference")}
                 disabled={disabled()}
                 onPress={() =>
                   props.reference?.({ work_id: r().work_id, id: r().id, title: view().ticket.contract.title })
@@ -79,7 +91,7 @@ export function ProjectHistory(props: {
                     <Button
                       compact
                       id={"work-answer-" + r().id}
-                      label="答复问题"
+                      label={projectText("reply")}
                       disabled={disabled()}
                       onPress={() => response.set({ request: r(), reply: "answer", answer: "" })}
                     />
@@ -88,14 +100,14 @@ export function ProjectHistory(props: {
                   <Button
                     compact
                     id={"work-approve-" + r().id}
-                    label="批准本次操作"
+                    label={projectText("approve")}
                     disabled={disabled()}
                     onPress={() => response.set({ request: r(), reply: "approve", answer: "" })}
                   />
                   <Button
                     compact
                     id={"work-deny-" + r().id}
-                    label="拒绝"
+                    label={text("deny_136de7a8")}
                     disabled={disabled()}
                     onPress={() => response.set({ request: r(), reply: "deny", answer: "" })}
                   />
@@ -108,7 +120,7 @@ export function ProjectHistory(props: {
       <Each of={view()?.submissions ?? []} key={(r) => r.id}>
         {(r) => (
           <View class="gap-1">
-            <Text class={muted}>{"提交 · " + r().id}</Text>
+            <Text class={muted}>{text("project_work_controls_submission") + " · " + r().id}</Text>
             <Text class={muted}>{r().evidence?.join("\n")}</Text>
             <ProjectArtifacts
               api={props.api}
@@ -120,7 +132,7 @@ export function ProjectHistory(props: {
         )}
       </Each>
       <If when={!view()?.assignments?.length && !view()?.requests.length && !view()?.submissions.length}>
-        <Text class={muted}>暂无分配、请求或提交</Text>
+        <Text class={muted}>{projectText("noHistory")}</Text>
       </If>
       <If when={!!response()}>
         <Modal
@@ -141,7 +153,9 @@ export function ProjectHistory(props: {
                   ? approval(response()!.request)?.kind +
                     " → " +
                     approval(response()!.request)?.target +
-                    " · 风险 " +
+                    " · " +
+                    projectText("risk") +
+                    " " +
                     approval(response()!.request)?.risk
                   : ""}
               </Text>
@@ -149,8 +163,8 @@ export function ProjectHistory(props: {
           >
             <TextField
               testID="work-answer"
-              accessibilityLabel="答复"
-              placeholder="输入答复"
+              accessibilityLabel={projectText("answer")}
+              placeholder={projectText("typeAnswer")}
               value={response()?.answer ?? ""}
               onChange={(e) => {
                 if (response()) response.set({ ...response()!, answer: e.value })

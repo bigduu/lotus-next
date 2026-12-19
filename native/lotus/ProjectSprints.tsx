@@ -1,6 +1,9 @@
+import { projectText, type ProjectMessage } from "./locales/project"
+import { supervisorLabels } from "./SupervisorLabels"
+import { text } from "./preferences"
 import { Button, Card, Modal, SelectField, TextField } from "../lotus-kit"
 import { Scroll, windowSize, Text, View, computed, signal, cleanup } from "nsh"
-import { ensure, projectError, type ProjectClient, type ProjectManifest } from "./ProjectService"
+import { ensure, projectErrorKey, type ProjectClient, type ProjectManifest } from "./ProjectService"
 import { workUnavailable, type BoardPage, type TicketScope } from "./ProjectTickets"
 import {
   createSprintClient,
@@ -16,21 +19,43 @@ import { formatSprintUtcDateTime, parseSprintUtcDateTime } from "../../src/lib/p
 const subtitle = "text-sm text-muted-foreground"
 const title = "text-base font-medium text-foreground"
 const actions = {
-  create: "创建 Sprint",
-  edit: "修改 Sprint",
-  add: "添加工单",
-  remove: "移出工单",
-  start: "启动 Sprint",
-  close: "结束 Sprint",
+  get create() {
+    return text("project_sprint_owner_create")
+  },
+  get edit() {
+    return projectText("editSprint")
+  },
+  get add() {
+    return projectText("addTicket")
+  },
+  get remove() {
+    return text("project_sprint_owner_remove")
+  },
+  get start() {
+    return projectText("startSprint")
+  },
+  get close() {
+    return projectText("closeSprint")
+  },
 }
-const state = { active: "进行中", planned: "计划中", closed: "已结束" }
+const state = {
+  get active() {
+    return supervisorLabels.active
+  },
+  get planned() {
+    return projectText("planning")
+  },
+  get closed() {
+    return projectText("closed")
+  },
+}
 const backlog = "backlog"
 type Props = {
   api: ProjectClient
   scope: TicketScope
   board: BoardPage
   initial: SprintPage | null
-  initialError: string
+  initialError: ProjectMessage
   read: (work: () => Promise<void>) => void
   project: ProjectManifest
   disabled: boolean
@@ -120,7 +145,7 @@ export function ProjectSprints(props: Props) {
         }
       } catch (e) {
         if (e instanceof Error && e.message === "forbidden") throw e
-        if (alive) error.set(projectError(e))
+        if (alive) error.set(projectErrorKey(e))
       }
     })
   }
@@ -228,12 +253,12 @@ export function ProjectSprints(props: Props) {
     <View class="gap-3">
       <If when={!!error()}>
         <Text testID="sprint-error" class="text-sm text-destructive">
-          {error()}
+          {projectText(error())}
         </Text>
       </If>
       <If when={!!list() && !current()}>
         <View class="flex-row items-center gap-2">
-          <Text class="min-w-0 flex-1 text-base font-medium text-foreground">Sprint 计划</Text>
+          <Text class="min-w-0 flex-1 text-base font-medium text-foreground">{projectText("sprintPlan")}</Text>
           <Button
             id="sprint-create"
             compact
@@ -243,7 +268,7 @@ export function ProjectSprints(props: Props) {
           />
         </View>
         <If when={!list()?.data.length}>
-          <Text class={subtitle}>暂无 Sprint</Text>
+          <Text class={subtitle}>{projectText("noSprints")}</Text>
         </If>
         <Each of={list()?.data ?? []} key={(s) => s.id}>
           {(s) => (
@@ -255,26 +280,32 @@ export function ProjectSprints(props: Props) {
                 <Button
                   compact
                   id={"sprint-open-" + s().id}
-                  label="详情"
+                  label={projectText("details")}
                   disabled={props.disabled}
                   onPress={() => read(s())}
                 />
               </View>
               <Text class={subtitle}>{s().definition.goal}</Text>
               <Text class={subtitle}>
-                {"工单 " +
+                {text("project_work_title") +
+                  " " +
                   s().member_count +
                   " · " +
-                  (formatSprintUtcDateTime(s().definition.starts_at) || "未指定开始") +
+                  (formatSprintUtcDateTime(s().definition.starts_at) || projectText("noStart")) +
                   " – " +
-                  (formatSprintUtcDateTime(s().definition.ends_at) || "未指定结束") +
+                  (formatSprintUtcDateTime(s().definition.ends_at) || projectText("noEnd")) +
                   " UTC"}
               </Text>
             </Card>
           )}
         </Each>
         <If when={!!list()?.next_cursor}>
-          <Button id="sprint-more" label="加载更多 Sprint" disabled={props.disabled} onPress={() => read()} />
+          <Button
+            id="sprint-more"
+            label={text("project_sprint_more")}
+            disabled={props.disabled}
+            onPress={() => read()}
+          />
         </If>
       </If>
       <If when={!!current()}>
@@ -282,7 +313,7 @@ export function ProjectSprints(props: Props) {
           <Button
             compact
             id="sprint-back"
-            label="返回 Sprint 列表"
+            label={projectText("backSprints")}
             disabled={props.disabled}
             onPress={() => detail.set(null)}
           />
@@ -319,20 +350,34 @@ export function ProjectSprints(props: Props) {
           <Text class={title}>{current()?.definition.name}</Text>
           <Text class={subtitle}>{current()?.definition.goal}</Text>
           <Text class={subtitle}>
-            {"当前 · 已验收 " +
+            {projectText("current") +
+              " · " +
+              supervisorLabels.accepted +
+              " " +
               detail()?.current_counts.accepted +
-              " · 未完成 " +
+              " · " +
+              projectText("unfinished") +
+              " " +
               detail()?.current_counts.unfinished +
-              " · 已取消 " +
+              " · " +
+              supervisorLabels.cancelled +
+              " " +
               detail()?.current_counts.cancelled}
           </Text>
           <If when={!!current()?.closure}>
             <Text class={subtitle}>
-              {"结束时 · 已验收 " +
+              {projectText("atClose") +
+                " · " +
+                supervisorLabels.accepted +
+                " " +
                 current()?.closure?.counts.accepted +
-                " · 未完成 " +
+                " · " +
+                projectText("unfinished") +
+                " " +
                 current()?.closure?.counts.unfinished +
-                " · 已取消 " +
+                " · " +
+                supervisorLabels.cancelled +
+                " " +
                 current()?.closure?.counts.cancelled}
             </Text>
           </If>
@@ -346,7 +391,7 @@ export function ProjectSprints(props: Props) {
                   <Button
                     compact
                     id={"sprint-remove-" + id()}
-                    label="移出"
+                    label={projectText("detach")}
                     disabled={!enabled()}
                     onPress={() => open("remove", id())}
                   />
@@ -369,30 +414,30 @@ export function ProjectSprints(props: Props) {
           <If when={op() === "create" || op() === "edit"}>
             <TextField
               testID="sprint-name"
-              accessibilityLabel="名称"
-              placeholder="Sprint 名称"
+              accessibilityLabel={text("name_d44e9b3d")}
+              placeholder={text("project_sprint_owner_name")}
               value={name()}
               onChange={(e) => name.set(e.value)}
             />
             <TextField
               testID="sprint-goal"
-              accessibilityLabel="目标"
-              placeholder="目标"
+              accessibilityLabel={projectText("goal")}
+              placeholder={projectText("goal")}
               value={goal()}
               onChange={(e) => goal.set(e.value)}
             />
-            <Text class={subtitle}>时间可选，使用 UTC，例如 2026-01-01T09:00</Text>
+            <Text class={subtitle}>{projectText("utcHint")}</Text>
             <TextField
               testID="sprint-date-start"
-              accessibilityLabel="开始时间"
-              placeholder="开始时间"
+              accessibilityLabel={projectText("startTime")}
+              placeholder={projectText("startTime")}
               value={start()}
               onChange={(e) => start.set(e.value)}
             />
             <TextField
               testID="sprint-date-end"
-              accessibilityLabel="结束时间"
-              placeholder="结束时间"
+              accessibilityLabel={projectText("endTime")}
+              placeholder={projectText("endTime")}
               value={end()}
               onChange={(e) => end.set(e.value)}
             />
@@ -400,8 +445,8 @@ export function ProjectSprints(props: Props) {
           <If when={op() === "add"}>
             <SelectField
               id="sprint-work"
-              label="工单"
-              placeholder="选择已加载的工单"
+              label={text("project_work_title")}
+              placeholder={projectText("chooseLoaded")}
               options={tickets()}
               searchable
               value={member()}
@@ -409,13 +454,13 @@ export function ProjectSprints(props: Props) {
             />
           </If>
           <If when={op() === "remove"}>
-            <Text class={subtitle}>{"将移出工单 · " + label(member())}</Text>
+            <Text class={subtitle}>{projectText("willRemove") + " · " + label(member())}</Text>
           </If>
           <If when={op() === "start"}>
-            <Text class={subtitle}>启动后，同一项目不能同时启动其他 Sprint。</Text>
+            <Text class={subtitle}>{projectText("exclusive")}</Text>
           </If>
           <If when={op() === "close"}>
-            <Text class={subtitle}>结束后无法修改。请为每项未完成的工单选择去向。</Text>
+            <Text class={subtitle}>{projectText("finalSprint")}</Text>
             <Scroll class="shrink" style={{ maxHeight: Math.max(80, windowSize().height - 260) }}>
               <View class="gap-2">
                 <Each of={unfinished()} key={(id) => id}>
@@ -425,9 +470,9 @@ export function ProjectSprints(props: Props) {
                       <SelectField
                         id={"sprint-move-" + id()}
                         label={label(id())}
-                        placeholder="选择去向"
+                        placeholder={projectText("destination")}
                         options={[
-                          { value: backlog, label: "待办池" },
+                          { value: backlog, label: projectText("pool") },
                           ...targets().map((t) => ({
                             label: t.definition.name,
                             value: "sprint:" + t.id,

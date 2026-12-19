@@ -1,3 +1,4 @@
+import { projectText } from "./locales/project"
 import { signal } from "nsh"
 import { text } from "./preferences"
 import { ensure, projectClient, safeId } from "./ProjectService"
@@ -55,7 +56,7 @@ export async function runProjectDream(c: DreamHost) {
     )
     if (current()) c.notice.set(text(result.dream_generated ? "project_dream_updated" : "project_dream_unchanged"))
   } catch {
-    if (current()) c.notice.set(text("project_dream_failed") + "，请核对主机结果。")
+    if (current()) c.notice.set(text("project_dream_failed") + projectText("dreamError"))
   } finally {
     pending.set(pending().filter((item) => item !== job))
   }

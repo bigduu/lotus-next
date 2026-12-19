@@ -1,3 +1,4 @@
+import { projectText, type ProjectMessage } from "./locales/project"
 import { text as tr } from "./preferences"
 import { supervisorLabels as labels, ticketState } from "./SupervisorLabels"
 import { cleanup, signal, Text, untracked, View } from "nsh"
@@ -5,7 +6,7 @@ import { Button, Card } from "../lotus-kit"
 import {
   ensure,
   projectClient,
-  projectError,
+  projectErrorKey,
   supervisorId,
   type ProjectManifest,
   type ProjectSession,
@@ -83,7 +84,7 @@ function Work(props: { chat: WorkHost }) {
   const project = signal<ProjectManifest | undefined>(undefined)
   const ready = signal(false),
     locked = signal(false),
-    error = signal("")
+    error = signal<ProjectMessage>("")
   async function action(fn: () => Promise<void>) {
     if (locked() || !current()) return
     locked.set(true)
@@ -91,7 +92,7 @@ function Work(props: { chat: WorkHost }) {
     try {
       await fn()
     } catch (e) {
-      if (current()) error.set(projectError(e))
+      if (current()) error.set(projectErrorKey(e))
     } finally {
       if (current()) locked.set(false)
     }
@@ -107,7 +108,7 @@ function Work(props: { chat: WorkHost }) {
   return (
     <View class="gap-2">
       <If when={!!error()}>
-        <Text class="text-sm text-destructive">{error()}</Text>
+        <Text class="text-sm text-destructive">{projectText(error())}</Text>
         <If when={!ready()}>
           <Button id="work-reconnect" label={tr("mcp_reconnect")} disabled={locked()} onPress={() => void load()} />
         </If>
@@ -152,7 +153,7 @@ export function ManagerInspector(props: { chat: Host }) {
     more = signal(false)
   const board = signal<BoardPage | null>(null)
   const busy = signal(false),
-    error = signal("")
+    error = signal<{ key: ProjectMessage; overview?: boolean } | null>(null)
   const disabled = () => busy() || c.busy() || !current()
   const isWorker = (s: ProjectSession) =>
     s.id !== id &&
@@ -162,7 +163,7 @@ export function ManagerInspector(props: { chat: Host }) {
   async function run(mode: "refresh" | "more" | "jump", worker?: ProjectSession) {
     if (!current() || busy()) return
     busy.set(true)
-    error.set("")
+    error.set(null)
     try {
       const p = await connect()
       if (!current()) return
@@ -183,7 +184,7 @@ export function ManagerInspector(props: { chat: Host }) {
           const snapshot = await projectBoardReader(api.call, p.id)(undefined, { includeCancelled: false })
           if (current()) board.set(snapshot)
         } catch (e) {
-          if (current()) error.set(labels.overview + " · " + projectError(e))
+          if (current()) error.set({ key: projectErrorKey(e), overview: true })
         }
       }
       const result = await api.sessions(p.id, offset())
@@ -194,7 +195,7 @@ export function ManagerInspector(props: { chat: Host }) {
       offset.set(offset() + result.sessions.length)
       more.set(result.sessions.length > 0 && offset() < result.total)
     } catch (e) {
-      if (current()) error.set(projectError(e))
+      if (current()) error.set({ key: projectErrorKey(e) })
     } finally {
       if (current()) busy.set(false)
     }
@@ -214,7 +215,9 @@ export function ManagerInspector(props: { chat: Host }) {
           />
         </View>
         <If when={!!error()}>
-          <Text class="text-sm text-destructive">{error()}</Text>
+          <Text class="text-sm text-destructive">
+            {(error()?.overview ? labels.overview + " · " : "") + projectText(error()?.key || "")}
+          </Text>
         </If>
         <If when={!!board()}>
           <Text class="text-sm text-muted-foreground">

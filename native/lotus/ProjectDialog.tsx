@@ -1,9 +1,11 @@
+import { projectText, type ProjectMessage } from "./locales/project"
+import { text } from "./preferences"
 import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { bindDraftWorktree, checkRoot } from "./ProjectRoots"
 import { Scroll, Text, View, signal } from "nsh"
 import {
   hostPath,
-  projectError,
+  projectErrorKey,
   type Inventory,
   type ProjectClient,
   type ProjectEvent,
@@ -21,15 +23,33 @@ export type ProjectPrompt = {
   newDraft?: boolean
 }
 const titles = {
-  create: "新建项目",
-  edit: "编辑项目",
-  archive: "归档项目",
-  unarchive: "恢复项目",
-  bind: "绑定工作区",
-  unbind: "解除工作区绑定",
-  workspace: "选择工作区",
-  tree: "创建 Git 工作树",
-  chat: "使用现有工作区",
+  get create() {
+    return text("new_project_0e1a7040")
+  },
+  get edit() {
+    return text("edit_project_577feeef")
+  },
+  get archive() {
+    return projectText("archiveProject")
+  },
+  get unarchive() {
+    return text("restore_project_52a1d56b")
+  },
+  get bind() {
+    return projectText("linkWorkspace")
+  },
+  get unbind() {
+    return projectText("unlinkWorkspace")
+  },
+  get workspace() {
+    return projectText("chooseWorkspace")
+  },
+  get tree() {
+    return projectText("createGit")
+  },
+  get chat() {
+    return projectText("useWorkspace")
+  },
 }
 export function ProjectDialog(props: {
   prompt: ProjectPrompt
@@ -63,7 +83,8 @@ export function ProjectDialog(props: {
     submitted = signal(false)
   let created = ""
   const branch = signal(auto ? "chat/" + generated : ""),
-    error = signal(""),
+    error = signal<ProjectMessage>(""),
+    unlinked = signal(""),
     busy = signal(false),
     folder = signal<BrowseFolderResponse | null>(null)
   const chooser = () => folder() !== null
@@ -86,18 +107,20 @@ export function ProjectDialog(props: {
       notes() !== (p?.description ?? ""))
   async function browse(where?: string) {
     if (busy()) return
+    unlinked.set("")
     error.set("")
     busy.set(true)
     try {
       folder.set(await props.client.folder(where))
     } catch (e) {
-      error.set(projectError(e))
+      error.set(projectErrorKey(e))
     } finally {
       busy.set(false)
     }
   }
   const close = () => {
     if (busy()) return
+    unlinked.set("")
     error.set("")
     if (chooser()) folder.set(null)
     else props.close()
@@ -110,6 +133,7 @@ export function ProjectDialog(props: {
       return
     }
     if (!complete()) return
+    unlinked.set("")
     error.set("")
     busy.set(true)
     const title = name().trim(),
@@ -159,12 +183,13 @@ export function ProjectDialog(props: {
       else action = { type, project: p! }
       props.updated(await props.client.mutate(action))
     } catch (e) {
+      if (created) unlinked.set(created)
       error.set(
         created
-          ? "工作树已创建，但未确认项目绑定。请关闭窗口并检查工作树列表 · " + created
+          ? "treeNotLinked"
           : submitted()
-            ? "未确认工作树创建结果，请关闭窗口并刷新工作树列表，检查目录和分支。"
-            : projectError(e, type !== "workspace" && type !== "tree"),
+            ? "treeUnconfirmed"
+            : projectErrorKey(e, type !== "workspace" && type !== "tree"),
       )
     } finally {
       busy.set(false)
@@ -174,24 +199,24 @@ export function ProjectDialog(props: {
     <Modal
       compact
       width={496}
-      title={chooser() ? "选择主机目录" : auto ? "新建工作树会话" : titles[type]}
+      title={chooser() ? projectText("chooseHostFolder") : auto ? projectText("newTreeChat") : titles[type]}
       danger={!!preview() || type === "archive" || type === "unbind"}
       cancel={close}
       confirm={() => void perform()}
       disabled={busy() || (!chooser() && !complete())}
       action={
         busy()
-          ? "请稍候…"
+          ? projectText("wait")
           : chooser()
-            ? "使用此目录"
+            ? text("worktrees_use_folder")
             : type === "tree" && !preview()
-              ? "检查工作树"
+              ? projectText("checkTree")
               : auto
-                ? "创建工作树并新建会话"
+                ? projectText("createTreeChat")
                 : type === "edit"
-                  ? "保存"
+                  ? text("save_a3030bf8")
                   : type === "workspace" || type === "chat"
-                    ? "新建会话"
+                    ? text("new_session_58e21b87")
                     : titles[type]
       }
     >
@@ -205,41 +230,39 @@ export function ProjectDialog(props: {
                   <Text class="text-sm font-medium text-foreground">{p?.name}</Text>
                   <Text class="text-sm text-muted-foreground">
                     {type === "unbind"
-                      ? "解除绑定后不再从项目列出此路径，磁盘文件会保留。"
+                      ? projectText("unlinkHint")
                       : type === "archive"
-                        ? "归档后无法在项目中新建会话，可随时恢复。"
+                        ? projectText("archiveHint")
                         : type === "chat"
-                          ? "项目默认使用独立工作树。继续将直接使用以下现有目录。"
-                          : "恢复后可在项目中新建会话。"}
+                          ? projectText("existingHint")
+                          : projectText("restoreHint")}
                   </Text>
                   <If when={!!target}>
                     <Text class="text-xs text-muted-foreground">{target}</Text>
                   </If>
                 </If>
                 <If when={!!preview()}>
-                  <Text class="text-sm text-foreground">将在以下仓库创建新分支和独立 Git 工作树。</Text>
+                  <Text class="text-sm text-foreground">{projectText("treePreview")}</Text>
                   <If when={auto}>
-                    <Text class="text-sm text-foreground">
-                      创建后会验证工作树，必要时绑定至当前项目，并打开空白会话。即使没有发送消息，工作树和分支也会保留。
-                    </Text>
+                    <Text class="text-sm text-foreground">{projectText("treeChatHint")}</Text>
                   </If>
-                  <Text class="text-sm text-muted-foreground">{"源仓库 · " + repo()}</Text>
-                  <Text class="text-sm text-muted-foreground">{"分支 · " + branch().trim()}</Text>
-                  <Text class="text-sm text-muted-foreground">{"根目录 · " + preview()}</Text>
-                  <Text class="text-sm text-muted-foreground">{"工作树名称 · " + name().trim()}</Text>
+                  <Text class="text-sm text-muted-foreground">{text("worktrees_repository") + " · " + repo()}</Text>
+                  <Text class="text-sm text-muted-foreground">{projectText("branch") + " · " + branch().trim()}</Text>
+                  <Text class="text-sm text-muted-foreground">{projectText("root") + " · " + preview()}</Text>
+                  <Text class="text-sm text-muted-foreground">{projectText("treeName") + " · " + name().trim()}</Text>
                   <Button
                     id="tree-return"
-                    label="返回修改"
+                    label={projectText("backEdit")}
                     disabled={busy() || submitted()}
                     onPress={() => preview.set("")}
                   />
                 </If>
                 <If when={!preview()}>
                   <If when={type === "tree"}>
-                    <Text class="text-xs text-muted-foreground">源仓库</Text>
+                    <Text class="text-xs text-muted-foreground">{text("worktrees_repository")}</Text>
                     <SelectField
                       id="tree-source"
-                      label="源仓库"
+                      label={text("worktrees_repository")}
                       value={repo()}
                       onChange={repo.set}
                       options={repos}
@@ -249,12 +272,16 @@ export function ProjectDialog(props: {
                   </If>
                   <If when={changesName || type === "bind" || type === "tree"}>
                     <Text class="text-xs text-muted-foreground">
-                      {type === "bind" ? "工作区标签（可选）" : type === "tree" ? "工作树名称" : "项目名称"}
+                      {type === "bind"
+                        ? projectText("workspaceLabel")
+                        : type === "tree"
+                          ? projectText("treeName")
+                          : text("project_name_867698fb")}
                     </Text>
                     <TextField
                       testID="project-name"
-                      accessibilityLabel="名称"
-                      placeholder={type === "tree" ? "feature-name" : "名称"}
+                      accessibilityLabel={text("name_d44e9b3d")}
+                      placeholder={type === "tree" ? "feature-name" : text("name_d44e9b3d")}
                       value={name()}
                       readonly={busy()}
                       onChange={(e) => name.set(e.value)}
@@ -263,8 +290,8 @@ export function ProjectDialog(props: {
                   <If when={type === "tree"}>
                     <TextField
                       testID="tree-branch"
-                      accessibilityLabel="分支"
-                      placeholder="新分支"
+                      accessibilityLabel={projectText("branch")}
+                      placeholder={text("chat_worktree_branch")}
                       value={branch()}
                       readonly={busy()}
                       onChange={(e) => branch.set(e.value)}
@@ -272,13 +299,13 @@ export function ProjectDialog(props: {
                   </If>
                   <If when={needsPath}>
                     <Text class="text-xs text-muted-foreground">
-                      {type === "tree" ? "工作树根目录" : "Bamboo 主机上的绝对路径"}
+                      {type === "tree" ? projectText("treeRoot") : projectText("hostAbsolute")}
                     </Text>
                     <View class="flex-row items-center gap-2">
                       <View class="min-w-0 flex-1">
                         <TextField
                           testID="project-path"
-                          accessibilityLabel="目录路径"
+                          accessibilityLabel={projectText("folderPath")}
                           placeholder="/Users/you/project"
                           value={path()}
                           readonly={busy()}
@@ -287,7 +314,7 @@ export function ProjectDialog(props: {
                       </View>
                       <Button
                         id="browse-folder"
-                        label="浏览"
+                        label={text("worktrees_browse")}
                         onPress={() => void browse(hostPath(path().trim()) ? path().trim() : undefined)}
                         disabled={busy()}
                       />
@@ -296,14 +323,14 @@ export function ProjectDialog(props: {
                 </If>
                 <If when={type === "edit"}>
                   <If when={typeof p?.new_chat_worktree === "boolean"}>
-                    <Text class="text-xs text-muted-foreground">新会话默认工作区</Text>
+                    <Text class="text-xs text-muted-foreground">{projectText("defaultWorkspace")}</Text>
                     <SelectField
                       id="project-chat-default"
-                      label="新会话默认工作区"
+                      label={projectText("defaultWorkspace")}
                       value={treeMode()}
                       options={[
-                        { value: "root", label: "项目主目录" },
-                        { value: "tree", label: "独立 Git 工作树" },
+                        { value: "root", label: text("primary_project_directory_0852e851") },
+                        { value: "tree", label: projectText("separateTree") },
                       ]}
                       disabled={busy()}
                       onChange={treeMode.set}
@@ -311,8 +338,8 @@ export function ProjectDialog(props: {
                   </If>
                   <TextField
                     testID="project-section"
-                    accessibilityLabel="分组"
-                    placeholder="分组（可选）"
+                    accessibilityLabel={text("org_plan_group")}
+                    placeholder={projectText("optionalGroup")}
                     value={section()}
                     readonly={busy()}
                     onChange={(e) => section.set(e.value)}
@@ -320,8 +347,8 @@ export function ProjectDialog(props: {
                   <TextField
                     variant="textarea"
                     testID="project-description"
-                    accessibilityLabel="项目说明"
-                    placeholder="项目说明（可选）"
+                    accessibilityLabel={projectText("projectNotes")}
+                    placeholder={projectText("optionalNotes")}
                     value={notes()}
                     readonly={busy()}
                     class="h-20"
@@ -335,7 +362,7 @@ export function ProjectDialog(props: {
             <If when={!!folder()?.parent_path}>
               <Button
                 id="folder-up"
-                label="上一级目录"
+                label={projectText("parentFolder")}
                 disabled={busy()}
                 onPress={() => void browse(folder()!.parent_path!)}
               />
@@ -358,7 +385,7 @@ export function ProjectDialog(props: {
           </If>
           <If when={!!error()}>
             <Text testID="project-dialog-error" class="text-xs text-destructive">
-              {error()}
+              {projectText(error()) + (unlinked() ? " · " + unlinked() : "")}
             </Text>
           </If>
         </View>

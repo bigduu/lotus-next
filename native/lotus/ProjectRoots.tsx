@@ -1,6 +1,9 @@
+import { projectText, type ProjectMessage } from "./locales/project"
+import { supervisorLabels } from "./SupervisorLabels"
+import { text } from "./preferences"
 import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { Text, View, signal, cleanup } from "nsh"
-import { hostPath, ensure, projectError, type ProjectClient, type ProjectManifest } from "./ProjectService"
+import { hostPath, ensure, projectErrorKey, type ProjectClient, type ProjectManifest } from "./ProjectService"
 
 interface Preferences {
   default_root?: string | null
@@ -28,7 +31,7 @@ export function ProjectRoots(props: {
   const { api, project } = props
   const show = signal(false),
     busy = signal(false),
-    error = signal(""),
+    error = signal<ProjectMessage>(""),
     scope = signal("project"),
     value = signal(""),
     canonical = signal<string | null>(null),
@@ -70,7 +73,7 @@ export function ProjectRoots(props: {
       prefs.set(result)
       choose("project")
     } catch (e) {
-      if (alive) error.set(projectError(e))
+      if (alive) error.set(projectErrorKey(e))
     } finally {
       if (alive) busy.set(false)
     }
@@ -111,18 +114,24 @@ export function ProjectRoots(props: {
         props.updated()
       }
     } catch (e) {
-      if (alive) error.set(projectError(e, submitted()))
+      if (alive) error.set(projectErrorKey(e, submitted()))
     } finally {
       if (alive) busy.set(false)
     }
   }
   return (
     <View>
-      <Button compact id="tree-settings" label="根目录设置" onPress={() => void open()} disabled={props.disabled} />
+      <Button
+        compact
+        id="tree-settings"
+        label={projectText("rootSettings")}
+        onPress={() => void open()}
+        disabled={props.disabled}
+      />
       <If when={show()}>
         <Modal
-          title="工作树根目录"
-          action={canonical() === null ? "检查更改" : "确认保存"}
+          title={projectText("treeRoot")}
+          action={canonical() === null ? projectText("reviewChanges") : supervisorLabels.confirmSave}
           disabled={disabled()}
           danger={canonical() !== null && !id()}
           cancel={() => {
@@ -133,43 +142,45 @@ export function ProjectRoots(props: {
           <If when={!!prefs() && canonical() === null}>
             <SelectField
               id="tree-scope"
-              label="生效范围"
+              label={projectText("scope")}
               value={scope()}
               options={[
-                { value: "project", label: "当前项目 · " + project.name },
-                { value: "global", label: "所有项目的默认目录" },
+                { value: "project", label: projectText("thisProject") + " · " + project.name },
+                { value: "global", label: projectText("defaultFolder") },
               ]}
               disabled={busy()}
               onChange={choose}
             />
             <TextField
               testID="tree-root"
-              accessibilityLabel="工作树根目录"
-              placeholder="输入绝对路径，留空可清除"
+              accessibilityLabel={projectText("treeRoot")}
+              placeholder={projectText("absoluteHint")}
               value={value()}
               readonly={busy()}
               onChange={(e) => value.set(e.value)}
             />
             <Text class="text-sm text-muted-foreground">
-              {id() ? "清除后将沿用全局默认目录。" : "对未单独指定根目录的所有项目生效。"}
+              {id() ? projectText("fallbackRoot") : projectText("projectRootHint")}
             </Text>
           </If>
           <If when={canonical() !== null}>
             <Text class="text-sm text-foreground">
-              {id() ? "当前项目 · " + project.name : "所有未单独指定根目录的项目"}
+              {id() ? projectText("thisProject") + " · " + project.name : projectText("withoutRoot")}
             </Text>
-            <Text class="text-sm text-muted-foreground">{"原目录 · " + (prior() || "未设置")}</Text>
+            <Text class="text-sm text-muted-foreground">
+              {projectText("oldFolder") + " · " + (prior() || text("not_set_2f5f1d6f"))}
+            </Text>
             <Text class="text-sm text-foreground">
-              {canonical() ? "新目录 · " + canonical() : "清除该范围的根目录设置"}
+              {canonical() ? projectText("newFolder") + " · " + canonical() : projectText("clearRoot")}
             </Text>
-            <Text class="text-sm text-muted-foreground">已有工作树和文件保持原位。</Text>
+            <Text class="text-sm text-muted-foreground">{projectText("keepFiles")}</Text>
           </If>
           <If when={busy()}>
-            <Text class="text-sm text-muted-foreground">正在处理…</Text>
+            <Text class="text-sm text-muted-foreground">{projectText("processing")}</Text>
           </If>
           <If when={!!error()}>
             <Text class="text-sm text-destructive" testID="tree-settings-error">
-              {error()}
+              {projectText(error())}
             </Text>
           </If>
         </Modal>
