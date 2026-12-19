@@ -1,3 +1,4 @@
+import { catalog } from "./locales/catalog"
 import { Button } from "../lotus-kit"
 import { Text, View, Clipboard, signal, cleanup } from "nsh"
 import { parseJianduSetup, parseNovaAppSetup } from "../../src/services/plugin/setupValidation"
@@ -225,7 +226,11 @@ export function OfficialControls(props: {
       <View class="flex-row flex-wrap gap-2">
         <Button
           compact
-          label={pending() ? "检查中…" : "检查 " + (props.id === "nova" ? "Nova" : "Jiandu") + " 配置"}
+          label={
+            pending()
+              ? catalog("checking")
+              : catalog("checkConfig").replace("{{name}}", props.id === "nova" ? "Nova" : "Jiandu")
+          }
           id={"catalog-setup-" + props.id}
           disabled={props.busy || pending()}
           onPress={() => void load()}
@@ -247,7 +252,7 @@ export function OfficialControls(props: {
         </Each>
       </View>
       <If when={error()}>
-        <Text class="text-xs text-destructive">当前无法核对插件配置。</Text>
+        <Text class="text-xs text-destructive">{catalog("configUnavailable")}</Text>
       </If>
       <If when={!!report()}>
         <Text class="text-xs text-muted-foreground">{report()?.message}</Text>

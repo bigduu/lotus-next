@@ -1,4 +1,7 @@
 import { setKitLabels } from "../lotus-kit"
+import { projectShared } from "./locales/projectShared"
+import { workbenchShared } from "./locales/workbenchShared"
+import { shellShared } from "./locales/shellShared"
 import { setLocale } from "nsh/i18n"
 import { cleanup, signal, Storage } from "nsh"
 import { isSupportedAppLocale, type AppLocale } from "../../src/shared/i18n/localeOptions"
@@ -17,13 +20,25 @@ import {
 import { installTheme } from "../lotus-theme"
 
 export type LabelKey = keyof typeof zhCnTranslation.translation.ui
+type Supplement = Partial<Record<LabelKey, readonly [tw: string, ja: string, fr: string, hi: string]>>
+const supplements: readonly Supplement[] = [shellShared, projectShared, workbenchShared]
+
+// Seed only the fallback dictionary. Each Lotus locale then supplies its own
+// translations, including those intentionally identical to a source string.
+function supplemented<T extends { ui: Record<string, string> }>(base: T, column: 0 | 1 | 2 | 3): T {
+  const ui = { ...base.ui }
+  for (const sheet of supplements) {
+    for (const [key, labels] of Object.entries(sheet)) if (labels) ui[key] = labels[column]
+  }
+  return { ...base, ui }
+}
 const localizers: Record<AppLocale, () => Record<string, string>> = {
   "zh-CN": () => zhCnTranslation.translation.ui,
   "en-US": () => enUsTranslation.translation.ui,
-  "zh-TW": () => buildZhTwTranslation(zhCnTranslation.translation).ui,
-  "fr-FR": () => buildFrFullTranslation(enUsTranslation.translation).ui,
-  "hi-IN": () => buildHiFullTranslation(enUsTranslation.translation).ui,
-  "ja-JP": () => buildJaTranslation(enUsTranslation.translation).ui,
+  "zh-TW": () => buildZhTwTranslation(supplemented(zhCnTranslation.translation, 0)).ui,
+  "fr-FR": () => buildFrFullTranslation(supplemented(enUsTranslation.translation, 2)).ui,
+  "hi-IN": () => buildHiFullTranslation(supplemented(enUsTranslation.translation, 3)).ui,
+  "ja-JP": () => buildJaTranslation(supplemented(enUsTranslation.translation, 1)).ui,
 }
 const dictionary = signal<Record<string, string>>(localizers["zh-CN"]())
 export function text(key: LabelKey) {

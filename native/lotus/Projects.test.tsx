@@ -158,6 +158,44 @@ const boardRoutes = {
   ["POST " + work + "inspect"]: { body: inspection },
   [work + "scope"]: { body: scope },
 }
+test("project language changes preserve the open board, local filter, host title and granted actions", async () => {
+  const app = await start(
+    {
+      ...boardRoutes,
+      ["POST " + work + "project-board"]: { body: { ...page, project_board_planning_v1: true } },
+    },
+    1440,
+  )
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.type("id:work-search", "统一")
+  const languages = [
+    ["Resources", "All statuses", "Edit plan"],
+    ["資源", "所有狀態", "修改計畫"],
+    ["リソース", "すべての状態", "計画を編集"],
+    ["Ressources", "Tous les statuts", "Modifier le plan"],
+    ["संसाधन", "सभी स्थितियाँ", "योजना बदलें"],
+    ["资源", "全部状态", "修改计划"],
+  ]
+  for (const [resources, states] of languages) {
+    await app.press("id:locale")
+    await app.waitFor("text:" + resources)
+    await app.waitFor("text:" + states)
+    await app.waitFor("text:统一弹窗")
+    expect(app.value("id:work-search")).toBe("统一")
+  }
+  await app.press("id:ticket-ticket")
+  await app.waitUntil(() => app.enabled("id:work-pause"))
+  for (const [, , edit] of languages) {
+    await app.press("id:locale")
+    await app.waitFor("text:" + edit)
+    expect(app.enabled("id:work-pause")).toBe(true)
+    expect(app.count("id:work-resume")).toBe(0)
+  }
+  expect(app.requests().filter((r) => r.url === work + "project-board").length).toBe(1)
+  expect(app.requests().some((r) => r.url === work + "update")).toBe(false)
+})
 test("scoped work actions preserve exact authority and guard against a newer scope", async () => {
   const app = await start({
     ...boardRoutes,
@@ -371,6 +409,9 @@ test("read-only work scope suppresses all actions despite board grants", async (
   await app.waitFor("id:ticket-ticket")
   await app.press("id:ticket-ticket")
   await app.waitFor("text:执行记录")
+  await app.waitFor("text:当前工单范围为只读。")
+  await app.press("id:locale")
+  await app.waitFor("text:This ticket scope is read-only.")
   expect(app.count("id:work-pause")).toBe(0)
   expect(app.count("id:work-bind")).toBe(0)
 })
@@ -835,6 +876,10 @@ test("Supervisor initialization refuses a changed incarnation", async () => {
   await app.press("id:scope-initialize")
   await app.press("id:confirm")
   await app.waitFor("text:数据已变更或路径冲突，请刷新后核对。")
+  const previous = app.requests().length
+  await app.press("id:locale")
+  await app.waitFor("text:Data changed or paths conflict. Refresh to review.")
+  expect(app.requests().length).toBe(previous)
   expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
 })
 test("default Git chat opens only after explicit creation and verified CAS binding", async () => {

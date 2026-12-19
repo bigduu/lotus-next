@@ -1,7 +1,10 @@
 import { mount, Text, View, signal } from "nsh"
 import { Projects } from "./Projects"
 import { installTheme } from "../lotus-theme"
+import { createPreferences } from "./preferences"
 function Fixture() {
+  const preferences = createPreferences()
+  const locales = ["zh-CN", "en-US", "zh-TW", "ja-JP", "fr-FR", "hi-IN"] as const
   const base = signal("http://127.0.0.1:19321"),
     visible = signal(true),
     path = signal(""),
@@ -26,6 +29,14 @@ function Fixture() {
   }
   return (
     <View class="flex-1 bg-background">
+      <View
+        testID="locale"
+        onPress={() =>
+          preferences.change({ locale: locales[(locales.indexOf(preferences.prefs().locale) + 1) % locales.length] })
+        }
+      >
+        <Text>{preferences.prefs().locale}</Text>
+      </View>
       <If when={visible()} else={<Text>{"chat " + (selected() || project() + " " + path())}</Text>}>
         <Projects chat={chat} />
       </If>

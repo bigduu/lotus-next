@@ -90,7 +90,14 @@ export function ChangeReview(p: { chat: Conversation }) {
       </If>
       <If when={p.chat.truncated()}>
         <Text class={typography.muted}>
-          {localize("加载更早的记录后可查看之前的更改。", "Load earlier messages to see additional changes.")}
+          {localize(
+            "加载更早的记录后可查看之前的更改。",
+            "Load earlier messages to see additional changes.",
+            "載入較早的記錄後即可檢視先前的變更。",
+            "以前のメッセージを読み込むと、過去の変更も確認できます。",
+            "Chargez les messages précédents pour voir les modifications antérieures.",
+            "पिछले बदलाव देखने के लिए पुराने संदेश लोड करें।",
+          )}
         </Text>
       </If>
       <Each of={items()} key={(item) => item.id}>
@@ -145,7 +152,14 @@ export function ChangeReview(p: { chat: Conversation }) {
                 <TextField
                   testID="review-note"
                   variant="textarea"
-                  placeholder={localize("审查备注…", "Review note…")}
+                  placeholder={localize(
+                    "审查备注…",
+                    "Review note…",
+                    "檢閱備註…",
+                    "レビューのメモ…",
+                    "Note de révision…",
+                    "समीक्षा टिप्पणी…",
+                  )}
                   class="h-16 p-2"
                   value={comment()}
                   onChange={(e) => comment.set(e.value)}

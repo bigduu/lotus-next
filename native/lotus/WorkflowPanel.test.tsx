@@ -183,3 +183,49 @@ test("confirming a pinned workflow redacts handles from the dialog and follows t
   expect(JSON.stringify(app.storage()).includes("opaque-handle")).toBe(false)
   expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
 })
+
+for (const [caseName, response, zh, fr] of [
+  [
+    "invalid receipt",
+    { body: { invalid: true } },
+    "编排响应不符合当前支持的接口格式。",
+    "Format de réponse du workflow non pris en charge.",
+  ],
+  [
+    "malformed JSON",
+    { body: "ERR private response" },
+    "无法确认 Bamboo 返回的数据，请刷新",
+    "Réponse de Bamboo non vérifiée. Actualisez la page.",
+  ],
+  ["forbidden", { status: 403 }, "Bamboo 返回 HTTP 403", "Bamboo a renvoyé HTTP 403"],
+  [
+    "conflict",
+    { status: 409 },
+    "会话已变更，请核对最新设置后重试",
+    "La session a changé. Vérifiez les paramètres et réessayez.",
+  ],
+] as const)
+  test("a workflow " + caseName + " follows the language and never restarts the run", async () => {
+    const args = '{"filename":"$&{{title}}"}'
+    const app = await fixture({
+      [catalog]: { body: { revision: 7, entries: [definition("Setup", 7)] } },
+      [runs]: { body: [] },
+      ["POST " + runs]: response,
+    })
+    await app.waitUntil(() => app.enabled("id:choose-workflow"))
+    await app.press("id:choose-workflow")
+    await app.press("role:option[Setup  ·  用户 · r7]")
+    await app.clear("id:workflow-args")
+    await app.type("id:workflow-args", args)
+    await app.press("id:start-workflow")
+    await app.waitFor("id:confirm")
+    await app.press("id:confirm")
+    await app.waitFor("text:" + zh)
+    const requests = app.requests().length
+    await app.press("id:workflow-language")
+    await app.waitFor("text:" + fr)
+    expect(app.value("id:workflow-args")).toBe(args)
+    expect(app.requests().length).toBe(requests)
+    expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+    expect(app.texts().join("|").includes("ERR")).toBe(false)
+  })

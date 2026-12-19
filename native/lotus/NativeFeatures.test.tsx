@@ -696,7 +696,9 @@ test("reject browser frames from stale tabs or page epochs, and invalid addresse
         "content-type": "image/jpeg",
       },
     })
-  for (const response of [frame("2"), frame("3", "other"), frame("3", "main", "4")]) {
+  const resized = frame()
+  resized.headers.set("X-Viewport-Width", "490")
+  for (const response of [frame("2"), frame("3", "other"), frame("3", "main", "4"), resized]) {
     let failed = false
     try {
       await browserFrame(response, state, 4)
@@ -1128,4 +1130,154 @@ test("browser reads DOM again only for the same epoch and active tab", async () 
     () => app.requests().filter((r) => r.url === endpoint + "/dom").length === 2 && app.enabled("id:browser-dom"),
   )
   expect(app.texts().join().includes("Stale snapshot")).toBe(false)
+})
+
+test("an idle first browser frame is checked once and fitting the host is an explicit action", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const response = {
+    body: {
+      title: "Gallery",
+      url: "https://example.test/",
+      active_tab_id: "main",
+      page_epoch: 17,
+      frame_seq: 1,
+      viewport: { width: 1000, height: 720 },
+      profile_mode: "clean",
+      storage_shared: false,
+    },
+  }
+  const app = await opened({
+    ["PUT " + endpoint]: response,
+    [endpoint]: response,
+    [endpoint + "/frame?after=0&wait_ms=1500"]: {
+      headers: {
+        "content-type": "image/jpeg",
+        "X-Viewport-Width": "1000",
+        "X-Viewport-Height": "720",
+        "X-Frame-Seq": "1",
+        "X-Page-Epoch": "17",
+        "X-Tab-Id": "main",
+      },
+      body: "frame",
+    },
+    [endpoint + "/frame?after=1&wait_ms=1500"]: { status: 204 },
+    [endpoint + "/screenshot"]: { status: 403 },
+    ["POST " + endpoint + "/viewport"]: response,
+  })
+  const count = (suffix: string) => app.requests().filter((r) => r.url === endpoint + suffix)
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.press("id:browser-clean")
+  await app.waitUntil(() => app.enabled("id:browser-fit"))
+  await app.waitUntil(() => count("/screenshot").length === 1)
+  await app.wait(700)
+  expect(count("/screenshot").length).toBe(1)
+  expect(count("/viewport").length).toBe(0)
+  expect(app.enabled("id:browser-enter")).toBe(true)
+  await app.press("id:browser-fit")
+  await app.waitUntil(() => count("/viewport").length === 1)
+  const request = JSON.parse(count("/viewport")[0].body!)
+  expect(request.expected_epoch).toBe(17)
+  expect(request.width >= 320 && request.width <= 1200 && request.height >= 240 && request.height <= 1000).toBe(true)
+  expect(request.device_scale_factor).toBe(undefined)
+})
+
+test("browser unavailable uses the HTTP status independently of the locale and hides diagnostics", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+      "lotus.preferences.v1": JSON.stringify({ locale: "fr-FR" }),
+    },
+    network: {
+      ...stub(),
+      ["PUT " + endpoint]: { status: 503, body: { error: { message: "private-note-from-the-service" } } },
+    },
+  })
+  await app.waitFor("id:permission")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.waitFor("text:Navigation isolée")
+  await app.press("id:browser-clean")
+  await app.waitFor(
+    "text:Le service de navigation de Bamboo est indisponible. Vérifiez le navigateur sur l’hôte et réessayez.",
+  )
+  expect(app.texts().join("").includes("private-note-from-the-service")).toBe(false)
+  expect(app.requests().filter((r) => r.url.startsWith(endpoint)).length).toBe(1)
+})
+
+test("Hindi sessions still recover projected history on a legacy 404", async () => {
+  const projection = session + "/history?projection=messages"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+      "lotus.preferences.v1": JSON.stringify({ locale: "hi-IN" }),
+    },
+    network: {
+      ...stub(),
+      [api + "history/one"]: { status: 404, delay: 100 },
+      [projection]: {
+        body: {
+          session_id: "one",
+          projection: "messages",
+          is_delta: false,
+          total_message_count: 1,
+          truncated: false,
+          messages: [
+            { id: "reply", role: "assistant", content: "Recovered history", created_at: "2026-12-19T03:00:00Z" },
+          ],
+        },
+      },
+    },
+  })
+  await app.waitFor("text:Recovered history")
+  expect(app.requests().filter((r) => r.url === projection).length).toBe(1)
+  expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
+})
+
+test("only the host can resize its attached native browser view", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const response = {
+    body: {
+      title: "Host view",
+      url: "https://example.test/",
+      active_tab_id: "main",
+      page_epoch: 17,
+      frame_seq: 1,
+      native_view_id: "local",
+      viewport: { width: 1000, height: 720 },
+      profile_mode: "clean",
+      storage_shared: false,
+    },
+  }
+  const app = await opened({
+    ["PUT " + endpoint]: response,
+    [endpoint]: response,
+    [endpoint + "/frame?after=0&wait_ms=1500"]: {
+      headers: {
+        "content-type": "image/jpeg",
+        "X-Viewport-Width": "1000",
+        "X-Viewport-Height": "720",
+        "X-Frame-Seq": "1",
+        "X-Page-Epoch": "17",
+        "X-Tab-Id": "main",
+      },
+      body: "frame",
+    },
+    [endpoint + "/frame?after=1&wait_ms=1500"]: { status: 204 },
+  })
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.press("id:browser-clean")
+  await app.waitUntil(() => app.enabled("id:browser-enter"))
+  expect(app.enabled("id:browser-fit")).toBe(false)
+  expect(app.requests().some((r) => r.url === endpoint + "/viewport")).toBe(false)
 })

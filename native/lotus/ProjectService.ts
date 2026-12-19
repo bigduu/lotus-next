@@ -1,4 +1,4 @@
-import { localize as l } from "./preferences"
+import { projectText } from "./locales/project"
 import { sendRequest } from "./Transport"
 import type {
   ProjectManifest,
@@ -80,105 +80,20 @@ function verify(p: ProjectManifest, id?: string) {
   return { ...p, workspace_bindings: bindings }
 }
 export function projectError(e: unknown, write = false) {
+  return projectText(projectErrorKey(e, write))
+}
+export function projectErrorKey(e: unknown, write = false) {
   const code = e instanceof Error ? e.message : ""
-  if (code === "planning-unsupported")
-    return l(
-      "当前 Bamboo 版本不支持工单排序和时间筛选，请重置筛选。",
-      "This Bamboo version cannot sort work items or filter by date. Reset the filters.",
-      "目前的 Bamboo 版本不支援工單排序和時間篩選，請重設篩選。",
-      "この Bamboo では並べ替えと日付の絞り込みができません。フィルターをリセットしてください。",
-      "Cette version de Bamboo ne permet pas le tri et le filtrage par date. Réinitialisez les filtres.",
-      "Bamboo का यह संस्करण क्रम या तारीख़ के फ़िल्टर नहीं संभालता। फ़िल्टर रीसेट करें।",
-    )
-  if (code === "sprint-unlinked")
-    return l(
-      "当前工单范围尚未关联此项目。请先在项目经理会话中建立关联工单，再刷新。",
-      "No work items are linked to this project. Link one in the project manager session and refresh.",
-      "目前的工單範圍尚未連結此專案。請在專案經理對話中連結工單後重新整理。",
-      "このプロジェクトに紐付く作業がありません。マネージャーのセッションで関連付けてから更新してください。",
-      "Aucun ticket lié. Associez un ticket dans la conversation du responsable du projet, puis actualisez.",
-      "इस प्रोजेक्ट से कोई कार्य नहीं जुड़ा है। प्रोजेक्ट मैनेजर के सत्र में कार्य जोड़कर रीफ़्रेश करें।",
-    )
-  if (code === "forbidden")
-    return l(
-      "仅 Bamboo 所有者可访问，请重新连接。",
-      "Only the Bamboo owner has access. Reconnect to continue.",
-      "僅 Bamboo 擁有者可存取，請重新連線。",
-      "Bamboo の所有者のみアクセスできます。再接続してください。",
-      "Accès réservé au propriétaire de Bamboo. Reconnectez-vous.",
-      "सिर्फ़ Bamboo के मालिक को पहुँच है। फिर से कनेक्ट करें।",
-    )
-  if (code === "conflict")
-    return l(
-      "数据已变更或路径冲突，请刷新后核对。",
-      "Data changed or paths conflict. Refresh to review.",
-      "資料已變更或路徑衝突，請重新整理後確認。",
-      "データの変更またはパスの競合があります。更新して確認してください。",
-      "Données modifiées ou conflit de chemins. Actualisez pour vérifier.",
-      "डेटा बदल गया है या पथ टकरा रहे हैं। रीफ़्रेश करके जाँचें।",
-    )
-  if (code === "unsupported")
-    return l(
-      "当前 Bamboo 版本不支持工单功能。",
-      "This Bamboo version does not support work items.",
-      "目前的 Bamboo 版本不支援工單功能。",
-      "この Bamboo は作業項目に対応していません。",
-      "Cette version de Bamboo ne prend pas en charge les tickets.",
-      "Bamboo के इस संस्करण में कार्य समर्थित नहीं हैं।",
-    )
-  if (code === "handoff-blocked")
-    return l(
-      "交接目录未关联、已变更或仍在使用。请核对项目工作目录后刷新。",
-      "The handoff folder is unlinked, has changed or is in use. Check the project folder and refresh.",
-      "交接目錄未連結、已變更或仍在使用中。請確認專案目錄後重新整理。",
-      "引き継ぎ先が未設定、変更済み、または使用中です。プロジェクトのフォルダーを確認して更新してください。",
-      "Le dossier de transfert est dissocié, modifié ou occupé. Vérifiez le dossier du projet et actualisez.",
-      "हस्तांतरण फ़ोल्डर जुड़ा नहीं है, बदल गया है या उपयोग में है। प्रोजेक्ट फ़ोल्डर जाँचकर रीफ़्रेश करें।",
-    )
-  if (code === "folder")
-    return l(
-      "无法访问该目录，请检查 Bamboo 所在主机的路径。",
-      "Folder unavailable. Check the path on the Bamboo host.",
-      "無法存取目錄，請確認 Bamboo 主機上的路徑。",
-      "フォルダーにアクセスできません。Bamboo ホストのパスを確認してください。",
-      "Dossier inaccessible. Vérifiez le chemin sur l’hôte Bamboo.",
-      "फ़ोल्डर उपलब्ध नहीं है। Bamboo होस्ट पर पथ जाँचें।",
-    )
-  if (code === "rejected")
-    return l(
-      "Bamboo 拒绝了此操作，请核对输入和当前状态。",
-      "Bamboo rejected this action. Check your input and the current state.",
-      "Bamboo 拒絕此操作，請確認輸入和目前狀態。",
-      "Bamboo が操作を拒否しました。入力内容と現在の状態を確認してください。",
-      "Bamboo a refusé cette action. Vérifiez la saisie et l’état actuel.",
-      "Bamboo ने कार्रवाई अस्वीकार की। इनपुट और वर्तमान स्थिति जाँचें।",
-    )
-  if (write)
-    return l(
-      "操作结果未确认，请先刷新核对。",
-      "Result unconfirmed. Refresh to verify.",
-      "操作結果未確認，請先重新整理。",
-      "結果を確認できません。更新して確認してください。",
-      "Résultat non confirmé. Actualisez pour vérifier.",
-      "नतीजे की पुष्टि नहीं हुई। रीफ़्रेश करके देखें।",
-    )
-  return code === "invalid"
-    ? l(
-        "数据与当前项目或版本不一致，请刷新。",
-        "The data does not match this project or revision. Refresh to verify.",
-        "資料與目前專案或版本不符，請重新整理。",
-        "プロジェクトまたはバージョンが一致しません。更新してください。",
-        "Les données ne correspondent pas au projet ou à la version. Actualisez.",
-        "डेटा इस प्रोजेक्ट या संस्करण से मेल नहीं खाता। रीफ़्रेश करें।",
-      )
-    : l(
-        "读取失败，请检查 Bamboo 连接后重试。",
-        "Could not load data. Check your Bamboo connection and try again.",
-        "讀取失敗，請檢查 Bamboo 連線後再試。",
-        "取得できません。Bamboo の接続を確認して再試行してください。",
-        "Lecture impossible. Vérifiez la connexion à Bamboo et réessayez.",
-        "डेटा लोड नहीं हुआ। Bamboo कनेक्शन जाँचकर फिर कोशिश करें।",
-      )
+  if (code === "planning-unsupported") return "planningUnsupported"
+  if (code === "sprint-unlinked") return "sprintUnlinked"
+  if (code === "forbidden") return "forbidden"
+  if (code === "conflict") return "conflict"
+  if (code === "unsupported") return "unsupported"
+  if (code === "handoff-blocked") return "handoffBlocked"
+  if (code === "folder") return "folderUnavailable"
+  if (code === "rejected") return "rejected"
+  if (write) return "unconfirmed"
+  return code === "invalid" ? "invalid" : "loadFailed"
 }
 export function projectClient(base: string, alive: () => boolean) {
   const valid = () => ensure(alive())

@@ -1,3 +1,4 @@
+import { projectText, type ProjectMessage } from "./locales/project"
 import { cleanup, signal, Text, View } from "nsh"
 import { pickSavePath } from "nsh/desktop"
 import { homedir } from "os"
@@ -30,14 +31,14 @@ export function ProjectArtifacts(props: {
   disabled: boolean
 }) {
   const busy = signal(false),
-    status = signal("")
+    status = signal<ProjectMessage>("")
   let live = true
   cleanup(() => {
     live = false
   })
   async function save(item: Artifact) {
     if (!live || props.disabled || busy()) return
-    status.set("正在下载并校验 SHA-256…")
+    status.set("verifyDownload")
     busy.set(true)
     try {
       const { data, name } = await readArtifact(props.api, props.origin, item)
@@ -45,7 +46,7 @@ export function ProjectArtifacts(props: {
       await props.api.owner()
       if (!live || props.disabled) return
       const directory = homedir() + "/Downloads"
-      const path = await pickSavePath({ fileName: name, directory, title: "保存工单交付物" })
+      const path = await pickSavePath({ fileName: name, directory, title: projectText("saveArtifact") })
       if (!path) {
         status.set("")
         return
@@ -56,9 +57,9 @@ export function ProjectArtifacts(props: {
       await props.api.owner()
       ensure(live && !props.disabled)
       await writeFile(path, data)
-      if (live) status.set("已保存到下载文件夹")
+      if (live) status.set("downloaded")
     } catch {
-      if (live) status.set("未能保存交付物，请检查主机权限、文件摘要和保存位置。")
+      if (live) status.set("saveFailed")
     } finally {
       if (live) busy.set(false)
     }
@@ -72,7 +73,7 @@ export function ProjectArtifacts(props: {
             <Button
               id={"artifact-" + item().sha256}
               compact
-              label="下载交付物"
+              label={projectText("download")}
               disabled={busy() || props.disabled || !validHash(item().sha256)}
               onPress={() => void save(item())}
             />
@@ -80,7 +81,7 @@ export function ProjectArtifacts(props: {
         )}
       </Each>
       <If when={!!status()}>
-        <Text class="text-sm text-muted-foreground">{status()}</Text>
+        <Text class="text-sm text-muted-foreground">{projectText(status())}</Text>
       </If>
     </View>
   )

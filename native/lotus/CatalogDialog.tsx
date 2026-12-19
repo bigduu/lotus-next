@@ -1,6 +1,8 @@
 import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { Scroll, View, Text, signal, cleanup, windowSize } from "nsh"
 import { SettingError, unconfirmed } from "./ProviderAPI"
+import { text } from "./preferences"
+import { catalog } from "./locales/catalog"
 import type { Action, Values } from "./CatalogActions"
 
 export function CatalogDialog(props: {
@@ -40,13 +42,13 @@ export function CatalogDialog(props: {
       const result = await action.preview(values())
       if (alive) preview.set(result)
     } catch (failure) {
-      if (alive) error.set(failure instanceof SettingError ? failure.message : "无法预览，请检查输入。")
+      if (alive) error.set(failure instanceof SettingError ? failure.message : catalog("previewFailed"))
     } finally {
       if (alive) checking.set(false)
     }
   }
   function errorText(failure: unknown) {
-    error.set(failure instanceof SettingError ? failure.message : "检查未完成，请稍后重试。")
+    error.set(failure instanceof SettingError ? failure.message : catalog("checkFailed"))
   }
   async function confirm() {
     if (busy()) return
@@ -92,7 +94,15 @@ export function CatalogDialog(props: {
       danger={review() && action.danger}
       disabled={busy()}
       cancel={cancel}
-      action={checking() ? "检查中…" : props.busy ? "处理中…" : review() ? (action.action ?? "确认保存") : "下一步"}
+      action={
+        checking()
+          ? catalog("checking")
+          : props.busy
+            ? text("processing_d3d21191")
+            : review()
+              ? (action.action ?? catalog("confirmSave"))
+              : text("first_conversation_next")
+      }
       confirm={() => void confirm()}
     >
       <Scroll class="shrink" style={{ maxHeight: Math.max(64, windowSize().height - 202) }}>
@@ -144,7 +154,7 @@ export function CatalogDialog(props: {
                     id="catalog-preview"
                     compact
                     disabled={busy()}
-                    label={checking() ? "正在预览…" : "预览"}
+                    label={checking() ? catalog("previewing") : text("preview_13d61fea")}
                     onPress={() => void check()}
                   />
                   <If when={!!preview()}>

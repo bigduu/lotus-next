@@ -2,6 +2,8 @@ import { Button, IconButton, Modal, SelectField } from "../lotus-kit"
 import { View, Text, cleanup, signal, untracked, computed } from "nsh"
 import type { ProjectScopeResponse, ProjectOption, ProjectScopeReceipt } from "../../src/services/supervisorScope/types"
 import { ensure, safeId, supervisorId } from "./ProjectService"
+import { panelMessage } from "./WorkbenchLabels"
+import { localize as translate, text } from "./preferences"
 import { inspectorError, type InspectorClient } from "./InspectorService"
 
 type Scope = ProjectScopeResponse
@@ -76,8 +78,8 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
     links = signal<Link[]>([]),
     next = signal("")
   const busy = signal(false),
-    error = signal(""),
-    notice = signal(""),
+    error = panelMessage(),
+    notice = panelMessage(),
     candidate = signal(""),
     review = signal<string[] | null>(null)
   let live = true
@@ -85,6 +87,8 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
     live = false
   })
   const muted = "text-xs text-muted-foreground"
+  const addProject = () =>
+    translate("添加项目", "Add project", "新增專案", "プロジェクトを追加", "Ajouter un projet", "प्रोजेक्ट जोड़ें")
   const allowed = () => details()?.scope.allowed_projects ?? []
   const writable = () => !!details() && ownerWrite(details()!) && !busy() && !error()
   const options = computed(() =>
@@ -160,7 +164,7 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
         await directory(observed)
       }
     } catch (e) {
-      if (live) error.set(inspectorError(e))
+      if (live) error.set(() => inspectorError(e))
     } finally {
       if (live) busy.set(false)
     }
@@ -210,10 +214,19 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
         links.set([])
         next.set("")
         await directory(fresh)
-        notice.set("已核对项目范围。")
+        notice.set(() =>
+          translate(
+            "已核对项目范围。",
+            "Project scope verified.",
+            "已核對專案範圍。",
+            "プロジェクトの範囲を確認しました。",
+            "Périmètre des projets vérifié.",
+            "प्रोजेक्ट के दायरे की पुष्टि हुई।",
+          ),
+        )
       }
     } catch (e) {
-      if (live) error.set(inspectorError(e, true))
+      if (live) error.set(() => inspectorError(e, true))
     } finally {
       if (live) {
         busy.set(false)
@@ -224,11 +237,27 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
   return (
     <View class="gap-2">
       <View class="flex-row items-center gap-2">
-        <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">项目范围</Text>
+        <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">
+          {translate(
+            "项目范围",
+            "Project scope",
+            "專案範圍",
+            "プロジェクトの範囲",
+            "Périmètre des projets",
+            "प्रोजेक्ट का दायरा",
+          )}
+        </Text>
         <IconButton
           id="scope-refresh"
           icon="refresh"
-          label="刷新管理范围"
+          label={translate(
+            "刷新管理范围",
+            "Refresh management scope",
+            "重新整理管理範圍",
+            "管理範囲を更新",
+            "Actualiser le périmètre de gestion",
+            "प्रबंधन का दायरा रीफ़्रेश करें",
+          )}
           disabled={busy()}
           onPress={() => void load()}
         />
@@ -247,7 +276,16 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
           else={
             <View class="gap-2">
               <If when={!allowed().length}>
-                <Text class={muted}>尚未授权项目。</Text>
+                <Text class={muted}>
+                  {translate(
+                    "尚未授权项目。",
+                    "No projects authorized yet.",
+                    "尚未授權任何專案。",
+                    "許可したプロジェクトはありません。",
+                    "Aucun projet autorisé.",
+                    "अभी किसी प्रोजेक्ट को अनुमति नहीं दी गई है।",
+                  )}
+                </Text>
               </If>
               <Each of={allowed()} key={(p) => p}>
                 {(p) => (
@@ -256,7 +294,7 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
                     <If when={writable()}>
                       <Button
                         id={"scope-drop-" + p()}
-                        label="移除"
+                        label={translate("移除", "Remove", "移除", "除外", "Retirer", "हटाएँ")}
                         compact
                         onPress={() => review.set(allowed().filter((v) => v !== p()))}
                       />
@@ -268,8 +306,15 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
                 <SelectField
                   id="scope-project"
                   compact
-                  label="添加项目"
-                  placeholder="选择可管理的项目"
+                  label={addProject()}
+                  placeholder={translate(
+                    "选择可管理的项目",
+                    "Choose a project to manage",
+                    "選擇可管理的專案",
+                    "管理するプロジェクトを選択",
+                    "Choisir un projet à gérer",
+                    "प्रबंधन के लिए प्रोजेक्ट चुनें",
+                  )}
                   searchable
                   options={options()}
                   value={candidate()}
@@ -278,7 +323,7 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
                 <Button
                   id="scope-add"
                   compact
-                  label="添加项目"
+                  label={addProject()}
                   disabled={!candidate()}
                   onPress={() => review.set([...allowed(), candidate()])}
                 />
@@ -286,11 +331,38 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
             </View>
           }
         >
-          <Text class={muted}>当前用户的全部项目和会话均在管理范围内。</Text>
+          <Text class={muted}>
+            {translate(
+              "当前用户的全部项目和会话均在管理范围内。",
+              "All projects and sessions of the current user are in scope.",
+              "目前使用者的所有專案和會話均在管理範圍內。",
+              "現在のユーザーのすべてのプロジェクトとセッションが管理対象です。",
+              "Tous les projets et sessions de l’utilisateur actuel sont inclus.",
+              "मौजूदा उपयोगकर्ता के सभी प्रोजेक्ट और सत्र प्रबंधन के दायरे में हैं।",
+            )}
+          </Text>
         </If>
-        <Text class="text-sm font-medium text-foreground">托管会话</Text>
+        <Text class="text-sm font-medium text-foreground">
+          {translate(
+            "托管会话",
+            "Managed sessions",
+            "受管理的會話",
+            "管理対象のセッション",
+            "Sessions gérées",
+            "प्रबंधित सत्र",
+          )}
+        </Text>
         <If when={!links().length && !busy() && !error()}>
-          <Text class={muted}>暂无托管会话。</Text>
+          <Text class={muted}>
+            {translate(
+              "暂无托管会话。",
+              "No managed sessions yet.",
+              "尚無受管理的會話。",
+              "管理対象のセッションはありません。",
+              "Aucune session gérée pour le moment.",
+              "अभी कोई प्रबंधित सत्र नहीं है।",
+            )}
+          </Text>
         </If>
         <Each of={links()} key={(l) => l.session_id}>
           {(l) => (
@@ -298,33 +370,74 @@ export function InspectorSupervisor(props: { api: InspectorClient }) {
               <Text class="text-sm text-foreground">{l().session_id}</Text>
               <Text class={muted}>
                 {[
-                  l().kind === "child" ? "子会话" : "主会话",
-                  l().target_project_id ? name(l().target_project_id!) : "无项目",
-                  l().authorized ? "已授权" : "未授权",
+                  l().kind === "child"
+                    ? translate("子会话", "Child session", "子會話", "子セッション", "Session enfant", "उप-सत्र")
+                    : text("org_root"),
+                  l().target_project_id
+                    ? name(l().target_project_id!)
+                    : translate("无项目", "No project", "無專案", "プロジェクトなし", "Aucun projet", "कोई प्रोजेक्ट नहीं"),
+                  l().authorized
+                    ? translate("已授权", "Authorized", "已授權", "許可済み", "Autorisée", "अनुमति दी गई")
+                    : translate("未授权", "Not authorized", "未授權", "未許可", "Non autorisée", "अनुमति नहीं मिली"),
                 ].join(" · ")}
               </Text>
             </View>
           )}
         </Each>
         <If when={!!next()}>
-          <Button id="scope-more" compact label="加载更多" disabled={busy()} onPress={() => void load(next())} />
+          <Button
+            id="scope-more"
+            compact
+            label={translate("加载更多", "Load more", "載入更多", "さらに読み込む", "Charger la suite", "और लोड करें")}
+            disabled={busy()}
+            onPress={() => void load(next())}
+          />
         </If>
       </If>
       <If when={!!review()}>
         <Modal
-          title="确认 Supervisor 项目范围"
+          title={translate(
+            "确认 Supervisor 项目范围",
+            "Confirm Supervisor project scope",
+            "確認 Supervisor 專案範圍",
+            "Supervisor のプロジェクト範囲を確認",
+            "Confirmer le périmètre du Supervisor",
+            "Supervisor के प्रोजेक्ट दायरे की पुष्टि करें",
+          )}
           compact
-          description="保存后 Supervisor 可管理下列项目。未列入的项目将从原授权范围移除。"
+          description={translate(
+            "保存后 Supervisor 可管理下列项目。未列入的项目将从原授权范围移除。",
+            "After saving, Supervisor can manage the projects below. Supervisor will lose access to any previously authorized projects that are not listed.",
+            "儲存後 Supervisor 可管理下列專案。未列入的專案將從原授權範圍移除。",
+            "保存すると、Supervisor は次のプロジェクトを管理できます。一覧にないプロジェクトへの管理権限は取り消されます。",
+            "Après enregistrement, le Supervisor pourra gérer les projets ci-dessous. Son accès aux projets absents de cette liste sera révoqué.",
+            "सहेजने के बाद Supervisor नीचे दिए गए प्रोजेक्ट प्रबंधित कर सकेगा। सूची से बाहर के प्रोजेक्ट की पिछली अनुमति हटा दी जाएगी।",
+          )}
           detail={
             review()
               ?.map((id) => name(id) + " · " + id)
-              .join("\n") || "不再授权任何项目"
+              .join("\n") ||
+            translate(
+              "不再授权任何项目",
+              "Revoke access to all projects",
+              "不再授權任何專案",
+              "すべてのプロジェクトへの権限を取り消す",
+              "Révoquer l’accès à tous les projets",
+              "सभी प्रोजेक्ट की अनुमति हटाएँ",
+            )
           }
           danger={(review()?.length ?? 0) < allowed().length}
           cancel={() => {
             if (!busy()) review.set(null)
           }}
-          action="确认变更"
+          action={translate(
+            "确认变更",
+            "Confirm changes",
+            "確認變更",
+            "変更を確定",
+            "Confirmer les modifications",
+            "बदलावों की पुष्टि करें",
+          )}
           disabled={busy()}
           confirm={() => void save()}
         />

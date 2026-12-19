@@ -3,6 +3,7 @@ import { text as tr, localize as l } from "./preferences"
 import { Button, Card, DialogFrame, Icon, IconButton } from "../lotus-kit"
 import type { Conversation } from "./conversation"
 import type { TranscriptRow } from "./messageProjection"
+import { panelMessage, workbenchTime as time } from "./WorkbenchLabels"
 import { commandNotice, commandSnapshot } from "./CommandObservation"
 import {
   validBackgroundCommandIdentity,
@@ -21,7 +22,7 @@ const labels = {
 } as const
 function CommandDetail(p: { base: string; target: BackgroundCommandRef; onClose: () => void }) {
   const busy = signal(false),
-    issue = signal(""),
+    issue = panelMessage(),
     item = signal<BackgroundCommandSnapshot | null>(null)
   const controller = new AbortController()
   let next: ReturnType<typeof setTimeout> | undefined
@@ -43,7 +44,7 @@ function CommandDetail(p: { base: string; target: BackgroundCommandRef; onClose:
       if (data.status === "running" || data.status === "finishing") next = setTimeout(() => void refresh(), 2500)
     } catch {
       if (!controller.signal.aborted)
-        issue.set(
+        issue.set(() =>
           item()
             ? tr("background_command_observation_cached")
             : l(
@@ -60,7 +61,6 @@ function CommandDetail(p: { base: string; target: BackgroundCommandRef; onClose:
     }
   }
   void refresh()
-  const time = (date: string) => new Date(date).toLocaleString()
   const title = () => tr("background_command_observation_title")
   return (
     <DialogFrame

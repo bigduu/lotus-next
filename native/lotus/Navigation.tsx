@@ -1,3 +1,4 @@
+import { shell } from "./locales/shell"
 import { Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
 import { text as tr, localize as l } from "./preferences"
 import { Clipboard, Text, View, signal, token } from "nsh"
@@ -146,30 +147,9 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
               if (key === "copy")
                 void Clipboard.writeText("bamboo-default-supervisor")
                   .then((result) => {
-                    if (result === "failed")
-                      c.notice.set(
-                        l(
-                          "复制失败",
-                          "Copy failed",
-                          "複製失敗",
-                          "コピーできません",
-                          "Échec de la copie",
-                          "कॉपी नहीं हो सका",
-                        ),
-                      )
+                    if (result === "failed") c.notice.set(shell("copyFailed"))
                   })
-                  .catch(() =>
-                    c.notice.set(
-                      l(
-                        "复制失败",
-                        "Copy failed",
-                        "複製失敗",
-                        "コピーできません",
-                        "Échec de la copie",
-                        "कॉपी नहीं हो सका",
-                      ),
-                    ),
-                  )
+                  .catch(() => c.notice.set(shell("copyFailed")))
             }}
           />
         </View>
@@ -196,7 +176,7 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
             open={newMenu()}
             setOpen={newMenu.set}
             align="end"
-            width={184}
+            width={Math.max(184, shell("chooseProject").length * 9)}
             trigger={
               <View
                 role="button"
@@ -214,40 +194,19 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
                 ? [
                     {
                       id: "local",
-                      label: l(
-                        "新建本机快速对话",
-                        "New local quick chat",
-                        "新增本機快速對話",
-                        "ローカルクイックチャットを開始",
-                        "Nouvelle discussion rapide locale",
-                        "नई लोकल त्वरित चैट",
-                      ),
+                      label: shell("newLocal"),
                       disabled: blocked(),
                     },
                   ]
                 : []),
               {
                 id: "project",
-                label: l(
-                  "选择项目和目录",
-                  "Choose project and folder",
-                  "選擇專案與目錄",
-                  "プロジェクトとフォルダーを選択",
-                  "Choisir un projet et un dossier",
-                  "प्रोजेक्ट और फ़ोल्डर चुनें",
-                ),
+                label: shell("chooseProject"),
                 disabled: blocked(),
               },
               {
                 id: "task",
-                label: l(
-                  "项目快速任务",
-                  "Quick project task",
-                  "專案快速任務",
-                  "プロジェクトのクイックタスク",
-                  "Tâche rapide du projet",
-                  "प्रोजेक्ट का त्वरित कार्य",
-                ),
+                label: shell("projectTask"),
                 disabled: blocked(),
               },
               {
@@ -331,14 +290,7 @@ export function Navigation(props: { chat: Conversation; width?: number; close: (
             <View
               role="button"
               accessible
-              accessibilityLabel={l(
-                "搜索会话和命令",
-                "Search sessions and commands",
-                "搜尋工作階段與命令",
-                "セッションとコマンドを検索",
-                "Rechercher des sessions et des commandes",
-                "सत्र और कमांड खोजें",
-              )}
+              accessibilityLabel={shell("search")}
               focusable
               testID="open-palette"
               onPress={() => {

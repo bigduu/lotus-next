@@ -1,3 +1,6 @@
+import { ticketSummary, projectText, type ProjectMessage } from "./locales/project"
+import { supervisorLabels } from "./SupervisorLabels"
+import { text } from "./preferences"
 import { SupervisorWork } from "./SupervisorWork"
 import { ProjectHistory } from "./ProjectHistory"
 import { Button, Card, Checkbox, Modal, SelectField, TextField } from "../lotus-kit"
@@ -9,7 +12,7 @@ import type { SprintPage } from "../../src/services/tickets/sprintProtocol"
 import { reviewable, type RequestDecision } from "./ProjectReview"
 import { Clipboard, Text, View, signal, computed, cleanup, untracked } from "nsh"
 import {
-  projectError,
+  projectErrorKey,
   supervisorId,
   type ProjectClient,
   type ProjectManifest,
@@ -21,6 +24,7 @@ import {
   projectTickets,
   ticketActions,
   workUnavailable,
+  workUnavailableKey,
   type TicketScope,
   type Command,
   type BoardPage,
@@ -49,17 +53,17 @@ export function ProjectWork(props: Props) {
     api = props.api,
     service = projectTickets(api, p, props.origin)
   const scope = signal<TicketScope | null>(null),
-    notice = signal("")
+    notice = signal<ProjectMessage>("")
   const page = signal<BoardPage | null>(null),
     selected = signal(""),
     view = signal<Details | null>(null),
-    error = signal(""),
-    message = signal("")
+    error = signal<ProjectMessage>(""),
+    message = signal<ProjectMessage>("")
   const row = computed(() => page()?.data.rows.find((r) => r.ticket.id === selected())?.ticket)
   const board = boardView()
   const sprintClient = projectSprintClient(api)
   const sprints = signal<SprintPage | null>(null)
-  const sprintError = signal("")
+  const sprintError = signal<ProjectMessage>("")
   const busy = signal(false),
     session = signal<ProjectSession | null>(null)
   const commands = computed(() => {
@@ -108,7 +112,7 @@ export function ProjectWork(props: Props) {
       const seq = await service.respond(page()!, row()!, decision, scope()!)
       if (!alive) return
       await load()
-      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? "已处理请求" : "已提交，请刷新查看结果。")
+      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? "processed" : "refreshResult")
     }, true)
   }
   const disabled = () => busy() || props.locked
@@ -132,7 +136,7 @@ export function ProjectWork(props: Props) {
         if (write || (e instanceof Error && e.message === "forbidden")) {
           hideBoard()
         }
-        error.set(projectError(e, write))
+        error.set(projectErrorKey(e, write))
       }
     } finally {
       if (alive) {
@@ -156,7 +160,7 @@ export function ProjectWork(props: Props) {
       // Older hosts may have a board without Sprints. Never publish a board
       // following an access denial or an unverifiable Sprint selection.
       if (more || board.criteria().sprintFilter || (e instanceof Error && e.message === "forbidden")) throw e
-      if (alive) sprintError.set(projectError(e))
+      if (alive) sprintError.set(projectErrorKey(e))
     }
   }
   async function load(more = false) {
@@ -166,18 +170,18 @@ export function ProjectWork(props: Props) {
       notice.set("")
       const status = await api.call<TicketScope>("tickets/scope")
       if (!alive) return
-      const unavailable = workUnavailable(status)
+      const unavailable = workUnavailableKey(status)
       if (unavailable) {
         notice.set(unavailable)
         return
       }
       scope.set(status)
-      if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("当前工单范围为只读。")
+      if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("readOnly")
     }
     const next = await service.read(more && page() ? page()! : undefined, board.criteria())
     if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
     if (next.snapshot.seq < sprintCommit) {
-      if (alive) message.set("Sprint 已提交，请刷新查看结果。")
+      if (alive) message.set("sprintSent")
       return
     }
     if (alive && !more) await loadSprints(next.snapshot)
@@ -196,7 +200,7 @@ export function ProjectWork(props: Props) {
           return showDetails(props.initialTicketId)
       })
       .catch((e) => {
-        if (alive) error.set(projectError(e))
+        if (alive) error.set(projectErrorKey(e))
       })
       .finally(() => {
         if (alive) busy.set(false)
@@ -251,7 +255,7 @@ export function ProjectWork(props: Props) {
       const options = await service.plan(page()!, row()!)
       if (!alive) return
       if (!options.worktrees.length) {
-        error.set("没有可用的工作树，请先在项目中关联工作树。")
+        error.set("linkTreeFirst")
         return
       }
       plan.set(options)
@@ -277,7 +281,7 @@ export function ProjectWork(props: Props) {
       snapshot = page()!
     action.set(null)
     void run(async () => {
-      let outcome = "工单已更新",
+      let outcome: ProjectMessage = "ticketUpdated",
         seq = 0
       if (cmd === "codex") {
         const prepared = await service.handoff(snapshot, t, scope()!)
@@ -302,29 +306,22 @@ export function ProjectWork(props: Props) {
         )
           throw Error("conflict")
         await showDetails(t.id)
-        outcome = "目录已关联。请核对工单后再确认 Codex 交接。"
+        outcome = "linkedFolder"
       }
-      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "工单已提交，请刷新查看新版本。")
+      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "ticketSent")
     }, true)
   }
   return (
     <View class="gap-3">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">
-          {page()
-            ? "共 " +
-              page()!.data.counts.total +
-              " 项 · 执行中 " +
-              page()!.data.counts.doing +
-              " · 阻塞 " +
-              page()!.data.counts.blocked
-            : "项目工单"}
+          {page() ? ticketSummary(page()!.data.counts) : projectText("projectTickets")}
         </Text>
         <If when={!!page() && !selected()}>
           <Button
             id="work-sprints"
             compact
-            label={sprintMode() ? "返回工单" : "Sprint"}
+            label={sprintMode() ? projectText("backTickets") : projectText("sprint")}
             disabled={disabled()}
             onPress={() => sprintMode.set(!sprintMode())}
           />
@@ -332,7 +329,7 @@ export function ProjectWork(props: Props) {
         <Button
           id="work-refresh"
           compact
-          label="刷新"
+          label={supervisorLabels.refresh}
           onPress={() =>
             void run(async () => {
               await api.owner()
@@ -346,23 +343,23 @@ export function ProjectWork(props: Props) {
         />
       </View>
       <If when={busy()}>
-        <Text class={muted}>正在读取…</Text>
+        <Text class={muted}>{projectText("reading")}</Text>
       </If>
       <If when={!!page() && legacyBoard(page()!, api.version())}>
         <Text testID="work-version" class={muted}>
-          Bamboo 2026.12.4 · 排序和优先级筛选仅适用于已加载的工单。可用操作取决于当前主机和工单权限。
+          {projectText("legacy")}
         </Text>
       </If>
       <If when={!!notice()}>
         <Card>
           <Text testID="work-status" class={muted}>
-            {notice()}
+            {projectText(notice())}
           </Text>
         </Card>
       </If>
       <If when={!!error()}>
         <Text testID="work-error" class="text-sm text-destructive">
-          {error()}
+          {projectText(error())}
         </Text>
       </If>
       <If
@@ -381,7 +378,7 @@ export function ProjectWork(props: Props) {
       >
         <Button
           id="work-reset"
-          label="重置筛选"
+          label={projectText("resetFilters")}
           disabled={disabled()}
           onPress={() =>
             void run(async () => {
@@ -394,13 +391,13 @@ export function ProjectWork(props: Props) {
         />
       </If>
       <If when={!!message()}>
-        <Text class={muted}>{message()}</Text>
+        <Text class={muted}>{projectText(message())}</Text>
       </If>
       <If when={!!selected()}>
         <Button
           id="work-back"
           compact
-          label="返回工单列表"
+          label={projectText("backList")}
           disabled={disabled()}
           onPress={() => {
             hide()
@@ -414,10 +411,10 @@ export function ProjectWork(props: Props) {
             <Text class="text-sm text-destructive">{row()?.blocked?.reason}</Text>
           </If>
           <If when={!!row()?.contract.constraints?.length}>
-            <Text class={muted}>{"约束 · " + row()?.contract.constraints.join(" · ")}</Text>
+            <Text class={muted}>{projectText("constraints") + " · " + row()?.contract.constraints.join(" · ")}</Text>
           </If>
           <If when={!!row()?.contract.acceptance?.length}>
-            <Text class={muted}>{"验收 · " + row()?.contract.acceptance.join(" · ")}</Text>
+            <Text class={muted}>{projectText("acceptance") + " · " + row()?.contract.acceptance.join(" · ")}</Text>
           </If>
           <If when={!!row()?.draft_brief?.open_questions?.length}>
             <Text class={muted}>{row()?.draft_brief?.open_questions.join("\n")}</Text>
@@ -440,14 +437,14 @@ export function ProjectWork(props: Props) {
         </Card>
         <If when={!!command()}>
           <Card>
-            <Text class={title}>本机 Codex 交接</Text>
-            <Text class={muted}>确认工作目录和主机后，在本机终端执行。命令包含一次性凭据，请勿分享。</Text>
+            <Text class={title}>{projectText("localCodex")}</Text>
+            <Text class={muted}>{projectText("codexSecret")}</Text>
             <View selectable>
               <Text class="font-mono text-xs text-foreground">{command()}</Text>
             </View>
             <Button
               id="work-codex-copy"
-              label="复制交接命令"
+              label={projectText("copyCodex")}
               disabled={disabled()}
               onPress={() =>
                 void run(async () => {
@@ -456,7 +453,7 @@ export function ProjectWork(props: Props) {
                   const status = await Clipboard.writeText(command())
                   if (status === "failed") throw Error("copy")
                   command.set("")
-                  message.set(status === "written" ? "命令已复制" : "已请求复制命令")
+                  message.set(status === "written" ? "copied" : "copyAsked")
                 })
               }
             />
@@ -464,7 +461,7 @@ export function ProjectWork(props: Props) {
         </If>
         <If when={!!view()}>
           <Card>
-            <Text class={title}>执行记录</Text>
+            <Text class={title}>{projectText("runHistory")}</Text>
             <ProjectHistory
               data={view()!}
               api={api}
@@ -492,8 +489,7 @@ export function ProjectWork(props: Props) {
               sprintCommit = committed
               if (!alive) return
               await load()
-              if (alive && page())
-                message.set(page()!.snapshot.seq >= committed ? "Sprint 已更新" : "Sprint 已提交，请刷新查看结果。")
+              if (alive && page()) message.set(page()!.snapshot.seq >= committed ? "sprintUpdated" : "sprintSent")
             }, true)
           }
         />
@@ -525,18 +521,18 @@ export function ProjectWork(props: Props) {
           subject={row()?.contract.title}
           description={
             action() === "associate"
-              ? "将当前工单关联到已登记的项目目录。此操作不会领取工单或启动 Codex。"
+              ? projectText("linkFolderHint")
               : action() === "codex"
-                ? "向本机 Bamboo 请求一次性交接命令。复制并运行后，Codex 将接手工单。"
+                ? projectText("codexHint")
                 : action() === "outputs"
-                  ? "每行填写一个工作树内的新文件路径。请核对工单约束及验收要求。"
+                  ? projectText("outputHint")
                   : action() === "bind"
-                    ? "将工单分配给当前会话并启动执行。" + session()?.title
+                    ? projectText("bindHint") + session()?.title
                     : action() === "start"
-                      ? "请确认本次执行使用的工作树和分组。"
+                      ? projectText("runHint")
                       : action() === "cancel"
-                        ? "将取消此工单，可能中断正在运行的工作。"
-                        : "确认修改当前工单。"
+                        ? projectText("cancelHint")
+                        : projectText("confirmEdit")
           }
           cancel={() => action.set(null)}
           confirm={submit}
@@ -545,7 +541,7 @@ export function ProjectWork(props: Props) {
           danger={action() === "cancel" || action() === "accept" || action() === "reject"}
         >
           <If when={action() === "accept" || action() === "reject"}>
-            <Text class={muted}>{"提交 · " + row()?.current_submission}</Text>
+            <Text class={muted}>{text("project_work_controls_submission") + " · " + row()?.current_submission}</Text>
             <Text class={muted}>
               {view()
                 ?.submissions.find((s) => s.id === row()?.current_submission)
@@ -554,18 +550,18 @@ export function ProjectWork(props: Props) {
             <If when={action() === "reject"}>
               <TextField
                 testID="work-feedback"
-                accessibilityLabel="退回原因"
-                placeholder="请输入退回原因，最多 512 个字符"
+                accessibilityLabel={projectText("rejectReason")}
+                placeholder={projectText("rejectHint")}
                 value={draft()}
                 onChange={(e) => draft.set(e.value)}
               />
             </If>
           </If>
           <If when={action() === "associate"}>
-            <Text class={muted}>项目工作目录</Text>
+            <Text class={muted}>{projectText("workingFolder")}</Text>
             <SelectField
               id="work-associate-path"
-              label="项目工作目录"
+              label={projectText("workingFolder")}
               value={draft()}
               options={registeredPaths(p).map((path) => ({ label: path, value: path }))}
               onChange={draft.set}
@@ -573,23 +569,29 @@ export function ProjectWork(props: Props) {
             <Text class={muted}>{draft()}</Text>
           </If>
           <If when={action() === "planning"}>
-            <Text class={muted}>优先级</Text>
-            <SelectField id="work-priority" label="优先级" value={draft()} options={priorities} onChange={draft.set} />
-            <Text class={muted}>预计完成时间（含时区，可留空）</Text>
+            <Text class={muted}>{text("project_work_controls_priority")}</Text>
+            <SelectField
+              id="work-priority"
+              label={text("project_work_controls_priority")}
+              value={draft()}
+              options={priorities}
+              onChange={draft.set}
+            />
+            <Text class={muted}>{projectText("deadlineLabel")}</Text>
             <TextField
               testID="work-deadline"
-              accessibilityLabel="预计完成时间"
+              accessibilityLabel={projectText("deadline")}
               placeholder="2026-12-31T18:00:00+08:00"
               value={deadline()}
               onChange={(e) => deadline.set(e.value)}
             />
             <If when={!validDeadline(deadline())}>
-              <Text class="text-sm text-destructive">请输入有效的日期、时间和时区。</Text>
+              <Text class="text-sm text-destructive">{projectText("deadlineError")}</Text>
             </If>
             <Button
               id="work-deadline-clear"
               compact
-              label="清空时间"
+              label={projectText("clearTime")}
               disabled={!deadline()}
               onPress={() => deadline.set("")}
             />
@@ -599,7 +601,7 @@ export function ProjectWork(props: Props) {
               testID="work-output-paths"
               variant="textarea"
               class="h-24 font-mono"
-              accessibilityLabel="交付文件"
+              accessibilityLabel={projectText("files")}
               placeholder="reports/summary.md"
               value={draft()}
               onChange={(e) => {
@@ -608,11 +610,11 @@ export function ProjectWork(props: Props) {
               }}
             />
             <If when={!!draft() && !validOutputs(outputPaths(draft()))}>
-              <Text class="text-sm text-destructive">请提供 1 至 16 个不重复的相对路径，不能包含上级目录。</Text>
+              <Text class="text-sm text-destructive">{projectText("invalidFiles")}</Text>
             </If>
             <Checkbox
               id="work-outputs-consent"
-              label="仅允许 Task、Read 和 Write，并要求用户验收"
+              label={projectText("fileConsent")}
               checked={consent()}
               onChange={consent.set}
             />
@@ -620,8 +622,8 @@ export function ProjectWork(props: Props) {
           <If when={action() === "start"}>
             <SelectField
               id="work-tree"
-              label="工作树"
-              placeholder="选择执行工作树"
+              label={projectText("tree")}
+              placeholder={projectText("pickTree")}
               options={
                 plan()?.worktrees.map((t) => ({ value: t.worktree, label: t.branch + " · " + t.worktree })) ?? []
               }
@@ -632,8 +634,8 @@ export function ProjectWork(props: Props) {
             <If when={!!plan()?.sections.length}>
               <SelectField
                 id="work-section"
-                label="分组"
-                placeholder="选择会话分组"
+                label={text("org_plan_group")}
+                placeholder={projectText("pickSection")}
                 options={plan()?.sections.map((s) => ({ value: s.id, label: s.name })) ?? []}
                 value={section()}
                 onChange={section.set}
@@ -643,8 +645,8 @@ export function ProjectWork(props: Props) {
           <If when={action() === "pause" || action() === "resolve_draft_questions"}>
             <TextField
               testID="work-reason"
-              accessibilityLabel="说明"
-              placeholder={action() === "pause" ? "请输入暂停原因" : "答复草稿中的问题"}
+              accessibilityLabel={projectText("notes")}
+              placeholder={action() === "pause" ? projectText("pauseHint") : projectText("answerHint")}
               value={draft()}
               onChange={(e) => draft.set(e.value)}
             />
@@ -659,7 +661,7 @@ function Supervisor(props: Props) {
   const approvals = signal<Awaited<ReturnType<ProjectClient["approvals"]>> | null>(null)
   const scope = signal<TicketScope | null>(null),
     loading = signal(true),
-    error = signal("")
+    error = signal<ProjectMessage>("")
   const eligible = signal<ReturnType<typeof initialization>>(null),
     confirm = signal(false)
   async function initialize() {
@@ -674,7 +676,7 @@ function Supervisor(props: Props) {
       const verified = await initializeScope(props.api, proof)
       if (alive) scope.set(verified)
     } catch (e) {
-      if (alive) error.set(projectError(e, true))
+      if (alive) error.set(projectErrorKey(e, true))
     } finally {
       if (alive) {
         props.lock(false)
@@ -715,11 +717,11 @@ function Supervisor(props: Props) {
             scope.set(s)
           else {
             eligible.set(initialization(s))
-            error.set(eligible() ? "Supervisor 尚未初始化工单范围。" : workUnavailable(s) || "工单概览不完整，请刷新。")
+            error.set(eligible() ? "uninitialized" : workUnavailableKey(s) || "incomplete")
           }
         })
         .catch((e) => {
-          if (alive) error.set(projectError(e))
+          if (alive) error.set(projectErrorKey(e))
         })
         .finally(() => {
           if (alive) loading.set(false)
@@ -729,45 +731,66 @@ function Supervisor(props: Props) {
     <View class="gap-2">
       <Card>
         <If when={!!approvals()?.length}>
-          <Text class={title}>待确认的会话</Text>
+          <Text class={title}>{projectText("pendingSessions")}</Text>
           <Each of={approvals() ?? []} key={(item) => item.session_id}>
             {(item) => (
               <Button
                 id={"pending-" + item().session_id}
                 disabled={props.locked}
-                label={item().title || "未命名会话"}
+                label={item().title || projectText("unnamed")}
                 onPress={() => props.pending?.(item().session_id, item().created_at)}
               />
             )}
           </Each>
         </If>
-        <Text class={title}>工单概览</Text>
+        <Text class={title}>{projectText("overview")}</Text>
         <If when={!!eligible()}>
           <Button
             id="scope-initialize"
-            label="初始化工单范围"
+            label={projectText("initScope")}
             disabled={loading() || props.locked}
             onPress={() => confirm.set(true)}
           />
           <If when={confirm()}>
             <Modal
-              title="初始化 Supervisor 工单范围"
-              description="将在当前 Bamboo 主机上为此 Supervisor 创建并绑定工单范围，供所有项目共用。不会导入历史记录，也不会更改调度设置。"
-              action="确认初始化"
+              title={projectText("initSupervisor")}
+              description={projectText("initHint")}
+              action={projectText("confirmInit")}
               danger
               cancel={() => confirm.set(false)}
               confirm={() => void initialize()}
               disabled={loading() || props.locked}
             >
-              <Text class={muted}>{"Supervisor 实例 · " + eligible()?.incarnation_id}</Text>
-              <Text class={muted}>{"绑定版本 · " + eligible()?.binding_revision}</Text>
+              <Text class={muted}>{projectText("supervisorId") + " · " + eligible()?.incarnation_id}</Text>
+              <Text class={muted}>{projectText("bindingRevision") + " · " + eligible()?.binding_revision}</Text>
             </Modal>
           </If>
         </If>
-        <If when={!!stats()} else={<Text class={muted}>{loading() ? "正在加载…" : error()}</Text>}>
-          <Text class={muted}>{"工单 " + stats()?.work_count + " · 待验收 " + stats()?.needs_acceptance}</Text>
-          <Text class={muted}>{"待答复 " + stats()?.open_questions + " · 待审批 " + stats()?.open_approvals}</Text>
-          <Text class={muted}>{scope()?.dispatch_enabled ? "已启用调度" : "调度已关闭"}</Text>
+        <If
+          when={!!stats()}
+          else={<Text class={muted}>{loading() ? projectText("loading") : projectText(error())}</Text>}
+        >
+          <Text class={muted}>
+            {text("project_work_title") +
+              " " +
+              stats()?.work_count +
+              " · " +
+              supervisorLabels.submitted +
+              " " +
+              stats()?.needs_acceptance}
+          </Text>
+          <Text class={muted}>
+            {projectText("pendingAnswer") +
+              " " +
+              stats()?.open_questions +
+              " · " +
+              text("project_work_approval") +
+              " " +
+              stats()?.open_approvals}
+          </Text>
+          <Text class={muted}>
+            {scope()?.dispatch_enabled ? projectText("dispatchOn") : projectText("dispatchOff")}
+          </Text>
         </If>
       </Card>
       <If when={!!scope()}>

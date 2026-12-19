@@ -1,6 +1,8 @@
+import { projectText, type ProjectMessage } from "./locales/project"
+import { text } from "./preferences"
 import { signal, Text, View } from "nsh"
 import { Button, Card, Modal, TextField, typography } from "../lotus-kit"
-import { ensure, projectError, type ProjectClient, type ProjectManifest } from "./ProjectService"
+import { ensure, projectErrorKey, type ProjectClient, type ProjectManifest } from "./ProjectService"
 import { normalizeLabel, projectSnapshot } from "./SessionPlacement"
 import type { ProjectSidebar } from "../../src/services/project/types"
 
@@ -67,7 +69,7 @@ export function ProjectSections(props: {
 }) {
   const title = signal("")
   const removing = signal<{ id: string; name: string } | null>(null)
-  const error = signal("")
+  const error = signal<ProjectMessage>("")
   const duplicate = () =>
     sections(props.project).some((s) => s.name.toLocaleLowerCase() === title().trim().toLocaleLowerCase())
   const writable = () => !props.disabled && props.project.status === "active" && props.project.sidebar !== undefined
@@ -80,24 +82,24 @@ export function ProjectSections(props: {
       props.saved(await saveSection(props.api, props.project, change))
       if ("create" in change) title.set("")
     } catch (e) {
-      error.set(projectError(e, true))
+      error.set(projectErrorKey(e, true))
     } finally {
       props.lock(false)
     }
   }
   return (
     <Card>
-      <Text class={typography.subtitle}>项目分组</Text>
+      <Text class={typography.subtitle}>{projectText("groups")}</Text>
       <If
         when={props.project.sidebar !== undefined}
-        else={<Text class={typography.muted}>当前主机不支持项目分组。</Text>}
+        else={<Text class={typography.muted}>{projectText("noGroupsSupport")}</Text>}
       >
         <View class="flex-row items-center gap-2">
           <View class="min-w-0 flex-1">
             <TextField
               testID="section-name"
-              placeholder="新分组名称"
-              accessibilityLabel="新分组名称"
+              placeholder={projectText("groupName")}
+              accessibilityLabel={projectText("groupName")}
               value={title()}
               readonly={!writable()}
               onChange={(e) => title.set(e.value)}
@@ -106,13 +108,13 @@ export function ProjectSections(props: {
           <Button
             id="section-create"
             variant="primary"
-            label="创建"
+            label={text("create_cde2cd07")}
             disabled={!writable() || !normalizeLabel(title()) || duplicate()}
             onPress={() => void apply({ create: title() })}
           />
         </View>
         <If when={duplicate()}>
-          <Text class={typography.muted}>已有同名分组。</Text>
+          <Text class={typography.muted}>{projectText("duplicateGroup")}</Text>
         </If>
         <Each of={sections(props.project)} key={(s) => s.id}>
           {(section) => (
@@ -120,7 +122,7 @@ export function ProjectSections(props: {
               <Text class="min-w-0 flex-1 text-sm text-foreground">{section().name}</Text>
               <Button
                 id={"section-remove-" + section().id}
-                label="移除"
+                label={text("remove_6135d415")}
                 compact
                 disabled={!writable()}
                 onPress={() => removing.set(section())}
@@ -129,21 +131,21 @@ export function ProjectSections(props: {
           )}
         </Each>
         <If when={!sections(props.project).length}>
-          <Text class={typography.muted}>尚无分组。创建后可从会话菜单移动会话。</Text>
+          <Text class={typography.muted}>{projectText("noGroups")}</Text>
         </If>
       </If>
       <If when={!!error()}>
         <Text testID="section-error" class="text-sm text-destructive">
-          {error()}
+          {projectText(error())}
         </Text>
       </If>
       <If when={!!removing()}>
         <Modal
-          title="移除项目分组"
+          title={projectText("removeGroup")}
           subject={removing()?.name}
-          description="组内会话将保留并移至未分组。"
+          description={projectText("keepSessions")}
           danger
-          action="移除"
+          action={text("remove_6135d415")}
           disabled={!writable()}
           cancel={() => removing.set(null)}
           confirm={() => void apply({ remove: removing()!.id })}

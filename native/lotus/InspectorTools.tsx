@@ -3,8 +3,10 @@ import { Button, Icon, IconButton, Modal, SelectField } from "../lotus-kit"
 import { View, Text, signal, cleanup, computed, untracked } from "nsh"
 import { localize as l, text, type LabelKey } from "./preferences"
 import { InspectorSupervisor } from "./InspectorSupervisor"
-import { InspectorSummary, inspectorMessage, shortStrategy } from "./InspectorSummary"
+import { actorLabel, panelMessage, tokenUnit, workbenchTime } from "./WorkbenchLabels"
+import { InspectorSummary, shortStrategy } from "./InspectorSummary"
 import {
+  inspectorError,
   inspectorService,
   recoveryOptions,
   type RecoveryChoice,
@@ -175,7 +177,7 @@ const shown = (n: number | null | undefined) => (n == null ? "—" : String(n))
 function Cache(props: { api: InspectorClient }) {
   const page = signal<Awaited<ReturnType<InspectorClient["cache"]>> | null>(null),
     loading = signal(false),
-    error = signal(""),
+    error = panelMessage(),
     selected = signal("0")
   const calls = () => page()?.calls ?? [],
     active = () => calls()[Number(selected())]
@@ -195,7 +197,7 @@ function Cache(props: { api: InspectorClient }) {
         selected.set(String(Math.max(0, data.calls.length - 1)))
       }
     } catch (e) {
-      if (live) error.set(inspectorMessage(e))
+      if (live) error.set(() => inspectorError(e))
     } finally {
       if (live) loading.set(false)
     }
@@ -258,7 +260,7 @@ function Cache(props: { api: InspectorClient }) {
           options={calls()
             .map((c, i) => ({
               value: String(i),
-              label: i + 1 + " · " + new Date(c.ended_at).toLocaleString() + " · " + c.status,
+              label: i + 1 + " · " + workbenchTime(c.ended_at) + " · " + actorLabel(c.status),
             }))
             .reverse()}
         />
@@ -298,8 +300,8 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
     reading = signal(false),
     sending = signal(false),
     pending = signal(api.pending())
-  const error = signal(""),
-    notice = signal(""),
+  const error = panelMessage(),
+    notice = panelMessage(),
     confirm = signal<{ action: Action; attempt: string } | null>(null)
   const active = () => status()?.active,
     info = () => active()?.recovery ?? (!active() ? status()?.last_attempt?.recovery : undefined)
@@ -321,7 +323,7 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
       }
     } catch (e) {
       if (current() && readSeq === seq) {
-        error.set(inspectorMessage(e))
+        error.set(() => inspectorError(e))
         status.set(null)
       }
     } finally {
@@ -354,7 +356,7 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
       if (action === "manual") {
         const result = await api.manual()
         if (!current()) return
-        notice.set(
+        notice.set(() =>
           result.status === "unchanged"
             ? l(
                 "当前上下文无需压缩。",
@@ -365,16 +367,16 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
                 "अभी संपीड़न की ज़रूरत नहीं है।",
               )
             : l("已压缩", "Compacted", "已壓縮", "圧縮済み", "Compressé", "संपीड़ित") +
-                " · " +
-                Math.round(result.usage_before_percent) +
-                "% → " +
-                Math.round(result.usage_after_percent) +
-                "%",
+              " · " +
+              Math.round(result.usage_before_percent) +
+              "% → " +
+              Math.round(result.usage_after_percent) +
+              "%",
         )
       } else {
         await api.recover(attempt, action)
         if (!current()) return
-        notice.set(
+        notice.set(() =>
           action === "cancel"
             ? l(
                 "已请求取消压缩。",
@@ -396,7 +398,7 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
       }
       if (current()) c.refreshCurrent()
     } catch (e) {
-      if (current()) notice.set(inspectorMessage(e, true))
+      if (current()) notice.set(() => inspectorError(e, true))
     } finally {
       if (current()) {
         pending.set(api.pending())
@@ -529,7 +531,8 @@ function Progress(props: { chat: InspectorHost; api: InspectorClient }) {
               ) +
                 " " +
                 shown(info()?.projected_tokens) +
-                " tokens"}
+                " " +
+                tokenUnit()}
             </Text>
           </If>
           <If when={info()?.dispatch === "cannot_fit"}>

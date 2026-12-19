@@ -1,15 +1,31 @@
+import { browserText } from "./BrowserLabels"
 import { isBundledEngine } from "./Transport"
 import { localize as l, text as tr } from "./preferences"
 import { Button, Card, DialogFrame, IconButton, Modal, PaneHeading, TextField, typography } from "../lotus-kit"
-import { cleanup, computed, effect, untracked, type ViewRef, Image, lifecycle, Scroll, signal, Text, View } from "nsh"
+import {
+  cleanup,
+  computed,
+  effect,
+  untracked,
+  type ViewRef,
+  Image,
+  lifecycle,
+  pixelRatio,
+  Scroll,
+  signal,
+  Text,
+  View,
+} from "nsh"
 import { dialogSourceOrigin, limitPromptText } from "../../src/lib/browserDialog"
 import { saveFile } from "./nativeExport"
 import { keyInput, samePage, verifiedDom, verifiedScreenshot } from "./BrowserTools"
 import type { BrowserState, BrowserInput, BrowserDomSnapshot } from "../../src/services/browser/types"
 import { readBrowserProfileReport } from "../../src/services/browser/profileMode"
 import type { Conversation } from "./conversation"
-import { request } from "./BambooSession"
-import { withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
+import { BambooResponseError, request } from "./BambooSession"
+import { settledBrowserImage } from "./BrowserPresentation"
+import { browserViewportForPane } from "../../src/lib/browserViewport"
+import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
 
 function numberHeader(r: Response, name: string) {
   const value = r.headers.get(name)
@@ -23,10 +39,14 @@ export async function browserFrame(response: Response, state: BrowserState, afte
   const seq = numberHeader(response, "X-Frame-Seq"),
     epoch = numberHeader(response, "X-Page-Epoch")
   const tab = response.headers.get("X-Tab-Id") ?? ""
-  if (epoch !== state.page_epoch || (state.active_tab_id ?? "") !== tab)
-    throw Error(l("页面已切换，请刷新浏览器", "Page changed. Refresh the browser."))
+  if (epoch !== state.page_epoch || (state.active_tab_id ?? "") !== tab) throw Error(browserText("pageChanged"))
   requireRecord(
-    width > 0 && height > 0 && seq > after && response.headers.get("content-type")?.split(";")[0] === "image/jpeg",
+    width > 0 &&
+      height > 0 &&
+      state.viewport?.width === width &&
+      state.viewport.height === height &&
+      seq > after &&
+      response.headers.get("content-type")?.split(";")[0] === "image/jpeg",
   )
   const blob = await response.blob()
   requireRecord(blob.size > 0 && blob.size <= 16 * 1024 * 1024)
@@ -37,10 +57,9 @@ export function webAddress(value: string) {
   try {
     u = new URL(value.trim())
   } catch {
-    throw Error(l("请输入完整网址", "Enter a full URL."))
+    throw Error(browserText("fullURL"))
   }
-  if (!["http:", "https:"].includes(u.protocol) || u.username || u.password)
-    throw Error(l("仅支持不带凭据的 HTTP 或 HTTPS 网址", "Use an HTTP or HTTPS URL without credentials."))
+  if (!["http:", "https:"].includes(u.protocol) || u.username || u.password) throw Error(browserText("noCredentials"))
   return u.href
 }
 type Frame = NonNullable<Awaited<ReturnType<typeof browserFrame>>> & { src: string }
@@ -51,13 +70,8 @@ export function BrowserPanel(p: { chat: Conversation }) {
   if (isBundledEngine(p.chat.base()))
     return (
       <Card>
-        <Text class={typography.body}>{l("此本地引擎未配备浏览器", "This local engine has no browser runtime")}</Text>
-        <Text class={typography.muted}>
-          {l(
-            "链接可用系统浏览器打开。要在工作台内浏览，请连接已启用浏览器服务的 Bamboo。",
-            "Open links in the system browser, or connect to a Bamboo host with browser support to browse inside the workbench.",
-          )}
-        </Text>
+        <Text class={typography.body}>{browserText("noRuntime")}</Text>
+        <Text class={typography.muted}>{browserText("runtimeAdvice")}</Text>
       </Card>
     )
   const io = withPanel(p.chat),
@@ -81,8 +95,14 @@ export function BrowserPanel(p: { chat: Conversation }) {
   let version = 0,
     timer: ReturnType<typeof setTimeout> | undefined,
     abort: AbortController | undefined
-  // The host viewport can outlive the client that requested it. Fit the whole
-  // frame locally without resizing another client's browser session.
+  let settleTimer: ReturnType<typeof setTimeout> | undefined
+  let settleRequest: AbortController | undefined
+  const cancelStill = () => {
+    clearTimeout(settleTimer)
+    settleRequest?.abort()
+    settleRequest = undefined
+  }
+  // Fit locally until the user explicitly asks to resize the shared host viewport.
   const surface = computed(() => {
     const box = bounds(),
       image = frame()
@@ -94,6 +114,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
     }
   })
   const clear = () => {
+    cancelStill()
     queue.length = 0
     dom.set(null)
     message.set("")
@@ -116,13 +137,57 @@ export function BrowserPanel(p: { chat: Conversation }) {
           (Array.isArray(next.tabs) && next.tabs.every((t) => t && typeof t.tab_id === "string" && t.tab_id))),
     )
     const old = state()
-    if (!old || !samePage(old, next)) {
+    if (
+      !old ||
+      !samePage(old, next) ||
+      old.viewport?.width !== next.viewport?.width ||
+      old.viewport?.height !== next.viewport?.height ||
+      old.device_scale_factor !== next.device_scale_factor
+    ) {
       clear()
       typing.set("")
     }
     if (old?.pending_dialog?.dialog_id !== next.pending_dialog?.dialog_id) prompt.set(undefined)
     if (!editing()) address.set(next.url)
     state.set(next)
+  }
+  function display(image: Omit<Frame, "src">) {
+    const previous = frame()
+    const next = { ...image, src: URL.createObjectURL(image.blob) }
+    frame.set(next)
+    if (previous) URL.revokeObjectURL(previous.src)
+    return next
+  }
+  function settle(id: number, page: BrowserState, first: Frame) {
+    const active = () =>
+      io.alive() &&
+      id === version &&
+      !io.pending() &&
+      !frameError() &&
+      lifecycle() !== "background" &&
+      frame() === first &&
+      samePage(page, state()) &&
+      !state()?.pending_dialog
+    settleTimer = setTimeout(async () => {
+      if (!active()) return
+      const controller = new AbortController()
+      settleRequest = controller
+      const init = { cache: "no-store", signal: controller.signal } as const
+      try {
+        const still = await settledBrowserImage(
+          page,
+          first,
+          active,
+          () => io.send(endpoint + "/screenshot", init, 4500),
+          () => io.read<BrowserState>(endpoint, init, 4500),
+        )
+        if (still && active()) display({ ...first, blob: still })
+      } catch {
+        // Without screenshot support the regular frame stream remains authoritative.
+      } finally {
+        if (settleRequest === controller) settleRequest = undefined
+      }
+    }, 520)
   }
   async function poll(id: number) {
     if (id !== version || !io.alive() || !state()) return
@@ -167,22 +232,18 @@ export function BrowserPanel(p: { chat: Conversation }) {
         }
         const image = await browserFrame(response, current, last)
         if (!image || !io.alive() || version !== id) return
-        const previous = frame()
-        frame.set({ ...image, src: URL.createObjectURL(image.blob) })
-        if (previous) URL.revokeObjectURL(previous.src)
+        const first = !frame()
+        cancelStill()
+        const painted = display(image)
         frameError.set("")
+        if (first) settle(id, current, painted)
       } finally {
         clearTimeout(deadline)
       }
     } catch {
       if (id === version && io.alive()) {
         if (state()?.pending_dialog) state.set({ ...state()!, pending_dialog: null })
-        frameError.set(
-          l(
-            "无法读取当前页面画面，请检查 Bamboo 浏览器支持并刷新。",
-            "No browser frame. Check browser support on Bamboo and refresh.",
-          ),
-        )
+        frameError.set(browserText("readFailed"))
         return
       }
     } finally {
@@ -190,6 +251,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
     }
   }
   const restart = () => {
+    cancelStill()
     ++version
     abort?.abort()
     clearTimeout(timer)
@@ -205,19 +267,16 @@ export function BrowserPanel(p: { chat: Conversation }) {
     })
   const open = (mode: "clean" | "shared") =>
     io.run(async () => {
-      const result = await io.read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT")).catch((error) => {
-        if (error instanceof Error && error.message === "Bamboo 返回 HTTP 503")
-          throw Error(
-            l(
-              "当前 Bamboo 的浏览器服务不可用。请检查主机上的浏览器运行环境后重试。",
-              "Browser service unavailable. Check the Bamboo host and try again.",
-            ),
-          )
-        throw error
-      })
+      const result = await io
+        .read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"), 45000)
+        .catch((error) => {
+          if (error instanceof BambooResponseError && error.status === 503)
+            throw new PanelError(() => browserText("unavailable"))
+          throw error
+        })
       const profile = readBrowserProfileReport(result)
       if (profile.kind !== "reported" || profile.mode !== mode)
-        throw Error(l("未确认请求的浏览器账户模式，请检查当前会话", "Could not verify the requested browser profile."))
+        throw new PanelError(() => browserText("unknownRequest"))
       apply(result)
       restart()
     })
@@ -229,10 +288,10 @@ export function BrowserPanel(p: { chat: Conversation }) {
       p.chat.browserRequest.set(null)
       void io.run(async () => {
         const url = webAddress(req.url)
-        const current = await io.read<BrowserState>(endpoint, jsonBody({}, "PUT"))
+        const current = await io.read<BrowserState>(endpoint, jsonBody({}, "PUT"), 45000)
         apply(current)
         restart()
-        if (current.pending_dialog) throw Error(l("请先处理当前网页对话框", "Resolve the open page dialog first."))
+        if (current.pending_dialog) throw Error(browserText("dismissDialog"))
         const next = await io.read<BrowserState>(
           endpoint + "/tabs",
           jsonBody({ expected_epoch: current.page_epoch, url }),
@@ -262,7 +321,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
             apply(await io.read<BrowserState>(endpoint, { cache: "no-store" }))
             restart()
           } catch {
-            frameError.set(l("无法核对网页对话框，请刷新。", "Could not verify the page dialog. Refresh and retry."))
+            frameError.set(browserText("checkDialog"))
           }
         }
         throw error
@@ -275,7 +334,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
       editing.set(false)
       act("navigate", { url })
     } catch (e) {
-      io.error.set(e instanceof Error ? e.message : l("网址无效", "Invalid URL"))
+      io.error.set(e instanceof Error ? e.message : browserText("badURL"))
     }
   }
   const ready = () =>
@@ -283,8 +342,11 @@ export function BrowserPanel(p: { chat: Conversation }) {
     !frameError() &&
     !io.pending() &&
     !state()?.pending_dialog &&
+    frame()?.width === state()?.viewport?.width &&
+    frame()?.height === state()?.viewport?.height &&
     frame()?.epoch === state()?.page_epoch &&
     frame()?.tab === (state()?.active_tab_id ?? "")
+  const canFit = () => ready() && !state()?.native_view_id && bounds().width >= 160 && bounds().height >= 120
   const input = (value: BrowserInput, done?: () => void) => {
     const page = state()
     if (!page || dom() || (!ready() && !sending) || queue.length >= 128) return
@@ -330,7 +392,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
       } else {
         const data = await verifiedScreenshot(page, response)
         if (valid() && (await saveFile("Lotus-" + Date.now(), "jpg", data, reconfirm)) && valid())
-          message.set(l("截图已保存", "Screenshot saved"))
+          message.set(browserText("saved"))
       }
     })
   const xy = (x: number, y: number) => ({
@@ -362,19 +424,19 @@ export function BrowserPanel(p: { chat: Conversation }) {
       />
       <If when={!state()}>
         <Card variant="panel">
-          <Text class={typography.body}>
-            {l("在 Bamboo 中打开此会话的浏览器", "Open a Bamboo browser for this session")}
-          </Text>
-          <Text class={typography.muted}>
-            {l(
-              "独立模式使用隔离的账户。共享模式可使用其他会话的登录状态。",
-              "An isolated profile starts separately. A shared profile can reuse sign-ins from other sessions.",
-            )}
-          </Text>
+          <Text class={typography.body}>{browserText("open")}</Text>
+          <Text class={typography.muted}>{browserText("separation")}</Text>
           <View class="flex-row gap-2">
             <Button
               id="browser-clean"
-              label={l("独立浏览", "Isolated browser", "獨立瀏覽", "独立ブラウザー", "Navigation isolée", "अलग ब्राउज़र")}
+              label={l(
+                "独立浏览",
+                "Isolated browser",
+                "獨立瀏覽",
+                "独立ブラウザー",
+                "Navigation isolée",
+                "अलग ब्राउज़र",
+              )}
               variant="primary"
               disabled={io.pending()}
               onPress={() => void open("clean")}
@@ -389,12 +451,9 @@ export function BrowserPanel(p: { chat: Conversation }) {
         </Card>
         <If when={shared()}>
           <Modal
-            title={l("使用共享浏览器账户？", "Use the shared browser profile?")}
-            description={l(
-              "此会话和其他共享会话将共用登录状态。",
-              "This session will share sign-ins with other sessions on this profile.",
-            )}
-            action={l("使用共享账户", "Use shared profile")}
+            title={browserText("shareConfirm")}
+            description={browserText("shareWarning")}
+            action={browserText("useShared")}
             cancel={() => shared.set(false)}
             confirm={() => {
               shared.set(false)
@@ -409,11 +468,38 @@ export function BrowserPanel(p: { chat: Conversation }) {
             {(profile().kind === "reported"
               ? state()?.storage_shared
                 ? tr("browser_shared_badge")
-                : l("独立", "Isolated")
-              : l("未报告账户模式", "Profile unknown")) +
+                : browserText("isolated")
+              : browserText("unknown")) +
               "   ·   " +
               (state()?.title || state()?.url)}
           </Text>
+          <IconButton
+            id="browser-fit"
+            icon="monitor"
+            label={l(
+              "按面板大小调整网页",
+              "Fit the page to this panel",
+              "將網頁調整為面板大小",
+              "パネルに合わせてページを調整",
+              "Adapter la page au panneau",
+              "पेज को पैनल के आकार में ढालें",
+            )}
+            disabled={!canFit()}
+            onPress={() => {
+              if (!canFit()) return
+              const page = state()!
+              const target = browserViewportForPane(
+                bounds(),
+                page.device_scale_factor === undefined ? undefined : pixelRatio(),
+              )
+              if (
+                target.width !== page.viewport?.width ||
+                target.height !== page.viewport?.height ||
+                target.device_scale_factor !== page.device_scale_factor
+              )
+                act("viewport", { ...target })
+            }}
+          />
           <IconButton
             id="browser-dom"
             icon="terminal"
@@ -445,7 +531,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
           <IconButton
             id="browser-close"
             icon="close"
-            label={l("关闭浏览器会话", "Close browser session")}
+            label={browserText("closeSession")}
             onPress={() => confirmClose.set(true)}
             disabled={io.pending()}
           />
@@ -460,12 +546,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
                 <Text class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                   {"DOM  ·  " + (dom()?.title || dom()?.url)}
                 </Text>
-                <IconButton
-                  id="close-dom"
-                  icon="close"
-                  label={l("关闭 DOM", "Close DOM")}
-                  onPress={() => dom.set(null)}
-                />
+                <IconButton id="close-dom" icon="close" label={browserText("closeDOM")} onPress={() => dom.set(null)} />
               </View>
               <Scroll class="shrink rounded-lg bg-muted">
                 <View selectable>
@@ -502,7 +583,14 @@ export function BrowserPanel(p: { chat: Conversation }) {
                     <IconButton
                       id={"close-tab-" + t().tab_id}
                       icon="close"
-                      label={l("关闭标签页", "Close tab", "關閉分頁", "タブを閉じる", "Fermer l’onglet", "टैब बंद करें")}
+                      label={l(
+                        "关闭标签页",
+                        "Close tab",
+                        "關閉分頁",
+                        "タブを閉じる",
+                        "Fermer l’onglet",
+                        "टैब बंद करें",
+                      )}
                       onPress={() => act("tabs/close", { tab_id: t().tab_id })}
                     />
                   </View>
@@ -583,12 +671,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
               })
             }
           >
-            <If
-              when={!!frame()}
-              else={
-                <Text class="p-2 text-xs text-muted-foreground">{l("正在等待页面…", "Waiting for the page…")}</Text>
-              }
-            >
+            <If when={!!frame()} else={<Text class="p-2 text-xs text-muted-foreground">{browserText("waiting")}</Text>}>
               <Image src={frame()?.src ?? ""} class="h-full w-full" style={{ objectFit: "fill" }} />
             </If>
           </View>
@@ -597,7 +680,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
           <TextField
             testID="browser-type"
             variant="inline"
-            placeholder={l("输入到选中的网页控件", "Type into the selected field")}
+            placeholder={browserText("typeText")}
             value={typing()}
             onChange={(e) => typing.set(e.value)}
           />
@@ -611,7 +694,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
           <Button
             compact
             id="browser-enter"
-            label={l("回车", "Enter")}
+            label={browserText("enter")}
             disabled={!ready()}
             onPress={() => input({ kind: "key", key: "Enter" })}
           />
@@ -628,14 +711,12 @@ export function BrowserPanel(p: { chat: Conversation }) {
             <Button
               compact
               id="refresh-dialog"
-              label={l("重新检查网页提示", "Check dialog again")}
+              label={browserText("recheck")}
               disabled={io.pending()}
               onPress={() => void refresh()}
             />
             <If when={!!dialog()?.message_truncated}>
-              <Text class={typography.muted}>
-                {l("网页提示过长，当前仅显示部分内容。", "This page dialog is truncated.")}
-              </Text>
+              <Text class={typography.muted}>{browserText("truncated")}</Text>
             </If>
             <If when={dialog()?.type === "prompt"}>
               <TextField
@@ -650,20 +731,15 @@ export function BrowserPanel(p: { chat: Conversation }) {
                 }}
               />
               <If when={!!dialog()?.default_value_truncated}>
-                <Text class={typography.muted}>
-                  {l(
-                    "仅显示前 4096 个字符。不修改即可保留完整原值。",
-                    "Only the first 4096 characters are shown. Leave unchanged to keep the original.",
-                  )}
-                </Text>
+                <Text class={typography.muted}>{browserText("promptLimit")}</Text>
               </If>
             </If>
           </Modal>
         </If>
         <If when={confirmClose()}>
           <Modal
-            title={l("关闭浏览器会话？", "Close browser session?")}
-            description={l("这会关闭当前会话的所有浏览器标签页。", "This closes every browser tab in this session.")}
+            title={browserText("confirmEnd")}
+            description={browserText("closeAll")}
             action={tr("discussion_guest_close")}
             danger
             cancel={() => confirmClose.set(false)}

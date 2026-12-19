@@ -1,3 +1,5 @@
+import { projectText } from "./locales/project"
+import { supervisorLabels } from "./SupervisorLabels"
 import {
   workPriorities,
   type WorkPriority,
@@ -118,15 +120,17 @@ export interface TicketScope {
   }>
 }
 export function workUnavailable(s: TicketScope) {
+  const key = workUnavailableKey(s)
+  return key ? projectText(key) : ""
+}
+export function workUnavailableKey(s: TicketScope) {
   const a = s.availability
   if (s.available === false && s.readable === false) {
-    if (a?.kind === "disabled" && a.reason_code === "ticket_mutation_disabled")
-      return "Bamboo 未启用工单功能。请在服务端启用后刷新。"
-    if (a?.kind === "uninitialized" && a.reason_code === "scope_uninitialized")
-      return "Supervisor 尚未初始化工单范围。请前往 Supervisor 检查初始化条件。"
-    if (a?.kind === "forbidden") return "当前 Supervisor 无权访问此工单范围。"
-    if (a?.reason_code === "scope_requires_recovery") return "工单范围需要恢复，请先在 Bamboo 上检查数据。"
-    if (a?.reason_code === "scope_io_error") return "Bamboo 无法读取工单数据，请检查服务端存储后刷新。"
+    if (a?.kind === "disabled" && a.reason_code === "ticket_mutation_disabled") return "scopeOff"
+    if (a?.kind === "uninitialized" && a.reason_code === "scope_uninitialized") return "initFromSupervisor"
+    if (a?.kind === "forbidden") return "scopeDenied"
+    if (a?.reason_code === "scope_requires_recovery") return "scopeRecovery"
+    if (a?.reason_code === "scope_io_error") return "scopeStorage"
   }
   if (
     s.available !== true ||
@@ -135,8 +139,8 @@ export function workUnavailable(s: TicketScope) {
     !s.binding.scope_id ||
     (a !== undefined && (a?.kind !== "ready" || a.reason_code !== "scope_ready"))
   )
-    return "当前 Supervisor 尚无可读取的工单范围。"
-  if (s.capabilities?.ticket_scope_v1 !== true) return "当前 Bamboo 版本不支持工单功能。"
+    return "noScope"
+  if (s.capabilities?.ticket_scope_v1 !== true) return "unsupported"
   return ""
 }
 interface RunTarget {
@@ -153,19 +157,45 @@ export interface RunPlan {
   sections: { id: string; name: string }[]
 }
 export const labels = {
-  pause: "暂停",
-  resume: "恢复",
-  reopen: "重新打开",
-  cancel: "取消工单",
-  resolve_draft_questions: "答复草稿问题",
-  planning: "修改计划",
-  outputs: "验证交付文件",
-  associate: "关联交接目录",
-  codex: "在 Codex 中继续",
-  start: "启动执行",
-  bind: "绑定当前会话并执行",
-  accept: "验收提交",
-  reject: "退回修改",
+  get pause() {
+    return projectText("pause")
+  },
+  get resume() {
+    return projectText("resume")
+  },
+  get reopen() {
+    return projectText("reopen")
+  },
+  get cancel() {
+    return projectText("cancelTicket")
+  },
+  get resolve_draft_questions() {
+    return projectText("clarify")
+  },
+  get planning() {
+    return projectText("editPlan")
+  },
+  get outputs() {
+    return projectText("verifyFiles")
+  },
+  get associate() {
+    return projectText("linkFolder")
+  },
+  get codex() {
+    return projectText("continueCodex")
+  },
+  get start() {
+    return projectText("run")
+  },
+  get bind() {
+    return projectText("bindRun")
+  },
+  get accept() {
+    return supervisorLabels.accept
+  },
+  get reject() {
+    return supervisorLabels.revise
+  },
 }
 export type Command = keyof typeof labels
 export const valid = (value: number, min = 0) => Number.isSafeInteger(value) && value >= min
@@ -634,7 +664,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
         result.assignment_id &&
         Array.isArray(result.errors),
     )
-    return result.errors.length ? "分配已提交，启动失败，请检查执行记录。" : "已提交执行请求"
+    return result.errors.length ? ("assignmentFailed" as const) : ("runSent" as const)
   }
   const key = (s: ProjectSession) => JSON.stringify([origin, p.id, s.id, s.created_at])
   function bindable(page: Board, t: Ticket, s: ProjectSession) {
@@ -683,9 +713,9 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
       observation.status === "outcome_unknown" ||
       (observation.receipt?.session_id ?? observation.session_id) !== s.id
     )
-      return "已提交绑定，尚未确认执行，请核对分配记录。"
+      return "bindUnconfirmed" as const
     pending.delete(key(s))
-    return "已绑定会话并提交执行请求"
+    return "bindSent" as const
   }
   return { read, inspect, update, respond, plan, start, bindable, bind, handoff }
 }

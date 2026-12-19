@@ -1,3 +1,6 @@
+import { projectText } from "./locales/project"
+import { supervisorLabels, ticketState } from "./SupervisorLabels"
+import { text } from "./preferences"
 import { Button, Checkbox, focusRing, Icon, Segments, SelectField, TextField } from "../lotus-kit"
 import { colorScheme, computed, signal, Text, token, View } from "nsh"
 import { deadlineInstant, workDeadlineStatus } from "../../src/lib/project-work/workDeadline"
@@ -6,30 +9,74 @@ import type { ProjectManifest } from "./ProjectService"
 import type { BoardPage, BoardQuery, Ticket } from "./ProjectTickets"
 
 const muted = "text-xs text-muted-foreground"
-export const workStates: Record<string, string> = {
-  draft: "草稿",
-  ready: "待派发",
-  active: "进行中",
-  submitted: "待验收",
-  accepted: "已验收",
-  blocked: "阻塞",
-  cancelled: "已取消",
-}
+const workStates = ["draft", "ready", "active", "submitted", "accepted", "blocked", "cancelled"] as const
 export const priorities = [
-  { value: "low", label: "低" },
-  { value: "medium", label: "中" },
-  { value: "high", label: "高" },
-  { value: "critical", label: "紧急" },
+  {
+    value: "low",
+    get label() {
+      return text("low_aa9e366f")
+    },
+  },
+  {
+    value: "medium",
+    get label() {
+      return text("medium_a567bdaa")
+    },
+  },
+  {
+    value: "high",
+    get label() {
+      return text("high_b1c27820")
+    },
+  },
+  {
+    value: "critical",
+    get label() {
+      return text("project_work_controls_priorities_critical")
+    },
+  },
 ]
 const order = [
-  { value: "", label: "默认顺序" },
-  { value: "updated", label: "最近更新" },
-  { value: "priority", label: "优先级从高到低" },
-  { value: "expected_completion", label: "预期时间从早到晚" },
+  {
+    value: "",
+    get label() {
+      return text("project_work_order_default")
+    },
+  },
+  {
+    value: "updated",
+    get label() {
+      return text("project_work_controls_order_updated")
+    },
+  },
+  {
+    value: "priority",
+    get label() {
+      return text("project_work_controls_order_priority")
+    },
+  },
+  {
+    value: "expected_completion",
+    get label() {
+      return text("project_work_controls_order_deadline")
+    },
+  },
 ]
 const modes = [
-  { value: "board", label: "看板", icon: "board" as const },
-  { value: "list", label: "列表", icon: "list" as const },
+  {
+    value: "board",
+    get label() {
+      return text("project_work_board")
+    },
+    icon: "board" as const,
+  },
+  {
+    value: "list",
+    get label() {
+      return text("project_work_list")
+    },
+    icon: "list" as const,
+  },
 ]
 // Same light and dark tones as the Lotus project board.
 export function workColor(state: string) {
@@ -41,12 +88,50 @@ export function workColor(state: string) {
   return token("muted-foreground")
 }
 const lanes = [
-  { id: "todo", label: "待办", state: "ready", icon: "stageTodo" },
-  { id: "doing", label: "进行中", state: "active", icon: "stageDoing" },
-  { id: "testing", label: "待验收", state: "submitted", icon: "stageTesting" },
-  { id: "done", label: "已验收", state: "accepted", icon: "stageDone" },
+  {
+    id: "todo",
+    get label() {
+      return text("project_work_todo")
+    },
+    state: "ready",
+    icon: "stageTodo",
+  },
+  {
+    id: "doing",
+    get label() {
+      return supervisorLabels.active
+    },
+    state: "active",
+    icon: "stageDoing",
+  },
+  {
+    id: "testing",
+    get label() {
+      return supervisorLabels.submitted
+    },
+    state: "submitted",
+    icon: "stageTesting",
+  },
+  {
+    id: "done",
+    get label() {
+      return supervisorLabels.accepted
+    },
+    state: "accepted",
+    icon: "stageDone",
+  },
 ] as const
-const phase = { active: "进行中", planned: "已计划", closed: "已结束" }
+const phase = {
+  get active() {
+    return supervisorLabels.active
+  },
+  get planned() {
+    return text("project_sprint_planned")
+  },
+  get closed() {
+    return projectText("closed")
+  },
+}
 
 // Hold view preferences in the project tab, including while a detail is open.
 // Only the host's query is sent on each page of the same snapshot.
@@ -123,19 +208,23 @@ function TicketCard(props: {
           class="rounded px-1.5 py-0.5 text-xs"
           style={{ color: tone(), backgroundColor: tone().slice(0, 7) + "1c" }}
         >
-          {t().paused ? "已暂停" : (workStates[t().state] ?? t().state)}
+          {t().paused ? text("project_work_controls_paused") : ticketState(t().state)}
         </Text>
         <Text class={muted}>
-          {"优先级 " + (priorities.find((o) => o.value === (t().priority ?? "medium"))?.label || "未知")}
+          {text("project_work_controls_priority") +
+            " " +
+            (priorities.find((o) => o.value === (t().priority ?? "medium"))?.label || supervisorLabels.unknown)}
         </Text>
       </View>
       <If when={!!t().expected_completion_at}>
         <Text class={muted}>
-          {deadline() === "invalid" ? "预期时间无效" : "预期 " + localTime(t().expected_completion_at)}
+          {deadline() === "invalid"
+            ? projectText("invalidDeadline")
+            : projectText("due") + " " + localTime(t().expected_completion_at)}
         </Text>
         <If when={deadline() === "overdue"}>
           <Text testID={"overdue-" + t().id} class="text-xs font-medium text-destructive">
-            已逾期
+            {text("project_work_controls_overdue_only")}
           </Text>
         </If>
       </If>
@@ -146,7 +235,7 @@ function TicketCard(props: {
       <If when={!!t().current_submission || !!t().accepted_submission}>
         <View class="flex-row items-center gap-1">
           <Icon name="page" size={13} />
-          <Text class={muted}>存在提交</Text>
+          <Text class={muted}>{text("project_work_evidence_pending")}</Text>
         </View>
       </If>
     </View>
@@ -162,8 +251,8 @@ function SprintChoice(props: Props) {
   }
   const options = computed(() => {
     const choices = [
-      { value: "all", label: "全部工单" },
-      { value: "backlog", label: "待规划工单" },
+      { value: "all", label: supervisorLabels.allTickets },
+      { value: "backlog", label: text("project_sprint_backlog") },
     ]
     for (const s of list()?.data ?? [])
       choices.push({ value: "sprint:" + s.id, label: s.definition.name + " · " + phase[s.status] })
@@ -178,7 +267,7 @@ function SprintChoice(props: Props) {
         <SelectField
           compact
           id="work-scope"
-          label="工单范围"
+          label={text("project_sprint_filter")}
           options={options()}
           value={value()}
           searchable={options().length > 8}
@@ -200,7 +289,7 @@ function SprintChoice(props: Props) {
         <Button
           id="work-scope-more"
           compact
-          label="更多 Sprint"
+          label={projectText("moreSprints")}
           disabled={props.disabled}
           onPress={props.moreSprints}
         />
@@ -216,10 +305,10 @@ export function ProjectBoard(props: Props) {
   const narrow = () => width() < 540
   const criteria = view.criteria
   const stageOptions = computed(() => [
-    { value: "", label: "全部状态" },
-    ...Object.keys(workStates)
+    { value: "", label: projectText("allStates") },
+    ...workStates
       .filter((k) => k !== "cancelled" || criteria().includeCancelled)
-      .map((value) => ({ value, label: workStates[value] })),
+      .map((value) => ({ value, label: ticketState(value) })),
   ])
   const localFilter = () => !!view.search().trim() || !!view.status() || !!(props.legacy && view.localPriority())
   const rows = computed(() => {
@@ -267,7 +356,7 @@ export function ProjectBoard(props: Props) {
         />
         <Checkbox
           id="work-cancelled"
-          label="显示已取消"
+          label={text("project_work_cancelled")}
           checked={criteria().includeCancelled}
           disabled={props.disabled}
           onChange={(includeCancelled) => change({ includeCancelled })}
@@ -277,19 +366,19 @@ export function ProjectBoard(props: Props) {
           accessible
           focusable
           testID="work-context"
-          accessibilityLabel="项目上下文"
+          accessibilityLabel={text("project_work_context")}
           focusVisibleStyle={focusRing()}
           onPress={() => view.context.set(!view.context())}
           class="h-8 flex-row items-center rounded-lg gap-1 px-1 hover:bg-accent"
         >
           <Icon name={view.context() ? "down" : "next"} size={13} />
-          <Text class={muted}>项目上下文</Text>
+          <Text class={muted}>{text("project_work_context")}</Text>
         </View>
         <If when={!!filtered()}>
           <Button
             id="work-reset"
             compact
-            label="重置"
+            label={text("reset_cb5d682b")}
             disabled={props.disabled}
             onPress={() => {
               view.reset()
@@ -301,7 +390,15 @@ export function ProjectBoard(props: Props) {
       <If when={view.context()}>
         <View class="gap-1 rounded-xl bg-muted/70 p-3">
           <Text class="text-sm text-foreground">
-            {project.name + " · 项目版本 " + project.revision + " · 资源版本 " + project.resource_revision}
+            {project.name +
+              " · " +
+              projectText("projectRevision") +
+              " " +
+              project.revision +
+              " · " +
+              projectText("resourceRevision") +
+              " " +
+              project.resource_revision}
           </Text>
           <Text class={muted}>{project.id}</Text>
           <Each of={paths} key={(path) => path!}>
@@ -317,8 +414,8 @@ export function ProjectBoard(props: Props) {
           <View class="min-w-0 flex-1">
             <TextField
               testID="work-search"
-              accessibilityLabel="搜索已加载工单"
-              placeholder="搜索已加载工单"
+              accessibilityLabel={projectText("searchTickets")}
+              placeholder={projectText("searchTickets")}
               class="h-9"
               value={view.search()}
               onChange={(e) => view.search.set(e.value)}
@@ -327,7 +424,7 @@ export function ProjectBoard(props: Props) {
           <SelectField
             compact
             id="work-state"
-            label="状态"
+            label={text("status_6320b4a8")}
             width={116}
             options={stageOptions()}
             value={view.status()}
@@ -338,11 +435,11 @@ export function ProjectBoard(props: Props) {
       <If when={props.page.project_board_planning_v1 === true || props.legacy}>
         <View class={narrow() ? "gap-2" : "flex-row gap-2"}>
           <View class={narrow() ? "gap-1" : "min-w-0 flex-1 gap-1"}>
-            <Text class={muted}>排序</Text>
+            <Text class={muted}>{text("project_work_controls_order")}</Text>
             <SelectField
               compact
               id="work-order"
-              label="排序"
+              label={text("project_work_controls_order")}
               options={order}
               value={props.legacy ? view.localOrder() : (criteria().order ?? "")}
               disabled={props.disabled}
@@ -352,12 +449,12 @@ export function ProjectBoard(props: Props) {
             />
           </View>
           <View class={narrow() ? "gap-1" : "min-w-0 flex-1 gap-1"}>
-            <Text class={muted}>优先级过滤</Text>
+            <Text class={muted}>{text("project_work_controls_filter_priority")}</Text>
             <SelectField
               compact
               id="work-priority"
-              label="优先级过滤"
-              options={[{ value: "", label: "全部优先级" }, ...priorities]}
+              label={text("project_work_controls_filter_priority")}
+              options={[{ value: "", label: text("project_work_controls_all_priorities") }, ...priorities]}
               value={props.legacy ? view.localPriority() : (criteria().priority ?? "")}
               disabled={props.disabled}
               onChange={(v) =>
@@ -368,14 +465,14 @@ export function ProjectBoard(props: Props) {
             />
           </View>
           <View class={narrow() ? "gap-1" : "min-w-0 flex-1 gap-1"}>
-            <Text class={muted}>预期时间过滤</Text>
+            <Text class={muted}>{text("project_work_controls_filter_deadline")}</Text>
             <SelectField
               compact
               id="work-deadline"
-              label="预期时间过滤"
+              label={text("project_work_controls_filter_deadline")}
               options={[
-                { value: "", label: "全部预期时间" },
-                { value: "overdue", label: "已逾期" },
+                { value: "", label: text("project_work_controls_any_deadline") },
+                { value: "overdue", label: text("project_work_controls_overdue_only") },
               ]}
               value={criteria().overdueAsOf ? "overdue" : ""}
               disabled={props.disabled}
@@ -383,7 +480,7 @@ export function ProjectBoard(props: Props) {
             />
           </View>
         </View>
-        <Text class={muted}>{"快照时间 · " + localTime(view.asOf())}</Text>
+        <Text class={muted}>{text("project_work_controls_as_of") + " · " + localTime(view.asOf())}</Text>
       </If>
       <If
         when={view.mode() === "board"}
@@ -430,7 +527,7 @@ export function ProjectBoard(props: Props) {
                   </Each>
                   <If when={rows().length > 0 && !items().length}>
                     <Text class="text-center text-xs text-muted-foreground py-4">
-                      {count() > 0 ? "加载更多以查看" : "暂无工单"}
+                      {count() > 0 ? projectText("loadToView") : text("project_work_empty_stage")}
                     </Text>
                   </If>
                 </View>
@@ -439,7 +536,7 @@ export function ProjectBoard(props: Props) {
           </Each>
         </View>
         <If when={!!unplaced().length}>
-          <Text class={muted}>未分栏工单</Text>
+          <Text class={muted}>{projectText("uncategorized")}</Text>
           <Each of={unplaced()} key={(r) => r.ticket.id}>
             {(r) => (
               <TicketCard
@@ -455,11 +552,11 @@ export function ProjectBoard(props: Props) {
       </If>
       <If when={!rows().length}>
         <Text class="text-sm text-muted-foreground">
-          {filtered() ? "没有匹配的工单" : "暂时没有工单，可前往项目经理会话安排工作。"}
+          {filtered() ? projectText("noMatches") : projectText("noTickets")}
         </Text>
       </If>
       <If when={!!props.page.next_cursor}>
-        <Button id="work-more" label="加载更多" disabled={props.disabled} onPress={props.more} />
+        <Button id="work-more" label={text("project_work_more")} disabled={props.disabled} onPress={props.more} />
       </If>
     </View>
   )

@@ -2,7 +2,7 @@ import { isLocalTextChatId, loopback } from "./LocalChat"
 import { mapTokenBudgetUsage, type TokenUsage } from "../../src/shared/types/tokenUsage"
 import { sendRequest } from "./Transport"
 export { sendRequest }
-import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
+import { localize, text } from "./preferences"
 import { ORDINARY_EFFORTS, type ModelGroup, type OrdinaryEffort, type PickerModelRef } from "./modelEffort"
 
 export interface Connection {
@@ -60,10 +60,43 @@ export type SessionEdit =
 export const sessionURL = (connection: Connection) =>
   connection.base + "/api/v1/sessions/" + encodeURIComponent(connection.session)
 
+export function bambooStatus(status: number) {
+  return (
+    localize(
+      "Bamboo 返回 HTTP ",
+      "Bamboo returned HTTP ",
+      "Bamboo 傳回 HTTP ",
+      "Bamboo の応答 HTTP ",
+      "Bamboo a renvoyé HTTP ",
+      "Bamboo ने HTTP स्थिति लौटाई ",
+    ) + status
+  )
+}
+
+function responseMessage(status: number) {
+  return status === 412 || status === 409
+    ? localize(
+        "会话已变更，请核对最新设置后重试",
+        "The session changed. Check the latest settings and try again.",
+        "工作階段已變更，請確認最新設定後再試。",
+        "セッションが変更されました。最新の設定を確認して再試行してください。",
+        "La session a changé. Vérifiez les paramètres et réessayez.",
+        "सत्र बदल गया है। नई सेटिंग जाँचें और फिर कोशिश करें।",
+      )
+    : bambooStatus(status)
+}
+export class BambooResponseError extends Error {
+  constructor(readonly status: number) {
+    super(responseMessage(status))
+  }
+  translate() {
+    return responseMessage(this.status)
+  }
+}
+
 export async function request(url: string, init?: RequestInit, timeoutMs = 10000) {
   const response = await sendRequest(url, init, timeoutMs)
-  if (response.status === 412 || response.status === 409) throw new Error("会话已变更，请核对最新设置后重试")
-  if (!response.ok) throw new Error("Bamboo 返回 HTTP " + response.status)
+  if (!response.ok) throw new BambooResponseError(response.status)
   return response
 }
 
@@ -90,10 +123,30 @@ export async function readGroups(connection: Connection): Promise<ModelGroup[]> 
 export async function readSession(connection: Connection): Promise<SessionSnapshot> {
   const response = await request(sessionURL(connection))
   const { session } = await response.json()
-  if (session?.id !== connection.session) throw new Error("Bamboo 返回了另一个会话")
+  if (session?.id !== connection.session)
+    throw new Error(
+      localize(
+        "Bamboo 返回了另一个会话",
+        "Bamboo returned a different session.",
+        "Bamboo 傳回了其他工作階段。",
+        "別のセッションが返されました。",
+        "Bamboo a renvoyé une autre session.",
+        "Bamboo ने कोई दूसरा सत्र लौटाया।",
+      ),
+    )
   const etag = response.headers.get("etag")
   const effort = session.reasoning_effort ?? session.model_ref?.reasoning_effort ?? "auto"
-  if (!ORDINARY_EFFORTS.includes(effort)) throw new Error("无法识别会话的推理档位")
+  if (!ORDINARY_EFFORTS.includes(effort))
+    throw new Error(
+      localize(
+        "无法识别会话的推理档位",
+        "Unknown reasoning effort for this session.",
+        "無法辨識此工作階段的推理等級。",
+        "このセッションの推論レベルを認識できません。",
+        "Niveau de raisonnement inconnu pour cette session.",
+        "इस सत्र का तर्क स्तर पहचाना नहीं गया।",
+      ),
+    )
   const mode =
     session.thinking_mode === "ultra" && session.root_orchestration_only === true
       ? "ultra"
@@ -119,14 +172,14 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     !localText &&
     Boolean(
       validRevision(etag) &&
-      (mode === "standard" || (mode === "ultra" && rootMode)) &&
-      session.kind === "root" &&
-      (session.activity === "idle" || session.activity === "terminal") &&
-      session.is_running === false &&
-      session.has_pending_question === false &&
-      session.has_pending_approval !== true &&
-      session.plan_mode?.status !== "awaiting_approval" &&
-      session.execution_compatibility?.execution_allowed === true,
+        (mode === "standard" || (mode === "ultra" && rootMode)) &&
+        session.kind === "root" &&
+        (session.activity === "idle" || session.activity === "terminal") &&
+        session.is_running === false &&
+        session.has_pending_question === false &&
+        session.has_pending_approval !== true &&
+        session.plan_mode?.status !== "awaiting_approval" &&
+        session.execution_compatibility?.execution_allowed === true,
     )
   const waiting =
     session.has_pending_question === true ||
@@ -215,7 +268,17 @@ export async function saveSession(
   edit: SessionEdit,
   current: () => boolean = () => true,
 ) {
-  if (!current() || !seen.editable || !validRevision(seen.etag)) throw new Error("当前会话只读")
+  if (!current() || !seen.editable || !validRevision(seen.etag))
+    throw new Error(
+      localize(
+        "当前会话只读",
+        "This session is read-only.",
+        "目前的工作階段為唯讀。",
+        "このセッションは読み取り専用です。",
+        "Cette session est en lecture seule.",
+        "यह सत्र केवल पढ़ने के लिए है।",
+      ),
+    )
   const supervisor = connection.session === "bamboo-default-supervisor"
   if ("permission" in edit) {
     if (
@@ -223,7 +286,16 @@ export async function saveSession(
       !["default", "auto", "bypass"].includes(edit.permission) ||
       (edit.permission === "auto" && !!edit.inheritanceConfirmed !== !!seen.dispatchInherits)
     )
-      throw new Error("请先核对派发继承范围并确认权限")
+      throw new Error(
+        localize(
+          "请先核对派发继承范围并确认权限",
+          "Review the dispatch scope and confirm the permissions first.",
+          "請先核對派送繼承範圍並確認權限。",
+          "先に委任時の継承範囲と権限を確認してください。",
+          "Vérifiez la portée de l’héritage et confirmez les autorisations.",
+          "पहले सौंपे गए कार्य का दायरा जाँचें और अनुमतियों की पुष्टि करें।",
+        ),
+      )
     // Inheritance and metadata share a revision. An open selector never
     // authorizes a change to a replacement session or a different scope.
     const before = await readSession(connection)
@@ -236,11 +308,29 @@ export async function saveSession(
       before.permission !== seen.permission ||
       before.dispatchInherits !== seen.dispatchInherits
     )
-      throw new Error("会话权限或派发继承范围已变更，请重新核对")
+      throw new Error(
+        localize(
+          "会话权限或派发继承范围已变更，请重新核对",
+          "Permissions or dispatch inheritance changed. Review them again.",
+          "工作階段權限或派送繼承範圍已變更，請重新確認。",
+          "権限または委任時の継承範囲が変わりました。再度確認してください。",
+          "Les autorisations ou leur portée ont changé. Vérifiez-les à nouveau.",
+          "अनुमतियाँ या उनका दायरा बदल गया है। दोबारा जाँचें।",
+        ),
+      )
   } else {
     const before = await readSession(connection)
     if (!current() || !before.editable || !matchesLifetime(seen, before) || before.etag !== seen.etag)
-      throw new Error("会话身份或版本已变化，请重新核对")
+      throw new Error(
+        localize(
+          "会话身份或版本已变化，请重新核对",
+          "The session identity or version changed. Check again.",
+          "工作階段身分或版本已變更，請重新確認。",
+          "セッションの識別情報またはバージョンが変わりました。再度確認してください。",
+          "L’identité ou la version de la session a changé. Vérifiez à nouveau.",
+          "सत्र की पहचान या संस्करण बदल गया है। फिर से जाँचें।",
+        ),
+      )
   }
   const body =
     "permission" in edit
@@ -271,7 +361,16 @@ export async function saveSession(
       !validRevision(receiptTag) ||
       BigInt(receiptTag.slice(1, -1)) <= BigInt(seen.etag.slice(1, -1))
     )
-      throw new Error("权限变更回执与本次请求不匹配，请刷新核对")
+      throw new Error(
+        localize(
+          "权限变更回执与本次请求不匹配，请刷新核对",
+          "The permission receipt differs from the request. Refresh and check again.",
+          "權限變更回覆與要求不符，請重新整理後確認。",
+          "権限変更の応答が要求と一致しません。更新して確認してください。",
+          "La réponse diffère de la demande de modification. Actualisez et vérifiez.",
+          "अनुमति में बदलाव की पुष्टि अनुरोध से मेल नहीं खाती। रीफ़्रेश करके जाँचें।",
+        ),
+      )
   }
   const fresh = await readSession(connection)
   const matches =
@@ -287,7 +386,17 @@ export async function saveSession(
       : "model" in edit
         ? fresh.model === edit.model.model && fresh.provider === edit.model.provider
         : fresh.effort === edit.effort
-  if (!current() || !matchesLifetime(seen, fresh) || !matches) throw new Error("读取到的会话设置与请求不同")
+  if (!current() || !matchesLifetime(seen, fresh) || !matches)
+    throw new Error(
+      localize(
+        "读取到的会话设置与请求不同",
+        "The current settings differ from the request.",
+        "讀取到的工作階段設定與要求不符。",
+        "読み取った設定が要求と一致しません。",
+        "Les paramètres lus diffèrent de la demande.",
+        "मौजूदा सेटिंग अनुरोध से अलग हैं।",
+      ),
+    )
   return fresh
 }
 
@@ -301,7 +410,16 @@ export async function editSidebar(
 ) {
   const before = await readSession(connection)
   if (!current() || !matchesLifetime(expected, before) || !validRevision(before.etag))
-    throw new Error("当前会话身份或版本已变化")
+    throw new Error(
+      localize(
+        "当前会话身份或版本已变化",
+        "The session identity or version changed.",
+        "目前工作階段的身分或版本已變更。",
+        "現在のセッションの識別情報またはバージョンが変わりました。",
+        "L’identité ou la version de la session a changé.",
+        "सत्र की पहचान या संस्करण बदल गया है।",
+      ),
+    )
   await request(sessionURL(connection), {
     method: "PATCH",
     headers: { "Content-Type": "application/json", "If-Match": before.etag },
@@ -313,9 +431,31 @@ export async function editSidebar(
     !matchesLifetime(before, fresh) ||
     ("title" in edit ? fresh.title !== edit.title : fresh.pinned !== edit.pinned)
   ) {
-    throw new Error("会话已更改，请核对最新状态")
+    throw new Error(
+      localize(
+        "会话已更改，请核对最新状态",
+        "The session changed. Check its current state.",
+        "工作階段已變更，請確認最新狀態。",
+        "セッションが変更されました。最新の状態を確認してください。",
+        "La session a changé. Vérifiez son état actuel.",
+        "सत्र बदल गया है। ताज़ा स्थिति जाँचें।",
+      ),
+    )
   }
   return fresh
+}
+
+type ClearFailure =
+  | "conversation_clear_authority_conflict"
+  | "conversation_clear_unknown"
+  | "conversation_clear_incompatible"
+  | "conversation_clear_unsupported"
+  | "conversation_clear_readback_failed"
+
+export class SessionClearError extends Error {
+  constructor(readonly code: ClearFailure) {
+    super(text(code))
+  }
 }
 
 // A rejected clear and an unconfirmed write have different recovery paths.
@@ -325,20 +465,21 @@ export async function clearMessages(target: Connection, etag: string, verified: 
   const response = await sendRequest(url + "/clear", { method: "POST", headers: { "If-Match": etag } }).catch(
     () => null,
   )
-  if (!response) throw Error(uiZhCn.conversation_clear_unknown)
+  if (!response) throw new SessionClearError("conversation_clear_unknown")
   const receipt = await response.json().catch(() => null)
   if (response.status === 409) {
     const code = receipt?.error?.code ?? receipt?.code
-    if (code === "session_clear_authority_conflict") throw Error(uiZhCn.conversation_clear_authority_conflict)
-    if (code === "session_execution_incompatible") throw Error(uiZhCn.conversation_clear_incompatible)
+    if (code === "session_clear_authority_conflict")
+      throw new SessionClearError("conversation_clear_authority_conflict")
+    if (code === "session_execution_incompatible") throw new SessionClearError("conversation_clear_incompatible")
   }
-  if ([404, 405, 501].includes(response.status)) throw Error(uiZhCn.conversation_clear_unsupported)
+  if ([404, 405, 501].includes(response.status)) throw new SessionClearError("conversation_clear_unsupported")
   if (!response.ok || receipt?.success !== true || receipt.session_id !== target.session)
-    throw Error(uiZhCn.conversation_clear_unknown)
+    throw new SessionClearError("conversation_clear_unknown")
   try {
     const headers = { "Cache-Control": "no-cache" }
     const { session } = await (await request(url, { headers })).json()
-    if (!verified(session)) throw Error(uiZhCn.conversation_clear_readback_failed)
+    if (!verified(session)) throw new SessionClearError("conversation_clear_readback_failed")
     const history = await (
       await request(target.base + "/api/v1/history/" + encodeURIComponent(target.session), { headers })
     ).json()
@@ -357,5 +498,5 @@ export async function clearMessages(target: Connection, etag: string, verified: 
   } catch {
     // The server already acknowledged the write. Never repeat it on a read error.
   }
-  throw Error(uiZhCn.conversation_clear_readback_failed)
+  throw new SessionClearError("conversation_clear_readback_failed")
 }

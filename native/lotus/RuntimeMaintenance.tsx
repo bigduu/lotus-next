@@ -1,11 +1,10 @@
 import { Button, Card, Modal } from "../lotus-kit"
-import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { cleanup, signal, Text, View } from "nsh"
 import type { Conversation } from "./conversation"
 import { changeHistory, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
-import { readSession } from "./BambooSession"
+import { readSession, SessionClearError } from "./BambooSession"
 import { checkOwner } from "./settingsCatalog"
-import { text } from "./preferences"
+import { localize, text, type LabelKey } from "./preferences"
 
 export type MaintenanceHost = {
   base: string
@@ -16,7 +15,11 @@ export type MaintenanceHost = {
 export function CurrentSession(props: MaintenanceHost & { chat: Conversation }) {
   const { chat, base } = props
   const review = signal<BatchItem | null>(null)
-  const message = signal("")
+  const notice = signal<LabelKey | null>(null)
+  const message = () => {
+    const key = notice()
+    return key ? text(key) : ""
+  }
   const needsRefresh = signal(false)
   let live = true
   cleanup(() => {
@@ -61,9 +64,9 @@ export function CurrentSession(props: MaintenanceHost & { chat: Conversation }) 
         throw Error()
       chat.refreshCurrent()
       needsRefresh.set(false)
-      message.set("")
+      notice.set(null)
     } catch {
-      if (current()) message.set(text("conversation_clear_refresh_failed"))
+      if (current()) notice.set("conversation_clear_refresh_failed")
     } finally {
       if (live) props.writing(false)
     }
@@ -72,14 +75,14 @@ export function CurrentSession(props: MaintenanceHost & { chat: Conversation }) 
     const item = review()
     if (!item || locked() || !sameTarget(item, target())) return
     review.set(null)
-    message.set("")
+    notice.set(null)
     chat.busy.set(true)
     props.writing(true)
     const active = () => sameTarget(item, target())
     try {
       needsRefresh.set(true)
       if (!(await checkOwner(base)) || !active()) {
-        if (current()) message.set(text("conversation_clear_state_unavailable"))
+        if (current()) notice.set("conversation_clear_state_unavailable")
         return
       }
       const result = await changeHistory(item, "clear", active)
@@ -87,22 +90,12 @@ export function CurrentSession(props: MaintenanceHost & { chat: Conversation }) 
       if (result === "saved" && active()) {
         needsRefresh.set(false)
         chat.reloadSession(item.session, true)
-        message.set(text("conversation_clear_confirmed"))
+        notice.set("conversation_clear_confirmed")
         await chat.refreshList()
-      } else if (result === "changed") message.set(text("conversation_clear_state_unavailable"))
-      else message.set(text("conversation_clear_unknown"))
+      } else if (result === "changed") notice.set("conversation_clear_state_unavailable")
+      else notice.set("conversation_clear_unknown")
     } catch (e) {
-      if (current()) {
-        const safe = [
-          "conversation_clear_authority_conflict",
-          "conversation_clear_unknown",
-          "conversation_clear_incompatible",
-          "conversation_clear_unsupported",
-          "conversation_clear_readback_failed",
-        ] as const
-        const code = safe.find((k) => e instanceof Error && e.message === uiZhCn[k])
-        message.set(text(code ?? "conversation_clear_state_unavailable"))
-      }
+      if (current()) notice.set(e instanceof SessionClearError ? e.code : "conversation_clear_state_unavailable")
     } finally {
       chat.busy.set(false)
       if (live) props.writing(false)
@@ -131,7 +124,16 @@ export function CurrentSession(props: MaintenanceHost & { chat: Conversation }) 
           />
         </View>
         <If when={!target() && !message()}>
-          <Text class="text-xs text-muted-foreground">仅可清除已停止且无需确认的普通根会话。</Text>
+          <Text class="text-xs text-muted-foreground">
+            {localize(
+              "仅可清除已停止且无需确认的普通根会话。",
+              "Only stopped standard root sessions with no pending requests can be cleared.",
+              "只能清除已停止且沒有待確認請求的標準主會話。",
+              "停止済みで確認待ちのない標準のルートセッションのみ消去できます。",
+              "Seules les sessions racines standard arrêtées sans demande en attente peuvent être effacées.",
+              "केवल रुके हुए मानक मूल सत्र हटाए जा सकते हैं जिनमें कोई अनुरोध लंबित नहीं है।",
+            )}
+          </Text>
         </If>
       </If>
       <If when={!!message()}>
