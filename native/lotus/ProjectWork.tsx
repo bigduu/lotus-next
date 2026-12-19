@@ -1,3 +1,4 @@
+import { approval, reviewable, type RequestDecision } from "./ProjectReview"
 import { Text, View, signal, computed, cleanup, untracked } from "nsh"
 import { Input } from "nsh/base"
 import { SelectField } from "./SelectField"
@@ -92,7 +93,7 @@ export function ProjectWork(props: Props) {
       scope()?.mutation_enabled !== true
     )
       return []
-    const options = ticketActions(current, t)
+    const options = ticketActions(current, t, view()!)
     if (props.allowBind && s && s.id === props.sessionId && service.bindable(current, t, s)) options.push("bind")
     return options
   })
@@ -104,12 +105,39 @@ export function ProjectWork(props: Props) {
     draft = signal(""),
     plan = signal<RunPlan | null>(null),
     section = signal("")
+  const response = signal<RequestDecision | null>(null)
+  const replyLabel = () =>
+    response()?.reply === "approve" ? "批准本次操作" : response()?.reply === "deny" ? "拒绝本次操作" : "答复问题"
+  const replyAllowed = (req: RequestDecision["request"]) =>
+    p.status === "active" &&
+    scope()?.health === "writable" &&
+    scope()?.mutation_enabled === true &&
+    !!row() &&
+    reviewable(scope()!, row()!, req)
+  function sendReply() {
+    const decision = response()
+    if (
+      !decision ||
+      !replyAllowed(decision.request) ||
+      disabled() ||
+      (decision.reply === "answer" && !decision.answer.trim())
+    )
+      return
+    response.set(null)
+    void run(async () => {
+      const seq = await service.respond(page()!, row()!, decision, scope()!)
+      if (!alive) return
+      await load()
+      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? "已处理请求" : "已提交，请刷新查看结果。")
+    }, true)
+  }
   const disabled = () => busy() || props.locked
   const hide = () => {
     selected.set("")
     view.set(null)
     action.set(null)
     session.set(null)
+    response.set(null)
   }
   async function run(work: () => Promise<void>, write = false) {
     if (!alive || busy() || props.locked) return
@@ -215,6 +243,7 @@ export function ProjectWork(props: Props) {
     commands().includes(action()!) &&
     (action() !== "start" || (!!draft() && (!plan()?.sections.length || !!section()))) &&
     (!["pause", "resolve_draft_questions"].includes(action()!) || !!draft().trim()) &&
+    (action() !== "reject" || (!!draft().trim() && draft().trim().length <= 512)) &&
     (action() !== "planning" || draft() !== (row()?.priority ?? "medium"))
   function submit() {
     if (!ok()) return
@@ -227,7 +256,7 @@ export function ProjectWork(props: Props) {
         seq = 0
       if (cmd === "start") outcome = await service.start(snapshot, t, plan()!, draft(), section())
       else if (cmd === "bind") outcome = await service.bind(snapshot, t, session()!)
-      else seq = await service.update(snapshot, t, cmd, draft())
+      else seq = await service.update(snapshot, t, cmd, draft(), view()!, scope()!)
       if (!alive) return
       await load()
       if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "工单已提交，请刷新查看新版本。")
@@ -315,7 +344,58 @@ export function ProjectWork(props: Props) {
               {(a) => <Text class={muted}>{a().state + " · " + (a().runtime?.session_id || a().id)}</Text>}
             </Each>
             <Each of={view()?.requests ?? []} key={(r) => r.id}>
-              {(r) => <Text class={muted}>{(r().status === "open" ? "待处理" : r().status) + " · " + r().prompt}</Text>}
+              {(r) => (
+                <View class="gap-2">
+                  <Text class={title}>{(r().status === "open" ? "待处理" : r().status) + " · " + r().prompt}</Text>
+                  <If when={!!approval(r())}>
+                    <Text class={muted}>{approval(r())?.kind + " → " + approval(r())?.target}</Text>
+                    <Text class={muted}>
+                      {"风险 · " +
+                        approval(r())?.risk +
+                        "　权限 · " +
+                        (approval(r())?.permissions?.join("、") || "无额外权限")}
+                    </Text>
+                    <If when={!!approval(r())?.amount}>
+                      <Text class={muted}>{"金额 · " + approval(r())?.amount}</Text>
+                    </If>
+                    <Text class={muted}>{"数据摘要 · " + approval(r())?.data_hash}</Text>
+                  </If>
+                  <If when={!!r().answer}>
+                    <Text class={muted}>{"答复 · " + r().answer}</Text>
+                  </If>
+                  <If when={replyAllowed(r())}>
+                    <View class="flex-row flex-wrap gap-2">
+                      <If
+                        when={!!approval(r())}
+                        else={
+                          <Button
+                            compact
+                            id={"work-answer-" + r().id}
+                            label="答复问题"
+                            disabled={disabled()}
+                            onPress={() => response.set({ request: r(), reply: "answer", answer: "" })}
+                          />
+                        }
+                      >
+                        <Button
+                          compact
+                          id={"work-approve-" + r().id}
+                          label="批准本次操作"
+                          disabled={disabled()}
+                          onPress={() => response.set({ request: r(), reply: "approve", answer: "" })}
+                        />
+                        <Button
+                          compact
+                          id={"work-deny-" + r().id}
+                          label="拒绝"
+                          disabled={disabled()}
+                          onPress={() => response.set({ request: r(), reply: "deny", answer: "" })}
+                        />
+                      </If>
+                    </View>
+                  </If>
+                </View>
+              )}
             </Each>
             <Each of={view()?.submissions ?? []} key={(r) => r.id}>
               {(r) => (
@@ -324,7 +404,7 @@ export function ProjectWork(props: Props) {
                   <Text class={muted}>{r().evidence?.join("\n")}</Text>
                   <Text class={muted}>
                     {r()
-                      .artifacts?.map((a) => a.uri)
+                      .artifacts?.map((a) => a.uri + " · " + a.sha256)
                       .join("\n")}
                   </Text>
                 </View>
@@ -397,6 +477,44 @@ export function ProjectWork(props: Props) {
           <Button id="work-more" label="加载更多" disabled={disabled()} onPress={() => void run(() => load(true))} />
         </If>
       </If>
+      <If when={!!response()}>
+        <Modal
+          title={replyLabel()}
+          action={replyLabel()}
+          cancel={() => response.set(null)}
+          confirm={sendReply}
+          danger={response()?.reply === "approve"}
+          subject={row()?.contract.title}
+          disabled={disabled() || (response()?.reply === "answer" && !response()?.answer.trim())}
+        >
+          <Text class={title}>{response()?.request.prompt}</Text>
+          <If
+            when={response()?.reply === "answer"}
+            else={
+              <Text class={muted}>
+                {response()
+                  ? approval(response()!.request)?.kind +
+                    " → " +
+                    approval(response()!.request)?.target +
+                    " · 风险 " +
+                    approval(response()!.request)?.risk
+                  : ""}
+              </Text>
+            }
+          >
+            <Input
+              class={settingsField}
+              testID="work-answer"
+              accessibilityLabel="答复"
+              placeholder="输入答复"
+              value={response()?.answer ?? ""}
+              onChange={(e) => {
+                if (response()) response.set({ ...response()!, answer: e.value })
+              }}
+            />
+          </If>
+        </Modal>
+      </If>
       <If when={!!action()}>
         <Modal
           title={labels[action()!]}
@@ -414,8 +532,26 @@ export function ProjectWork(props: Props) {
           confirm={submit}
           action={labels[action()!]}
           disabled={!ok()}
-          danger={action() === "cancel"}
+          danger={action() === "cancel" || action() === "accept" || action() === "reject"}
         >
+          <If when={action() === "accept" || action() === "reject"}>
+            <Text class={muted}>{"提交 · " + row()?.current_submission}</Text>
+            <Text class={muted}>
+              {view()
+                ?.submissions.find((s) => s.id === row()?.current_submission)
+                ?.evidence.join("\n")}
+            </Text>
+            <If when={action() === "reject"}>
+              <Input
+                class={settingsField}
+                testID="work-feedback"
+                accessibilityLabel="退回原因"
+                placeholder="请输入退回原因，最多 512 个字符"
+                value={draft()}
+                onChange={(e) => draft.set(e.value)}
+              />
+            </If>
+          </If>
           <If when={action() === "planning"}>
             <SelectField id="work-priority" label="优先级" value={draft()} options={priorities} onChange={draft.set} />
           </If>

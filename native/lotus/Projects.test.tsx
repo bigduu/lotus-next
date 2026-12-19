@@ -374,3 +374,165 @@ test("read-only work scope suppresses all actions despite board grants", async (
   expect(app.count("id:work-pause")).toBe(0)
   expect(app.count("id:work-bind")).toBe(0)
 })
+const approvalRequest = {
+  id: "req",
+  work_id: "ticket",
+  assignment_id: null,
+  generation: 0,
+  contract_revision: 1,
+  prompt_revision: 1,
+  updated_seq: 4,
+  kind: {
+    kind: "approval",
+    fingerprint: "fingerprint",
+    action: {
+      kind: "write",
+      target: "/repo/sample",
+      risk: "high",
+      amount: null,
+      permissions: ["workspace"],
+      data_hash: "hash",
+    },
+  },
+  prompt: "允许写入测试文件？",
+  status: "open",
+  answer: null,
+}
+const approvalScope = {
+  ...scope,
+  capabilities: { ...scope.capabilities, multi_pending_v1: true, precise_request_response_v1: true },
+}
+const reviewInspection = (req: object) => ({ ...inspection, data: [{ ...inspection.data[0], requests: [req] }] })
+test("approval confirmation binds the exact action and fingerprint", async () => {
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: { body: approvalScope },
+    ["POST " + work + "inspect"]: { body: reviewInspection(approvalRequest) },
+    ["POST " + work + "requests/respond"]: (r) => {
+      const body = JSON.parse(r.body!)
+      return { body: { operation_id: body.operation_id, committed_seq: 5 } }
+    },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-approve-req")
+  await app.waitUntil(() => app.enabled("id:work-approve-req"))
+  await app.press("id:work-approve-req")
+  await app.waitFor("text:write → /repo/sample · 风险 high")
+  await app.press("id:confirm")
+  await app.waitFor("id:ticket-ticket")
+  const replies = app.requests().filter((r) => r.url === work + "requests/respond")
+  expect(replies.length).toBe(1)
+  const body = JSON.parse(replies[0].body!)
+  expect(body.decision).toEqual({ kind: "approval", fingerprint: "fingerprint", approve: true })
+  expect(body.target).toEqual({
+    request_id: "req",
+    work_id: "ticket",
+    assignment_id: null,
+    generation: 0,
+    contract_revision: 1,
+    prompt_revision: 1,
+  })
+  expect(body.expected_seq).toBe(stamp.seq)
+})
+test("changed action cannot inherit the previous approval", async () => {
+  let reads = 0
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: { body: approvalScope },
+    ["POST " + work + "inspect"]: () => ({
+      body: reviewInspection(
+        reads++ === 0 ? approvalRequest : { ...approvalRequest, kind: { ...approvalRequest.kind, fingerprint: "new" } },
+      ),
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-approve-req")
+  await app.waitUntil(() => app.enabled("id:work-approve-req"))
+  await app.press("id:work-approve-req")
+  await app.press("id:confirm")
+  await app.waitFor("id:work-error")
+  expect(app.requests().some((r) => r.url === work + "requests/respond")).toBe(false)
+})
+function submittedRoutes(stopped: boolean, effect: string) {
+  const submitted = { ...ticket, state: "submitted", current_submission: "delivery" }
+  return {
+    ...boardRoutes,
+    ["POST " + work + "project-board"]: {
+      body: {
+        ...page,
+        scoped_actions_v2: {
+          ticket: ["accept", "reject"].map((action) => ({ ...page.scoped_actions_v2.ticket[0], action })),
+        },
+        data: { ...page.data, rows: [{ ticket: submitted, stage: "testing" }] },
+      },
+    },
+    ["POST " + work + "inspect"]: {
+      body: {
+        ...inspection,
+        data: [
+          {
+            ticket: submitted,
+            assignments: [],
+            requests: [],
+            sections: ["controls", "submissions"],
+            controls: {
+              accept_requires_stopped_assignment: true,
+              submission_id: "delivery",
+              assignment_id: "assignment",
+              process_stopped: stopped,
+            },
+            submissions: [
+              {
+                id: "delivery",
+                work_id: "ticket",
+                assignment_id: "assignment",
+                generation: 0,
+                contract_revision: 1,
+                stale: false,
+                artifacts: [],
+                evidence: ["样式测试通过"],
+                effects: { build: { state: effect } },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  }
+}
+test("submission decision checks the stopped assignment and pinned submission before accepting", async () => {
+  const app = await start({
+    ...submittedRoutes(true, "succeeded"),
+    ["POST " + work + "update"]: (r) => ({
+      body: { operation_id: JSON.parse(r.body!).operation_id, committed_seq: 5, principal: "user:owner" },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("id:work-accept")
+  await app.waitUntil(() => app.enabled("id:work-accept"))
+  await app.press("id:work-accept")
+  await app.press("id:confirm")
+  await app.waitFor("id:ticket-ticket")
+  const writes = app.requests().filter((r) => r.url === work + "update")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!).operations[0].submission_id).toBe("delivery")
+})
+test("unsettled submission effects cannot be accepted or rejected", async () => {
+  const app = await start(submittedRoutes(true, "outcome_unknown"))
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("text:样式测试通过")
+  expect(app.count("id:work-accept")).toBe(0)
+  expect(app.count("id:work-reject")).toBe(0)
+})

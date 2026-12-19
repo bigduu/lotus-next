@@ -1,3 +1,5 @@
+import type { WorkView, TicketScope as Scope } from "../../src/services/tickets/types"
+import { provenSubmission, reviewCommand, type RequestDecision } from "./ProjectReview"
 import { validActions, type ScopedAction } from "../../src/services/scopedActions"
 import {
   ensure,
@@ -57,11 +59,9 @@ interface Board extends Envelope<{ rows: Row[]; project_id: string; counts: Reco
   ticket_owner_actions_v1?: boolean
   bind_execution_session_available?: boolean
 }
-interface Inspection {
+interface Inspection extends Pick<WorkView, "requests" | "submissions" | "controls" | "sections"> {
   ticket: Ticket
-  requests: { id: string; status: string; prompt: string; kind: { kind: string } }[]
   assignments: { id: string; state: string; runtime?: { session_id: string } | null }[]
-  submissions: { id: string; evidence: string[]; artifacts: { uri: string; sha256: string }[] }[]
 }
 export interface TicketScope {
   availability?: { kind: string; reason_code: string }
@@ -70,7 +70,7 @@ export interface TicketScope {
   mutation_enabled: boolean
   dispatch_enabled: boolean
   health?: string
-  capabilities?: { ticket_scope_v1?: boolean }
+  capabilities?: Scope["capabilities"]
   binding?: { scope_id: string; binding_revision: number; supervisor_session_id: string }
   overview?: Envelope<{ work_count: number; open_questions: number; open_approvals: number; needs_acceptance: number }>
 }
@@ -117,6 +117,8 @@ export const labels = {
   planning: "修改优先级",
   start: "启动执行",
   bind: "绑定当前会话并执行",
+  accept: "验收提交",
+  reject: "退回修改",
 }
 export type Command = keyof typeof labels
 const valid = (value: number, min = 0) => Number.isSafeInteger(value) && value >= min
@@ -148,7 +150,7 @@ function validTicket(t: Ticket) {
     typeof t.contract.objective === "string"
   )
 }
-export function ticketActions(page: Board, t: Ticket) {
+export function ticketActions(page: Board, t: Ticket, view?: Inspection) {
   if (t.kind !== "work" || t.archived !== false || !validTicket(t) || (!complete(page) && !page.next_cursor)) return []
   const grants =
     page.scoped_actions_v2 !== undefined
@@ -167,6 +169,10 @@ export function ticketActions(page: Board, t: Ticket) {
   const options: Command[] = []
   if (page.project_board_planning_v1 === true) options.push("planning")
   if (!Array.isArray(grants)) return options
+  if (t.state === "submitted" && t.active_assignment === null && provenSubmission(t, view)) {
+    if (grants.includes("accept")) options.push("accept")
+    if (page.ticket_owner_actions_v1 === true && grants.includes("reject")) options.push("reject")
+  }
   if (page.project_run_v1 === true && grants.includes("start")) options.push("start")
   if (page.ticket_owner_actions_v1 === true) {
     if (grants.includes("pause") && !t.paused && ["draft", "ready", "blocked", "active"].includes(t.state))
@@ -273,7 +279,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
   async function inspect(page: Board, t: Ticket) {
     const result = await api.call<Envelope<Inspection[]>>("tickets/inspect", "POST", {
       ids: [t.id],
-      sections: ["assignments", "requests", "submissions"],
+      sections: ["assignments", "requests", "submissions", ...(t.state === "submitted" ? ["controls"] : [])],
       depth: 0,
       budget_bytes: 65536,
       fixed_commit: page.snapshot.commit,
@@ -287,7 +293,9 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
         seen.scope_id === t.scope_id &&
         Array.isArray(view.requests) &&
         Array.isArray(view.assignments) &&
-        Array.isArray(view.submissions),
+        Array.isArray(view.submissions) &&
+        new Set(view.requests.map((r) => r.id)).size === view.requests.length &&
+        new Set(view.submissions.map((s) => s.id)).size === view.submissions.length,
     )
     return view
   }
@@ -302,8 +310,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     )
     return fresh
   }
-  async function update(page: Board, t: Ticket, command: Command, input: string) {
-    ensure(ticketActions(page, t).includes(command))
+  async function checkedBinding(page: Board, t: Ticket, prior: TicketScope) {
     await authority(page, t)
     const s = await api.call<TicketScope>("tickets/scope"),
       binding = s.binding
@@ -318,8 +325,46 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
         valid(binding.binding_revision, 1),
     )
     if (!s.overview || !matching(s.overview.snapshot, page.snapshot) || !complete(s.overview)) throw Error("conflict")
+    if (binding.binding_revision !== prior.binding?.binding_revision || binding.scope_id !== prior.binding.scope_id)
+      throw Error("conflict")
+    return {
+      scope: s,
+      binding: {
+        scope_id: binding.scope_id,
+        binding_revision: binding.binding_revision,
+        supervisor_session_id: binding.supervisor_session_id,
+      },
+    }
+  }
+  async function respond(page: Board, t: Ticket, decision: RequestDecision, prior: TicketScope) {
+    const { binding, scope } = await checkedBinding(page, t, prior)
+    const current = await inspect(page, t)
+    const command = reviewCommand(page, binding, current, scope, decision)
+    const result = await api.call<{ operation_id: string; committed_seq: number }>(
+      "tickets/requests/respond",
+      "POST",
+      command,
+    )
+    ensure(result.operation_id === command.operation_id && valid(result.committed_seq, page.snapshot.seq + 1))
+    return result.committed_seq
+  }
+  async function update(page: Board, t: Ticket, command: Command, input: string, view: Inspection, prior: TicketScope) {
+    ensure(ticketActions(page, t, view).includes(command))
+    const { binding } = await checkedBinding(page, t, prior)
     let operation: object
-    if (command === "planning") {
+    if (command === "accept" || command === "reject") {
+      const seen = provenSubmission(t, view)
+      ensure(seen && JSON.stringify(seen) === JSON.stringify(provenSubmission(t, await inspect(page, t))))
+      if (command === "reject") ensure(input.trim() && input.trim().length <= 512)
+      operation = {
+        op: command,
+        work_id: t.id,
+        submission_id: seen.id,
+        ...(command === "reject"
+          ? { reason: input.trim() }
+          : { evidence: ["The User reviewed and accepted this exact submission."] }),
+      }
+    } else if (command === "planning") {
       ensure(["low", "medium", "high", "critical"].includes(input))
       operation = {
         op: "set_planning_metadata",
@@ -345,11 +390,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
       "POST",
       {
         operation_id,
-        binding: {
-          scope_id: binding.scope_id,
-          binding_revision: binding.binding_revision,
-          supervisor_session_id: binding.supervisor_session_id,
-        },
+        binding,
         expected_seq: page.snapshot.seq,
         expected_epoch: page.snapshot.authority_epoch,
         operations: [operation],
@@ -471,7 +512,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     pending.delete(key(s))
     return "已绑定会话并提交执行请求"
   }
-  return { read, inspect, update, plan, start, bindable, bind }
+  return { read, inspect, update, respond, plan, start, bindable, bind }
 }
 export type BoardPage = Board
 export type Details = Inspection
