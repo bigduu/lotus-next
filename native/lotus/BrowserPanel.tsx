@@ -22,7 +22,7 @@ import { keyInput, samePage, verifiedDom, verifiedScreenshot } from "./BrowserTo
 import type { BrowserState, BrowserInput, BrowserDomSnapshot } from "../../src/services/browser/types"
 import { readBrowserProfileReport } from "../../src/services/browser/profileMode"
 import type { Conversation } from "./conversation"
-import { request } from "./BambooSession"
+import { BambooResponseError, request } from "./BambooSession"
 import { settledBrowserImage } from "./BrowserPresentation"
 import { browserViewportForPane } from "../../src/lib/browserViewport"
 import { withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
@@ -270,8 +270,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
       const result = await io
         .read<BrowserState>(endpoint, jsonBody({ profile_mode: mode }, "PUT"), 45000)
         .catch((error) => {
-          if (error instanceof Error && error.message === "Bamboo 返回 HTTP 503")
-            throw Error(browserText("unavailable"))
+          if (error instanceof BambooResponseError && error.status === 503) throw Error(browserText("unavailable"))
           throw error
         })
       const profile = readBrowserProfileReport(result)

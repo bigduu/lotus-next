@@ -1,4 +1,4 @@
-import { sendRequest } from "./BambooSession"
+import { bambooStatus, sendRequest } from "./BambooSession"
 import { text } from "./preferences"
 import { openAiProtocol, type OpenAiProtocol } from "../../src/lib/providerProtocol"
 import { ORDINARY_EFFORTS, type OrdinaryEffort } from "./modelEffort"
@@ -23,7 +23,7 @@ export async function api(base: string, path: string, method = "GET", payload?: 
     body: payload === undefined ? undefined : JSON.stringify(payload),
   })
   ensure(response.status !== 409 && response.status !== 412, conflict)
-  ensure(response.ok, "Bamboo 返回 HTTP " + response.status)
+  ensure(response.ok, bambooStatus(response.status))
   if (response.status === 204) return null
   return response.json()
 }
@@ -240,8 +240,7 @@ export async function loadSnapshot(base: string) {
   return parseSnapshot(await api(base, path))
 }
 
-const sameRoute = (a: Route, b?: Route) =>
-  a.provider === b?.provider && a.model === b.model && a.effort === b.effort
+const sameRoute = (a: Route, b?: Route) => a.provider === b?.provider && a.model === b.model && a.effort === b.effort
 
 export function buildDefaultsEdit(original: Snapshot, draft: Defaults) {
   const roles: Record<string, unknown> = {}

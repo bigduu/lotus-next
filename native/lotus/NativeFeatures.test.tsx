@@ -1181,3 +1181,31 @@ test("an idle first browser frame is checked once and fitting the host is an exp
   expect(request.width >= 320 && request.width <= 1200 && request.height >= 240 && request.height <= 1000).toBe(true)
   expect(request.device_scale_factor).toBe(undefined)
 })
+
+test("browser unavailable uses the HTTP status independently of the locale and hides diagnostics", async () => {
+  const endpoint = api + "browser/sessions/one"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+      "lotus.preferences.v1": JSON.stringify({ locale: "fr-FR" }),
+    },
+    network: {
+      ...stub(),
+      ["PUT " + endpoint]: { status: 503, body: { error: { message: "private-note-from-the-service" } } },
+    },
+  })
+  await app.waitFor("id:permission")
+  await app.press("id:more-chat")
+  await app.press("id:chat-menu-browser")
+  await app.waitFor("text:Navigation isolée")
+  await app.press("id:browser-clean")
+  await app.waitFor(
+    "text:Le service de navigation de Bamboo est indisponible. Vérifiez le navigateur sur l’hôte et réessayez.",
+  )
+  expect(app.texts().join("").includes("private-note-from-the-service")).toBe(false)
+  expect(app.requests().filter((r) => r.url.startsWith(endpoint)).length).toBe(1)
+})
