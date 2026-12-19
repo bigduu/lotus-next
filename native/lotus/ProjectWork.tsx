@@ -292,7 +292,18 @@ export function ProjectWork(props: Props) {
             onPress={() => sprintMode.set(!sprintMode())}
           />
         </If>
-        <Button id="work-refresh" compact label="刷新" onPress={() => void run(() => load())} disabled={disabled()} />
+        <Button
+          id="work-refresh"
+          compact
+          label="刷新"
+          onPress={() =>
+            void run(async () => {
+              await api.owner()
+              await load()
+            })
+          }
+          disabled={disabled()}
+        />
       </View>
       <If when={busy()}>
         <Text class={muted}>正在读取…</Text>

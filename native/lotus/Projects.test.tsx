@@ -561,6 +561,45 @@ const sprintRoutes = {
     },
   },
 }
+for (const linked of [false, true])
+  test("a refused Sprint write requires an explicit, authorized refresh, unlinked=" + !linked, async () => {
+    const app = await start({
+      ...sprintRoutes,
+      ["POST " + work + "sprints/command"]: {
+        status: 403,
+        body: {
+          error: {
+            message: linked
+              ? "scope_denied: private-owner-details"
+              : "scope_denied: Project has no verified link in this scope",
+          },
+        },
+      },
+    })
+    await app.waitFor("text:原生交互")
+    await app.press("id:project-tab-work")
+    await app.waitFor("id:work-sprints")
+    await app.press("id:work-sprints")
+    await app.waitFor("id:sprint-create")
+    await app.press("id:sprint-create")
+    await app.type("id:sprint-name", "第二轮")
+    await app.type("id:sprint-goal", "验收")
+    await app.press("id:confirm")
+    await app.waitFor("id:work-error")
+    expect(app.texts().some((t) => t.includes(linked ? "仅 Bamboo 所有者" : "尚未关联此项目"))).toBe(true)
+    expect(app.texts().join("").includes("private-owner-details")).toBe(false)
+    expect(app.count("id:sprint-create")).toBe(0)
+    const requests = app.requests().length
+    await app.press("id:work-refresh")
+    await app.waitFor("id:sprint-create")
+    expect(
+      app
+        .requests()
+        .slice(requests)
+        .some((r) => r.url.endsWith("/bootstrap")),
+    ).toBe(true)
+    expect(app.requests().filter((r) => r.url.endsWith("/sprints/command")).length).toBe(1)
+  })
 test("Sprint creation validates UTC dates and confirms a canonical single-shot receipt", async () => {
   const app = await start({
     ...sprintRoutes,

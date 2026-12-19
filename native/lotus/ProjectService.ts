@@ -47,7 +47,12 @@ export type ProjectEvent =
   | { type: "archive" | "unarchive"; project: ProjectManifest }
   | { type: "bind" | "unbind"; project: ProjectManifest; path: string; label?: string }
 export function hostPath(path: unknown): path is string {
-  return typeof path === "string" && !path.includes("\0") && !/[\r\n]/.test(path) && /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path)
+  return (
+    typeof path === "string" &&
+    !path.includes("\0") &&
+    !/[\r\n]/.test(path) &&
+    /^(?:\/|[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(path)
+  )
 }
 export const safeId = (id: unknown): id is string =>
   typeof id === "string" && !!id.trim() && !id.includes("\0") && !/[/\\]/.test(id) && id !== "." && id !== ".."
@@ -73,6 +78,7 @@ function verify(p: ProjectManifest, id?: string) {
 }
 export function projectError(e: unknown, write = false) {
   const code = e instanceof Error ? e.message : ""
+  if (code === "sprint-unlinked") return "当前工单范围尚未关联此项目。请先在项目经理会话中建立关联工单，再刷新。"
   if (code === "forbidden") return "仅 Bamboo 所有者可访问，请重新连接。"
   if (code === "conflict") return "数据已变更或路径冲突，请刷新后核对。"
   if (code === "unsupported") return "当前 Bamboo 版本不支持工单功能。"
@@ -107,6 +113,14 @@ export function projectClient(base: string, alive: () => boolean) {
     valid()
     if ([401, 403].includes(response.status)) {
       admitted = false
+      // Bamboo also uses 403 for a valid owner planning a Sprint before the
+      // first verified project link. Never echo a server-provided diagnostic.
+      if (response.status === 403 && path === "tickets/sprints/command") {
+        const denial = await response.json().catch(() => null)
+        valid()
+        if (denial?.error?.message === "scope_denied: Project has no verified link in this scope")
+          throw Error("sprint-unlinked")
+      }
       throw Error("forbidden")
     }
     if (response.status === 404 && ["tickets/scope", "tickets/project-board"].includes(path)) throw Error("unsupported")
@@ -269,7 +283,8 @@ export function projectClient(base: string, alive: () => boolean) {
         branch &&
         branch !== "HEAD" &&
         !branch.startsWith("-") &&
-        !branch.includes("\0") && !/[\r\n]/.test(branch),
+        !branch.includes("\0") &&
+        !/[\r\n]/.test(branch),
     )
     await owner()
     const current = await manifest(p.id)

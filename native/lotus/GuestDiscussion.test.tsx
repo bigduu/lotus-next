@@ -187,6 +187,7 @@ test("guest read-only members can load older pages and cannot grant post or invi
     [identity]: { body: { ...profile, permissions: { read: true, post: false, invite: true } } },
     [endpoint]: { body: { ...page, messages: [message(2)], last_sequence: 2 } },
     [endpoint + "?after=0"]: { body: { ...page, messages: [message(1), message(2)], last_sequence: 2 } },
+    [endpoint + "?after=2"]: { body: { ...page, messages: [], last_sequence: 2 } },
     ["POST " + endpoint + "/invites"]: {
       status: 201,
       body: { code: "d".repeat(64), expires_at: "2099-01-01T00:00:00Z" },
@@ -194,7 +195,9 @@ test("guest read-only members can load older pages and cannot grant post or invi
   })
   await join(app)
   await app.waitFor("text:消息 2")
+  await app.waitUntil(() => app.enabled("id:guest-older"))
   await app.press("id:guest-older")
+  await app.waitUntil(() => app.requests().some((r) => r.url === endpoint + "?after=0"))
   await app.waitFor("text:消息 1")
   expect(app.count("id:guest-send")).toBe(0)
   await app.press("id:guest-share")
