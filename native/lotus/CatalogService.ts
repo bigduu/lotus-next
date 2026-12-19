@@ -1,6 +1,7 @@
 import { request, type PermissionMode } from "./BambooSession"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
-import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
+import { catalog } from "./locales/catalog"
+import { text as tr } from "./preferences"
 
 export type Data = Record<string, unknown>
 type Rule = { pattern: string; match_type: string; enabled: boolean }
@@ -31,11 +32,6 @@ export type Change =
   | { type: "mask"; pattern: string; match: string }
   | { type: "prompt"; name: string; content: string }
 
-export const modes = permissionModes.map(({ value, label, hint }) => ({
-  value,
-  label: uiZhCn[label],
-  hint: uiZhCn[hint],
-}))
 const endpoints: Record<string, string> = {
   mcp: "mcp/servers",
   plugins: "plugins",
@@ -70,7 +66,7 @@ function bool(value: unknown) {
   check(typeof value === "boolean")
   return value
 }
-const enabledLabel = (enabled: boolean) => (enabled ? "已启用" : "已停用")
+const enabledLabel = (enabled: boolean) => catalog(enabled ? "active" : "disabled")
 function label(value: unknown) {
   const text = string(value)
   // No raw URLs, launch arguments, error strings, rule bodies or credentials in cards.
@@ -159,7 +155,7 @@ function overview(data: Data): Page {
 }
 function policy(data: Data): Policy {
   check(data.status === undefined || data.status === "healthy" || data.status === "missing")
-  const mode = modes.find((m) => m.value === data.mode)?.value
+  const mode = permissionModes.find((m) => m.value === data.mode)?.value
   check(mode)
   return {
     revision: count(data.revision),
@@ -541,7 +537,7 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
               details: [
                 ...(executionSummary(item) ? [executionSummary(item)] : []),
                 ...(policies(item) ? [policies(item)] : []),
-                enabled ? "下次执行  " + date(state.next_fire_at) : uiZhCn.schedule_disabled_trigger_hint,
+                enabled ? "下次执行  " + date(state.next_fire_at) : tr("schedule_disabled_trigger_hint"),
                 "执行中 " +
                   count(state.running_run_count ?? 0) +
                   " · 排队中 " +
@@ -573,15 +569,15 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
       return {
         policy: current,
         ask: response.revision === undefined ? undefined : rules,
-        summary: "附加审批规则（" + rules.length + "）",
+        summary: tr("settings_permission_rule_count").replace("{{v0}}", String(rules.length)),
         rows: rules.map((rule, i) => {
           const tool = /^([a-zA-Z0-9_.-]+)\(/.exec(rule)?.[1]
           return {
             id: String(i),
-            title: tool ? label(tool) : "规则 " + (i + 1),
-            category: tool ? "工具调用" : "通用",
-            summary: current.mode === "auto" ? "默认模式下跳过" : "强制确认",
-            details: ["规则 " + (i + 1) + " · 匹配内容已隐藏", "采用「不再询问」时，强制确认规则也会被跳过。"],
+            title: tool ? label(tool) : catalog("ruleName") + " " + (i + 1),
+            category: tool ? catalog("toolCall") : tr("general_835b700e"),
+            summary: catalog(current.mode === "auto" ? "skipped" : "forced"),
+            details: [catalog("ruleName") + " " + (i + 1) + " · " + catalog("hidden"), catalog("skipHint")],
           }
         }),
       }
@@ -590,13 +586,13 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
       const rules = readRules(data)
       return {
         rules,
-        summary: "在内容发给模型或写入日志前替换敏感文本。",
+        summary: tr("settings_hint_masking"),
         rows: rules.map((r, i) => ({
           id: String(i),
-          title: "规则 " + (i + 1),
+          title: catalog("ruleName") + " " + (i + 1),
           category: enabledLabel(r.enabled),
-          summary: r.match_type === "exact" ? "精确匹配" : "正则表达式",
-          details: ["匹配内容已隐藏"],
+          summary: catalog(r.match_type === "exact" ? "exact" : "regex"),
+          details: [catalog("hidden")],
         })),
       }
     }
@@ -623,7 +619,7 @@ export async function saveCatalog(
   if (change.type === "mode" || change.type === "handoff") {
     const current = seen.policy
     check(tab === "permissions" && current)
-    if (change.type === "mode") check(modes.some((m) => m.value === change.value))
+    if (change.type === "mode") check(permissionModes.some((m) => m.value === change.value))
     else check(current.handoff !== undefined)
     const endpoint = change.type === "mode" ? path : "bamboo/permission/supervisor-handoff"
     const fields = change.type === "mode" ? { mode: change.value } : { enabled: change.value }

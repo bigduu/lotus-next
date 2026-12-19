@@ -4,7 +4,8 @@ import { originOf, type Origin } from "./SessionPlacement"
 import { canDream, dreamRunning, runProjectDream } from "./ProjectDream"
 import { PlacementDialog } from "./PlacementDialog"
 import { QuickTaskDialog } from "./QuickTaskDialog"
-import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
+import { text } from "./preferences"
+import { shell } from "./locales/shell"
 import { Clipboard, Text, View, signal, token } from "nsh"
 import type { SessionItem } from "./BambooChat"
 import { changeHistory, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
@@ -34,20 +35,20 @@ async function apply(c: Conversation, task: Pending) {
       }
       const result = target ? await changeHistory(target, action, stillCurrent) : "changed"
       if (base !== c.base()) return
-      if (result === "changed") throw Error("会话已变更或不可编辑，请刷新后重试")
-      if (result !== "saved" || !stillCurrent()) throw Error("操作未确认，请刷新会话")
+      if (result === "changed") throw Error(shell("sessionChanged"))
+      if (result !== "saved" || !stillCurrent()) throw Error(shell("unconfirmed"))
       if (action === "delete") c.forgetSession(id)
       else c.reloadSession(id, true)
     } else {
       const receipt = await (await request(url + "/regenerate-title?wait=true", { method: "POST" }, 35000)).json()
       c.reloadSession(id)
       if (receipt?.status !== "updated" || (receipt.session_id && receipt.session_id !== id)) {
-        c.notice.set("标题尚未更新，请稍后刷新会话")
+        c.notice.set(shell("titlePending"))
       }
     }
     await c.refreshList()
   } catch (error) {
-    if (base === c.base()) c.notice.set(error instanceof Error ? error.message : "操作未确认，请刷新会话")
+    if (base === c.base()) c.notice.set(error instanceof Error ? error.message : shell("unconfirmed"))
   } finally {
     c.busy.set(false)
   }
@@ -56,7 +57,7 @@ async function apply(c: Conversation, task: Pending) {
 export function SessionRow(props: { session: SessionItem; chat: Conversation; close: () => void }) {
   const c = props.chat
   const id = () => props.session.id
-  const title = () => props.session.title || "未命名会话"
+  const title = () => props.session.title || shell("untitled")
   const active = () => id() === c.selected()
   const open = signal(false),
     editing = signal(false),
@@ -110,9 +111,9 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     if (key === "copy")
       void Clipboard.writeText(id())
         .then((status) => {
-          if (status === "failed") c.notice.set("复制失败")
+          if (status === "failed") c.notice.set(shell("copyFailed"))
         })
-        .catch(() => c.notice.set("复制失败"))
+        .catch(() => c.notice.set(shell("copyFailed")))
     if (key === "clear" || key === "delete" || key === "generate")
       pending.set({
         kind: key,
@@ -171,7 +172,10 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
               id={"actions-" + id()}
               open={open()}
               setOpen={open.set}
-              width={origin()?.project || supported() ? 174 : 134}
+              width={Math.max(
+                origin()?.project || supported() ? 174 : 134,
+                58 + text("conversation_clear_action").length * 8,
+              )}
               align="center"
               trigger={
                 <View
@@ -179,14 +183,14 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                   role="button"
                   focusable
                   accessible
-                  accessibilityLabel="会话操作"
+                  accessibilityLabel={text("session_actions_e6f6d875")}
                   disabled={locked()}
                   class={
                     active() || open()
                       ? "size-6 items-center justify-center rounded-md hover:bg-card"
                       : "size-6 items-center justify-center rounded-md opacity-0 hover:opacity-100 focus:opacity-100"
                   }
-                  tooltip={hint("会话操作", open())}
+                  tooltip={hint(text("session_actions_e6f6d875"), open())}
                 >
                   <Icon name="more" />
                 </View>
@@ -194,33 +198,33 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
               options={
                 local()
                   ? [
-                      action("copy", "复制会话 ID", "copy"),
-                      ...(history() ? [action("delete", "删除", "trash", true)] : []),
+                      action("copy", text("copy_session_id_7df96a6b"), "copy"),
+                      ...(history() ? [action("delete", text("delete_2f9daa82"), "trash", true)] : []),
                     ]
                   : id() === "bamboo-default-supervisor"
-                    ? [action("copy", "复制会话 ID", "copy")]
+                    ? [action("copy", text("copy_session_id_7df96a6b"), "copy")]
                     : [
-                        action("pin", props.session.pinned ? "取消置顶" : "置顶", "pin"),
-                        action("rename", "重命名", "edit"),
-                        action("generate", "AI 生成标题", "stars"),
+                        action("pin", props.session.pinned ? text("unpin_c92179b7") : text("pin_173f88d2"), "pin"),
+                        action("rename", text("rename_0d0cbac2"), "edit"),
+                        action("generate", text("generate_title_with_ai_f327dbdd"), "stars"),
                         ...(active() && typeof c.owner === "function" && canDream(c)
                           ? [
                               {
                                 ...action(
                                   "dream",
-                                  dreamRunning(c) ? uiZhCn.project_dream_running : uiZhCn.project_dream_run,
+                                  dreamRunning(c) ? text("project_dream_running") : text("project_dream_run"),
                                   "stars",
                                 ),
                                 disabled: dreamRunning(c),
                               },
                             ]
                           : []),
-                        ...(supported() ? [action("category", "移动到分类", "blocks")] : []),
-                        ...(origin()?.project ? [action("section", "移动到项目分组", "book")] : []),
-                        ...(origin()?.project && supported() ? [action("quick", "项目快速任务", "new")] : []),
-                        action("copy", "复制会话 ID", "copy"),
-                        action("clear", uiZhCn.conversation_clear_action, "refresh", true),
-                        action("delete", "删除", "trash", true),
+                        ...(supported() ? [action("category", shell("moveCategory"), "blocks")] : []),
+                        ...(origin()?.project ? [action("section", shell("moveGroup"), "book")] : []),
+                        ...(origin()?.project && supported() ? [action("quick", shell("projectTask"), "new")] : []),
+                        action("copy", text("copy_session_id_7df96a6b"), "copy"),
+                        action("clear", text("conversation_clear_action"), "refresh", true),
+                        action("delete", text("delete_2f9daa82"), "trash", true),
                       ]
               }
               choose={choose}
@@ -231,7 +235,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
         <TextField
           testID="rename"
           autoFocus
-          accessibilityLabel="重命名"
+          accessibilityLabel={text("rename_0d0cbac2")}
           value={name()}
           onChange={(e) => name.set(e.value)}
           variant="compact"
@@ -262,20 +266,28 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
       </If>
       <If when={Boolean(pending())}>
         <Modal
-          title={remove() ? "删除会话" : generate() ? "AI 生成标题" : uiZhCn.conversation_clear_title}
-          action={remove() ? "删除" : generate() ? "生成标题" : uiZhCn.conversation_clear_action}
+          title={
+            remove()
+              ? text("delete_session_d51250d1")
+              : generate()
+                ? text("generate_title_with_ai_f327dbdd")
+                : text("conversation_clear_title")
+          }
+          action={
+            remove() ? text("delete_2f9daa82") : generate() ? shell("generate") : text("conversation_clear_action")
+          }
           compact
           subject={pending()?.kind === "clear" ? pending()?.title + " · " + pending()?.sid : undefined}
-          detail={pending()?.kind === "clear" ? uiZhCn.conversation_clear_limits : undefined}
+          detail={pending()?.kind === "clear" ? text("conversation_clear_limits") : undefined}
           danger={!generate()}
           disabled={!canConfirm(pending())}
           width={remove() ? 384 : 512}
           description={
             remove()
-              ? uiZhCn.delete_session_description.replace("{{title}}", () => pending()?.title ?? "")
+              ? text("delete_session_description").replace("{{title}}", () => pending()?.title ?? "")
               : generate()
-                ? "使用已配置的模型为「" + title() + "」生成新标题，可能产生模型费用。"
-                : uiZhCn.conversation_clear_impact
+                ? shell("generateHint").replace("{{title}}", title)
+                : text("conversation_clear_impact")
           }
           cancel={() => pending.set(null)}
           confirm={() => {

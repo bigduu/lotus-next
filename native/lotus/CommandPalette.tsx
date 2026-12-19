@@ -6,6 +6,8 @@ import { request } from "./BambooSession"
 import { jsonBody } from "./WorkbenchParts"
 import { saveTranscript } from "./nativeExport"
 import type { Conversation } from "./conversation"
+import { shell, type ShellKey } from "./locales/shell"
+import { text } from "./preferences"
 import { roomFeature } from "./DiscussionService"
 
 type Match = { session_id: string; message_id: string; session_title: string; content_preview: string }
@@ -23,14 +25,14 @@ export function validMatches(data: unknown): Match[] {
         typeof item.content_preview !== "string",
     )
   )
-    throw Error("搜索响应无效")
+    throw Error(shell("invalidSearch"))
   return data
 }
 function Search(p: { chat: Conversation; close: () => void; commands: () => Choice[]; run: (id: string) => void }) {
   const c = p.chat,
     query = signal(""),
     matches = signal<Match[]>([]),
-    message = signal("")
+    message = signal<ShellKey | null>(null)
   const term = () => query().trim().toLowerCase()
   const actions = () => p.commands().filter((a) => !a.disabled && (a.label + a.id).toLowerCase().includes(term()))
   const sessions = () =>
@@ -42,15 +44,15 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
     const q = query().trim(),
       origin = c.base()
     matches.set([])
-    message.set("")
+    message.set(null)
     if (!origin || !q || !c.capabilities().includes("sessions.content_search.v1")) return
     if (Array.from(q).length > 256) {
-      message.set("正文搜索最多支持 256 个字符")
+      message.set("longSearch")
       return
     }
     const abort = new AbortController()
     const timer = setTimeout(async () => {
-      message.set("正在搜索会话内容…")
+      message.set("searching")
       try {
         const data = await (
           await request(origin + "/api/v1/sessions/content/search", {
@@ -61,10 +63,10 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
         ).json()
         if (!abort.signal.aborted) {
           matches.set(validMatches(data?.matches))
-          message.set(matches().length ? "会话内容" : "没有匹配的消息")
+          message.set(matches().length ? "content" : "noMessages")
         }
       } catch {
-        if (!abort.signal.aborted) message.set("暂时无法搜索会话内容")
+        if (!abort.signal.aborted) message.set("searchFailed")
       }
     }, 240)
     cleanup(() => {
@@ -78,14 +80,14 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
     if (message && c.selected() === id) c.searchJump.set({ session: id, message })
   }
   return (
-    <DialogFrame title="搜索会话和命令" variant="palette" onDismiss={p.close}>
+    <DialogFrame title={shell("search")} variant="palette" onDismiss={p.close}>
       <View testID="command-palette" class="shrink gap-1 rounded-2xl border border-border bg-popover p-2 shadow-lg">
         <View class="flex-row items-center gap-2 border-b border-border px-3">
           <Icon name="search" />
           <TextField
             autoFocus
             testID="command-query"
-            placeholder="搜索会话、消息或命令…"
+            placeholder={shell("searchHint")}
             variant="plain"
             class="h-11 min-w-0 flex-1 text-base"
             value={query()}
@@ -96,11 +98,11 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
               else if (matches().length) choose(matches()[0].session_id, matches()[0].message_id)
             }}
           />
-          <IconButton id="close-command" label="关闭" icon="close" onPress={p.close} />
+          <IconButton id="close-command" label={text("close_3fd47edc")} icon="close" onPress={p.close} />
         </View>
         <Scroll class="min-h-0 shrink" style={{ maxHeight: Math.min(470, windowSize().height - 124) }}>
           <If when={!!message()}>
-            <Text class="px-3 py-2 text-xs text-muted-foreground">{message()}</Text>
+            <Text class="px-3 py-2 text-xs text-muted-foreground">{message() ? shell(message()!) : ""}</Text>
           </If>
           <Each of={matches()} key={(m) => m.session_id + "/" + m.message_id}>
             {(m) => (
@@ -131,7 +133,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
             )}
           </Each>
           <If when={sessions().length > 0}>
-            <Text class="px-3 py-2 text-xs text-muted-foreground">会话</Text>
+            <Text class="px-3 py-2 text-xs text-muted-foreground">{text("sessions_c980de33")}</Text>
           </If>
           <Each of={sessions()} key={(s) => s.id}>
             {(s) => (
@@ -142,7 +144,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
                 onPress={() => choose(s().id)}
               >
                 <Icon name="chat" size={14} />
-                <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{s().title || "未命名会话"}</Text>
+                <Text class="min-w-0 flex-1 truncate text-sm text-foreground">{s().title || shell("untitled")}</Text>
               </View>
             )}
           </Each>
@@ -159,29 +161,43 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
   const active = () => !!c.selected(),
     locked = () => c.connecting() || c.busy()
   const options = (): Choice[] => [
-    { id: "search", label: "搜索会话和命令    ⌘K" },
-    { id: "new", label: "新建会话    ⌘N", disabled: !c.base() || locked() },
-    ...(loopback(c.base()) ? [{ id: "local", label: "新建本机快速对话", disabled: locked() }] : []),
-    { id: "context", label: "技能与提示词", disabled: c.localText() || !c.owner() || locked() },
-    { id: "projects", label: "项目与工作区", disabled: !c.base() || locked() },
-    ...(c.owner() && c.features().includes(roomFeature) ? [{ id: "discussions", label: "讨论组" }] : []),
+    { id: "search", label: shell("search") + "    ⌘K" },
+    { id: "new", label: text("new_session_58e21b87") + "    ⌘N", disabled: !c.base() || locked() },
+    ...(loopback(c.base()) ? [{ id: "local", label: shell("newLocal"), disabled: locked() }] : []),
+    { id: "context", label: shell("context"), disabled: c.localText() || !c.owner() || locked() },
+    { id: "projects", label: shell("projects"), disabled: !c.base() || locked() },
+    ...(c.owner() && c.features().includes(roomFeature)
+      ? [{ id: "discussions", label: text("discussion_title") }]
+      : []),
     {
       id: "split",
-      label: p.split ? "收起分屏" : "分屏对话",
+      label: p.split ? shell("closeSplit") : shell("split"),
       disabled: windowSize().width < 900 || !c.base() || locked(),
     },
-    { id: "side", label: "侧聊", disabled: c.localText() || !active() || !c.features().includes("session_side_chat") },
-    { id: "files", label: "工作区文件", disabled: c.localText() || !active() },
-    { id: "review", label: "审查更改", disabled: c.localText() || !active() },
-    { id: "actors", label: "子代理", disabled: c.localText() || !active() },
-    { id: "tasks", label: "任务依赖图", disabled: c.localText() || !active() },
-    ...(canDream(c) ? [{ id: "dream", label: "运行 Project Dream", disabled: dreamRunning(c) || locked() }] : []),
-    { id: "workflows", label: "工作流", disabled: c.localText() || !active() },
-    { id: "browser", label: "浏览器", disabled: c.localText() || !active() },
-    { id: "reload", label: "重新载入会话", disabled: !active() || locked() },
-    { id: "md", label: "导出 Markdown", disabled: !active() || exporting() || c.loading() || c.running() },
-    { id: "pdf", label: "导出 PDF", disabled: !active() || exporting() || c.loading() || c.running() },
-    { id: "settings", label: "系统设置    ⌘," },
+    {
+      id: "side",
+      label: text("side_chat_title"),
+      disabled: c.localText() || !active() || !c.features().includes("session_side_chat"),
+    },
+    { id: "files", label: text("workspace_files_c0c1e416"), disabled: c.localText() || !active() },
+    { id: "review", label: shell("review"), disabled: c.localText() || !active() },
+    { id: "actors", label: text("conversation_agents"), disabled: c.localText() || !active() },
+    { id: "tasks", label: text("session_task_dag_dependencies"), disabled: c.localText() || !active() },
+    ...(canDream(c) ? [{ id: "dream", label: text("project_dream_run"), disabled: dreamRunning(c) || locked() }] : []),
+    { id: "workflows", label: text("workflow_c71d0bca"), disabled: c.localText() || !active() },
+    { id: "browser", label: text("browser_e19c3b9e"), disabled: c.localText() || !active() },
+    { id: "reload", label: shell("reload"), disabled: !active() || locked() },
+    {
+      id: "md",
+      label: text("export_as_markdown_ac8b027c"),
+      disabled: !active() || exporting() || c.loading() || c.running(),
+    },
+    {
+      id: "pdf",
+      label: text("export_as_pdf_e42c8735"),
+      disabled: !active() || exporting() || c.loading() || c.running(),
+    },
+    { id: "settings", label: text("system_settings_68ea5dd4") + "    ⌘," },
   ]
   const close = () => search.set(false)
   let disposed = false
@@ -194,12 +210,12 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
     const same = () => !disposed && origin === c.base() && sid === c.selected() && !c.running()
     exporting.set(true)
     try {
-      c.notice.set("正在准备导出…")
+      c.notice.set(shell("exporting"))
       const rows = await c.exportRows()
       const ok = await saveTranscript(c.info()?.title || "Lotus", rows, kind, same)
-      if (same()) c.notice.set(ok ? "已导出对话" : "")
+      if (same()) c.notice.set(ok ? shell("exported") : "")
     } catch (e) {
-      if (same()) c.notice.set(e instanceof Error ? e.message : "未能导出会话")
+      if (same()) c.notice.set(e instanceof Error ? e.message : shell("exportFailed"))
     } finally {
       exporting.set(false)
     }
@@ -264,14 +280,14 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
         open={open()}
         setOpen={open.set}
         align="end"
-        width={239}
+        width={Math.max(239, shell("search").length * 8 + 54)}
         trigger={
           <View
             role="button"
             testID="more-chat"
             accessible
             focusable
-            accessibilityLabel="更多操作"
+            accessibilityLabel={shell("more")}
             class="size-8 items-center justify-center rounded-lg hover:bg-accent"
           >
             <Icon name="more" />

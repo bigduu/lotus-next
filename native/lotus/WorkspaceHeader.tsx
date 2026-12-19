@@ -1,8 +1,9 @@
+import { shell } from "./locales/shell"
 import { Floating, hint, Icon, IconButton } from "../lotus-kit"
 import { Text, View, signal, effect, cleanup, windowSize } from "nsh"
 import { projectClient, supervisorId } from "./ProjectService"
 import { canDream, dreamRunning, runProjectDream } from "./ProjectDream"
-import { text, localize as l } from "./preferences"
+import { text } from "./preferences"
 import type { Conversation } from "./conversation"
 export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }) {
   const c = props.chat,
@@ -96,14 +97,7 @@ export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }
                 : []),
               {
                 key: "folders",
-                label: l(
-                  "选择项目和目录",
-                  "Choose project and folder",
-                  "選擇專案與目錄",
-                  "プロジェクトとフォルダーを選択",
-                  "Choisir un projet et un dossier",
-                  "प्रोजेक्ट और फ़ोल्डर चुनें",
-                ),
+                label: shell("chooseProject"),
               },
               { key: "trees", label: text("worktrees_title") },
             ].filter((v) => v.key !== "files" || !!c.selected())}

@@ -2,7 +2,8 @@ import { type Glyph } from "../lotus-kit"
 import type { SettingsTab } from "../../src/solid/shell/settingsSections"
 import { settingsSearchTerms } from "../../src/shared/i18n/settingsSearch"
 import { ADVANCED_ONLY_SETTINGS_TABS } from "../../src/shared/store/experienceTabs"
-import { text, localize, type LabelKey } from "./preferences"
+import { text, type LabelKey } from "./preferences"
+import { catalog, type CatalogKey } from "./locales/catalog"
 import { request } from "./BambooSession"
 
 const sections: Record<SettingsTab, [LabelKey | "MCP", Glyph]> = {
@@ -39,18 +40,18 @@ export function title(tab: SettingsTab) {
   return key === "MCP" ? key : text(key)
 }
 // Avoid offering web-only operations in the native section descriptions.
-const nativeHints: Partial<Record<SettingsTab, string>> = {
-  plugins: "安装、更新和移除插件，检查官方组件的状态。",
-  jiandu: "查看记忆统计，搜索、新建和归档当前项目的记忆。",
-  notifications: "管理本机通知、提醒事件和远程通知渠道。",
-  schedules: "创建、编辑和运行定时任务，查看执行记录。",
-  system: "连接本机或远程 Bamboo，调整上下文、记忆和任务运行参数。",
-  clusters: "管理集群、节点与成员，查看连接和运行状态。",
-  "config-share": "导出、预览或导入分享配置。导入前可检查冲突。",
+const nativeHints: Partial<Record<SettingsTab, CatalogKey>> = {
+  plugins: "pluginsHint",
+  jiandu: "memoryHint",
+  notifications: "notificationsHint",
+  schedules: "schedulesHint",
+  system: "systemHint",
+  clusters: "clustersHint",
+  "config-share": "shareHint",
 }
 export const hintFor = (tab: SettingsTab) => {
-  const shared = text(`settings_hint_${tab}`)
-  return localize(nativeHints[tab] ?? shared, shared)
+  const native = nativeHints[tab]
+  return native ? catalog(native) : text(`settings_hint_${tab}`)
 }
 export const glyph = (tab: SettingsTab) => sections[tab][1]
 const normalize = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "")

@@ -11,6 +11,10 @@ import { scheduleEditor, runSchedule, workflowScheduleEditor, cancelRun, ordinar
 import { promptAction, ruleAction, removeItem, type Context, type Action, type Values } from "./CatalogActions"
 import type { PermissionMode } from "./BambooSession"
 import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh"
+import { text, localize as l } from "./preferences"
+import { nativeText } from "./locales/native"
+import { catalog } from "./locales/catalog"
+import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import {
   inspectCatalog,
@@ -18,7 +22,6 @@ import {
   loadRuns,
   original,
   type ScheduleRun,
-  modes,
   saveCatalog,
   type Change,
   type Entry,
@@ -34,37 +37,38 @@ interface CatalogProps {
   onSaved?: (mode: PermissionMode) => void
   onPolicyUnknown?: () => void
 }
-const labels: Record<string, string> = {
-  mcp: "MCP 服务",
-  plugins: "已安装插件",
-  skills: "技能",
-  prompts: "系统提示词",
-  schedules: "定时任务",
-  jiandu: "记忆",
-  permissions: "附加审批规则",
-  masking: "关键词掩码",
+const modes = () => permissionModes.map(({ value, label, hint }) => ({ value, label: text(label), hint: text(hint) }))
+const labels: Record<string, () => string> = {
+  mcp: () => catalog("mcp"),
+  plugins: () => catalog("plugins"),
+  skills: () => text("skills_99aea2f9"),
+  prompts: () => text("system_prompt_0894b78b"),
+  schedules: () => text("scheduled_tasks_3c39e9bd"),
+  jiandu: () => text("settings_group_tasks"),
+  permissions: () => catalog("rules"),
+  masking: () => text("keyword_masking_62e701d9"),
 }
-const choices = [
-  { value: "on", label: "已开启" },
-  { value: "off", label: "已关闭" },
+const choices = () => [
+  { value: "on", label: text("supervisor_approval_handoff_on") },
+  { value: "off", label: text("supervisor_approval_handoff_off") },
 ]
-const matchTypes = [
-  { value: "exact", label: "精确匹配" },
-  { value: "regex", label: "正则表达式" },
+const matchTypes = () => [
+  { value: "exact", label: catalog("exact") },
+  { value: "regex", label: catalog("regex") },
 ]
 const operation = (tab: string, row: Entry) =>
   tab === "mcp"
     ? row.toggle?.enabled
-      ? "断开"
-      : "连接"
+      ? nativeText("disconnect")
+      : nativeText("connect")
     : tab === "schedules"
       ? row.toggle?.enabled
-        ? "暂停"
-        : "恢复"
+        ? catalog("pause")
+        : text("session_loop_resume")
       : row.toggle?.enabled
-        ? "停用"
-        : "启用"
-const handoff = uiZhCn.supervisor_approval_handoff_description
+        ? text("disable_4e6fd0e2")
+        : text("enable_action")
+const handoff = () => text("supervisor_approval_handoff_description")
 const confirmation = (tab: string, change: Change | null) => {
   if (!change) return ""
   if (change.type === "toggle") {
@@ -72,26 +76,40 @@ const confirmation = (tab: string, change: Change | null) => {
     const impact =
       tab === "mcp"
         ? change.entry.toggle?.enabled
-          ? "将停用服务，依赖它的工具将不可用。"
-          : "将启用服务并发起连接，可能启动已配置的本机进程或连接远程端点。"
+          ? catalog("mcpStop")
+          : catalog("mcpStart")
         : tab === "schedules"
           ? change.entry.toggle?.enabled
-            ? "暂停后不再触发新任务，正在运行的任务将继续。"
-            : "恢复后会按计划触发。自动执行可能调用工具并产生模型费用。\n" + change.entry.summary
-          : "这会改变当前 Bamboo 服务的全局技能配置。"
-    return action + "「" + change.entry.title + "」？" + impact
+            ? catalog("pauseHint")
+            : catalog("resumeHint") + "\n" + change.entry.summary
+          : catalog("skillChange")
+    const name = change.entry.title
+    return (
+      l(
+        action + "「" + name + "」？",
+        action + " “" + name + "”? ",
+        action + "「" + name + "」？",
+        "「" + name + "」を" + action + "？",
+        action + " « " + name + " » ? ",
+        "“" + name + "” " + action + "? ",
+      ) + impact
+    )
   }
-  if (change.type === "ask") return "为当前 Bamboo 服务添加强制确认规则。「不再询问」模式会跳过此规则。"
+  if (change.type === "ask") return catalog("askHint")
   if (change.type === "rename") return ""
   if (change.type === "mode") {
-    const selected = modes.find((m) => m.value === change.value)
-    return "将 Bamboo 新建会话的默认权限改为「" + selected?.label + "」？" + selected?.hint + " 已有会话不受影响。"
+    const selected = modes().find((m) => m.value === change.value)
+    return (
+      catalog("modeChange").replace("{{value}}", () => selected?.label ?? "") +
+      (selected?.hint ?? "") +
+      " " +
+      catalog("modeImpact")
+    )
   }
-  if (change.type === "handoff")
-    return change.value ? "开启后，" + handoff : "关闭后，无人处理的审批将不再交给 Supervisor。"
+  if (change.type === "handoff") return change.value ? l("开启后，", "", "開啟後，") + handoff() : catalog("handoffOff")
   if (change.type === "mask")
-    return "新增一条" + (change.match === "regex" ? "正则表达式" : "精确匹配") + "规则并立即启用。"
-  return "在当前 Bamboo 服务中新增「" + change.name + "」提示词。"
+    return catalog("maskChange").replace("{{value}}", () => catalog(change.match === "regex" ? "regex" : "exact"))
+  return catalog("promptChange").replace("{{value}}", () => change.name)
 }
 function MoreInfo(props: {
   stop?: (run: ScheduleRun) => void
@@ -105,7 +123,8 @@ function MoreInfo(props: {
     limit = signal(10)
   const status = signal(""),
     loading = signal(false)
-  const label = () => (props.tab === "mcp" ? "查看工具" : props.tab === "schedules" ? "运行记录" : "检查官方版本")
+  const label = () =>
+    props.tab === "mcp" ? catalog("tools") : props.tab === "schedules" ? text("runs_6e55e0f2") : catalog("official")
   let disposed = false
   cleanup(() => {
     disposed = true
@@ -121,14 +140,14 @@ function MoreInfo(props: {
         const result = await loadRuns(props.base, props.id)
         if (!disposed) {
           runs.set(result)
-          status.set(result.length ? "运行记录 · " + result.length : "暂无运行记录")
+          status.set(result.length ? text("runs_6e55e0f2") + " · " + result.length : text("no_runs_yet_6c3df58b"))
         }
         return
       }
-      const text = await inspectCatalog(props.base, props.tab, props.id)
-      if (!disposed) status.set(text)
+      const description = await inspectCatalog(props.base, props.tab, props.id)
+      if (!disposed) status.set(description)
     } catch {
-      if (!disposed) status.set("读取失败，请重试。")
+      if (!disposed) status.set(catalog("retry"))
     } finally {
       if (!disposed) loading.set(false)
     }
@@ -140,7 +159,7 @@ function MoreInfo(props: {
           compact
           id={props.testID ?? "catalog-inspect"}
           disabled={loading() || props.disabled}
-          label={loading() ? "正在读取…" : label()}
+          label={loading() ? catalog("loading") : label()}
           onPress={() => void inspect()}
         />
       </View>
@@ -158,7 +177,7 @@ function MoreInfo(props: {
                 <Button
                   id={"schedule-stop-" + r().id}
                   compact
-                  label="停止本次执行"
+                  label={catalog("stop")}
                   disabled={props.disabled || loading()}
                   onPress={() => props.stop?.(r())}
                 />
@@ -168,7 +187,7 @@ function MoreInfo(props: {
         )}
       </Each>
       <If when={runs().length > limit()}>
-        <Button id="schedule-more" compact label="更多运行记录" onPress={() => limit.update((n) => n + 10)} />
+        <Button id="schedule-more" compact label={catalog("moreRuns")} onPress={() => limit.update((n) => n + 10)} />
       </If>
     </View>
   )
@@ -194,7 +213,7 @@ export function CatalogSettings(props: CatalogProps) {
     match = signal("exact")
   const compact = () => windowSize().width < 740 || (windowSize().width >= 768 && windowSize().width < 870)
   const options = computed(() => [
-    { label: "全部", value: "all" },
+    { label: catalog("all"), value: "all" },
     ...Array.from(new Set(page()?.rows.map((r) => r.category))).map((v) => ({ label: v, value: v })),
   ])
   const filtered = computed(() => {
@@ -208,12 +227,16 @@ export function CatalogSettings(props: CatalogProps) {
     )
   })
   const policy = () => page()?.policy
-  const savedMode = () => modes.find((m) => m.value === policy()?.mode)
+  const savedMode = () => modes().find((m) => m.value === policy()?.mode)
   const dirty = () =>
     commandDirty() || (editing() && Boolean(name() || content())) || Boolean(rename() && name() !== rename()?.title)
   const busy = () => loading() || writing()
   const addTitle = () =>
-    props.tab === "prompts" ? "新建提示词" : props.tab === "permissions" ? "添加审批规则" : "添加规则"
+    props.tab === "prompts"
+      ? catalog("newPrompt")
+      : props.tab === "permissions"
+        ? catalog("newApproval")
+        : catalog("newRule")
   const canAdd = () => props.tab === "prompts" || props.tab === "masking" || Boolean(page()?.ask)
   const startEdit = () => {
     resetDraft()
@@ -224,7 +247,16 @@ export function CatalogSettings(props: CatalogProps) {
     else if (props.tab === "prompts") propose({ type: "prompt", name: name().trim(), content: content() })
     else if (props.tab === "masking") propose({ type: "mask", pattern: content(), match: match() })
   }
-  const title = () => labels[props.tab]
+  const title = () => labels[props.tab]()
+  const searchHint = () =>
+    l(
+      "搜索" + title(),
+      "Search " + title(),
+      "搜尋" + title(),
+      title() + "を検索",
+      "Rechercher dans " + title(),
+      title() + " खोजें",
+    )
   let loadedTab = ""
   let generation = 0
   function resetDraft() {
@@ -260,7 +292,7 @@ export function CatalogSettings(props: CatalogProps) {
         page.set(result)
       }
     } catch {
-      if (seq === generation) error.set("读取失败，请检查服务和访问权限后刷新。")
+      if (seq === generation) error.set(catalog("loadError"))
     } finally {
       if (seq === generation) loading.set(false)
     }
@@ -286,7 +318,7 @@ export function CatalogSettings(props: CatalogProps) {
       const latest = await loadCatalog(props.base, "jiandu")
       if (seq === generation && props.tab === "jiandu" && !busy()) page.set(latest)
     } catch {
-      if (seq === generation) error.set("无法刷新汇总数据。")
+      if (seq === generation) error.set(catalog("summaryError"))
     }
   }
   const context = (row?: Entry): Context => ({ base: props.base, tab: props.tab, page: page()!, row })
@@ -300,8 +332,7 @@ export function CatalogSettings(props: CatalogProps) {
       const action = await workflowScheduleEditor(context(row), () => props.sessionId)
       if (seq === generation) command.set(action)
     } catch (e) {
-      if (seq === generation)
-        error.set(e instanceof SettingError ? e.message : "无法读取工作流目录，请检查 Bamboo 连接和版本。")
+      if (seq === generation) error.set(e instanceof SettingError ? e.message : catalog("workflowError"))
     } finally {
       if (seq === generation) loading.set(false)
     }
@@ -317,7 +348,7 @@ export function CatalogSettings(props: CatalogProps) {
     const action = command()
     if (!action?.preview || v.enabled !== "yes") return ""
     const timing = await action.preview(v)
-    if (timing === uiZhCn.schedule_preview_no_occurrence) throw new SettingError(timing)
+    if (timing === uiZhCn.schedule_preview_no_occurrence) throw new SettingError(text("schedule_preview_no_occurrence"))
     return timing
   }
   function actions(row: Entry): Action[] {
@@ -367,7 +398,7 @@ export function CatalogSettings(props: CatalogProps) {
       closeCommand()
       resetFilter()
       page.set(result.page)
-      notice.set(result.notice ?? "已保存并核对设置")
+      notice.set(result.notice ?? catalog("saveSuccess"))
       if (result.page.policy) props.onSaved?.(result.page.policy.mode)
     } catch (failure) {
       if (!active()) return
@@ -398,7 +429,7 @@ export function CatalogSettings(props: CatalogProps) {
     pending.set(null)
     const key = base + "/" + tab
     if (saving.has(key)) {
-      error.set("上一项更改仍在提交，请稍后刷新。")
+      error.set(catalog("pending"))
       return
     }
     saving.add(key)
@@ -413,14 +444,14 @@ export function CatalogSettings(props: CatalogProps) {
         page.set(result)
         resetDraft()
         resetFilter()
-        notice.set("已保存并核对设置")
+        notice.set(catalog("saveSuccess"))
         if (result.policy) props.onSaved?.(result.policy.mode)
       }
     } catch {
       if (active()) {
         if (task.type === "mode") props.onPolicyUnknown?.()
         page.set(null)
-        error.set("无法确认更改，请刷新并核对最新状态。")
+        error.set(catalog("unconfirmed"))
       }
     } finally {
       saving.delete(key)
@@ -434,7 +465,7 @@ export function CatalogSettings(props: CatalogProps) {
     <View testID={"catalog-" + props.tab} class="w-full gap-4">
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm font-medium text-foreground">
-          {props.tab === "permissions" ? "审批策略" : props.tab === "jiandu" ? "记忆概览" : title()}
+          {props.tab === "permissions" ? catalog("approval") : props.tab === "jiandu" ? catalog("overview") : title()}
           {page() && props.tab !== "jiandu" && props.tab !== "permissions" ? "  ·  " + page()!.rows.length : ""}
         </Text>
         <If when={Boolean(page()) && !editing() && canAdd() && !rename()}>
@@ -444,7 +475,7 @@ export function CatalogSettings(props: CatalogProps) {
           <Button
             compact
             id="catalog-import"
-            label="导入 JSON"
+            label={text("import_json_8f6e8682")}
             disabled={busy()}
             onPress={() => command.set(mcpImport(context()))}
           />
@@ -453,7 +484,7 @@ export function CatalogSettings(props: CatalogProps) {
           <Button
             compact
             id="schedule-workflow"
-            label="工作流任务"
+            label={catalog("workflow")}
             disabled={busy()}
             onPress={() => void chooseWorkflow()}
           />
@@ -462,7 +493,13 @@ export function CatalogSettings(props: CatalogProps) {
           <Button
             compact
             id="catalog-create"
-            label={props.tab === "mcp" ? "添加服务" : props.tab === "plugins" ? "安装插件" : "创建任务"}
+            label={
+              props.tab === "mcp"
+                ? catalog("addServer")
+                : props.tab === "plugins"
+                  ? text("install_plugin_edc3f028")
+                  : catalog("addTask")
+            }
             variant="primary"
             disabled={busy()}
             onPress={() =>
@@ -479,7 +516,7 @@ export function CatalogSettings(props: CatalogProps) {
         <IconButton
           id="catalog-refresh"
           icon="refresh"
-          label="刷新"
+          label={text("refresh_aee88743")}
           disabled={busy() || Boolean(rename())}
           onPress={() => void refresh()}
         />
@@ -491,7 +528,7 @@ export function CatalogSettings(props: CatalogProps) {
       </If>
       <If when={Boolean(notice() || busy())}>
         <Text class="text-sm text-muted-foreground">
-          {loading() ? "正在读取…" : writing() ? "正在保存…" : notice()}
+          {loading() ? catalog("loading") : writing() ? text("supervisor_sessions_saving") : notice()}
         </Text>
       </If>
       <If when={props.tab === "jiandu"}>
@@ -531,11 +568,12 @@ export function CatalogSettings(props: CatalogProps) {
                     <Icon name={v() === "nova" ? "panel" : "history"} />
                     <Text class="text-sm font-semibold text-foreground">{v() === "nova" ? "Nova" : "Jiandu"}</Text>
                     <Text class="rounded-full bg-secondary px-2 py-1 text-xs text-muted-foreground">
-                      {uiZhCn.plugin_official}
+                      {text("plugin_official")}
                     </Text>
                   </View>
                   <Text class="text-xs text-muted-foreground">
-                    {v() === "nova" ? uiZhCn.plugin_nova_subtitle : uiZhCn.plugin_jiandu_subtitle} · 未安装
+                    {v() === "nova" ? text("plugin_nova_subtitle") : text("plugin_jiandu_subtitle")} ·{" "}
+                    {catalog("missing")}
                   </Text>
                   <MoreInfo
                     base={props.base}
@@ -557,28 +595,28 @@ export function CatalogSettings(props: CatalogProps) {
         </If>
         <If when={Boolean(policy())}>
           <Card>
-            <Text class="text-sm font-semibold text-foreground">新会话的默认权限</Text>
+            <Text class="text-sm font-semibold text-foreground">{catalog("defaultPermission")}</Text>
             <SelectField
               id="catalog-mode"
-              label="新会话的默认权限"
+              label={catalog("defaultPermission")}
               disabled={busy() || editing()}
-              options={modes}
+              options={modes()}
               value={policy()?.mode ?? ""}
               onChange={(value) => propose({ type: "mode", value })}
             />
             <Text class="text-xs leading-5 text-muted-foreground">{savedMode()?.hint}</Text>
             <If when={policy()?.handoff !== undefined}>
               <View class="gap-2 border-t border-border pt-3">
-                <Text class="text-sm font-semibold text-foreground">{uiZhCn.supervisor_approval_handoff_setting}</Text>
+                <Text class="text-sm font-semibold text-foreground">{text("supervisor_approval_handoff_setting")}</Text>
                 <SelectField
                   id="catalog-handoff"
-                  label={uiZhCn.supervisor_approval_handoff_setting}
+                  label={text("supervisor_approval_handoff_setting")}
                   disabled={busy() || editing()}
-                  options={choices}
+                  options={choices()}
                   value={policy()?.handoff ? "on" : "off"}
                   onChange={(value) => propose({ type: "handoff", value: value === "on" })}
                 />
-                <Text class="text-xs leading-5 text-muted-foreground">{handoff}</Text>
+                <Text class="text-xs leading-5 text-muted-foreground">{handoff()}</Text>
               </View>
             </If>
           </Card>
@@ -598,8 +636,8 @@ export function CatalogSettings(props: CatalogProps) {
                     else={
                       <TextField
                         testID="catalog-rule"
-                        accessibilityLabel="审批规则"
-                        placeholder="例如 Bash(rm *)"
+                        accessibilityLabel={catalog("rule")}
+                        placeholder={catalog("ruleExample")}
                         value={content()}
                         disabled={busy()}
                         onChange={(e) => content.set(e.value)}
@@ -607,20 +645,20 @@ export function CatalogSettings(props: CatalogProps) {
                       />
                     }
                   >
-                    <Text class="text-xs text-muted-foreground">匹配方式</Text>
+                    <Text class="text-xs text-muted-foreground">{catalog("matchType")}</Text>
                     <SelectField
                       id="catalog-match"
-                      label="匹配方式"
+                      label={catalog("matchType")}
                       value={match()}
-                      options={matchTypes}
+                      options={matchTypes()}
                       disabled={busy()}
                       onChange={match.set}
                     />
                     <TextField
                       masked
                       testID="catalog-pattern"
-                      accessibilityLabel="匹配内容"
-                      placeholder="输入要隐藏的内容"
+                      accessibilityLabel={catalog("pattern")}
+                      placeholder={catalog("maskHint")}
                       value={content()}
                       disabled={busy()}
                       onChange={(e) => content.set(e.value)}
@@ -632,8 +670,8 @@ export function CatalogSettings(props: CatalogProps) {
             >
               <TextField
                 testID="catalog-name"
-                accessibilityLabel="名称"
-                placeholder="名称"
+                accessibilityLabel={text("name_d44e9b3d")}
+                placeholder={text("name_d44e9b3d")}
                 value={name()}
                 disabled={busy()}
                 onChange={(e) => name.set(e.value)}
@@ -641,8 +679,8 @@ export function CatalogSettings(props: CatalogProps) {
               />
               <TextField
                 testID="catalog-content"
-                accessibilityLabel="提示词内容"
-                placeholder="提示词内容"
+                accessibilityLabel={text("prompt_content_cc1ab53a")}
+                placeholder={text("prompt_content_cc1ab53a")}
                 variant="textarea"
                 value={content()}
                 disabled={busy()}
@@ -652,12 +690,18 @@ export function CatalogSettings(props: CatalogProps) {
               />
             </If>
             <View class="flex-row justify-end gap-2">
-              <Button compact id="catalog-cancel" label="取消" disabled={busy()} onPress={resetDraft} />
+              <Button
+                compact
+                id="catalog-cancel"
+                label={text("cancel_2cd0f3be")}
+                disabled={busy()}
+                onPress={resetDraft}
+              />
               <Button
                 compact
                 id="catalog-save"
                 variant="primary"
-                label="保存"
+                label={text("save_a3030bf8")}
                 disabled={busy() || !content().trim() || (props.tab === "prompts" && !name().trim())}
                 onPress={submit}
               />
@@ -670,7 +714,14 @@ export function CatalogSettings(props: CatalogProps) {
             <View class="items-center gap-2 rounded-xl border border-border p-6">
               <Icon name="list" size={20} />
               <Text testID="catalog-empty" class="text-sm text-muted-foreground">
-                {"暂无" + title()}
+                {l(
+                  "暂无" + title(),
+                  "No entries yet",
+                  "目前沒有" + title(),
+                  "項目はまだありません",
+                  "Aucun élément",
+                  "अभी कोई प्रविष्टि नहीं",
+                )}
               </Text>
             </View>
           }
@@ -688,8 +739,8 @@ export function CatalogSettings(props: CatalogProps) {
               <TextField
                 testID="catalog-search"
                 value={query()}
-                accessibilityLabel={"搜索" + title()}
-                placeholder={"搜索" + title()}
+                accessibilityLabel={searchHint()}
+                placeholder={searchHint()}
                 onChange={(e) => {
                   query.set(e.value)
                   limit.set(20)
@@ -699,23 +750,28 @@ export function CatalogSettings(props: CatalogProps) {
                 class="h-9 min-w-0 flex-1"
               />
               <If when={Boolean(query())}>
-                <IconButton id="catalog-reset" icon="close" label="清空搜索" onPress={() => query.set("")} />
+                <IconButton
+                  id="catalog-reset"
+                  icon="close"
+                  label={text("clear_search_b6f00afa")}
+                  onPress={() => query.set("")}
+                />
               </If>
             </View>
             <View class="flex-row items-center gap-2">
-              <Text class="text-xs text-muted-foreground">筛选</Text>
+              <Text class="text-xs text-muted-foreground">{catalog("filter")}</Text>
               <SelectField
                 width={144}
                 id="catalog-filter"
                 value={category() || "all"}
-                label="筛选"
+                label={catalog("filter")}
                 options={options()}
                 onChange={changeFilter}
               />
             </View>
           </View>
           <If when={!filtered().length}>
-            <Text class="text-sm text-muted-foreground">没有匹配项</Text>
+            <Text class="text-sm text-muted-foreground">{catalog("noMatch")}</Text>
           </If>
           <View class="gap-2">
             <Each of={filtered().slice(0, limit())} key={(row) => row.id}>
@@ -783,7 +839,7 @@ export function CatalogSettings(props: CatalogProps) {
                         <If when={canChangeWorkflow(row())}>
                           <Button
                             id="schedule-change-workflow"
-                            label="更换工作流"
+                            label={catalog("changeFlow")}
                             compact
                             disabled={busy()}
                             onPress={() => void chooseWorkflow(row())}
@@ -804,7 +860,7 @@ export function CatalogSettings(props: CatalogProps) {
                           <Button
                             compact
                             id="catalog-rename"
-                            label="重命名"
+                            label={text("rename_0d0cbac2")}
                             disabled={busy() || editing()}
                             onPress={() => {
                               name.set(row().title)
@@ -830,7 +886,7 @@ export function CatalogSettings(props: CatalogProps) {
               )}
             </Each>
             <If when={filtered().length > limit()}>
-              <Button id="catalog-more" label="加载更多" onPress={() => limit.set(limit() + 20)} />
+              <Button id="catalog-more" label={text("project_work_more")} onPress={() => limit.set(limit() + 20)} />
             </If>
           </View>
         </If>
@@ -848,9 +904,9 @@ export function CatalogSettings(props: CatalogProps) {
       <If when={Boolean(rename())}>
         <Modal
           compact
-          title="重命名"
+          title={text("rename_0d0cbac2")}
           cancel={resetDraft}
-          action="保存"
+          action={text("save_a3030bf8")}
           disabled={busy() || !name().trim() || name().trim() === rename()?.title}
           confirm={() => {
             const entry = rename()
@@ -863,8 +919,8 @@ export function CatalogSettings(props: CatalogProps) {
           <TextField
             testID="catalog-new-name"
             autoFocus
-            accessibilityLabel="新名称"
-            placeholder="新名称"
+            accessibilityLabel={text("share_new_name")}
+            placeholder={text("share_new_name")}
             value={name()}
             disabled={busy()}
             onChange={(e) => name.set(e.value)}
@@ -875,10 +931,10 @@ export function CatalogSettings(props: CatalogProps) {
       <If when={Boolean(pending()) && pending()?.type !== "rename"}>
         <Modal
           compact
-          title="确认更改"
+          title={text("supervisor_sessions_confirm")}
           description={confirmation(props.tab, pending())}
           cancel={() => pending.set(null)}
-          action="确认保存"
+          action={catalog("confirmSave")}
           danger={pending()?.type !== "prompt" && pending()?.type !== "mask"}
           disabled={busy()}
           confirm={() => void apply()}

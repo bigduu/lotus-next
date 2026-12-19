@@ -1,3 +1,4 @@
+import { shell } from "./locales/shell"
 import { Icon, IconButton, Menu, Modal } from "../lotus-kit"
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh"
 import { text as tr, localize as l } from "./preferences"
@@ -16,12 +17,10 @@ import {
 } from "./SessionBatch"
 type Tab = "recent" | "pin" | "project"
 type Entry =
-  | { type: "row"; item: Listed }
-  | { type: "heading"; id: string; title: string; count: number; nested: boolean }
+  { type: "row"; item: Listed } | { type: "heading"; id: string; title: string; count: number; nested: boolean }
 type Selection = { base: string; targets: BatchItem[] }
 
-const untitled = () =>
-  l("未命名会话", "Untitled session", "未命名工作階段", "無題のセッション", "Session sans titre", "बिना शीर्षक का सत्र")
+const untitled = () => shell("untitled")
 
 function grouped(items: Listed[], groups: Group[], closed: Set<string>, query: string) {
   const entries: Entry[] = []
@@ -69,7 +68,51 @@ function grouped(items: Listed[], groups: Group[], closed: Set<string>, query: s
   }
   return entries
 }
-const actionNames = { pin: "置顶", unpin: "取消置顶", delete: "删除" }
+const actionName = (kind: BatchKind) =>
+  tr(kind === "pin" ? "pin_173f88d2" : kind === "unpin" ? "unpin_c92179b7" : "delete_2f9daa82")
+function batchTitle(kind: BatchKind, count: number) {
+  const action = actionName(kind)
+  return l(
+    `${action} ${count} 个会话`,
+    `${action} ${count} ${count === 1 ? "session" : "sessions"}`,
+    `${action} ${count} 個工作階段`,
+    `${count} 件のセッションを${action}`,
+    `${action} ${count} ${count === 1 ? "session" : "sessions"}`,
+    `${count} सत्र ${action}`,
+  )
+}
+function confirmAction(kind: BatchKind) {
+  const action = actionName(kind)
+  return l(
+    "确认" + action,
+    "Confirm " + action.toLowerCase(),
+    "確認" + action,
+    action + "を確認",
+    "Confirmer",
+    "पुष्टि करें",
+  )
+}
+function batchSummary(saved: number, skipped: number, failed: number) {
+  const total = l(
+    "已确认 " + saved + " 项",
+    "Confirmed " + saved,
+    "已確認 " + saved + " 項",
+    saved + " 件を確認",
+    "Confirmés " + saved,
+    "पुष्टि हुई " + saved,
+  )
+  return !skipped && !failed
+    ? total
+    : total +
+        l(
+          "，跳过 " + skipped + " 项，未确认 " + failed + " 项",
+          ", skipped " + skipped + ", unconfirmed " + failed,
+          "，略過 " + skipped + " 項，未確認 " + failed + " 項",
+          "、スキップ " + skipped + " 件、未確認 " + failed + " 件",
+          ", ignorés " + skipped + ", non confirmés " + failed,
+          ", छोड़े गए " + skipped + ", अपुष्ट " + failed,
+        )
+}
 export function SessionList(props: { chat: Conversation; close: () => void; query: string }) {
   const c = props.chat as Conversation & { owner?: () => boolean; refreshCurrent?: () => void }
   const activity = createSessionActivity(c)
@@ -81,7 +124,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
   const selection = signal<Selection | null>(null),
     review = signal<BatchKind | null>(null),
     progress = signal(""),
-    result = signal(""),
+    result = signal<readonly [number, number, number] | null>(null),
     loading = signal(false),
     failed = signal(false)
   const owner = () => c.owner?.() === true && !!c.base()
@@ -172,7 +215,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
     c.base()
     selection.set(null)
     review.set(null)
-    result.set("")
+    result.set(null)
     open.set(false)
     folds.set(new Set())
     groups.set([])
@@ -218,13 +261,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
   const reviewText = () => {
     const visible = selection()?.targets ?? []
     const names = visible.map((t) => (t.title || untitled()) + " · " + t.session).join("\n")
-    return (
-      (review() === "delete"
-        ? "将永久删除选中的会话及其记录。运行中、等待用户或已变更的会话将跳过。此操作无法撤销。"
-        : "将依次核对并更新所选会话的置顶状态。") +
-      "\n\n" +
-      names
-    )
+    return (review() === "delete" ? shell("batchDelete") : shell("batchPin")) + "\n\n" + names
   }
   async function confirm() {
     const current = selection(),
@@ -250,27 +287,38 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
           if (action === "delete") c.forgetSession(item.session)
         } else {
           if (status === "changed") changed++
-          errors.push({ item, reason: status === "changed" ? "已跳过" : "未确认" })
+          errors.push({
+            item,
+            reason: tr(status === "changed" ? "workflow_run_status_skipped" : "unconfirmed_c098e854"),
+          })
         }
       }
       if (active()) {
-        const message =
-          "已确认 " +
-          saved +
-          " 项" +
-          (errors.length ? "，跳过 " + changed + " 项，未确认 " + (errors.length - changed) + " 项" : "")
-        result.set(message)
+        const message = batchSummary(saved, changed, errors.length - changed)
+        result.set([saved, changed, errors.length - changed])
         review.set(null)
         selection.set(null)
         if (errors.length)
           c.notice.set(
             message +
-              "。请重新核对 " +
+              l(
+                "。请重新核对 ",
+                ". Check again ",
+                "。請重新核對 ",
+                "。再確認してください ",
+                ". À vérifier ",
+                "। फिर जाँचें ",
+              ) +
               errors
                 .slice(0, 4)
-                .map(({ item, reason }) => (item.title || item.session) + "（" + reason + "）")
-                .join("、") +
-              (errors.length > 4 ? " 等会话。" : "。"),
+                .map(
+                  ({ item, reason }) =>
+                    (item.title || item.session) + l("（", " (", "（", "（") + reason + l("）", ")", "）", "）"),
+                )
+                .join(l("、", ", ", "、", "、")) +
+              (errors.length > 4
+                ? l(" 等会话。", " and others.", " 等工作階段。", " など。", " et autres.", " और अन्य।")
+                : l("。", ".", "。", "。", ".", "।")),
           )
       }
     } finally {
@@ -302,17 +350,17 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
                     focusable
                     testID="batch-actions"
                     disabled={!count() || busy()}
-                    accessibilityLabel="批量操作"
+                    accessibilityLabel={shell("batch")}
                     class="h-8 min-w-0 flex-1 flex-row items-center justify-center gap-2 rounded-lg bg-accent disabled:opacity-50"
                   >
-                    <Text class="text-sm text-foreground">{"批量操作 · " + count()}</Text>
+                    <Text class="text-sm text-foreground">{shell("batch") + " · " + count()}</Text>
                     <Icon name="down" size={12} />
                   </View>
                 }
                 options={[
-                  { id: "pin", label: "置顶" },
-                  { id: "unpin", label: "取消置顶" },
-                  { id: "delete", label: "删除", danger: true },
+                  { id: "pin", label: actionName("pin") },
+                  { id: "unpin", label: actionName("unpin") },
+                  { id: "delete", label: actionName("delete"), danger: true },
                 ]}
               />
               <IconButton
@@ -383,7 +431,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
               disabled={busy()}
               onPress={() => {
                 expanded.set(true)
-                result.set("")
+                result.set(null)
                 selection.set({ base: c.base(), targets: [] })
               }}
             />
@@ -421,7 +469,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
           </View>
         </View>
         <If when={!!result()}>
-          <Text class="p-2 text-xs text-muted-foreground">{result()}</Text>
+          <Text class="p-2 text-xs text-muted-foreground">{result() && batchSummary(...result()!)}</Text>
         </If>
         <If when={expanded()}>
           <If when={tab() === "project" && failed()}>
@@ -556,9 +604,9 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
       <If when={!!review()}>
         <Modal
           danger={review() === "delete"}
-          title={actionNames[review()!] + " " + count() + " 个会话"}
+          title={batchTitle(review()!, count())}
           description={reviewText()}
-          action={progress() || "确认" + actionNames[review()!]}
+          action={progress() || confirmAction(review()!)}
           disabled={busy()}
           cancel={() => {
             if (!progress()) review.set(null)
