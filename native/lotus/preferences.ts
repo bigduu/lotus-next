@@ -50,20 +50,9 @@ function applyLocale(locale: AppLocale) {
   setLocale(locale)
   const strings = localizers[locale]()
   dictionary.set(strings)
-  const label = (key: LabelKey) => strings[key] ?? zhCnTranslation.translation.ui[key]
-  setKitLabels(
-    {
-      search: label("search_44ce7ae9"),
-      searchPlaceholder: label("search_a249f60c"),
-      empty: label("no_matching_options_e4a57cc0"),
-      cancel: label("cancel_2cd0f3be"),
-      close: label("close_3fd47edc"),
-      refresh: label("refresh_aee88743"),
-      refreshing: label("syncing_954ec984"),
-      wrap: label("wrap_bd609a8e"),
-    },
-    locale,
-  )
+  // The app dictionary falls back to another language for missing entries.
+  // Let Kit use its complete locale instead of overwriting it with those fallbacks.
+  setKitLabels({}, locale)
 }
 
 type Preferences = {

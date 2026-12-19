@@ -1,3 +1,4 @@
+import { labels } from "../lotus-kit/labels"
 import { mount, signal, Text, Scroll, View } from "nsh"
 import { installTheme } from "../lotus-theme"
 import { InspectorTools } from "./InspectorTools"
@@ -43,6 +44,7 @@ function Fixture() {
             }
           >
             <Text>{preferences.prefs().locale}</Text>
+            <Text>{labels().search + " · " + labels().wrap}</Text>
           </View>
           <Text>{"刷新 " + refresh()}</Text>
         </View>

@@ -124,18 +124,7 @@ export function ChangeReview(p: { chat: Conversation }) {
               <Text class={typography.muted}>
                 {[item().source, item().workspace, item().operation].filter(Boolean).join("  ·  ")}
               </Text>
-              <DiffViewer
-                id="review-diff"
-                lines={item().lines}
-                wrapLabel={text("wrap_bd609a8e")}
-                labels={[
-                  text("unified_a1108b48"),
-                  text("compare_e182fb40"),
-                  text("review_before"),
-                  text("review_after"),
-                  text("project_work_more"),
-                ]}
-              />
+              <DiffViewer id="review-diff" lines={item().lines} />
               <View class="flex-row flex-wrap items-center justify-between gap-2">
                 <Button
                   compact
@@ -165,7 +154,14 @@ export function ChangeReview(p: { chat: Conversation }) {
                   <Button
                     id="review-comment"
                     compact
-                    label={localize("添加到草稿", "Add to draft")}
+                    label={localize(
+                      "添加到草稿",
+                      "Add to draft",
+                      "加入草稿",
+                      "下書きに追加",
+                      "Ajouter au brouillon",
+                      "ड्राफ़्ट में जोड़ें",
+                    )}
                     disabled={!comment().trim() || p.chat.busy()}
                     onPress={() => discuss(item())}
                   />

@@ -126,6 +126,7 @@ function openSession(routes: ReturnType<typeof stub>, caps: string[] = [], selec
 }
 async function opened(routes: ReturnType<typeof stub> = {}, caps: string[] = [], selected = "one") {
   const app = await openSession(routes, caps, selected)
+  await app.waitFor("id:permission")
   await app.waitUntil(() => app.enabled("id:permission"))
   return app
 }
@@ -617,6 +618,7 @@ test("password login verifies the returned cookie and drops the credential and a
   await app.type("id:backend-url", base)
   await app.type("id:auth-value", "test-password")
   await app.press("id:connect")
+  await app.waitFor("id:permission")
   await app.waitUntil(() => app.enabled("id:permission"))
   const req = app.requests().find((r) => r.url === api + "sessions?kind=root&limit=60&offset=0")
   expect(new Headers(req?.headers).get("cookie")).toBe("bamboo_access_verified=opaque")

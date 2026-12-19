@@ -87,11 +87,6 @@ export function TaskGraph(p: { chat: Conversation }) {
           nodes={nodes()}
           selected={id()}
           select={id.set}
-          labels={{
-            zoomIn: text("session_task_dag_zoom_in"),
-            zoomOut: text("session_task_dag_zoom_out"),
-            fit: text("session_task_dag_fit"),
-          }}
         >
           <SelectField
             id="find-task"

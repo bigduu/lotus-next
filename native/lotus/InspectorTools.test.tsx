@@ -146,15 +146,17 @@ test("the open inspector follows all six languages without changing recovery opt
   await app.press("id:compact-compress_less")
   await app.waitFor("text:Keep more of the original context for this turn only.")
   await app.press("id:cancel")
-  for (const label of [
-    "本輪減少壓縮",
-    "このターンの圧縮を減らす",
-    "Moins compresser pour ce tour",
-    "इस बार कम संपीड़ित करें",
-    "本轮减少压缩",
+  for (const [label, go, kit] of [
+    ["本輪減少壓縮", "本輪不壓縮，繼續執行", "搜尋 · 自動換行"],
+    ["このターンの圧縮を減らす", "このターンは圧縮せずに続行", "検索 · 行の折り返し"],
+    ["Moins compresser pour ce tour", "Continuer ce tour sans compression", "Rechercher · Retour à la ligne"],
+    ["इस बार कम संपीड़ित करें", "इस बार बिना संपीड़न के जारी रखें", "खोजें · पंक्तियाँ लपेटें"],
+    ["本轮减少压缩", "本轮不压缩，继续执行", "搜索 · 换行"],
   ]) {
     await app.press("id:locale")
     await app.waitFor("text:" + label)
+    await app.waitFor("text:" + go)
+    await app.waitFor("text:" + kit)
     expect(app.enabled("id:compact-continue")).toBe(true)
   }
   expect(app.shows("text:输入 9000 · 上限 10000 · 目标 5000")).toBe(true)

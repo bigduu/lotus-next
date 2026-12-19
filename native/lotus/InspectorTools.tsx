@@ -74,7 +74,15 @@ const names = {
       "Attendre mon choix pour ce tour",
       "इस बार मेरे चयन की प्रतीक्षा करें",
     ),
-  continue: () => text("compact_recovery_continue"),
+  continue: () =>
+    l(
+      "本轮不压缩，继续执行",
+      "Continue this turn without compressing",
+      "本輪不壓縮，繼續執行",
+      "このターンは圧縮せずに続行",
+      "Continuer ce tour sans compression",
+      "इस बार बिना संपीड़न के जारी रखें",
+    ),
   compress_less: () =>
     l(
       "本轮减少压缩",
@@ -84,7 +92,8 @@ const names = {
       "Moins compresser pour ce tour",
       "इस बार कम संपीड़ित करें",
     ),
-  cancel: () => text("compact_status_cancel"),
+  cancel: () =>
+    l("取消压缩", "Cancel compaction", "取消壓縮", "圧縮をキャンセル", "Annuler la compression", "संपीड़न रद्द करें"),
   manual: () =>
     l("手动压缩", "Compact manually", "手動壓縮", "手動で圧縮", "Compresser manuellement", "मैन्युअल रूप से संपीड़ित करें"),
 }
