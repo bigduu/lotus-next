@@ -676,3 +676,126 @@ test("SSH credential retention cannot silently follow a different target", async
   await app.waitFor("id:catalog-action-error")
   expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
 })
+
+const LOADED_AT = "2026-09-04T01:02:03.456Z"
+const UPDATED_AT = "2026-09-04T00:02:03Z"
+
+const envelopeFixture = () => {
+  const sectionData = {
+    notifications: {
+      desktop: { enabled: true },
+      ntfy: {
+        enabled: true,
+        base_url: "https://ntfy.example",
+        topic: "alerts",
+        credential_ref: "notification.ntfy.token",
+        configured: true,
+      },
+      bark: {
+        enabled: false,
+        base_url: "https://api.day.app",
+        configured: false,
+      },
+    },
+  }
+  return {
+    revision: 7,
+    status: "healthy",
+    source: "file",
+    source_path: "/tmp/bamboo/notifications.json",
+    loaded_at: LOADED_AT,
+    last_error: null,
+    section: {
+      data: sectionData,
+      revision: 7,
+      loaded_at: LOADED_AT,
+      source_path: "/tmp/bamboo/notifications.json",
+      source_kind: "file",
+      status: "healthy",
+      last_error: null,
+    },
+    credential_revision: 3,
+    credential_status: "healthy",
+    credential_source: "file",
+    credential_last_error: null,
+    credential_health: {
+      revision: 3,
+      status: "healthy",
+      source: "file",
+      last_error: null,
+    },
+    data: {
+      desktop: { enabled: true },
+      ntfy: {
+        enabled: true,
+        base_url: "https://ntfy.example",
+        topic: "alerts",
+        credential: {
+          credential_ref: "notification.ntfy.token",
+          state: "configured",
+          configured: true,
+          source: "user",
+          updated_at: UPDATED_AT,
+        },
+      },
+      bark: {
+        enabled: false,
+        base_url: "https://api.day.app",
+        credential: {
+          credential_ref: null,
+          state: "missing",
+          configured: false,
+        },
+      },
+    },
+  }
+}
+
+const channelsRoute = base + "bamboo/config/notifications"
+const eventPreferences = {
+  enabled: true,
+  on_clarification: true,
+  on_tool_approval: true,
+  on_context_pressure: true,
+  on_subagent_complete: true,
+  on_background_task_complete: true,
+  on_run_complete: false,
+  on_run_failed: false,
+}
+test("channel edits preserve independent credentials and verify the protected envelope", async () => {
+  const current = envelopeFixture()
+  const app = await openTab("notifications", {
+    [base + "notifications/preferences"]: { body: eventPreferences },
+    [channelsRoute]: () => ({ body: current }),
+    ["PUT " + channelsRoute]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body.expected_revision).toBe(7)
+      expect(body.data.ntfy.credential_change).toEqual({ action: "keep" })
+      expect(body.data.bark.credential_change).toEqual({ action: "keep" })
+      current.revision = current.section.revision = 8
+      current.data.ntfy.enabled = current.section.data.notifications.ntfy.enabled = false
+      return { body: current }
+    },
+    ["POST " + base + "notifications/test"]: { body: { attempted: ["desktop"] } },
+  })
+  await app.waitFor("id:runtime-channel-edit")
+  await app.press("id:runtime-channel-edit")
+  await app.press("id:catalog-field-ntfy")
+  await app.press("text:关闭 >> nth=1")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  await app.press("id:runtime-channel-test")
+  await app.press("id:confirm")
+  await app.waitFor("text:已尝试发送至 1 个通知渠道，请查看接收端。")
+})
+test("malformed credential-bearing notification envelopes remain read only", async () => {
+  const current = envelopeFixture()
+  const app = await openTab("notifications", {
+    [base + "notifications/preferences"]: { body: eventPreferences },
+    [channelsRoute]: { body: { ...current, token: "never-render" } },
+  })
+  await app.waitFor("text:ntfy")
+  expect(app.shows("id:runtime-channel-edit")).toBe(false)
+  expect(app.texts().join().includes("never-render")).toBe(false)
+})

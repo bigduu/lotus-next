@@ -37,7 +37,10 @@ export type Fabric = {
   clusters?: Team[]
   credential_status?: Record<string, Record<Secret, { state: string }>>
 }
-export type RuntimeCommand = Omit<Action, "apply"> & { apply: (v: Values) => Promise<(snapshot: Snapshot) => boolean> }
+export type RuntimeCommand = Omit<Action, "apply"> & {
+  notice?: string
+  apply: (v: Values) => Promise<(snapshot: Snapshot) => boolean>
+}
 const secrets: Secret[] = ["password", "private_key", "passphrase"]
 const root = "bamboo/settings/"
 

@@ -1,3 +1,4 @@
+import { channelPath, readChannels } from "./RuntimeChannels"
 import { readFabric, type Fabric } from "./RuntimeFabric"
 import { sendRequest } from "./BambooSession"
 import type {
@@ -64,6 +65,7 @@ export type Line = {
 export interface Snapshot {
   rows: Line[]
   revision?: number
+  channels?: ReturnType<typeof readChannels>
   fabric?: Fabric
   prefs?: Preferences
   context?: Context
@@ -175,7 +177,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
   async function notifications(): Promise<Snapshot> {
     const [prefs, channels] = await Promise.all([
       preferenceData(),
-      optional<{ data: Record<string, Channel> }>("bamboo/config/notifications"),
+      optional<{ data: Record<string, Channel> }>(channelPath),
     ])
     const rows: Line[] = (Object.keys(preferences) as (keyof Preferences)[]).map((id) => ({
       kind: "通知事件",
@@ -200,7 +202,8 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
             (channel.credential ? (channel.credential.configured ? " · 已配置凭据" : " · 未配置凭据") : ""),
         })
     }
-    return { rows, prefs, warning: channels ? "" : "未能读取通知渠道" }
+    const authority = readChannels(channels)
+    return { rows, prefs, channels: authority, warning: authority ? "" : "通知渠道配置无法核对，仅可查看状态。" }
   }
   // Bamboo replaces the whole entry. Retain metadata privately without projecting it into rows.
   const descriptions = new Map<string, string>()

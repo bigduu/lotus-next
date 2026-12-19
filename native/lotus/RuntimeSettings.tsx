@@ -1,3 +1,4 @@
+import { channelCommands } from "./RuntimeChannels"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
 import { CatalogDialog } from "./CatalogDialog"
 import type { Values } from "./CatalogActions"
@@ -262,6 +263,7 @@ function Remote(props: Props) {
       (next) => verify(next),
     )
     if (alive && failed()) snapshot.set({ rows: [] })
+    else if (alive && task.notice) message.set(task.notice)
   }
   function range(next: string) {
     if (busy() || next === days()) return
@@ -396,6 +398,21 @@ function Remote(props: Props) {
           />
         </If>
       </View>
+      <If when={tab === "notifications" && !!snapshot().channels}>
+        <View class="flex-row flex-wrap gap-2">
+          <Each of={channelCommands(base, snapshot().channels, () => alive)} key={(a) => a.id}>
+            {(a) => (
+              <Button
+                id={"runtime-channel-" + a().id}
+                label={a().title}
+                compact
+                disabled={busy()}
+                onPress={() => command.set(a())}
+              />
+            )}
+          </Each>
+        </View>
+      </If>
       <If when={tab === "clusters"}>
         <View class="flex-row flex-wrap gap-2">
           <Each of={fabricCommands(base, snapshot())} key={(a) => a.id}>
