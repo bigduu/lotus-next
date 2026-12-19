@@ -1,21 +1,20 @@
 import { text as tr } from "./preferences"
-import { Scroll, Text, View, signal, token } from "nsh"
+import { Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import { Icon, IconButton } from "./Icons"
 import type { Conversation } from "./conversation"
 import { projectClient } from "./ProjectService"
 import { Menu, Modal } from "./ui"
 import { QuickTaskDialog } from "./QuickTaskDialog"
-import { SessionRow } from "./SessionMenu"
+import { SessionList } from "./SessionList"
 
 export function Navigation(props: { chat: Conversation; close: () => void; collapse: () => void }) {
   const c = props.chat,
     query = signal(""),
     quick = signal(""),
     guide = signal(false),
-    newMenu = signal(false),
-    pinned = signal(false),
-    expanded = signal(true)
+    newMenu = signal(false)
+
   const blocked = () => !c.base() || c.busy() || c.connecting()
   const project = () =>
     c.info()?.projectId || c.projectId() || c.list().find((s) => s.id === c.selected())?.project_id || ""
@@ -45,13 +44,6 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
       c.busy.set(false)
     }
   }
-  const sessions = () =>
-    c
-      .list()
-      .filter(
-        (s) =>
-          (!pinned() || s.pinned) && (s.title || "未命名会话").toLowerCase().includes(query().trim().toLowerCase()),
-      )
   return (
     <View
       testID="navigation"
@@ -197,56 +189,9 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
             />
           </If>
         </View>
-        <View class="h-9 flex-row items-center gap-1">
-          <View class="h-full flex-1 flex-row rounded-xl bg-secondary p-[3px]">
-            <Each of={[false, true]} key={(v) => String(v)}>
-              {(v) => (
-                <View
-                  role="button"
-                  focusable
-                  accessible
-                  accessibilityLabel={v() ? tr("pin_173f88d2") : tr("recent_997a5e6e")}
-                  onPress={() => pinned.set(v())}
-                  accessibilityState={{ selected: v() === pinned() }}
-                  class={
-                    v() === pinned()
-                      ? "flex-1 flex-row items-center justify-center gap-1.5 rounded-[10px] bg-background shadow-sm"
-                      : "flex-1 flex-row items-center justify-center gap-1.5"
-                  }
-                >
-                  <Icon name={v() ? "pin" : "calendar"} size={14} />
-                  <Text class="text-xs text-foreground">{v() ? tr("pin_173f88d2") : tr("recent_997a5e6e")}</Text>
-                </View>
-              )}
-            </Each>
-          </View>
-          <IconButton id="toggle-list" label="展开或收起会话" icon="list" onPress={() => expanded.set(!expanded())} />
-        </View>
       </View>
-      <Scroll class="mt-3.5 min-h-0 flex-1 px-2">
-        <View class="h-6 flex-row items-center px-2" onPress={() => expanded.set(!expanded())}>
-          <Icon name={expanded() ? "down" : "next"} size={12} />
-          <Text class="text-xs text-muted-foreground">{pinned() ? "置顶会话" : "最近会话"}</Text>
-        </View>
-        <If when={expanded()}>
-          <Each of={sessions()} key={(s) => c.base() + "/" + s.id}>
-            {(s) => <SessionRow session={s()} chat={c} close={props.close} />}
-          </Each>
-          <If when={Boolean(query() && !sessions().length)}>
-            <Text class="p-2 text-sm text-muted-foreground">没有匹配的会话</Text>
-          </If>
-          <If when={c.list().length < c.total()}>
-            <View
-              class="h-9 items-center justify-center"
-              role="button"
-              focusable
-              onPress={() => void c.refreshList(true)}
-            >
-              <Text class="text-sm text-muted-foreground">{tr("supervisor_sessions_more")}</Text>
-            </View>
-          </If>
-        </If>
-      </Scroll>
+      <SessionList chat={c} query={query()} close={props.close} />
+
       <View class="h-[52px] flex-row items-center border-t border-border pr-3">
         <View
           testID="settings"
