@@ -108,7 +108,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
     >
       <If when={c.routingStale()}>
         <Text testID="pending-import" class="p-2 text-sm text-muted-foreground">
-          模型配置待核实，发送和补全已暂停。请在配置分享中查询导入进度。
+          模型配置待核实，发送和补全已暂停。请在配置分享中查询进度。若无待确认的导入，请重新连接。
         </Text>
       </If>
       <View

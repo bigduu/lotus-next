@@ -42,7 +42,7 @@ export function invitation(raw: string) {
   }
 }
 export function validName(name: string) {
-  return !!name.trim() && [...name.trim()].length <= 32 && fits(name.trim(), 96) && !/[\x00-\x1f\x7f]/.test(name)
+  return !!name.trim() && [...name.trim()].length <= 32 && fits(name.trim(), 96) && ![...name].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
 }
 
 export class GuestRefusal extends Error {

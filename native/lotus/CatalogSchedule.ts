@@ -368,7 +368,7 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
         label: "结束标记（可选）",
         value: str(task.terminal_marker),
         show: (v) => v.auto === "yes",
-        hint: "成功的最终回复与标记完全匹配时，停止重复调度。",
+        hint: "设置或更换结束标记后，请先暂停并保存，核实主机支持后再开启。最终回复完全匹配时停止重复调度。",
       },
       { key: "system", label: "系统提示词", value: str(task.system_prompt), multiline: true },
       { key: "enhance", label: "补充提示词", value: str(task.enhance_prompt), multiline: true },
@@ -399,6 +399,12 @@ export function scheduleEditor(ctx: Context, entries?: Candidate[], currentSessi
         ([...marker].length <= 128 &&
           ![...marker].some((c) => c.charCodeAt(0) < 32 || (c.charCodeAt(0) >= 127 && c.charCodeAt(0) <= 159))),
       "结束标记须为 128 个字符以内的单行文本。",
+    )
+    // Older Bamboo versions may accept the schedule but silently drop the marker.
+    // Require a paused write and a round trip before allowing it to control a recurring run.
+    ensure(
+      !marker || v.type === "once" || v.enabled !== "yes" || (!!row && task.terminal_marker === marker),
+      "请先关闭按计划触发并保存，确认服务端已保留结束标记后再开启。",
     )
     ensure(!isWorkflow || v.type === "once", "工作流只支持单次调度。")
     function workflowConfig() {

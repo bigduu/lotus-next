@@ -37,7 +37,7 @@ export function supervisorDirectory(base: string, signal: AbortSignal) {
     const response = await request(root + endpoint, {
       ...(body === undefined ? {} : jsonBody(body, method)),
       cache: "no-store",
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
     })
     const data: unknown = await response.json()
     verify(!signal.aborted)

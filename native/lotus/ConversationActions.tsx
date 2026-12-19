@@ -385,6 +385,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
   }
   const ready = () =>
     canGuide() &&
+    !c.routingStale?.() &&
     !disabled() &&
     !failed() &&
     !extras() &&
@@ -403,6 +404,7 @@ function GuidancePanel(props: { ctx: ActionContext }) {
     }
     cache.set(key, { id: item.id, signature: sig })
     void write(async () => {
+      if (c.routingStale?.()) throw Error()
       await api.guide(item, info()?.birth)
       if (active()) {
         cache.delete(key)

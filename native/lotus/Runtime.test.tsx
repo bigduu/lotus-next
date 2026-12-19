@@ -575,6 +575,7 @@ test("pending imports suspend model completion, side chat and both panes, includ
     id: "one",
     kind: "root",
     title: "核实配置",
+    resume_interrupted: true,
     activity: "idle",
     permission_mode: "default",
     is_running: false,
@@ -616,6 +617,7 @@ test("pending imports suspend model completion, side chat and both panes, includ
     },
   })
   await app.waitUntil(() => app.enabled("id:permission"))
+  await app.waitFor("id:resume-turn")
   await app.press("id:settings")
   await app.type("id:settings-search", "configuration sharing")
   await app.press("id:tab-config-share")
@@ -630,6 +632,7 @@ test("pending imports suspend model completion, side chat and both panes, includ
   await app.waitUntil(() => app.enabled("id:settings-back"))
   await app.press("id:settings-back")
   await app.waitFor("id:pending-import")
+  expect(app.shows("id:resume-turn")).toBe(false)
   await app.type("id:message-input", "请勿发送")
   await app.wait(900)
   expect(app.requests().some((r) => r.url.endsWith("/chat/draft-completion"))).toBe(false)

@@ -651,7 +651,7 @@ export function createConversation(auxiliary = false) {
         supportsStateFirst.set(page.supportsStateFirst)
         groups.set(catalog)
         routingInvalid.set(false)
-        panel.set(null)
+        if (panel() !== "discussionGuest") panel.set(null)
         enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
       if (!auxiliary) {
@@ -1035,7 +1035,7 @@ export function createConversation(auxiliary = false) {
   if (!auxiliary)
     void Storage.getItem(backendKey)
       .then((v) => {
-        if (!destroyed && !connecting() && !base() && v) void connect(v)
+        if (!destroyed && !connecting() && !base() && panel() !== "discussionGuest" && v) void connect(v)
       })
       .catch(() => {})
   return {

@@ -243,6 +243,27 @@ test("guest does not follow redirects when redeeming one-time codes", async () =
   expect(app.requests().length).toBe(1)
   expect(app.count("id:guest-body")).toBe(0)
 })
+test("a slow saved owner connection cannot dismiss an active guest join", async () => {
+  const origin = "http://127.0.0.1:19711"
+  const list = origin + "/api/v1/sessions?kind=root&limit=60&offset=0"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: { "lotus.backend": origin },
+    network: {
+      [list]: { body: { sessions: [], total: 0 }, delay: 1250 },
+      [origin + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
+    },
+  })
+  await app.waitUntil(() => app.requests().some((r) => r.url === list))
+  await app.press("id:new-options-button")
+  await app.press("id:new-options-guest")
+  await app.waitFor("id:guest-name")
+  await app.type("id:guest-name", "在场访客")
+  await app.wait(1450)
+  expect(app.value("id:guest-name")).toBe("在场访客")
+})
 test("guest entry works in the new session menu without a Bamboo connection", async () => {
   const app = await open("./App.tsx", { platform: "macos", width: 1180, height: 812, network: {} })
   await app.waitFor("id:new-options-button")

@@ -13,6 +13,7 @@ type Details = SessionSnapshot & { birth?: string; lastRunStatus?: string; resum
 function source(c: InteractiveConversation): Source | null {
   const info = c.info() as Details | null
   if (
+    c.routingStale?.() ||
     c.busy() ||
     c.connecting() ||
     c.running() ||
@@ -28,6 +29,7 @@ function source(c: InteractiveConversation): Source | null {
 function same(c: InteractiveConversation, origin: Source) {
   const value = c.info() as Details | null
   return (
+    !c.routingStale?.() &&
     c.base() === origin.base &&
     c.selected() === origin.session &&
     origin.birth === value?.birth &&

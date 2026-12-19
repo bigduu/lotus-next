@@ -16,6 +16,9 @@ import { request, sessionURL, type Connection, type PermissionMode } from "./Bam
 
 export interface SessionItem {
   id: string
+  kind?: string
+  parent_session_id?: string | null
+  root_session_id?: string
   title: string
   project_id?: string | null
   workspace_path?: string | null

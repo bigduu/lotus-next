@@ -350,6 +350,20 @@ test("a pending workflow admission cannot be mistaken for a cancellable chat run
   await app.waitUntil(() => app.texts().join("").includes("chat-1"))
   expect(app.shows("id:schedule-stop-run-1")).toBe(false)
 })
+test("a new stop marker cannot arm a repeating task on an older host", async () => {
+  const app = await fixture({
+    ["POST " + inventory + "/preview"]: { body: { timezone: "UTC", next_fire_at: once.at } },
+  })
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-action-edit")
+  await app.clear("id:catalog-field-marker")
+  await app.type("id:catalog-field-marker", "FINISHED")
+  await app.press("id:catalog-field-enabled")
+  await app.press("text:开启 >> nth=1")
+  await app.press("id:confirm")
+  await app.waitFor("text:请先关闭按计划触发并保存，确认服务端已保留结束标记后再开启。")
+  expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
+})
 test("enabled schedule edits require a preview with a future occurrence before any write", async () => {
   const app = await fixture({
     ["POST " + inventory + "/preview"]: { body: { timezone: "UTC", next_fire_at: null } },

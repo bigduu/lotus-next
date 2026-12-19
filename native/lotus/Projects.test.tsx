@@ -939,7 +939,7 @@ test("current-user Supervisor access has no attach controls and only reads ident
   const { projectScope, directory } = access()
   const target = {
     session_id: sample.id,
-    created_at: sample.created_at,
+    created_at: "2026-11-15T00:00:00.000Z",
     kind: "root",
     root_session_id: sample.id,
     parent_session_id: null,
@@ -968,7 +968,7 @@ test("current-user Supervisor access has no attach controls and only reads ident
       body: {
         ...directory,
         legacy_links: {},
-        next_after: null,
+        next_after: "root-2",
         management_access: managed,
         capabilities: {
           ...directory.capabilities,
@@ -978,6 +978,7 @@ test("current-user Supervisor access has no attach controls and only reads ident
         sessions: [
           {
             ...directory.sessions[0],
+            target_created_at: target.created_at,
             kind: "root",
             root_session_id: sample.id,
             parent_session_id: null,
@@ -1006,6 +1007,11 @@ test("current-user Supervisor access has no attach controls and only reads ident
   await app.waitUntil(() => app.enabled("id:scope-load"))
   await app.press("id:scope-load")
   await app.waitFor("id:scope-view-root-1")
+  expect(app.shows("text:已知会话")).toBe(false)
+  expect(app.shows("text:root-1")).toBe(true)
+  expect(app.enabled("id:scope-more")).toBe(true)
+  await app.type("id:scope-query", "新查询")
+  expect(app.enabled("id:scope-more")).toBe(false)
   expect(app.shows("id:scope-detach-root-1")).toBe(false)
   expect(app.shows("id:scope-project-p1")).toBe(false)
   await app.press("id:scope-view-root-1")

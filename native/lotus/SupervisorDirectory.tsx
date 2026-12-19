@@ -15,7 +15,7 @@ import { canWriteProjectScope, sameSupervisor } from "../../src/services/supervi
 export function SupervisorDirectory(p: {
   base: string
   projects: ProjectSummary[]
-  sessions: Pick<SessionItem, "id" | "project_id" | "title" | "created_at">[]
+  sessions: SessionItem[]
   locked: boolean
   lock(v: boolean): void
 }) {
@@ -25,9 +25,24 @@ export function SupervisorDirectory(p: {
   const review = signal<Review | null>(null)
   const message = signal("")
   const query = signal("")
+  const appliedQuery = signal("")
   const showing = signal<{ id: string; rows: { role: string; body: string }[] } | undefined>(undefined)
   const expanded = signal(false)
-  const title = (id: string) => p.sessions.find((s) => s.id === id)?.title || id
+  const title = (id: string, created?: string, projectId?: string | null) => {
+    const target = rows().find((row) => row.session_id === id)?.current_user_target
+    const label = p.sessions.find(
+      (s) =>
+        s.id === id &&
+        created &&
+        s.created_at === created &&
+        (s.project_id ?? null) === projectId &&
+        (!target ||
+          (s.kind === target.kind &&
+            s.root_session_id === target.root_session_id &&
+            (s.parent_session_id ?? null) === target.parent_session_id)),
+    )
+    return label?.title || id
+  }
   const project = (id: string) => p.projects.find((s) => s.id === id)?.name || id
   const links = () => snapshot()?.links
   const legacy = () => !!snapshot() && !links()?.management_access
@@ -61,7 +76,9 @@ export function SupervisorDirectory(p: {
     run(async () => {
       expanded.set(true)
       const previous = links()
-      const page = await api.load(after, query().trim())
+      const filter = query().trim()
+      if (after && filter !== appliedQuery()) return
+      const page = await api.load(after, filter)
       if (after) {
         if (
           !previous ||
@@ -74,6 +91,7 @@ export function SupervisorDirectory(p: {
           throw Error()
         page.links = { ...page.links, sessions: [...previous.sessions, ...page.links.sessions] }
       }
+      appliedQuery.set(filter)
       snapshot.set(page)
     })
   const change = () => {
@@ -105,7 +123,13 @@ export function SupervisorDirectory(p: {
     return (
       (intent.enable ? "允许 Supervisor 管理此会话" : "解除 Supervisor 与此会话的关联") +
       "\n" +
-      title(intent.id) +
+      (intent.target
+        ? title(intent.id, intent.target.created, intent.target.project)
+        : title(
+            intent.id,
+            rows().find((s) => s.session_id === intent.id)?.target_created_at,
+            rows().find((s) => s.session_id === intent.id)?.target_project_id,
+          )) +
       "\n" +
       intent.id +
       (intent.target ? "\n" + project(intent.target.project) : "")
@@ -189,7 +213,7 @@ export function SupervisorDirectory(p: {
             <View class="gap-2">
               <View class="flex-row items-center gap-2">
                 <View class="flex-1 gap-1">
-                  <Text class={body}>{title(s().session_id)}</Text>
+                  <Text class={body}>{title(s().session_id, s().target_created_at, s().target_project_id)}</Text>
                   <Text class={muted}>
                     {(s().target_project_id ? project(s().target_project_id!) + " · " : "") +
                       (s().authorized ? "已授权" : s().enabled ? "待重新确认" : "已解除")}
@@ -234,7 +258,7 @@ export function SupervisorDirectory(p: {
             compact
             id="scope-more"
             label="加载更多"
-            disabled={p.locked}
+            disabled={p.locked || appliedQuery() !== query().trim()}
             onPress={() => void load(links()?.next_after ?? undefined)}
           />
         </If>
@@ -245,7 +269,7 @@ export function SupervisorDirectory(p: {
               <Button
                 compact
                 id={"scope-attach-" + s().id}
-                label={"关联 · " + title(s().id)}
+                label={"关联 · " + (s().title || s().id)}
                 disabled={p.locked}
                 onPress={() =>
                   review.set({
