@@ -294,6 +294,9 @@ export function ProjectWork(props: Props) {
           onPress={() =>
             void run(async () => {
               await api.owner()
+              if (!alive) return
+              const query = board.criteria()
+              if (query.overdueAsOf) board.criteria.set({ ...query, overdueAsOf: new Date().toISOString() })
               await load()
             })
           }

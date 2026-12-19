@@ -1145,6 +1145,9 @@ test("project board planning requests compose server filters and reset to the fi
   const overdue = await change("work-deadline", "已逾期")
   expect(overdue).toEqual({ ...combined, overdue_as_of: new Date(overdue.overdue_as_of).toISOString() })
   expect(await change("work-cancelled")).toEqual({ ...overdue, include_cancelled: true })
+  const refreshed = await change("work-refresh")
+  expect(Date.parse(refreshed.overdue_as_of) > Date.parse(overdue.overdue_as_of)).toBe(true)
+  expect(refreshed).toEqual({ ...combined, include_cancelled: true, overdue_as_of: refreshed.overdue_as_of })
   expect(await change("work-reset")).toEqual(initialQuery)
 })
 
