@@ -177,6 +177,50 @@ test("the Root transition persists one epoch-bound operation and uses recovery a
   expect(app.requests().some((r) => r.url === api + "chat")).toBe(false)
 })
 
+test("legacy mode records recover exactly once and retire their identifying storage key", async () => {
+  const key = "lotus.mode.v1." + session
+  const id = operationId(2)
+  const route = session + "/root-mode-operations/" + encodeURIComponent(id) + "/recover"
+  const app = await open("./App.tsx", {
+    platform: "macos",
+    width: 1180,
+    height: 812,
+    storage: {
+      "lotus.backend": base,
+      ["lotus.session." + base]: "one",
+      [key]: JSON.stringify({ id, birth: proof, epoch: 2, enabled: true }),
+    },
+    network: {
+      ...stub(),
+      [session]: {
+        headers: { etag: '"3"' },
+        body: {
+          session: { ...snap, root_orchestration_only: true, thinking_mode: "ultra", root_mode_transition_epoch: 3 },
+        },
+      },
+      ["POST " + route]: {
+        body: {
+          status: "committed",
+          operation_id: id,
+          expected_epoch: 2,
+          resulting_epoch: 3,
+          root_tool_authority_revision: 2,
+          enabled_at_completion: true,
+          thinking_mode_at_completion: "ultra",
+        },
+      },
+    },
+  })
+  await app.waitFor("text:Ultra")
+  expect(
+    app
+      .requests()
+      .filter((r) => r.url.includes("root-mode-operations"))
+      .map((r) => r.url),
+  ).toEqual([route])
+  expect(Object.keys(app.storage()).filter((k) => k.startsWith("lotus.mode."))).toEqual([])
+})
+
 test("the workbench binds a preview to the observed workspace, project and session creation time", async () => {
   const t = "2026-12-01T09:00:00Z"
   const app = await opened(

@@ -88,6 +88,7 @@ export function mcpEditor(ctx: Context): Action {
     {
       key: "args",
       label: "启动参数（JSON 数组）",
+      verbatim: true,
       masked: true,
       show: (v) => (v.mode ?? mode) === "stdio",
       placeholder: row ? "留空保留原参数，输入 [] 清空" : '["--verbose"]',
@@ -102,6 +103,7 @@ export function mcpEditor(ctx: Context): Action {
     {
       key: "keys",
       label: "凭据变更（JSON）",
+      verbatim: true,
       hint:
         "本地命令使用环境变量，HTTP 使用请求头。留空保留已有凭据，用 null 移除指定项。" +
         (stored.length ? "已配置 " + stored.join("、") : ""),

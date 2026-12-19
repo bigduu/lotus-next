@@ -33,6 +33,12 @@ function Fixture() {
       >
         <Text>{c.workReference()?.title || "未引用工单"}</Text>
       </View>
+      <View testID="pin-session" onPress={() => void c.pin(c.selected(), true)}>
+        <Text>置顶会话</Text>
+      </View>
+      <View testID="change-model" onPress={() => c.chooseModel({ provider: "local", model: "beta" })}>
+        <Text>更换模型</Text>
+      </View>
       <View testID="reload-session" onPress={c.refreshCurrent}>
         <Text>{c.detachedDraft() ? "旧稿已隔离" : "刷新会话"}</Text>
       </View>

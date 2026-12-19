@@ -201,6 +201,14 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
   }
 }
 
+export type SessionLifetime = Pick<SessionSnapshot, "birth" | "created">
+export function matchesLifetime(expected: SessionLifetime, next: SessionLifetime) {
+  return (
+    (expected.birth === undefined || expected.birth === next.birth) &&
+    (expected.created === undefined || expected.created === next.created)
+  )
+}
+
 export async function saveSession(
   connection: Connection,
   seen: SessionSnapshot,
@@ -229,6 +237,10 @@ export async function saveSession(
       before.dispatchInherits !== seen.dispatchInherits
     )
       throw new Error("会话权限或派发继承范围已变更，请重新核对")
+  } else {
+    const before = await readSession(connection)
+    if (!current() || !before.editable || !matchesLifetime(seen, before) || before.etag !== seen.etag)
+      throw new Error("会话身份或版本已变化，请重新核对")
   }
   const body =
     "permission" in edit
@@ -275,22 +287,32 @@ export async function saveSession(
       : "model" in edit
         ? fresh.model === edit.model.model && fresh.provider === edit.model.provider
         : fresh.effort === edit.effort
-  if (!matches) throw new Error("读取到的会话设置与请求不同")
+  if (!current() || !matchesLifetime(seen, fresh) || !matches) throw new Error("读取到的会话设置与请求不同")
   return fresh
 }
 
 export type SidebarEdit = { title: string } | { pinned: boolean }
 
-export async function editSidebar(connection: Connection, edit: SidebarEdit) {
+export async function editSidebar(
+  connection: Connection,
+  edit: SidebarEdit,
+  expected: SessionLifetime,
+  current: () => boolean,
+) {
   const before = await readSession(connection)
-  if (!validRevision(before.etag)) throw new Error("当前会话没有可验证的版本")
+  if (!current() || !matchesLifetime(expected, before) || !validRevision(before.etag))
+    throw new Error("当前会话身份或版本已变化")
   await request(sessionURL(connection), {
     method: "PATCH",
     headers: { "Content-Type": "application/json", "If-Match": before.etag },
     body: JSON.stringify(edit),
   })
   const fresh = await readSession(connection)
-  if ("title" in edit ? fresh.title !== edit.title : fresh.pinned !== edit.pinned) {
+  if (
+    !current() ||
+    !matchesLifetime(before, fresh) ||
+    ("title" in edit ? fresh.title !== edit.title : fresh.pinned !== edit.pinned)
+  ) {
     throw new Error("会话已更改，请核对最新状态")
   }
   return fresh

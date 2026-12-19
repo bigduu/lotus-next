@@ -30,6 +30,7 @@ import {
   saveSession,
   type Connection,
   type SessionEdit,
+  matchesLifetime,
   type SessionSnapshot,
 } from "./BambooSession"
 import * as api from "./BambooChat"
@@ -51,6 +52,8 @@ type SideIntent = {
 type WorkReference = { work_id: string; id: string; title: string }
 type Draft = {
   birth?: string
+  created?: string
+  detached?: string
   recall?: Recalled
   reference?: WorkReference
   permission: PermissionMode
@@ -145,7 +148,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     lines = signal<MessageTranscriptState>(emptyMessageTranscript())
   const rows = computed(() => messageTranscriptToUi(lines()))
   const detachedDraft = signal("")
-  let activeBirth: string | undefined
+  let activeLifetime: Pick<SessionSnapshot, "birth" | "created"> | undefined
   const draft = signal(""),
     draftModel = signal<PickerModelRef | undefined>(undefined),
     draftEffort = signal<OrdinaryEffort>("auto")
@@ -239,7 +242,9 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       old = drafts.get(key)
     drafts.set(key, {
       ...old,
-      birth: info()?.birth ?? activeBirth ?? old?.birth,
+      birth: activeLifetime?.birth ?? old?.birth,
+      created: activeLifetime?.created ?? old?.created,
+      detached: detachedDraft(),
       recall: recovery.recall(),
       text: draft(),
       reference: workReference(),
@@ -348,11 +353,11 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     try {
       const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
-      const previousBirth = info()?.birth ?? activeBirth ?? drafts.get(draftKey())?.birth
-      if (previousBirth && value.birth !== previousBirth) {
+      const previous = activeLifetime ?? drafts.get(draftKey())
+      if (previous && !matchesLifetime(previous, value)) {
         // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
         // Preserve the old text outside the active composer until explicitly copied or dismissed.
-        const original = recovery.original()
+        const original = recovery.original() || detachedDraft()
         const actionNotice = notice()
         drafts.delete(draftKey())
         batch(() => {
@@ -363,7 +368,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         })
         return
       }
-      activeBirth = value.birth
+      activeLifetime = { birth: value.birth, created: value.created }
       info.set(value)
       void recovery.attach()
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
@@ -483,9 +488,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     recovery.leave()
     clearStream()
     const g = ++generation
-    activeBirth = undefined
+    activeLifetime = undefined
     batch(() => {
-      detachedDraft.set("")
+      // Invalidate the previous generation's admission and release its busy state together.
+      busy.set(false)
       searchJump.set(null)
       browserRequest.set(null)
       workFocus.set("")
@@ -497,6 +503,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
       const saved = drafts.get(draftKey(sid))
+      detachedDraft.set(saved?.detached ?? "")
       command.set(null)
       workReference.set(saved?.reference)
       sideQuestion.set(saved?.sideQuestion ?? "")
@@ -933,7 +940,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         } catch (error) {
           if (valid(g)) notice.set(messageOf(error))
         } finally {
-          busy.set(false)
+          if (valid(g)) busy.set(false)
         }
         return
       }
@@ -971,7 +978,15 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       ]),
       old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
-    drafts.set(key, { text, ...options, birth: info()?.birth, signature: sig, id })
+    drafts.set(key, {
+      text,
+      ...options,
+      birth: info()?.birth,
+      created: info()?.created,
+      detached: detachedDraft(),
+      signature: sig,
+      id,
+    })
     const sendingGeneration = generation
     recovery.submit()
     busy.set(true)
@@ -1007,7 +1022,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         notice.set(messageOf(e))
       }
     } finally {
-      if (!destroyed) busy.set(false)
+      if (valid(sendingGeneration)) busy.set(false)
     }
   }
   async function stopBackgroundCommand() {
@@ -1125,10 +1140,18 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     busy.set(true)
     notice.set("")
     try {
-      const fresh = await editSidebar({ base: base(), session: sid }, edit)
+      const listed = list().find((item) => item.id === sid)
+      const seen = sid === selected() ? activeLifetime : drafts.get(draftKey(sid))
+      const fresh = await editSidebar(
+        { base: base(), session: sid },
+        edit,
+        { birth: seen?.birth, created: seen?.created ?? listed?.created_at },
+        () => valid(g),
+      )
       if (!valid(g)) return false
       if (sid === selected()) {
         ++infoRead
+        activeLifetime = { birth: fresh.birth, created: fresh.created }
         info.set(fresh)
       }
       list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...edit } : s)))
@@ -1137,7 +1160,10 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       void refreshList()
       return true
     } catch (e) {
-      if (valid(g)) notice.set(messageOf(e))
+      if (valid(g)) {
+        notice.set(messageOf(e))
+        if (sid === selected()) await refreshInfo(g)
+      }
       return false
     } finally {
       if (valid(g)) busy.set(false)

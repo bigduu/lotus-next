@@ -202,6 +202,7 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
           </Text>
           <TextField
             testID="workflow-args"
+            verbatim
             accessibilityLabel={text("workflow_run_arguments")}
             variant="textarea"
             value={args()}

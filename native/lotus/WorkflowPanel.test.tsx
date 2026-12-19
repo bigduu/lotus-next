@@ -81,6 +81,21 @@ test("workflow drafts survive switching and reject displaced revisions without m
   expect(app.requests().every((req) => req.method === "GET")).toBe(true)
 })
 
+test("workflow JSON keeps straight delimiters and user-supplied typography verbatim", async () => {
+  const app = await fixture({
+    [catalog]: { body: { revision: 7, entries: [definition("Setup", 7)] } },
+    [runs]: { body: [] },
+  })
+  await app.waitUntil(() => app.enabled("id:choose-workflow"))
+  await app.press("id:choose-workflow")
+  await app.press("role:option[Setup  ·  用户 · r7]")
+  const args = JSON.stringify({ title: "“原文” -- don't replace", path: 'a"b', note: "it’s fine" })
+  await app.clear("id:workflow-args")
+  await app.type("id:workflow-args", args)
+  expect(app.value("id:workflow-args")).toBe(args)
+  expect(app.enabled("id:start-workflow")).toBe(true)
+})
+
 test("run selection requests only its own events and preserves newer detail through stale list reads", async () => {
   let reads = 0
   const app = await fixture({

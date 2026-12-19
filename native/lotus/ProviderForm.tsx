@@ -509,6 +509,7 @@ export function ProviderForm(props: Props) {
                 <If when={draft().overrideMode === "replace"}>
                   <TextField
                     testID="instance-overrides-json"
+                    verbatim
                     masked
                     accessibilityLabel="新的请求覆盖配置"
                     value={draft().overrides}

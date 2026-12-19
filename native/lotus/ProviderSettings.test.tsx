@@ -441,6 +441,37 @@ test("a preset suggests models without silently granting runtime model access", 
   expect(app.shows("id:instance-remove-0")).toBe(false)
   expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
 })
+test("masked provider JSON keeps exact punctuation through confirmation and never renders its contents", async () => {
+  const item = payload.instances[0]
+  const overrides = { common: { headers: { "X-Example": "don't--alter" } } }
+  let changed = false
+  const app = await fixture("providers", {
+    [providers]: () => {
+      const config = { ...item.config, api_key_configured: true, ...(changed ? { request_overrides: overrides } : {}) }
+      return { body: { ...payload, instances: [{ ...item, config }] } }
+    },
+    ["PUT " + providers + "/local"]: (request) => {
+      expect(JSON.parse(request.body!).config.request_overrides).toEqual(overrides)
+      changed = true
+      return { body: item }
+    },
+  })
+  await app.waitFor("id:instance-edit-local")
+  await app.press("id:instance-edit-local")
+  await app.press("id:instance-advanced")
+  await app.press("id:instance-overrides")
+  await app.press("role:option[设置 JSON]")
+  await app.type("id:instance-overrides-json", JSON.stringify(overrides))
+  expect(app.texts().join("").includes("X-Example")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:确认连接设置")
+  expect(app.texts().join("").includes("X-Example")).toBe(false)
+  expect(changed).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(changed).toBe(true)
+})
+
 test("request overrides remain write-only, provider experiments require support and origin changes are guarded", () => {
   const first = payload.instances[0]
   const state = parseSnapshot({
