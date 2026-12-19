@@ -99,7 +99,7 @@ export function Composer(props: { chat: Conversation }) {
           submitBehavior="submit"
           value={c.draft()}
           placeholder={c.base() ? "发送消息…" : "连接 Bamboo 后开始对话"}
-          disabled={!c.base() || c.busy()}
+          disabled={!c.base() || c.busy() || c.connecting()}
           onChange={(e) => c.draft.set(e.value)}
           onSubmit={() => void c.send()}
           class="h-11 w-full px-2 pt-2 text-base text-foreground"
@@ -116,6 +116,7 @@ export function Composer(props: { chat: Conversation }) {
               trigger={
                 <View
                   testID="sent"
+                  disabled={c.busy() || c.connecting()}
                   role="button"
                   focusable
                   accessible
@@ -133,7 +134,7 @@ export function Composer(props: { chat: Conversation }) {
               }
               choose={(id) => {
                 const text = messages().find((m) => m.id === id)?.content
-                if (text) c.draft.set(c.draft() + text)
+                if (text && !c.busy() && !c.connecting()) c.draft.set(c.draft() + text)
               }}
             />
             <IconButton id="tasks" label="会话待办" icon="target" onPress={() => c.openPanel("session")} />

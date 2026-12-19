@@ -1,19 +1,25 @@
 import { Clipboard, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import type { SessionItem } from "./BambooChat"
-import { request, sessionURL } from "./BambooSession"
+import { readSession, request, sessionURL } from "./BambooSession"
 import type { Conversation } from "./conversation"
 import { Menu, Modal, hint } from "./ui"
 import { Icon, type Glyph } from "./Icons"
 
 type Operation = "clear" | "delete" | "generate"
 
-async function apply(c: Conversation, base: string, id: string, action: Operation) {
+async function apply(c: Conversation, base: string, id: string, action: Operation, title: string) {
   if (c.busy() || c.connecting() || base !== c.base() || !c.list().some((s) => s.id === id)) return
   const url = sessionURL({ base, session: id })
   c.busy.set(true)
   c.notice.set("")
   try {
+    if (action !== "generate") {
+      const current = await readSession({ base, session: id })
+      if (!current.editable || (current.title || "未命名会话") !== title || id === "bamboo-default-supervisor") {
+        throw Error("会话已变更或不可编辑，请刷新后重试")
+      }
+    }
     if (action === "delete") {
       await request(url, { method: "DELETE" })
       c.forgetSession(id)
@@ -121,14 +127,18 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                   <Icon name="more" />
                 </View>
               }
-              options={[
-                action("pin", props.session.pinned ? "取消置顶" : "置顶", "pin"),
-                action("rename", "重命名", "edit"),
-                action("generate", "AI 生成标题", "stars"),
-                action("copy", "复制会话 ID", "copy"),
-                action("clear", "清除会话消息", "refresh", true),
-                action("delete", "删除", "trash", true),
-              ]}
+              options={
+                id() === "bamboo-default-supervisor"
+                  ? [action("copy", "复制会话 ID", "copy")]
+                  : [
+                      action("pin", props.session.pinned ? "取消置顶" : "置顶", "pin"),
+                      action("rename", "重命名", "edit"),
+                      action("generate", "AI 生成标题", "stars"),
+                      action("copy", "复制会话 ID", "copy"),
+                      action("clear", "清除会话消息", "refresh", true),
+                      action("delete", "删除", "trash", true),
+                    ]
+              }
               choose={choose}
             />
           </>
@@ -172,7 +182,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
             const task = pending()
             pending.set(null)
             if (task && task.sid === id() && task.title === title() && (task.kind === "generate" || !ongoing()))
-              void apply(c, task.base, task.sid, task.kind)
+              void apply(c, task.base, task.sid, task.kind, task.title)
           }}
         />
       </If>

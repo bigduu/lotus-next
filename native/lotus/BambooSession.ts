@@ -80,6 +80,7 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       (session.activity === "idle" || session.activity === "terminal") &&
       session.is_running === false &&
       session.has_pending_question === false &&
+      session.has_pending_approval !== true &&
       session.execution_compatibility?.execution_allowed === true,
   )
   const waiting = session.has_pending_question === true || session.has_pending_approval === true

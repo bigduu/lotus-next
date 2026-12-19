@@ -16,7 +16,11 @@ const one = {
   provider: "local",
   reasoning_effort: "high",
 }
-const sessions = [one, { ...one, id: "two", title: "会话二" }]
+const sessions = [
+  one,
+  { ...one, id: "two", title: "会话二" },
+  { ...one, id: "bamboo-default-supervisor", title: "Supervisor" },
+]
 const endpoint = base + "/api/v1/sessions/one"
 async function start(width = 1180, height = 812) {
   const app = await open("./App.tsx", {
@@ -25,13 +29,17 @@ async function start(width = 1180, height = 812) {
     height,
     storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
     network: {
-      [base + "/api/v1/sessions?kind=root&limit=60&offset=0"]: { body: { sessions, total: 2 } },
+      [base + "/api/v1/sessions?kind=root&limit=60&offset=0"]: { body: { sessions, total: sessions.length } },
       [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
       [base + "/v1/bamboo/provider-catalog"]: {
         body: {
           providers: [{ id: "local", enabled: true, display_name: "本地模型" }],
           models: [{ reference: { provider: "local", model: "alpha" } }],
         },
+      },
+      [base + "/api/v1/sessions/two"]: {
+        headers: { etag: '"3"' },
+        body: { session: { ...sessions[1], activity: "waiting_user" } },
       },
       [endpoint]: { headers: { etag: '"2"' }, body: { session: one } },
       [endpoint + "/history?projection=messages"]: {
@@ -87,4 +95,25 @@ test("short composer keeps model search and permissions inside the window", asyn
   await app.press("id:cancel")
   await app.waitUntil(() => !app.shows("id:modal"))
   expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
+})
+
+for (const operation of ["clear", "delete"])
+  test("recheck the target before " + operation, async () => {
+    const app = await start()
+    await app.press("id:more-two")
+    await app.press("id:actions-two-" + operation)
+    await app.waitFor("id:confirm")
+    await app.press("id:confirm")
+    await app.waitFor("text:会话已变更或不可编辑，请刷新后重试")
+    expect(app.requests().filter((r) => r.url.endsWith("/sessions/two")).length).toBe(1)
+    expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+    expect(app.shows("text:当前会话正文")).toBe(true)
+  })
+
+test("the default Supervisor has no destructive actions", async () => {
+  const app = await start()
+  await app.press("id:more-bamboo-default-supervisor")
+  await app.waitFor("id:actions-bamboo-default-supervisor-copy")
+  expect(app.shows("id:actions-bamboo-default-supervisor-delete")).toBe(false)
+  expect(app.shows("id:actions-bamboo-default-supervisor-clear")).toBe(false)
 })

@@ -227,7 +227,11 @@ export function createConversation() {
           runId.set(null)
           void refreshHistory(g)
           void refreshInfo(g, true)
-        } else if (event.type === "started" || (event.type === "delta" && lines().needsReconcile)) {
+        } else if (
+          event.type === "started" ||
+          (event.type === "snapshot" && event.messages.length > 0) ||
+          (event.type === "delta" && lines().needsReconcile)
+        ) {
           void refreshHistory(g)
         }
       },
