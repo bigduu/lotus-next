@@ -75,7 +75,11 @@ interface Companion {
   refreshDefaults(snapshot?: ProviderSnapshot): Promise<void>
 }
 export function createConversation(auxiliary = false) {
-  let companion: Companion | undefined
+  let companion: Companion | undefined, sibling: Companion | undefined
+  function shareList(other: Companion) {
+    sibling = other
+  }
+  const searchJump = signal<{ session: string; message: string } | null>(null)
   function mirror(other: Companion) {
     if (!auxiliary) companion = other
   }
@@ -406,6 +410,7 @@ export function createConversation(auxiliary = false) {
     clearStream()
     const g = ++generation
     batch(() => {
+      searchJump.set(null)
       contextOpen.set(false)
       showAutomation.set(false)
       quickDraft.set(!sid && quick)
@@ -874,6 +879,7 @@ export function createConversation(auxiliary = false) {
       }
       void refreshInfo(g)
       void refreshList()
+      if (sibling?.base() === base()) void sibling.refreshList()
     } catch (e) {
       if (!destroyed) notice.set(messageOf(e))
     } finally {
@@ -1029,6 +1035,8 @@ export function createConversation(auxiliary = false) {
     routingStale,
     invalidateRouting,
     restoreRouting,
+    searchJump,
+    shareList,
     mirror,
     peerLocked,
     refreshCurrent,

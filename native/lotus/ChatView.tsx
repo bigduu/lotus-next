@@ -277,6 +277,40 @@ export function Transcript(props: { chat: InteractiveConversation }) {
     lastOffset = 0
     tail()
   })
+  async function findMessage(destination: { session: string; message: string }) {
+    const epoch = visit
+    const active = () => visit === epoch && c.selected() === destination.session && c.searchJump?.() === destination
+    const item = () => c.rows().find((row) => row.id === destination.message)
+    const seen = new Set<string>()
+    paging.set(true)
+    follow = false
+    try {
+      while (active() && !item()) {
+        const before = c.lines().window?.before
+        if (!before || seen.has(before) || !c.loadOlder) break
+        seen.add(before)
+        await c.loadOlder()
+      }
+      if (!active()) return
+      const match = item()
+      if (!match) {
+        c.notice.set("未找到对应的历史消息，请刷新搜索结果")
+        return
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      if (active()) anchors.get(rowKey(match))?.reveal({ vertical: "center", animated: false })
+    } catch {
+      if (active()) c.notice.set("无法定位历史消息，请重新搜索")
+    } finally {
+      if (active()) c.searchJump.set(null)
+      if (visit === epoch) paging.set(false)
+    }
+  }
+  effect(() => {
+    const destination = c.searchJump?.()
+    if (destination && !c.loading() && !paging() && destination.session === c.selected())
+      untracked(() => void findMessage(destination))
+  })
   cleanup(() => {
     visit++
     if (scheduled !== undefined) cancelAnimationFrame(scheduled)

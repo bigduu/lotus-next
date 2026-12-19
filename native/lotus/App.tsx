@@ -22,6 +22,8 @@ function App() {
     split = signal(false)
   const secondary = createConversation(true)
   c.mirror(secondary)
+  c.shareList(secondary)
+  secondary.shareList(c)
   effect(() => {
     if (!c.base()) split.set(false)
     if (secondary.base() && secondary.base() !== c.base() && !secondary.busy() && !secondary.connecting()) {

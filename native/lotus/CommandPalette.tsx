@@ -73,9 +73,10 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
       abort.abort()
     })
   })
-  function choose(id: string) {
+  function choose(id: string, message?: string) {
     p.close()
     c.select(id)
+    if (message && c.selected() === id) c.searchJump.set({ session: id, message })
   }
   return (
     <Dialog
@@ -114,7 +115,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
                 testID={"found-" + m().message_id}
                 role="button"
                 focusable
-                onPress={() => choose(m().session_id)}
+                onPress={() => choose(m().session_id, m().message_id)}
                 class="gap-1 rounded-lg px-3 py-2 hover:bg-accent focus:bg-accent"
               >
                 <Text class="truncate text-sm font-medium text-foreground">{m().session_title}</Text>

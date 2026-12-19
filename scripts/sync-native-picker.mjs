@@ -1,11 +1,11 @@
-// Run node --experimental-strip-types native/sync-picker.mjs after editing Lotus translations.
+// Run node --experimental-strip-types scripts/sync-native-picker.mjs after editing Lotus translations.
 // Compile just the native picker's vocabulary. The app needs neither Vite
 // nor the web translation runtime at launch.
 import { readFile, writeFile } from "node:fs/promises"
 import { createServer } from "vite"
-import { effortLabels } from "./lotus/modelEffort.ts"
+import { effortLabels } from "../native/lotus/modelEffort.ts"
 
-const file = new URL("./lotus/locales/picker.json", import.meta.url)
+const file = new URL("../native/lotus/locales/picker.json", import.meta.url)
 const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false } })
 try {
   const { default: i18n, i18nReady, changeLocale } = await vite.ssrLoadModule("/src/shared/i18n/runtime.ts")
@@ -31,7 +31,7 @@ try {
   }
   const json = JSON.stringify(translations, null, 2) + "\n"
   if (process.argv.includes("--check")) {
-    if (await readFile(file, "utf8") !== json) throw new Error("Run node --experimental-strip-types native/sync-picker.mjs")
+    if (await readFile(file, "utf8") !== json) throw new Error("Run node --experimental-strip-types scripts/sync-native-picker.mjs")
   } else {
     await writeFile(file, json)
   }

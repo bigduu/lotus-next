@@ -5,6 +5,7 @@ import { Icon, IconButton } from "./Icons"
 import type { Conversation } from "./conversation"
 import { projectClient } from "./ProjectService"
 import { Menu, Modal } from "./ui"
+import { loopback } from "./LocalChat"
 import { QuickTaskDialog } from "./QuickTaskDialog"
 import { SessionList } from "./SessionList"
 
@@ -122,6 +123,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
               </View>
             }
             options={[
+              ...(loopback(c.base()) ? [{ id: "local", label: "新建本机快速对话", disabled: blocked() }] : []),
               { id: "project", label: "选择项目和目录", disabled: blocked() },
               { id: "task", label: "项目快速任务", disabled: blocked() },
               { id: "discussion", label: "讨论组", disabled: blocked() },
@@ -129,7 +131,10 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
             ]}
             choose={(id) => {
               if (id === "task") task()
-              else if (id === "project") projects("folders")
+              else if (id === "local") {
+                c.startLocalChat()
+                props.close()
+              } else if (id === "project") projects("folders")
               else if (id === "refresh") void c.refreshList()
               else {
                 props.close()
