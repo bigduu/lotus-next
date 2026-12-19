@@ -49,6 +49,12 @@ npm run dev -- --host 127.0.0.1
 
 显式指定 host 参数会让开发服务器只监听回环地址；仓库里不带参数的 `npm run dev` 会监听网络。Vite 会把 `/api` 和 `/v2` 代理到 9562 端口的 Bamboo。后端不可用时，无法执行任务，也无法提供依赖服务端的设置。
 
+### macOS 原生预览
+
+安装 [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) 和同版 macOS 运行库。在 `native/lotus` 下执行 `nsh run --target macos`，点「设置服务地址」连接本机已启动的 Bamboo。当前 AppKit 界面支持中文文本会话、流式 Markdown、会话操作、模型与权限菜单和外观设置。地址支持 localhost 或 127.0.0.1。工具卡片、附件、项目管理、已有会话切换 Ultra 和远程登录尚未接入。
+
+在同一目录执行 `nsh check`、`nsh test` 和 `nsh test --target macos` 验证。执行 `nsh package --target macos --sign -` 可生成本地签名的应用。Bamboo 需单独启动，npm 包仍只发布网页资源。
+
 ### Solid 2 组件预览
 
 执行 `npm run dev:solid`，打开 `http://127.0.0.1:9573/solid-preview.html`。

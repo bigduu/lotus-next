@@ -1,0 +1,158 @@
+import { Scroll, Text, View, signal, token } from "nsh"
+import { Input } from "nsh/base"
+import { Icon, IconButton } from "./Icons"
+import type { Conversation } from "./conversation"
+import { SessionRow } from "./SessionMenu"
+
+export function Navigation(props: { chat: Conversation; close: () => void; collapse: () => void }) {
+  const c = props.chat,
+    query = signal(""),
+    pinned = signal(false),
+    expanded = signal(true)
+  const sessions = () =>
+    c
+      .list()
+      .filter(
+        (s) =>
+          (!pinned() || s.pinned) && (s.title || "未命名会话").toLowerCase().includes(query().trim().toLowerCase()),
+      )
+  return (
+    <View
+      testID="navigation"
+      class="h-full border-r border-border"
+      style={{ width: 289, backgroundColor: token("sidebar") }}
+    >
+      <View class="h-[52px] flex-row items-center gap-2 px-3.5">
+        <Icon name="brand" size={28} color={token("foreground")} />
+        <Text class="flex-1 text-base font-semibold text-foreground">Bodhi</Text>
+        <IconButton
+          id="refresh-sessions"
+          label="刷新会话"
+          icon="refresh"
+          disabled={!c.base() || c.connecting()}
+          onPress={() => void c.refreshList()}
+        />
+        <IconButton id="collapse" label="收起侧栏" icon="panel" onPress={props.collapse} />
+      </View>
+      <View class="gap-2 px-3">
+        <View
+          testID="details"
+          role="button"
+          focusable
+          accessible
+          accessibilityLabel="会话详情"
+          class="h-8 flex-row items-center gap-2 rounded-lg px-3 hover:bg-accent"
+          onPress={() => {
+            props.close()
+            c.openPanel("session")
+          }}
+        >
+          <Icon name="target" />
+          <Text class="flex-1 text-sm text-foreground">会话详情</Text>
+          <Icon name="more" />
+        </View>
+        <View
+          testID="new-chat"
+          role="button"
+          accessible
+          focusable
+          accessibilityLabel="新建会话"
+          disabled={!c.base() || c.busy() || c.connecting()}
+          class="h-[38px] flex-row items-center gap-2 rounded-2xl border border-border bg-background px-3 shadow-sm hover:bg-accent disabled:opacity-50"
+          onPress={() => {
+            c.select("")
+            props.close()
+          }}
+        >
+          <Icon name="new" color={token("foreground")} />
+          <Text class="flex-1 text-sm font-medium text-foreground">新建会话</Text>
+        </View>
+        <View class="h-9 flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent">
+          <Icon name="search" />
+          <Input
+            testID="search-sessions"
+            accessibilityLabel="搜索会话"
+            value={query()}
+            placeholder="搜索会话"
+            onChange={(e) => query.set(e.value)}
+            class="h-8 min-w-0 flex-1 text-sm text-foreground"
+          />
+          <If when={Boolean(query())}>
+            <IconButton
+              id="clear-search"
+              icon="close"
+              label="清空搜索"
+              onPress={() => {
+                query.set("")
+              }}
+            />
+          </If>
+        </View>
+        <View class="h-9 flex-row items-center gap-1">
+          <View class="h-full flex-1 flex-row rounded-xl bg-secondary p-[3px]">
+            <Each of={[false, true]} key={(v) => String(v)}>
+              {(v) => (
+                <View
+                  role="button"
+                  focusable
+                  accessible
+                  accessibilityLabel={v() ? "置顶" : "最近"}
+                  onPress={() => pinned.set(v())}
+                  accessibilityState={{ selected: v() === pinned() }}
+                  class={
+                    v() === pinned()
+                      ? "flex-1 flex-row items-center justify-center gap-1.5 rounded-[10px] bg-background shadow-sm"
+                      : "flex-1 flex-row items-center justify-center gap-1.5"
+                  }
+                >
+                  <Icon name={v() ? "pin" : "calendar"} size={14} />
+                  <Text class="text-xs text-foreground">{v() ? "置顶" : "最近"}</Text>
+                </View>
+              )}
+            </Each>
+          </View>
+          <IconButton id="toggle-list" label="展开或收起会话" icon="list" onPress={() => expanded.set(!expanded())} />
+        </View>
+      </View>
+      <Scroll class="mt-3.5 min-h-0 flex-1 px-2">
+        <View class="h-6 flex-row items-center px-2" onPress={() => expanded.set(!expanded())}>
+          <Icon name={expanded() ? "down" : "next"} size={12} />
+          <Text class="text-xs text-muted-foreground">{pinned() ? "置顶会话" : "最近会话"}</Text>
+        </View>
+        <If when={expanded()}>
+          <Each of={sessions()} key={(s) => c.base() + "/" + s.id}>
+            {(s) => <SessionRow session={s()} chat={c} close={props.close} />}
+          </Each>
+          <If when={Boolean(query() && !sessions().length)}>
+            <Text class="p-2 text-sm text-muted-foreground">没有匹配的会话</Text>
+          </If>
+          <If when={c.list().length < c.total()}>
+            <View
+              class="h-9 items-center justify-center"
+              role="button"
+              focusable
+              onPress={() => void c.refreshList(true)}
+            >
+              <Text class="text-sm text-muted-foreground">加载更多会话</Text>
+            </View>
+          </If>
+        </If>
+      </Scroll>
+      <View
+        testID="settings"
+        role="button"
+        accessible
+        focusable
+        accessibilityLabel="系统设置"
+        onPress={() => {
+          props.close()
+          c.openPanel("settings")
+        }}
+        class="h-[52px] flex-row items-center gap-2 border-t border-border px-6 hover:bg-accent"
+      >
+        <Icon name="settings" color={token("foreground")} />
+        <Text class="text-sm font-medium text-foreground">系统设置</Text>
+      </View>
+    </View>
+  )
+}

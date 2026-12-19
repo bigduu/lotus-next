@@ -51,6 +51,12 @@ Open **http://127.0.0.1:9563**. On a fresh backend, finish `bamboo init` first; 
 
 The explicit host option keeps this development server on loopback; the repository's unqualified `npm run dev` listens on the network. Vite proxies `/api` and `/v2` to Bamboo on port `9562`. An unavailable backend cannot execute tasks or provide server-backed settings.
 
+### macOS native preview
+
+Use [NSH 0.10.1](https://github.com/longbridge/nsh/releases/tag/v0.10.1) with its matching macOS runtime. From `native/lotus`, run `nsh run --target macos`, choose **设置服务地址** and connect to a local Bamboo server. The Chinese AppKit interface supports text chat, streamed Markdown, session actions, model and permission menus, and appearance settings. It accepts loopback connections to localhost or 127.0.0.1. Tool cards, attachments, project management, switching an existing chat to Ultra, and remote sign-in remain outside this preview.
+
+Run `nsh check`, `nsh test` and `nsh test --target macos` in the same directory. To make a locally signed app use `nsh package --target macos --sign -`. The standalone app requires a separately running Bamboo server. The npm build continues to ship only web assets.
+
 ### Solid 2 component gallery
 
 Run `npm run dev:solid` and open `http://127.0.0.1:9573/solid-preview.html`.

@@ -1,0 +1,225 @@
+import { createRuntimeEndpointSet } from "../../src/runtime/runtimeConfig"
+import {
+  isRecord,
+  messageControlFromFrame,
+  messageEventFromFrame,
+  parseMessageHistory,
+  type MessageChannelEvent,
+  type MessageChannelControl,
+  type ServerFrame,
+} from "./messageProjection"
+import type { OrdinaryEffort, PickerModelRef } from "./modelEffort"
+import { request, sessionURL, type Connection, type PermissionMode } from "./BambooSession"
+
+export interface SessionItem {
+  id: string
+  title: string
+  pinned?: boolean
+  is_running?: boolean
+}
+export interface SendOptions {
+  model?: PickerModelRef
+  effort: OrdinaryEffort
+  ultra: boolean
+  permission: PermissionMode
+}
+export interface TaskItem {
+  id: string
+  description: string
+  status: string
+}
+
+export function backendOrigin(address: string) {
+  const origin = createRuntimeEndpointSet(address).origin
+  if (!["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("请输入本机 Bamboo 的服务地址")
+  return origin
+}
+export async function sessions(base: string, offset = 0): Promise<{ items: SessionItem[]; total: number }> {
+  const response = await request(base + "/api/v1/sessions?kind=root&limit=60&offset=" + offset)
+  const value = await response.json()
+  if (!Array.isArray(value.sessions) || !Number.isSafeInteger(value.total)) throw new Error("无法读取会话列表")
+  return {
+    items: value.sessions.filter((item: SessionItem) => typeof item.id === "string" && item.id),
+    total: value.total,
+  }
+}
+export async function defaults(base: string): Promise<PickerModelRef | undefined> {
+  const value = await (await request(base + "/api/v1/execute/defaults")).json()
+  return typeof value.model === "string" && typeof value.provider === "string"
+    ? { model: value.model, provider: value.provider }
+    : undefined
+}
+export async function history(target: Connection) {
+  const result = await request(sessionURL(target) + "/history?projection=messages")
+  return parseMessageHistory(target.session, await result.json())
+}
+export async function tasks(target: Connection): Promise<TaskItem[]> {
+  const result = await (await request(sessionURL(target) + "/task")).json()
+  if (result.session_id !== target.session || !Array.isArray(result.items)) throw new Error("无法确认会话待办")
+  return result.items.map((item: { id: string; description: string; status: string }) => ({
+    id: item.id,
+    description: item.description,
+    status: item.status,
+  }))
+}
+export async function submit(
+  base: string,
+  session: string | undefined,
+  message: string,
+  id: string,
+  options: SendOptions,
+) {
+  const profile = session
+    ? {}
+    : {
+        model: options.model?.model,
+        provider: options.model?.provider,
+        model_ref: options.model,
+        permission_mode: options.permission,
+        reasoning_effort: options.effort === "auto" ? undefined : options.effort,
+        thinking_mode: options.ultra ? "ultra" : undefined,
+      }
+  const response = await request(base + "/api/v1/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "Idempotency-Key": id },
+    body: JSON.stringify({ session_id: session, message, message_id: id, ...profile }),
+  })
+  const receipt = await response.json()
+  if (
+    typeof receipt.session_id !== "string" ||
+    !receipt.session_id ||
+    (session && receipt.session_id !== session) ||
+    (receipt.message_id != null && (typeof receipt.message_id !== "string" || !receipt.message_id)) ||
+    !["started", "already_running", "completed", "accepted", "queued", "start_failed"].includes(receipt.status)
+  ) {
+    throw new Error("无法确认消息归属")
+  }
+  return {
+    session: receipt.session_id as string,
+    messageId: receipt.message_id as string | undefined,
+    failed: receipt.status === "start_failed",
+    run: typeof receipt.run_id === "string" ? receipt.run_id : null,
+  }
+}
+export async function activeRun(target: Connection): Promise<string | null> {
+  const result = await (await request(target.base + "/api/v1/runs/active")).json()
+  return result.sessions?.find((s: { session_id: string }) => s.session_id === target.session)?.run_id ?? null
+}
+export async function stop(target: Connection, run: string) {
+  const result = await (
+    await request(sessionURL(target) + "/runs/stop", { method: "POST", headers: { "Bamboo-Run-Id": run } })
+  ).json()
+  if (!result.success || result.session_id !== target.session || result.run_id !== run)
+    throw new Error("服务尚未确认停止")
+}
+
+interface StreamHandlers {
+  event(value: MessageChannelEvent): void
+  control(value: MessageChannelControl): void
+  status(ready: boolean, notice: string): void
+  resync(): void
+}
+
+/** One subscription belongs to one selected session. A reconnect starts with a fresh projection snapshot. */
+export function watchMessages(target: Connection, handlers: StreamHandlers): () => void {
+  const channel = "message." + target.session
+  const url = createRuntimeEndpointSet(target.base).v2Stream
+  let socket: WebSocket | undefined,
+    disposed = false,
+    connectedBefore = false,
+    attempts = 0
+  let retry: ReturnType<typeof setTimeout> | undefined, watchdog: ReturnType<typeof setTimeout> | undefined
+  let heartbeat: ReturnType<typeof setInterval> | undefined
+  const arm = (ws: WebSocket, delay: number) => {
+    clearTimeout(watchdog)
+    watchdog = setTimeout(() => {
+      if (socket === ws) ws.close()
+    }, delay)
+  }
+  const reconnect = () => {
+    if (disposed) return
+    handlers.status(false, "实时连接中断，正在重连")
+    retry = setTimeout(connect, Math.min(8000, 400 * 2 ** Math.min(attempts++, 5)))
+  }
+  function connect() {
+    let ws: WebSocket
+    try {
+      ws = new WebSocket(url)
+    } catch {
+      reconnect()
+      return
+    }
+    socket = ws
+    let welcomed = false,
+      ready = false
+    arm(ws, 8000)
+    ws.onopen = () => {
+      if (socket === ws) ws.send(JSON.stringify({ type: "hello" }))
+    }
+    ws.onmessage = ({ data }) => {
+      if (disposed || socket !== ws || typeof data !== "string") return
+      let frame: ServerFrame
+      try {
+        const raw = JSON.parse(data)
+        if (!isRecord(raw)) return
+        frame = raw
+      } catch {
+        return
+      }
+      if (!welcomed) {
+        if (frame.type !== "welcome" || Object.keys(frame).length !== 1) return
+        welcomed = true
+        ws.send(JSON.stringify({ type: "subscribe", ch: channel }))
+        return
+      }
+      if (frame.ch !== channel) {
+        if (ready && (frame.control?.type === "keepalive" || frame.type === "pong")) arm(ws, 45000)
+        return
+      }
+      const event = messageEventFromFrame(frame)
+      if (event) {
+        if (!ready && event.type !== "snapshot") return
+        handlers.event(event)
+        if (!ready) {
+          ready = true
+          attempts = 0
+          heartbeat = setInterval(() => {
+            if (socket === ws) ws.send(JSON.stringify({ type: "ping" }))
+          }, 15000)
+          handlers.status(true, "")
+          if (connectedBefore) handlers.resync()
+          connectedBefore = true
+        }
+        arm(ws, 45000)
+      } else {
+        const control = messageControlFromFrame(frame)
+        if (ready && control) {
+          handlers.control(control)
+          if (control.type === "gap") ws.close()
+          else arm(ws, 45000)
+        }
+      }
+    }
+    ws.onerror = () => {
+      if (socket === ws) ws.close()
+    }
+    ws.onclose = () => {
+      if (socket === ws && !disposed) {
+        clearTimeout(watchdog)
+        clearInterval(heartbeat)
+        socket = undefined
+        reconnect()
+      }
+    }
+  }
+  connect()
+  return () => {
+    disposed = true
+    clearTimeout(retry)
+    clearTimeout(watchdog)
+    clearInterval(heartbeat)
+    const old = socket
+    socket = undefined
+    old?.close()
+  }
+}
