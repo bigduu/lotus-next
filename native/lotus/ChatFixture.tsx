@@ -33,6 +33,30 @@ function Fixture() {
       >
         <Text>{c.workReference()?.title || "未引用工单"}</Text>
       </View>
+      <View
+        testID="leave-session"
+        onPress={() => {
+          c.select("")
+          void c.refreshList()
+        }}
+      >
+        <Text>{c.selected() ? "退出会话" : c.list()[0]?.title}</Text>
+      </View>
+      <View testID="return-session" onPress={() => c.select("one")}>
+        <Text>返回会话</Text>
+      </View>
+      <View
+        testID="begin-reload"
+        onPress={() => {
+          c.busy.set(true)
+          c.reloadSession(c.selected())
+        }}
+      >
+        <Text>标题更新中</Text>
+      </View>
+      <View testID="end-reload" onPress={() => c.busy.set(false)}>
+        <Text>列表已更新</Text>
+      </View>
       <View testID="pin-session" onPress={() => void c.pin(c.selected(), true)}>
         <Text>置顶会话</Text>
       </View>

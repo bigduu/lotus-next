@@ -259,3 +259,62 @@ for (const action of ["reload-session", "restore", "pin-session", "change-model"
     await app.press("id:submit-work")
     expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
   })
+
+test("pin cannot promote a replacement over a restored work draft after the first read fails", async () => {
+  let replaced = false
+  let failNext = false
+  const network = routes()
+  const actor = () => ({
+    ...session,
+    title: replaced ? "New actor" : "Old actor",
+    root_mode_birth_token: (replaced ? "ab" : "cd").repeat(32),
+    root_mode_transition_epoch: 0,
+    created_at: replaced ? "2026-12-20T03:00:00Z" : created_at,
+  })
+  network[base + "/api/v1/sessions?kind=root&limit=60&offset=0"] = () => ({ body: { sessions: [actor()], total: 1 } })
+  network[endpoint] = () => {
+    if (failNext) {
+      failNext = false
+      return { status: 503 }
+    }
+    return { headers: { etag: '"5"' }, body: { session: actor() } }
+  }
+  network["PATCH " + endpoint] = { body: {} }
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network,
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+  })
+  await app.waitFor("text:Old actor")
+  await app.press("id:reference-work")
+  await app.waitFor("text:核对工单")
+  replaced = true
+  await app.press("id:leave-session")
+  await app.waitFor("text:New actor")
+  failNext = true
+  await app.press("id:return-session")
+  await app.waitFor("text:Bamboo 返回 HTTP 503")
+  await app.press("id:pin-session")
+  await app.waitFor("text:New actor")
+  expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
+  await app.waitFor("text:旧稿已隔离")
+  await app.waitFor("text:未引用工单")
+  await app.press("id:submit-work")
+  expect(app.requests().filter((r) => r.method === "POST")).toEqual([])
+})
+
+test("reloading the selected row keeps the calling menu busy through its list refresh", async () => {
+  const app = await open("./ChatFixture.tsx", {
+    platform: "macos",
+    network: routes(),
+    storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
+  })
+  await app.waitFor("text:初始标题")
+  await app.press("id:begin-reload")
+  await app.waitFor("text:初始标题")
+  expect(app.shows("text:进行中")).toBe(true)
+  await app.press("id:pin-session")
+  expect(app.requests().some((req) => req.method === "PATCH")).toBe(false)
+  await app.press("id:end-reload")
+  await app.waitFor("text:发送工单回复")
+})

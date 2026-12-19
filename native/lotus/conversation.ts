@@ -172,9 +172,13 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const localRecovery = signal(false)
   const dock = createDock(base, selected, inspectorTab, panel, auxiliary, localRecovery, () => void refreshTasks())
   const connecting = signal(false),
-    busy = signal(false),
+    sessionBusy = signal(false),
+    actionBusy = signal(false),
     loading = signal(false),
     online = signal(false)
+  // Menu, batch and maintenance operations may intentionally reload a session.
+  // Only the operation that owns their lock can end it, even after enter().
+  const busy = Object.assign(() => sessionBusy() || actionBusy(), { set: actionBusy.set })
   const running = signal(false),
     runId = signal<string | null>(null)
   const monitoredCommand = computed(() => (running() ? null : commandWait(info(), rows())))
@@ -208,6 +212,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const localText = () => quickDraft() || info()?.localText === true || (isLocalTextChatId(selected()) && !info())
   const draftKey = (sid = selected()) =>
     base() + "\0" + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
+  const observedLifetime = (sid: string) =>
+    (sid === selected() ? activeLifetime : undefined) ?? drafts.get(draftKey(sid))
   const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
   const recovery = composerRecovery({
     enabled: localRecovery,
@@ -353,7 +359,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     try {
       const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
-      const previous = activeLifetime ?? drafts.get(draftKey())
+      const previous = observedLifetime(ref.session)
       if (previous && !matchesLifetime(previous, value)) {
         // A recycled ID must not inherit a reply, pending command, stream, attachment or send token.
         // Preserve the old text outside the active composer until explicitly copied or dismissed.
@@ -491,7 +497,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     activeLifetime = undefined
     batch(() => {
       // Invalidate the previous generation's admission and release its busy state together.
-      busy.set(false)
+      sessionBusy.set(false)
       searchJump.set(null)
       browserRequest.set(null)
       workFocus.set("")
@@ -927,7 +933,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
           notice.set("等待会话空闲后重试")
           return
         }
-        busy.set(true)
+        sessionBusy.set(true)
         const sid = selected(),
           g = generation
         try {
@@ -940,7 +946,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         } catch (error) {
           if (valid(g)) notice.set(messageOf(error))
         } finally {
-          if (valid(g)) busy.set(false)
+          if (valid(g)) sessionBusy.set(false)
         }
         return
       }
@@ -989,7 +995,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     })
     const sendingGeneration = generation
     recovery.submit()
-    busy.set(true)
+    sessionBusy.set(true)
     notice.set("")
     try {
       const receipt = await api.submit(base(), oldSid || undefined, text, id, options)
@@ -1022,7 +1028,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         notice.set(messageOf(e))
       }
     } finally {
-      if (valid(sendingGeneration)) busy.set(false)
+      if (valid(sendingGeneration)) sessionBusy.set(false)
     }
   }
   async function stopBackgroundCommand() {
@@ -1031,7 +1037,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       seen = info(),
       handle = monitoredCommand()?.execSessionId
     if (!ref.session || !seen || !handle || !canCancelWait()) return
-    busy.set(true)
+    sessionBusy.set(true)
     try {
       const latest = await readConfirmedSession(ref)
       if (!valid(g)) return
@@ -1067,7 +1073,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       if (valid(g)) notice.set(messageOf(e))
     } finally {
       if (valid(g)) {
-        busy.set(false)
+        sessionBusy.set(false)
         refreshCurrent()
       }
     }
@@ -1076,7 +1082,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     const g = generation,
       ref = target()
     if (busy() || connecting() || !selected() || !running() || (localText() && !loopback(base()))) return
-    busy.set(true)
+    sessionBusy.set(true)
     try {
       const id = runId() ?? (localText() ? null : await api.activeRun(ref))
       if (!id) throw new Error("没有可确认的活动运行")
@@ -1089,7 +1095,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     } catch (e) {
       if (valid(g)) notice.set(messageOf(e))
     } finally {
-      if (valid(g)) busy.set(false)
+      if (valid(g)) sessionBusy.set(false)
     }
   }
   async function save(edit: SessionEdit) {
@@ -1097,7 +1103,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       g = generation,
       ref = target()
     if (!seen?.editable || busy() || running() || connecting()) return false
-    busy.set(true)
+    sessionBusy.set(true)
     notice.set("")
     try {
       const result = await saveSession(
@@ -1122,7 +1128,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         await refreshInfo(g)
       }
     } finally {
-      if (valid(g)) busy.set(false)
+      if (valid(g)) sessionBusy.set(false)
     }
     return false
   }
@@ -1137,11 +1143,11 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   async function sidebar(sid: string, edit: SidebarEdit) {
     const g = generation
     if (busy() || connecting() || !base() || !list().some((s) => s.id === sid)) return false
-    busy.set(true)
+    sessionBusy.set(true)
     notice.set("")
     try {
       const listed = list().find((item) => item.id === sid)
-      const seen = sid === selected() ? activeLifetime : drafts.get(draftKey(sid))
+      const seen = observedLifetime(sid)
       const fresh = await editSidebar(
         { base: base(), session: sid },
         edit,
@@ -1150,9 +1156,15 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       )
       if (!valid(g)) return false
       if (sid === selected()) {
-        ++infoRead
-        activeLifetime = { birth: fresh.birth, created: fresh.created }
-        info.set(fresh)
+        if (info() && activeLifetime) {
+          ++infoRead
+          activeLifetime = { birth: fresh.birth, created: fresh.created }
+          info.set(fresh)
+        } else {
+          // A sidebar receipt cannot validate a restored draft or replace a pending mode recovery.
+          await refreshInfo(g)
+          if (!valid(g)) return false
+        }
       }
       list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...edit } : s)))
       if (peer()?.selected() === sid) peer()?.refreshCurrent()
@@ -1166,7 +1178,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       }
       return false
     } finally {
-      if (valid(g)) busy.set(false)
+      if (valid(g)) sessionBusy.set(false)
     }
   }
   const rename = (sid: string, title: string) =>
@@ -1187,7 +1199,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       if ((effort === "ultra") !== (seen.mode === "ultra")) {
         const ref = target(),
           g = generation
-        busy.set(true)
+        sessionBusy.set(true)
         notice.set("")
         try {
           ++infoRead
@@ -1204,7 +1216,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
           }
           return
         } finally {
-          if (valid(g)) busy.set(false)
+          if (valid(g)) sessionBusy.set(false)
         }
       }
       if (effort !== "ultra" && seen.effort !== effort) await save({ effort })
