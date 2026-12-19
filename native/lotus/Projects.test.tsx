@@ -644,3 +644,87 @@ test("Sprint list rejects another commit even from the same project", async () =
   await app.waitFor("id:sprint-error")
   expect(app.count("id:sprint-create")).toBe(0)
 })
+const gitRoutes = {
+  [item + "/worktrees"]: {
+    body: { project_id: "p1", default_root: null, repositories: [{ path: "/repo", worktrees: [] }] },
+  },
+  ["POST " + base + "worktrees/validate-root"]: { body: { path: "/private/tmp/trees" } },
+}
+test("worktree creation uses the reviewed host path and disables replay if Git may have succeeded", async () => {
+  const app = await start({ ...gitRoutes, ["POST " + item + "/worktrees"]: { status: 500 } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-trees")
+  await app.waitFor("id:tree-create")
+  await app.press("id:tree-create")
+  await app.type("id:project-name", "native")
+  await app.type("id:tree-branch", "feature/native")
+  await app.type("id:project-path", "/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:根目录 · /private/tmp/trees")
+  expect(app.requests().filter((r) => r.url === item + "/worktrees" && r.method === "POST").length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("text:未确认工作树创建结果，请关闭窗口并刷新工作树列表，检查目录和分支。")
+  expect(app.enabled("id:confirm")).toBe(false)
+  const writes = app.requests().filter((r) => r.url === item + "/worktrees" && r.method === "POST")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({
+    repository: "/repo",
+    root: "/private/tmp/trees",
+    name: "native",
+    branch: "feature/native",
+  })
+})
+test("project worktree preferences confirm the normalized host path and do not overwrite the global default", async () => {
+  const path = base + "worktrees/preferences"
+  const app = await start({
+    ...gitRoutes,
+    [path]: { body: { default_root: "/global" } },
+    ["PUT " + path]: { body: { default_root: "/global", project_roots: { p1: "/private/tmp/trees" } } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-trees")
+  await app.waitFor("id:tree-settings")
+  await app.press("id:tree-settings")
+  await app.waitFor("id:tree-root")
+  await app.type("id:tree-root", "/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:新目录 · /private/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:工作树设置已保存")
+  const writes = app.requests().filter((r) => r.method === "PUT")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ project_id: "p1", root: "/private/tmp/trees" })
+})
+test("stale project root preferences do not overwrite another editor", async () => {
+  let reads = 0
+  const app = await start({
+    ...gitRoutes,
+    [base + "worktrees/preferences"]: () => ({ body: reads++ === 0 ? {} : { project_roots: { p1: "/other" } } }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-trees")
+  await app.waitFor("id:tree-settings")
+  await app.press("id:tree-settings")
+  await app.waitFor("id:tree-root")
+  await app.type("id:tree-root", "/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("text:新目录 · /private/tmp/trees")
+  await app.press("id:confirm")
+  await app.waitFor("id:tree-settings-error")
+  expect(app.requests().some((r) => r.method === "PUT")).toBe(false)
+})
+test("new chat worktree preference saves only the project flag", async () => {
+  const app = await start({
+    [item]: { body: { ...initial, new_chat_worktree: false } },
+    ["PATCH " + item]: { body: { ...initial, new_chat_worktree: true, revision: 4 } },
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-edit")
+  await app.press("id:project-chat-default")
+  await app.press("role:option[独立 Git 工作树]")
+  await app.press("id:confirm")
+  await app.waitFor("text:项目已更新")
+  const writes = app.requests().filter((r) => r.method === "PATCH")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ new_chat_worktree: true })
+})

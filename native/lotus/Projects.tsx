@@ -1,3 +1,4 @@
+import { ProjectRoots } from "./ProjectRoots"
 import { Scroll, Text, View, signal, computed, cleanup, untracked, windowSize } from "nsh"
 import { Input } from "nsh/base"
 import { Icon, IconButton } from "./Icons"
@@ -624,6 +625,13 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                     <View class="flex-row flex-wrap items-center gap-2">
                       <Text class="flex-1 text-base font-medium text-foreground">Git 工作树</Text>
                       <If when={active()}>
+                        <ProjectRoots
+                          api={api}
+                          project={project()!}
+                          disabled={sessionBusy()}
+                          validation={c.features().includes("worktree_root_validation")}
+                          updated={() => void refresh(id(), "工作树设置已保存")}
+                        />
                         <Button
                           id="tree-create"
                           label="创建工作树"
@@ -631,10 +639,18 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
                           disabled={
                             sessionBusy() || !inventory()?.repositories.some((r) => !r.error && hostPath(r.path))
                           }
-                          onPress={() => dialog.set({ type: "tree", project: project()!, inventory: inventory()! })}
+                          onPress={() =>
+                            dialog.set({
+                              type: "tree",
+                              validation: c.features().includes("worktree_root_validation"),
+                              project: project()!,
+                              inventory: inventory()!,
+                            })
+                          }
                         />
                       </If>
                     </View>
+                    <Text class={muted}>{"默认根目录 · " + (inventory()?.default_root || "未设置")}</Text>
                     <If when={!inventoryRows().length}>
                       <Text class={muted}>没有可用的工作树</Text>
                     </If>

@@ -13,7 +13,7 @@ function Fixture() {
     workspacePath: path,
     selected,
     list: () => [],
-    features: () => ["work_session_binding"],
+    features: () => ["work_session_binding", "worktree_root_validation"],
     connecting: () => false,
     busy: () => false,
     select: selected.set,

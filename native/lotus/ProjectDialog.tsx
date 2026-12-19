@@ -1,3 +1,4 @@
+import { checkRoot } from "./ProjectRoots"
 import { Scroll, Text, View, signal } from "nsh"
 import { Input } from "nsh/base"
 import { SelectField } from "./SelectField"
@@ -14,7 +15,13 @@ import {
 import type { BrowseFolderResponse } from "../../src/services/workspace/types"
 
 type Action = "create" | "edit" | "archive" | "unarchive" | "bind" | "unbind" | "workspace" | "tree" | "chat"
-export type ProjectPrompt = { type: Action; project?: ProjectManifest; path?: string; inventory?: Inventory }
+export type ProjectPrompt = {
+  type: Action
+  project?: ProjectManifest
+  path?: string
+  inventory?: Inventory
+  validation?: boolean
+}
 const titles = {
   create: "新建项目",
   edit: "编辑项目",
@@ -49,6 +56,9 @@ export function ProjectDialog(props: {
   const path = signal(
     type === "edit" ? p?.project_path || "" : type === "tree" ? inventory?.default_root || "" : target || "",
   )
+  const treeMode = signal(p?.new_chat_worktree ? "tree" : "root"),
+    preview = signal(""),
+    submitted = signal(false)
   const branch = signal(""),
     error = signal(""),
     busy = signal(false),
@@ -56,6 +66,7 @@ export function ProjectDialog(props: {
   const chooser = () => folder() !== null
   const complete = () =>
     !busy() &&
+    !submitted() &&
     (!needsPath || hostPath(path().trim())) &&
     (!changesName || !!name().trim()) &&
     (type !== "tree" ||
@@ -68,6 +79,7 @@ export function ProjectDialog(props: {
       path().trim() !== p?.project_path ||
       name().trim() !== p?.name ||
       section().trim() !== (p?.section ?? "") ||
+      (treeMode() === "tree") !== (p?.new_chat_worktree === true) ||
       notes() !== (p?.description ?? ""))
   async function browse(where?: string) {
     if (busy()) return
@@ -109,7 +121,14 @@ export function ProjectDialog(props: {
         return
       }
       if (type === "tree") {
-        props.created(await props.client.createTree(p!, repo(), destination, title, branch().trim()))
+        if (!preview()) {
+          preview.set(await checkRoot(props.client, destination, !!props.prompt.validation))
+          return
+        }
+        const latest = await props.client.inventory(p!.id)
+        if (!latest.repositories.some((r) => r.path === repo() && !r.error)) throw Error("conflict")
+        submitted.set(true)
+        props.created(await props.client.createTree(p!, repo(), preview(), title, branch().trim()))
         return
       }
       let action: ProjectEvent
@@ -119,6 +138,9 @@ export function ProjectDialog(props: {
           type,
           project: p!,
           changes: {
+            ...((treeMode() === "tree") !== (p!.new_chat_worktree === true)
+              ? { new_chat_worktree: treeMode() === "tree" }
+              : {}),
             ...(title !== p!.name ? { name: title } : {}),
             ...(destination !== p!.project_path ? { project_path: destination } : {}),
             ...(notes() !== (p!.description ?? "") ? { description: notes().trim() || null } : {}),
@@ -131,7 +153,9 @@ export function ProjectDialog(props: {
       props.updated(await props.client.mutate(action))
     } catch (e) {
       error.set(
-        type === "tree" ? "未确认工作树创建结果，请刷新库存，检查目录和分支。" : projectError(e, type !== "workspace"),
+        submitted()
+          ? "未确认工作树创建结果，请关闭窗口并刷新工作树列表，检查目录和分支。"
+          : projectError(e, type !== "workspace" && type !== "tree"),
       )
     } finally {
       busy.set(false)
@@ -142,7 +166,7 @@ export function ProjectDialog(props: {
       compact
       width={496}
       title={chooser() ? "选择主机目录" : titles[type]}
-      danger={type === "archive" || type === "unbind"}
+      danger={!!preview() || type === "archive" || type === "unbind"}
       cancel={close}
       confirm={() => void perform()}
       disabled={busy() || (!chooser() && !complete())}
@@ -151,11 +175,13 @@ export function ProjectDialog(props: {
           ? "请稍候…"
           : chooser()
             ? "使用此目录"
-            : type === "edit"
-              ? "保存"
-              : type === "workspace" || type === "chat"
-                ? "新建会话"
-                : titles[type]
+            : type === "tree" && !preview()
+              ? "检查工作树"
+              : type === "edit"
+                ? "保存"
+                : type === "workspace" || type === "chat"
+                  ? "新建会话"
+                  : titles[type]
       }
     >
       <Scroll class="min-h-0 shrink">
@@ -179,68 +205,97 @@ export function ProjectDialog(props: {
                     <Text class="text-xs text-muted-foreground">{target}</Text>
                   </If>
                 </If>
-                <If when={type === "tree"}>
-                  <Text class="text-xs text-muted-foreground">源仓库</Text>
-                  <SelectField
-                    id="tree-source"
-                    label="源仓库"
-                    value={repo()}
-                    onChange={repo.set}
-                    options={repos}
-                    disabled={busy()}
-                    searchable
+                <If when={!!preview()}>
+                  <Text class="text-sm text-foreground">将在以下仓库创建新分支和独立 Git 工作树。</Text>
+                  <Text class="text-sm text-muted-foreground">{"源仓库 · " + repo()}</Text>
+                  <Text class="text-sm text-muted-foreground">{"分支 · " + branch().trim()}</Text>
+                  <Text class="text-sm text-muted-foreground">{"根目录 · " + preview()}</Text>
+                  <Text class="text-sm text-muted-foreground">{"工作树名称 · " + name().trim()}</Text>
+                  <Button
+                    id="tree-return"
+                    label="返回修改"
+                    disabled={busy() || submitted()}
+                    onPress={() => preview.set("")}
                   />
                 </If>
-                <If when={changesName || type === "bind" || type === "tree"}>
-                  <Text class="text-xs text-muted-foreground">
-                    {type === "bind" ? "工作区标签（可选）" : type === "tree" ? "工作树名称" : "项目名称"}
-                  </Text>
-                  <Input
-                    testID="project-name"
-                    accessibilityLabel="名称"
-                    placeholder={type === "tree" ? "feature-name" : "名称"}
-                    value={name()}
-                    readonly={busy()}
-                    class={settingsField}
-                    onChange={(e) => name.set(e.value)}
-                  />
-                </If>
-                <If when={type === "tree"}>
-                  <Input
-                    testID="tree-branch"
-                    accessibilityLabel="分支"
-                    placeholder="新分支"
-                    value={branch()}
-                    readonly={busy()}
-                    class={settingsField}
-                    onChange={(e) => branch.set(e.value)}
-                  />
-                </If>
-                <If when={needsPath}>
-                  <Text class="text-xs text-muted-foreground">
-                    {type === "tree" ? "工作树根目录" : "Bamboo 主机上的绝对路径"}
-                  </Text>
-                  <View class="flex-row items-center gap-2">
-                    <View class="min-w-0 flex-1">
-                      <Input
-                        testID="project-path"
-                        accessibilityLabel="目录路径"
-                        placeholder="/Users/you/project"
-                        value={path()}
-                        readonly={busy()}
-                        class={settingsField}
-                        onChange={(e) => path.set(e.value)}
+                <If when={!preview()}>
+                  <If when={type === "tree"}>
+                    <Text class="text-xs text-muted-foreground">源仓库</Text>
+                    <SelectField
+                      id="tree-source"
+                      label="源仓库"
+                      value={repo()}
+                      onChange={repo.set}
+                      options={repos}
+                      disabled={busy()}
+                      searchable
+                    />
+                  </If>
+                  <If when={changesName || type === "bind" || type === "tree"}>
+                    <Text class="text-xs text-muted-foreground">
+                      {type === "bind" ? "工作区标签（可选）" : type === "tree" ? "工作树名称" : "项目名称"}
+                    </Text>
+                    <Input
+                      testID="project-name"
+                      accessibilityLabel="名称"
+                      placeholder={type === "tree" ? "feature-name" : "名称"}
+                      value={name()}
+                      readonly={busy()}
+                      class={settingsField}
+                      onChange={(e) => name.set(e.value)}
+                    />
+                  </If>
+                  <If when={type === "tree"}>
+                    <Input
+                      testID="tree-branch"
+                      accessibilityLabel="分支"
+                      placeholder="新分支"
+                      value={branch()}
+                      readonly={busy()}
+                      class={settingsField}
+                      onChange={(e) => branch.set(e.value)}
+                    />
+                  </If>
+                  <If when={needsPath}>
+                    <Text class="text-xs text-muted-foreground">
+                      {type === "tree" ? "工作树根目录" : "Bamboo 主机上的绝对路径"}
+                    </Text>
+                    <View class="flex-row items-center gap-2">
+                      <View class="min-w-0 flex-1">
+                        <Input
+                          testID="project-path"
+                          accessibilityLabel="目录路径"
+                          placeholder="/Users/you/project"
+                          value={path()}
+                          readonly={busy()}
+                          class={settingsField}
+                          onChange={(e) => path.set(e.value)}
+                        />
+                      </View>
+                      <Button
+                        id="browse-folder"
+                        label="浏览"
+                        onPress={() => void browse(hostPath(path().trim()) ? path().trim() : undefined)}
+                        disabled={busy()}
                       />
                     </View>
-                    <Button
-                      id="browse-folder"
-                      label="浏览"
-                      onPress={() => void browse(hostPath(path().trim()) ? path().trim() : undefined)}
-                      disabled={busy()}
-                    />
-                  </View>
+                  </If>
                 </If>
                 <If when={type === "edit"}>
+                  <If when={typeof p?.new_chat_worktree === "boolean"}>
+                    <Text class="text-xs text-muted-foreground">新会话默认工作区</Text>
+                    <SelectField
+                      id="project-chat-default"
+                      label="新会话默认工作区"
+                      value={treeMode()}
+                      options={[
+                        { value: "root", label: "项目主目录" },
+                        { value: "tree", label: "独立 Git 工作树" },
+                      ]}
+                      disabled={busy()}
+                      onChange={treeMode.set}
+                    />
+                  </If>
                   <Input
                     testID="project-section"
                     accessibilityLabel="分组"
