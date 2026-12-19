@@ -3,6 +3,19 @@ import { test, open, expect, type OpenOptions } from "nsh/test"
 const base = "http://127.0.0.1:19321/api/v1/bamboo/"
 const env = base + "env-vars"
 const providerPath = base + "settings/provider-instances"
+const health = base + "config/live-health"
+function versions(providers = 1, credentials = 3) {
+  return {
+    body: {
+      application: {
+        sections: {
+          providers: { revision: providers, status: "healthy" },
+          credentials: { revision: credentials, status: "healthy" },
+        },
+      },
+    },
+  }
+}
 const sharing = base + "config/share/"
 const exporting = "POST " + sharing + "export",
   previewing = "POST " + sharing + "preview"
@@ -85,6 +98,7 @@ async function start(network: Network = {}, width = 896) {
     clipboard: untouched,
     network: {
       [providerPath]: { body: instances },
+      [health]: versions(),
       [env]: { body: { revision: 2, entries } },
       [exporting]: { body: { share_string } },
       [previewing]: { body: { ...meta, preview: content } },
@@ -218,6 +232,57 @@ test("changed provider metadata blocks export before sending a passphrase", asyn
       body: reads++ ? { ...instances, instances: [{ ...instance, label: "changed" }] } : instances,
     }),
   })
+  await sensitive(app)
+  await app.waitFor("id:export-error")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  expect(app.clipboard()).toBe(untouched)
+})
+test("a changed path on the same origin blocks even an unprotected URL share", async () => {
+  let reads = 0
+  const app = await start({
+    [providerPath]: () => ({
+      body: reads++
+        ? {
+            ...instances,
+            instances: [
+              { ...instance, config: { ...instance.config, base_url: origin + "/must-not-render-token" } },
+              instances.instances[1],
+            ],
+          }
+        : instances,
+    }),
+  })
+  await app.press("id:runtime-provider:main")
+  await app.press("id:runtime-copy")
+  await app.press("id:export-address-main")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:export-error")
+  expect(reads).toBe(2)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  expect(app.clipboard()).toBe(untouched)
+  privateScreen(app)
+})
+for (const section of ["providers", "credentials"] as const)
+  for (const when of ["before", "after"]) {
+    test(section + " revision is checked " + when + " export", async () => {
+      let reads = 0
+      const app = await start({
+        [health]: () =>
+          when === "before" && reads++ ? (section === "providers" ? versions(2) : versions(1, 4)) : versions(),
+        [previewing]: {
+          body: { ...meta, expected_revisions: { ...meta.expected_revisions, [section]: 4 }, preview: content },
+        },
+      })
+      await sensitive(app)
+      await app.waitFor("id:export-error")
+      expect(app.requests().filter((r) => r.method === "POST").length).toBe(when === "before" ? 0 : 2)
+      expect(app.clipboard()).toBe(untouched)
+      privateScreen(app)
+    })
+  }
+test("missing provider revisions block sensitive export", async () => {
+  const app = await start({ [health]: { status: 403 } })
   await sensitive(app)
   await app.waitFor("id:export-error")
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)

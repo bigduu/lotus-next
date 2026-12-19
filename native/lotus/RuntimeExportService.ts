@@ -10,9 +10,13 @@ import { purposes, safeEndpoint } from "./ProviderAPI"
 
 type Route = { name: string; provider: string; model: string }
 type Env = { name: string; secret: boolean; has_value: boolean }
-type Provider = { id: string; label: string; type: string; origin?: string; configured: boolean }
+// The path may itself be sensitive. Compare it in memory, never in a row or JSON payload.
+const endpoint = Symbol("provider-endpoint")
+type Provider = { id: string; label: string; type: string; origin?: string; configured: boolean; [endpoint]?: string }
+type Versions = { providers?: number; credentials?: number }
 export interface Inventory {
   envRevision: number
+  versions: Versions
   providers: Provider[]
   env: Env[]
   scenarios: (Route & { name: ProviderDefaultModelRefKey })[]
@@ -21,16 +25,22 @@ export interface Inventory {
 function check(value: unknown): asserts value {
   if (!value) throw Error("配置分享核对失败")
 }
-export function readInventory(raw: unknown, env: { revision: number; entries: Env[] }): Inventory {
+export function readInventory(
+  raw: unknown,
+  env: { revision: number; entries: Env[] },
+  versions: Versions = {},
+): Inventory {
   const snapshot = parseProviderInstancesConfig(raw)
   const providers = snapshot.instances.map(({ id, label, type, config }) => {
-    const url = config.base_url
+    const raw = config.base_url
+    const url = typeof raw === "string" && safeEndpoint(raw) ? raw : undefined
     return {
       id,
       label,
       type,
       configured: config.api_key_configured === true,
-      origin: typeof url === "string" && safeEndpoint(url) ? new URL(url).origin : undefined,
+      origin: url ? new URL(url).origin : undefined,
+      [endpoint]: url,
     }
   })
   const ids = new Map(snapshot.instances.map((instance) => [instance.id, instance]))
@@ -68,7 +78,7 @@ export function readInventory(raw: unknown, env: { revision: number; entries: En
     names.add(name.toUpperCase())
     return { name, secret, has_value }
   })
-  return { providers, scenarios, subagent_models, env: entries, envRevision: env.revision }
+  return { versions, providers, scenarios, subagent_models, env: entries, envRevision: env.revision }
 }
 export function inventoryRows(inventory: Inventory) {
   return [
@@ -121,6 +131,7 @@ export function toggleItem(inventory: Inventory, picked: string[], id: string, w
 export function selectedInventory(data: Inventory, picked: string[]): Inventory {
   const chosen = {
     envRevision: data.envRevision,
+    versions: data.versions,
     providers: data.providers.filter((p) => picked.includes("provider:" + p.id)),
     env: data.env.filter((e) => picked.includes("env:" + e.name)),
     scenarios: data.scenarios.filter((e) => picked.includes("scenario:" + e.name)),
@@ -151,12 +162,35 @@ export function exportSelection(
   return selection
 }
 type Call = <T>(path: string, method?: string, body?: unknown) => Promise<T>
+async function providerVersions(call: Call): Promise<Versions> {
+  type Section = { revision?: number; status?: string }
+  const current = (section?: Section) =>
+    section?.status === "healthy" &&
+    typeof section.revision === "number" &&
+    Number.isSafeInteger(section.revision) &&
+    section.revision >= 0
+      ? section.revision
+      : undefined
+  try {
+    const health = await call<{ application?: { sections?: { providers?: Section; credentials?: Section } } }>(
+      "bamboo/config/live-health",
+    )
+    const sections = health?.application?.sections
+    return { providers: current(sections?.providers), credentials: current(sections?.credentials) }
+  } catch {
+    // A names-only share does not need access to section versions.
+    return {}
+  }
+}
 export async function loadInventory(call: Call) {
+  // Read this first. A change while the inventory is loading must also
+  // invalidate a later export, even when the preview only returns origins.
+  const versions = await providerVersions(call)
   const [providers, env] = await Promise.all([
     call("bamboo/settings/provider-instances"),
     call<{ revision: number; entries: Env[] }>("bamboo/env-vars"),
   ])
-  return readInventory(providers, env)
+  return readInventory(providers, env, versions)
 }
 export type ExportOptions = { addresses: string[]; keys: string[]; values: string[]; passphrase?: string }
 export async function exportShare(call: Call, items: Inventory, options: ExportOptions) {
@@ -167,6 +201,16 @@ export async function exportShare(call: Call, items: Inventory, options: ExportO
   const selection = exportSelection(items, addresses, keys, values)
   const selected = inventoryRows(items).map((r) => r.id)
   const current = selectedInventory(await loadInventory(call), selected)
+  function checkVersions(other: Versions) {
+    if (addresses.length || keys.length)
+      check(items.versions.providers !== undefined && items.versions.providers === other.providers)
+    if (keys.length) check(items.versions.credentials !== undefined && items.versions.credentials === other.credentials)
+  }
+  checkVersions(current.versions)
+  for (const id of addresses) {
+    const url = items.providers.find((p) => p.id === id)?.[endpoint]
+    check(url && current.providers.find((p) => p.id === id)?.[endpoint] === url)
+  }
   // Env values are never retained locally. Bind their selection to the Env section
   // revision on both sides of the export. Names alone need no value revision.
   check(!values.length || items.envRevision === current.envRevision)
@@ -183,6 +227,7 @@ export async function exportShare(call: Call, items: Inventory, options: ExportO
   const input = { share_string, ...auth }
   validateInput(input)
   const { preview, expected_revisions } = validatePreview(await call(path + "preview", "POST", input))
+  checkVersions(expected_revisions)
   check(!values.length || expected_revisions.env === items.envRevision)
   check(preview.contains_secrets === sensitive)
   function match<T, U>(
