@@ -120,14 +120,33 @@ test("share export excludes all credentials, endpoints and values", async () => 
   const app = await openTab("config-share", {
     [env]: { body: { revision: 3, entries } },
     [base + "bamboo/settings/provider-instances"]: {
-      body: { instances: [{ id: "demo", label: "Sample", type: "openai", config: { api_key: "never-render" } }] },
+      body: {
+        instances: [
+          { id: "demo", label: "Sample", type: "openai", enabled: true, config: { api_key: "never-render" } },
+        ],
+      },
     },
     ["POST " + base + "bamboo/config/share/preview"]: {
       body: {
+        preview_token: "opaque",
+        expected_revisions: { providers: 1, env: 3, credentials: 1 },
+        apply_blocked: false,
         preview: {
           contains_secrets: false,
-          providers: [{ id: "demo", conflict: true, has_api_key: false, has_base_url: false }],
-          env: [{ name: "APP_TOKEN", has_value: false, conflict: true }],
+          providers: [
+            {
+              id: "demo",
+              provider_type: "openai",
+              label: "Sample",
+              conflict: true,
+              has_api_key: false,
+              has_base_url: false,
+              replace_allowed: true,
+              retains_existing_api_key: true,
+              credential_origin_risk: false,
+            },
+          ],
+          env: [{ name: "APP_TOKEN", secret: true, has_value: false, conflict: true }],
           scenarios: [],
           subagent_models: [],
         },
@@ -207,9 +226,12 @@ test("unverified share exports are withheld", async () => {
     ["POST " + base + "bamboo/config/share/export"]: { body: { share_string: "BAMBOO-SHARE:1:never-render" } },
     ["POST " + base + "bamboo/config/share/preview"]: {
       body: {
+        preview_token: "opaque",
+        expected_revisions: { providers: 1, env: 3, credentials: 1 },
+        apply_blocked: false,
         preview: {
           contains_secrets: true,
-          env: [{ name: "APP_TOKEN", has_value: true, conflict: true }],
+          env: [{ name: "APP_TOKEN", secret: true, has_value: true, conflict: true }],
           providers: [],
           scenarios: [],
           subagent_models: [],
@@ -563,6 +585,8 @@ test("uncertain import receipts are queried by operation id without submitting t
   await app.press("id:confirm")
   await app.waitFor("text:查询进度")
   await app.waitFor("id:runtime-import-status")
+  await app.press("id:runtime-env:APP_TOKEN")
+  expect(app.enabled("id:runtime-copy")).toBe(false)
   await app.press("id:runtime-preview")
   await app.waitUntil(() => app.requests().filter((r) => r.url === sharePath + "operations/" + id).length === 2)
   expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(1)

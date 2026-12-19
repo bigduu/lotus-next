@@ -1,4 +1,7 @@
 import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
+import { pendingImports } from "./PendingImports"
+import { RuntimeExport } from "./RuntimeExport"
+import { selectedInventory, toggleItem, type Inventory } from "./RuntimeExportService"
 import { SettingError } from "./ProviderAPI"
 import { advancedCommands } from "./RuntimeAdvanced"
 import type { Conversation } from "./conversation"
@@ -13,7 +16,6 @@ import { RuntimeImport } from "./RuntimeImport"
 import { settingsCard, settingsField } from "./settingsStyle"
 import {
   appInfo,
-  Clipboard,
   Notifications,
   cleanup,
   computed,
@@ -50,7 +52,7 @@ const descriptions: Record<string, string> = {
   system: "管理当前 Bamboo 的运行参数。",
   env: "变量值始终隐藏。替换后，后续启动的进程将使用新值。",
   clusters: "管理节点与集群。",
-  "config-share": "选择要分享的配置。仅导出提供商设置和变量名，不包含地址、密钥或变量值。",
+  "config-share": "选择任务场景或子代理模型时会同时选择其提供商。地址、密钥和变量值默认不导出。",
   metrics: "查看聊天及转发用量。会话列表最多显示 100 条。",
 }
 
@@ -153,14 +155,13 @@ function Toggle(props: {
   )
 }
 
-type DialogAction = "add" | "replace" | "remove" | "export" | "setting" | "number"
+type DialogAction = "add" | "replace" | "remove" | "setting" | "number"
 const dialogTitle = {
   setting: "确认修改",
   number: "修改运行参数",
   add: "添加环境变量",
   replace: "替换变量值",
   remove: "删除环境变量",
-  export: "复制分享码",
 }
 
 function Remote(props: Props) {
@@ -187,6 +188,7 @@ function Remote(props: Props) {
   const filter = signal(""),
     query = signal(""),
     picked = signal<string[]>([]),
+    exporting = signal<Inventory | null>(null),
     page = signal(1)
   const active = signal<Line | null>(null),
     pending = signal<string | boolean>(false)
@@ -213,7 +215,7 @@ function Remote(props: Props) {
   const canEdit = () => snapshot().revision !== undefined && !busy()
   cleanup(() => {
     alive = false
-    if (dialog() || command()) props.onDirty?.(false)
+    if (dialog() || command() || exporting()) props.onDirty?.(false)
     value.set("")
   })
   function close() {
@@ -253,7 +255,7 @@ function Remote(props: Props) {
       if (!alive) return
       snapshot.set(next)
       if (!next.rows.some((r) => r.kind === filter())) filter.set("")
-      picked.set(picked().filter((id) => next.rows.some((r) => r.id === id)))
+      if (tab === "config-share") picked.set([])
       if (verified && !verified(next)) throw Error()
       if (write) message.set("更改已保存")
     } catch (e) {
@@ -332,24 +334,22 @@ function Remote(props: Props) {
     )
   }
   function select(id: string, wanted: boolean) {
-    picked.set(wanted ? [...picked(), id] : picked().filter((k) => k !== id))
+    const items = snapshot().inventory
+    if (items && !busy()) picked.set(toggleItem(items, picked(), id, wanted))
   }
-  async function shareAction() {
-    busy.set(true)
-    issue.set("")
-    try {
-      const code = await service.exportShare(picked())
-      if (!alive) return
-      const receipt = await Clipboard.writeText(code)
-      if (!alive) return
-      if (receipt === "failed") throw Error()
-      dialog.set(null)
+  function startExport() {
+    const items = snapshot().inventory
+    if (!items || busy() || !picked().length || pendingImports.has(base)) return
+    exporting.set(selectedInventory(items, picked()))
+    props.onDirty?.(true)
+  }
+  function finishExport(notice?: string) {
+    exporting.set(null)
+    props.onWriting?.(false)
+    props.onDirty?.(false)
+    if (notice) {
       failed.set(false)
-      message.set(receipt === "written" ? "分享码已复制" : "已请求复制分享码")
-    } catch {
-      if (alive) issue.set("无法安全导出或复制分享码，请刷新后重试。")
-    } finally {
-      if (alive) busy.set(false)
+      message.set(notice)
     }
   }
   function validation() {
@@ -372,10 +372,6 @@ function Remote(props: Props) {
   }
   function submit() {
     if (busy() || validation() || !dialog()) return
-    if (dialog() === "export") {
-      void shareAction()
-      return
-    }
     if (dialog() === "setting") {
       saveSetting(active()!.id, pending())
       return
@@ -434,8 +430,8 @@ function Remote(props: Props) {
             variant="primary"
             compact
             label={"导出 (" + picked().length + ")"}
-            disabled={busy() || !picked().length}
-            onPress={() => edit("export")}
+            disabled={busy() || !picked().length || pendingImports.has(base)}
+            onPress={startExport}
           />
         </If>
       </View>
@@ -712,29 +708,31 @@ function Remote(props: Props) {
           submit={submitCommand}
         />
       </If>
+      <If when={!!exporting()}>
+        <RuntimeExport
+          base={base}
+          items={exporting()!}
+          exportShare={service.exportShare}
+          close={finishExport}
+          writing={props.onWriting}
+        />
+      </If>
       <If when={dialog()}>
         <Modal
           title={dialogTitle[dialog()!]}
-          action={dialog() === "remove" ? "删除" : dialog() === "export" ? "复制" : "保存"}
+          action={dialog() === "remove" ? "删除" : "保存"}
           danger={dialog() === "remove"}
           disabled={busy() || !!validation()}
           cancel={close}
           confirm={submit}
         >
           <View class="gap-3">
-            <If when={dialog() === "export"}>
-              <Text class="text-sm text-foreground">
-                {"将选中的 " + picked().length + " 项配置导出至系统剪贴板。分享码不包含密钥或变量值。"}
-              </Text>
-            </If>
             <If
               when={dialog() === "add"}
               else={
-                <If when={dialog() !== "export"}>
-                  <Text class="text-sm text-foreground">
-                    {dialog() === "remove" ? "确定删除 " + name() + "？此操作无法撤销。" : name()}
-                  </Text>
-                </If>
+                <Text class="text-sm text-foreground">
+                  {dialog() === "remove" ? "确定删除 " + name() + "？此操作无法撤销。" : name()}
+                </Text>
               }
             >
               <Input

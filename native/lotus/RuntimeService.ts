@@ -1,3 +1,4 @@
+import { exportShare, inventoryRows, loadInventory, type Inventory, type ExportOptions } from "./RuntimeExportService"
 import { advancedSource, type Advanced, type AdvancedSource } from "./RuntimeAdvanced"
 import { channelPath, readChannels } from "./RuntimeChannels"
 import { readFabric, type Fabric } from "./RuntimeFabric"
@@ -33,7 +34,6 @@ export const strategies = [
 ]
 type Preferences = Record<keyof typeof preferences, boolean>
 type Env = { name: string; secret: boolean; has_value: boolean; description?: string | null }
-type Provider = { id: string; label: string; type: string }
 type Channel = { enabled?: boolean; credential?: { configured: boolean } }
 const subagentFields = { max_concurrent: "最大并发数", max_idle_secs: "空闲超时（秒）", max_total_secs: "总时限（秒）" }
 const streamFields = {
@@ -85,6 +85,7 @@ export type MetricData = {
 export interface Snapshot {
   metrics?: MetricData
   rows: Line[]
+  inventory?: Inventory
   revision?: number
   channels?: ReturnType<typeof readChannels>
   advanced?: Advanced
@@ -98,8 +99,7 @@ export interface Snapshot {
 }
 const prefPath = "notifications/preferences",
   envPath = "bamboo/env-vars",
-  sections = "bamboo/config/sections/",
-  share = "bamboo/config/share/"
+  sections = "bamboo/config/sections/"
 const flag = (v: unknown) => (v === true ? "已启用" : v === false ? "已关闭" : "默认")
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : "—")
 const status: Record<string, string> = {
@@ -358,28 +358,8 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     }
   }
   async function inventory(): Promise<Snapshot> {
-    const [providers, vars] = await Promise.all([
-      call<{ instances: Provider[] }>("bamboo/settings/provider-instances"),
-      env(),
-    ])
-    return {
-      rows: [
-        ...providers.instances.map(({ id, label, type }) => ({
-          id: "provider:" + id,
-          name: label || id,
-          kind: "提供商",
-          detail: id + " · " + type,
-          pick: true,
-        })),
-        ...vars.rows.map((v) => ({
-          id: "env:" + v.name,
-          name: v.name,
-          kind: "环境变量",
-          detail: "仅名称 · " + v.kind,
-          pick: true,
-        })),
-      ],
-    }
+    const data = await loadInventory(call)
+    return { inventory: data, rows: inventoryRows(data) }
   }
   async function sweep(start: string, end: string) {
     const report = await optional<ThresholdSweep>(
@@ -660,54 +640,14 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw Error()
     await call(envPath + "/" + encodeURIComponent(name) + "?expected_revision=" + rev, "DELETE")
   }
-  // Only project counts into the preview. Never display server origins or credential material.
-  async function preview(share_string: string, expected?: string[]) {
-    if (!share_string.startsWith("BAMBOO-SHARE:1:") || new TextEncoder().encode(share_string).length > 1048576)
-      throw Error()
-    type Entry = { conflict: boolean }
-    type Preview = {
-      contains_secrets: boolean
-      providers: (Entry & { id: string; has_api_key: boolean; has_base_url: boolean })[]
-      env: (Entry & { name: string; has_value: boolean })[]
-      scenarios: Entry[]
-      subagent_models: Entry[]
-    }
-    const { preview: p } = await call<{ preview: Preview }>(share + "preview", "POST", { share_string })
-    const groups = [p.providers, p.env, p.scenarios, p.subagent_models]
-    if (
-      groups.some(
-        (group) =>
-          !Array.isArray(group) || group.length > 256 || group.some((item) => typeof item.conflict !== "boolean"),
-      ) ||
-      typeof p.contains_secrets !== "boolean"
-    )
-      throw Error()
-    if (expected) {
-      const keys = new Set([
-        ...p.providers.map((item) => "provider:" + item.id),
-        ...p.env.map((item) => "env:" + item.name),
-      ])
-      if (
-        p.contains_secrets ||
-        p.providers.some((item) => item.has_api_key !== false || item.has_base_url !== false) ||
-        p.env.some((item) => item.has_value !== false) ||
-        p.scenarios.length ||
-        p.subagent_models.length ||
-        keys.size !== expected.length ||
-        expected.some((key) => !keys.has(key))
-      )
-        throw Error()
-    }
+  return {
+    load,
+    sweep,
+    sessionDetail,
+    limit,
+    setting,
+    variable,
+    remove,
+    exportShare: (items: Inventory, options: ExportOptions) => exportShare(call, items, options),
   }
-  async function exportShare(ids: string[]) {
-    const providers = ids.filter((id) => id.startsWith("provider:")).map((id) => id.slice(9))
-    const env = Object.fromEntries(ids.filter((id) => id.startsWith("env:")).map((id) => [id.slice(4), false]))
-    const { share_string } = await call<{ share_string: string }>(share + "export", "POST", {
-      selection: { providers, env, provider_base_urls: [], provider_api_keys: [], scenarios: [], subagent_models: [] },
-      include_secrets: false,
-    })
-    await preview(share_string, ids)
-    return share_string
-  }
-  return { load, sweep, sessionDetail, limit, setting, variable, remove, exportShare }
 }
