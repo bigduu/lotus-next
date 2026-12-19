@@ -1,3 +1,4 @@
+import { trustedLink } from "./RuntimeAccess"
 import { open, expect, test, type OpenOptions } from "nsh/test"
 const base = "http://127.0.0.1:19321/api/v1/",
   env = base + "bamboo/env-vars"
@@ -798,4 +799,75 @@ test("malformed credential-bearing notification envelopes remain read only", asy
   await app.waitFor("text:ntfy")
   expect(app.shows("id:runtime-channel-edit")).toBe(false)
   expect(app.texts().join().includes("never-render")).toBe(false)
+})
+
+const accessPath = base + "bamboo/access/status",
+  passwordPath = base + "bamboo/access/password",
+  tailPath = base + "bamboo/tailscale"
+const accessFixture = {
+  [configPath]: { body: { context_management: { strategy: "summary" } } },
+  [accessPath]: { body: { revision: 3, password_enabled: true, local_bypass: false, status: "healthy" } },
+  [tailPath]: { body: { state: "ready", enabled: false, tailnet: "demo" } },
+}
+test("access password changes recheck the revision and never display submitted credentials", async () => {
+  let rev = 3
+  const app = await openTab("system", {
+    ...accessFixture,
+    [accessPath]: () => ({ body: { ...accessFixture[accessPath].body, revision: rev } }),
+    ["POST " + passwordPath]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({
+        current_password: "old-test",
+        new_password: "never-render",
+        expected_revision: 3,
+      })
+      return { body: { success: true, password_enabled: true, revision: ++rev } }
+    },
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:system-access")
+  await app.waitFor("id:access-password")
+  await app.press("id:access-password")
+  await app.type("id:catalog-field-current", "old-test")
+  await app.type("id:catalog-field-password", "never-render")
+  await app.type("id:catalog-field-repeat", "never-render")
+  await app.press("id:confirm")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(rev).toBe(3)
+  await app.press("id:confirm")
+  await app.waitFor("text:访问密码已更新，如连接失效请重新验证。")
+})
+test("Tailscale opens only HTTPS destinations matching the action and rechecks the network before enabling", async () => {
+  expect(trustedLink("https://login.tailscale.com/path", true)).toBe("https://login.tailscale.com/path")
+  expect(trustedLink("https://login.tailscale.com.example.org/path", true)).toBe(undefined)
+  expect(trustedLink("https://node.example.ts.net:8443/")).toBe("https://node.example.ts.net:8443/")
+  expect(trustedLink("https://node.example.ts.net/?secret=foo")).toBe(undefined)
+  let switched = false
+  const app = await openTab("system", {
+    ...accessFixture,
+    [tailPath]: () => ({ body: { state: "ready", enabled: false, tailnet: switched ? "another" : "demo" } }),
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:system-access")
+  await app.waitFor("id:tailscale-enable")
+  await app.press("id:tailscale-enable")
+  switched = true
+  await app.press("id:confirm")
+  await app.waitFor("id:access-result")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+test("cleanup defaults to empty unpinned sessions and refreshes the owning session list", async () => {
+  const app = await openTab("system", {
+    ...accessFixture,
+    ["POST " + base + "sessions/cleanup"]: (r) => {
+      expect(JSON.parse(r.body!)).toEqual({ keep_pinned: true, mode: "empty" })
+      return { body: { deleted_count: 1, deleted_session_ids: ["empty-session"] } }
+    },
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:session-cleanup")
+  await app.press("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:列表刷新 1")
+  await app.waitFor("text:已删除 1 个会话。")
 })

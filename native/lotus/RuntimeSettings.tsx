@@ -1,3 +1,4 @@
+import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
 import { CatalogDialog } from "./CatalogDialog"
@@ -12,6 +13,8 @@ import { contextConfirmed, runtimeService, strategies, type Line, type Snapshot 
 import { focusRing } from "./theme"
 
 interface Props {
+  advanced?: boolean
+  onSessionsChanged?: () => Promise<void>
   tab: string
   base: string
   owner: boolean
@@ -398,6 +401,16 @@ function Remote(props: Props) {
           />
         </If>
       </View>
+      <If when={tab === "system"}>
+        <RuntimeAccess
+          base={base}
+          disabled={busy()}
+          advanced={props.advanced}
+          onSessionsChanged={props.onSessionsChanged}
+          onDirty={props.onDirty}
+          onWriting={props.onWriting}
+        />
+      </If>
       <If when={tab === "notifications" && !!snapshot().channels}>
         <View class="flex-row flex-wrap gap-2">
           <Each of={channelCommands(base, snapshot().channels, () => alive)} key={(a) => a.id}>
@@ -734,6 +747,8 @@ export function RuntimeSettings(props: Props) {
             <Remote
               base={props.base}
               tab={props.tab}
+              advanced={props.advanced}
+              onSessionsChanged={props.onSessionsChanged}
               owner={props.owner}
               supportsStateFirst={props.supportsStateFirst}
               onDirty={props.onDirty}
