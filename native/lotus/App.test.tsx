@@ -168,6 +168,7 @@ for (const operation of ["clear", "delete"])
 
 test("the default Supervisor has no destructive actions", async () => {
   const app = await start()
+  expect(app.shows("id:session-bamboo-default-supervisor")).toBe(false)
   await app.press("id:more-bamboo-default-supervisor")
   await app.waitFor("id:actions-bamboo-default-supervisor-copy")
   expect(app.shows("id:actions-bamboo-default-supervisor-delete")).toBe(false)

@@ -85,7 +85,7 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
   )
 }
 
-export function Composer(props: { chat: Conversation; secondary?: boolean; compact?: boolean }) {
+export function Composer(props: { chat: Conversation; secondary?: boolean; compact?: boolean; welcome?: boolean }) {
   const c = props.chat,
     history = signal(false)
   const mode = () => !!c.localText?.()
@@ -101,13 +101,24 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
       .slice(-15)
       .reverse()
   return (
-    <View class="mx-auto w-full max-w-[856px] px-3 pb-3 pt-2">
+    <View
+      class={
+        props.welcome ? "mx-auto w-full max-w-[664px] px-3 pb-3 pt-1.5" : "mx-auto w-full max-w-[856px] px-3 pb-3 pt-2"
+      }
+    >
       <If when={c.routingStale()}>
         <Text testID="pending-import" class="p-2 text-sm text-muted-foreground">
           模型配置待核实，发送和补全已暂停。请在配置分享中查询导入进度。
         </Text>
       </If>
-      <View testID="composer" class="rounded-2xl border border-input bg-card p-1.5 shadow-sm">
+      <View
+        testID="composer"
+        class={
+          props.welcome
+            ? "rounded-[22px] border border-input bg-background p-2.5 shadow-sm"
+            : "rounded-2xl border border-input bg-card p-1.5 shadow-sm"
+        }
+      >
         <If when={mode()}>
           <Text testID="local-chat" class="px-2 pt-1 text-xs text-muted-foreground">
             {readOnly()
@@ -140,11 +151,21 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           multiline
           submitBehavior="submit"
           value={c.draft()}
-          placeholder={c.base() ? tr("send_a_message_ae2f86f0") : "连接 Bamboo 后开始对话"}
+          placeholder={
+            props.welcome
+              ? "描述任务，或粘贴内容..."
+              : c.base()
+                ? tr("send_a_message_ae2f86f0")
+                : "连接 Bamboo 后开始对话"
+          }
           disabled={readOnly() || !c.base() || c.busy() || c.connecting()}
           onChange={(e) => c.draft.set(e.value)}
           onSubmit={suggestions.submit}
-          class="h-11 w-full px-2 pt-2 text-base text-foreground"
+          class={
+            props.welcome
+              ? "h-[59px] w-full px-2 pt-2 text-base text-foreground"
+              : "h-11 w-full px-2 pt-2 text-base text-foreground"
+          }
         />
         <If when={!!completion.suffix() && !suggestions.open()}>
           <View
@@ -161,10 +182,25 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           </View>
         </If>
         <View class="flex-row items-center gap-1">
+          <If when={props.welcome && !mode()}>
+            <View
+              class="size-8 items-center justify-center rounded-full bg-muted hover:bg-accent"
+              testID="attach-photo"
+              role="button"
+              accessible
+              focusable
+              accessibilityLabel="添加图片"
+              tooltip={hint("添加图片", false, "top")}
+              disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
+              onPress={() => void c.images.add()}
+            >
+              <Icon name="plus" />
+            </View>
+          </If>
           <If when={!mode()}>
             <Permission chat={c} locked={locked()} />
           </If>
-          <If when={windowSize().width > 440}>
+          <If when={!props.welcome && windowSize().width > 440}>
             <Menu
               id="history"
               open={history()}
@@ -196,7 +232,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               }}
             />
           </If>
-          <If when={!mode()}>
+          <If when={!props.welcome && !mode()}>
             <IconButton
               id="attach-photo"
               icon="clip"
@@ -205,7 +241,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               onPress={() => void c.images.add()}
             />
           </If>
-          <If when={!mode() && windowSize().width > 500}>
+          <If when={!props.welcome && !mode() && windowSize().width > 500}>
             <IconButton
               id="tasks"
               label="目标与循环"

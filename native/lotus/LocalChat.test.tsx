@@ -155,7 +155,8 @@ test("a reopened local history permits followup without an Actor ETag and reuses
 })
 test("fast and ordinary drafts are separate and a mismatched receipt cannot consume the draft", async () => {
   const a = await chat(false)
-  await a.waitFor("text:有什么可以帮你？")
+  await a.waitFor("text:今天想做什么？")
+  await a.waitFor("text:项目 · 不指定项目")
   await a.type("id:message-input", "普通草稿")
   const choose = async (id: string) => {
     await a.press("id:more-chat")

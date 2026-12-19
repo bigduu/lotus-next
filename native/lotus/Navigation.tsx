@@ -1,5 +1,5 @@
 import { text as tr } from "./preferences"
-import { Text, View, signal, token } from "nsh"
+import { Clipboard, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import { Icon, IconButton } from "./Icons"
 import type { Conversation } from "./conversation"
@@ -14,6 +14,7 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
     query = signal(""),
     quick = signal(""),
     guide = signal(false),
+    supervisorMenu = signal(false),
     newMenu = signal(false)
 
   const blocked = () => !c.base() || c.busy() || c.connecting()
@@ -72,19 +73,53 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
         <IconButton id="collapse" label={tr("collapse_sidebar_bb0b6e36")} icon="panel" onPress={props.collapse} />
       </View>
       <View class="gap-2 px-3">
-        <View
-          testID="supervisor"
-          role="button"
-          focusable
-          accessible
-          accessibilityLabel="Supervisor"
-          disabled={!c.owner() || c.busy() || c.connecting()}
-          class="h-8 flex-row items-center gap-2 rounded-lg px-3 hover:bg-accent"
-          onPress={() => void supervisor()}
-        >
-          <Icon name="target" />
-          <Text class="flex-1 text-sm text-foreground">Supervisor</Text>
-          <Icon name="more" />
+        <View class="h-8 flex-row items-center rounded-lg pr-1 hover:bg-accent">
+          <View
+            testID="supervisor"
+            role="button"
+            focusable
+            accessible
+            accessibilityLabel="Supervisor"
+            disabled={!c.owner() || c.busy() || c.connecting()}
+            class="h-8 flex-1 flex-row items-center gap-2 px-3"
+            onPress={() => void supervisor()}
+          >
+            <Icon name="target" />
+            <Text class="flex-1 text-sm text-foreground">Supervisor</Text>
+          </View>
+          <Menu
+            id="actions-bamboo-default-supervisor"
+            open={supervisorMenu()}
+            setOpen={supervisorMenu.set}
+            width={166}
+            align="end"
+            trigger={
+              <View
+                testID="more-bamboo-default-supervisor"
+                role="button"
+                focusable
+                accessible
+                accessibilityLabel="Supervisor 操作"
+                disabled={blocked()}
+                class="size-6 items-center justify-center rounded-md hover:bg-card"
+              >
+                <Icon name="more" />
+              </View>
+            }
+            options={[
+              { id: "manage", label: "管理范围与工单", disabled: !c.owner() },
+              { id: "copy", label: "复制会话 ID" },
+            ]}
+            choose={(key) => {
+              if (key === "manage" && c.owner()) projects("supervisor")
+              if (key === "copy")
+                void Clipboard.writeText("bamboo-default-supervisor")
+                  .then((result) => {
+                    if (result === "failed") c.notice.set("复制失败")
+                  })
+                  .catch(() => c.notice.set("复制失败"))
+            }}
+          />
         </View>
         <View class="h-[38px] flex-row items-center rounded-2xl border border-border bg-background px-1 shadow-sm">
           <View

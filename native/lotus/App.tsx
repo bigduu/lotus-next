@@ -1,14 +1,15 @@
 import { text as tr } from "./preferences"
-import { Text, View, mount, signal, windowSize, effect } from "nsh"
+import { Text, View, mount, signal, windowSize, effect, token } from "nsh"
 import { Commands } from "./CommandPalette"
 import { Projects } from "./Projects"
+import { GuestDiscussion } from "./GuestDiscussion"
 import { Discussions } from "./Discussions"
 import { SelectField } from "./SelectField"
 import { Settings } from "./Settings"
 import { createConversation, type Conversation } from "./conversation"
 import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
-import { IconButton } from "./Icons"
+import { Icon, IconButton } from "./Icons"
 import { EnvironmentMenu } from "./DraftContext"
 import { WorkspaceHeader } from "./WorkspaceHeader"
 import { Navigation } from "./Navigation"
@@ -36,7 +37,7 @@ function App() {
       when={c.panel() === "projects"}
       else={
         <If
-          when={c.panel() === "discussions"}
+          when={c.panel() === "discussions" || c.panel() === "discussionGuest"}
           else={
             <If
               when={c.panel() === "settings" || c.panel() === "connection" || c.panel() === "providers"}
@@ -50,7 +51,9 @@ function App() {
             </If>
           }
         >
-          <Discussions chat={c} />
+          <If when={c.panel() === "discussionGuest"} else={<Discussions chat={c} />}>
+            <GuestDiscussion close={() => c.panel.set(null)} />
+          </If>
         </If>
       }
     >
@@ -148,11 +151,13 @@ function Chat(props: {
     nav = signal(false),
     collapsed = props.collapsed
   const split = () => !!props.split() && windowSize().width >= 900 && c.panel() !== "session"
+  const welcome = () =>
+    !!c.base() && !c.selected() && !c.localText() && !split() && c.panel() !== "session" && windowSize().height >= 580
   const toggleSplit = () => {
     if (!split()) {
       c.panel.set(null)
       if (!props.secondary.base() && !props.secondary.connecting()) {
-        const first = c.list().find((s) => s.id !== c.selected())?.id ?? ""
+        const first = c.list().find((s) => s.id !== c.selected() && s.id !== "bamboo-default-supervisor")?.id ?? ""
         void props.secondary.connect(c.base(), first)
       }
       props.split.set(true)
@@ -177,16 +182,29 @@ function Chat(props: {
         <Navigation chat={c} close={closeNav} collapse={toggle} />
       </If>
       <View testID="main" class="min-w-0 flex-1">
-        <View class="h-14 flex-row items-center gap-2 border-b border-border pl-5 pr-4">
+        <View
+          class={
+            welcome()
+              ? "h-14 flex-row items-center gap-2 pl-5 pr-4"
+              : "h-14 flex-row items-center gap-2 border-b border-border pl-5 pr-4"
+          }
+        >
           <If when={!docked()}>
             <IconButton id="toggle-nav" label="打开侧栏" icon="panel" onPress={toggle} />
           </If>
-          <Text testID="chat-title" class="min-w-0 flex-1 truncate text-base font-semibold text-foreground">
+          <Text
+            testID="chat-title"
+            class={
+              welcome()
+                ? "min-w-0 flex-1 truncate text-sm font-medium text-muted-foreground"
+                : "min-w-0 flex-1 truncate text-base font-semibold text-foreground"
+            }
+          >
             {c.info()?.title ||
               c.list().find((s) => s.id === c.selected())?.title ||
               (c.localText() ? "新建本机快速对话" : tr("new_session_c57c30bc"))}
           </Text>
-          <If when={desktop() && !!c.base() && !c.localText() && c.panel() !== "session" && !split()}>
+          <If when={!welcome() && desktop() && !!c.base() && !c.localText() && c.panel() !== "session" && !split()}>
             <WorkspaceHeader chat={c} />
           </If>
           <If when={desktop() && !split()}>
@@ -228,9 +246,22 @@ function Chat(props: {
         <If
           when={Boolean(c.selected())}
           else={
-            <View class="flex-1 items-center justify-center gap-4 px-4">
-              <Text class="text-2xl font-semibold text-foreground">
-                {c.base() ? "有什么可以帮你？" : "连接 Bamboo"}
+            <View
+              class={
+                welcome()
+                  ? "min-h-0 flex-1 items-center justify-end gap-3 px-4 pb-7"
+                  : "flex-1 items-center justify-center gap-4 px-4"
+              }
+            >
+              <If when={welcome() && !c.images.items().length && !c.contextOpen() && windowSize().height >= 680}>
+                <Icon name="brand" size={40} color={token("foreground")} />
+              </If>
+              <Text
+                class={
+                  welcome() ? "text-[26px] font-semibold text-foreground" : "text-2xl font-semibold text-foreground"
+                }
+              >
+                {welcome() ? "今天想做什么？" : c.base() ? "有什么可以帮你？" : "连接 Bamboo"}
               </Text>
               <If when={!c.base()}>
                 <Button
@@ -250,7 +281,15 @@ function Chat(props: {
             {c.notice() || c.streamNotice() || "会话等待处理交互请求"}
           </Text>
         </If>
-        <Composer chat={c} compact={split() || c.panel() === "session"} />
+        <If when={welcome()}>
+          <View class="mx-auto w-full max-w-[664px] flex-row items-center px-4">
+            <WorkspaceHeader chat={c} welcome />
+          </View>
+        </If>
+        <Composer chat={c} compact={split() || c.panel() === "session"} welcome={welcome()} />
+        <If when={welcome()}>
+          <View class={windowSize().height >= 740 ? "min-h-0 flex-1 pt-[48px]" : "min-h-0 flex-1"} />
+        </If>
       </View>
       <If when={split()}>
         <SecondPane primary={c} chat={props.secondary} close={() => props.split.set(false)} />

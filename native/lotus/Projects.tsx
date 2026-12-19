@@ -71,11 +71,11 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
   const current = () => alive && c.base() === base && !c.connecting()
   const api = projectClient(base, current)
   const id = signal(
-      c.selected() === "bamboo-default-supervisor"
+      c.projectTab?.() === "supervisor" || c.selected() === "bamboo-default-supervisor"
         ? "@supervisor"
         : c.list().find((s) => s.id === c.selected())?.project_id || c.info?.()?.projectId || c.projectId(),
     ),
-    tab = signal(c.projectTab?.() ?? "sessions")
+    tab = signal(c.projectTab?.() === "supervisor" ? "sessions" : c.projectTab?.() ?? "sessions")
   const projects = signal<ProjectSummary[]>([]),
     project = signal<ProjectManifest | null>(null),
     dialog = signal<ProjectPrompt | null>(null)

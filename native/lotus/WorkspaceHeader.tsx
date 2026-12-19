@@ -3,7 +3,7 @@ import { Icon, IconButton } from "./Icons"
 import { Floating, hint } from "./ui"
 import { projectClient } from "./ProjectService"
 import type { Conversation } from "./conversation"
-export function WorkspaceHeader(props: { chat: Conversation }) {
+export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }) {
   const c = props.chat,
     projectName = signal(""),
     menu = signal(false)
@@ -32,7 +32,7 @@ export function WorkspaceHeader(props: { chat: Conversation }) {
   })
   return (
     <View class="flex-row items-center gap-2">
-      <If when={!!projectName() && windowSize().width >= 1130}>
+      <If when={!props.welcome && !!projectName() && windowSize().width >= 1130}>
         <View
           role="button"
           accessible
@@ -46,7 +46,7 @@ export function WorkspaceHeader(props: { chat: Conversation }) {
         </View>
       </If>
       <Floating
-        align="end"
+        align={props.welcome ? "start" : "end"}
         width={286}
         open={menu()}
         onOpenChange={menu.set}
@@ -58,11 +58,19 @@ export function WorkspaceHeader(props: { chat: Conversation }) {
             testID="workspace-files"
             accessibilityLabel="选择工作目录"
             tooltip={hint("选择工作目录", menu(), "bottom")}
-            class="h-8 max-w-[132px] flex-row items-center gap-1.5 rounded-md px-1.5 hover:bg-accent"
+            class={
+              props.welcome
+                ? "h-8 max-w-[290px] flex-row items-center rounded-xl bg-muted px-3 hover:bg-accent"
+                : "h-8 max-w-[132px] flex-row items-center gap-1.5 rounded-md px-1.5 hover:bg-accent"
+            }
           >
-            <Icon name="folder" />
-            <If when={windowSize().width >= 960}>
-              <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">{folder()}</Text>
+            <If when={!props.welcome}>
+              <Icon name="folder" />
+            </If>
+            <If when={props.welcome || windowSize().width >= 960}>
+              <Text class="min-w-0 shrink truncate text-sm font-medium text-foreground">
+                {props.welcome ? "项目 · " + (projectName() || (path() ? folder() : "不指定项目")) : folder()}
+              </Text>
             </If>
           </View>
         }

@@ -59,7 +59,7 @@ The preview includes streamed conversations, native menus and dialogs, image att
 
 Run `nsh check`, `nsh test` and `nsh test --target macos` in the same directory. Use `nsh package --target macos --sign -` to create a locally signed preview app. The app is separate from the Bodhi installer. The npm package continues to ship the web client.
 
-Availability depends on Bamboo and your access. The browser panel uses the host's frame stream without managing extensions or importing cookies. Discussion rooms support owner access. Drafts stay in memory until you quit. Configuration exports omit credentials. Some controls are still in Chinese. The client rechecks identity and status before deleting a session, but the host API cannot prevent concurrent changes.
+Availability depends on Bamboo and your access. The browser panel uses the host's frame stream without managing extensions or importing cookies. Discussion rooms support owner controls and separate guest access. Supervisor shows the current user's managed sessions and supports reviewed project and session links on legacy hosts. Drafts stay in memory until you quit. Configuration exports omit credentials. Some controls are still in Chinese. The client rechecks identity and status before deleting a session, but the host API cannot prevent concurrent changes.
 
 ### Solid 2 component gallery
 

@@ -88,6 +88,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
       .list()
       .filter(
         (s: Listed) =>
+          s.id !== "bamboo-default-supervisor" &&
           (tab() !== "pin" || s.pinned) &&
           [s.title || "未命名会话", s.category, s.project_id && lookup.get(s.project_id)]
             .join(" ")
