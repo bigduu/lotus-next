@@ -75,6 +75,8 @@ import { SessionVersionMigrationGate } from "../chat/status/version-migration/Se
 import { createStoreSelector } from "../state/createStoreSelector"
 import type { SettingsTab } from "./settingsSections"
 import { createSettingsLeave, SettingsLeaveContext } from "./settingsLeave"
+import { MagpieStatus } from "./magpieStatus"
+import type { MagpieHandoff } from "@services/config/magpieProtocol"
 import { createSettingsHistory } from "./createSettingsHistory"
 import { SettingsFrame } from "./SettingsFrame"
 import { createConversationExport } from "./createConversationExport"
@@ -177,6 +179,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       } else if (settingsOpen()) hideSettings()
     }) : null
   const [settingsOpen, setSettingsOpen] = createSignal(Boolean(settingsHistory?.initial))
+  const [magpieStatus, setMagpieStatus] = createSignal<MagpieHandoff>()
   const [settingsTab, setSettingsTab] = createSignal<SettingsTab>(settingsHistory?.initial ?? "general")
   const selectSettingsTab = (tab: SettingsTab) => {
     setSettingsTab(tab)
@@ -1734,7 +1737,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
         </Show>
       </div>
       <Show when={props.ownerAccess && capabilities.includes("magpie.handoff.v1")}>
-        <Loading fallback={null}><MagpieHandoffNotice visible={!settingsOpen() && !paletteOpen()} /></Loading>
+        <Loading fallback={null}><MagpieHandoffNotice visible={!settingsOpen() && !paletteOpen()} onReview={setMagpieStatus} /></Loading>
       </Show>
       <div ref={(element) => { shell = element }} data-slot="chat-shell" inert={settingsOpen()} aria-hidden={settingsOpen() ? "true" : undefined}
         class={`relative h-full min-h-0 overflow-hidden ${settingsOpen() ? "hidden" : "flex"}`}>
@@ -2410,8 +2413,10 @@ export function SolidApp(props: { ownerAccess: boolean }) {
           )}>
             <Loading fallback={<p role="status" class="px-4 py-3">{text("loading_settings_69ede7ee")}</p>}>
               <SettingsLeaveContext value={settingsLeave}>
-                <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
-                  onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                <MagpieStatus value={magpieStatus}>
+                  <SettingsPage ownerAccess={props.ownerAccess} tab={settingsTab()} onTabChange={selectSettingsTab}
+                    onModelReady={() => { if (openedForModelSetup) closeSettings() }} />
+                </MagpieStatus>
               </SettingsLeaveContext>
             </Loading>
           </Errored>

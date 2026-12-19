@@ -447,7 +447,7 @@ export interface ChatRequest {
     size?: number;
     type?: string;
   }>;
-  model: string; // Required for chat/create compatibility; backend persists to session
+  model?: string; // New chats send a model. Existing sessions may rely on the stored binding.
   model_ref?: { provider: string; model: string };
   provider?: string;
   /** Initial reasoning override for a NEW session; omitted means inherit. */

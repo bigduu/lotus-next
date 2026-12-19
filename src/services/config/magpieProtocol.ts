@@ -18,6 +18,9 @@ type Selection = {
 
 export type MagpieHandoff = Witness & ({ available: false; invalid_handoff?: true } | Selection) & {
   active_provider_instance_id?: string
+  follow_supported?: boolean
+  following?: boolean
+  follow_pending?: boolean
 }
 
 export type MagpieApply = {
@@ -27,7 +30,33 @@ export type MagpieApply = {
   protocol: MagpieProtocol
   max_output_tokens?: number
   use_for_chat: boolean
+  follow_model?: true
   allow_translation: boolean
+}
+
+// Older hosts reject unknown fields. Never turn a one-time provider save into
+// a default binding, or grant permission based on a previous review.
+export function magpieChatBinding(review: MagpieHandoff, useForChat: boolean) {
+  return {
+    use_for_chat: useForChat,
+    ...(useForChat && review.follow_supported ? { follow_model: true as const } : {}),
+  }
+}
+
+export function magpieFollowStatus(review?: MagpieHandoff | null) {
+  if (review?.follow_pending) return "magpie_follow_pending" as const
+  if (review?.following && review.available && review.reviewed) return "magpie_following" as const
+}
+
+// The handoff is a proposal. Only a change in the Host's saved binding or
+// configuration can change a chat default. Always re-read the provider state.
+export function magpieBindingChanged(previous: MagpieHandoff | undefined, next: MagpieHandoff) {
+  return Boolean(previous?.following || next.following) && (
+    previous?.host_incarnation !== next.host_incarnation ||
+    previous.provider_revision !== next.provider_revision ||
+    previous.active_provider_instance_id !== next.active_provider_instance_id ||
+    previous.following !== next.following
+  )
 }
 
 export type MagpieDisconnect = {
@@ -66,12 +95,16 @@ const providerId = (value: unknown): value is string => clean(value, 128)
 function reviewedHandoff(value: unknown): MagpieHandoff {
   if (!record(value) || typeof value.available !== "boolean" || !clean(value.host_incarnation, 128) ||
       !revision(value.provider_revision) ||
+      [value.follow_supported, value.following, value.follow_pending].some((flag) => flag !== undefined && typeof flag !== "boolean") ||
       (value.active_provider_instance_id !== undefined && !providerId(value.active_provider_instance_id))) {
     throw new Error("Invalid Magpie setup review")
   }
   const common = {
     host_incarnation: value.host_incarnation, provider_revision: value.provider_revision,
     active_provider_instance_id: value.active_provider_instance_id,
+    follow_supported: value.follow_supported === true,
+    following: value.follow_supported === true && value.following === true,
+    follow_pending: value.follow_supported === true && value.follow_pending === true,
   }
   if (!value.available) return { ...common, available: false,
     ...(typeof value.handoff_error === "string" && value.handoff_error ? { invalid_handoff: true } : {}),

@@ -14,7 +14,7 @@ import {
   Toggle,
 } from "../lotus-kit"
 import { ProviderMagpie } from "./ProviderMagpie"
-import { localMagpieOrigin } from "../../src/services/config/magpieProtocol"
+import { localMagpieOrigin, magpieBindingChanged, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { ProviderForm } from "./ProviderForm"
 import { text } from "./preferences"
 import { removeProvider, verifyModel } from "./ProviderOperations"
@@ -52,6 +52,7 @@ type Props = {
   magpie?: boolean
   reviewMagpie?: boolean
   onModelReady?: () => void
+  magpieReview?: MagpieHandoff | null
   tab: string
   base: string
   onSaved: (provider?: Snapshot) => void
@@ -314,6 +315,18 @@ function Providers(props: Props) {
   const toggle = signal<Instance | null>(null)
   const renaming = signal<Instance | null>(null)
   const title = signal("")
+  let lastReview = props.magpieReview
+  let refreshPending = false
+  effect(() => {
+    const next = props.magpieReview
+    if (next && magpieBindingChanged(lastReview ?? undefined, next)) refreshPending = true
+    lastReview = next
+    // Coalesce changes while a draft, dialog or request owns the form. The
+    // blocking signals also wake this effect on cancel, even at the same revision.
+    if (!refreshPending || form.busy() || form.dirty() || editing() || renaming() || removing() || toggle()) return
+    refreshPending = false
+    form.reload()
+  })
   function closeName() {
     if (form.busy()) return
     renaming.set(null)
@@ -344,6 +357,7 @@ function Providers(props: Props) {
         </View>
         <If when={props.magpie === true && localMagpieOrigin(props.base, true)}>
           <ProviderMagpie
+            latest={props.magpieReview}
             initialReview={props.reviewMagpie}
             base={props.base}
             disabled={form.busy() || form.dirty() || !!editing()}

@@ -152,6 +152,29 @@ it("lists saved enabled models while keeping a historical bound model visible", 
   expect(controls.modelProvider).toBe("work")
 })
 
+it("uses followed defaults only in an unbound new chat, never an existing session without model metadata", () => {
+  const old = { provider: "first", model: "old" }
+  const next = { provider: "second", model: "new" }
+  const providers = [provider("first", ["old"]), provider("second", ["new"])]
+  appStore.setState({ selectedModel: undefined })
+  admit(providers, old)
+  const { controls, setCurrent } = mountModels(savedChat())
+  expect(controls.model).toBe("")
+  admit(providers, next)
+  flush()
+  expect(controls.model).toBe("")
+  expect(controls.modelProvider).toBeUndefined()
+  setCurrent(null)
+  flush()
+  expect(controls.model).toBe(next.model)
+  expect(controls.modelProvider).toBe(next.provider)
+  appStore.getState().setSelectedModel(old)
+  admit(providers, next)
+  flush()
+  expect(controls.model).toBe(old.model)
+  expect(controls.modelProvider).toBe(old.provider)
+})
+
 it("falls back for a disabled draft provider without overwriting its cached preference", () => {
   const pinnedDraft = { provider: "old", model: "old-model" }
   appStore.setState({ selectedModel: pinnedDraft })

@@ -1,9 +1,8 @@
 import { nativeText } from "./locales/native"
-import { cleanup, lifecycle, signal, Text, View, wakeCount } from "nsh"
+import { cleanup, effect, lifecycle, signal, Text, View } from "nsh"
 import { Button } from "../lotus-kit"
 import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import type { Conversation } from "./conversation"
-import { magpieService } from "./ProviderMagpie"
 import { loadSnapshot, supportsModelSetup } from "./ProviderAPI"
 import { readSavedOrigin, saveOrigin } from "./SettingsConnection"
 import { text } from "./preferences"
@@ -24,31 +23,14 @@ function noticeKey(value: MagpieHandoff) {
 function MagpieNotice(props: { chat: Conversation; origin: string }) {
   const c = props.chat,
     origin = props.origin
-  const api = magpieService(origin)
   const notice = signal<MagpieHandoff | null>(null)
-  const controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const current = () => !controller.signal.aborted && origin === c.base() && c.owner()
-  cleanup(() => {
-    controller.abort()
-    clearTimeout(timer)
+  const current = () => origin === c.base() && c.owner()
+  effect(() => {
+    const value = c.magpieReview()
+    const key = current() && value && !value.follow_pending ? noticeKey(value) : ""
+    if (key !== dismissed.get(c)) dismissed.delete(c)
+    notice.set(key && !dismissed.has(c) ? value : null)
   })
-  async function poll() {
-    if (!current()) return
-    try {
-      const value = await api.review(AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]))
-      if (!current()) return
-      const key = noticeKey(value)
-      if (key !== dismissed.get(c)) dismissed.delete(c)
-      notice.set(key && !dismissed.has(c) ? value : null)
-    } catch (error) {
-      if (!current()) return
-      notice.set(null)
-      if (error instanceof Error && error.message === text("magpie_not_available")) return
-    }
-    timer = setTimeout(poll, 15000)
-  }
-  void poll()
   const message = () => {
     const value = notice()
     return value?.available
@@ -169,9 +151,7 @@ export function SetupNotices(props: { chat: Conversation }) {
                 lifecycle() !== "background"
               }
             >
-              <Each of={[wakeCount()]} key={(value) => value}>
-                {() => <MagpieNotice chat={c} origin={origin()} />}
-              </Each>
+              <MagpieNotice chat={c} origin={origin()} />
             </If>
           </>
         )}

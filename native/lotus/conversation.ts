@@ -10,8 +10,10 @@ import { imageDraft, type Attachment } from "./attachments"
 import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
+import { watchMagpie, type MagpieConnection } from "./Magpie"
+import { localMagpieOrigin, type MagpieHandoff } from "../../src/services/config/magpieProtocol"
 import { createPreferences, localize as l } from "./preferences"
-import { batch, cleanup, computed, setColorScheme, signal, Storage } from "nsh"
+import { batch, cleanup, computed, effect, lifecycle, setColorScheme, signal, Storage, untracked, wakeCount } from "nsh"
 import {
   applyMessageChannelControl,
   applyMessageChannelEvent,
@@ -134,6 +136,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const routingStale = () => routingInvalid() || pendingImports.has(base())
   const owner = signal(false),
     capabilities = signal<string[]>([])
+  const magpieReview = signal<MagpieHandoff | null>(null)
+  const magpieConnection = signal<MagpieConnection | null>(null)
   const sideQuestion = signal(""),
     sideQuote = signal(""),
     sideIntent = signal<SideIntent | undefined>(undefined),
@@ -235,8 +239,18 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     closeStream = undefined
     clearTimeout(settleTimer)
   }
+  let stopMagpie: (() => void) | undefined
+  effect(() => {
+    const connection = magpieConnection()
+    stopMagpie?.()
+    stopMagpie = undefined
+    if (!connection || lifecycle() === "background") return
+    wakeCount()
+    stopMagpie = untracked(() => watchMagpie(connection, magpieReview.set, refreshDefaults, () => defaultsRead))
+  })
   cleanup(() => {
     destroyed = true
+    stopMagpie?.()
     clearStream()
   })
 
@@ -660,6 +674,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   }
   function disconnect() {
     if (busy() || connecting() || peerLocked()) return
+    magpieConnection.set(null)
+    magpieReview.set(null)
     if (!auxiliary) signOut(base())
     serviceGeneration++
     ++defaultsRead
@@ -731,6 +747,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         return
       }
       if (!auxiliary && base() !== origin) signOut(base())
+      magpieConnection.set(null)
+      magpieReview.set(null)
       remember()
       recovery.leave()
       if (!auxiliary && loopback(origin) && (auth?.secret || auth?.remote)) {
@@ -758,6 +776,9 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
       if (!auxiliary) {
+        if (admitted && caps.includes("magpie.handoff.v1") && localMagpieOrigin(origin, true)) {
+          magpieConnection.set({ origin })
+        }
         if (!restoreLocal) void Storage.removeItem(backendKey).catch(() => {})
         else void Storage.setItem(backendKey, origin).catch(() => {})
       }
@@ -824,6 +845,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       if (sameService(revision)) {
         owner.set(false)
         if (localRecovery()) void discardDiscussionDrafts(origin)
+        magpieConnection.set(null)
+        magpieReview.set(null)
         applyPermissionDefault("default")
       }
       throw Error("无法确认设置权限，请重新连接")
@@ -1278,6 +1301,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     command,
     owner,
     capabilities,
+    magpieReview,
     features,
     projectId,
     workspacePath,

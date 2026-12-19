@@ -76,6 +76,7 @@ const buildFrTranslation = (enTranslation: EnTranslation) => ({
     "settings_field_conflict": "Ce réglage a été modifié ailleurs. Votre brouillon est conservé. Rechargez et vérifiez.",
     "settings_invalid_file": "Fichier de configuration invalide. Les derniers réglages valides restent actifs.",
     "settings_discard_reload": "Abandonner les brouillons et recharger",
+    "settings_reload_chat_default": "Recharger uniquement le modèle de discussion par défaut",
     browser_profile_closed: "Le navigateur de cette discussion est fermé",
     browser_profile_open_clean: "Ouvrir une session vierge",
     browser_profile_refresh: "Actualiser l’état",

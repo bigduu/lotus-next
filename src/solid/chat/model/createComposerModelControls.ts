@@ -75,7 +75,7 @@ export function createComposerModelControls(input: {
     return model && model !== "unknown" ? model : undefined
   }
   const activeModel = createMemo(() => sessionId()
-    ? input.chat.currentChat?.config?.model_ref ?? (legacyModel() ? undefined : providerSnapshot()?.defaults?.chat)
+    ? input.chat.currentChat?.config?.model_ref
     : resolveNewChatModelRef(providerSnapshot(), selectedModel()))
   const modelGroups = createMemo(() => {
     const snapshot = providerSnapshot()

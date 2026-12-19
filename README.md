@@ -19,6 +19,12 @@ Use the browser interface when you already run Bamboo, or install [Bodhi](https:
 
 These describe the source checkout, not a guarantee that every connected backend or older packaged app has the same capabilities. Settings screens do not themselves supply provider credentials, an MCP server or a running scheduler.
 
+## Follow a local Magpie model
+
+Select a model in Magpie’s Bamboo plugin on the computer running Bamboo. Open **Settings → Provider → Review Magpie selection**, check the gateway and protocol, and apply. Leaving the default checkbox clear saves a provider without changing your chat default.
+
+When Bamboo offers **Set as the chat default and follow model changes in Magpie**, checking it also lets Bamboo switch the default for new chats when you select another compatible model. Existing chats keep their models. Change the default manually or choose **Stop following Magpie** in Provider settings to stop. Older hosts apply a single selection.
+
 ## Browse with your agent
 
 Open **Side panel → Browser** in a chat. On a CEF-enabled macOS Bodhi build connected to its local Bamboo sidecar, both shared and clean tabs display the same Chromium page the agent controls. The tab strip and address bar stay in Lotus. Standalone web clients and remote servers use Bamboo's frame stream when available.

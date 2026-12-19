@@ -81,6 +81,61 @@ test("provider dropdown commits only the changed role then verifies a fresh snap
   expect(JSON.parse(post[0].body!)).toEqual({ defaults: { chat: { ...payload.defaults.chat, model: "beta" } } })
 })
 
+test("a Host switch during a task edit keeps the new provider and writes only that task", async () => {
+  const fast = { provider: "local", model: "alpha" }
+  const next = { provider: "magpie-b", model: "new-chat" }
+  let switched = false, updated = false
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: {
+        ...payload,
+        default_provider_instance_id: switched ? next.provider : "local",
+        instances: switched ? [
+          ...payload.instances,
+          { ...payload.instances[0], id: next.provider, label: "Magpie B", config: { runtime_models: [next.model] } },
+        ] : payload.instances,
+        defaults: { chat: switched ? next : payload.defaults.chat, fast: updated ? { ...fast, model: "beta" } : fast },
+      },
+    }),
+    ["POST " + api + "bamboo/config"]: () => {
+      updated = true
+      return { body: {} }
+    },
+  })
+  await app.waitFor("id:provider-advanced")
+  await app.press("id:provider-advanced")
+  await app.press("id:fast-model")
+  await app.waitFor("id:fast-model-search")
+  await app.press("role:option[beta]")
+  await app.waitFor("text:edited-0")
+  switched = true
+  await app.press("id:provider-save")
+  await app.waitFor("text:clean-1")
+  await app.waitFor("text:new-chat")
+  const post = app.requests().filter((r) => r.method === "POST")
+  expect(post.length).toBe(1)
+  expect(JSON.parse(post[0].body!)).toEqual({ defaults: { fast: { ...fast, model: "beta" } } })
+})
+
+test("concurrent Chat edits fail closed with a preserved draft", async () => {
+  let switched = false
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: switched ? { ...payload, defaults: { chat: { ...payload.defaults.chat, reasoning_effort: "low" } } } : payload,
+    }),
+  })
+  await app.waitFor("id:chat-model")
+  await app.press("id:chat-model")
+  await app.waitFor("id:chat-model-search")
+  await app.press("role:option[beta]")
+  await app.waitFor("text:edited-0")
+  switched = true
+  await app.press("id:provider-save")
+  await app.waitFor("text:" + conflict)
+  expect(app.shows("text:edited-0")).toBe(true)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+})
+
 test("retry edits a single observed field and accepts only an acknowledged value", async () => {
   const app = await fixture("retry", {
     [core]: { body: { data: { llm_retry: policy } } },
@@ -588,6 +643,52 @@ test("Magpie can disconnect an old binding even without a current selection", as
     expected_revision: 42,
     provider_instance_id: "old",
   })
+})
+
+test("Magpie follows only after the default is confirmed on a capable Host", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: { body: { ...reviewed, follow_supported: true, following: false } },
+    ["POST " + handoff + "/apply"]: { body: { revision: 43, provider_instance_id: "local", chat_binding: "bound" } },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-chat")
+  await app.press("id:magpie-chat")
+  expect(app.texts().join("").includes("已有会话保留原模型")).toBe(true)
+  await app.press("id:magpie-apply")
+  await app.waitFor("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  const posts = app.requests().filter((r) => r.method === "POST")
+  expect(posts.length).toBe(1)
+  expect(JSON.parse(posts[0].body!)).toEqual({
+    host_incarnation: reviewed.host_incarnation,
+    expected_revision: 42,
+    handoff_digest: reviewed.handoff_digest,
+    protocol: "responses",
+    use_for_chat: true,
+    follow_model: true,
+    allow_translation: false,
+  })
+})
+
+test("a pending Magpie switch has no second apply and still permits stopping", async () => {
+  const app = await fixture("providers", {
+    [providers]: { body: payload },
+    [handoff]: {
+      body: { ...reviewed, active_provider_instance_id: "local", follow_supported: true, following: true, follow_pending: true },
+    },
+  })
+  await app.waitFor("id:magpie-review")
+  await app.press("id:magpie-review")
+  await app.waitFor("id:magpie-disconnect")
+  expect(app.shows("id:magpie-apply")).toBe(false)
+  expect(app.texts().join("").includes("正在检查 Magpie")).toBe(true)
+  await app.press("id:magpie-disconnect")
+  await app.waitFor("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
 })
 
 test("Magpie revision conflicts consume the approval without retrying or showing diagnostics", async () => {

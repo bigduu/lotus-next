@@ -1,10 +1,10 @@
 import { createSignal, flush as flushSolid, For, Show } from "solid-js"
 import { render, type JSX } from "@solidjs/web"
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { apiClient } from "@services/api"
 import { appStore } from "@shared/store/appStore/state"
-import type { FetchModelsResponse } from "@services/config/SettingsService"
+import { settingsService, type FetchModelsResponse } from "@services/config/SettingsService"
 import { providerStore, type ProviderState } from "@shared/store/appStore/slices/providerState"
 import {
   findProviderSnapshotRelationIssues,
@@ -917,6 +917,74 @@ describe("Editable provider model combobox", () => {
 })
 
 describe("Provider defaults authoritative refresh", () => {
+  beforeEach(() => {
+    vi.spyOn(settingsService, "getProviderInstances").mockImplementation(async () => {
+      const state = providerStore.getState()
+      return state.providerSnapshot ?? state.providerRepairSnapshot
+    })
+  })
+
+  it.each([true, false])("saves only the edited task after a Host chat switch, poll already received=%s", async (polled) => {
+    const fast = { provider: instance.id, model: "gpt-5.6-luna" }
+    const current = { ...snapshot(), defaults: { ...snapshot().defaults!, fast } }
+    const next = { provider: "magpie-b", model: "new-chat" }
+    const switched = {
+      ...current, instances: [instance, { ...instance, id: next.provider, label: "Magpie B" }],
+      default_provider_instance_id: next.provider, defaults: { chat: next, fast },
+    }
+    const edited = { ...fast, reasoning_effort: "low" as const }
+    const confirmed = { ...switched, defaults: { chat: next, fast: edited } }
+    setStore({ providerSnapshot: current, loadProviderInstances: vi.fn(async () => confirmed) })
+    vi.spyOn(apiClient, "get").mockResolvedValue({})
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
+    const container = await mount(() => <DefaultsEditor />)
+    const chatModel = roleByName("combobox", "对话(必填)模型", container) as HTMLInputElement
+    await chooseSelectOption("快速推理强度", "低")
+    vi.mocked(settingsService.getProviderInstances).mockResolvedValue(switched)
+    if (polled) {
+      await settle(() => providerStore.setState({ providerSnapshot: switched }))
+      expect(chatModel.value).toBe(next.model)
+      expect(roleByName("combobox", "快速推理强度", container).textContent).toBe("低")
+    }
+    await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存偏好") ?? null)
+    expect(post).toHaveBeenCalledExactlyOnceWith("/bamboo/config", { defaults: { fast: edited } })
+    expect(chatModel.value).toBe(next.model)
+    expect(container.querySelector(".text-emerald-500")?.textContent).toBe("已保存")
+  })
+
+  it("keeps a conflicting chat draft until the user reloads just Chat, leaving edited tasks intact", async () => {
+    const fast = { provider: instance.id, model: "gpt-5.6-luna" }
+    const current = { ...snapshot(), defaults: { ...snapshot().defaults!, fast } }
+    const switched = { ...current, defaults: { ...snapshot("new-chat").defaults!, fast } }
+    const edited = { ...fast, reasoning_effort: "low" as const }
+    const confirmed = { ...switched, defaults: { ...switched.defaults, fast: edited } }
+    setStore({
+      providerSnapshot: current,
+      loadProviderInstances: vi.fn(async (background) => {
+        const value = background ? switched : confirmed
+        providerStore.setState({ providerSnapshot: value })
+        return value
+      }),
+    })
+    vi.spyOn(apiClient, "get").mockResolvedValue({})
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue(undefined)
+    const container = await mount(() => <DefaultsEditor />)
+    const chatModel = roleByName("combobox", "对话(必填)模型", container) as HTMLInputElement
+    const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label) ?? null
+    await changeInput(chatModel, "gpt-5.6")
+    await chooseSelectOption("快速推理强度", "低")
+    vi.mocked(settingsService.getProviderInstances).mockResolvedValue(switched)
+    await click(button("保存偏好"))
+    expect(post).not.toHaveBeenCalled()
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("草稿已保留")
+    expect(chatModel.value).toBe("gpt-5.6")
+    await click(button("仅重新加载对话默认模型"))
+    expect(chatModel.value).toBe("new-chat")
+    expect(roleByName("combobox", "快速推理强度", container).textContent).toBe("低")
+    await click(button("保存偏好"))
+    expect(post).toHaveBeenCalledExactlyOnceWith("/bamboo/config", { defaults: { fast: edited } })
+  })
+
   it("loads inherited models when setup capability arrives after the provider snapshot", async () => {
     setStore({})
     const [supported, setSupported] = createSignal(false)
@@ -1004,12 +1072,7 @@ describe("Provider defaults authoritative refresh", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存偏好") ?? null)
     await settle()
     expect(post).toHaveBeenCalledWith("/bamboo/config", expect.objectContaining({
-      defaults: expect.objectContaining({
-        chat: current.defaults.chat,
-        fast: saved.defaults.fast,
-        work_review: review,
-        subagent_models: current.defaults.subagent_models,
-      }),
+      defaults: { fast: saved.defaults.fast },
     }))
   })
 
@@ -1047,7 +1110,7 @@ describe("Provider defaults authoritative refresh", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存偏好") ?? null)
     await settle()
     expect(post).toHaveBeenCalledWith("/bamboo/config", expect.objectContaining({
-      defaults: expect.objectContaining({ ...current.defaults, work_review: review }),
+      defaults: { work_review: review },
     }))
     expect(loadProviderInstances).toHaveBeenCalledOnce()
     expect((roleByName("combobox", "工单审查模型", container) as HTMLInputElement).value).toBe("new-review")
@@ -1070,7 +1133,7 @@ describe("Provider defaults authoritative refresh", () => {
     await click([...container.querySelectorAll("button")].find((button) => button.textContent === "保存偏好") ?? null)
     await settle()
     expect(post).toHaveBeenCalledWith("/bamboo/config", expect.objectContaining({
-      defaults: expect.objectContaining({ ...saved.defaults, work_review: null }),
+      defaults: { work_review: null },
     }))
     expect(container.querySelector(".text-emerald-500")?.textContent).toBe("已保存")
   })
@@ -1143,18 +1206,13 @@ describe("Provider defaults authoritative refresh", () => {
     expect(post).toHaveBeenCalledWith(
       "/bamboo/config",
       expect.objectContaining({
-        defaults: expect.objectContaining({
-          chat: {
-            provider: instance.id,
-            model: "gpt-5.6-sol",
-            reasoning_effort: "high",
-          },
+        defaults: {
           fast: {
             provider: instance.id,
             model: "gpt-5.6-luna",
             reasoning_effort: "low",
           },
-        }),
+        },
       }),
     )
   })

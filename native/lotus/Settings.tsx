@@ -507,6 +507,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                       capabilities={c.capabilities()}
                       reviewMagpie={reviewMagpie}
                       magpie={c.capabilities().includes("magpie.handoff.v1")}
+                      magpieReview={c.magpieReview()}
                       tab={current()}
                       base={c.base()}
                       onSaved={c.refreshDefaults}
