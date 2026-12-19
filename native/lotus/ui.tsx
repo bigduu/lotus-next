@@ -1,3 +1,4 @@
+import { focusRing } from "./theme"
 import { Scroll, Text, View, signal, token, windowSize, type JSX, type ViewRef } from "nsh"
 import { Icon } from "./Glyph"
 import { Dialog, Popover, Tooltip, type PopoverProps } from "nsh/base"
@@ -173,6 +174,7 @@ export function Button(props: {
   onPress: () => void
   disabled?: boolean
   variant?: "outline" | "primary" | "danger"
+  compact?: boolean
   focusRef?: (ref: ViewRef) => void
 }) {
   const filled = () => props.variant === "primary" || props.variant === "danger"
@@ -186,11 +188,17 @@ export function Button(props: {
       accessibilityLabel={props.label}
       onPress={props.onPress}
       disabled={props.disabled}
-      class="h-9 items-center justify-center rounded-lg px-4 hover:opacity-80 disabled:opacity-50"
-      focusVisibleStyle={{ outlineWidth: 2, outlineColor: token("ring"), outlineOffset: 2, outlineStyle: "solid" }}
+      class={
+        props.compact
+          ? "h-8 items-center justify-center rounded-[10px] px-3 hover:opacity-80 disabled:opacity-50"
+          : "h-9 items-center justify-center rounded-[10px] px-4 hover:opacity-80 disabled:opacity-50"
+      }
+      focusStyle={focusRing()}
       style={{
-        backgroundColor: token(props.variant === "danger" ? "destructive" : filled() ? "primary" : "background"),
-        borderWidth: filled() ? 0 : 1,
+        backgroundColor: token(
+          props.variant === "danger" ? "destructive" : filled() ? "primary" : props.compact ? "accent" : "background",
+        ),
+        borderWidth: filled() || props.compact ? 0 : 1,
         borderColor: token("border"),
       }}
     >
@@ -212,6 +220,9 @@ export function Button(props: {
 export function Modal(props: {
   title: string
   width?: number
+  compact?: boolean
+  subject?: string
+  detail?: string
   alertIcon?: boolean
   description?: string
   cancel: () => void
@@ -227,7 +238,7 @@ export function Modal(props: {
       animation="fade"
       role={props.danger ? "alertdialog" : "dialog"}
       accessibilityLabel={props.title}
-      accessibilityDescription={props.description}
+      accessibilityDescription={[props.subject, props.description, props.detail].filter(Boolean).join("\n")}
       backdropStyle={{ backgroundColor: "#00000080" }}
       backdropTestID="dismiss"
       onOpen={() => {
@@ -238,12 +249,27 @@ export function Modal(props: {
       }}
       style={{ margin: "auto", width: Math.min(props.width ?? 512, windowSize().width - 32), maxHeight: "92%" }}
     >
-      <View testID="modal" class="shrink gap-4 rounded-xl border border-border bg-background px-6 py-5 shadow-xl">
+      <View
+        testID="modal"
+        class={
+          props.compact
+            ? "shrink gap-2 rounded-2xl border border-border bg-card p-4 shadow-xl"
+            : "shrink gap-4 rounded-xl border border-border bg-background px-6 py-5 shadow-xl"
+        }
+      >
         <View class="flex-row items-center gap-2">
           <If when={props.alertIcon}>
             <Icon name="shield" size={20} color="#f59e0b" />
           </If>
-          <Text class="min-w-0 flex-1 text-[17px] font-semibold text-foreground">{props.title}</Text>
+          <Text
+            class={
+              props.compact
+                ? "min-w-0 flex-1 text-base font-semibold text-foreground"
+                : "min-w-0 flex-1 text-[17px] font-semibold text-foreground"
+            }
+          >
+            {props.title}
+          </Text>
           <View
             testID="close-dialog"
             role="button"
@@ -258,13 +284,22 @@ export function Modal(props: {
         </View>
         <If when={Boolean(props.description)}>
           <Scroll class="shrink" style={{ maxHeight: Math.max(44, windowSize().height - 166) }}>
-            <Text class="text-sm leading-5 text-muted-foreground">{props.description}</Text>
+            <View class="gap-2">
+              <If when={Boolean(props.subject)}>
+                <Text class="text-sm font-medium leading-5 text-foreground">{props.subject}</Text>
+              </If>
+              <Text class="text-sm leading-5 text-muted-foreground">{props.description}</Text>
+              <If when={Boolean(props.detail)}>
+                <Text class="text-sm leading-5 text-muted-foreground">{props.detail}</Text>
+              </If>
+            </View>
           </Scroll>
         </If>
         {props.children}
         <View class="flex-row justify-end gap-2">
           <Button
             id="cancel"
+            compact={props.compact}
             label="取消"
             focusRef={(r) => {
               cancel = r
@@ -273,6 +308,7 @@ export function Modal(props: {
           />
           <Button
             id="confirm"
+            compact={props.compact}
             variant={props.danger ? "danger" : "primary"}
             disabled={props.disabled}
             label={props.action}

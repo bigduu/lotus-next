@@ -1,3 +1,4 @@
+import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { Clipboard, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import type { SessionItem } from "./BambooChat"
@@ -55,11 +56,13 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const generate = () => pending()?.kind === "generate"
   const locked = () => c.busy() || c.connecting()
   const ongoing = () => props.session.is_running || (active() && c.running())
+  const restricted = () =>
+    ongoing() || props.session.thinking_mode === "ultra" || (active() && c.info()?.mode === "ultra")
   const action = (key: string, label: string, icon: Glyph, danger = false) => ({
     id: key,
     label,
     danger,
-    disabled: danger && ongoing(),
+    disabled: danger && restricted(),
     glyph: <Icon name={icon} color={token(danger ? "destructive" : "muted-foreground")} />,
   })
   function choose(key: string) {
@@ -135,7 +138,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                       action("rename", "重命名", "edit"),
                       action("generate", "AI 生成标题", "stars"),
                       action("copy", "复制会话 ID", "copy"),
-                      action("clear", "清除会话消息", "refresh", true),
+                      action("clear", uiZhCn.conversation_clear_action, "refresh", true),
                       action("delete", "删除", "trash", true),
                     ]
               }
@@ -165,23 +168,26 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
       </If>
       <If when={Boolean(pending())}>
         <Modal
-          title={remove() ? "删除会话" : generate() ? "AI 生成标题" : "清除这个会话的消息？"}
-          action={remove() ? "删除" : generate() ? "生成标题" : "清除会话消息"}
+          title={remove() ? "删除会话" : generate() ? "AI 生成标题" : uiZhCn.conversation_clear_title}
+          action={remove() ? "删除" : generate() ? "生成标题" : uiZhCn.conversation_clear_action}
+          compact
+          subject={pending()?.kind === "clear" ? title() + " · " + id() : undefined}
+          detail={pending()?.kind === "clear" ? uiZhCn.conversation_clear_limits : undefined}
           danger={!generate()}
-          disabled={locked() || pending()?.title !== title() || (!generate() && ongoing())}
+          disabled={locked() || pending()?.title !== title() || (!generate() && restricted())}
           width={remove() ? 384 : 512}
           description={
             remove()
-              ? "确定删除「" + title() + "」？此操作无法撤销。"
+              ? uiZhCn.delete_session_description.replace("{{title}}", () => title())
               : generate()
                 ? "使用已配置的模型为「" + title() + "」生成新标题，可能产生模型费用。"
-                : title() + " · " + id() + "\n将永久清除该会话的消息，保留会话和设置。此操作无法撤销。"
+                : uiZhCn.conversation_clear_impact
           }
           cancel={() => pending.set(null)}
           confirm={() => {
             const task = pending()
             pending.set(null)
-            if (task && task.sid === id() && task.title === title() && (task.kind === "generate" || !ongoing()))
+            if (task && task.sid === id() && task.title === title() && (task.kind === "generate" || !restricted()))
               void apply(c, task.base, task.sid, task.kind, task.title)
           }}
         />

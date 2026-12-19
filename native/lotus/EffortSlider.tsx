@@ -1,4 +1,5 @@
-import { cleanup, createMotion, Easing, reduceMotion, signal, token, View, type ViewRef } from "nsh"
+import { focusRing } from "./theme"
+import { cleanup, createMotion, Easing, reduceMotion, signal, View, type ViewRef } from "nsh"
 
 interface SliderProps {
   value: number
@@ -132,7 +133,7 @@ export function EffortSlider(props: SliderProps) {
       onResponderTerminate={cancel}
       class="relative h-8 w-full rounded-full bg-muted"
       style={{ opacity: props.disabled ? 0.4 : 1 }}
-      focusVisibleStyle={{ outlineWidth: 2, outlineStyle: "solid", outlineColor: token("ring"), outlineOffset: 2 }}
+      focusStyle={focusRing()}
     >
       <View
         class="pointer-events-none absolute left-0 top-0 h-8 rounded-full"

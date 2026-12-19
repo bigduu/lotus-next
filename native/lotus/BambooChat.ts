@@ -16,6 +16,7 @@ export interface SessionItem {
   title: string
   pinned?: boolean
   is_running?: boolean
+  thinking_mode?: string
 }
 export interface SendOptions {
   model?: PickerModelRef

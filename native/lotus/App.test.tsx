@@ -1,3 +1,4 @@
+import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { expect, open, test } from "nsh/test"
 
 const base = "http://127.0.0.1:19327"
@@ -103,6 +104,10 @@ for (const operation of ["clear", "delete"])
     await app.press("id:more-two")
     await app.press("id:actions-two-" + operation)
     await app.waitFor("id:confirm")
+    if (operation === "clear") {
+      expect(app.shows("text:" + uiZhCn.conversation_clear_impact)).toBe(true)
+      expect(app.shows("text:" + uiZhCn.conversation_clear_limits)).toBe(true)
+    }
     await app.press("id:confirm")
     await app.waitFor("text:会话已变更或不可编辑，请刷新后重试")
     expect(app.requests().filter((r) => r.url.endsWith("/sessions/two")).length).toBe(1)

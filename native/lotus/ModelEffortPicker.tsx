@@ -1,3 +1,4 @@
+import { focusRing } from "./theme"
 import {
   cleanup,
   keymap,
@@ -213,7 +214,10 @@ export function ModelEffortPicker(props: ModelPickerProps) {
                   </Scroll>
                 }
               >
-                <View class="h-8 flex-row items-center gap-2 rounded-md border border-input px-2">
+                <View
+                  focusWithinStyle={focusRing()}
+                  class="h-8 flex-row items-center gap-2 rounded-[10px] border border-input px-2"
+                >
                   <Icon name="search" size={14} />
                   <Input
                     ref={(node) => {
