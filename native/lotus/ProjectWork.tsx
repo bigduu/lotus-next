@@ -14,6 +14,7 @@ import {
   labels,
   projectTickets,
   ticketActions,
+  workUnavailable,
   type TicketScope,
   type Command,
   type BoardPage,
@@ -55,6 +56,8 @@ export function ProjectWork(props: Props) {
   const p = props.project,
     api = props.api,
     service = projectTickets(api, p, props.origin)
+  const scope = signal<TicketScope | null>(null),
+    notice = signal("")
   const page = signal<BoardPage | null>(null),
     selected = signal(""),
     view = signal<Details | null>(null),
@@ -80,7 +83,15 @@ export function ProjectWork(props: Props) {
     const t = row(),
       current = page(),
       s = session()
-    if (!current || !t || !view() || p.status !== "active") return []
+    if (
+      !current ||
+      !t ||
+      !view() ||
+      p.status !== "active" ||
+      scope()?.health !== "writable" ||
+      scope()?.mutation_enabled !== true
+    )
+      return []
     const options = ticketActions(current, t)
     if (props.allowBind && s && s.id === props.sessionId && service.bindable(current, t, s)) options.push("bind")
     return options
@@ -127,8 +138,20 @@ export function ProjectWork(props: Props) {
     if (!more) {
       hide()
       page.set(null)
+      scope.set(null)
+      notice.set("")
+      const status = await api.call<TicketScope>("tickets/scope")
+      if (!alive) return
+      const unavailable = workUnavailable(status)
+      if (unavailable) {
+        notice.set(unavailable)
+        return
+      }
+      scope.set(status)
+      if (status.health !== "writable" || status.mutation_enabled !== true) notice.set("当前工单范围为只读。")
     }
     const next = await service.read(more && page() ? page()! : undefined)
+    if (alive && next.data.rows.some((r) => r.ticket.scope_id !== scope()?.binding?.scope_id)) throw Error("invalid")
     if (alive) page.set(next)
   }
   // Mounting may happen while the owning page is finishing a manifest load.
@@ -207,7 +230,7 @@ export function ProjectWork(props: Props) {
       else seq = await service.update(snapshot, t, cmd, draft())
       if (!alive) return
       await load()
-      if (alive) message.set(page()!.snapshot.seq >= seq ? outcome : "工单已提交，请刷新查看新版本。")
+      if (alive && page()) message.set(page()!.snapshot.seq >= seq ? outcome : "工单已提交，请刷新查看新版本。")
     }, true)
   }
   return (
@@ -227,6 +250,13 @@ export function ProjectWork(props: Props) {
       </View>
       <If when={busy()}>
         <Text class={muted}>正在读取…</Text>
+      </If>
+      <If when={!!notice()}>
+        <View class={card}>
+          <Text testID="work-status" class={muted}>
+            {notice()}
+          </Text>
+        </View>
       </If>
       <If when={!!error()}>
         <Text testID="work-error" class="text-sm text-destructive">
@@ -454,7 +484,7 @@ function Supervisor(props: Props) {
         .then((s) => {
           if (!alive) return
           if (
-            s.available === true &&
+            !workUnavailable(s) &&
             s.readable === true &&
             s.binding?.supervisor_session_id === supervisorId &&
             s.overview &&
@@ -464,7 +494,7 @@ function Supervisor(props: Props) {
             !s.overview.omitted_count
           )
             scope.set(s)
-          else error.set("当前 Supervisor 尚无可读取的工单范围。")
+          else error.set(workUnavailable(s) || "工单概览不完整，请刷新。")
         })
         .catch((e) => {
           if (alive) error.set(projectError(e))

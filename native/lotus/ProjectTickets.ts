@@ -64,6 +64,7 @@ interface Inspection {
   submissions: { id: string; evidence: string[]; artifacts: { uri: string; sha256: string }[] }[]
 }
 export interface TicketScope {
+  availability?: { kind: string; reason_code: string }
   available: boolean
   readable: boolean
   mutation_enabled: boolean
@@ -72,6 +73,27 @@ export interface TicketScope {
   capabilities?: { ticket_scope_v1?: boolean }
   binding?: { scope_id: string; binding_revision: number; supervisor_session_id: string }
   overview?: Envelope<{ work_count: number; open_questions: number; open_approvals: number; needs_acceptance: number }>
+}
+export function workUnavailable(s: TicketScope) {
+  const a = s.availability
+  if (s.available === false && s.readable === false) {
+    if (a?.kind === "disabled" && a.reason_code === "ticket_mutation_disabled")
+      return "Bamboo 未启用工单功能。请在服务端启用后刷新。"
+    if (a?.kind === "uninitialized" && a.reason_code === "scope_uninitialized") return "Supervisor 尚未初始化工单范围。"
+    if (a?.kind === "forbidden") return "当前 Supervisor 无权访问此工单范围。"
+    if (a?.reason_code === "scope_requires_recovery") return "工单范围需要恢复，请先在 Bamboo 上检查数据。"
+    if (a?.reason_code === "scope_io_error") return "Bamboo 无法读取工单数据，请检查服务端存储后刷新。"
+  }
+  if (
+    s.available !== true ||
+    s.readable !== true ||
+    s.binding?.supervisor_session_id !== supervisorId ||
+    !s.binding.scope_id ||
+    (a !== undefined && (a?.kind !== "ready" || a.reason_code !== "scope_ready"))
+  )
+    return "当前 Supervisor 尚无可读取的工单范围。"
+  if (s.capabilities?.ticket_scope_v1 !== true) return "当前 Bamboo 版本不支持工单功能。"
+  return ""
 }
 interface RunTarget {
   project_id: string
@@ -286,7 +308,7 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     const s = await api.call<TicketScope>("tickets/scope"),
       binding = s.binding
     ensure(
-      s.available === true &&
+      !workUnavailable(s) &&
         s.readable === true &&
         s.mutation_enabled === true &&
         s.health === "writable" &&

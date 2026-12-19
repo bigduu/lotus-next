@@ -334,3 +334,43 @@ test("work planning uses user authority and reads a new board snapshot", async (
   await app.waitFor("text:优先级 高")
   expect(app.requests().filter((r) => r.url === work + "update").length).toBe(1)
 })
+
+test("disabled work scope shows the host state, never querying the unavailable board, and refresh can recover", async () => {
+  let enabled = false
+  const app = await start({
+    ...boardRoutes,
+    [work + "scope"]: () => ({
+      body: enabled
+        ? scope
+        : {
+            availability: { kind: "disabled", reason_code: "ticket_mutation_disabled" },
+            available: false,
+            readable: false,
+            can_initialize: false,
+            mutation_enabled: false,
+            dispatch_enabled: false,
+            initialization: null,
+            capabilities: { ticket_scope_v1: true, scope_initialize_v1: true },
+          },
+    }),
+  })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("text:Bamboo 未启用工单功能。请在服务端启用后刷新。")
+  expect(app.count("id:work-error")).toBe(0)
+  expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+  enabled = true
+  await app.press("id:work-refresh")
+  await app.waitFor("id:ticket-ticket")
+  expect(app.count("id:work-status")).toBe(0)
+})
+test("read-only work scope suppresses all actions despite board grants", async () => {
+  const app = await start({ ...boardRoutes, [work + "scope"]: { body: { ...scope, health: "read_only" } } })
+  await app.waitFor("text:原生交互")
+  await app.press("id:project-tab-work")
+  await app.waitFor("id:ticket-ticket")
+  await app.press("id:ticket-ticket")
+  await app.waitFor("text:执行记录")
+  expect(app.count("id:work-pause")).toBe(0)
+  expect(app.count("id:work-bind")).toBe(0)
+})

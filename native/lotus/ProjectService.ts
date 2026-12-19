@@ -75,6 +75,7 @@ export function projectError(e: unknown, write = false) {
   const code = e instanceof Error ? e.message : ""
   if (code === "forbidden") return "仅 Bamboo 所有者可访问，请重新连接。"
   if (code === "conflict") return "数据已变更或路径冲突，请刷新后核对。"
+  if (code === "unsupported") return "当前 Bamboo 版本不支持工单功能。"
   if (code === "folder") return "无法访问该目录，请检查 Bamboo 所在主机的路径。"
   if (code === "rejected") return "Bamboo 拒绝了此操作，请核对输入和当前状态。"
   if (write) return "操作结果未确认，请先刷新核对。"
@@ -108,6 +109,7 @@ export function projectClient(base: string, alive: () => boolean) {
       admitted = false
       throw Error("forbidden")
     }
+    if (response.status === 404 && ["tickets/scope", "tickets/project-board"].includes(path)) throw Error("unsupported")
     if ([409, 412].includes(response.status)) throw Error("conflict")
     if ([400, 422].includes(response.status)) throw Error("rejected")
     if (!response.ok) throw Error("request")
