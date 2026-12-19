@@ -6,6 +6,12 @@ export const buildJaTranslation = (enTranslation: EnTranslation) => ({
   ...enTranslation,
   ui: {
     ...enTranslation.ui,
+    "provider_protocol": "OpenAI API",
+    "provider_protocol_legacy": "従来の方式（自動選択）",
+    "provider_protocol_unknown": "プロトコル未確認",
+    "provider_protocol_unconfirmed": "このホストが使用するプロトコルを確認できません。保存済みのルールは読み取り専用です。",
+    "provider_protocol_inactive": "API を指定している間、以下のルールは適用されません。",
+    "provider_protocol_reactivate": "保存すると Responses-only ルールと自動フォールバックが再び有効になります。",
     "cache_diag_title": "キャッシュ診断",
     "cache_diag_recent": "直近 {{total}} 回のキャッシュ読取率",
     "cache_diag_share": "入力のキャッシュ読取率",

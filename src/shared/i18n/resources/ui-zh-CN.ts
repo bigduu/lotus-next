@@ -1,5 +1,11 @@
 // Application-owned UI copy.
 export const uiZhCn = {
+  "provider_protocol": "OpenAI 接口",
+  "provider_protocol_legacy": "兼容模式（自动选择）",
+  "provider_protocol_unknown": "协议未确认",
+  "provider_protocol_unconfirmed": "无法确认此 Host 实际使用的协议。已保存的规则仅供查看。",
+  "provider_protocol_inactive": "已固定接口，以下规则暂不生效。",
+  "provider_protocol_reactivate": "保存后将重新启用 Responses-only 规则和自动回退。",
   "cache_diag_title": "缓存诊断",
   "cache_diag_recent": "最近 {{total}} 次调用 · 缓存读取占比",
   "cache_diag_share": "输入中从缓存读取的比例",

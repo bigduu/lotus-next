@@ -1,5 +1,11 @@
 // Application-owned UI copy.
 export const uiEnUs = {
+  "provider_protocol": "OpenAI API",
+  "provider_protocol_legacy": "Legacy (automatic)",
+  "provider_protocol_unknown": "Protocol unconfirmed",
+  "provider_protocol_unconfirmed": "This Host has not confirmed which protocol it uses. Saved rules are read-only.",
+  "provider_protocol_inactive": "Saved rules are inactive while an API is selected.",
+  "provider_protocol_reactivate": "Saving will reactivate the Responses-only rules and automatic fallback.",
   "cache_diag_title": "Cache diagnostics",
   "cache_diag_recent": "Last {{total}} calls · input read from cache",
   "cache_diag_share": "Share of input read from cache",
