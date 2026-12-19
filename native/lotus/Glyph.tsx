@@ -1,0 +1,58 @@
+import { Canvas, Path2D, token } from "nsh"
+
+const strokes = {
+  back: "M15 18l-6-6 6-6",
+  next: "M9 18l6-6-6-6",
+  check: "M20 6 9 17l-5-5",
+  clear: "M18 6 6 18M6 6l12 12",
+  reset: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5",
+  ultra: "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4Z",
+  brand:
+    "M10.5 21c-2.4 1.7-5.7.7-7-1.8-1.5-2.8-.3-5.9 2.3-7.2-.4-3 1.8-5.6 4.8-5.3a5.8 5.8 0 0 1 10.8 0c3-.3 5.2 2.3 4.8 5.3 2.6 1.3 3.8 4.4 2.3 7.2-1.3 2.5-4.6 3.5-7 1.8M16 6.5c-2.6 2.7-2.6 5.2 0 7.5 2.6-2.3 2.6-4.8 0-7.5ZM7.5 12.5c.3 4.3 2.6 6.3 6.4 5.5-.6-3.7-2.8-5.5-6.4-5.5ZM24.5 12.5c-.3 4.3-2.6 6.3-6.4 5.5.6-3.7 2.8-5.5 6.4-5.5ZM16 14v8c0 3.2-2.2 5.7-5.5 6.5M16 22c0 3.2 2.2 5.7 5.5 6.5M11 15.5l5 6 5-6M6 29.5c6.7-2 13.3-2 20 0",
+  chat: "M5 4h14q2 0 2 2v10q0 2-2 2H8l-5 3V6q0-2 2-2Z",
+  edit: "M13 6l5 5M4 20l4.8-1L21 6.8a2 2 0 0 0 0-2.8L20 3a2 2 0 0 0-2.8 0L5 15.2Z",
+  new: "M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M9 15l1-4 9-9 3 3-9 9Z",
+  settings:
+    "M12 8a4 4 0 1 0 .01 0M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2M12 4a8 8 0 1 0 .01 0",
+  search: "M10 3a7 7 0 1 0 .01 0M15 15l6 6",
+  folder: "M2 6q0-2 2-2h6l3 3h7q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 10h20",
+  panel: "M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4Q3 3 4 3ZM13 3v18M18 9l-2 3 2 3",
+  right: "M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4Q3 3 4 3ZM11 3v18M8 9l-2 3 2 3",
+  more: "M4 12h.1M12 12h.1M20 12h.1",
+  close: "M6 6l12 12M18 6 6 18",
+  down: "M6 9l6 6 6-6",
+  send: "M12 20V4M5 11l7-7 7 7",
+  stop: "M6 6h12v12H6Z",
+  refresh: "M3 4v6h6M3 10a9 9 0 1 1 1 7",
+  history: "M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l4 2",
+  shield: "M12 2l8 4v6q0 6-8 10-8-4-8-10V6ZM12 8v4M12 16v.1",
+  copy: "M9 9h12v12H9ZM15 5V3H3v12h2",
+  pin: "M12 16v6M7 3h10v3l-2 1v5l4 3v1H5v-1l4-3V7L7 6Z",
+  trash: "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7",
+  stars: "M9 5l2 6 6 2-6 2-2 6-2-6-6-2 6-2ZM18 2v6M15 5h6M19 16v5M16.5 18.5h5",
+  calendar: "M3 5h18v16H3ZM7 2v6M17 2v6M3 10h18M8 15h.1M12 15h.1M16 15h.1",
+  help: "M12 2a10 10 0 1 0 .01 0M9 9a3 3 0 1 1 4 3q-1 .5-1 2M12 17v.1",
+  focus: "M3 9V4h5M16 4h5v5M21 15v5h-5M8 20H3v-5",
+  target: "M12 2a10 10 0 1 0 .01 0M12 6a6 6 0 1 0 .01 0M12 10a2 2 0 1 0 .01 0",
+  list: "M10 5h11M10 12h11M10 19h11M3 5l1 1 2-2M3 12l1 1 2-2M3 19l1 1 2-2",
+}
+export type Glyph = keyof typeof strokes
+
+export function Icon(props: { name: Glyph; size?: number; color?: string }) {
+  return (
+    <Canvas
+      accessible={false}
+      class="pointer-events-none shrink-0"
+      style={{ width: props.size ?? 16, height: props.size ?? 16 }}
+      draw={(ctx, size) => {
+        const axis = props.name === "brand" ? 32 : 24
+        ctx.scale(size.width / axis, size.height / axis)
+        ctx.strokeStyle = props.color ?? token("muted-foreground")
+        ctx.lineWidth = props.name === "more" ? 3.5 : 1.7
+        ctx.lineCap = "round"
+        ctx.lineJoin = "round"
+        ctx.stroke(new Path2D(strokes[props.name]))
+      }}
+    />
+  )
+}

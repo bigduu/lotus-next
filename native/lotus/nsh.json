@@ -1,0 +1,24 @@
+{
+  "name": "Lotus Native",
+  "id": "com.bamboo.lotus.native",
+  "version": "0.1.0",
+  "icon": "lotus.svg",
+  "build": 1,
+  "capabilities": {
+    "application": true,
+    "network": {
+      "hosts": [
+        "localhost",
+        "127.0.0.1"
+      ]
+    },
+    "clipboard": true,
+    "openUrl": {
+      "schemes": [
+        "https",
+        "http",
+        "mailto"
+      ]
+    }
+  }
+}
