@@ -1,5 +1,5 @@
+import { TextField } from "../lotus-kit"
 import { mount, signal, Text, View, type InputRef } from "nsh"
-import { Input } from "nsh/base"
 import type { Conversation } from "./conversation"
 import { createDraftCompletion } from "./draftCompletion"
 import { ComposerSuggestions, createComposerSuggestions } from "./ComposerSuggestions"
@@ -44,10 +44,11 @@ function Fixture() {
         <Text>定位</Text>
       </View>
       <ComposerSuggestions model={suggestions} />
-      <Input
+      <TextField
         testID="input"
         multiline
         submitBehavior="submit"
+        variant="unstyled"
         class="h-16 w-full border border-border"
         value={draft()}
         ref={(node) => {

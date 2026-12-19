@@ -1,5 +1,5 @@
 import { mount, signal, Text, Scroll, View } from "nsh"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 import { InspectorTools } from "./InspectorTools"
 function Fixture() {
   const owner = signal(true),

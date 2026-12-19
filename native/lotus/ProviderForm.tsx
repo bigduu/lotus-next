@@ -1,11 +1,8 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { vendorPresets } from "../../src/lib/providerPresetData"
 import { text } from "./preferences"
 import { cleanup, computed, Scroll, signal, Text, View, windowSize } from "nsh"
-import { Input } from "nsh/base"
 import { uiZhCn as zh } from "../../src/shared/i18n/resources/ui-zh-CN"
-import { Button, Modal } from "./ui"
-import { settingsField } from "./settingsStyle"
-import { SelectField } from "./SelectField"
 import { effortLabels, ORDINARY_EFFORTS } from "./modelEffort"
 import { SettingError, type Instance, type Snapshot } from "./ProviderAPI"
 import {
@@ -244,21 +241,19 @@ export function ProviderForm(props: Props) {
                 />
               </If>
               <Text class="text-xs text-muted-foreground">名称</Text>
-              <Input
+              <TextField
                 testID="instance-label"
                 accessibilityLabel="名称"
                 placeholder="提供方名称"
-                class={settingsField}
                 value={draft().label}
                 disabled={busy()}
                 onChange={(e) => edit({ label: e.value })}
               />
               <Text class="text-xs text-muted-foreground">服务地址</Text>
-              <Input
+              <TextField
                 testID="instance-endpoint"
                 accessibilityLabel="服务地址"
                 placeholder={item?.hiddenOrigin ? "当前地址已隐藏" : "留空使用提供方默认地址"}
-                class={settingsField}
                 value={draft().endpoint}
                 disabled={busy() || item?.hiddenOrigin}
                 onChange={(e) => {
@@ -309,7 +304,7 @@ export function ProviderForm(props: Props) {
                 />
               </If>
               <If when={auth() === "replace"}>
-                <Input
+                <TextField
                   testID="instance-key"
                   accessibilityLabel="API Key"
                   masked
@@ -317,7 +312,6 @@ export function ProviderForm(props: Props) {
                   value={draft().key}
                   readonly={busy()}
                   onChange={(e) => edit({ key: e.value })}
-                  class={settingsField}
                 />
               </If>
               <View class="mt-2 flex-row items-center gap-2 border-t border-border pt-3">
@@ -459,13 +453,12 @@ export function ProviderForm(props: Props) {
                   onChange={(overrideMode) => edit({ overrideMode, overrides: "" })}
                 />
                 <If when={draft().overrideMode === "replace"}>
-                  <Input
+                  <TextField
                     testID="instance-overrides-json"
                     masked
                     accessibilityLabel="新的请求覆盖配置"
                     value={draft().overrides}
                     readonly={busy()}
-                    class={settingsField}
                     placeholder='{"common":{…}}'
                     onChange={(e) => edit({ overrides: e.value })}
                   />
@@ -473,11 +466,11 @@ export function ProviderForm(props: Props) {
                 </If>
                 <If when={draft().type === "openai"}>
                   <Text class="text-xs text-muted-foreground">仅使用 Responses API 的模型，每行一个</Text>
-                  <Input
+                  <TextField
                     testID="instance-responses"
-                    multiline
+                    variant="textarea"
                     accessibilityLabel="仅使用 Responses API 的模型"
-                    class="h-24 rounded-lg border border-input bg-background p-2 text-sm text-foreground"
+                    class="p-2"
                     value={draft().responses}
                     disabled={busy()}
                     onChange={(e) => edit({ responses: e.value })}

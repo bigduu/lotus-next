@@ -1,6 +1,5 @@
+import { Icon, IconButton, Menu, Modal } from "../lotus-kit"
 import { cleanup, computed, effect, Scroll, signal, Text, untracked, View } from "nsh"
-import { Icon, IconButton } from "./Icons"
-import { Menu, Modal } from "./ui"
 import { text as tr } from "./preferences"
 import type { Conversation } from "./conversation"
 import { SessionRow } from "./SessionMenu"

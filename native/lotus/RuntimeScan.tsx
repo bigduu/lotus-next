@@ -1,12 +1,10 @@
+import { Button, Card, Modal, SelectField } from "../lotus-kit"
 import { cleanup, signal, Text, View } from "nsh"
 import { sendRequest } from "./Transport"
 import { projectClient, type ProjectSummary, ensure } from "./ProjectService"
 import { isRecord } from "./messageProjection"
 import type { MaintenanceHost } from "./RuntimeMaintenance"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
 import { text } from "./preferences"
-import { settingsCard } from "./settingsStyle"
 
 const controls = { off: "enable", enabled: "pause", paused: "resume" } as const
 const destination = { enable: "enabled", resume: "enabled", pause: "paused", disable: "off" } as const
@@ -190,7 +188,7 @@ export function ProjectScan(props: MaintenanceHost) {
     )
   }
   return (
-    <View class={settingsCard + " gap-3 p-4"}>
+    <Card>
       <View class="flex-row items-center gap-2">
         <Text class="min-w-0 flex-1 text-sm font-semibold text-foreground">{text("project_scan_title")}</Text>
         <Button
@@ -258,6 +256,6 @@ export function ProjectScan(props: MaintenanceHost) {
           confirm={() => void apply()}
         />
       </If>
-    </View>
+    </Card>
   )
 }

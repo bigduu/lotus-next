@@ -1,8 +1,6 @@
+import { DialogFrame, Icon, IconButton, Menu, TextField, type Choice } from "../lotus-kit"
 import { loopback } from "./LocalChat"
 import { cleanup, effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh"
-import { Dialog, Input } from "nsh/base"
-import { Icon, IconButton } from "./Icons"
-import { Menu, type Choice } from "./ui"
 import { request } from "./BambooSession"
 import { jsonBody } from "./WorkbenchParts"
 import { saveTranscript } from "./nativeExport"
@@ -79,23 +77,16 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
     if (message && c.selected() === id) c.searchJump.set({ session: id, message })
   }
   return (
-    <Dialog
-      animation="fade"
-      onOpenChange={(e) => {
-        if (!e.open) p.close()
-      }}
-      accessibilityLabel="搜索会话和命令"
-      backdropStyle={{ backgroundColor: "#00000060" }}
-      style={{ width: Math.min(windowSize().width - 32, 580), margin: "auto", maxHeight: "90%" }}
-    >
+    <DialogFrame title="搜索会话和命令" variant="palette" onDismiss={p.close}>
       <View testID="command-palette" class="shrink gap-1 rounded-2xl border border-border bg-popover p-2 shadow-lg">
         <View class="flex-row items-center gap-2 border-b border-border px-3">
           <Icon name="search" />
-          <Input
+          <TextField
             autoFocus
             testID="command-query"
             placeholder="搜索会话、消息或命令…"
-            class="h-11 min-w-0 flex-1 text-base text-foreground"
+            variant="plain"
+            class="h-11 min-w-0 flex-1 text-base"
             value={query()}
             onChange={(e) => query.set(e.value)}
             onSubmit={() => {
@@ -155,7 +146,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
           </Each>
         </Scroll>
       </View>
-    </Dialog>
+    </DialogFrame>
   )
 }
 export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: () => void }) {

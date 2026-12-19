@@ -1,13 +1,8 @@
+import { Button, Card, IconButton, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
 import { Clipboard, Scroll, Text, View, cleanup, computed, signal, type ScrollRef } from "nsh"
-import { Input } from "nsh/base"
-import { ToggleRow } from "./DiscussionDialog"
 import { fits, postFor, targets, type Member, type Post, type RoomMessage } from "./DiscussionService"
 import { guestService, GuestRefusal, invitation, validName, type Membership } from "./GuestService"
-import { IconButton } from "./Icons"
 import { text } from "./preferences"
-import { SelectField } from "./SelectField"
-import { settingsCard, settingsField } from "./settingsStyle"
-import { Button, Modal } from "./ui"
 
 const muted = "text-sm text-muted-foreground"
 export function GuestDiscussion(props: { close: () => void }) {
@@ -309,7 +304,7 @@ export function GuestDiscussion(props: { close: () => void }) {
         else={
           <Scroll class="min-h-0 flex-1 bg-muted/38">
             <View class="mx-auto w-full max-w-[510px] p-5">
-              <View class={settingsCard + " gap-4 p-6"}>
+              <Card gap={4} padding={6}>
                 <Text class="text-xl font-semibold text-foreground">{"#  " + text("discussion_guest_join")}</Text>
                 <Text class={muted}>{text("discussion_guest_join_hint")}</Text>
                 <Text class="text-sm font-medium text-foreground">{text("discussion_guest_link")}</Text>
@@ -323,13 +318,12 @@ export function GuestDiscussion(props: { close: () => void }) {
                   <Text class={muted}>{destination()}</Text>
                 </If>
                 <Text class="text-sm font-medium text-foreground">{text("discussion_guest_display_name")}</Text>
-                <Input
+                <TextField
                   testID="guest-name"
                   disabled={busy()}
                   accessibilityLabel={text("discussion_guest_display_name")}
                   placeholder="最多 32 个字符，96 字节"
                   value={name()}
-                  class={settingsField}
                   onChange={(e) => name.set(e.value)}
                 />
                 <If when={!!name() && !validName(name())}>
@@ -342,7 +336,7 @@ export function GuestDiscussion(props: { close: () => void }) {
                   disabled={!canJoin()}
                   onPress={() => dialog.set("join")}
                 />
-              </View>
+              </Card>
             </View>
           </Scroll>
         }
@@ -428,12 +422,12 @@ export function GuestDiscussion(props: { close: () => void }) {
               <View class="mx-auto w-full max-w-[780px] gap-3 p-4">
                 <Each of={members()} key={(m) => m.id}>
                   {(m) => (
-                    <View class={settingsCard + " gap-1 p-4"}>
+                    <Card gap={1}>
                       <Text class="text-sm font-medium text-foreground">
                         {m().name + (m().guest_kind === "agent" ? " · " + text("discussion_guest_agent") : "")}
                       </Text>
                       <Text class={muted}>{m().role || text("discussion_guest_role_unset")}</Text>
-                    </View>
+                    </Card>
                   )}
                 </Each>
               </View>
@@ -461,11 +455,12 @@ export function GuestDiscussion(props: { close: () => void }) {
                   </Each>
                 </View>
               </If>
-              <Input
+              <TextField
                 testID="guest-body"
                 multiline
                 readonly={busy()}
-                class="h-16 text-sm text-foreground"
+                variant="plain"
+                class="h-16"
                 value={draft()}
                 placeholder={text("discussion_guest_message")}
                 accessibilityLabel={text("discussion_guest_message")}
@@ -544,16 +539,16 @@ export function GuestDiscussion(props: { close: () => void }) {
         >
           <ToggleRow
             id="guest-read"
-            title={text("discussion_guest_read")}
+            label={text("discussion_guest_read")}
             value={allowRead()}
-            set={allowRead.set}
+            change={allowRead.set}
             disabled={!canRead()}
           />
           <ToggleRow
             id="guest-post"
-            title={text("discussion_guest_post")}
+            label={text("discussion_guest_post")}
             value={allowPost()}
-            set={allowPost.set}
+            change={allowPost.set}
             disabled={!canPost()}
           />
         </Modal>

@@ -1,16 +1,14 @@
+import { hint, Icon, Menu, Modal, TextField, type Glyph } from "../lotus-kit"
 import { isLocalTextChatId } from "./LocalChat"
 import { originOf, type Origin } from "./SessionPlacement"
 import { PlacementDialog } from "./PlacementDialog"
 import { QuickTaskDialog } from "./QuickTaskDialog"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { Clipboard, Text, View, signal, token } from "nsh"
-import { Input } from "nsh/base"
 import type { SessionItem } from "./BambooChat"
 import { changeHistory, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
 import { request, sessionURL } from "./BambooSession"
 import type { Conversation } from "./conversation"
-import { Menu, Modal, hint } from "./ui"
-import { Icon, type Glyph } from "./Icons"
 
 type Operation = "clear" | "delete" | "generate"
 
@@ -216,13 +214,14 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
           </>
         }
       >
-        <Input
+        <TextField
           testID="rename"
           autoFocus
           accessibilityLabel="重命名"
           value={name()}
           onChange={(e) => name.set(e.value)}
-          class="h-8 flex-1 rounded-md border border-input bg-background px-2 text-sm text-foreground"
+          variant="compact"
+          class="h-8 flex-1 px-2"
           onKeyDown={(e) => {
             if (e.key === "Escape") editing.set(false)
           }}

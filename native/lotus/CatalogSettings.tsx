@@ -1,3 +1,4 @@
+import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { CatalogAdmin } from "./CatalogAdmin"
 import { mcpImport } from "./CatalogMcpImport"
 import { ProjectMemories } from "./CatalogMemories"
@@ -9,9 +10,7 @@ import { pluginEditor } from "./CatalogPlugins"
 import { scheduleEditor, runSchedule, workflowScheduleEditor, cancelRun, ordinarySchedule } from "./CatalogSchedule"
 import { promptAction, ruleAction, removeItem, type Context, type Action, type Values } from "./CatalogActions"
 import type { PermissionMode } from "./BambooSession"
-import { settingsCard, settingsField } from "./settingsStyle"
 import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh"
-import { Input } from "nsh/base"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import {
   inspectCatalog,
@@ -25,10 +24,6 @@ import {
   type Entry,
   type Page,
 } from "./CatalogService"
-import { Icon, IconButton } from "./Icons"
-import { SelectField } from "./SelectField"
-import { focusRing } from "./theme"
-import { Button, Modal } from "./ui"
 
 interface CatalogProps {
   sessionId?: string
@@ -561,7 +556,7 @@ export function CatalogSettings(props: CatalogProps) {
           </View>
         </If>
         <If when={Boolean(policy())}>
-          <View class={settingsCard + " gap-3 p-4"}>
+          <Card>
             <Text class="text-sm font-semibold text-foreground">新会话的默认权限</Text>
             <SelectField
               id="catalog-mode"
@@ -586,13 +581,13 @@ export function CatalogSettings(props: CatalogProps) {
                 <Text class="text-xs leading-5 text-muted-foreground">{handoff}</Text>
               </View>
             </If>
-          </View>
+          </Card>
         </If>
         <If when={Boolean(page()?.summary)}>
           <Text class="text-sm leading-5 text-muted-foreground">{page()?.summary}</Text>
         </If>
         <If when={editing()}>
-          <View class={settingsCard + " gap-3 p-4"}>
+          <Card>
             <Text class="text-sm font-semibold text-foreground">{addTitle()}</Text>
             <If
               when={props.tab === "prompts"}
@@ -601,14 +596,13 @@ export function CatalogSettings(props: CatalogProps) {
                   <If
                     when={props.tab === "masking"}
                     else={
-                      <Input
+                      <TextField
                         testID="catalog-rule"
                         accessibilityLabel="审批规则"
                         placeholder="例如 Bash(rm *)"
                         value={content()}
                         disabled={busy()}
                         onChange={(e) => content.set(e.value)}
-                        class={settingsField}
                         focusStyle={focusRing()}
                       />
                     }
@@ -622,7 +616,7 @@ export function CatalogSettings(props: CatalogProps) {
                       disabled={busy()}
                       onChange={match.set}
                     />
-                    <Input
+                    <TextField
                       masked
                       testID="catalog-pattern"
                       accessibilityLabel="匹配内容"
@@ -630,32 +624,30 @@ export function CatalogSettings(props: CatalogProps) {
                       value={content()}
                       disabled={busy()}
                       onChange={(e) => content.set(e.value)}
-                      class={settingsField}
                       focusStyle={focusRing()}
                     />
                   </If>
                 </>
               }
             >
-              <Input
+              <TextField
                 testID="catalog-name"
                 accessibilityLabel="名称"
                 placeholder="名称"
                 value={name()}
                 disabled={busy()}
                 onChange={(e) => name.set(e.value)}
-                class={settingsField}
                 focusStyle={focusRing()}
               />
-              <Input
+              <TextField
                 testID="catalog-content"
                 accessibilityLabel="提示词内容"
                 placeholder="提示词内容"
-                multiline
+                variant="textarea"
                 value={content()}
                 disabled={busy()}
                 onChange={(e) => content.set(e.value)}
-                class="h-28 rounded-[10px] border border-input bg-background px-3 py-2 text-sm text-foreground"
+                class="h-28 py-2"
                 focusStyle={focusRing()}
               />
             </If>
@@ -670,7 +662,7 @@ export function CatalogSettings(props: CatalogProps) {
                 onPress={submit}
               />
             </View>
-          </View>
+          </Card>
         </If>
         <If
           when={Boolean(page()?.rows.length)}
@@ -693,7 +685,7 @@ export function CatalogSettings(props: CatalogProps) {
               focusWithinStyle={focusRing()}
             >
               <Icon name="search" />
-              <Input
+              <TextField
                 testID="catalog-search"
                 value={query()}
                 accessibilityLabel={"搜索" + title()}
@@ -703,7 +695,8 @@ export function CatalogSettings(props: CatalogProps) {
                   limit.set(20)
                   expanded.set("")
                 }}
-                class="h-9 min-w-0 flex-1 text-sm text-foreground"
+                variant="plain"
+                class="h-9 min-w-0 flex-1"
               />
               <If when={Boolean(query())}>
                 <IconButton id="catalog-reset" icon="close" label="清空搜索" onPress={() => query.set("")} />
@@ -727,7 +720,7 @@ export function CatalogSettings(props: CatalogProps) {
           <View class="gap-2">
             <Each of={filtered().slice(0, limit())} key={(row) => row.id}>
               {(row, i) => (
-                <View class={settingsCard}>
+                <Card gap={0} padding={0}>
                   <View
                     testID={"catalog-card-" + i()}
                     role="button"
@@ -833,7 +826,7 @@ export function CatalogSettings(props: CatalogProps) {
                       </View>
                     </View>
                   </If>
-                </View>
+                </Card>
               )}
             </Each>
             <If when={filtered().length > limit()}>
@@ -867,7 +860,7 @@ export function CatalogSettings(props: CatalogProps) {
             void apply()
           }}
         >
-          <Input
+          <TextField
             testID="catalog-new-name"
             autoFocus
             accessibilityLabel="新名称"
@@ -875,7 +868,6 @@ export function CatalogSettings(props: CatalogProps) {
             value={name()}
             disabled={busy()}
             onChange={(e) => name.set(e.value)}
-            class={settingsField}
             focusStyle={focusRing()}
           />
         </Modal>

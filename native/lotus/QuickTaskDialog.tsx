@@ -1,7 +1,5 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { signal, Text, View, cleanup } from "nsh"
-import { Input } from "nsh/base"
-import { SelectField } from "./SelectField"
-import { Modal, Button } from "./ui"
 import type { Conversation } from "./conversation"
 import { normalizeLabel } from "./SessionPlacement"
 import { executeTask, prepareTask, taskProject, type TaskAttempt, type TaskProject } from "./QuickTask"
@@ -104,10 +102,10 @@ export function QuickTaskDialog(props: { chat: Conversation; project: string; cl
       <If when={!!destination()}>
         <Text class="text-sm font-medium text-foreground">{destination()?.name}</Text>
         <Text class="truncate text-xs text-muted-foreground">{destination()?.path}</Text>
-        <Input
+        <TextField
           testID="quick-task-text"
-          multiline
-          class="h-20 rounded-lg border border-border bg-background p-2 text-sm text-foreground"
+          variant="textarea"
+          class="h-20 p-2"
           accessibilityLabel="快速任务"
           placeholder="描述希望完成的任务"
           value={text()}
@@ -129,9 +127,9 @@ export function QuickTaskDialog(props: { chat: Conversation; project: string; cl
           ]}
         />
         <If when={choice() === "new"}>
-          <Input
+          <TextField
             testID="quick-task-name"
-            class="h-9 rounded-lg border border-border px-3 text-sm text-foreground"
+            variant="compact"
             accessibilityLabel="分类名称"
             placeholder="最多 80 个字符"
             value={draft()}

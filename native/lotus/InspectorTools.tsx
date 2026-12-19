@@ -1,8 +1,6 @@
+import { Button, Icon, IconButton, Modal, SelectField } from "../lotus-kit"
 import { View, Text, signal, cleanup, computed, untracked } from "nsh"
 import { text, type LabelKey } from "./preferences"
-import { Icon, IconButton } from "./Icons"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
 import { InspectorSupervisor } from "./InspectorSupervisor"
 import { InspectorSummary } from "./InspectorSummary"
 import {

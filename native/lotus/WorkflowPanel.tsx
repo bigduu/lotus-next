@@ -1,5 +1,5 @@
+import { Button, Card, Modal, PaneHeading, SelectField, TextField, typography } from "../lotus-kit"
 import { cleanup, signal, Text, View } from "nsh"
-import { Input } from "nsh/base"
 import {
   workflowCatalogClient,
   type WorkflowTransport,
@@ -13,10 +13,8 @@ import {
   type WorkflowDraftProposal,
 } from "../../src/services/workflow/proposalProtocol"
 import { text, type LabelKey } from "./preferences"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
 import type { Conversation } from "./conversation"
-import { withPanel, PaneHeading, tile, body, muted, subtitle, jsonBody } from "./WorkbenchParts"
+import { withPanel, jsonBody } from "./WorkbenchParts"
 
 const tr: WorkflowText = (key, values) =>
   text(key as LabelKey).replace(/{{\s*(\w+)\s*}}/g, (_, k: string) => String(values?.[k] ?? ""))
@@ -154,10 +152,10 @@ export function WorkflowPanel(p: { chat: Conversation }) {
     <View class="gap-3">
       <PaneHeading label="工作流" refresh={refresh} pending={io.pending()} error={io.error()} />
       <If when={!!saved()}>
-        <Text class={body}>{saved()}</Text>
+        <Text class={typography.body}>{saved()}</Text>
       </If>
-      <View class={tile}>
-        <Text class={subtitle}>运行工作流</Text>
+      <Card variant="panel">
+        <Text class={typography.subtitle}>运行工作流</Text>
         <SelectField
           id="choose-workflow"
           label="选择工作流"
@@ -172,29 +170,29 @@ export function WorkflowPanel(p: { chat: Conversation }) {
           options={catalog().map((e) => ({ value: e.id, label: e.name + "  ·  v" + e.revision }))}
         />
         <If when={!!current()}>
-          <Text class={muted}>{current()?.description}</Text>
-          <Text class={muted}>
+          <Text class={typography.muted}>{current()?.description}</Text>
+          <Text class={typography.muted}>
             {"参数  ·  " + Object.keys((current()?.argument_schema?.properties ?? {}) as object).join("、")}
           </Text>
-          <Input
+          <TextField
             testID="workflow-args"
             accessibilityLabel="工作流 JSON 参数"
-            multiline
+            variant="textarea"
             value={args()}
-            class="h-20 rounded-lg border border-input px-2 py-1 font-mono text-sm text-foreground"
+            class="h-20 px-2 py-1 font-mono"
             onChange={(e) => args.set(e.value)}
             disabled={io.pending()}
           />
           <Button id="start-workflow" label="运行" variant="primary" disabled={io.pending()} onPress={start} />
         </If>
-      </View>
+      </Card>
       <If when={!!p.chat.info()?.projectId && p.chat.owner()}>
-        <View class={tile}>
-          <Text class={subtitle}>编写项目工作流</Text>
-          <Input
+        <Card variant="panel">
+          <Text class={typography.subtitle}>编写项目工作流</Text>
+          <TextField
             testID="workflow-instruction"
-            multiline
-            class="h-16 rounded-lg border border-input p-2 text-sm text-foreground"
+            variant="textarea"
+            class="h-16 p-2"
             placeholder="描述任务、输入和步骤…"
             value={author()}
             disabled={io.pending()}
@@ -224,9 +222,9 @@ export function WorkflowPanel(p: { chat: Conversation }) {
                 })
               }
             />
-            <Text class={muted}>{question() || draft()?.description}</Text>
+            <Text class={typography.muted}>{question() || draft()?.description}</Text>
             <Each of={draft()?.definition.steps ?? []} key={(s) => s.id}>
-              {(s) => <Text class={body}>{[s().id, s().type, s().tool, s().agent].filter(Boolean).join("  ·  ")}</Text>}
+              {(s) => <Text class={typography.body}>{[s().id, s().type, s().tool, s().agent].filter(Boolean).join("  ·  ")}</Text>}
             </Each>
             <If when={!!draft()}>
               <Button
@@ -237,22 +235,22 @@ export function WorkflowPanel(p: { chat: Conversation }) {
               />
             </If>
           </If>
-        </View>
+        </Card>
       </If>
-      <Text class={subtitle}>运行记录</Text>
+      <Text class={typography.subtitle}>运行记录</Text>
       <If when={!runs().length && !io.pending()}>
-        <Text class={muted}>暂无运行记录</Text>
+        <Text class={typography.muted}>暂无运行记录</Text>
       </If>
       <Each of={runs()} key={(r) => r.run_id}>
         {(r) => (
-          <View class={tile}>
-            <Text class={subtitle}>{r().workflow_id + "   ·   " + status[r().status]}</Text>
-            <Text class={muted}>
+          <Card variant="panel">
+            <Text class={typography.subtitle}>{r().workflow_id + "   ·   " + status[r().status]}</Text>
+            <Text class={typography.muted}>
               {"步骤 " + r().usage.steps + " / " + r().budget.max_steps + "  ·  " + r().usage.tokens + " tokens"}
             </Text>
             <Each of={r().steps} key={(s) => s.id}>
               {(s) => (
-                <Text class={body}>
+                <Text class={typography.body}>
                   {s().id + "   " + status[s().status] + (s().failure ? " · " + s().failure?.code : "")}
                 </Text>
               )}
@@ -276,7 +274,7 @@ export function WorkflowPanel(p: { chat: Conversation }) {
                 }}
               />
             </If>
-          </View>
+          </Card>
         )}
       </Each>
       <If when={!!ask()}>

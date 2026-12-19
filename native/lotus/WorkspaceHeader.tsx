@@ -1,6 +1,5 @@
+import { Floating, hint, Icon, IconButton } from "../lotus-kit"
 import { Text, View, signal, effect, cleanup, windowSize } from "nsh"
-import { Icon, IconButton } from "./Icons"
-import { Floating, hint } from "./ui"
 import { projectClient } from "./ProjectService"
 import type { Conversation } from "./conversation"
 export function WorkspaceHeader(props: { chat: Conversation; welcome?: boolean }) {

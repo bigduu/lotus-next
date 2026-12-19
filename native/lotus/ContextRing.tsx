@@ -1,7 +1,7 @@
+import { hint } from "../lotus-kit"
 import { Canvas, Text, View, token } from "nsh"
 import { getUsagePercentage, getUsageDenominator, getPrefixCachePercentage } from "../../src/shared/types/tokenUsage"
 import type { Conversation } from "./conversation"
-import { hint } from "./ui"
 
 export function ContextRing(props: { chat: Conversation }) {
   const usage = () => props.chat.info()?.tokenUsage

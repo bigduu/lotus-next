@@ -1,8 +1,5 @@
+import { Button, Modal, SelectField, TextField } from "../lotus-kit"
 import { Text, View, signal, cleanup } from "nsh"
-import { Input } from "nsh/base"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
-import { settingsField } from "./settingsStyle"
 import { hostPath, ensure, projectError, type ProjectClient, type ProjectManifest } from "./ProjectService"
 
 interface Preferences {
@@ -145,10 +142,9 @@ export function ProjectRoots(props: {
               disabled={busy()}
               onChange={choose}
             />
-            <Input
+            <TextField
               testID="tree-root"
               accessibilityLabel="工作树根目录"
-              class={settingsField}
               placeholder="输入绝对路径，留空可清除"
               value={value()}
               readonly={busy()}

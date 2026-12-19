@@ -1,3 +1,4 @@
+import { setKitLabels } from "../lotus-kit"
 import { setLocale } from "nsh/i18n"
 import { cleanup, signal, Storage } from "nsh"
 import { isSupportedAppLocale, type AppLocale } from "../../src/shared/i18n/localeOptions"
@@ -13,7 +14,7 @@ import {
   isUserMessageColorPreset,
   type UserMessageColorPreset,
 } from "../../src/shared/theme/userMessageColors"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 
 export type LabelKey = keyof typeof zhCnTranslation.translation.ui
 const localizers: Record<AppLocale, () => Record<string, string>> = {
@@ -27,6 +28,29 @@ const localizers: Record<AppLocale, () => Record<string, string>> = {
 const dictionary = signal<Record<string, string>>(localizers["zh-CN"]())
 export function text(key: LabelKey) {
   return dictionary()[key] ?? zhCnTranslation.translation.ui[key]
+}
+
+function applyLocale(locale: AppLocale) {
+  setLocale(locale)
+  const strings = localizers[locale]()
+  dictionary.set(strings)
+  const label = (key: LabelKey) => strings[key] ?? zhCnTranslation.translation.ui[key]
+  setKitLabels({
+    search: label("search_44ce7ae9"),
+    searchPlaceholder: label("search_a249f60c"),
+    empty: label("no_matching_options_e4a57cc0"),
+    cancel: label("cancel_2cd0f3be"),
+    close: label("close_3fd47edc"),
+    refresh: label("refresh_aee88743"),
+    refreshing: label("syncing_954ec984"),
+    ...(locale === "zh-CN"
+      ? {}
+      : {
+          choose: label("select_4aea6b5f"),
+          copyCode: label("copy_63d90d97"),
+          editablePlaceholder: label("search_44ce7ae9") + " / " + label("customize_4eafa9e9"),
+        }),
+  })
 }
 
 type Preferences = {
@@ -61,7 +85,7 @@ function decode(raw: string | null): Preferences {
   }
 }
 export function createPreferences() {
-  setLocale(initial.locale)
+  applyLocale(initial.locale)
   const prefs = signal(initial)
   const error = signal("")
   let revision = 0
@@ -73,8 +97,7 @@ export function createPreferences() {
   function apply(next: Preferences) {
     const prev = prefs()
     if (prev.locale !== next.locale) {
-      setLocale(next.locale)
-      dictionary.set(localizers[next.locale]())
+      applyLocale(next.locale)
     }
     if (
       prev.accent !== next.accent ||

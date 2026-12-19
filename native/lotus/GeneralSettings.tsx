@@ -1,10 +1,8 @@
-import { Segments } from "./Segments"
+import { Card, focusRing, hint, Icon, Segments, SelectField, SettingRow, TextField, Toggle } from "../lotus-kit"
 import { cleanup } from "nsh"
 import type { MetricsSummary } from "../../src/services/metrics/types"
 import { request } from "./BambooSession"
-import { settingsCard } from "./settingsStyle"
-import { colorScheme, signal, Text, View, token, windowSize, type JSX } from "nsh"
-import { Input, Switch } from "nsh/base"
+import { colorScheme, signal, Text, View, token, windowSize } from "nsh"
 import {
   APP_LOCALE_NATIVE_NAMES,
   SUPPORTED_APP_LOCALES,
@@ -12,41 +10,11 @@ import {
 } from "../../src/shared/i18n/localeOptions"
 import { GLOBAL_ACCENT_PRESETS } from "../../src/shared/theme/accentPalette"
 import { isHexColor, USER_MESSAGE_COLOR_PRESETS } from "../../src/shared/theme/userMessageColors"
-import { Icon, type Glyph } from "./Glyph"
-import { hint } from "./ui"
-import { focusRing } from "./theme"
 import { text } from "./preferences"
-import { SelectField } from "./SelectField"
 import type { Conversation } from "./conversation"
 import type { SettingsTab } from "../../src/solid/shell/settingsSections"
 
 const narrow = () => windowSize().width < 560 || (windowSize().width >= 768 && windowSize().width < 870)
-function Row(props: {
-  icon: Glyph
-  title: string
-  note?: string
-  children?: JSX.Element
-  line?: boolean
-  stack?: boolean
-}) {
-  return (
-    <View
-      style={{ borderTopWidth: props.line ? 1 : 0, borderColor: token("border") }}
-      class={props.stack && narrow() ? "gap-3 py-4" : "flex-row items-center justify-between gap-4 py-4"}
-    >
-      <View class="min-w-0 shrink gap-1.5" style={{ maxWidth: props.note ? 448 : undefined }}>
-        <View class="flex-row items-center gap-2.5">
-          <Icon name={props.icon} />
-          <Text class="shrink text-sm font-medium text-foreground">{props.title}</Text>
-        </View>
-        <If when={!!props.note}>
-          <Text class="pl-[26px] text-sm leading-6 text-muted-foreground">{props.note}</Text>
-        </If>
-      </View>
-      {props.children}
-    </View>
-  )
-}
 
 type Swatch = { id: string; label: string; color: string; pick: () => void }
 function Colors(props: { id: string; options: Swatch[]; value: string; custom: string; onColor: (v: string) => void }) {
@@ -103,10 +71,11 @@ function Colors(props: { id: string; options: Swatch[]; value: string; custom: s
       <If when={props.value === "custom"}>
         <View class="flex-row items-center gap-3 pl-[26px]">
           <View class="size-6 rounded-full border border-border" style={{ backgroundColor: props.custom }} />
-          <Input
+          <TextField
             testID={props.id + "-hex"}
             value={custom()}
-            class="h-9 w-32 rounded-lg border border-input px-2 text-sm text-foreground"
+            variant="compact"
+            class="w-32 px-2"
             accessibilityLabel={text(props.id === "accent" ? "accent_custom_color" : "bubble_custom_color")}
             placeholder="#rrggbb"
             onChange={({ value }) => {
@@ -168,7 +137,6 @@ function Statistics(props: { base: string }) {
     </View>
   )
 }
-export const card = settingsCard + " px-6"
 export function GeneralSettings(props: { chat: Conversation; choose: (tab: SettingsTab) => void; owner: boolean }) {
   const c = props.chat,
     { prefs, change } = c.preferences,
@@ -203,8 +171,8 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
   ]
   return (
     <View class="gap-5">
-      <View class={card}>
-        <Row icon="language" title={text("language_label")} stack>
+      <Card horizontal padding={6}>
+        <SettingRow icon="language" title={text("language_label")} stacked={narrow()}>
           <SelectField
             id="language"
             label={text("language_label")}
@@ -215,21 +183,24 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
               if (isSupportedAppLocale(locale)) change({ locale })
             }}
           />
-        </Row>
-        <Row icon="keyboard" line title={text("chat_draft_completion")} note={text("chat_draft_completion_hint")}>
-          <Switch
-            testID="draft-completion"
-            accessibilityLabel={text("chat_draft_completion")}
-            class="shrink-0"
-            checked={prefs().completion}
-            onChange={({ checked }) => change({ completion: checked })}
-            trackClass="h-[18px] w-8 rounded-full bg-input p-[2px] checked:bg-primary"
-            thumbClass="size-3.5 rounded-full bg-white checked:translate-x-3.5"
+        </SettingRow>
+        <SettingRow
+          icon="keyboard"
+          divider
+          title={text("chat_draft_completion")}
+          note={text("chat_draft_completion_hint")}
+        >
+          <Toggle
+            compact
+            id="draft-completion"
+            label={text("chat_draft_completion")}
+            value={prefs().completion}
+            change={(completion) => change({ completion })}
           />
-        </Row>
-      </View>
-      <View class={card}>
-        <Row icon="sun" title={text("appearance_86a63f23")} stack>
+        </SettingRow>
+      </Card>
+      <Card horizontal padding={6}>
+        <SettingRow icon="sun" title={text("appearance_86a63f23")} stacked={narrow()}>
           <Segments
             compact={narrow()}
             id="appearance"
@@ -243,7 +214,7 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
               if (v === "light" || v === "dark" || v === "system") c.theme(v)
             }}
           />
-        </Row>
+        </SettingRow>
         <View class="border-t border-border">
           <Colors
             id="accent"
@@ -262,13 +233,13 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
             onColor={(customBubble) => change({ customBubble })}
           />
         </View>
-      </View>
-      <View class={card}>
-        <Row
+      </Card>
+      <Card horizontal padding={6}>
+        <SettingRow
           icon="gauge"
           title={text("experience_mode_94057abe")}
           note={text("simple_mode_hides_advanced_settings_such_as_skills_envi_23e359c3")}
-          stack
+          stacked={narrow()}
         >
           <Segments
             compact={narrow()}
@@ -280,9 +251,9 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
             ]}
             change={(v) => change({ advanced: v === "advanced" })}
           />
-        </Row>
+        </SettingRow>
         <If when={props.owner}>
-          <Row line icon="monitor" title={text("default_model_1e2933c6")}>
+          <SettingRow divider icon="monitor" title={text("default_model_1e2933c6")}>
             <View
               role="button"
               accessible
@@ -294,11 +265,11 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
               <Text class="text-sm text-foreground">{text("config_148d195e")}</Text>
               <Icon name="next" size={14} />
             </View>
-          </Row>
+          </SettingRow>
         </If>
-      </View>
+      </Card>
       <If when={props.owner}>
-        <View class={card}>
+        <Card horizontal padding={6}>
           <View
             role="button"
             accessible
@@ -315,7 +286,7 @@ export function GeneralSettings(props: { chat: Conversation; choose: (tab: Setti
           <If when={statistics()}>
             <Statistics base={c.base()} />
           </If>
-        </View>
+        </Card>
       </If>
       <View class="gap-2 px-2">
         <Text class="text-sm text-muted-foreground">{text("about_52d25a9e")}</Text>

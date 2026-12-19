@@ -1,14 +1,10 @@
+import { Button, Card, focusRing, Icon, IconButton, Modal, SelectField, TextField } from "../lotus-kit"
 import { cleanup, effect, signal, Storage, Text, token, View, Scroll, windowSize, type InputRef } from "nsh"
-import { Input } from "nsh/base"
 import { settingsScopes, canOpenSettingsTab, type SettingsTab } from "../../src/solid/shell/settingsSections"
 import { ADVANCED_ONLY_SETTINGS_TABS } from "../../src/shared/store/experienceTabs"
-import { Icon, IconButton } from "./Icons"
 import { text } from "./preferences"
 import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./settingsCatalog"
-import { focusRing } from "./theme"
-import { Button, Modal } from "./ui"
-import { SelectField } from "./SelectField"
-import { card, GeneralSettings } from "./GeneralSettings"
+import { GeneralSettings } from "./GeneralSettings"
 import { ProviderSettings } from "./ProviderSettings"
 import { CatalogSettings } from "./CatalogSettings"
 import { RuntimeSettings } from "./RuntimeSettings"
@@ -49,7 +45,7 @@ function ConnectionSettings(props: {
   }
   const connect = () => change("connect")
   return (
-    <View class={card}>
+    <Card horizontal padding={6}>
       <View class="gap-3 py-5">
         <Text class="text-sm font-medium text-foreground">后端连接</Text>
         <View class="flex-row items-center gap-2">
@@ -73,7 +69,7 @@ function ConnectionSettings(props: {
           </Text>
         </View>
         <View class="flex-row items-center gap-2">
-          <Input
+          <TextField
             testID="backend-url"
             accessibilityLabel="Bamboo 服务地址"
             value={c.address()}
@@ -85,7 +81,7 @@ function ConnectionSettings(props: {
             }}
             onSubmit={connect}
             focusStyle={focusRing()}
-            class="h-10 min-w-0 flex-1 rounded-[10px] border border-input px-3 text-sm text-foreground"
+            class="min-w-0 flex-1"
           />
           <Button
             variant="primary"
@@ -111,7 +107,7 @@ function ConnectionSettings(props: {
               method.set(v === "device" ? "device" : "password")
             }}
           />
-          <Input
+          <TextField
             testID="auth-value"
             masked
             autoComplete="off"
@@ -121,7 +117,7 @@ function ConnectionSettings(props: {
             onChange={(e) => secret.set(e.value)}
             disabled={c.connecting()}
             onSubmit={connect}
-            class="h-10 min-w-0 flex-1 rounded-[10px] border border-input px-3 text-sm text-foreground"
+            class="min-w-0 flex-1"
           />
         </View>
         <If when={!!leaving()}>
@@ -151,7 +147,7 @@ function ConnectionSettings(props: {
           </View>
         </If>
       </View>
-    </View>
+    </Card>
   )
 }
 
@@ -300,7 +296,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
               focusWithinStyle={focusRing()}
             >
               <Icon name="search" size={15} />
-              <Input
+              <TextField
                 testID="settings-search"
                 ref={(node) => {
                   search = node
@@ -308,7 +304,8 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                 accessibilityLabel={text("settings_search")}
                 value={query()}
                 placeholder={text("settings_search")}
-                class="h-full min-w-0 flex-1 text-sm text-foreground"
+                variant="plain"
+                class="h-full min-w-0 flex-1"
                 onChange={(e) => query.set(e.value)}
                 onCompositionChange={(e) => {
                   composing = e.composing

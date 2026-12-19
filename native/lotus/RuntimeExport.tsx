@@ -1,10 +1,7 @@
+import { Modal, TextField, ToggleRow } from "../lotus-kit"
 import { cleanup, Clipboard, Scroll, signal, Text, View, windowSize } from "nsh"
-import { Input } from "nsh/base"
 import { pendingImports } from "./PendingImports"
 import { validatePassphrase } from "../../src/services/config/shareValidation"
-import { settingsField } from "./settingsStyle"
-import { ToggleRow } from "./DiscussionDialog"
-import { Modal } from "./ui"
 import { inventoryRows, type Inventory, type ExportOptions } from "./RuntimeExportService"
 
 const toggle = (items: string[], id: string, on: boolean) =>
@@ -194,9 +191,9 @@ export function RuntimeExport(props: {
             <If when={eligible}>
               <ToggleRow
                 id="export-secrets"
-                title="允许逐项选择密钥和变量值"
+                label="允许逐项选择密钥和变量值"
                 value={allow()}
-                set={enable}
+                change={enable}
                 disabled={busy()}
               />
             </If>
@@ -207,9 +204,9 @@ export function RuntimeExport(props: {
                   <If when={!!p().origin}>
                     <ToggleRow
                       id={"export-address-" + p().id}
-                      title={"包含完整地址 · " + p().origin}
+                      label={"包含完整地址 · " + p().origin}
                       value={addresses().includes(p().id)}
-                      set={(on) => addresses.set(toggle(addresses(), p().id, on))}
+                      change={(on) => addresses.set(toggle(addresses(), p().id, on))}
                       disabled={busy()}
                     />
                     <If when={addresses().includes(p().id)}>
@@ -219,9 +216,9 @@ export function RuntimeExport(props: {
                   <If when={p().configured}>
                     <ToggleRow
                       id={"export-key-" + p().id}
-                      title="包含此提供商的 API 密钥"
+                      label="包含此提供商的 API 密钥"
                       value={keys().includes(p().id)}
-                      set={(on) => keys.set(toggle(keys(), p().id, on))}
+                      change={(on) => keys.set(toggle(keys(), p().id, on))}
                       disabled={!allow() || busy()}
                     />
                   </If>
@@ -236,9 +233,9 @@ export function RuntimeExport(props: {
                   </Text>
                   <ToggleRow
                     id={"export-value-" + e().name}
-                    title={e().has_value ? "包含变量值" : "未设置值，仅导出名称"}
+                    label={e().has_value ? "包含变量值" : "未设置值，仅导出名称"}
                     value={values().includes(e().name)}
-                    set={(on) => values.set(toggle(values(), e().name, on))}
+                    change={(on) => values.set(toggle(values(), e().name, on))}
                     disabled={!e().has_value || !allow() || busy()}
                   />
                 </View>
@@ -261,25 +258,23 @@ export function RuntimeExport(props: {
             <Text class="text-sm font-medium text-foreground">
               {sensitive() ? "分享口令（必填）" : "分享口令（可选）"}
             </Text>
-            <Input
+            <TextField
               testID="export-pass"
               masked
               autoComplete="off"
               accessibilityLabel="分享口令"
               placeholder="12 至 1,024 字节"
-              class={settingsField}
               value={password()}
               disabled={busy()}
               onChange={(e) => password.set(e.value)}
             />
             <If when={!!password() || !!repeat()}>
-              <Input
+              <TextField
                 testID="export-repeat"
                 masked
                 autoComplete="off"
                 accessibilityLabel="再次输入口令"
                 placeholder="再次输入口令"
-                class={settingsField}
                 value={repeat()}
                 disabled={busy()}
                 onChange={(e) => repeat.set(e.value)}

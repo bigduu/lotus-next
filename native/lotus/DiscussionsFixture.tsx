@@ -1,6 +1,6 @@
 import { mount, Text, View, signal } from "nsh"
 import { Discussions } from "./Discussions"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 function Fixture() {
   const visible = signal(true),
     selected = signal("s1")

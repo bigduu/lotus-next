@@ -1,8 +1,5 @@
+import { Button, Modal, SelectField, TextField, ToggleRow } from "../lotus-kit"
 import { Clipboard, Scroll, Text, View, signal, cleanup, untracked } from "nsh"
-import { Input, Switch } from "nsh/base"
-import { SelectField } from "./SelectField"
-import { Button, Modal } from "./ui"
-import { settingsField } from "./settingsStyle"
 import {
   type DiscussionClient,
   type Binding,
@@ -30,28 +27,6 @@ const names = {
   move: "移动讨论组",
 }
 export type DialogChoice = { action: keyof typeof names; room?: Binding; member?: Member; guest?: Guest }
-export function ToggleRow(props: {
-  id: string
-  title: string
-  value: boolean
-  set: (v: boolean) => void
-  disabled: boolean
-}) {
-  return (
-    <View class="flex-row items-center gap-3 py-1">
-      <Text class="min-w-0 flex-1 text-sm text-foreground">{props.title}</Text>
-      <Switch
-        testID={props.id}
-        accessibilityLabel={props.title}
-        checked={props.value}
-        disabled={props.disabled}
-        onChange={(e) => props.set(e.checked)}
-        trackClass="h-5 w-9 justify-center rounded-full bg-input p-0.5 checked:bg-primary disabled:opacity-50"
-        thumbClass="size-4 rounded-full bg-background checked:translate-x-4"
-      />
-    </View>
-  )
-}
 export function DiscussionDialog(props: {
   choice: DialogChoice
   api: DiscussionClient
@@ -267,14 +242,13 @@ export function DiscussionDialog(props: {
             </Text>
           </If>
           <If when={action === "create" || action === "rename" || action === "delete"}>
-            <Input
+            <TextField
               testID="room-title"
               accessibilityLabel="讨论组名称"
               placeholder="讨论组名称"
               value={title()}
               onChange={(e) => title.set(e.value)}
               readonly={busy()}
-              class={settingsField}
             />
           </If>
           <If when={adding}>
@@ -306,14 +280,13 @@ export function DiscussionDialog(props: {
                 保存时会先创建一个独立会话。若后续步骤失败，此会话仍会保留。
               </Text>
             </If>
-            <Input
+            <TextField
               testID="room-name"
               accessibilityLabel="显示名"
               placeholder="成员显示名"
               readonly={busy() || !!created}
               value={name()}
               onChange={(e) => name.set(e.value)}
-              class={settingsField}
             />
           </If>
           <If when={adding || managing}>
@@ -333,22 +306,22 @@ export function DiscussionDialog(props: {
                 ]}
               />
             </If>
-            <Input
+            <TextField
               testID="room-role"
-              multiline
+              variant="textarea"
               accessibilityLabel="职责"
               placeholder="描述成员职责"
               readonly={busy()}
               value={role()}
               onChange={(e) => role.set(e.value)}
-              class="h-20 rounded-lg border border-input p-3 text-sm text-foreground"
+              class="h-20"
             />
           </If>
           <If when={adding}>
-            <ToggleRow id="room-wake" title="被 @ 时唤醒" value={wake()} set={wake.set} disabled={busy()} />
+            <ToggleRow id="room-wake" label="被 @ 时唤醒" value={wake()} change={wake.set} disabled={busy()} />
           </If>
           <If when={(adding || action === "edit") && participation}>
-            <ToggleRow id="room-auto" title="自动参与讨论" value={auto()} set={auto.set} disabled={busy()} />
+            <ToggleRow id="room-auto" label="自动参与讨论" value={auto()} change={auto.set} disabled={busy()} />
             <If when={auto()}>
               <Text class="text-xs text-muted-foreground">成员可主动响应新消息，可能消耗模型额度。</Text>
             </If>
@@ -391,9 +364,9 @@ export function DiscussionDialog(props: {
               {(k) => (
                 <ToggleRow
                   id={"guest-" + k()}
-                  title={{ read: "查看历史消息和成员", post: "发送消息", invite: "邀请他人" }[k()]}
+                  label={{ read: "查看历史消息和成员", post: "发送消息", invite: "邀请他人" }[k()]}
                   value={permissions()[k()]}
-                  set={(v) => permissions.set({ ...permissions(), [k()]: v })}
+                  change={(v) => permissions.set({ ...permissions(), [k()]: v })}
                   disabled={busy() || !!inviteUrl}
                 />
               )}

@@ -1,10 +1,8 @@
+import { Icon, IconButton, Menu, Modal, TextField } from "../lotus-kit"
 import { text as tr } from "./preferences"
 import { Clipboard, Text, View, signal, token } from "nsh"
-import { Input } from "nsh/base"
-import { Icon, IconButton } from "./Icons"
 import type { Conversation } from "./conversation"
 import { projectClient } from "./ProjectService"
-import { Menu, Modal } from "./ui"
 import { loopback } from "./LocalChat"
 import { QuickTaskDialog } from "./QuickTaskDialog"
 import { SessionList } from "./SessionList"
@@ -195,13 +193,14 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
         </View>
         <View class="h-9 flex-row items-center gap-2 rounded-lg px-2 hover:bg-accent">
           <Icon name="search" />
-          <Input
+          <TextField
             testID="search-sessions"
             accessibilityLabel={tr("search_sessions_feb95554")}
             value={query()}
             placeholder={tr("search_sessions_feb95554")}
             onChange={(e) => query.set(e.value)}
-            class="h-8 min-w-0 flex-1 text-sm text-foreground"
+            variant="plain"
+            class="h-8 min-w-0 flex-1"
           />
           <If when={!query()}>
             <View

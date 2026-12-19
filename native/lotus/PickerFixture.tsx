@@ -2,7 +2,7 @@ import { host, mount, signal, Text, View } from "nsh"
 import { setLocale } from "nsh/i18n"
 import { ModelEffortPicker } from "./ModelEffortPicker"
 import type { OrdinaryEffort, PickerModelRef, PickerSelection } from "./modelEffort"
-import { installTheme } from "./theme"
+import { installTheme } from "../lotus-theme"
 
 const catalog = [
   { provider: "local", label: "本地模型", models: ["deepseek-reasoner", "lotus-fast", "qwen3"] },
