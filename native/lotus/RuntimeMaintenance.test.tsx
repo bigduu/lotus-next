@@ -34,6 +34,7 @@ const config = {
 }
 type Network = Exclude<NonNullable<OpenOptions["network"]>, string>
 const endpoint = api + "sessions/one"
+const pending = api + "respond/one/pending"
 async function session(overrides = {}, extra: Network = {}) {
   const s = { ...root, ...overrides }
   const app = await open("./RuntimeMaintenanceFixture.tsx", {
@@ -46,6 +47,7 @@ async function session(overrides = {}, extra: Network = {}) {
       [base + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
       [api + "execute/defaults"]: { body: { provider: "local", model: "alpha" } },
       [api + "bamboo/config"]: config,
+      [pending]: { body: { has_pending_question: false } },
       [api + "sessions/" + s.id]: { headers: { etag: '"2"' }, body: { session: s } },
       [api + "history/" + s.id]: {
         body: {
@@ -73,6 +75,39 @@ for (const [reason, overrides] of [
     expect(app.enabled("id:system-clear-current")).toBe(false)
     expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
   })
+for (const [reason, reply] of [
+  [
+    "live clarification",
+    {
+      body: {
+        has_pending_question: true,
+        interaction_kind: "clarification",
+        question: "continue?",
+        options: ["yes", "no"],
+        allow_custom: false,
+        tool_call_id: "call-1",
+      },
+    },
+  ],
+  ["permission request", { body: { has_pending_question: false, permission_request: {} } }],
+  ["revoked access", { status: 403 }],
+  ["invalid response", { body: {} }],
+  ["selection changed", { delay: 900, body: { has_pending_question: false } }],
+] as const)
+  test("system clear refuses a stale idle detail: " + reason, async () => {
+    const app = await session({}, { [pending]: reply })
+    await app.waitUntil(() => app.enabled("id:system-clear-current"))
+    await app.press("id:system-clear-current")
+    await app.waitFor("id:confirm")
+    await app.press("id:confirm")
+    await app.waitUntil(() => app.requests().some((r) => r.url === pending))
+    if (reason === "selection changed") await app.press("id:replace-selection")
+    await app.waitFor("text:" + uiZhCn.conversation_clear_state_unavailable)
+    await app.waitFor("text:ready")
+    expect(app.requests().some((r) => r.method !== "GET")).toBe(false)
+    expect(app.shows("text:原始消息")).toBe(true)
+  })
+
 for (const outcome of ["confirmed", "recreated", "unknown", "revoked"] as const)
   test("current-session maintenance " + outcome, async () => {
     let cleared = false,

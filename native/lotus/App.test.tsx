@@ -65,6 +65,7 @@ async function start(
         body: { session: { ...sessions[1], activity: "waiting_user" } },
       },
       ["DELETE " + endpoint]: { status: 200 },
+      [base + "/api/v1/respond/one/pending"]: { body: { has_pending_question: false } },
       ["POST " + endpoint + "/clear"]: () => {
         if (clear === "blocked")
           return {
@@ -205,6 +206,7 @@ for (const outcome of ["confirmed", "stale", "replaced"] as const)
     const requests = app.requests()
     const write = requests.findIndex((r) => r.method === "POST")
     expect(requests.filter((r) => r.method === "POST").length).toBe(1)
+    expect(requests[write - 1].url).toBe(base + "/api/v1/respond/one/pending")
     expect(new Headers(requests[write].headers).get("if-match")).toBe('"2"')
     expect(requests.slice(write + 1).some((r) => r.url.endsWith("/api/v1/history/one"))).toBe(outcome !== "replaced")
   })

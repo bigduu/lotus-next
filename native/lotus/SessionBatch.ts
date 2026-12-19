@@ -4,6 +4,7 @@ import { clearMessages, request, sendRequest, sessionURL, validRevision } from "
 import { originOf, type Origin } from "./SessionPlacement"
 import { isRecord } from "./messageProjection"
 import { checkOwner } from "./settingsCatalog"
+import { sessionActions } from "./SessionActions"
 export type BatchKind = "pin" | "unpin" | "delete"
 export type BatchItem = Origin & { pinned: boolean; title: string; birth?: string }
 export type BatchResult = "saved" | "changed" | "uncertain"
@@ -156,6 +157,14 @@ export async function changeHistory(
   // not retry an uncertain write or drop a draft until readback confirms it.
   if (method === "clear") {
     if (local || !etag) return "changed"
+    // The session detail only reflects durable state. The pending endpoint
+    // also checks the live session for questions or permission requests.
+    try {
+      const pending = await sessionActions(item, active).pending()
+      if (pending || !active()) return "changed"
+    } catch {
+      return "changed"
+    }
     const snapshot = { ...item, birth: session.root_mode_birth_token }
     await clearMessages(item, etag, (fresh) => active() && idleRoot(snapshot, fresh))
     return active() ? "saved" : "uncertain"

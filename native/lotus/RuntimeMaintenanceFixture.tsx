@@ -9,6 +9,9 @@ function Fixture() {
     <Scroll class="flex-1 bg-background">
       <View class="p-4 gap-2">
         <Text>{writing() ? "pending" : "ready"}</Text>
+        <View testID="replace-selection" onPress={() => chat.selected.set("other")}>
+          <Text>Change selection</Text>
+        </View>
         <Text>{chat.loading() ? "loading" : chat.info()?.title}</Text>
         <Text>
           {chat
