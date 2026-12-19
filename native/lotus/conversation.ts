@@ -166,7 +166,8 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
     panel = signal<
       "settings" | "connection" | "providers" | "session" | "projects" | "discussions" | "discussionGuest" | null
     >(null)
-  const dock = createDock(base, selected, inspectorTab, panel, auxiliary, () => void refreshTasks())
+  const localRecovery = signal(false)
+  const dock = createDock(base, selected, inspectorTab, panel, auxiliary, localRecovery, () => void refreshTasks())
   const connecting = signal(false),
     busy = signal(false),
     loading = signal(false),
@@ -205,7 +206,6 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
   const draftKey = (sid = selected()) =>
     base() + "\0" + (sid || "\0" + JSON.stringify([projectId(), workspacePath(), quickDraft()]))
   const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
-  const localRecovery = signal(false)
   const recovery = composerRecovery({
     enabled: localRecovery,
     base,
@@ -528,7 +528,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       draftEffort.set(saved && (pickedEffort || started) ? saved.effort : defaultEffort)
       draftUltra.set(!quick && (saved && (pickedEffort || started) ? saved.ultra : defaultUltra))
     })
-    if (base() && !auxiliary) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
+    if (base() && localRecovery()) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
     if (!sid) return
     if (!isLocalTextChatId(sid)) watchOrdinary(g)
     void Promise.all([refreshHistory(g), refreshInfo(g)]).finally(() => {
@@ -693,11 +693,17 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       if (auth && (auth.secret || auth.remote)) undo = await signIn(origin, auth)
       let caps: string[] = [],
         admitted = false
+      const restoreLocal =
+        !auxiliary &&
+        !auth?.secret &&
+        !auth?.remote &&
+        loopback(origin) &&
+        (!base() || base() !== origin || localRecovery())
       const [page, catalog, defaults, last, provider] = await Promise.all([
         api.sessions(origin),
         readGroups({ base: origin, session: "" }),
         api.defaults(origin).catch(() => undefined),
-        Storage.getItem(sessionKey(origin)).catch(() => null),
+        restoreLocal ? Storage.getItem(sessionKey(origin)).catch(() => null) : null,
         checkOwner(origin, (value) => {
           caps = value
         })
@@ -724,13 +730,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
       defaultEffort = provider?.routes.chat.effort ?? "auto"
       defaultPermission = defaults?.permission ?? "default"
       batch(() => {
-        localRecovery.set(
-          !auxiliary &&
-            !auth?.secret &&
-            !auth?.remote &&
-            loopback(origin) &&
-            (!base() || base() !== origin || localRecovery()),
-        )
+        localRecovery.set(restoreLocal)
         base.set(origin)
         owner.set(admitted)
         capabilities.set(caps)
@@ -745,7 +745,7 @@ export function createConversation(auxiliary = false, restoreBackend = true) {
         enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
       if (!auxiliary) {
-        if (auth?.remote || auth?.secret) void Storage.removeItem(backendKey).catch(() => {})
+        if (!restoreLocal) void Storage.removeItem(backendKey).catch(() => {})
         else void Storage.setItem(backendKey, origin).catch(() => {})
       }
     } catch (e) {

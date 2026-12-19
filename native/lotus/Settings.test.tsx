@@ -540,5 +540,6 @@ test("unchecking remember on an authenticated loopback host removes its saved ad
   await app.press("id:remember-address")
   await app.waitUntil(() => !(key in app.storage()))
   expect("lotus.backend" in app.storage()).toBe(false)
+  expect(JSON.stringify(app.storage()).includes(base)).toBe(false)
   expect(JSON.stringify(app.storage()).includes("verified-test")).toBe(false)
 })

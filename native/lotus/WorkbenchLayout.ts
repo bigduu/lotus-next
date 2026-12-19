@@ -71,6 +71,7 @@ export function createDock(
   tab: Writable<InspectorTab>,
   panel: { (): string | null; set: (value: "session" | null) => void },
   secondary: boolean,
+  mayPersist: () => boolean,
   onRestore?: () => void,
 ) {
   const state = signal<State>(initial())
@@ -82,7 +83,7 @@ export function createDock(
     state.set(next)
     if (base() && sid()) {
       cache.set(key(), next)
-      void Storage.setItem(key(), JSON.stringify(next)).catch(() => {})
+      if (mayPersist()) void Storage.setItem(key(), JSON.stringify(next)).catch(() => {})
     }
   }
   function activate(value: InspectorTab) {
@@ -103,7 +104,10 @@ export function createDock(
     state.set(fallback)
     tab.set(fallback.active)
     if (panel() === "session" && !keep) panel.set(null)
-    if (!valid) return
+    if (!valid) {
+      if (!base()) cache.clear()
+      return
+    }
     const apply = (next: State) => {
       if (generation !== g || id !== key() || (panel() !== null && panel() !== "session")) return
       state.set(next)
@@ -113,10 +117,10 @@ export function createDock(
     }
     const cached = cache.get(id)
     if (cached) apply(cached)
-    else
+    else if (mayPersist())
       void Storage.getItem(id)
         .then((raw) => {
-          if (raw !== null) apply(parseDock(raw))
+          if (mayPersist() && raw !== null) apply(parseDock(raw))
         })
         .catch(() => {})
   }
