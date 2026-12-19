@@ -1,3 +1,5 @@
+import { ProviderForm } from "./ProviderForm"
+import { removeProvider } from "./ProviderOperations"
 import { Icon, IconButton } from "./Icons"
 import { settingsCard, settingsField } from "./settingsStyle"
 import { cleanup, effect, signal, Text, View, type JSX } from "nsh"
@@ -266,6 +268,8 @@ function Providers(props: Props) {
     saveDefaults,
     (snapshot) => snapshot,
   )
+  const editing = signal<{ item?: Instance } | null>(null)
+  const removing = signal<Instance | null>(null)
   const advanced = signal(false)
   const toggle = signal<Instance | null>(null)
   const renaming = signal<Instance | null>(null)
@@ -290,6 +294,13 @@ function Providers(props: Props) {
         <View class="h-8 flex-row items-center gap-2 px-4">
           <Icon name="plug" />
           <Text class="flex-1 text-sm font-semibold text-foreground">模型连接</Text>
+          <Button
+            id="instance-add"
+            label="添加提供方"
+            compact
+            disabled={form.busy() || form.dirty()}
+            onPress={() => editing.set({})}
+          />
         </View>
         <View class={settingsCard + " px-4"}>
           <If when={!form.current().instances.length}>
@@ -320,6 +331,13 @@ function Providers(props: Props) {
                     onChange={() => toggle.set(item())}
                   />
                 </View>
+                <Button
+                  compact
+                  id={"instance-edit-" + item().id}
+                  label="编辑"
+                  disabled={form.busy() || form.dirty()}
+                  onPress={() => editing.set({ item: item() })}
+                />
                 <IconButton
                   icon="edit"
                   id={"rename-" + item().id}
@@ -329,6 +347,17 @@ function Providers(props: Props) {
                     title.set(item().label)
                     renaming.set(item())
                   }}
+                />
+                <IconButton
+                  icon="trash"
+                  id={"instance-delete-" + item().id}
+                  label="删除提供方"
+                  disabled={
+                    form.busy() ||
+                    form.dirty() ||
+                    Object.values(form.current().routes).some((route) => route.provider === item().id)
+                  }
+                  onPress={() => removing.set(item())}
                 />
               </View>
             )}
@@ -369,6 +398,33 @@ function Providers(props: Props) {
             </View>
           </View>
         </View>
+        <If when={!!editing()}>
+          <ProviderForm
+            base={props.base}
+            state={form.current()}
+            item={editing()?.item}
+            disabled={form.busy()}
+            error={form.error()}
+            onDirty={(value) => props.onDirty?.(value)}
+            cancel={() => editing.set(null)}
+            apply={form.apply}
+          />
+        </If>
+        <If when={!!removing()}>
+          <Modal
+            title="删除提供方？"
+            subject={removing()?.label}
+            description="同时移除存储在 Bamboo 中的凭据。此操作无法撤销。"
+            action="删除"
+            danger
+            cancel={() => removing.set(null)}
+            confirm={() => {
+              const item = removing()!
+              removing.set(null)
+              void form.apply((base, active) => removeProvider(base, form.current(), item, active))
+            }}
+          />
+        </If>
         <If when={!!renaming()}>
           <Modal
             title="重命名提供方"

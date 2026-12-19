@@ -1,3 +1,4 @@
+import { blankProvider, providerEdit } from "./ProviderOperations"
 import { expect, open, test, type OpenOptions } from "nsh/test"
 import { buildDefaultsEdit, conflict, parseSnapshot, SettingError } from "./ProviderAPI"
 import { limitEdit, retryEdit, tokens } from "./ModelSettings"
@@ -250,4 +251,144 @@ test("editable limit dropdown commits only a chosen custom value and drops a can
   await app.waitUntil(() => !app.shows("id:pattern-0-search"))
   expect(app.shows("text:local-only")).toBe(true)
   expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
+})
+
+test("masked key and idempotent provider creation are confirmed from the fresh inventory", async () => {
+  let created = false
+  const state = { ...payload, provider_create_operation_v1: true, provider_credential_actions_v1: true }
+  const next = {
+    id: "second",
+    label: "Fixture",
+    type: "anthropic",
+    enabled: true,
+    config: { api_key_configured: true, runtime_models: [] },
+  }
+  const app = await fixture("providers", {
+    [providers]: () => ({ body: created ? { ...state, instances: [...state.instances, next] } : state }),
+    ["POST " + providers]: (request) => {
+      const data = JSON.parse(request.body!)
+      expect(typeof data.operation_id).toBe("string")
+      expect(data.config).toEqual({ runtime_models: [], credential_change: { action: "replace", value: "test-only" } })
+      created = true
+      return { body: next }
+    },
+  })
+  await app.waitFor("id:instance-add")
+  await app.press("id:instance-add")
+  await app.waitFor("id:instance-label")
+  await app.type("id:instance-label", "Fixture")
+  await app.type("id:instance-key", "test-only")
+  await app.press("id:confirm")
+  await app.waitFor("text:确认连接设置")
+  expect(app.texts().join("").includes("test-only")).toBe(false)
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  await app.waitFor("id:instance-edit-second")
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})
+
+test("model discovery and validation target saved settings and admission is explicit", async () => {
+  let changed = false
+  const old = payload.instances[0]
+  const app = await fixture("providers", {
+    [providers]: () => ({
+      body: {
+        ...payload,
+        instances: [
+          {
+            ...old,
+            config: {
+              api_key_configured: true,
+              runtime_models: changed ? ["alpha", "beta", "delta"] : ["alpha", "beta"],
+            },
+          },
+        ],
+      },
+    }),
+    ["POST " + api + "bamboo/provider-catalog/fetch-models"]: ({ body }) => {
+      expect(JSON.parse(body!)).toEqual({ provider: "local" })
+      return {
+        body: {
+          fetched: [
+            {
+              provider: "local",
+              models: [
+                { reference: { provider: "local", model: "delta" } },
+                { reference: { provider: "other", model: "not-local" } },
+              ],
+            },
+          ],
+        },
+      }
+    },
+    ["POST " + providers + "/local/probe"]: { body: { status: "ready" } },
+    ["PUT " + providers + "/local"]: ({ body }) => {
+      expect(JSON.parse(body!)).toEqual({
+        base: { type: "openai", config: { runtime_models: ["alpha", "beta"] } },
+        config: { runtime_models: ["alpha", "beta", "delta"] },
+      })
+      changed = true
+      return { body: old }
+    },
+  })
+  await app.waitFor("id:instance-edit-local")
+  await app.press("id:instance-edit-local")
+  await app.waitFor("id:instance-discover")
+  await app.press("id:instance-verify-0")
+  await app.waitFor("text:模型验证通过")
+  await app.press("id:instance-discover")
+  await app.waitFor("text:发现 1 个候选模型，请在下方选择要启用的模型。")
+  await app.press("id:instance-admit")
+  await app.waitFor("role:option[delta]")
+  expect(app.shows("role:option[not-local]")).toBe(false)
+  await app.press("role:option[delta]")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(app.requests().filter((r) => r.method === "PUT").length).toBe(1)
+})
+
+test("provider removal protects references and confirms an explicit delete", async () => {
+  let removed = false
+  const extra = { id: "spare", label: "测试", type: "gemini", enabled: false, config: {} }
+  const app = await fixture("providers", {
+    [providers]: () => ({ body: removed ? payload : { ...payload, instances: [...payload.instances, extra] } }),
+    ["DELETE " + providers + "/spare"]: () => {
+      removed = true
+      return { body: { success: true, deleted: "spare" } }
+    },
+  })
+  await app.waitFor("id:instance-delete-local")
+  expect(app.enabled("id:instance-delete-local")).toBe(false)
+  await app.press("id:instance-delete-spare")
+  await app.waitFor("id:confirm")
+  await app.press("id:cancel")
+  expect(app.requests().some((r) => r.method === "DELETE")).toBe(false)
+  await app.press("id:instance-delete-spare")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:clean-1")
+  expect(app.shows("id:instance-delete-spare")).toBe(false)
+})
+
+test("credential replacement pins the observed endpoint and never moves a stored key implicitly", () => {
+  const first = payload.instances[0]
+  const state = parseSnapshot({
+    ...payload,
+    provider_credential_actions_v1: true,
+    instances: [
+      { ...first, config: { ...first.config, api_key_configured: true, base_url: "https://example.org/v1" } },
+    ],
+  })
+  const item = state.instances[0],
+    draft = blankProvider(item)
+  invalid(() => providerEdit(state, item, { ...draft, endpoint: "https://other.example.org/v1" }))
+  invalid(() => providerEdit(state, item, { ...draft, key: "****" }))
+  invalid(() => providerEdit(state, item, { ...draft, clear: true }))
+  invalid(() => providerEdit(state, item, { ...draft, models: ["beta"] }))
+  expect(providerEdit(state, item, { ...draft, key: "mock-replacement" })).toEqual({
+    base: { type: "openai", config: { base_url: "https://example.org/v1" } },
+    config: { base_url: "https://example.org/v1", credential_change: { action: "replace", value: "mock-replacement" } },
+  })
 })
