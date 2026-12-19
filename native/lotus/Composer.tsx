@@ -1,4 +1,5 @@
 import { ContextChips, DraftOptions } from "./DraftContext"
+import { createComposerSuggestions, ComposerSuggestions } from "./ComposerSuggestions"
 import { ContextRing } from "./ContextRing"
 import { AttachmentStrip } from "./AttachmentStrip"
 import { fileLimit } from "./attachments"
@@ -87,6 +88,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
   const c = props.chat,
     history = signal(false)
   const completion = createDraftCompletion(c)
+  const suggestions = createComposerSuggestions(c, completion)
   const locked = () =>
     !c.base() || c.busy() || c.connecting() || c.running() || Boolean(c.selected() && !c.info()?.editable)
   const messages = () =>
@@ -103,6 +105,7 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
         <If when={c.contextOpen()}>
           <DraftOptions chat={c} close={() => c.contextOpen.set(false)} />
         </If>
+        <ComposerSuggestions model={suggestions} />
         <Input
           testID="message-input"
           pasteMaxSize={fileLimit}
@@ -110,11 +113,11 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
             if (e.tooLarge.length) c.notice.set("图片不能超过 10 MB")
             else if (e.files.length) void c.images.add(e.files)
           }}
-          ref={completion.ref}
+          ref={suggestions.ref}
           onFocus={() => completion.focused.set(true)}
           onBlur={() => completion.focused.set(false)}
           onCompositionChange={(e) => completion.composing.set(e.composing)}
-          onSelectionChange={completion.selection}
+          onSelectionChange={suggestions.selection}
           accessibilityLabel="消息"
           multiline
           submitBehavior="submit"
@@ -122,10 +125,10 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
           placeholder={c.base() ? tr("send_a_message_ae2f86f0") : "连接 Bamboo 后开始对话"}
           disabled={!c.base() || c.busy() || c.connecting()}
           onChange={(e) => c.draft.set(e.value)}
-          onSubmit={() => void c.send()}
+          onSubmit={suggestions.submit}
           class="h-11 w-full px-2 pt-2 text-base text-foreground"
         />
-        <If when={!!completion.suffix()}>
+        <If when={!!completion.suffix() && !suggestions.open()}>
           <View
             testID="draft-suggestion"
             role="button"

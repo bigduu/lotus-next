@@ -32,6 +32,11 @@ describe("architecture boundary fixtures", () => {
     for (const module of ["@services/common/ServiceFactory", "@services/config/SettingsService", "@services/api", "axios"]) {
       expect(fixtureMessages(editor, `import { config } from "${module}";`)).toMatch(/dedicated service/);
     }
+    const contract = "src/services/notification/notificationContract.ts";
+    expect(fixtureMessages(contract, 'import { isMaskedSecret } from "../../lib/maskedSettingsValue";')).toBe("");
+    expect(fixtureMessages(contract, client)).toMatch(/dedicated service/);
+    expect(fixtureMessages(service, 'export * from "./notificationContract";')).toBe("");
+    expect(fixtureMessages(service, 'export * from "../api/index.ts";')).toMatch(/dedicated service/);
     expect(fixtureMessages(service, client + `
       const channel = "bamboo/config/notifications";
       apiClient.get(channel);
@@ -175,12 +180,14 @@ describe("architecture boundary fixtures", () => {
 
   it("allows only exact frozen provider endpoint debt in its named owners", () => {
     const allowed = new Map([
-      ["src/lib/providerPresets.ts", `const endpoint = "https://api.deepseek.com/v1";`],
+      ["src/lib/providerPresetData.ts", `const endpoint = "https://api.deepseek.com/v1";`],
     ]);
     const changed = new Map([
-      ["src/lib/providerPresets.ts", `const endpoint = "https://backend.example/v1";`],
+      ["src/lib/providerPresetData.ts", `const endpoint = "https://backend.example/v1";`],
     ]);
 
+    expect(fixtureMessages("src/lib/providerPresets.ts", 'const endpoint = "https://api.deepseek.com/v1";'))
+      .toMatch(/raw backend endpoint/);
     expect(findArchitectureViolations(allowed)).toEqual([]);
     expect(findArchitectureViolations(changed).join("\n")).toMatch(/raw backend endpoint/);
   });
@@ -279,7 +286,7 @@ describe("architecture boundary fixtures", () => {
       ["src/runtime/browserRuntime.ts", `const legacy = parsed.pathname === "/v1";`],
       ["vite.config.ts", `if (parsed.pathname === "/v1") throw new Error("unsupported");`],
       ["src/runtime/runtimeConfig.ts", runtimeSchema("const nativeApi = `${origin}/api/v1`; ")],
-      ["src/lib/providerPresets.ts", `const endpoint = "https://api.deepseek.com/v1";`],
+      ["src/lib/providerPresetData.ts", `const endpoint = "https://api.deepseek.com/v1";`],
     ]))).toEqual([]);
     const unsafe = fixtureMessages("src/features/chat/unsafe.ts", `
       const route = "/v1/sessions"; const composed = origin + "/v1";

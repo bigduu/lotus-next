@@ -47,9 +47,8 @@ export function stub(): Exclude<NonNullable<OpenOptions["network"]>, string> {
     },
   }
 }
-test("a selected picture has a preview and is sent exactly once even with no text", async () => {
+test("a pasted picture has a preview and is sent exactly once even with no text", async () => {
   const network = stub()
-  const png = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwnwEIGAEAJesD/c0O6VMAAAAASUVORK5CYII="
   network["POST " + api + "chat"] = { body: { session_id: "one", status: "accepted" } }
   const app = await open("./App.tsx", {
     platform: "macos",
@@ -58,9 +57,8 @@ test("a selected picture has a preview and is sent exactly once even with no tex
     storage: { "lotus.backend": base },
     network,
   })
-  app.onPick(() => [{ name: "scene.png", type: "image/png", data: Uint8Array.from(atob(png), (x) => x.charCodeAt(0)) }])
   await app.waitUntil(() => app.enabled("id:attach-photo"))
-  await app.press("id:attach-photo")
+  await app.paste("id:message-input", { files: ["./fixtures/icon.png"] })
   await app.waitFor("id:photo-0")
   await app.press("id:photo-0")
   await app.waitFor("id:image-preview")
