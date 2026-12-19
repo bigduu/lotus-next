@@ -2,6 +2,7 @@ import { text as tr } from "./preferences"
 import { Scroll, Text, View } from "nsh"
 import type { Conversation, InspectorTab } from "./conversation"
 import { SelectField } from "./SelectField"
+import { InspectorTools } from "./InspectorTools"
 import { Stats, Files, SideChat, Actors } from "./WorkViews"
 import { WorkflowPanel } from "./WorkflowPanel"
 import { BrowserPanel } from "./BrowserPanel"
@@ -75,6 +76,9 @@ export function SidePanel(props: { chat: Conversation; width: number }) {
                     </View>
                   )}
                 </Each>
+                <If when={!!c.selected()}>
+                  <InspectorTools chat={c} />
+                </If>
               </View>
             </If>
             <If when={!!c.selected() && c.inspectorTab() !== "details"}>

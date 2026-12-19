@@ -40,6 +40,7 @@ function goalLabel(g?: Goal) {
 }
 export function SessionAutomation(props: { ctx: ActionContext }) {
   const { c, api, write, disabled, info, active, changed, refresh } = props.ctx
+  const expanded = () => c.showAutomation?.() ?? true
   const goal = () => c.lines().goal
   const locked = () => disabled() || c.running() || c.loading() || !!info()?.waiting || !info()?.canSend
   const sourceDraft = signal(""),
@@ -238,7 +239,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
   return (
     <View class="items-end gap-1">
       <View class="flex-row flex-wrap items-center justify-end gap-2">
-        <If when={!!goal() || (!locked() && validRevision(info()?.etag ?? null))}>
+        <If when={!!goal() || (expanded() && !locked() && validRevision(info()?.etag ?? null))}>
           <Button
             id="goal-edit"
             label={goalLabel(goal())}
@@ -256,7 +257,7 @@ export function SessionAutomation(props: { ctx: ActionContext }) {
             />
           </If>
         </If>
-        <If when={supported() && !failed() && (!!loop() || !locked())}>
+        <If when={supported() && !failed() && (!!loop() || (expanded() && !locked()))}>
           <Button
             id="loop-edit"
             label={loopLabel()}

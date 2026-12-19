@@ -22,6 +22,7 @@ function Fixture() {
     selected,
     draft,
     command,
+    showAutomation: signal(true),
     images: { items: images, replace: images.set, loading: () => false },
     notice,
     running,

@@ -1,3 +1,4 @@
+import { mapTokenBudgetUsage, type TokenUsage } from "../../src/shared/types/tokenUsage"
 import { sendRequest } from "./Transport"
 export { sendRequest }
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
@@ -18,6 +19,8 @@ export interface SessionSnapshot {
   waiting: boolean
   title: string
   workspace: string
+  category?: string
+  tokenUsage?: TokenUsage
   pinned: boolean
   model: string
   provider?: string
@@ -134,6 +137,10 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
     planStatus: session.plan_mode?.status,
     executionAllowed: session.execution_compatibility?.execution_allowed === true,
     birth: rootMode?.birth,
+    category: typeof session.category === "string" ? session.category : undefined,
+    tokenUsage: Number.isSafeInteger(session.token_usage?.total_tokens)
+      ? mapTokenBudgetUsage(session.token_usage)
+      : undefined,
     usage: Number.isSafeInteger(session.token_usage?.total_tokens)
       ? {
           total: session.token_usage.total_tokens,

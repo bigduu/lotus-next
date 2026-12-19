@@ -9,6 +9,7 @@ import { createConversation, type Conversation } from "./conversation"
 import { Transcript } from "./ChatView"
 import { Composer } from "./Composer"
 import { IconButton } from "./Icons"
+import { WorkspaceHeader } from "./WorkspaceHeader"
 import { Navigation } from "./Navigation"
 import { SidePanel } from "./SidePanel"
 import { Button } from "./ui"
@@ -33,10 +34,13 @@ function App() {
           when={c.panel() === "discussions"}
           else={
             <If
-              when={c.panel() === "settings" || c.panel() === "connection"}
+              when={c.panel() === "settings" || c.panel() === "connection" || c.panel() === "providers"}
               else={<Chat chat={c} secondary={secondary} split={split} collapsed={collapsed} />}
             >
-              <Settings chat={c} initial={c.panel() === "connection" ? "system" : "general"} />
+              <Settings
+                chat={c}
+                initial={c.panel() === "connection" ? "system" : c.panel() === "providers" ? "providers" : "general"}
+              />
             </If>
           }
         >
@@ -156,8 +160,8 @@ function Chat(props: {
           <Text testID="chat-title" class="min-w-0 flex-1 truncate text-base font-semibold text-foreground">
             {c.info()?.title || c.list().find((s) => s.id === c.selected())?.title || tr("new_session_c57c30bc")}
           </Text>
-          <If when={desktop() && !!c.selected() && c.panel() !== "session" && !split()}>
-            <IconButton id="workspace-files" label="工作区文件" icon="folder" onPress={() => c.inspect("files")} />
+          <If when={desktop() && !!c.base() && c.panel() !== "session" && !split()}>
+            <WorkspaceHeader chat={c} />
           </If>
           <If when={desktop() && !split()}>
             <IconButton
@@ -212,7 +216,7 @@ function Chat(props: {
             {c.notice() || c.streamNotice() || "会话等待处理交互请求"}
           </Text>
         </If>
-        <Composer chat={c} />
+        <Composer chat={c} compact={split() || c.panel() === "session"} />
       </View>
       <If when={split()}>
         <SecondPane primary={c} chat={props.secondary} close={() => props.split.set(false)} />

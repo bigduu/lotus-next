@@ -1,3 +1,4 @@
+import { ContextRing } from "./ContextRing"
 import { AttachmentStrip } from "./AttachmentStrip"
 import { fileLimit } from "./attachments"
 import { createDraftCompletion } from "./draftCompletion"
@@ -81,7 +82,7 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
   )
 }
 
-export function Composer(props: { chat: Conversation; secondary?: boolean }) {
+export function Composer(props: { chat: Conversation; secondary?: boolean; compact?: boolean }) {
   const c = props.chat,
     history = signal(false)
   const completion = createDraftCompletion(c)
@@ -175,9 +176,18 @@ export function Composer(props: { chat: Conversation; secondary?: boolean }) {
             onPress={() => void c.images.add()}
           />
           <If when={windowSize().width > 500 && !props.secondary}>
-            <IconButton id="tasks" label="会话待办" icon="target" onPress={() => c.openPanel("session")} />
+            <IconButton
+              id="tasks"
+              label="目标与循环"
+              icon="target"
+              disabled={!c.selected() || c.connecting()}
+              onPress={() => c.showAutomation.set(!c.showAutomation())}
+            />
           </If>
           <View class="flex-1" />
+          <If when={!props.compact && !props.secondary && windowSize().width >= 940}>
+            <ContextRing chat={c} />
+          </If>
           <ModelEffortPicker
             modelGroups={c.groups()}
             model={c.selected() ? (c.info()?.model ?? "") : (c.draftModel()?.model ?? "")}

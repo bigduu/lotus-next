@@ -75,10 +75,18 @@ export function createConversation(auxiliary = false) {
     draftEffort = signal<OrdinaryEffort>("auto")
   const draftPermission = signal<PermissionMode>("default")
   const permission = () => (selected() ? (info()?.permission ?? null) : draftPermission())
+  const projectTab = signal("sessions"),
+    showAutomation = signal(false),
+    palette = signal(false)
+  function openProjects(tab = "sessions") {
+    if (!base() || busy() || connecting()) return
+    projectTab.set(tab)
+    panel.set("projects")
+  }
   const inspectorTab = signal<InspectorTab>("details")
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
-    panel = signal<"settings" | "connection" | "session" | "projects" | "discussions" | null>(null)
+    panel = signal<"settings" | "connection" | "providers" | "session" | "projects" | "discussions" | null>(null)
   const connecting = signal(false),
     busy = signal(false),
     loading = signal(false),
@@ -98,7 +106,8 @@ export function createConversation(auxiliary = false) {
     infoRead = 0,
     taskRead = 0,
     listRead = 0
-  let closeStream: ReturnType<typeof api.watchMessages> | undefined, settleTimer: ReturnType<typeof setTimeout> | undefined
+  let closeStream: ReturnType<typeof api.watchMessages> | undefined,
+    settleTimer: ReturnType<typeof setTimeout> | undefined
   let defaultModel: PickerModelRef | undefined,
     defaultPermission: PermissionMode = "default",
     pickedModel = false,
@@ -236,22 +245,25 @@ export function createConversation(auxiliary = false) {
     if (panel() === "session") inspect()
   }
   async function loadOlder() {
-    const cursor=lines().window?.before, g=generation
-    if(!cursor)return
-    const page=await api.history(target(),cursor)
-    if(!valid(g))return
-    lines.set(prependHistory(lines(),page,cursor))
+    const cursor = lines().window?.before,
+      g = generation
+    if (!cursor) return
+    const page = await api.history(target(), cursor)
+    if (!valid(g)) return
+    lines.set(prependHistory(lines(), page, cursor))
     truncated.set(!!lines().window?.before)
   }
-  async function exportRows(){
-    const g=generation, ref=target()
-    let full=lines()
-    if (!ref.session || loading() || running())throw Error("等待会话加载完成或结束当前运行后再导出")
-    if(truncated()&&!full.window?.before)throw Error("无法导出不完整的会话")
-    while(full.window?.before) {
-      const cursor=full.window.before, previous=await api.history(ref,cursor)
-      if(!valid(g)||running())throw Error("会话已变化，未导出")
-      full=prependHistory(full,previous,cursor)
+  async function exportRows() {
+    const g = generation,
+      ref = target()
+    let full = lines()
+    if (!ref.session || loading() || running()) throw Error("等待会话加载完成或结束当前运行后再导出")
+    if (truncated() && !full.window?.before) throw Error("无法导出不完整的会话")
+    while (full.window?.before) {
+      const cursor = full.window.before,
+        previous = await api.history(ref, cursor)
+      if (!valid(g) || running()) throw Error("会话已变化，未导出")
+      full = prependHistory(full, previous, cursor)
     }
     return messageTranscriptToUi(full)
   }
@@ -266,6 +278,7 @@ export function createConversation(auxiliary = false) {
     clearStream()
     const g = ++generation
     batch(() => {
+      showAutomation.set(false)
       selected.set(sid)
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
@@ -807,7 +820,9 @@ export function createConversation(auxiliary = false) {
       .catch(() => {})
   return {
     preferences,
-    refreshCurrent, loadOlder, exportRows,
+    refreshCurrent,
+    loadOlder,
+    exportRows,
     reloadSettings,
     sideQuestion,
     command,
@@ -817,6 +832,10 @@ export function createConversation(auxiliary = false) {
     projectId,
     workspacePath,
     setWorkspace,
+    openProjects,
+    projectTab,
+    showAutomation,
+    palette,
     images,
     skillIds,
     prompt,

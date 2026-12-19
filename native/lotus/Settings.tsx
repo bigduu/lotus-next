@@ -445,6 +445,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                     }
                   >
                     <CatalogSettings
+                      sessionId={c.selected()}
                       tab={current()}
                       base={c.base()}
                       onSaved={c.applyPermissionDefault}

@@ -24,6 +24,7 @@ interface ProjectHost {
   base(): string
   selected(): string
   features(): string[]
+  projectTab?(): string
   projectId(): string
   workspacePath(): string
   info?(): { projectId?: string } | null
@@ -72,7 +73,7 @@ function ProjectPage(props: { chat: ProjectHost; base: string }) {
         ? "@supervisor"
         : c.list().find((s) => s.id === c.selected())?.project_id || c.info?.()?.projectId || c.projectId(),
     ),
-    tab = signal("sessions")
+    tab = signal(c.projectTab?.() ?? "sessions")
   const projects = signal<ProjectSummary[]>([]),
     project = signal<ProjectManifest | null>(null),
     dialog = signal<ProjectPrompt | null>(null)

@@ -159,7 +159,7 @@ function Search(p: { chat: Conversation; close: () => void; commands: () => Choi
 export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: () => void }) {
   const c = p.chat,
     open = signal(false),
-    search = signal(false),
+    search = c.palette,
     exporting = signal(false)
   const active = () => !!c.selected(),
     locked = () => c.connecting() || c.busy()
@@ -219,6 +219,8 @@ export function Commands(p: { chat: Conversation; split: boolean; toggleSplit: (
         p.toggleSplit()
         break
       case "projects":
+        c.openProjects()
+        break
       case "discussions":
       case "settings":
         c.panel.set(key)

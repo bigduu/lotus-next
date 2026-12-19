@@ -41,11 +41,11 @@ export function title(tab: SettingsTab) {
 // Avoid offering web-only operations in the native section descriptions.
 const nativeHints: Partial<Record<SettingsTab, string>> = {
   plugins: "安装、更新和移除插件，检查官方组件的状态。",
-  jiandu: "查看记忆的范围、类型和状态统计。",
-  notifications: "设置本机通知权限、测试通知并选择提醒事件。",
+  jiandu: "查看记忆统计，搜索、新建和归档当前项目的记忆。",
+  notifications: "管理本机通知、提醒事件和远程通知渠道。",
   schedules: "创建、编辑和运行定时任务，查看执行记录。",
   system: "连接本机或远程 Bamboo，调整上下文、记忆和任务运行参数。",
-  clusters: "浏览节点和集群，创建空集群或添加一个已有节点建组。",
+  clusters: "管理集群、节点与成员，查看连接和运行状态。",
   "config-share": "导出、预览或导入分享配置。导入前可检查冲突。",
 }
 export const hintFor = (tab: SettingsTab) => nativeHints[tab] ?? text(`settings_hint_${tab}`)
