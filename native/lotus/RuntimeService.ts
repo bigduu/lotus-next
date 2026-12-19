@@ -1,8 +1,13 @@
+import { advancedSource, type Advanced, type AdvancedSource } from "./RuntimeAdvanced"
 import { channelPath, readChannels } from "./RuntimeChannels"
 import { readFabric, type Fabric } from "./RuntimeFabric"
 import { sendRequest } from "./BambooSession"
 import type {
   ModelMetrics,
+  MetricsUsageBreakdownResponse,
+  ForwardEndpointMetrics,
+  ForwardRequestMetrics,
+  MemoryTimelinePoint,
   SessionMetrics,
   MetricsSummary,
   UnifiedSummary,
@@ -41,12 +46,11 @@ type RetrievalPolicy = {
   semantic_recovery?: boolean
 }
 type Context = { strategy?: string; retrieval_window?: RetrievalPolicy; trigger_usage_ratio?: number }
-type System = {
+type System = AdvancedSource & {
   context_management?: Context
   effective_context_strategy?: string
   hooks?: { image_fallback?: { enabled?: boolean; mode?: string } }
   memory?: { auto_dream_enabled?: boolean; auto_dream_interval_secs?: number }
-  features?: { async_message_summary?: boolean }
   stream_timeout?: Partial<Record<keyof typeof streamFields, number>>
   subagents?: Partial<Record<keyof typeof subagentFields, number>>
   http_proxy?: string
@@ -66,6 +70,7 @@ export interface Snapshot {
   rows: Line[]
   revision?: number
   channels?: ReturnType<typeof readChannels>
+  advanced?: Advanced
   fabric?: Fabric
   prefs?: Preferences
   context?: Context
@@ -273,7 +278,10 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     }
   }
   async function system(): Promise<Snapshot> {
-    const c = await call<System>(supportsStateFirst ? "bamboo/config?effective_context_strategy=true" : "bamboo/config")
+    const [c, tools] = await Promise.all([
+      call<System>(supportsStateFirst ? "bamboo/config?effective_context_strategy=true" : "bamboo/config"),
+      optional<{ tools: string[] }>("bamboo/tools"),
+    ])
     // Empty config responses can omit the entire section. Only the typed core
     // document can supply an observed base for its sparse PATCH in that case.
     const core =
@@ -326,6 +334,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     ]
     return {
       rows,
+      advanced: advancedSource(c, tools),
       context: projectContext(context),
       effectiveStrategy: c.effective_context_strategy,
       memoryMissing: c.memory == null,
@@ -360,14 +369,18 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       end = today.toISOString().slice(0, 10)
     today.setUTCDate(today.getUTCDate() - days + 1)
     const date = "?start_date=" + today.toISOString().slice(0, 10) + "&end_date=" + end
-    const [summary, models, sessions, trend] = await Promise.all([
+    const [summary, models, sessions, trend, usage, endpoints, requests, memories] = await Promise.all([
       optional<UnifiedSummary>("metrics/v2/summary" + date),
       optional<ModelMetrics[]>("metrics/by-model" + date),
       optional<SessionMetrics[]>("metrics/sessions" + date + "&limit=100"),
       optional<UnifiedTimelinePoint[]>("metrics/v2/timeline?days=" + days + "&end_date=" + end),
+      optional<MetricsUsageBreakdownResponse>("metrics/usage-breakdown" + date),
+      optional<ForwardEndpointMetrics[]>("metrics/forward/by-endpoint" + date),
+      optional<ForwardRequestMetrics[]>("metrics/forward/requests" + date + "&limit=50"),
+      optional<MemoryTimelinePoint[]>("metrics/memory/timeline?days=" + days + "&end_date=" + end),
     ])
     const chat = summary?.chat || (await optional<MetricsSummary>("metrics/summary" + date))
-    if (!chat && !models && !sessions && !trend) throw Error()
+    if (!chat && !models && !sessions && !trend && !usage && !endpoints && !requests && !memories) throw Error()
     const combined = summary?.combined
     const stats = combined
       ? "总计 " +
@@ -423,6 +436,70 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
         kind: "每日趋势",
         detail: count(m.total_tokens) + " tokens · 聊天 " + count(m.chat_tokens) + " · 转发 " + count(m.forward_tokens),
       })
+    if (usage) {
+      rows.push({
+        id: "usage",
+        name: "工具调用",
+        kind: "概览",
+        detail:
+          "内置 " +
+          count(usage.core_tool_calls) +
+          " · 技能 " +
+          count(usage.skill_load_calls) +
+          " · MCP " +
+          count(usage.mcp_calls),
+      })
+      const rank = (kind: string, name: string, amount: number) =>
+        rows.push({ id: kind + ":" + rows.length, name, kind, detail: count(amount) + " 次" })
+      for (const item of usage.top_core_tools ?? []) rank("内置工具", item.name, item.count)
+      for (const item of usage.top_skills ?? []) rank("技能调用", item.skill_id, item.count)
+      for (const item of usage.top_mcp_servers ?? []) rank("MCP 服务", item.server_id, item.count)
+      for (const item of usage.top_mcp_tools ?? [])
+        rank("MCP 工具", item.server_id + " · " + item.tool_name, item.count)
+    }
+    const endpoint = (name: string) => (/^\/[a-zA-Z0-9_./-]+$/.test(name) ? name : "其他转发端点")
+    for (const record of endpoints ?? [])
+      rows.push({
+        id: "endpoint:" + rows.length,
+        kind: "转发端点",
+        name: endpoint(record.endpoint),
+        detail:
+          count(record.requests) +
+          " 次请求 · 失败 " +
+          count(record.failed) +
+          " · " +
+          count(record.tokens?.total_tokens) +
+          " tokens",
+      })
+    for (const record of requests ?? [])
+      rows.push({
+        id: "forward:" + rows.length,
+        kind: "转发请求",
+        name: record.model + " · " + endpoint(record.endpoint),
+        detail:
+          record.started_at +
+          " · HTTP " +
+          count(record.status_code) +
+          " · " +
+          count(record.token_usage?.total_tokens) +
+          " tokens · " +
+          count(record.duration_ms) +
+          " ms",
+      })
+    for (const record of memories ?? [])
+      rows.push({
+        id: "memory:" + rows.length,
+        kind: "记忆趋势",
+        name: record.label,
+        detail:
+          "新增 " +
+          count(record.created_memories) +
+          " · 更新 " +
+          count(record.updated_memories) +
+          " · 共 " +
+          count(record.total_memories) +
+          " 条",
+      })
     for (const s of sessions || [])
       rows.push({
         id: "s:" + s.session_id,
@@ -439,7 +516,10 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     return {
       rows,
       stats,
-      warning: !combined || !models || !sessions || !trend ? "部分指标不可用，仅显示已返回的数据。" : "",
+      warning:
+        !combined || !models || !sessions || !trend || !usage || !endpoints || !requests || !memories
+          ? "部分指标不可用，仅显示已返回的数据。"
+          : "",
     }
   }
   async function load(tab: string, days: number) {

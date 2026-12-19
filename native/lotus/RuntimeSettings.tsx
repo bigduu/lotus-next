@@ -1,3 +1,5 @@
+import { SettingError } from "./ProviderAPI"
+import { advancedCommands } from "./RuntimeAdvanced"
 import { RuntimeAccess } from "./RuntimeAccess"
 import { channelCommands } from "./RuntimeChannels"
 import { fabricCommands, type RuntimeCommand } from "./RuntimeFabric"
@@ -231,11 +233,13 @@ function Remote(props: Props) {
     } catch (e) {
       if (!alive) return
       const error =
-        e instanceof Error && e.message === "conflict"
-          ? "设置已被修改，请刷新后重试"
-          : write
-            ? "未能确认更改，请刷新后核对"
-            : "读取失败，请检查 Bamboo 连接后重试"
+        e instanceof SettingError
+          ? e.message
+          : e instanceof Error && e.message === "conflict"
+            ? "设置已被修改，请刷新后重试"
+            : write
+              ? "未能确认更改，请刷新后核对"
+              : "读取失败，请检查 Bamboo 连接后重试"
       if (dialog() && !submitted) issue.set(error)
       else {
         failed.set(true)
@@ -402,6 +406,19 @@ function Remote(props: Props) {
         </If>
       </View>
       <If when={tab === "system"}>
+        <View class="flex-row flex-wrap gap-2">
+          <Each of={advancedCommands(base, snapshot(), () => alive)} key={(a) => a.id}>
+            {(a) => (
+              <Button
+                compact
+                id={"system-" + a().id}
+                label={a().title}
+                disabled={busy()}
+                onPress={() => command.set(a())}
+              />
+            )}
+          </Each>
+        </View>
         <RuntimeAccess
           base={base}
           disabled={busy()}

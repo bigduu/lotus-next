@@ -252,7 +252,12 @@ test("context selection is staged and cancel leaves the active policy intact", a
   await app.waitFor("id:confirm")
   await app.press("id:cancel")
   await app.waitFor("text:检索窗口")
-  expect(app.requests().length).toBe(1)
+  expect(
+    app
+      .requests()
+      .map((r) => r.method + " " + r.url)
+      .sort(),
+  ).toEqual(["GET " + base + "bamboo/config", "GET " + base + "bamboo/tools"])
 })
 test("variable types are explicit and plain values are never projected", async () => {
   let items: typeof entries = []
@@ -870,4 +875,119 @@ test("cleanup defaults to empty unpinned sessions and refreshes the owning sessi
   await app.press("id:confirm")
   await app.waitFor("text:列表刷新 1")
   await app.waitFor("text:已删除 1 个会话。")
+})
+test("tool availability uses the tools-skills section without echoing unrelated configuration", async () => {
+  let disabled = ["legacy"]
+  const app = await openTab("system", {
+    [configPath]: () => ({
+      body: { context_management: { strategy: "summary" }, tools: { disabled }, api_key: "never-render" },
+    }),
+    [base + "bamboo/tools"]: { body: { tools: ["Read"] } },
+    ["PATCH " + base + "bamboo/config/sections/tools-skills"]: (r) => {
+      const body = JSON.parse(r.body!)
+      expect(body).toEqual({
+        base: { tools: { disabled: ["legacy"] } },
+        changes: { tools: { disabled: ["Read", "legacy"] } },
+      })
+      disabled = body.changes.tools.disabled
+      return { body: {} }
+    },
+  })
+  await app.waitFor("id:system-tools")
+  await app.press("id:system-tools")
+  await app.press("id:catalog-field-tool-0")
+  await app.press("role:option[关闭]")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+})
+test("work execution settings validate before applying the one changed concurrency limit", async () => {
+  let parallel = 3
+  const seen: string[] = []
+  const body = { features: { work_execution: { max_parallel: 6 } } }
+  const app = await openTab("system", {
+    [configPath]: () => ({
+      body: {
+        context_management: { strategy: "summary" },
+        features: {
+          ticket_mutation: true,
+          ticket_dispatch: false,
+          work_execution: { max_parallel: parallel, reasoning_effort: null },
+        },
+      },
+    }),
+    ["POST " + configPath + "/validate"]: (r) => {
+      seen.push("validate")
+      expect(JSON.parse(r.body!)).toEqual(body)
+      return { body: { valid: true } }
+    },
+    ["POST " + configPath]: (r) => {
+      seen.push("save")
+      expect(JSON.parse(r.body!)).toEqual(body)
+      parallel = 6
+      return { body: {} }
+    },
+  })
+  await app.waitFor("id:system-work")
+  await app.press("id:system-work")
+  await app.clear("id:catalog-field-parallel")
+  await app.type("id:catalog-field-parallel", "6")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  expect(seen).toEqual(["validate", "save"])
+})
+test("unavailable MiniLM prevents enabling semantic recovery", async () => {
+  const app = await openTab("system", {
+    [configPath]: {
+      body: {
+        context_management: {
+          strategy: "retrieval_window",
+          retrieval_window: { adaptive_remaining_rounds: 3, semantic_recovery: false },
+        },
+      },
+    },
+    [base + "plugins/models/minilm"]: { body: { status: "missing", received_bytes: 0, total_bytes: 100 } },
+  })
+  await app.waitFor("id:system-retrieval")
+  await app.press("id:system-retrieval")
+  await app.press("id:catalog-field-semantic")
+  await app.press("role:option[开启]")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("id:runtime-message")
+  expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
+})
+test("usage, memory timeline and forwarding counters never include upstream errors or query parameters", async () => {
+  const d = new Date(),
+    end = d.toISOString().slice(0, 10)
+  d.setUTCDate(d.getUTCDate() - 6)
+  const date = "?start_date=" + d.toISOString().slice(0, 10) + "&end_date=" + end
+  const app = await openTab("metrics", {
+    [base + "metrics/usage-breakdown" + date]: {
+      body: {
+        core_tool_calls: 2,
+        skill_load_calls: 1,
+        mcp_calls: 0,
+        top_skills: [{ skill_id: "native-ui", count: 1 }],
+      },
+    },
+    [base + "metrics/forward/requests" + date + "&limit=50"]: {
+      body: [
+        {
+          model: "test",
+          endpoint: "/chat?token=never-render",
+          error: "never-render",
+          started_at: "2026-12-01T00:00:00Z",
+          status_code: 500,
+        },
+      ],
+    },
+    [base + "metrics/memory/timeline?days=7&end_date=" + end]: {
+      body: [{ label: "本周记忆", created_memories: 4, updated_memories: 1, total_memories: 17 }],
+    },
+  })
+  await app.waitFor("text:native-ui")
+  await app.waitFor("text:本周记忆")
+  expect(app.texts().join().includes("never-render")).toBe(false)
 })
