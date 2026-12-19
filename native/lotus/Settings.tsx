@@ -4,7 +4,7 @@ import { settingsScopes, canOpenSettingsTab, type SettingsTab } from "../../src/
 import { ADVANCED_ONLY_SETTINGS_TABS } from "../../src/shared/store/experienceTabs"
 import { Icon, IconButton } from "./Icons"
 import { text } from "./preferences"
-import { checkOwner, groups, glyph, title, filterGroups } from "./settingsCatalog"
+import { checkOwner, groups, glyph, title, filterGroups, hintFor } from "./settingsCatalog"
 import { focusRing } from "./theme"
 import { Button, Modal } from "./ui"
 import { SelectField } from "./SelectField"
@@ -338,7 +338,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                   <Text testID="settings-title" class="text-2xl font-semibold text-foreground">
                     {title(current())}
                   </Text>
-                  <Text class="text-sm leading-5 text-muted-foreground">{text(`settings_hint_${current()}`)}</Text>
+                  <Text class="text-sm leading-5 text-muted-foreground">{hintFor(current())}</Text>
                 </View>
                 <If when={current() === "general"}>
                   <GeneralSettings chat={c} choose={choose} owner={owner()} />
@@ -367,7 +367,13 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                     />
                   </If>
                   <If when={runtime.includes(current())}>
-                    <RuntimeSettings tab={current()} base={c.base()} owner={owner()} onDirty={dirty.set} />
+                    <RuntimeSettings
+                      supportsStateFirst={c.supportsStateFirst()}
+                      tab={current()}
+                      base={c.base()}
+                      owner={owner()}
+                      onDirty={dirty.set}
+                    />
                   </If>
                   <If
                     when={
@@ -379,7 +385,8 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                     <CatalogSettings
                       tab={current()}
                       base={c.base()}
-                      onSaved={c.refreshDefaults}
+                      onSaved={c.applyPermissionDefault}
+                      onPolicyUnknown={() => c.applyPermissionDefault("default")}
                       onWriting={writing.set}
                       onDirty={dirty.set}
                     />

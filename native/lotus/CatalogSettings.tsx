@@ -1,3 +1,4 @@
+import type { PermissionMode } from "./BambooSession"
 import { settingsCard, settingsField } from "./settingsStyle"
 import { cleanup, computed, effect, signal, Text, untracked, View, windowSize } from "nsh"
 import { Input } from "nsh/base"
@@ -13,7 +14,8 @@ interface CatalogProps {
   base: string
   onWriting?: (writing: boolean) => void
   onDirty?: (dirty: boolean) => void
-  onSaved?: () => void
+  onSaved?: (mode: PermissionMode) => void
+  onPolicyUnknown?: () => void
 }
 const labels: Record<string, string> = {
   mcp: "MCP 服务",
@@ -242,10 +244,11 @@ export function CatalogSettings(props: CatalogProps) {
         resetDraft()
         resetFilter()
         notice.set("已保存并核对设置")
-        if (tab === "permissions") props.onSaved?.()
+        if (result.policy) props.onSaved?.(result.policy.mode)
       }
     } catch {
       if (active()) {
+        if (task.type === "mode") props.onPolicyUnknown?.()
         page.set(null)
         error.set("无法确认更改，请刷新并核对最新状态。")
       }

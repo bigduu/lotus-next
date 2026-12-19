@@ -298,10 +298,13 @@ test("rename changes only the selected custom prompt name", async () => {
   await app.press("id:catalog-card-0")
   await app.press("id:catalog-rename")
   await app.waitFor("id:catalog-new-name")
-  await app.type("id:catalog-new-name", "Review")
+  await app.clear("id:catalog-new-name")
+  await app.type("id:catalog-new-name", "Password rotation")
   await app.press("id:confirm")
   await app.waitFor("text:已保存并核对设置")
   expect(app.requests().filter((r) => r.method === "PATCH").length).toBe(1)
+  expect(app.shows("text:内容已隐藏")).toBe(true)
+  expect(app.texts().join("").includes("Password rotation")).toBe(false)
 })
 
 test("a changed MCP launch target blocks confirmation even when its display name is unchanged", async () => {
@@ -339,4 +342,23 @@ test("catalog search, filtering and the expanded card fit a narrow pane", async 
   const detail = app.layout("id:catalog-detail")!,
     button = app.layout("id:catalog-toggle")!
   expect(button.x >= detail.x && button.x + button.width <= detail.x + detail.width + 1).toBe(true)
+})
+
+test("two changed private titles do not authorize renaming a different revision", async () => {
+  const network = routes(),
+    path = api + "prompt-presets"
+  let current = "Password A"
+  network[path] = () => ({ body: { prompts: [{ ...prompt, id: "x", name: current, is_default: false }] } })
+  const app = await start(network)
+  await app.press("id:tab-prompts")
+  await app.waitFor("text:内容已隐藏")
+  await app.press("id:catalog-card-0")
+  await app.press("id:catalog-rename")
+  await app.waitFor("id:catalog-new-name")
+  await app.clear("id:catalog-new-name")
+  await app.type("id:catalog-new-name", "Updated")
+  current = "Password B"
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-error")
+  expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
 })

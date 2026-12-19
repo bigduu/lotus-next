@@ -1,10 +1,10 @@
-import { request } from "./BambooSession"
+import { request, type PermissionMode } from "./BambooSession"
 import { permissionModes } from "../../src/shared/i18n/permissionModes"
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 
 type Data = Record<string, unknown>
 type Rule = { pattern: string; match_type: string; enabled: boolean }
-type Policy = { revision: number; mode: string; handoff?: boolean }
+type Policy = { revision: number; mode: PermissionMode; handoff?: boolean }
 export type Entry = {
   id: string
   title: string
@@ -159,8 +159,8 @@ function overview(data: Data): Page {
 }
 function policy(data: Data): Policy {
   check(data.status === undefined || data.status === "healthy" || data.status === "missing")
-  const mode = string(data.mode)
-  check(modes.some((m) => m.value === mode))
+  const mode = modes.find((m) => m.value === data.mode)?.value
+  check(mode)
   return {
     revision: count(data.revision),
     mode,
@@ -242,19 +242,29 @@ function skillConfig(data: Data) {
   const disabled = new Set(skills.disabled === undefined ? [] : list(skills.disabled).map((v) => string(v).trim()))
   return { skills, disabled }
 }
+// A display label can be redacted or shared. Only compare original names
+// when checking the service state before and after a rename.
+const entryNames = new WeakMap<Entry, string>()
+function named(row: Entry, name: unknown) {
+  entryNames.set(row, string(name || row.id))
+  return row
+}
 function promptPage(data: Data): Page {
   return {
     rows: records(data.prompts).map(({ id, title, item }) => {
       check(typeof item.content === "string")
       const content = item.content
-      return {
-        id,
-        title,
-        rename: item.is_default === false && id !== "general_assistant",
-        category: bool(item.is_default) ? "默认" : "自定义",
-        summary: Array.from(content).length + " 字",
-        details: ["预设 ID  " + label(id), "共 " + content.split("\n").length + " 行 · 正文已隐藏"],
-      }
+      return named(
+        {
+          id,
+          title,
+          rename: item.is_default === false && id !== "general_assistant",
+          category: bool(item.is_default) ? "默认" : "自定义",
+          summary: Array.from(content).length + " 字",
+          details: ["预设 ID  " + label(id), "共 " + content.split("\n").length + " 行 · 正文已隐藏"],
+        },
+        item.name,
+      )
     }),
   }
 }
@@ -371,25 +381,28 @@ export async function loadCatalog(base: string, tab: string): Promise<Page> {
         rows: records(data.schedules).map(({ id, title, item }) => {
           const state = object(item.state),
             enabled = bool(item.enabled)
-          return {
-            id,
-            title,
-            rename: true,
-            summary: schedule(object(item.trigger)) + (item.timezone ? " · " + label(item.timezone) : ""),
-            category: enabled ? "已启用" : "已暂停",
-            details: [
-              "下次执行  " + date(state.next_fire_at),
-              "最近完成  " + date(state.last_finished_at),
-              "共运行 " +
-                count(state.total_run_count) +
-                " 次 · 成功 " +
-                count(state.total_success_count) +
-                " 次 · 失败 " +
-                count(state.total_failure_count) +
-                " 次",
-            ],
-            toggle: { enabled, stamp: string(item.updated_at) },
-          }
+          return named(
+            {
+              id,
+              title,
+              rename: true,
+              summary: schedule(object(item.trigger)) + (item.timezone ? " · " + label(item.timezone) : ""),
+              category: enabled ? "已启用" : "已暂停",
+              details: [
+                "下次执行  " + date(state.next_fire_at),
+                "最近完成  " + date(state.last_finished_at),
+                "共运行 " +
+                  count(state.total_run_count) +
+                  " 次 · 成功 " +
+                  count(state.total_success_count) +
+                  " 次 · 失败 " +
+                  count(state.total_failure_count) +
+                  " 次",
+              ],
+              toggle: { enabled, stamp: string(item.updated_at) },
+            },
+            item.name,
+          )
         }),
       }
     case "jiandu":
@@ -486,12 +499,13 @@ export async function saveCatalog(
     check((tab === "schedules" || tab === "prompts") && row.rename && seen.rows.includes(row))
     const id = pathId(row.id)
     const before = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
-    check(before?.title === row.title && before.rename && active())
+    check(before?.rename && entryNames.has(row) && entryNames.get(before) === entryNames.get(row) && active())
     const reply = await write(base, path + "/" + id, "PATCH", { name })
     const stored = tab === "prompts" ? object(reply.prompt) : reply
     check(stored.id === row.id && stored.name === name)
     const refreshed = await loadCatalog(base, tab)
-    check(refreshed.rows.find((r) => r.id === row.id)?.title === name)
+    const after = refreshed.rows.find((r) => r.id === row.id)
+    check(after && entryNames.get(after) === name)
     return refreshed
   }
   if (change.type === "prompt") {
@@ -528,6 +542,7 @@ export async function saveCatalog(
   const current = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
   check(current?.title === row.title && equal(current.toggle, row.toggle) && active())
   if (tab === "schedules") {
+    check(entryNames.get(current) === entryNames.get(row))
     const reply = await write(base, path + "/" + id, "PATCH", { enabled })
     check(reply.id === row.id && reply.enabled === enabled)
   } else if (tab === "mcp") {

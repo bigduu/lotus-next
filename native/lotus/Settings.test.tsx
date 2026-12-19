@@ -8,7 +8,17 @@ const prefs = "lotus.preferences.v1"
 const route = api + "bamboo/settings/provider-instances"
 const predict = api + "chat/draft-completion"
 
-async function start(width = 1180, owner = true, enabled = false) {
+async function start(
+  width = 1180,
+  owner = true,
+  enabled = false,
+  initialMode = "default",
+  ultra = false,
+  failReadback = false,
+) {
+  let mode = initialMode,
+    revision = 1
+  const policy = api + "bamboo/permission/default-session-mode"
   let model = "alpha"
   const app = await open("./App.tsx", {
     platform: "macos",
@@ -18,7 +28,7 @@ async function start(width = 1180, owner = true, enabled = false) {
     network: {
       [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [], total: 0 } },
       [api + "execute/defaults"]: () => ({
-        body: { provider: "local", model, default_session_permission_mode: model === "beta" ? "bypass" : "default" },
+        body: { provider: "local", model, default_session_permission_mode: mode },
       }),
       [base + "/v1/bamboo/provider-catalog"]: {
         body: {
@@ -31,7 +41,12 @@ async function start(width = 1180, owner = true, enabled = false) {
           schema_version: 1,
           api: { canonical_base_path: "/api/v1" },
           server: { product: "bamboo" },
-          auth: { policy: "open", request_state: owner ? "local_bypass" : "unauthenticated" },
+          auth: {
+            policy: "open",
+            password_enabled: false,
+            device_auth_enabled: false,
+            request_state: owner ? "local_bypass" : "unauthenticated",
+          },
         },
       },
       [route]: () => ({
@@ -47,12 +62,22 @@ async function start(width = 1180, owner = true, enabled = false) {
             },
           ],
           defaults: { chat: { provider: "local", model } },
+          features: { chat_ultra_by_default: ultra },
         },
       }),
       ["POST " + api + "bamboo/config"]: () => {
         model = "beta"
         return { body: {} }
       },
+      [policy]: () => ({ body: { mode, revision } }),
+      ["PUT " + policy]: (r) => {
+        mode = JSON.parse(r.body!).mode
+        revision++
+        return { body: { mode, revision } }
+      },
+      [api + "bamboo/permission/ask-rules"]: () =>
+        failReadback && revision > 1 ? { status: 500 } : { body: { rules: [], revision } },
+      ["POST " + api + "chat"]: { status: 409 },
       ["POST " + predict]: { body: { suffix: "测试一下" } },
     },
   })
@@ -151,9 +176,9 @@ for (const hasDraft of [false, true])
     expect(app.enabled("id:provider-save")).toBe(true)
     await app.press("id:provider-save")
     await app.waitFor("text:已保存")
-    await app.waitUntil(() => app.requests().filter((r) => r.url === api + "execute/defaults").length === 2)
+    await app.waitUntil(() => app.requests().filter((r) => r.url === base + "/v1/bamboo/provider-catalog").length === 2)
     await app.press("id:settings-back")
-    await app.waitFor(hasDraft ? "text:按需确认" : "text:仅强制确认")
+    await app.waitFor("text:按需确认")
     expect(
       app
         .texts()
@@ -198,4 +223,43 @@ test("off-line connection lands at the backend field and refuses a remote origin
   await app.press("id:connect")
   await app.waitFor("text:请输入本机 Bamboo 的服务地址")
   expect(app.requests().length).toBe(0)
+})
+
+for (const failed of [false, true])
+  test("saving a stricter default cannot submit stale auto even if the rule readback fails=" + failed, async () => {
+    const app = await start(1180, true, false, "auto", false, failed)
+    await app.waitFor("text:不再询问")
+    await app.type("id:message-input", "草稿")
+    await app.press("id:show-settings")
+    await app.type("id:settings-search", "permissions")
+    await app.press("id:tab-permissions")
+    await app.waitFor("id:catalog-mode")
+    await app.press("id:catalog-mode")
+    await app.press("role:option[按需确认]")
+    await app.waitFor("id:confirm")
+    await app.press("id:confirm")
+    await app.waitFor(failed ? "id:catalog-error" : "text:已保存并核对设置")
+    await app.press("id:settings-back")
+    await app.waitFor("text:按需确认")
+    await app.press("id:send")
+    await app.waitUntil(() => app.requests().some((r) => r.url === api + "chat"))
+    const body = JSON.parse(app.requests().find((r) => r.url === api + "chat")!.body!)
+    expect(body.permission_mode ?? "default").toBe("default")
+    expect(app.requests().filter((r) => r.url === base + "/v1/bamboo/provider-catalog").length).toBe(1)
+  })
+
+test("server Ultra preference and an explicit ordinary first turn keep different thinking modes", async () => {
+  const app = await start(1180, true, false, "default", true)
+  await app.waitFor("text:Ultra")
+  await app.press("id:model-effort-picker")
+  await app.waitFor("id:effort-levels")
+  await app.press("id:effort-levels")
+  await app.waitFor("id:effort-option-high")
+  await app.press("id:effort-option-high")
+  await app.keyboard.press("escape")
+  await app.type("id:message-input", "普通推理")
+  await app.press("id:send")
+  await app.waitUntil(() => app.requests().some((r) => r.url === api + "chat"))
+  const body = JSON.parse(app.requests().find((r) => r.url === api + "chat")!.body!)
+  expect([body.thinking_mode, body.reasoning_effort]).toEqual(["standard", "high"])
 })

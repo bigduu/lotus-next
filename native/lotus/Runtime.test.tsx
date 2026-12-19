@@ -1,15 +1,16 @@
 import { open, expect, test, type OpenOptions } from "nsh/test"
 const base = "http://127.0.0.1:19321/api/v1/",
   env = base + "bamboo/env-vars"
-const openTab = async (tab: string, network: OpenOptions["network"]) => {
+const openTab = async (tab: string, network: OpenOptions["network"], stateFirst = false) => {
   const app = await open("./RuntimeFixture.tsx", { platform: "macos", width: 930, height: 850, network })
+  if (stateFirst) await app.press("id:state-first")
   await app.press("id:" + tab)
   expect(app.requests().length).toBe(0)
   await app.press("id:owner")
   return app
 }
 const entries = [
-  { name: "APP_TOKEN", secret: true, has_value: true, value: "never-render" },
+  { name: "APP_TOKEN", secret: true, has_value: true, description: "never-render label", value: "never-render" },
   { name: "HTTP_PROXY", secret: false, has_value: true, value: "never-render" },
 ]
 test("environment secrets stay masked, revision conflict is never replayed", async () => {
@@ -31,6 +32,7 @@ test("environment secrets stay masked, revision conflict is never replayed", asy
   expect(JSON.parse(changes[0].body!)).toEqual({
     expected_revision: 8,
     name: "APP_TOKEN",
+    description: "never-render label",
     secret: true,
     credential_change: { action: "replace", value: "new-secret" },
   })
@@ -189,7 +191,7 @@ test("an explicit save sends only the changed field, and cancel sends nothing", 
   await app.press("id:runtime-number-max_concurrent")
   await app.type("id:runtime-number", "12")
   await app.press("id:cancel")
-  expect(app.requests().length).toBe(1)
+  expect(app.requests().filter((r) => r.method !== "GET").length).toBe(0)
   await app.press("id:runtime-number-max_concurrent")
   await app.type("id:runtime-number", "4")
   await app.press("id:confirm")
@@ -271,4 +273,167 @@ test("variable types are explicit and plain values are never projected", async (
   await app.press("id:confirm")
   await app.waitFor("text:更改已保存")
   expect(app.texts().join().includes("never-render")).toBe(false)
+})
+
+const configPath = base + "bamboo/config"
+const effectivePath = configPath + "?effective_context_strategy=true"
+const corePath = configPath + "/sections/core"
+
+test("empty legacy settings show retrieval without advertising state-first or writing defaults", async () => {
+  const app = await openTab("system", { [configPath]: { body: {} }, [corePath]: { body: { data: {} } } })
+  await app.waitFor("text:检索窗口")
+  await app.press("id:runtime-strategy")
+  await app.waitFor("text:消息摘要")
+  expect(app.count("text:状态优先")).toBe(0)
+  expect(app.requests().some((r) => r.url === effectivePath || r.method !== "GET")).toBe(false)
+})
+
+test("an omitted raw strategy uses the observed core base and the effective value for display", async () => {
+  let saved = false
+  const app = await openTab(
+    "system",
+    {
+      [effectivePath]: () => ({ body: { effective_context_strategy: saved ? "summary" : "state_first" } }),
+      [corePath]: () => ({ body: { data: { context_management: { strategy: saved ? "summary" : "state_first" } } } }),
+      ["PATCH " + corePath]: (r) => {
+        expect(JSON.parse(r.body!)).toEqual({
+          base: { context_management: { strategy: "state_first" } },
+          changes: { context_management: { strategy: "summary" } },
+        })
+        saved = true
+        return { body: {} }
+      },
+    },
+    true,
+  )
+  await app.waitFor("text:状态优先")
+  await app.press("id:runtime-strategy")
+  await app.press("text:完整摘要")
+  await app.press("id:confirm")
+  await app.waitFor("text:更改已保存")
+  expect(app.shows("text:完整摘要")).toBe(true)
+})
+
+for (const stateFirst of [false, true])
+  test(
+    "legacy summary activates a history-backed " + (stateFirst ? "state-first" : "retrieval") + " strategy atomically",
+    async () => {
+      let saved = false
+      const strategy = stateFirst ? "state_first" : "retrieval_window"
+      const app = await openTab(
+        "system",
+        {
+          [stateFirst ? effectivePath : configPath]: () => ({
+            body: {
+              context_management: {
+                strategy: saved ? strategy : "summary",
+                retrieval_window: {
+                  history_tool_required: saved,
+                  fallback_strategy: "summary",
+                  trigger_usage_ratio: 0.76,
+                },
+              },
+            },
+          }),
+          ["PATCH " + corePath]: (r) => {
+            expect(JSON.parse(r.body!)).toEqual({
+              base: { context_management: { strategy: "summary", retrieval_window: { history_tool_required: false } } },
+              changes: { context_management: { strategy, retrieval_window: { history_tool_required: true } } },
+            })
+            saved = true
+            return { body: {} }
+          },
+        },
+        stateFirst,
+      )
+      await app.waitFor("text:完整摘要")
+      await app.press("id:runtime-strategy")
+      await app.press(stateFirst ? "text:状态优先" : "text:检索窗口")
+      expect(saved).toBe(false)
+      await app.press("id:confirm")
+      await app.waitFor("text:更改已保存")
+      expect(app.requests().filter((r) => r.method === "PATCH").length).toBe(1)
+    },
+  )
+
+test("effective strategy overrides a different raw selection; missing policy confirmation cannot report success", async () => {
+  let saved = false
+  const app = await openTab(
+    "system",
+    {
+      [effectivePath]: () => ({
+        body: {
+          effective_context_strategy: saved ? "state_first" : "message_summary",
+          context_management: { strategy: saved ? "state_first" : "summary" },
+        },
+      }),
+      ["PATCH " + corePath]: (r) => {
+        expect(JSON.parse(r.body!)).toEqual({
+          base: { context_management: { strategy: "summary", retrieval_window: null } },
+          changes: {
+            context_management: {
+              strategy: "state_first",
+              retrieval_window: { history_tool_required: true, fallback_strategy: "none" },
+            },
+          },
+        })
+        saved = true
+        return { body: {} }
+      },
+    },
+    true,
+  )
+  await app.waitFor("text:消息摘要")
+  await app.press("id:runtime-strategy")
+  await app.press("text:状态优先")
+  await app.press("id:confirm")
+  await app.waitFor("text:未能确认更改，请刷新后核对")
+  expect(saved).toBe(true)
+  expect(app.count("text:更改已保存")).toBe(0)
+})
+
+test("an implicit display fallback is insufficient confirmation of a retrieval write", async () => {
+  let saved = false
+  const app = await openTab("system", {
+    [configPath]: () => ({
+      body: saved
+        ? {}
+        : { context_management: { strategy: "summary", retrieval_window: { history_tool_required: true } } },
+    }),
+    [corePath]: { body: { data: {} } },
+    ["PATCH " + corePath]: () => {
+      saved = true
+      return { body: {} }
+    },
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:runtime-strategy")
+  await app.press("text:检索窗口")
+  await app.press("id:confirm")
+  await app.waitFor("text:未能确认更改，请刷新后核对")
+  expect(app.count("text:更改已保存")).toBe(0)
+})
+test("activating adaptive retrieval guards the existing rounds and semantic policy", async () => {
+  const policy = {
+    history_tool_required: true,
+    semantic_recovery: true,
+    adaptive_remaining_rounds: 5,
+    fallback_strategy: "summary",
+  }
+  const app = await openTab("system", {
+    [configPath]: { body: { context_management: { strategy: "summary", retrieval_window: policy } } },
+    ["PATCH " + corePath]: { status: 409 },
+  })
+  await app.waitFor("text:完整摘要")
+  await app.press("id:runtime-strategy")
+  await app.press("text:检索窗口")
+  await app.press("id:confirm")
+  await app.waitFor("text:设置已被修改，请刷新后重试")
+  const guarded = { semantic_recovery: true, adaptive_remaining_rounds: 5 }
+  const patches = app.requests().filter((r) => r.method === "PATCH")
+  expect(patches.length).toBe(1)
+  expect(JSON.parse(patches[0].body!)).toEqual({
+    base: { context_management: { strategy: "summary", retrieval_window: guarded } },
+    changes: { context_management: { strategy: "retrieval_window", retrieval_window: guarded } },
+  })
 })

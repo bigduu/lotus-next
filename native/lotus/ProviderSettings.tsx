@@ -35,7 +35,7 @@ import {
 type Props = {
   tab: string
   base: string
-  onSaved: () => void
+  onSaved: (provider?: Snapshot) => void
   onWriting?: (writing: boolean) => void
   onDirty?: (dirty: boolean) => void
 }
@@ -45,6 +45,7 @@ function editor<S, D>(
   load: (base: string) => Promise<S>,
   draftOf: (s: S) => D,
   save: (base: string, state: S, draft: D, active: () => boolean) => Promise<S>,
+  providerSnapshot?: (result: S) => Snapshot,
 ) {
   const state = signal<S | null>(null)
   const draft = signal<D | null>(null)
@@ -80,7 +81,7 @@ function editor<S, D>(
         busy.set(false)
         props.onDirty?.(dirty())
         if (write) props.onWriting?.(false)
-        if (write && saved()) props.onSaved()
+        if (write && saved()) props.onSaved(providerSnapshot?.(state()!))
       }
     }
   }
@@ -263,6 +264,7 @@ function Providers(props: Props) {
     loadSnapshot,
     (state: Snapshot): Defaults => ({ routes: state.routes, ultra: state.ultra }),
     saveDefaults,
+    (snapshot) => snapshot,
   )
   const advanced = signal(false)
   const toggle = signal<Instance | null>(null)

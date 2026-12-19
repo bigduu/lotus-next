@@ -4,6 +4,7 @@ import { installTheme } from "./theme"
 function Fixture() {
   const tab = signal("system"),
     owner = signal(false),
+    stateFirst = signal(false),
     dirty = signal(false)
   return (
     <Scroll class="flex-1 bg-background">
@@ -16,11 +17,20 @@ function Fixture() {
               </View>
             )}
           </Each>
+          <View testID="state-first" onPress={() => stateFirst.set(!stateFirst())}>
+            <Text>feature</Text>
+          </View>
           <View testID="owner" onPress={() => owner.set(!owner())}>
             <Text>{dirty() ? "dirty" : "ready"}</Text>
           </View>
         </View>
-        <RuntimeSettings tab={tab()} owner={owner()} base="http://127.0.0.1:19321" onDirty={(v) => dirty.set(v)} />
+        <RuntimeSettings
+          tab={tab()}
+          owner={owner()}
+          supportsStateFirst={stateFirst()}
+          base="http://127.0.0.1:19321"
+          onDirty={(v) => dirty.set(v)}
+        />
       </View>
     </Scroll>
   )

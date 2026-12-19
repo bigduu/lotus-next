@@ -33,7 +33,7 @@ export const strategies = [
   { value: "state_first", label: "状态优先" },
 ]
 type Preferences = Record<keyof typeof preferences, boolean>
-type Env = { name: string; secret: boolean; has_value: boolean }
+type Env = { name: string; secret: boolean; has_value: boolean; description?: string | null }
 type Provider = { id: string; label: string; type: string }
 type Channel = { enabled?: boolean; credential?: { configured: boolean } }
 const subagentFields = { max_concurrent: "最大并发数", max_idle_secs: "空闲超时（秒）", max_total_secs: "总时限（秒）" }
@@ -42,8 +42,16 @@ const streamFields = {
   semantic_idle_timeout_secs: "内容空闲超时（秒）",
   transport_idle_timeout_secs: "传输空闲超时（秒）",
 }
+type RetrievalPolicy = {
+  history_tool_required?: boolean
+  fallback_strategy?: "none" | "summary"
+  adaptive_remaining_rounds?: number | null
+  semantic_recovery?: boolean
+}
+type Context = { strategy?: string; retrieval_window?: RetrievalPolicy; trigger_usage_ratio?: number }
 type System = {
-  context_management?: { strategy?: string; trigger_usage_ratio?: number; target_usage_ratio?: number }
+  context_management?: Context
+  effective_context_strategy?: string
   hooks?: { image_fallback?: { enabled?: boolean; mode?: string } }
   memory?: { auto_dream_enabled?: boolean; auto_dream_interval_secs?: number }
   features?: { async_message_summary?: boolean }
@@ -66,7 +74,8 @@ export interface Snapshot {
   rows: Line[]
   revision?: number
   prefs?: Preferences
-  strategy?: string
+  context?: Context
+  effectiveStrategy?: string
   memoryMissing?: boolean
   stats?: string
   warning?: string
@@ -94,7 +103,60 @@ const revision = (v: number) => {
   return v
 }
 
-export function runtimeService(base: string, alive: () => boolean) {
+// The GET display default is not a persisted value and cannot acknowledge a write.
+function projectContext(context?: Context): Context | undefined {
+  if (!context) return
+  const window = context.retrieval_window
+  return {
+    strategy: context.strategy,
+    retrieval_window: window
+      ? {
+          history_tool_required: window.history_tool_required,
+          fallback_strategy: window.fallback_strategy,
+          adaptive_remaining_rounds: window.adaptive_remaining_rounds,
+          semantic_recovery: window.semantic_recovery,
+        }
+      : undefined,
+  }
+}
+function retrievalChanges(context: Context | undefined, strategy: string): RetrievalPolicy | undefined {
+  if (strategy !== "retrieval_window" && strategy !== "state_first") return
+  const policy = context?.retrieval_window
+  if (!policy) return { history_tool_required: true, fallback_strategy: "none" }
+  const changes: RetrievalPolicy = {}
+  if (policy.history_tool_required === false) changes.history_tool_required = true
+  if (strategy === "retrieval_window" && policy.semantic_recovery === true) {
+    changes.semantic_recovery = true
+    changes.adaptive_remaining_rounds = policy.adaptive_remaining_rounds ?? null
+  }
+  return Object.keys(changes).length ? changes : undefined
+}
+function contextEdit(context: Context | undefined, strategy: string) {
+  const changes = retrievalChanges(context, strategy)
+  const old = context?.retrieval_window
+  // Match the sparse section editor: guard only the fields in this edit.
+  const policyBase =
+    changes && old
+      ? Object.fromEntries(Object.keys(changes).map((key) => [key, old[key as keyof RetrievalPolicy] ?? null]))
+      : null
+  return {
+    base: {
+      context_management: context
+        ? { strategy: context.strategy ?? null, ...(changes ? { retrieval_window: policyBase } : {}) }
+        : null,
+    },
+    changes: { context_management: { strategy, ...(changes ? { retrieval_window: changes } : {}) } },
+  }
+}
+export function contextConfirmed(source: Snapshot, current: Snapshot, strategy: string) {
+  if ((current.effectiveStrategy ?? current.context?.strategy) !== strategy) return false
+  const saved = current.context?.retrieval_window
+  if ((strategy === "retrieval_window" || strategy === "state_first") && saved?.history_tool_required === false)
+    return false
+  const policy = retrievalChanges(source.context, strategy)
+  return !policy || Object.entries(policy).every(([key, value]) => saved?.[key as keyof RetrievalPolicy] === value)
+}
+export function runtimeService(base: string, alive: () => boolean, supportsStateFirst = false) {
   async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     if (!alive()) throw Error()
     const response = await fetch(base + "/api/v1/" + path, {
@@ -146,6 +208,8 @@ export function runtimeService(base: string, alive: () => boolean) {
     }
     return { rows, prefs, warning: channels ? "" : "未能读取通知渠道" }
   }
+  // Bamboo replaces the whole entry. Retain metadata privately without projecting it into rows.
+  const descriptions = new Map<string, string>()
   async function env(): Promise<Snapshot> {
     const v = await call<{ revision: number; entries: Env[] }>(envPath)
     // Missing sensitivity metadata must never turn a credential into a plain variable.
@@ -155,10 +219,13 @@ export function runtimeService(base: string, alive: () => boolean) {
           typeof entry.name !== "string" ||
           !entry.name ||
           typeof entry.secret !== "boolean" ||
-          typeof entry.has_value !== "boolean",
+          typeof entry.has_value !== "boolean" ||
+          (entry.description != null && typeof entry.description !== "string"),
       )
     )
       throw Error()
+    descriptions.clear()
+    for (const entry of v.entries) if (entry.description != null) descriptions.set(entry.name, entry.description)
     return {
       revision: revision(v.revision),
       rows: v.entries.map(({ name, secret, has_value }) => ({
@@ -202,8 +269,14 @@ export function runtimeService(base: string, alive: () => boolean) {
     }
   }
   async function system(): Promise<Snapshot> {
-    const c = await call<System>("bamboo/config")
-    const context = c.context_management,
+    const c = await call<System>(supportsStateFirst ? "bamboo/config?effective_context_strategy=true" : "bamboo/config")
+    // Empty config responses can omit the entire section. Only the typed core
+    // document can supply an observed base for its sparse PATCH in that case.
+    const core =
+      c.context_management?.strategy == null
+        ? await optional<{ data?: Pick<System, "context_management"> }>(sections + "core")
+        : null
+    const context = core?.data?.context_management ?? c.context_management,
       fallback = c.hooks?.image_fallback,
       memory = c.memory
     const rows: Line[] = [
@@ -247,7 +320,12 @@ export function runtimeService(base: string, alive: () => boolean) {
       { id: "http", name: "HTTP 代理", kind: "网络", detail: c.http_proxy ? "已配置" : "未配置" },
       { id: "https", name: "HTTPS 代理", kind: "网络", detail: c.https_proxy ? "已配置" : "未配置" },
     ]
-    return { rows, strategy: context?.strategy, memoryMissing: c.memory == null }
+    return {
+      rows,
+      context: projectContext(context),
+      effectiveStrategy: c.effective_context_strategy,
+      memoryMissing: c.memory == null,
+    }
   }
   async function inventory(): Promise<Snapshot> {
     const [providers, vars] = await Promise.all([
@@ -391,8 +469,13 @@ export function runtimeService(base: string, alive: () => boolean) {
     }
     const prev = view.rows.find((r) => r.id === id)?.checked
     if (id === "context") {
-      const shape = (strategy: string | undefined) => ({ context_management: { strategy } })
-      await call(sections + "core", "PATCH", { base: shape(view.strategy), changes: shape(String(next)) })
+      if (
+        typeof next !== "string" ||
+        !strategies.some((choice) => choice.value === next) ||
+        (next === "state_first" && !supportsStateFirst)
+      )
+        throw Error()
+      await call(sections + "core", "PATCH", contextEdit(view.context, next))
     } else if (prev !== undefined && (id === "image" || id === "dream")) {
       const shape = (enabled: boolean) =>
         id === "image" ? { image_fallback: { enabled } } : { auto_dream_enabled: enabled }
@@ -424,6 +507,7 @@ export function runtimeService(base: string, alive: () => boolean) {
       expected_revision: rev,
       name,
       secret,
+      description: descriptions.get(name),
       ...(secret ? { credential_change: { action: "replace", value } } : { value }),
     })
   }

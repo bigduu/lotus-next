@@ -3,13 +3,14 @@ import { Clipboard, Notifications, cleanup, computed, platform, signal, untracke
 import { Input, Switch } from "nsh/base"
 import { SelectField } from "./SelectField"
 import { Button, Modal } from "./ui"
-import { runtimeService, strategies, type Line, type Snapshot } from "./RuntimeService"
+import { contextConfirmed, runtimeService, strategies, type Line, type Snapshot } from "./RuntimeService"
 import { focusRing } from "./theme"
 
 interface Props {
   tab: string
   base: string
   owner: boolean
+  supportsStateFirst?: boolean
   onDirty?: (changed: boolean) => void
 }
 
@@ -136,12 +137,18 @@ const dialogTitle = {
 function Remote(props: Props) {
   const { tab, base } = props
   let alive = true
-  const service = runtimeService(base, () => alive && props.owner && props.base === base && props.tab === tab)
+  const service = runtimeService(
+    base,
+    () => alive && props.owner && props.base === base && props.tab === tab,
+    props.supportsStateFirst,
+  )
+  const choices = strategies.filter((option) => option.value !== "state_first" || props.supportsStateFirst)
   const busy = signal(false),
     message = signal(""),
     failed = signal(false),
     days = signal("7")
   const snapshot = signal<Snapshot>({ rows: [] })
+  const currentStrategy = () => snapshot().effectiveStrategy ?? snapshot().context?.strategy ?? "retrieval_window"
   const filter = signal(""),
     query = signal(""),
     picked = signal<string[]>([]),
@@ -254,7 +261,10 @@ function Remote(props: Props) {
     const source = snapshot()
     void run(
       () => service.setting(source, id, next),
-      (s) => (id === "context" ? s.strategy === next : s.rows.find((r) => r.id === id)?.checked === next),
+      (s) =>
+        id === "context"
+          ? contextConfirmed(source, s, String(next))
+          : s.rows.find((r) => r.id === id)?.checked === next,
     )
   }
   function select(id: string, wanted: boolean) {
@@ -481,14 +491,15 @@ function Remote(props: Props) {
                       <Text class="text-xs text-muted-foreground">{row().detail}</Text>
                     </If>
                   </View>
-                  <If when={row().id === "context" && tab === "system" && snapshot().strategy}>
+                  <If when={row().id === "context" && tab === "system"}>
                     <SelectField
                       id="runtime-strategy"
                       label="上下文管理策略"
-                      value={snapshot().strategy || ""}
+                      value={choices.find((choice) => choice.value === currentStrategy())?.value ?? ""}
+                      placeholder="当前策略不受支持"
                       disabled={busy()}
                       width={154}
-                      options={strategies}
+                      options={choices}
                       onChange={(v) => set("context", v)}
                     />
                   </If>
@@ -691,8 +702,19 @@ export function RuntimeSettings(props: Props) {
           </Text>
         }
       >
-        <Each of={[props.base + "|" + props.tab]} key={(key) => key}>
-          {() => <Remote base={props.base} tab={props.tab} owner={props.owner} onDirty={props.onDirty} />}
+        <Each
+          of={[props.base + "|" + props.tab + "|" + Boolean(props.tab === "system" && props.supportsStateFirst)]}
+          key={(key) => key}
+        >
+          {() => (
+            <Remote
+              base={props.base}
+              tab={props.tab}
+              owner={props.owner}
+              supportsStateFirst={props.supportsStateFirst}
+              onDirty={props.onDirty}
+            />
+          )}
         </Each>
       </If>
     </View>

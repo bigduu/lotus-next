@@ -38,6 +38,17 @@ export function title(tab: SettingsTab) {
   const key = sections[tab][0]
   return key === "MCP" ? key : text(key)
 }
+// Avoid offering web-only operations in the native section descriptions.
+const nativeHints: Partial<Record<SettingsTab, string>> = {
+  plugins: "查看已安装的插件、服务状态和官方版本。",
+  jiandu: "查看记忆的范围、类型和状态统计。",
+  notifications: "设置本机通知权限、测试通知并选择提醒事件。",
+  schedules: "查看任务和运行记录，重命名、暂停或恢复已有任务。",
+  system: "连接本机 Bamboo 服务，调整上下文、记忆和任务运行参数。",
+  clusters: "浏览节点和集群，创建空集群或添加一个已有节点建组。",
+  "config-share": "导出选中的配置，或预览粘贴的分享码。预览不会写入配置。",
+}
+export const hintFor = (tab: SettingsTab) => nativeHints[tab] ?? text(`settings_hint_${tab}`)
 export const glyph = (tab: SettingsTab) => sections[tab][1]
 const normalize = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "")
 export function filterGroups(query: string, advanced: boolean) {
@@ -61,11 +72,15 @@ export function filterGroups(query: string, advanced: boolean) {
 export async function checkOwner(base: string) {
   const data = await (await request(base + "/api/v1/bootstrap")).json()
   const auth = data?.auth
+  if (typeof auth?.password_enabled !== "boolean" || typeof auth.device_auth_enabled !== "boolean") return false
+  const hasAuth = auth.password_enabled || auth.device_auth_enabled
   return Boolean(
     data?.schema_version === 1 &&
       data?.server?.product === "bamboo" &&
       data?.api?.canonical_base_path === "/api/v1" &&
-      ((auth?.request_state === "local_bypass" && (auth.policy === "open" || auth.policy === "credential_required")) ||
-        (auth?.request_state === "authenticated" && auth.policy === "credential_required")),
+      ((!hasAuth && auth.policy === "open" && auth.request_state === "local_bypass") ||
+        (hasAuth &&
+          auth.policy === "credential_required" &&
+          (auth.request_state === "authenticated" || auth.request_state === "local_bypass"))),
   )
 }
