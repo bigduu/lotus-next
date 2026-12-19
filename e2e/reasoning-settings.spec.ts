@@ -121,10 +121,8 @@ test("Chat preferences save Ultra orchestration and keep the model effort on new
   await settings.getByRole("button", { name: "保存偏好", exact: true }).click()
   await expect(settings.getByText("已保存", { exact: true })).toBeVisible()
   expect(writes).toHaveLength(1)
-  expect(writes[0]).toMatchObject({
-    features: { chat_ultra_by_default: true },
-    defaults: { chat: providerSnapshot.defaults.chat },
-  })
+  // Enabling Ultra leaves the Host-owned chat binding and its effort intact.
+  expect(writes[0]).toEqual({ features: { chat_ultra_by_default: true } })
   await settings.screenshot({ path: testInfo.outputPath("chat-ultra-preference.png") })
   await closeSettings(settings)
   await expect(picker).toContainText("中")
