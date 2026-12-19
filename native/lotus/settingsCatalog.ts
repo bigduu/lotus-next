@@ -69,9 +69,10 @@ export function filterGroups(query: string, advanced: boolean) {
 
 // Server controls are only mounted after an owner admission for this origin.
 // An open endpoint, a model catalog or a loopback address alone does not imply ownership.
-export async function checkOwner(base: string) {
+export async function checkOwner(base: string, observe?: (caps: string[]) => void) {
   const data = await (await request(base + "/api/v1/bootstrap")).json()
   const auth = data?.auth
+  if (Array.isArray(data?.capabilities)) observe?.(data.capabilities.filter((v: unknown) => typeof v === "string"))
   if (typeof auth?.password_enabled !== "boolean" || typeof auth.device_auth_enabled !== "boolean") return false
   const hasAuth = auth.password_enabled || auth.device_auth_enabled
   return Boolean(

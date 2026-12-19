@@ -1,3 +1,5 @@
+import { sendRequest } from "./Transport"
+export { sendRequest }
 import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { ORDINARY_EFFORTS, type ModelGroup, type OrdinaryEffort, type PickerModelRef } from "./modelEffort"
 
@@ -23,20 +25,28 @@ export interface SessionSnapshot {
   mode: "standard" | "ultra" | null
   etag: string | null
   editable: boolean
+  planStatus?: string
+  executionAllowed?: boolean
+  birth?: string
+  rootMode?: { birth: string; epoch: number }
+  usage?: {
+    total: number
+    limit: number
+    system: number
+    summary: number
+    window: number
+    thinking: number
+    cached: number
+  }
+  lastRunStatus?: string
+  resumeInterrupted?: boolean
+  created?: string
+  projectId?: string
 }
 export type SessionEdit = { permission: PermissionMode } | { model: PickerModelRef } | { effort: OrdinaryEffort }
 
 export const sessionURL = (connection: Connection) =>
   connection.base + "/api/v1/sessions/" + encodeURIComponent(connection.session)
-
-function sendRequest(url: string, init?: RequestInit, timeoutMs = 10000) {
-  return fetch(url, {
-    ...init,
-    redirect: "error",
-    credentials: "omit",
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-}
 
 export async function request(url: string, init?: RequestInit, timeoutMs = 10000) {
   const response = await sendRequest(url, init, timeoutMs)
@@ -78,9 +88,18 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       : session.thinking_mode === "standard" && session.root_orchestration_only === false
         ? "standard"
         : null
+  const rootMode =
+    typeof session.root_mode_birth_token === "string" &&
+    /^[0-9a-f]{64}$/i.test(session.root_mode_birth_token) &&
+    Number.isSafeInteger(session.root_mode_transition_epoch) &&
+    session.root_mode_transition_epoch >= 0 &&
+    session.kind === "root" &&
+    mode
+      ? { birth: String(session.root_mode_birth_token), epoch: Number(session.root_mode_transition_epoch) }
+      : undefined
   const editable = Boolean(
     validRevision(etag) &&
-      mode === "standard" &&
+      (mode === "standard" || (mode === "ultra" && rootMode)) &&
       session.kind === "root" &&
       (session.activity === "idle" || session.activity === "terminal") &&
       session.is_running === false &&
@@ -89,7 +108,10 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
       session.plan_mode?.status !== "awaiting_approval" &&
       session.execution_compatibility?.execution_allowed === true,
   )
-  const waiting = session.has_pending_question === true || session.has_pending_approval === true
+  const waiting =
+    session.has_pending_question === true ||
+    session.has_pending_approval === true ||
+    session.plan_mode?.status === "awaiting_approval"
   const running = session.is_running === true
   const canSend =
     !waiting &&
@@ -108,6 +130,25 @@ export async function readSession(connection: Connection): Promise<SessionSnapsh
   return {
     etag,
     mode,
+    rootMode,
+    planStatus: session.plan_mode?.status,
+    executionAllowed: session.execution_compatibility?.execution_allowed === true,
+    birth: rootMode?.birth,
+    usage: Number.isSafeInteger(session.token_usage?.total_tokens)
+      ? {
+          total: session.token_usage.total_tokens,
+          limit: session.token_usage.budget_limit ?? 0,
+          system: session.token_usage.system_tokens ?? 0,
+          window: session.token_usage.window_tokens ?? 0,
+          summary: session.token_usage.summary_tokens ?? 0,
+          thinking: session.token_usage.thinking_tokens ?? 0,
+          cached: session.token_usage.cache_read_input_tokens ?? 0,
+        }
+      : undefined,
+    lastRunStatus: session.last_run_status,
+    resumeInterrupted: session.resume_interrupted === true,
+    created: typeof session.created_at === "string" ? session.created_at : undefined,
+    projectId: typeof session.project_id === "string" ? session.project_id : "",
     editable: editable && !waiting,
     canSend,
     running,

@@ -1,6 +1,12 @@
 import { Canvas, Path2D, token } from "nsh"
 
 const strokes = {
+  plus: "M12 4v16M4 12h16",
+  clip: "M21 11l-9 9a6.4 6.4 0 0 1-9-9l9-9a4.5 4.5 0 0 1 6.4 6.4L10 17a2.4 2.4 0 0 1-3.4-3.4l8.5-8.5",
+  split: "M3 4h18v16H3ZM12 4v16",
+  download: "M12 3v13M7 11l5 5 5-5M4 16v5h16v-5",
+  terminal: "M3 5l7 7-7 7M12 19h9",
+  image: "M3 3h18v18H3ZM3 17l5-5 4 4 4-6 5 7M8 8h.1",
   tune: "M4 6h4m4 0h8M4 18h8m4 0h4M8 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   bell: "M4 17h16l-2-3V9a6 6 0 1 0-12 0v5ZM10 20q2 2 4 0",
   cpu: "M5 5h14v14H5ZM9 9h6v6H9ZM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",

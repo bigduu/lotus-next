@@ -1,3 +1,5 @@
+import { AttachmentStrip } from "./AttachmentStrip"
+import { fileLimit } from "./attachments"
 import { createDraftCompletion } from "./draftCompletion"
 import { text as tr } from "./preferences"
 import { Text, View, effect, signal, windowSize } from "nsh"
@@ -94,8 +96,14 @@ export function Composer(props: { chat: Conversation }) {
   return (
     <View class="mx-auto w-full max-w-[856px] px-3 pb-3 pt-2">
       <View testID="composer" class="rounded-2xl border border-input bg-card p-1.5 shadow-sm">
+        <AttachmentStrip chat={c} />
         <Input
           testID="message-input"
+          pasteMaxSize={fileLimit}
+          onPaste={(e) => {
+            if (e.tooLarge.length) c.notice.set("图片不能超过 10 MB")
+            else if (e.files.length) void c.images.add(e.files)
+          }}
           ref={completion.ref}
           onFocus={() => completion.focused.set(true)}
           onBlur={() => completion.focused.set(false)}
@@ -158,6 +166,15 @@ export function Composer(props: { chat: Conversation }) {
                 if (text && !c.busy() && !c.connecting()) c.draft.set(c.draft() + text)
               }}
             />
+          </If>
+          <IconButton
+            id="attach-photo"
+            icon="clip"
+            label="添加图片"
+            disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
+            onPress={() => void c.images.add()}
+          />
+          <If when={windowSize().width > 500}>
             <IconButton id="tasks" label="会话待办" icon="target" onPress={() => c.openPanel("session")} />
           </If>
           <View class="flex-1" />
@@ -168,7 +185,7 @@ export function Composer(props: { chat: Conversation }) {
             value={c.selected() ? (c.info()?.effort ?? "auto") : c.draftEffort()}
             onModelChange={c.chooseModel}
             onChange={c.chooseEffort}
-            allowUltra={!c.selected() || c.info()?.mode === "ultra"}
+            allowUltra={!c.selected() || !!c.info()?.rootMode || c.info()?.mode === "ultra"}
             thinkingMode={c.selected() ? (c.info()?.mode ?? null) : c.draftUltra() ? "ultra" : "standard"}
             disabled={locked()}
             modelDisabled={locked()}

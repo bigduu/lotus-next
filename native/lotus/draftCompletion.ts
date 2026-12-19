@@ -1,3 +1,4 @@
+import { sendRequest } from "./Transport"
 import { cleanup, effect, keymap, signal, type InputRef } from "nsh"
 import type { Conversation } from "./conversation"
 
@@ -38,7 +39,7 @@ export function createDraftCompletion(chat: Conversation) {
     const timer = setTimeout(async () => {
       timeout = setTimeout(() => abort.abort(), 7500)
       try {
-        const response = await fetch(base + "/api/v1/chat/draft-completion", {
+        const response = await sendRequest(base + "/api/v1/chat/draft-completion", {
           credentials: "omit",
           redirect: "error",
           signal: abort.signal,

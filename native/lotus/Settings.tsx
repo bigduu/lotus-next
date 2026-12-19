@@ -21,11 +21,38 @@ const desktop = () => windowSize().width >= 768
 
 function ConnectionSettings(props: { chat: Conversation; check: () => void; owner: boolean }) {
   const c = props.chat
+  const remote = signal(!!c.base() && !/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(c.base()))
+  const method = signal<"password" | "device">("password"),
+    secret = signal("")
+  const connect = () => {
+    const input = { remote: remote(), method: method(), secret: secret() }
+    secret.set("")
+    void c.connect(c.address(), undefined, input)
+  }
   return (
     <View class={card}>
       <View class="gap-3 py-5">
         <Text class="text-sm font-medium text-foreground">后端连接</Text>
-        <Text class="text-sm text-muted-foreground">连接本机的 Bamboo 服务（localhost 或 127.0.0.1）</Text>
+        <View class="flex-row items-center gap-2">
+          <SelectField
+            id="connection-mode"
+            value={remote() ? "remote" : "local"}
+            width={154}
+            label="连接方式"
+            disabled={c.connecting()}
+            options={[
+              { value: "local", label: "本机 Bamboo" },
+              { value: "remote", label: "远程 HTTPS" },
+            ]}
+            onChange={(v) => {
+              secret.set("")
+              remote.set(v === "remote")
+            }}
+          />
+          <Text class="min-w-0 flex-1 text-xs text-muted-foreground">
+            {remote() ? "仅连接你信任的 HTTPS 服务器，凭据不写入磁盘。" : "localhost 或 127.0.0.1"}
+          </Text>
+        </View>
         <View class="flex-row items-center gap-2">
           <Input
             testID="backend-url"
@@ -33,8 +60,11 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
             value={c.address()}
             placeholder="http://127.0.0.1:9562"
             disabled={c.connecting()}
-            onChange={(e) => c.address.set(e.value)}
-            onSubmit={() => void c.connect(c.address())}
+            onChange={(e) => {
+              secret.set("")
+              c.address.set(e.value)
+            }}
+            onSubmit={connect}
             focusStyle={focusRing()}
             class="h-10 min-w-0 flex-1 rounded-[10px] border border-input px-3 text-sm text-foreground"
           />
@@ -43,7 +73,36 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
             id="connect"
             label={c.connecting() ? "连接中…" : "连接"}
             disabled={c.busy() || c.connecting()}
-            onPress={() => void c.connect(c.address())}
+            onPress={connect}
+          />
+        </View>
+        <View class="flex-row items-center gap-2">
+          <SelectField
+            id="auth-method"
+            value={method()}
+            width={132}
+            label="验证方式"
+            disabled={c.connecting()}
+            options={[
+              { value: "password", label: "访问密码" },
+              { value: "device", label: "设备令牌" },
+            ]}
+            onChange={(v) => {
+              secret.set("")
+              method.set(v === "device" ? "device" : "password")
+            }}
+          />
+          <Input
+            testID="auth-value"
+            masked
+            autoComplete="off"
+            value={secret()}
+            accessibilityLabel="连接凭据"
+            placeholder={remote() ? "仅在本次连接使用" : "若未开启验证可留空"}
+            onChange={(e) => secret.set(e.value)}
+            disabled={c.connecting()}
+            onSubmit={connect}
+            class="h-10 min-w-0 flex-1 rounded-[10px] border border-input px-3 text-sm text-foreground"
           />
         </View>
         <If when={Boolean(c.notice())}>
@@ -52,6 +111,7 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
         <If when={Boolean(c.base())}>
           <View class="flex-row items-center gap-2">
             <Text class="flex-1 text-sm text-muted-foreground">{c.base()}</Text>
+            <Button id="disconnect" label="断开" disabled={c.busy() || c.connecting()} onPress={c.disconnect} compact />
             <If when={!props.owner}>
               <Button id="check-settings-access" label="重新检查权限" onPress={props.check} />
             </If>
@@ -129,7 +189,7 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
   const check = () => void verify(c.base())
   const ask = () =>
     !c.base()
-      ? "请先连接本机 Bamboo 服务。"
+      ? "请先连接 Bamboo 服务。"
       : access() === "loading"
         ? "正在检查设置权限…"
         : access() === "error"

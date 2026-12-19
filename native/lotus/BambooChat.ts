@@ -1,3 +1,5 @@
+import { streamSocket, type StreamSocket } from "./Transport"
+import type { Attachment } from "./attachments"
 import { createRuntimeEndpointSet } from "../../src/runtime/runtimeConfig"
 import {
   isRecord,
@@ -14,6 +16,8 @@ import { request, sessionURL, type Connection, type PermissionMode } from "./Bam
 export interface SessionItem {
   id: string
   title: string
+  project_id?: string | null
+  workspace_path?: string | null
   pinned?: boolean
   is_running?: boolean
   thinking_mode?: string
@@ -24,6 +28,11 @@ export interface SendOptions {
   ultra: boolean
   permission: PermissionMode
   inheritPermission?: boolean
+  images?: Attachment[]
+  projectId?: string
+  workspacePath?: string
+  skillIds?: string[]
+  prompt?: string
 }
 export interface TaskItem {
   id: string
@@ -31,21 +40,24 @@ export interface TaskItem {
   status: string
 }
 
-export function backendOrigin(address: string) {
+export function backendOrigin(address: string, remote = false) {
   const origin = createRuntimeEndpointSet(address).origin
-  if (!["127.0.0.1", "localhost"].includes(new URL(origin).hostname)) throw new Error("请输入本机 Bamboo 的服务地址")
+  const local = ["127.0.0.1", "localhost"].includes(new URL(origin).hostname)
+  if (!local && !remote) throw new Error("请输入本机 Bamboo 的服务地址")
+  if (!local && !origin.startsWith("https://")) throw new Error("远程 Bamboo 必须使用 HTTPS")
   return origin
 }
 export async function sessions(
   base: string,
   offset = 0,
-): Promise<{ items: SessionItem[]; total: number; supportsStateFirst: boolean }> {
+): Promise<{ items: SessionItem[]; total: number; supportsStateFirst: boolean; features: string[] }> {
   const response = await request(base + "/api/v1/sessions?kind=root&limit=60&offset=" + offset)
   const value = await response.json()
   if (!Array.isArray(value.sessions) || !Number.isSafeInteger(value.total)) throw new Error("无法读取会话列表")
   return {
     items: value.sessions.filter((item: SessionItem) => typeof item.id === "string" && item.id),
     total: value.total,
+    features: Array.isArray(value.features) ? value.features.filter((x: unknown) => typeof x === "string") : [],
     supportsStateFirst: Array.isArray(value.features) && value.features.includes("context_state_first"),
   }
 }
@@ -86,12 +98,25 @@ export async function submit(
         model_ref: options.model,
         permission_mode: options.inheritPermission ? undefined : options.permission,
         reasoning_effort: options.effort === "auto" ? undefined : options.effort,
+        workspace_path: options.workspacePath || undefined,
+        project_id: options.projectId || undefined,
+        root_orchestration_only: options.ultra,
         thinking_mode: options.ultra ? "ultra" : "standard",
       }
   const response = await request(base + "/api/v1/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json", "Idempotency-Key": id },
-    body: JSON.stringify({ session_id: session, message, message_id: id, ...profile }),
+    body: JSON.stringify({
+      session_id: session,
+      message,
+      message_id: id,
+      ...profile,
+      selected_skill_ids: options.skillIds?.length ? options.skillIds : undefined,
+      system_prompt: options.prompt || undefined,
+      images: options.images?.length
+        ? options.images.map(({ base64, name, type, size }) => ({ base64, name, type, size }))
+        : undefined,
+    }),
   })
   const receipt = await response.json()
   if (
@@ -133,13 +158,13 @@ interface StreamHandlers {
 export function watchMessages(target: Connection, handlers: StreamHandlers): () => void {
   const channel = "message." + target.session
   const url = createRuntimeEndpointSet(target.base).v2Stream
-  let socket: WebSocket | undefined,
+  let socket: StreamSocket | undefined,
     disposed = false,
     connectedBefore = false,
     attempts = 0
   let retry: ReturnType<typeof setTimeout> | undefined, watchdog: ReturnType<typeof setTimeout> | undefined
   let heartbeat: ReturnType<typeof setInterval> | undefined
-  const arm = (ws: WebSocket, delay: number) => {
+  const arm = (ws: StreamSocket, delay: number) => {
     clearTimeout(watchdog)
     watchdog = setTimeout(() => {
       if (socket === ws) ws.close()
@@ -151,9 +176,9 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
     retry = setTimeout(connect, Math.min(8000, 400 * 2 ** Math.min(attempts++, 5)))
   }
   function connect() {
-    let ws: WebSocket
+    let ws: StreamSocket
     try {
-      ws = new WebSocket(url)
+      ws = streamSocket(target.base, url)
     } catch {
       reconnect()
       return

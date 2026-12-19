@@ -1,3 +1,6 @@
+import { signIn, signOut, type SignIn } from "./Transport"
+import { imageDraft, type Attachment } from "./attachments"
+import { readConfirmedSession, changeRootMode } from "./RootMode"
 import { checkOwner } from "./settingsCatalog"
 import { loadSnapshot, type Snapshot as ProviderSnapshot } from "./ProviderAPI"
 import { createPreferences } from "./preferences"
@@ -16,7 +19,6 @@ import {
   type SidebarEdit,
   type PermissionMode,
   readGroups,
-  readSession,
   saveSession,
   type Connection,
   type SessionEdit,
@@ -34,6 +36,9 @@ type Draft = {
   pickedModel?: boolean
   pickedEffort?: boolean
   text: string
+  images?: Attachment[]
+  skillIds?: string[]
+  prompt?: string
   signature?: string
   id?: string
   model?: PickerModelRef
@@ -41,11 +46,18 @@ type Draft = {
   ultra: boolean
 }
 
-export function createConversation() {
+export function createConversation(auxiliary = false) {
   const preferences = createPreferences()
   const base = signal(""),
     address = signal("http://127.0.0.1:9562"),
     selected = signal("")
+  const projectId = signal(""),
+    workspacePath = signal(""),
+    features = signal<string[]>([])
+  const owner = signal(false),
+    capabilities = signal<string[]>([])
+  const skillIds = signal<string[]>([]),
+    prompt = signal("")
   const list = signal<api.SessionItem[]>([]),
     total = signal(0),
     supportsStateFirst = signal(false),
@@ -60,7 +72,7 @@ export function createConversation() {
   const permission = () => (selected() ? (info()?.permission ?? null) : draftPermission())
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
-    panel = signal<"settings" | "connection" | "session" | null>(null)
+    panel = signal<"settings" | "connection" | "session" | "projects" | "discussions" | null>(null)
   const connecting = signal(false),
     busy = signal(false),
     loading = signal(false),
@@ -91,7 +103,8 @@ export function createConversation() {
     defaultsRead = 0,
     destroyed = false,
     themeRevision = 0
-  const draftKey = () => base() + "\0" + selected()
+  const draftKey = (sid = selected()) => base() + "\0" + (sid || "\0" + JSON.stringify([projectId(), workspacePath()]))
+  const images = imageDraft(draftKey, () => !base() || busy() || connecting() || destroyed, notice.set)
   const target = (): Connection => ({ base: base(), session: selected() })
   const valid = (g: number) => !destroyed && g === generation
   const sameService = (g: number) => !destroyed && g === serviceGeneration
@@ -111,6 +124,9 @@ export function createConversation() {
     drafts.set(key, {
       ...old,
       text: draft(),
+      images: images.items(),
+      skillIds: skillIds(),
+      prompt: prompt(),
       pickedModel,
       pickedPermission,
       pickedEffort,
@@ -131,6 +147,7 @@ export function createConversation() {
       for (const item of page.items) unique.set(item.id, item)
       list.set([...unique.values()])
       total.set(page.total)
+      features.set(page.features)
       supportsStateFirst.set(page.supportsStateFirst)
     } catch (e) {
       if (sameService(service) && seq === listRead) notice.set(messageOf(e))
@@ -154,7 +171,7 @@ export function createConversation() {
       ref = target(),
       liveAtRead = lines().liveVersion
     try {
-      const value = await readSession(ref)
+      const value = await readConfirmedSession(ref)
       if (!valid(g) || seq !== infoRead) return
       info.set(value)
       if (list().some((item) => item.id === ref.session && item.is_running !== value.running)) {
@@ -181,7 +198,10 @@ export function createConversation() {
         running.set(false)
       }
     } catch (e) {
-      if (valid(g) && seq === infoRead) notice.set(messageOf(e))
+      if (valid(g) && seq === infoRead) {
+        info.set(null)
+        notice.set(messageOf(e))
+      }
     }
   }
   async function refreshTasks() {
@@ -203,13 +223,24 @@ export function createConversation() {
     panel.set(panel() === value ? null : value)
     if (panel() === "session") void refreshTasks()
   }
-  function enter(sid: string) {
+  function refreshCurrent() {
+    if (selected() && !destroyed) {
+      void refreshHistory(generation)
+      void refreshInfo(generation)
+      void refreshList()
+    }
+  }
+  function enter(sid: string, project = "", path = "") {
     clearStream()
-    const g = ++generation,
-      key = base() + "\0" + sid,
-      saved = drafts.get(key)
+    const g = ++generation
     batch(() => {
       selected.set(sid)
+      projectId.set(sid ? "" : project)
+      workspacePath.set(sid ? "" : path)
+      const saved = drafts.get(draftKey(sid))
+      images.replace(saved?.images ?? [])
+      skillIds.set(saved?.skillIds ?? [])
+      prompt.set(saved?.prompt ?? "")
       info.set(null)
       lines.set(emptyMessageTranscript())
       truncated.set(false)
@@ -233,7 +264,7 @@ export function createConversation() {
       draftEffort.set(saved && (pickedEffort || saved.text) ? saved.effort : defaultEffort)
       draftUltra.set(saved && (pickedEffort || saved.text) ? saved.ultra : defaultUltra)
     })
-    if (base()) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
+    if (base() && !auxiliary) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
     if (!sid) return
     closeStream = api.watchMessages(target(), {
       event(event) {
@@ -309,33 +340,77 @@ export function createConversation() {
     ++listRead
     list.update((items) => items.filter((s) => s.id !== sid))
   }
+  function setWorkspace(project: string, path: string) {
+    if (busy() || connecting() || !base()) return
+    if (!selected() && project === projectId() && path === workspacePath()) return
+    remember()
+    enter("", project, path)
+  }
   function select(sid: string) {
+    if (!sid) return setWorkspace("", "")
     if (busy() || connecting() || !base() || sid === selected()) return
     remember()
     enter(sid)
   }
-  async function connect(value: string) {
+  function disconnect() {
+    if (busy() || connecting()) return
+    signOut(base())
+    serviceGeneration++
+    ++defaultsRead
+    drafts.clear()
+    defaultModel = undefined
+    defaultEffort = "auto"
+    defaultPermission = "default"
+    defaultUltra = false
+    batch(() => {
+      base.set("")
+      enter("")
+      groups.set([])
+      list.set([])
+      owner.set(false)
+      capabilities.set([])
+      features.set([])
+      total.set(0)
+      supportsStateFirst.set(false)
+      panel.set("connection")
+    })
+    if (!auxiliary) void Storage.removeItem(backendKey).catch(() => {})
+  }
+  async function connect(value: string, firstSession?: string, auth?: SignIn) {
     if (busy() || connecting()) return
     let origin: string
     try {
-      origin = api.backendOrigin(value)
+      origin = api.backendOrigin(value, auth?.remote || auxiliary)
     } catch (e) {
       notice.set(messageOf(e))
       return
     }
     connecting.set(true)
     notice.set("")
+    let undo: (() => void) | undefined
     try {
+      if (auth && (auth.secret || auth.remote)) undo = await signIn(origin, auth)
+      let caps: string[] = [],
+        admitted = false
       const [page, catalog, defaults, last, provider] = await Promise.all([
         api.sessions(origin),
         readGroups({ base: origin, session: "" }),
         api.defaults(origin).catch(() => undefined),
         Storage.getItem(sessionKey(origin)).catch(() => null),
-        checkOwner(origin)
-          .then((owner) => (owner ? loadSnapshot(origin) : undefined))
+        checkOwner(origin, (value) => {
+          caps = value
+        })
+          .then((ok) => {
+            admitted = ok
+            return ok ? loadSnapshot(origin) : undefined
+          })
           .catch(() => undefined),
       ])
-      if (destroyed) return
+      if (destroyed) {
+        undo?.()
+        return
+      }
+      if (!auxiliary && base() !== origin) signOut(base())
       remember()
       serviceGeneration++
       defaultModel = defaults?.model
@@ -344,16 +419,23 @@ export function createConversation() {
       defaultPermission = defaults?.permission ?? "default"
       batch(() => {
         base.set(origin)
+        owner.set(admitted)
+        capabilities.set(caps)
         address.set(origin)
         list.set(page.items)
         total.set(page.total)
+        features.set(page.features)
         supportsStateFirst.set(page.supportsStateFirst)
         groups.set(catalog)
         panel.set(null)
-        enter(last && page.items.some((s) => s.id === last) ? last : "")
+        enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
-      void Storage.setItem(backendKey, origin).catch(() => {})
+      if (!auxiliary) {
+        if (auth?.remote || auth?.secret) void Storage.removeItem(backendKey).catch(() => {})
+        else void Storage.setItem(backendKey, origin).catch(() => {})
+      }
     } catch (e) {
+      undo?.()
       if (!destroyed) notice.set(messageOf(e))
     } finally {
       if (!destroyed) connecting.set(false)
@@ -398,7 +480,8 @@ export function createConversation() {
   const canSend = () =>
     Boolean(
       base() &&
-        draft().trim() &&
+        (draft().trim() || images.items().length) &&
+        !images.loading() &&
         !busy() &&
         !connecting() &&
         !running() &&
@@ -417,12 +500,23 @@ export function createConversation() {
       !pickedPermission && draftPermission() === defaultPermission && defaultPermission !== "default"
     const options = {
       model,
+      projectId: projectId(),
+      workspacePath: workspacePath(),
+      images: images.items(),
+      skillIds: skillIds(),
+      prompt: prompt(),
       permission: draftPermission(),
       inheritPermission,
       effort: draftEffort(),
       ultra: draftUltra(),
     }
-    const sig = JSON.stringify([text, oldSid ? null : options]),
+    const sig = JSON.stringify([
+        text,
+        images.items().map((i) => i.id),
+        skillIds(),
+        prompt(),
+        oldSid ? null : { ...options, images: undefined },
+      ]),
       old = drafts.get(key)
     const id = old?.signature === sig && old.id ? old.id : crypto.randomUUID()
     drafts.set(key, { text, ...options, signature: sig, id })
@@ -433,6 +527,9 @@ export function createConversation() {
       if (destroyed) return
       drafts.delete(key)
       draft.set("")
+      images.replace([])
+      skillIds.set([])
+      prompt.set("")
       if (!oldSid) enter(receipt.session)
       const g = generation
       void refreshHistory(g)
@@ -535,9 +632,35 @@ export function createConversation() {
       draftModel.set(model)
     }
   }
-  function chooseEffort(effort: PickerSelection) {
+  async function chooseEffort(effort: PickerSelection) {
+    if (busy() || connecting() || running()) return
     if (selected()) {
-      if (effort !== "ultra") void save({ effort })
+      let seen = info()
+      if (!seen?.editable) return
+      if ((effort === "ultra") !== (seen.mode === "ultra")) {
+        const ref = target(),
+          g = generation
+        busy.set(true)
+        notice.set("")
+        try {
+          ++infoRead
+          seen = await changeRootMode(ref, seen, effort === "ultra")
+          if (!valid(g)) return
+          ++infoRead
+          info.set(seen)
+          void refreshList()
+        } catch (error) {
+          if (valid(g)) {
+            notice.set(messageOf(error))
+            info.set(null)
+            await refreshInfo(g)
+          }
+          return
+        } finally {
+          if (valid(g)) busy.set(false)
+        }
+      }
+      if (effort !== "ultra" && seen.effort !== effort) await save({ effort })
       return
     }
     pickedEffort = true
@@ -559,13 +682,24 @@ export function createConversation() {
       }
     })
     .catch(() => {})
-  void Storage.getItem(backendKey)
-    .then((v) => {
-      if (!destroyed && !connecting() && !base() && v) void connect(v)
-    })
-    .catch(() => {})
+  if (!auxiliary)
+    void Storage.getItem(backendKey)
+      .then((v) => {
+        if (!destroyed && !connecting() && !base() && v) void connect(v)
+      })
+      .catch(() => {})
   return {
     preferences,
+    refreshCurrent,
+    owner,
+    capabilities,
+    features,
+    projectId,
+    workspacePath,
+    setWorkspace,
+    images,
+    skillIds,
+    prompt,
     reloadSession,
     forgetSession,
     rename,
@@ -604,6 +738,7 @@ export function createConversation() {
     stop,
     select,
     connect,
+    disconnect,
     chooseModel,
     chooseEffort,
     theme,
