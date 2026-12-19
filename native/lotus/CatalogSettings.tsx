@@ -1,3 +1,4 @@
+import { CatalogAdmin } from "./CatalogAdmin"
 import { mcpImport } from "./CatalogMcpImport"
 import { ProjectMemories } from "./CatalogMemories"
 import { SettingError, unconfirmed } from "./ProviderAPI"
@@ -430,6 +431,7 @@ export function CatalogSettings(props: CatalogProps) {
           <OfficialControls context={context()} id="jiandu" busy={busy()} choose={(action) => command.set(action)} />
         </If>
         <If when={props.tab === "plugins"}>
+          <CatalogAdmin base={props.base} busy={busy()} choose={(action) => command.set(action)} />
           <View class={windowSize().width >= 1030 ? "flex-row gap-3" : "gap-3"}>
             <Each of={["nova", "jiandu"].filter((id) => !page()?.rows.some((r) => r.id === id))} key={(v) => v}>
               {(v) => (

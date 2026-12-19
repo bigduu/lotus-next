@@ -727,3 +727,66 @@ test("MCP replacement will not erase servers that appeared after review", async 
   await app.waitFor("id:catalog-action-error")
   expect(app.requests().some((r) => r.method === "POST")).toBe(false)
 })
+test("publisher trust binds the exact observed Ed25519 catalog and confirms the fresh trusted status", async () => {
+  const network = routes()
+  const path = api + "plugins/publishers",
+    key = "a".repeat(64)
+  let trusted = false
+  network[path] = () => ({
+    body: {
+      expected_revision: trusted ? 2 : 1,
+      publisher_mode: "explicit",
+      enforcement: "strict",
+      custom_key_count: 0,
+      npm_source: { source: "auto" },
+      publishers: [
+        {
+          id: "demo",
+          key: { algorithm: "ed25519", public_key: key, label: "Demo" },
+          trusted,
+          revoked: false,
+        },
+      ],
+    },
+  })
+  network["POST " + path] = (r) => {
+    expect(JSON.parse(r.body!)).toEqual({
+      expected_revision: 1,
+      expected_publishers: { demo: "ed25519:" + key },
+      change: { type: "trust", publisher_id: "demo" },
+    })
+    trusted = true
+    return { status: 204 }
+  }
+  const app = await start(network)
+  await app.press("id:tab-plugins")
+  await app.waitFor("id:publishers")
+  await app.press("id:publishers")
+  await app.waitFor("id:trust-demo")
+  await app.press("id:trust-demo")
+  expect(trusted).toBe(false)
+  expect(app.texts().join().includes(key)).toBe(true)
+  await app.press("id:confirm")
+  await app.waitFor("text:已核对发布者与软件源配置。")
+})
+test("MiniLM install is explicit and checks the server state before issuing a single POST", async () => {
+  const network = routes()
+  const path = api + "plugins/models/minilm"
+  const current = { status: "missing", total_bytes: 500000, received_bytes: 0 }
+  network[path] = () => ({ body: current })
+  network["POST " + path + "/install"] = () => {
+    current.status = "ready"
+    current.received_bytes = 500000
+    return { body: current }
+  }
+  const app = await start(network)
+  await app.press("id:tab-plugins")
+  await app.waitFor("id:model-status")
+  await app.press("id:model-status")
+  await app.waitFor("id:model-install")
+  await app.press("id:model-install")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitUntil(() => current.status === "ready" && !app.shows("id:model-install"))
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})
