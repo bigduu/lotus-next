@@ -9,9 +9,10 @@ import { VirtualHistory, type HistoryReadingAnchor } from "../../history/Virtual
 import { createUiText } from "../../shell/uiText"
 import { Button } from "../../ui/button"
 
+import { ChildActivityStrip, type ActivityProps } from "./ChildActivity"
 import { createSubagentTranscript } from "./createSubagentTranscript"
 
-export interface SubagentTranscriptPaneProps {
+export interface SubagentTranscriptPaneProps extends ActivityProps {
   sessionId: string
   readingAnchor?: HistoryReadingAnchor
   onReadingAnchor?: (anchor: HistoryReadingAnchor | null) => void
@@ -25,6 +26,7 @@ export function SubagentTranscriptPane(props: SubagentTranscriptPaneProps) {
   const transcript = createSubagentTranscript(() => props.sessionId)
   const anchor = untrack(() => props.readingAnchor)
   const sticky = createStickyHistoryFollow(!anchor)
+  const streaming = createMemo(() => transcript.streaming)
   const entries = createMemo(() => transcript.messages
     .filter((message) => message.role !== "system")
     .map((message) => ({ key: messageOccurrenceKey(message), message })))
@@ -32,6 +34,8 @@ export function SubagentTranscriptPane(props: SubagentTranscriptPaneProps) {
 
   return (
     <div class="flex min-h-0 min-w-0 flex-1 flex-col" data-subagent-transcript-pane="">
+      <ChildActivityStrip child={props.child} node={props.node} unconfirmed={props.unconfirmed}
+        expandedChildren={props.expandedChildren} streaming={streaming()} />
       <Switch>
         <Match when={transcript.loading && entries().length === 0}>
           <div class="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"

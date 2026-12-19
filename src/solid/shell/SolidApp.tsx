@@ -968,15 +968,15 @@ export function SolidApp(props: { ownerAccess: boolean }) {
       document.removeEventListener("keydown", cancel, true)
     }
   })
-  const childReadingAnchors = new Map<string | null, Map<string, HistoryReadingAnchor>>()
-  const childAnchors = createMemo(() => {
+  const childViews = new Map<string | null, { anchors: Map<string, HistoryReadingAnchor>; expanded: Set<string> }>()
+  const childView = createMemo(() => {
     const scope = workbench.key()
-    let anchors = childReadingAnchors.get(scope)
-    if (!anchors) {
-      anchors = new Map()
-      childReadingAnchors.set(scope, anchors)
+    let view = childViews.get(scope)
+    if (!view) {
+      view = { anchors: new Map(), expanded: new Set() }
+      childViews.set(scope, view)
     }
-    return anchors
+    return view
   })
   const openPalette = (opener: HTMLElement | null) => {
     paletteReturnFocus = captureWorkbenchFocusReturn(opener, workbench.key(), workbench.key, tabDrag.current?.getSourceId())
@@ -1909,7 +1909,7 @@ export function SolidApp(props: { ownerAccess: boolean }) {
                 historyStatus={historyStatus()} status={subagentFileStatus()} />}
               subagents={<SubagentsPane rootId={rootId()} descendantCount={descendants()}
                 active={subagentsActive()}
-                selection={workbenchState().subagents} readingAnchors={childAnchors()}
+                selection={workbenchState().subagents} readingAnchors={childView().anchors} expandedChildren={childView().expanded}
                 theme={theme().themeMode} onOpenLink={openLink} onPreviewImage={openImagePreview}
                 onSelectChild={selectWorkbenchActor}
                 onShowTree={() => workbench.capture().update((state) => ({

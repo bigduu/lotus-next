@@ -46,6 +46,7 @@ import type {
 import { getRuntimeConfig } from "@/runtime/runtimeConfig";
 import { debugLog, isApiV2MsgpackEnabled } from "@shared/utils/debugFlags";
 import { decode as msgpackDecode, encode as msgpackEncode } from "@msgpack/msgpack";
+import { parseChildActivity, type ChildActivity } from "./childActivity";
 import { parseActorChannelFrame, validActorId, type ActorChangedEvent, type ActorSnapshotRequired } from "./actorChannel";
 
 /** Subscription handle returned by a shared v2 channel. */
@@ -471,6 +472,13 @@ export const feedConnectionIdentity = (): object | null => isFeedOpen() ? socket
 // a SET of subscribers. One subscribe/unsubscribe frame per wire channel.
 const agentChannels = new Map<string, Set<AgentChannel>>();
 const messageChannels = new Map<string, Set<MessageChannel>>();
+interface ChildActivityChannel {
+  scope: string;
+  seq: number;
+  latest: ChildActivity | null;
+  subscribers: Set<(value: ChildActivity | null) => void>;
+}
+const activityChannels = new Map<string, ChildActivityChannel>();
 const actorChannels = new Map<string, ActorChannel>();
 const actorTreeChannels = new Map<string, ActorTreeChannel>();
 
@@ -483,6 +491,7 @@ const hasSubscriptions = (): boolean =>
   (feedChannel !== null && !feedChannel.deliveryFailed) ||
   agentChannels.size > 0 ||
   messageChannels.size > 0 ||
+  activityChannels.size > 0 ||
   actorChannels.size > 0 ||
   actorTreeChannels.size > 0;
 
@@ -631,6 +640,9 @@ const subscribeAll = (ws: WebSocket): boolean => {
   for (const ch of messageChannels.keys()) {
     if (!sendOnSocket(ws, { type: "subscribe", ch })) return false;
   }
+  for (const ch of activityChannels.keys()) {
+    if (!sendOnSocket(ws, { type: "subscribe", ch })) return false;
+  }
   for (const [ch, channel] of actorChannels) {
     if (!sendActorSubscribe(channel, ch, ws)) return false;
   }
@@ -726,6 +738,15 @@ const teardownSocket = (expectedSocket?: WebSocket): boolean => {
 };
 
 const reportUnavailable = (): void => {
+  for (const channel of activityChannels.values()) {
+    channel.seq = 0;
+    channel.latest = null;
+    for (const listener of [...channel.subscribers]) {
+      try { listener(null); } catch (error) {
+        debugLog("[v2Stream]", "activity.gap_listener_error", { error });
+      }
+    }
+  }
   try {
     feedChannel?.handlers.onError?.();
   } catch (error) {
@@ -1153,6 +1174,20 @@ const handleFrame = (
     return;
   }
 
+  if (ch.startsWith("activity.")) {
+    const channel = activityChannels.get(ch);
+    if (!channel) return;
+    const update = parseChildActivity(frame, channel.scope);
+    // The socket is ordered, but a previous subscription's tail can be
+    // in flight when a pane immediately reopens on the same activation.
+    // Every fresh subscription starts at 1 with a complete snapshot.
+    if (!update || (update.seq !== 1 && (!channel.seq || update.seq <= channel.seq))) return;
+    channel.seq = update.seq;
+    channel.latest = update.activity;
+    for (const listener of [...channel.subscribers]) listener(update.activity);
+    return;
+  }
+
   if (ch.startsWith("actor.")) {
     const channel = actorChannels.get(ch);
     if (!channel) return;
@@ -1511,6 +1546,39 @@ export const subscribeMessages = (
   };
 };
 
+/** Full, bounded snapshots. A new activation always needs fresh authorization. */
+export const subscribeChildActivity = (
+  actorId: string,
+  scope: string,
+  listener: (value: ChildActivity | null) => void,
+): FeedSubscription => {
+  if (!validActorId(actorId)) throw new Error("Invalid ActorId");
+  const ch = `activity.${actorId}`;
+  const existing = activityChannels.get(ch);
+  const channel: ChildActivityChannel = existing?.scope === scope ? existing :
+    { scope, seq: 0, latest: null, subscribers: new Set() };
+  channel.subscribers.add(listener);
+  if (existing !== channel) {
+    activityChannels.set(ch, channel);
+    if (existing) for (const prior of [...existing.subscribers]) prior(null);
+    if (socket && isSocketReady(socket)) {
+      if (!sendOnSocket(socket, { type: "subscribe", ch }) && socketLiveness) {
+        failSocketEpoch(socketLiveness, "activity-subscribe-send-failed");
+      }
+    } else connect();
+  } else if (channel.latest) listener(channel.latest);
+  return {
+    close() {
+      if (!channel.subscribers.delete(listener)) return;
+      if (channel.subscribers.size === 0 && activityChannels.get(ch) === channel) {
+        activityChannels.delete(ch);
+        if (isSocketReady()) send({ type: "unsubscribe", ch });
+        closeIfIdle();
+      }
+    },
+  };
+};
+
 /** One logical public Actor channel per ActorId on the existing v2 socket. */
 export const subscribeActor = (
   actorId: string,
@@ -1639,6 +1707,7 @@ export const __resetV2StreamForTests = (): void => {
   feedChannel = null;
   agentChannels.clear();
   messageChannels.clear();
+  activityChannels.clear();
   actorChannels.clear();
   actorTreeChannels.clear();
 };

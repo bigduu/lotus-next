@@ -89,6 +89,7 @@ export interface SubagentsPaneProps extends Pick<SubagentTranscriptPaneProps, "t
   onMissingChild: (id: string) => void
   onExpandedChange: (update: UpdateExpansion) => void
   readingAnchors: Map<string, HistoryReadingAnchor>
+  expandedChildren: Set<string>
 }
 
 export function SubagentsPane(props: SubagentsPaneProps) {
@@ -218,6 +219,10 @@ export function SubagentsPane(props: SubagentsPaneProps) {
         <Show when={transcriptId()} keyed>{(actorId) => (
           <SubagentTranscriptPane
             sessionId={actorId}
+            child={child()!}
+            node={snapshot()?.nodes.find(item => item.actor_id === actorId)}
+            expandedChildren={props.expandedChildren}
+            unconfirmed={!motionReady()}
             readingAnchor={props.readingAnchors.get(actorId)}
             onReadingAnchor={(anchor) => {
               if (anchor) props.readingAnchors.set(actorId, anchor)

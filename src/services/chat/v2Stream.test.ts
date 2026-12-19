@@ -28,6 +28,7 @@ import {
   stopAgent,
   subscribeAgent,
   subscribeActor,
+  subscribeChildActivity,
   subscribeActorTree,
   subscribeFeed,
   subscribeMessages,
@@ -1921,6 +1922,60 @@ describe("v2Stream shared WebSocket client", () => {
     replacement.open(first.protocol)
     return replacement
   }
+
+  it.each([false, true])("isolates activity, scope changes and reconnect snapshots (msgpack=%s)", binary => {
+    vi.useFakeTimers()
+    msgpackEnabled = binary
+    const scope = JSON.stringify(["child", "root", "root", actorMarker.activation_id, 1])
+    const listener = vi.fn(), other = vi.fn()
+    const one = subscribeChildActivity("child", scope, listener)
+    const first = lastSocket()
+    first.open(binary ? "bamboo.v2.msgpack" : "")
+    const ch = "activity.child"
+    const row = { id: replayEpoch, label: "Read", status: "running", duration_ms: null }
+    const event = { type: "child_activity", actor_id: "child", parent_actor_id: "root", root_actor_id: "root",
+      activation_id: actorMarker.activation_id, attempt: 1, truncated: false, calls: [row] }
+    const emit = (ws: MockWebSocket, seq: number, patch = {}) => {
+      const value = { ch, seq, event: { ...event, ...patch } }
+      if (binary) ws.emitBinary(value)
+      else ws.emit(value)
+    }
+    const sent = (ws: MockWebSocket) => binary ? ws.msgpackSent() : ws.parsedSent()
+    for (const invalid of [
+      { actor_id: "other" }, { activation_id: replayEpoch }, { attempt: 2 }, { root_actor_id: "other" },
+      { parent_actor_id: "other" }, { reasoning: "private" }, { calls: [row, row] }, { calls: Array(33).fill(row) },
+      ...[{ label: "private" }, { duration_ms: 1 }, { status: "completed" }, { id: "private" },
+        { status: "ready", duration_ms: 1 }, { arguments: {} }, { result: "private" }].map(patch => ({ calls: [{ ...row, ...patch }] })),
+    ]) emit(first, 1, invalid)
+    expect(listener).not.toHaveBeenCalled()
+    emit(first, 80, { calls: [] }) // in-flight tail before the fresh snapshot
+    emit(first, 1)
+    emit(first, 2, { calls: [] })
+    emit(first, 2)
+    expect(listener).toHaveBeenCalledTimes(2)
+    expect(listener).toHaveBeenLastCalledWith({ calls: [], truncated: false })
+    // Even a full earlier snapshot cannot mask a new subscription's first frame.
+    emit(first, 1)
+    const two = subscribeChildActivity("child", scope, other)
+    expect(sent(first)).toEqual([{ type: "hello" }, { type: "subscribe", ch }])
+    expect(listener).toHaveBeenCalledTimes(3)
+    expect(other).toHaveBeenCalledWith({ calls: [row], truncated: false })
+    const next = reconnectActor(first)
+    expect(listener).toHaveBeenLastCalledWith(null)
+    expect(sent(next)).toEqual([{ type: "hello" }, { type: "subscribe", ch }])
+    emit(next, 1, { calls: [] })
+    expect(listener).toHaveBeenLastCalledWith({ calls: [], truncated: false })
+    const fresh = vi.fn()
+    const three = subscribeChildActivity("child", JSON.stringify(["child", "root", "root", replayEpoch, 2]), fresh)
+    one.close()
+    two.close()
+    emit(next, 2)
+    expect(fresh).not.toHaveBeenCalled()
+    emit(next, 1, { activation_id: replayEpoch, attempt: 2 })
+    expect(fresh).toHaveBeenCalledOnce()
+    three.close()
+    expect(sent(next).filter(frame => frame.type === "unsubscribe")).toEqual([{ type: "unsubscribe", ch }])
+  })
 
   it.each([false, true])("proves retained Actor replay after reconnect without a synthetic gap (msgpack=%s)", (binary) => {
     vi.useFakeTimers()
