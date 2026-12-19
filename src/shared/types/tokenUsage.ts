@@ -208,4 +208,3 @@ export function getUsageColor(usage: TokenUsage): "success" | "warning" | "error
   if (percentage >= 50) return "success";
   return "default";
 }
-

@@ -60,6 +60,13 @@ type Draft = {
   ultra: boolean
 }
 
+export interface AutomationActions {
+  goal(): void
+  loop(): void
+  goalDisabled(): boolean
+  loopDisabled(): boolean
+  loopTitle(): string
+}
 interface Companion {
   base(): string
   busy(): boolean
@@ -79,6 +86,7 @@ export function createConversation(auxiliary = false) {
   function shareList(other: Companion) {
     sibling = other
   }
+  const automation = signal<AutomationActions | null>(null)
   const searchJump = signal<{ session: string; message: string } | null>(null)
   function mirror(other: Companion) {
     if (!auxiliary) companion = other
@@ -1057,6 +1065,7 @@ export function createConversation(auxiliary = false) {
     openProjects,
     projectTab,
     showAutomation,
+    automation,
     palette,
     images,
     skillIds,

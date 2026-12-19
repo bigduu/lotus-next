@@ -205,13 +205,17 @@ export function Composer(props: { chat: Conversation; secondary?: boolean; compa
               onPress={() => void c.images.add()}
             />
           </If>
-          <If when={!mode() && windowSize().width > 500 && !props.secondary}>
+          <If when={!mode() && windowSize().width > 500}>
             <IconButton
               id="tasks"
               label="目标与循环"
               icon="target"
-              disabled={!c.selected() || c.connecting()}
-              onPress={() => c.showAutomation.set(!c.showAutomation())}
+              disabled={!c.automation() || c.connecting()}
+              onPress={() => {
+                const visible = c.panel() === "session" && c.inspectorTab() === "details" && c.showAutomation()
+                c.showAutomation.set(!visible)
+                if (!visible) c.inspect("details")
+              }}
             />
           </If>
           <View class="flex-1" />

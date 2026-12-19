@@ -319,6 +319,24 @@ test("closing and reopening split retains a separate draft and inspector for the
   expect(app.value("id:message-input")).toBe("只在主会话")
 })
 
+test("the inspector can edit or cancel either automation without losing the unsent message", async () => {
+  const network = stub()
+  const bootstrap = network[api + "bootstrap"] as { body: { server: { version?: string } } }
+  bootstrap.body.server.version = "2026.12.14"
+  network[session + "/loop"] = { body: { session_id: "one", loop: null } }
+  const app = await opened(network)
+  await app.type("id:message-input", "Draft for this conversation")
+  await app.press("id:tasks")
+  for (const kind of ["goal", "loop"]) {
+    await app.waitUntil(() => app.enabled("id:inspector-" + kind))
+    await app.press("id:inspector-" + kind)
+    await app.waitFor("id:" + kind + "-text")
+    await app.press("id:cancel")
+  }
+  await app.press("id:close-panel")
+  expect(app.value("id:message-input")).toBe("Draft for this conversation")
+})
+
 test("a goal control cannot create a session or consume a photo draft", async () => {
   const app = await opened({}, [], "")
   await app.type("id:message-input", "/goal off")

@@ -1,3 +1,4 @@
+import { getUsageDenominator, getUsagePercentage } from "../../src/shared/types/tokenUsage"
 import { cleanup, Image, signal, Text, View } from "nsh"
 import { Input } from "nsh/base"
 import type { Conversation } from "./conversation"
@@ -51,20 +52,31 @@ import {
 
 export function Stats(p: { chat: Conversation }) {
   const usage = () => p.chat.info()?.usage
-  const ratio = () => Math.max(0, Math.min(100, Math.round((100 * (usage()?.total ?? 0)) / (usage()?.limit || 1))))
+  const tokens = () => p.chat.info()?.tokenUsage
+  const ratio = () => {
+    const u = tokens()
+    return u ? Math.round(getUsagePercentage(u) * 10) / 10 : 0
+  }
   return (
     <If when={!!usage()}>
-      <View class={tile}>
+      <View class="gap-2 border-t border-border pt-3">
         <View class="flex-row justify-between">
-          <Text class={subtitle}>上下文用量</Text>
-          <Text class={muted}>{usage()?.limit ? ratio() + "%" : ""}</Text>
+          <Text class={subtitle}>当前对话容量</Text>
+          <Text class={muted}>{tokens() && getUsageDenominator(tokens()!) ? "预计已用 " + ratio() + "%" : ""}</Text>
         </View>
         <If when={!!usage()?.limit}>
           <View class="h-1.5 overflow-hidden rounded-full bg-muted">
-            <View class="h-full rounded-full bg-primary" style={{ width: `${ratio()}%` as const }} />
+            <View
+              class="h-full rounded-full bg-primary"
+              style={{ width: `${Math.min(100, Math.max(0, ratio()))}%` as const }}
+            />
           </View>
         </If>
-        <Text class={body}>{String(usage()?.total) + (usage()?.limit ? " / " + usage()?.limit : "") + " tokens"}</Text>
+        <Text class={muted}>
+          {String(tokens()?.contextPressure?.estimatedInputTokens ?? usage()?.total) +
+            (tokens() ? " / " + getUsageDenominator(tokens()!) : "") +
+            " tokens"}
+        </Text>
         <Text class={muted}>
           {"系统 " + usage()?.system + "   ·   摘要 " + usage()?.summary + "   ·   窗口 " + usage()?.window}
         </Text>

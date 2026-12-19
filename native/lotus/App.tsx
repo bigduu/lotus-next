@@ -161,7 +161,7 @@ function Chat(props: {
   const desktop = () => windowSize().width >= 768
   const docked = () => desktop() && !collapsed() && (!split() || windowSize().width >= 1280)
   const canDock = () => windowSize().width - (docked() ? 289 : 0) >= 800
-  const paneWidth = () => Math.min(474, windowSize().width)
+  const paneWidth = () => Math.min(c.inspectorTab() === "details" ? 402 : 474, windowSize().width)
   const closeNav = () => nav.set(false)
   const toggle = () => {
     if (desktop()) collapsed.set(!collapsed())

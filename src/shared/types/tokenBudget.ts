@@ -45,4 +45,3 @@ export function estimateTokens(text: string): number {
   const adjustedTokens = baseTokens * 1.1; // 10% safety margin
   return Math.ceil(adjustedTokens);
 }
-
