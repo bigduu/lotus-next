@@ -75,7 +75,7 @@ export async function history(target: Connection) {
   return parseMessageHistory(target.session, await result.json())
 }
 export async function tasks(target: Connection): Promise<TaskItem[]> {
-  const result = await (await request(sessionURL(target) + "/task")).json()
+  const result = await (await request(target.base + "/api/v1/task/" + encodeURIComponent(target.session))).json()
   if (result.session_id !== target.session || !Array.isArray(result.items)) throw new Error("无法确认会话待办")
   return result.items.map((item: { id: string; description: string; status: string }) => ({
     id: item.id,
@@ -134,6 +134,20 @@ export async function submit(
     failed: receipt.status === "start_failed",
     run: typeof receipt.run_id === "string" ? receipt.run_id : null,
   }
+}
+export async function compact(ref: Connection) {
+  const receipt = await (await request(sessionURL(ref) + "/compact", { method: "POST" }, 330000)).json()
+  if (receipt?.session_id === ref.session) {
+    if (receipt.status === "unchanged") return "当前上下文无需压缩"
+    if (
+      receipt.status === "compacted" &&
+      [receipt.usage_before_percent, receipt.usage_after_percent, receipt.token_usage?.total_tokens].every(
+        (v) => Number.isFinite(v) && v >= 0,
+      )
+    )
+      return "上下文已压缩  ·  " + receipt.usage_before_percent + "% → " + receipt.usage_after_percent + "%"
+  }
+  throw Error("无法确认压缩结果，请查看压缩记录")
 }
 export async function activeRun(target: Connection): Promise<string | null> {
   const result = await (await request(target.base + "/api/v1/runs/active")).json()

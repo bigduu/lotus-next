@@ -40,13 +40,13 @@ export function title(tab: SettingsTab) {
 }
 // Avoid offering web-only operations in the native section descriptions.
 const nativeHints: Partial<Record<SettingsTab, string>> = {
-  plugins: "查看已安装的插件、服务状态和官方版本。",
+  plugins: "安装、更新和移除插件，检查官方组件的状态。",
   jiandu: "查看记忆的范围、类型和状态统计。",
   notifications: "设置本机通知权限、测试通知并选择提醒事件。",
-  schedules: "查看任务和运行记录，重命名、暂停或恢复已有任务。",
-  system: "连接本机 Bamboo 服务，调整上下文、记忆和任务运行参数。",
+  schedules: "创建、编辑和运行定时任务，查看执行记录。",
+  system: "连接本机或远程 Bamboo，调整上下文、记忆和任务运行参数。",
   clusters: "浏览节点和集群，创建空集群或添加一个已有节点建组。",
-  "config-share": "导出选中的配置，或预览粘贴的分享码。预览不会写入配置。",
+  "config-share": "导出、预览或导入分享配置。导入前可检查冲突。",
 }
 export const hintFor = (tab: SettingsTab) => nativeHints[tab] ?? text(`settings_hint_${tab}`)
 export const glyph = (tab: SettingsTab) => sections[tab][1]

@@ -34,7 +34,10 @@ export function withPanel(chat: Conversation) {
   const url = sessionURL(ref)
   async function read<T>(path: string, init?: RequestInit): Promise<T> {
     if (!alive()) throw Error("已离开当前会话")
-    const result = await request(path, init)
+    const result = await request(path, {
+      ...init,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000), ...(init?.signal ? [init.signal] : [])]),
+    })
     if (!alive()) throw Error("已离开当前会话")
     return result.status === 204 ? (undefined as T) : result.json()
   }

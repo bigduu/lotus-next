@@ -3,7 +3,7 @@ import type { JianduSetupReport, NovaAppSetupReport } from "./types";
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const nullableString = (value: unknown) => value === null || typeof value === "string";
-const nonemptyString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+export const nonemptyString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const absoluteHostPath = (value: unknown, os: string): value is string =>
   nonemptyString(value) && !value.includes("\0") && !value.includes("\r") && !value.includes("\n") &&
   (os === "windows" ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+)/.test(value) : value.startsWith("/"));

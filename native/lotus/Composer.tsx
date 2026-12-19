@@ -81,7 +81,7 @@ function Permission(props: { chat: Conversation; locked: boolean }) {
   )
 }
 
-export function Composer(props: { chat: Conversation }) {
+export function Composer(props: { chat: Conversation; secondary?: boolean }) {
   const c = props.chat,
     history = signal(false)
   const completion = createDraftCompletion(c)
@@ -174,7 +174,7 @@ export function Composer(props: { chat: Conversation }) {
             disabled={!c.base() || c.connecting() || c.busy() || c.images.loading()}
             onPress={() => void c.images.add()}
           />
-          <If when={windowSize().width > 500}>
+          <If when={windowSize().width > 500 && !props.secondary}>
             <IconButton id="tasks" label="会话待办" icon="target" onPress={() => c.openPanel("session")} />
           </If>
           <View class="flex-1" />

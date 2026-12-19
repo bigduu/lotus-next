@@ -3,6 +3,7 @@ import { Scroll, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import { Icon, IconButton } from "./Icons"
 import type { Conversation } from "./conversation"
+import { projectClient } from "./ProjectService"
 import { SessionRow } from "./SessionMenu"
 
 export function Navigation(props: { chat: Conversation; close: () => void; collapse: () => void }) {
@@ -10,6 +11,24 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
     query = signal(""),
     pinned = signal(false),
     expanded = signal(true)
+  async function supervisor() {
+    if (!c.owner() || c.busy() || c.connecting()) return
+    const base = c.base()
+    c.busy.set(true)
+    try {
+      const id = await projectClient(base, () => c.base() === base).manager()
+      if (base === c.base()) {
+        props.close()
+        c.busy.set(false)
+        c.select(id)
+        void c.refreshList()
+      }
+    } catch {
+      c.notice.set("无法打开 Supervisor 会话，请刷新后重试")
+    } finally {
+      c.busy.set(false)
+    }
+  }
   const sessions = () =>
     c
       .list()
@@ -37,19 +56,17 @@ export function Navigation(props: { chat: Conversation; close: () => void; colla
       </View>
       <View class="gap-2 px-3">
         <View
-          testID="details"
+          testID="supervisor"
           role="button"
           focusable
           accessible
-          accessibilityLabel="会话详情"
+          accessibilityLabel="Supervisor"
+          disabled={!c.owner() || c.busy() || c.connecting()}
           class="h-8 flex-row items-center gap-2 rounded-lg px-3 hover:bg-accent"
-          onPress={() => {
-            props.close()
-            c.openPanel("session")
-          }}
+          onPress={() => void supervisor()}
         >
           <Icon name="target" />
-          <Text class="flex-1 text-sm text-foreground">会话详情</Text>
+          <Text class="flex-1 text-sm text-foreground">Supervisor</Text>
           <Icon name="more" />
         </View>
         <View

@@ -5,7 +5,7 @@
  * parsed defensively (never trust the raw JSON shape), mirroring the
  * normalize* pattern in mcp/McpService.ts.
  */
-import { isRecord, parseJianduSetup, parseNovaAppSetup } from "./setupValidation";
+import { isRecord, nonemptyString, parseJianduSetup, parseNovaAppSetup } from "./setupValidation";
 export { parseJianduSetup, parseNovaAppSetup } from "./setupValidation";
 import { isRegistryName } from "./npmSource";
 import { apiClient, isApiError } from "../api";

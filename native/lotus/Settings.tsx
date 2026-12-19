@@ -428,6 +428,8 @@ export function Settings(props: { chat: Conversation; initial: SettingsTab }) {
                   </If>
                   <If when={runtime.includes(current())}>
                     <RuntimeSettings
+                      onSaved={c.reloadSettings}
+                      onWriting={writing.set}
                       supportsStateFirst={c.supportsStateFirst()}
                       tab={current()}
                       base={c.base()}

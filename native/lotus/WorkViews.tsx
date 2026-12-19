@@ -18,6 +18,7 @@ interface ActorSubtreeSnapshot {
   }[]
 }
 interface Orchestration {
+  session_id: string
   process_v1?: { steps: { id: string; status: string; phase: string; criteria: number; evidence: number }[] }
 }
 import type { WorkspaceFileEntry } from "../../src/services/workspace/types"
@@ -103,7 +104,9 @@ export function Actors(p: { chat: Conversation }) {
   const process = () =>
     io.run(async () => {
       const result = await io.read<Orchestration>(io.url + "/orchestration")
-      requireRecord(!!result && (!result.process_v1 || Array.isArray(result.process_v1.steps)))
+      requireRecord(
+        result?.session_id === io.ref.session && (!result.process_v1 || Array.isArray(result.process_v1.steps)),
+      )
       plan.set(result)
     })
   void load()
@@ -303,7 +306,7 @@ export function SideChat(p: { chat: Conversation }) {
   const io = withPanel(p.chat),
     endpoint = io.url + "/side-chat"
   const source = signal<SideChatSource | null>(null),
-    question = signal(""),
+    question = p.chat.sideQuestion,
     quote = signal("")
   const turns = () => source()?.side_chat?.turns ?? []
   const last = () => turns().at(-1)

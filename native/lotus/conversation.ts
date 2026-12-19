@@ -26,6 +26,7 @@ import {
 } from "./BambooSession"
 import * as api from "./BambooChat"
 
+export type InspectorTab = "details" | "files" | "actors" | "side" | "browser" | "workflows" | "review"
 type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
@@ -38,6 +39,7 @@ type Draft = {
   text: string
   images?: Attachment[]
   skillIds?: string[]
+  sideQuestion?: string
   prompt?: string
   signature?: string
   id?: string
@@ -56,6 +58,8 @@ export function createConversation(auxiliary = false) {
     features = signal<string[]>([])
   const owner = signal(false),
     capabilities = signal<string[]>([])
+  const sideQuestion = signal(""),
+    command = signal<{ id: number; text: string } | null>(null)
   const skillIds = signal<string[]>([]),
     prompt = signal("")
   const list = signal<api.SessionItem[]>([]),
@@ -70,6 +74,7 @@ export function createConversation(auxiliary = false) {
     draftEffort = signal<OrdinaryEffort>("auto")
   const draftPermission = signal<PermissionMode>("default")
   const permission = () => (selected() ? (info()?.permission ?? null) : draftPermission())
+  const inspectorTab = signal<InspectorTab>("details")
   const draftUltra = signal(false),
     appearance = signal<Appearance>("system"),
     panel = signal<"settings" | "connection" | "session" | "projects" | "discussions" | null>(null)
@@ -126,6 +131,7 @@ export function createConversation(auxiliary = false) {
       text: draft(),
       images: images.items(),
       skillIds: skillIds(),
+      sideQuestion: sideQuestion(),
       prompt: prompt(),
       pickedModel,
       pickedPermission,
@@ -219,9 +225,14 @@ export function createConversation(auxiliary = false) {
       if (valid(g) && seq === taskRead) taskLoading.set(false)
     }
   }
+  function inspect(tab: InspectorTab = "details") {
+    inspectorTab.set(tab)
+    panel.set("session")
+    if (tab === "details") void refreshTasks()
+  }
   function openPanel(value: "settings" | "session") {
     panel.set(panel() === value ? null : value)
-    if (panel() === "session") void refreshTasks()
+    if (panel() === "session") inspect()
   }
   function refreshCurrent() {
     if (selected() && !destroyed) {
@@ -238,6 +249,8 @@ export function createConversation(auxiliary = false) {
       projectId.set(sid ? "" : project)
       workspacePath.set(sid ? "" : path)
       const saved = drafts.get(draftKey(sid))
+      command.set(null)
+      sideQuestion.set(saved?.sideQuestion ?? "")
       images.replace(saved?.images ?? [])
       skillIds.set(saved?.skillIds ?? [])
       prompt.set(saved?.prompt ?? "")
@@ -354,7 +367,7 @@ export function createConversation(auxiliary = false) {
   }
   function disconnect() {
     if (busy() || connecting()) return
-    signOut(base())
+    if (!auxiliary) signOut(base())
     serviceGeneration++
     ++defaultsRead
     drafts.clear()
@@ -477,6 +490,27 @@ export function createConversation(auxiliary = false) {
       if (sameService(service) && seq === defaultsRead) notice.set("无法刷新模型目录，请重新连接 Bamboo")
     }
   }
+  async function reloadSettings() {
+    const origin = base(),
+      revision = serviceGeneration
+    if (!origin) return
+    if (!(await checkOwner(origin))) {
+      if (sameService(revision)) {
+        owner.set(false)
+        applyPermissionDefault("default")
+      }
+      throw Error("无法确认设置权限，请重新连接")
+    }
+    const [defaults, profile] = await Promise.all([
+      api.defaults(origin).catch(() => null),
+      loadSnapshot(origin).catch(() => null),
+    ])
+    if (!sameService(revision)) return
+    applyPermissionDefault(defaults?.permission ?? "default")
+    if (profile) await refreshDefaults(profile)
+    if (!defaults || !profile) throw Error("已更新配置，无法刷新全部默认值，请重新连接")
+    refreshCurrent()
+  }
   const canSend = () =>
     Boolean(
       base() &&
@@ -489,6 +523,67 @@ export function createConversation(auxiliary = false) {
     )
   async function send() {
     if (busy() || connecting() || running()) return
+    const input = draft().trim()
+    if (
+      base() &&
+      /^\/(compact$|workflow$|side(?:\s|$)|loop(?:\s|$)|goal(?:\s|$))/i.test(input) &&
+      (selected() || !/^\/goal\s+\S/i.test(input))
+    ) {
+      if (!selected()) {
+        notice.set("请先打开一个会话")
+        return
+      }
+      if (images.loading() || images.items().length || skillIds().length || prompt()) {
+        notice.set("运行命令前请移除图片、技能或提示词")
+        return
+      }
+      if (/^\/(loop|goal)(?:\s|$)/i.test(input)) {
+        if (selected() === "bamboo-default-supervisor") {
+          notice.set("请在普通会话中使用目标和循环")
+          return
+        }
+        command.set({ id: Date.now(), text: draft() })
+        return
+      }
+      if (/^\/workflow$/i.test(input)) {
+        draft.set("")
+        inspect("workflows")
+        return
+      }
+      if (/^\/side(?:\s|$)/i.test(input)) {
+        if (!features().includes("session_side_chat")) {
+          notice.set("此服务不支持侧聊")
+          return
+        }
+        const question = input.slice(5).trim()
+        if (question) sideQuestion.set(question)
+        draft.set("")
+        inspect("side")
+        return
+      }
+      if (input.toLowerCase() === "/compact") {
+        if (!info()?.editable) {
+          notice.set("等待会话空闲后重试")
+          return
+        }
+        busy.set(true)
+        const sid = selected(),
+          g = generation
+        try {
+          const result = await api.compact(target())
+          if (valid(g) && sid === selected()) {
+            notice.set(result)
+            draft.set("")
+            refreshCurrent()
+          }
+        } catch (error) {
+          if (valid(g)) notice.set(messageOf(error))
+        } finally {
+          busy.set(false)
+        }
+        return
+      }
+    }
     if (!canSend()) return
     const text = draft(),
       oldSid = selected(),
@@ -691,6 +786,9 @@ export function createConversation(auxiliary = false) {
   return {
     preferences,
     refreshCurrent,
+    reloadSettings,
+    sideQuestion,
+    command,
     owner,
     capabilities,
     features,
@@ -743,6 +841,8 @@ export function createConversation(auxiliary = false) {
     chooseEffort,
     theme,
     openPanel,
+    inspect,
+    inspectorTab,
     refreshDefaults,
     applyPermissionDefault,
     refreshTasks,
