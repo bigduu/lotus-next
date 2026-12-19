@@ -191,3 +191,7 @@ export const labels = signal<KitLabels>(translations["zh-CN"])
 export function setKitLabels(next: Partial<KitLabels> = {}, locale: KitLocale = "zh-CN") {
   labels.set({ ...translations[locale], ...next })
 }
+
+export function getKitLabels(): Readonly<KitLabels> {
+  return labels()
+}

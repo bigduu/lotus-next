@@ -1,4 +1,4 @@
-import { labels } from "../lotus-kit/labels"
+import { getKitLabels as labels } from "../lotus-kit"
 import { mount, signal, Text, Scroll, View } from "nsh"
 import { installTheme } from "../lotus-theme"
 import { InspectorTools } from "./InspectorTools"

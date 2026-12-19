@@ -12,7 +12,7 @@ export { DialogFrame, Modal, type DialogFrameProps, type ModalProps } from "./Di
 export { Markdown, type MarkdownProps } from "./Markdown"
 export { PaneHeading, type PaneHeadingProps } from "./PaneHeading"
 export { focusRing, typography } from "./tokens"
-export { setKitLabels, type KitLabels, type KitLocale } from "./labels"
+export { getKitLabels, setKitLabels, type KitLabels, type KitLocale } from "./labels"
 export {
   Card,
   SettingRow,

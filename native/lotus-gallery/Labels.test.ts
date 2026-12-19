@@ -1,5 +1,5 @@
 import { test, expect } from "nsh/test"
-import { labels, setKitLabels, type KitLocale } from "../lotus-kit/labels"
+import { getKitLabels as labels, setKitLabels, type KitLocale } from "../lotus-kit"
 
 const cases: [KitLocale, string, string, string][] = [
   ["en-US", "Next page", "Side by side", "Fit width"],
