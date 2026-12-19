@@ -7,7 +7,8 @@ import type {
   WorkflowRunSnapshot,
   WorkflowStepStatus,
 } from "../../src/services/workflow/runProtocol"
-import { text } from "./preferences"
+import { localize, text } from "./preferences"
+import { panelMessage } from "./WorkbenchLabels"
 import { safeId, type withPanel } from "./WorkbenchParts"
 
 export const statusLabel = (status: WorkflowStepStatus) => text(`workflow_run_status_${status}`)
@@ -23,7 +24,7 @@ export function createWorkflowHistory(
   const sid = io.ref.session
   const runs = signal<WorkflowRunSnapshot[]>([]),
     selected = signal(initialRunId)
-  const warning = signal(""),
+  const warning = panelMessage(),
     phases = signal<WorkflowRunEvent[]>([])
   let cursor = 0
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -71,7 +72,9 @@ export function createWorkflowHistory(
       cursor = tail.value[tail.value.length - 1].sequence
       phases.set([...phases(), ...tail.value.filter((event) => event.phase)].slice(-4))
     }
-    warning.set(detail.status === "rejected" || tail.status === "rejected" ? text("workflow_run_unavailable") : "")
+    warning.set(
+      detail.status === "rejected" || tail.status === "rejected" ? () => text("workflow_run_unavailable") : "",
+    )
   }
   async function refresh() {
     try {
@@ -92,13 +95,13 @@ export function createWorkflowHistory(
         // Do not silently switch a selected run to a different task.
         cursor = 0
         phases.set([])
-        warning.set(text("workflow_run_not_found"))
+        warning.set(() => text("workflow_run_not_found"))
         return
       }
       select(id)
       await follow(id)
     } catch {
-      if (io.alive()) warning.set(text("workflow_run_unavailable"))
+      if (io.alive()) warning.set(() => text("workflow_run_unavailable"))
     } finally {
       schedule()
     }
@@ -126,7 +129,7 @@ export function WorkflowHistory(props: {
       metric(text("workflow_run_steps"), u.steps, b.max_steps),
       metric(text("workflow_run_retries"), u.retries, b.max_retries),
       metric(text("workflow_run_agents"), u.agents, b.max_agents),
-      text("workflow_run_time_budget") + "  " + b.wall_time_ms / 1000 + "s",
+      text("workflow_run_time_budget") + "  " + b.wall_time_ms / 1000 + localize("s", "s", " 秒", " 秒", " s", " सेकंड"),
       metric(text("workflow_run_tokens"), u.tokens, b.max_tokens),
       u.cost_micros === null
         ? text("workflow_run_cost_unmetered")

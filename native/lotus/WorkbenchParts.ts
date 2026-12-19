@@ -1,14 +1,21 @@
+import { panelMessage } from "./WorkbenchLabels"
 import { localize as l } from "./preferences"
 import { cleanup, signal } from "nsh"
 import { request, sessionURL, type Connection } from "./BambooSession"
 import type { Conversation } from "./conversation"
+
+export class PanelError extends Error {
+  constructor(readonly translate: () => string) {
+    super(translate())
+  }
+}
 
 export function jsonBody(value: unknown, method = "POST"): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(value) }
 }
 export function safeId(value: string) {
   if (!value || value === "." || value === ".." || Array.from(value).some((c) => c.charCodeAt(0) < 32))
-    throw Error(
+    throw new PanelError(() =>
       l(
         "无效的标识符",
         "Invalid identifier",
@@ -22,7 +29,7 @@ export function safeId(value: string) {
 }
 export function requireRecord(condition: unknown): asserts condition {
   if (!condition)
-    throw Error(
+    throw new PanelError(() =>
       l(
         "无法确认 Bamboo 返回的数据，请刷新",
         "Unable to verify the response from Bamboo. Refresh and try again.",
@@ -39,7 +46,7 @@ export function withPanel(chat: Conversation) {
   const alive = () => !disposed && chat.base() === ref.base && chat.selected() === ref.session
   let disposed = false
   const controller = new AbortController()
-  const error = signal(""),
+  const error = panelMessage(),
     pending = signal(false)
   cleanup(() => {
     disposed = true
@@ -49,7 +56,7 @@ export function withPanel(chat: Conversation) {
   const url = sessionURL(ref)
   function ensureActive() {
     if (!alive())
-      throw Error(
+      throw new PanelError(() =>
         l(
           "已离开当前会话",
           "You left this session.",
@@ -86,16 +93,19 @@ export function withPanel(chat: Conversation) {
     } catch (e) {
       if (alive())
         error.set(
-          e instanceof Error
-            ? e.message
-            : l(
-                "无法读取服务信息",
-                "Cannot read service information.",
-                "無法讀取服務資訊",
-                "サービス情報を取得できません。",
-                "Informations sur le service indisponibles.",
-                "सेवा की जानकारी उपलब्ध नहीं है।",
-              ),
+          e instanceof PanelError
+            ? e.translate
+            : e instanceof Error
+              ? e.message
+              : () =>
+                  l(
+                    "无法读取服务信息",
+                    "Cannot read service information.",
+                    "無法讀取服務資訊",
+                    "サービス情報を取得できません。",
+                    "Informations sur le service indisponibles.",
+                    "सेवा की जानकारी उपलब्ध नहीं है।",
+                  ),
         )
     } finally {
       if (alive()) pending.set(false)

@@ -7,6 +7,7 @@ import {
   type CompactionHistory,
   type HistoryChange,
 } from "../../src/services/chat/compactionProtocol"
+import { localize as l } from "./preferences"
 import { sendRequest } from "./Transport"
 import { checkOwner } from "./settingsCatalog"
 import { ensure, safeId } from "./ProjectService"
@@ -89,12 +90,54 @@ export function recoveryOptions(status: SessionCompactionStatus | null): Recover
   } else if (active.can_watch_recovery === true) choices.push("watch")
   return choices
 }
-export function inspectorError(e: unknown, write = false) {
-  const code = e instanceof Error ? e.message : ""
-  if (code === "conflict") return "当前状态已变更，请刷新后再操作。"
-  if (code === "denied") return "此连接无权访问，请重新连接。"
-  if (code === "unavailable") return "当前会话或 Bamboo 版本不支持此功能。"
-  return write ? "未确认操作结果，请刷新核对。" : "读取失败，请检查连接后刷新。"
+export function inspectorError(error: unknown, write = false) {
+  switch (error instanceof Error ? error.message : "") {
+    case "conflict":
+      return l(
+        "当前状态已变更，请刷新后再操作。",
+        "State changed. Refresh before continuing.",
+        "目前狀態已變更，請重新整理後再操作。",
+        "状態が変わりました。更新してから操作してください。",
+        "L’état a changé. Actualisez avant de poursuivre.",
+        "स्थिति बदल गई है। आगे बढ़ने से पहले रीफ़्रेश करें।",
+      )
+    case "denied":
+      return l(
+        "此连接无权访问，请重新连接。",
+        "Access denied. Reconnect to continue.",
+        "此連線無存取權，請重新連線。",
+        "アクセスできません。再接続してください。",
+        "Accès refusé. Reconnectez-vous.",
+        "ऐक्सेस नहीं है। फिर से कनेक्ट करें।",
+      )
+    case "unavailable":
+      return l(
+        "当前会话或 Bamboo 版本不支持此功能。",
+        "This session or Bamboo version does not support this feature.",
+        "目前工作階段或 Bamboo 版本不支援此功能。",
+        "このセッションまたは Bamboo のバージョンでは利用できません。",
+        "Fonction indisponible pour cette session ou cette version de Bamboo.",
+        "यह सत्र या Bamboo संस्करण इस सुविधा का समर्थन नहीं करता।",
+      )
+    default:
+      return write
+        ? l(
+            "未确认操作结果，请刷新核对。",
+            "Result unconfirmed. Refresh to verify.",
+            "結果未確認，請重新整理核對。",
+            "結果を確認できません。更新して確認してください。",
+            "Résultat non confirmé. Actualisez pour vérifier.",
+            "परिणाम की पुष्टि नहीं हुई। रीफ़्रेश करके जाँचें।",
+          )
+        : l(
+            "读取失败，请检查连接后刷新。",
+            "Could not load. Check your connection and refresh.",
+            "讀取失敗，請檢查連線後重新整理。",
+            "読み込めません。接続を確認して更新してください。",
+            "Échec du chargement. Vérifiez la connexion et actualisez.",
+            "लोड नहीं हुआ। कनेक्शन जाँचें और रीफ़्रेश करें।",
+          )
+  }
 }
 const running = new Set<string>()
 export function inspectorService(chat: InspectorHost, alive: () => boolean) {

@@ -11,7 +11,7 @@ import {
   messageTranscriptToUi,
   parseMessageHistory,
 } from "./messageProjection"
-import { withPanel, safeId } from "./WorkbenchParts"
+import { PanelError, withPanel, safeId } from "./WorkbenchParts"
 import { localize as l, text as tr } from "./preferences"
 
 /** Mounted only for a child in the current Root's validated actor tree. */
@@ -20,7 +20,7 @@ export function ChildTranscript(p: { chat: Conversation; id: string; title: stri
     session = p.id
   const state = signal(emptyMessageTranscript()),
     truncated = signal(false),
-    status = signal("")
+    reconnecting = signal(false)
   const rows = computed(() => messageTranscriptToUi(state()))
   let again = false,
     disposed = false
@@ -39,7 +39,21 @@ export function ChildTranscript(p: { chat: Conversation; id: string; title: stri
           cache: "no-store",
         })
         if (!alive()) return
-        const page = parseMessageHistory(session, raw)
+        let page: ReturnType<typeof parseMessageHistory>
+        try {
+          page = parseMessageHistory(session, raw)
+        } catch {
+          throw new PanelError(() =>
+            l(
+              "无法核对会话历史",
+              "Could not verify session history.",
+              "無法核對會話記錄",
+              "セッション履歴を確認できません。",
+              "Impossible de vérifier l’historique de la session.",
+              "सत्र के इतिहास की पुष्टि नहीं हुई।",
+            ),
+          )
+        }
         state.update((s) => applyMessageHistory(s, page, rev))
         truncated.set(page.truncated)
         if (state().needsReconcile) again = true
@@ -61,7 +75,7 @@ export function ChildTranscript(p: { chat: Conversation; id: string; title: stri
         }
       },
       status: (_ready, notice) => {
-        if (alive()) status.set(notice)
+        if (alive()) reconnecting.set(!!notice)
       },
       resync: () => void reload(),
     },
@@ -78,7 +92,7 @@ export function ChildTranscript(p: { chat: Conversation; id: string; title: stri
         label={p.title}
         refresh={() => void reload()}
         pending={io.pending()}
-        error={io.error() || status()}
+        error={io.error() || (reconnecting() ? tr("connection_lost_reconnecting_7ea3f97f") : "")}
       />
       <If when={truncated()}>
         <Text class={typography.muted}>

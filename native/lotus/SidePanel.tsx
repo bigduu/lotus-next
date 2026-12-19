@@ -7,6 +7,7 @@ import { Stats, Files, SideChat, Actors } from "./WorkViews"
 import { WorkflowPanel } from "./WorkflowPanel"
 import { BrowserPanel } from "./BrowserPanel"
 import { ChangeReview } from "./ChangeReview"
+import { taskStatus } from "./WorkbenchLabels"
 import { TaskGraph } from "./TaskGraph"
 import { ProjectWorkbench } from "./ProjectWorkbench"
 const panes = (): { value: InspectorTab; label: string }[] => [
@@ -194,7 +195,7 @@ export function SidePanel(props: { chat: Conversation; width: number }) {
                       {(item) => (
                         <View class="gap-1">
                           <Text class="text-sm text-foreground">{item().description}</Text>
-                          <Text class="text-xs text-muted-foreground">{item().status}</Text>
+                          <Text class="text-xs text-muted-foreground">{taskStatus(item().status)}</Text>
                         </View>
                       )}
                     </Each>

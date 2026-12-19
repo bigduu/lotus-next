@@ -3,6 +3,7 @@ import { Text, View, signal, computed, cleanup, untracked } from "nsh"
 import { summaryDiff } from "../../src/solid/workbench/inspector/summaryDiff"
 import type { CompactionHistory } from "../../src/services/chat/compactionProtocol"
 import { localize as l, text } from "./preferences"
+import { panelMessage, workbenchTime as format, tokenUnit } from "./WorkbenchLabels"
 import { inspectorError, type HistoryAction, type InspectorClient, type InspectorHost } from "./InspectorService"
 
 const muted = "text-xs text-muted-foreground",
@@ -30,57 +31,6 @@ export const shortStrategy = {
     l("检索窗口", "Retrieval window", "檢索視窗", "検索ウィンドウ", "Fenêtre de recherche", "खोज विंडो"),
   state_first: () => l("状态优先", "State first", "狀態優先", "状態優先", "État prioritaire", "पहले स्थिति"),
 }
-export function inspectorMessage(error: unknown, write = false) {
-  const original = inspectorError(error, write)
-  switch (error instanceof Error ? error.message : "") {
-    case "conflict":
-      return l(
-        original,
-        "State changed. Refresh before continuing.",
-        "目前狀態已變更，請重新整理後再操作。",
-        "状態が変わりました。更新してから操作してください。",
-        "L’état a changé. Actualisez avant de poursuivre.",
-        "स्थिति बदल गई है। आगे बढ़ने से पहले रीफ़्रेश करें।",
-      )
-    case "denied":
-      return l(
-        original,
-        "Access denied. Reconnect to continue.",
-        "此連線無存取權，請重新連線。",
-        "アクセスできません。再接続してください。",
-        "Accès refusé. Reconnectez-vous.",
-        "ऐक्सेस नहीं है। फिर से कनेक्ट करें।",
-      )
-    case "unavailable":
-      return l(
-        original,
-        "This session or Bamboo version does not support this feature.",
-        "目前工作階段或 Bamboo 版本不支援此功能。",
-        "このセッションまたは Bamboo のバージョンでは利用できません。",
-        "Fonction indisponible pour cette session ou cette version de Bamboo.",
-        "यह सत्र या Bamboo संस्करण इस सुविधा का समर्थन नहीं करता।",
-      )
-    default:
-      return write
-        ? l(
-            original,
-            "Result unconfirmed. Refresh to verify.",
-            "結果未確認，請重新整理核對。",
-            "結果を確認できません。更新して確認してください。",
-            "Résultat non confirmé. Actualisez pour vérifier.",
-            "परिणाम की पुष्टि नहीं हुई। रीफ़्रेश करके जाँचें।",
-          )
-        : l(
-            original,
-            "Could not load. Check your connection and refresh.",
-            "讀取失敗，請檢查連線後重新整理。",
-            "読み込めません。接続を確認して更新してください。",
-            "Échec du chargement. Vérifiez la connexion et actualisez.",
-            "लोड नहीं हुआ। कनेक्शन जाँचें और रीफ़्रेश करें।",
-          )
-  }
-}
-const format = (s: string) => new Date(s).toLocaleString()
 export function InspectorSummary(props: { chat: InspectorHost; api: InspectorClient }) {
   const c = props.chat,
     api = props.api
@@ -88,8 +38,8 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
     revision = () => history()?.revision
   const pending = signal<HistoryAction | null>(null),
     busy = signal(false),
-    error = signal(""),
-    notice = signal(""),
+    error = panelMessage(),
+    notice = panelMessage(),
     draft = signal("")
   const section = signal("current"),
     version = signal(""),
@@ -169,7 +119,7 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
     } catch (e) {
       if (current()) {
         history.set(null)
-        error.set(inspectorMessage(e))
+        error.set(() => inspectorError(e))
       }
     } finally {
       if (live) busy.set(false)
@@ -183,7 +133,7 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
     try {
       if (!(await api.reviewRunning(r.attempt)) && current() && stamp === seq) await load()
     } catch {
-      if (current() && stamp === seq) error.set(text("model_review_unknown"))
+      if (current() && stamp === seq) error.set(() => text("model_review_unknown"))
     } finally {
       polling = false
     }
@@ -282,7 +232,7 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
       if (!current()) return
       adopt(next)
       if (!reviewing)
-        notice.set(
+        notice.set(() =>
           next.revision !== observed.revision
             ? text("summary_history_changed")
             : l(
@@ -296,7 +246,7 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
         )
     } catch (e) {
       if (current()) {
-        error.set(inspectorMessage(e, true))
+        error.set(() => inspectorError(e, true))
         if (!editing) pending.set(null)
         if (e instanceof Error && e.message === "denied") {
           history.set(null)
@@ -379,7 +329,9 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
             <Text class={muted}>
               {(profile()?.info ? "v" + profile()!.info!.number + " · " : "") +
                 profile()?.tokens +
-                " tokens · " +
+                " " +
+                tokenUnit() +
+                " · " +
                 format(profile()!.updated_at)}
             </Text>
             <Text testID="summary-current" class={body}>
@@ -567,7 +519,9 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
                 event()?.source_tokens +
                 " → " +
                 event()?.summary_tokens +
-                " tokens · " +
+                " " +
+                tokenUnit() +
+                " · " +
                 event()?.latency_ms +
                 " ms"}
             </Text>
@@ -595,7 +549,8 @@ export function InspectorSummary(props: { chat: InspectorHost; api: InspectorCli
                       : l("新生成", "New", "新產生", "新規生成", "Nouveau", "नया")) +
                       " · " +
                       part().tokens +
-                      " tokens"}
+                      " " +
+                      tokenUnit()}
                   </Text>
                   <Text class={muted}>{part().first + " → " + part().last}</Text>
                   <If when={!!event()?.first && history()?.events[0]?.id === eventId() && cap()?.rebuild}>

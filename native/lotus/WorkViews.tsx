@@ -1,4 +1,5 @@
 import { PDFViewer, ImageViewer } from "../lotus-kit"
+import { actorLabel, sideChatStatus, taskStatus, tokenUnit } from "./WorkbenchLabels"
 import { ChildTranscript } from "./ChildTranscript"
 import { localize as l, text as tr } from "./preferences"
 import { Button, Card, IconButton, PaneHeading, SelectField, TextField, typography } from "../lotus-kit"
@@ -37,7 +38,7 @@ interface SideChatSource {
 }
 import { saveFile } from "./nativeExport"
 import { request } from "./BambooSession"
-import { withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
+import { PanelError, withPanel, jsonBody, safeId, requireRecord } from "./WorkbenchParts"
 
 export function Stats(p: { chat: Conversation }) {
   const usage = () => p.chat.info()?.usage
@@ -52,7 +53,9 @@ export function Stats(p: { chat: Conversation }) {
         <View class="flex-row justify-between">
           <Text class={typography.subtitle}>{tr("usage_window")}</Text>
           <Text class={typography.muted}>
-            {tokens() && getUsageDenominator(tokens()!) ? l("预计已用 ", "Estimated usage ") + ratio() + "%" : ""}
+            {tokens() && getUsageDenominator(tokens()!)
+              ? tr("usage_estimate").replace("{{percent}}", ratio() + "%")
+              : ""}
           </Text>
         </View>
         <If when={!!usage()?.limit}>
@@ -66,18 +69,30 @@ export function Stats(p: { chat: Conversation }) {
         <Text class={typography.muted}>
           {String(tokens()?.contextPressure?.estimatedInputTokens ?? usage()?.total) +
             (tokens() ? " / " + getUsageDenominator(tokens()!) : "") +
-            " tokens"}
+            " " +
+            tokenUnit()}
         </Text>
         <Text class={typography.muted}>
-          {l("系统 ", "System ") +
+          {l("系统", "System", "系統", "システム", "Système", "सिस्टम") +
+            " " +
             usage()?.system +
-            l("   ·   摘要 ", "   ·   Summary ") +
+            "   ·   " +
+            l("摘要", "Summary", "摘要", "要約", "Résumé", "सारांश") +
+            " " +
             usage()?.summary +
-            l("   ·   窗口 ", "   ·   Window ") +
+            "   ·   " +
+            l("窗口", "Window", "視窗", "ウィンドウ", "Fenêtre", "विंडो") +
+            " " +
             usage()?.window}
         </Text>
         <Text class={typography.muted}>
-          {l("推理 ", "Reasoning ") + usage()?.thinking + l("   ·   缓存读取 ", "   ·   Cache read ") + usage()?.cached}
+          {l("推理", "Reasoning", "推理", "推論", "Raisonnement", "तर्क") +
+            " " +
+            usage()?.thinking +
+            "   ·   " +
+            tr("cache_diag_read") +
+            " " +
+            usage()?.cached}
         </Text>
       </View>
     </If>
@@ -146,10 +161,10 @@ export function Actors(p: { chat: Conversation }) {
             <Text class={typography.muted}>
               {[
                 n().role === "root" ? tr("org_root") : tr("org_child"),
-                n().logical_state,
-                n().placement_class,
-                n().activation?.status,
-                n().local_task?.state,
+                actorLabel(n().logical_state),
+                actorLabel(n().placement_class),
+                actorLabel(n().activation?.status),
+                actorLabel(n().local_task?.state),
               ]
                 .filter(Boolean)
                 .join("  ·  ")}
@@ -183,20 +198,42 @@ export function Actors(p: { chat: Conversation }) {
       <Button
         compact
         id="process-plan"
-        label={l("查看编排进度", "View orchestration progress")}
+        label={l(
+          "查看编排进度",
+          "View orchestration progress",
+          "檢視編排進度",
+          "実行計画の進捗を表示",
+          "Voir la progression de l’orchestration",
+          "ऑर्केस्ट्रेशन की प्रगति देखें",
+        )}
         disabled={io.pending()}
         onPress={process}
       />
       <If when={!!plan() && !plan()?.process_v1?.steps.length}>
-        <Text class={typography.muted}>{l("暂无流程计划", "No process plan")}</Text>
+        <Text class={typography.muted}>
+          {l(
+            "暂无流程计划",
+            "No process plan",
+            "暫無流程計畫",
+            "実行計画はありません",
+            "Aucun plan d’exécution",
+            "अभी कोई प्रक्रिया योजना नहीं है",
+          )}
+        </Text>
       </If>
       <Each of={plan()?.process_v1?.steps ?? []} key={(s) => s.id}>
         {(s) => (
           <Card variant="panel">
-            <Text class={typography.subtitle}>{s().id + "   ·   " + s().status}</Text>
-            <Text class={typography.body}>{s().phase}</Text>
+            <Text class={typography.subtitle}>{s().id + "   ·   " + taskStatus(s().status)}</Text>
+            <Text class={typography.body}>{actorLabel(s().phase)}</Text>
             <Text class={typography.muted}>
-              {l("条件 ", "Criteria ") + s().criteria + l("   ·   证据 ", "   ·   Evidence ") + s().evidence}
+              {l("条件", "Criteria", "條件", "条件", "Critères", "शर्तें") +
+                " " +
+                s().criteria +
+                "   ·   " +
+                l("证据", "Evidence", "證據", "証拠", "Preuves", "प्रमाण") +
+                " " +
+                s().evidence}
             </Text>
           </Card>
         )}
@@ -222,7 +259,16 @@ export function Files(p: { chat: Conversation }) {
   const load = () =>
     io.run(async () => {
       if (!workspace() || !p.chat.owner())
-        throw Error(l("请先选择有工作目录的会话，并确认访问权限", "Select a session with an accessible workspace."))
+        throw new PanelError(() =>
+          l(
+            "请先选择有工作目录的会话，并确认访问权限",
+            "Select a session with an accessible workspace.",
+            "請選擇設有工作目錄的會話，並確認存取權限。",
+            "作業ディレクトリがあるセッションを選び、アクセス権を確認してください。",
+            "Choisissez une session avec un répertoire de travail accessible.",
+            "कार्य निर्देशिका वाला सत्र चुनें और उसकी ऐक्सेस जाँचें।",
+          ),
+        )
       const rows = await io.read<WorkspaceFileEntry[]>(
         io.root + "workspace/files",
         jsonBody({ path: workspace(), max_depth: 3, max_entries: 500, include_hidden: false }),
@@ -246,7 +292,16 @@ export function Files(p: { chat: Conversation }) {
         !p.chat.owner() ||
         !p.chat.capabilities().includes("sessions.file_preview.v1")
       )
-        throw Error(l("服务没有提供文件预览权限", "The host did not grant preview access."))
+        throw new PanelError(() =>
+          l(
+            "服务没有提供文件预览权限",
+            "The host did not grant preview access.",
+            "伺服器未授予檔案預覽權限。",
+            "サーバーがファイルのプレビューを許可していません。",
+            "Le serveur n’a pas autorisé l’aperçu des fichiers.",
+            "सर्वर ने फ़ाइल के पूर्वावलोकन की अनुमति नहीं दी।",
+          ),
+        )
       const result = await request(
         io.url + "/file-preview",
         jsonBody({
@@ -266,7 +321,17 @@ export function Files(p: { chat: Conversation }) {
         preview.set({ name: item.name, image: URL.createObjectURL(blob) })
       else if (mime === "application/pdf")
         preview.set({ name: item.name, pdf: new Uint8Array(await blob.arrayBuffer()) })
-      else throw Error(l("暂不支持此格式", "Unsupported format"))
+      else
+        throw new PanelError(() =>
+          l(
+            "暂不支持此格式",
+            "Unsupported format",
+            "暫不支援此格式",
+            "未対応の形式です",
+            "Format non pris en charge",
+            "यह प्रारूप समर्थित नहीं है",
+          ),
+        )
     })
   if (workspace() && p.chat.owner()) void load()
   return (
@@ -277,7 +342,17 @@ export function Files(p: { chat: Conversation }) {
         error={io.error()}
         refresh={load}
       />
-      <Text class={typography.muted}>{workspace() || l("此会话没有工作目录", "No workspace for this session")}</Text>
+      <Text class={typography.muted}>
+        {workspace() ||
+          l(
+            "此会话没有工作目录",
+            "No workspace for this session",
+            "此會話沒有工作目錄",
+            "このセッションに作業ディレクトリはありません",
+            "Aucun répertoire de travail pour cette session",
+            "इस सत्र में कोई कार्य निर्देशिका नहीं है",
+          )}
+      </Text>
       <If
         when={!!preview()}
         else={
@@ -299,7 +374,16 @@ export function Files(p: { chat: Conversation }) {
               />
             </View>
             <If when={loaded() && !show().length}>
-              <Text class={typography.muted}>{l("没有匹配的文件", "No matching files")}</Text>
+              <Text class={typography.muted}>
+                {l(
+                  "没有匹配的文件",
+                  "No matching files",
+                  "找不到相符的檔案",
+                  "一致するファイルはありません",
+                  "Aucun fichier correspondant",
+                  "कोई मेल खाती फ़ाइल नहीं है",
+                )}
+              </Text>
             </If>
             <Each of={show()} key={(f) => f.path}>
               {(f) => (
@@ -400,7 +484,16 @@ export function SideChat(p: { chat: Conversation }) {
     if (!sent || !io.alive()) return
     if (sent.generation !== value.source_generation || (sent.chatId && sent.chatId !== value.side_chat?.id)) {
       previous.set(undefined)
-      io.error.set(l("侧聊已切换，请核对草稿后再发送。", "Side chat changed. Check your draft before sending."))
+      io.error.set(() =>
+        l(
+          "侧聊已切换，请核对草稿后再发送。",
+          "Side chat changed. Check your draft before sending.",
+          "側聊已切換，請先核對草稿再傳送。",
+          "サイドチャットが切り替わりました。送信前に下書きを確認してください。",
+          "La discussion parallèle a changé. Vérifiez votre brouillon avant l’envoi.",
+          "साइड चैट बदल गई है। भेजने से पहले ड्राफ़्ट जाँचें।",
+        ),
+      )
       return
     }
     if (value.side_chat?.turns.some((t) => t.id === sent.id)) {
@@ -429,7 +522,16 @@ export function SideChat(p: { chat: Conversation }) {
       if (!s || writing() || !text || p.chat.routingStale()) return
       const encoder = new TextEncoder()
       if (encoder.encode(text).length > 4096 || (row && encoder.encode(row.content).length > 4096))
-        throw Error(l("提问和引用各不能超过 4096 字节", "Limit each question and quote to 4096 bytes."))
+        throw new PanelError(() =>
+          l(
+            "提问和引用各不能超过 4096 字节",
+            "Limit each question and quote to 4096 bytes.",
+            "提問和引用各不能超過 4096 位元組。",
+            "質問と引用はそれぞれ 4096 バイト以内にしてください。",
+            "La question et la citation sont limitées à 4 096 octets chacune.",
+            "प्रश्न और उद्धरण में से हर एक की सीमा 4096 बाइट है।",
+          ),
+        )
       const payload = {
         source_generation: s.source_generation,
         expected_chat_id: s.side_chat?.id ?? null,
@@ -442,10 +544,14 @@ export function SideChat(p: { chat: Conversation }) {
       if (retry && retry.signature !== signature && retry.question === text && retry.quote === quote()) {
         await read()
         if (previous())
-          throw Error(
+          throw new PanelError(() =>
             l(
               "上次发送结果尚未确认，请先核对侧聊记录或修改草稿。",
               "The last send is unconfirmed. Check the side chat or edit your draft.",
+              "上次傳送結果尚未確認，請先核對側聊記錄或修改草稿。",
+              "前回の送信結果は未確認です。サイドチャットの履歴を確認するか、下書きを編集してください。",
+              "Dernier envoi non confirmé. Vérifiez la discussion parallèle ou modifiez votre brouillon.",
+              "पिछली बार भेजे गए संदेश की पुष्टि बाकी है। साइड चैट जाँचें या ड्राफ़्ट बदलें।",
             ),
           )
         return
@@ -490,7 +596,14 @@ export function SideChat(p: { chat: Conversation }) {
       <PaneHeading label={tr("side_chat_title")} refresh={load} pending={io.pending()} error={io.error()} />
       <If when={!turns().length}>
         <Text class={typography.muted}>
-          {l("围绕本次对话追问，侧聊内容独立保存。", "Ask about this conversation. The side chat is saved separately.")}
+          {l(
+            "围绕本次对话追问，侧聊内容独立保存。",
+            "Ask about this conversation. The side chat is saved separately.",
+            "針對本次對話追問，側聊內容會獨立儲存。",
+            "この会話について質問できます。サイドチャットは別に保存されます。",
+            "Posez une question sur cette conversation. La discussion parallèle est enregistrée séparément.",
+            "इस बातचीत से जुड़े सवाल पूछें। साइड चैट अलग से सहेजी जाती है।",
+          )}
         </Text>
       </If>
       <Each of={turns()} key={(t) => t.id}>
@@ -500,20 +613,18 @@ export function SideChat(p: { chat: Conversation }) {
               <Text class="border-l-2 border-border pl-2 text-xs text-muted-foreground">{t().quote?.text}</Text>
             </If>
             <Text class="self-end rounded-xl bg-muted p-3 text-sm text-foreground">{t().message}</Text>
-            <Text class={typography.body}>
-              {t().answer || (t().status === "running" ? l("正在生成…", "Generating…") : t().status)}
-            </Text>
+            <Text class={typography.body}>{t().answer || sideChatStatus(t().status)}</Text>
           </View>
         )}
       </Each>
       <SelectField
         compact
         id="quote-message"
-        label={l("引用消息", "Quote message")}
+        label={l("引用消息", "Quote message", "引用訊息", "メッセージを引用", "Citer un message", "संदेश उद्धृत करें")}
         value={quote()}
         onChange={quote.set}
         options={[
-          { value: "", label: l("不引用消息", "No quote") },
+          { value: "", label: l("不引用消息", "No quote", "不引用訊息", "引用しない", "Sans citation", "बिना उद्धरण") },
           ...p.chat
             .rows()
             .filter((m) => m.content && (m.role === "assistant" || m.role === "user"))

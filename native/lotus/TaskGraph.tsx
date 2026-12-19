@@ -4,20 +4,7 @@ import { Button, GraphView, IconButton, PaneHeading, SelectField, typography } f
 import type { Conversation } from "./conversation"
 import { localize, text } from "./preferences"
 
-function status(value: string) {
-  switch (value) {
-    case "pending":
-      return text("session_task_dag_pending")
-    case "in_progress":
-      return text("ticket_in_progress_5026a63b")
-    case "completed":
-      return text("completed_f28461bb")
-    case "blocked":
-      return text("session_task_dag_blocked")
-    default:
-      return value
-  }
-}
+import { listSeparator, taskStatus as status } from "./WorkbenchLabels"
 
 export function TaskGraph(p: { chat: Conversation }) {
   const c = p.chat,
@@ -66,7 +53,14 @@ export function TaskGraph(p: { chat: Conversation }) {
               {!c.todo().length
                 ? text("session_task_dag_empty")
                 : visible().length > 300
-                  ? localize("任务较多，已切换为列表。", "Showing the task list for this large graph.")
+                  ? localize(
+                      "任务较多，已切换为列表。",
+                      "Showing the task list for this large graph.",
+                      "任務較多，已切換為清單。",
+                      "タスクが多いため一覧で表示します。",
+                      "Les tâches sont nombreuses. Affichage sous forme de liste.",
+                      "कार्य बहुत ज़्यादा हैं। उन्हें सूची में दिखाया जा रहा है।",
+                    )
                   : text("session_task_dag_cycle")}
             </Text>
             <Each of={nodes()} key={(n) => n.id}>
@@ -125,10 +119,7 @@ export function TaskGraph(p: { chat: Conversation }) {
             <Text class={typography.muted}>
               {text("session_task_dag_prerequisites").replace(
                 "{{tasks}}",
-                () =>
-                  focus()
-                    ?.depends_on.map(named)
-                    .join(localize("、", ", ", "、", "、")) || "",
+                () => focus()?.depends_on.map(named).join(listSeparator()) || "",
               )}
             </Text>
           </If>

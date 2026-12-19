@@ -15,9 +15,10 @@ import {
   type WorkflowDraftProposal,
 } from "../../src/services/workflow/proposalProtocol"
 import { createWorkflowHistory, statusLabel, WorkflowHistory } from "./WorkflowHistory"
-import { text, type LabelKey } from "./preferences"
+import { listSeparator, panelMessage } from "./WorkbenchLabels"
+import { localize, text, type LabelKey } from "./preferences"
 import type { Conversation } from "./conversation"
-import { withPanel, jsonBody } from "./WorkbenchParts"
+import { PanelError, withPanel, jsonBody } from "./WorkbenchParts"
 import { sensitive } from "./ConversationHistory"
 
 const tr: WorkflowText = (key, values) =>
@@ -35,9 +36,9 @@ export function reviewProposal(value: WorkflowDraftProposal) {
   const changed = next.steps.filter((s) => before.has(s.id) && JSON.stringify(s) !== JSON.stringify(before.get(s.id)))
   const added = next.steps.filter((s) => !before.has(s.id))
   const parts = [
-    added.length ? nativeText("stepsAdded") + "  " + added.map((s) => s.id).join("、") : "",
-    changed.length ? nativeText("stepsChanged") + "  " + changed.map((s) => s.id).join("、") : "",
-    removed.length ? nativeText("stepsRemoved") + "  " + removed.join("、") : "",
+    added.length ? nativeText("stepsAdded") + "  " + added.map((s) => s.id).join(listSeparator()) : "",
+    changed.length ? nativeText("stepsChanged") + "  " + changed.map((s) => s.id).join(listSeparator()) : "",
+    removed.length ? nativeText("stepsRemoved") + "  " + removed.join(listSeparator()) : "",
     nativeText("proposedDefinition") + "\n" + value.description + "\n" + JSON.stringify(next, null, 2),
     previous
       ? nativeText("currentDefinition") +
@@ -89,8 +90,17 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
       return error instanceof Error ? error.message : text("workflow_run_rejected")
     }
   })
-  const saved = signal(""),
-    ask = signal<{ message: string; action: string; detail?: string; commit: () => Promise<void> } | null>(null)
+  const saved = panelMessage(),
+    ask = signal<{
+      message: () => string
+      action: LabelKey
+      detail?: () => string
+      commit: () => Promise<void>
+    } | null>(null)
+  const actionLabel = () => {
+    const current = ask()
+    return current ? text(current.action) : ""
+  }
   const history = createWorkflowHistory(io, client, () => !!ask(), p.initialRunId)
   async function readCatalog() {
     try {
@@ -101,7 +111,7 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
       catalog.set(visible)
     } catch {
       if (io.alive()) catalog.set([])
-      throw Error(text("workflow_run_catalog_unavailable"))
+      throw new PanelError(() => text("workflow_run_catalog_unavailable"))
     }
   }
   const refresh = () =>
@@ -113,17 +123,20 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
     const entry = current()
     if (!entry || validation()) return
     const draft = { entry, argsText: args() }
+    const prepared = prepareWorkflowRun(draft)
     ask.set({
-      message: entryLabel(entry) + " · " + nativeText("workflowRunHint"),
-      action: text("workflow_run_start"),
+      message: () => entryLabel(entry) + " · " + nativeText("workflowRunHint"),
+      action: "workflow_run_start",
       // Keep secret handles and credential fields out of secondary UI surfaces.
-      detail:
+      detail: () =>
         text("workflow_run_arguments") +
         "\n" +
         JSON.stringify(
-          prepareWorkflowRun(draft).args,
+          prepared.args,
           (key, value) =>
-            sensitive.test(key) || (typeof value === "string" && sensitive.test(value)) ? "[redacted]" : value,
+            sensitive.test(key) || (typeof value === "string" && sensitive.test(value))
+              ? localize("[redacted]", "[redacted]", "[已遮蔽]", "[非表示]", "[masqué]", "[छिपाया गया]")
+              : value,
           2,
         ),
       commit: async () => {
@@ -150,19 +163,20 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
     const value = draft()
     if (!value || value.project_id !== p.chat.info()?.projectId) return
     ask.set({
-      action: text("workflow_authoring_save"),
-      detail: reviewProposal(value),
-      message:
+      action: "workflow_authoring_save",
+      detail: () => reviewProposal(value),
+      message: () =>
         value.definition.id +
         " · r" +
         value.definition.revision +
         "\n" +
         tr("workflow_authoring_project", { v0: value.project_id }),
       commit: async () => {
-        if (value.project_id !== p.chat.info()?.projectId) throw Error(text("workflow_authoring_conflict"))
+        if (value.project_id !== p.chat.info()?.projectId)
+          throw new PanelError(() => text("workflow_authoring_conflict"))
         const result = await proposals.publish(sid, value)
         proposal.set(null)
-        saved.set(
+        saved.set(() =>
           tr(result.catalogAvailable ? "workflow_authoring_saved" : "workflow_authoring_saved_refresh", {
             v0: value.definition.revision,
           }),
@@ -198,7 +212,9 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
           <Text class={typography.muted}>
             {text("workflow_run_arguments") +
               "  ·  " +
-              Object.keys(((current() ?? selected())?.argument_schema?.properties ?? {}) as object).join("、")}
+              Object.keys(((current() ?? selected())?.argument_schema?.properties ?? {}) as object).join(
+                listSeparator(),
+              )}
           </Text>
           <TextField
             testID="workflow-args"
@@ -303,8 +319,8 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
         }
         cancel={(item) =>
           ask.set({
-            action: text("workflow_run_cancel"),
-            message: item.workflow_id + " · r" + item.workflow_revision + " · " + item.run_id,
+            action: "workflow_run_cancel",
+            message: () => item.workflow_id + " · r" + item.workflow_revision + " · " + item.run_id,
             commit: async () => {
               const result = await api.cancel(sid, item.run_id)
               if (!io.alive()) return
@@ -316,10 +332,10 @@ export function WorkflowPanel(p: { chat: Conversation; initialRunId?: string }) 
       />
       <If when={!!ask()}>
         <Modal
-          title={ask()?.action ?? ""}
-          action={ask()?.action ?? ""}
-          description={ask()?.message}
-          detail={ask()?.detail}
+          title={actionLabel()}
+          action={actionLabel()}
+          description={ask()?.message()}
+          detail={ask()?.detail?.()}
           width={ask()?.detail ? 624 : 464}
           disabled={io.pending()}
           cancel={() => ask.set(null)}
