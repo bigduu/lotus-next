@@ -207,9 +207,42 @@ const frequencies: Record<string, string> = {
   once: "单次",
   interval: "定时",
 }
+function executionSummary(item: Data) {
+  if (!item.run_config) return ""
+  const task = object(item.run_config)
+  const target = task.workflow_target ? object(task.workflow_target) : null
+  return [
+    target
+      ? "工作流 " + label(target.workflow_id) + " · v" + count(target.revision)
+      : task.auto_execute
+        ? "自动执行"
+        : "仅准备会话",
+    task.model ? label(task.model) : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
+function policies(item: Data) {
+  const missed: Record<string, string> = {
+    run_once: "补跑一次",
+    catch_up_all: "全部补跑",
+    catch_up_window: "限定补跑范围",
+    skip: "跳过错过的任务",
+  }
+  const overlap: Record<string, string> = { queue_one: "排队一次", skip: "跳过重叠任务", allow: "允许并行" }
+  return [
+    item.misfire_policy && missed[string(object(item.misfire_policy).type)],
+    item.overlap_policy && overlap[string(item.overlap_policy)],
+  ]
+    .filter(Boolean)
+    .join(" · ")
+}
 function schedule(trigger: Data) {
   const type = string(trigger.type)
-  if (type === "interval") return "每 " + count(trigger.every_seconds) + " 秒"
+  if (type === "interval") {
+    const n = count(trigger.every_seconds)
+    return "每 " + (n % 3600 === 0 ? n / 3600 + " 小时" : n % 60 === 0 ? n / 60 + " 分钟" : n + " 秒")
+  }
   if (type === "once") return "单次 · " + date(trigger.at)
   const weekdays: Record<string, string> = {
     mon: "一",
@@ -233,7 +266,12 @@ function schedule(trigger: Data) {
     return tag + " " + trigger.expr
   if (trigger.hour != null && trigger.minute != null)
     return (
-      tag + " " + String(count(trigger.hour)).padStart(2, "0") + ":" + String(count(trigger.minute)).padStart(2, "0")
+      tag +
+      " " +
+      String(count(trigger.hour)).padStart(2, "0") +
+      ":" +
+      String(count(trigger.minute)).padStart(2, "0") +
+      (trigger.second ? ":" + String(count(trigger.second)).padStart(2, "0") : "")
     )
   return tag
 }
@@ -491,10 +529,25 @@ async function readCatalog(base: string, tab: string, data: Data): Promise<Page>
               id,
               title,
               rename: true,
-              summary: schedule(object(item.trigger)) + (item.timezone ? " · " + label(item.timezone) : ""),
+              summary: [
+                schedule(object(item.trigger)),
+                item.timezone ? label(item.timezone) : "",
+                executionSummary(item),
+                policies(item),
+              ]
+                .filter(Boolean)
+                .join(" · "),
               category: enabled ? "已启用" : "已暂停",
               details: [
-                "下次执行  " + date(state.next_fire_at),
+                ...(executionSummary(item) ? [executionSummary(item)] : []),
+                ...(policies(item) ? [policies(item)] : []),
+                enabled ? "下次执行  " + date(state.next_fire_at) : uiZhCn.schedule_disabled_trigger_hint,
+                "执行中 " +
+                  count(state.running_run_count ?? 0) +
+                  " · 排队中 " +
+                  count(state.queued_run_count ?? 0) +
+                  " · 错过 " +
+                  count(state.total_missed_count ?? 0),
                 "最近完成  " + date(state.last_finished_at),
                 "共运行 " +
                   count(state.total_run_count) +
@@ -647,7 +700,7 @@ export async function saveCatalog(
   const current = (await loadCatalog(base, tab)).rows.find((r) => r.id === row.id)
   check(current?.title === row.title && equal(current.toggle, row.toggle) && active())
   if (tab === "schedules") {
-    check(entryNames.get(current) === entryNames.get(row))
+    check(entryNames.get(current) === entryNames.get(row) && equal(original(current), original(row)))
     const reply = await write(base, path + "/" + id, "PATCH", { enabled })
     check(reply.id === row.id && reply.enabled === enabled)
   } else if (tab === "mcp") {
@@ -681,6 +734,42 @@ const runStates: Record<string, string> = {
   missed: "错过",
   cancelled: "已取消",
 }
+export async function loadRuns(base: string, id: string) {
+  const response = await get(base, "schedules/" + pathId(id) + "/runs")
+  check(response.schedule_id === id)
+  const seen = new Set<string>()
+  const runs = list(response.runs).map((raw) => {
+    const run = object(raw)
+    const key = string(run.run_id)
+    const time = string(run.scheduled_for)
+    check(run.schedule_id === id && !seen.has(key) && Number.isFinite(Date.parse(time)))
+    seen.add(key)
+    const code = string(run.status)
+    const duration = run.execution_duration_ms == null ? undefined : count(run.execution_duration_ms)
+    const state = Object.hasOwn(runStates, code) ? runStates[code] : "未知"
+    const session = run.session_id ? string(run.session_id) : undefined
+    const summary = [
+      date(time) + " · " + state + (run.was_catch_up === true ? " · 补跑" : ""),
+      "开始 " + date(run.started_at) + " · 结束 " + date(run.completed_at),
+      duration == null ? "" : "耗时 " + (duration < 1000 ? duration + " ms" : (duration / 1000).toFixed(1) + " 秒"),
+      session ? "会话 " + label(session) : "",
+      run.workflow_run_id ? "工作流运行 " + label(run.workflow_run_id) : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+    return {
+      id: key,
+      time,
+      code,
+      state,
+      summary,
+      session,
+      cancellable: !!session && code === "running" && run.workflow_run_id == null,
+    }
+  })
+  return runs.sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
+}
+export type ScheduleRun = Awaited<ReturnType<typeof loadRuns>>[number]
 export async function inspectCatalog(base: string, tab: string, id: string): Promise<string> {
   if (tab === "mcp") {
     const response = await get(base, "mcp/servers/" + pathId(id) + "/tools")
@@ -690,22 +779,6 @@ export async function inspectCatalog(base: string, tab: string, id: string): Pro
       return label(tool.original_name)
     })
     return names.length ? names.sort().join(" · ") : "暂无可用工具"
-  }
-  if (tab === "schedules") {
-    const response = await get(base, "schedules/" + pathId(id) + "/runs")
-    check(response.schedule_id === id)
-    const runs = list(response.runs).map((raw) => {
-      const run = object(raw)
-      check(run.schedule_id === id)
-      return { time: string(run.scheduled_for), state: runStates[string(run.status)] ?? "未知" }
-    })
-    return runs.length
-      ? runs
-          .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
-          .slice(0, 10)
-          .map((r) => date(r.time) + " · " + r.state)
-          .join("\n")
-      : "暂无运行记录"
   }
   check(tab === "plugins" && (id === "jiandu" || id === "nova"))
   const result = await get(base, "plugins/official/" + id + "/release")
