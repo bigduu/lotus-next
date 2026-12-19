@@ -1,4 +1,10 @@
-import type { WorkView, TicketScope as Scope } from "../../src/services/tickets/types"
+import {
+  workPriorities,
+  type WorkPriority,
+  type WorkView,
+  type TicketScope as Scope,
+} from "../../src/services/tickets/types"
+import type { SprintFilter } from "../../src/services/tickets/sprintProtocol"
 import { provenSubmission, reviewCommand, type RequestDecision } from "./ProjectReview"
 import { validActions, type ScopedAction } from "../../src/services/scopedActions"
 import {
@@ -47,9 +53,18 @@ export type Ticket = {
   contract: { title: string; objective: string; constraints: string[]; acceptance: string[] }
   draft_brief?: { open_questions: string[] } | null
 }
+const boardStages = ["todo", "doing", "testing", "done"] as const
+const boardOrders = ["updated", "priority", "expected_completion"] as const
+export type BoardQuery = {
+  includeCancelled: boolean
+  order?: (typeof boardOrders)[number]
+  priority?: WorkPriority
+  overdueAsOf?: string
+  sprintFilter?: SprintFilter
+}
 interface Row {
   ticket: Ticket
-  stage: string | null
+  stage: (typeof boardStages)[number] | null
 }
 interface Board extends Envelope<{ rows: Row[]; project_id: string; counts: Record<string, number> }> {
   scoped_actions_v2?: Record<string, ScopedAction[]>
@@ -127,7 +142,8 @@ export type Command = keyof typeof labels
 const valid = (value: number, min = 0) => Number.isSafeInteger(value) && value >= min
 function matching(a: Snapshot, b: Snapshot) {
   return (
-    !!a?.commit &&
+    typeof a?.commit === "string" &&
+    !!a.commit &&
     a.commit === b?.commit &&
     valid(a.seq) &&
     a.seq === b.seq &&
@@ -218,30 +234,86 @@ const pending = new Map<
     session_created_at: string
   }
 >()
-export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string) {
-  async function read(previous?: Board) {
-    const page = await api.call<Board>("tickets/project-board", "POST", {
-      project_id: p.id,
-      include_cancelled: true,
+function boardFilters({ includeCancelled, order, priority, overdueAsOf, sprintFilter }: BoardQuery) {
+  ensure(typeof includeCancelled === "boolean")
+  ensure(order === undefined || boardOrders.includes(order))
+  ensure(priority === undefined || workPriorities.includes(priority))
+  ensure(
+    overdueAsOf === undefined ||
+      (typeof overdueAsOf === "string" &&
+        Number.isFinite(Date.parse(overdueAsOf)) &&
+        /(?:Z|[+-]\d{2}:\d{2})$/i.test(overdueAsOf) &&
+        !overdueAsOf.endsWith("-00:00")),
+  )
+  ensure(
+    sprintFilter === undefined ||
+      sprintFilter?.kind === "backlog" ||
+      (sprintFilter?.kind === "sprint" && safeId(sprintFilter.sprint_id)),
+  )
+  return {
+    include_cancelled: includeCancelled,
+    ...(order && { order }),
+    ...(priority && { priority }),
+    ...(overdueAsOf && { overdue_as_of: overdueAsOf }),
+    ...(sprintFilter && {
+      sprint_filter:
+        sprintFilter.kind === "sprint" ? { kind: "sprint", sprint_id: sprintFilter.sprint_id } : { kind: "backlog" },
+    }),
+  }
+}
+function validBoardRow({ ticket: t, stage }: Row, filters: ReturnType<typeof boardFilters>) {
+  return (
+    validTicket(t) &&
+    t.kind === "work" &&
+    t.archived === false &&
+    ["draft", "ready", "active", "submitted", "accepted", "blocked", "cancelled"].includes(t.state) &&
+    (stage === null || boardStages.includes(stage)) &&
+    (filters.include_cancelled || t.state !== "cancelled") &&
+    (t.priority === undefined || workPriorities.some((value) => value === t.priority)) &&
+    (!filters.priority || (t.priority ?? "medium") === filters.priority)
+  )
+}
+export function projectBoardReader(call: ProjectClient["call"], projectId: string) {
+  // The final page has no cursor hash. Bind each continuation locally to the
+  // original filters, including the exact instant used to evaluate deadlines.
+  const queries = new WeakMap<Board, string>()
+  return async function read(previous?: Board, query: BoardQuery = { includeCancelled: true }) {
+    const filters = boardFilters(query)
+    const key = JSON.stringify(filters)
+    if (previous) ensure(previous.next_cursor && queries.get(previous) === key)
+    const page = await call<Board>("tickets/project-board", "POST", {
+      project_id: projectId,
+      ...filters,
       include_archived: false,
       limit: 100,
       cursor: previous?.next_cursor ?? null,
       fixed_commit: previous?.snapshot.commit ?? null,
     })
+    if ((filters.order || filters.priority || filters.overdue_as_of) && page.project_board_planning_v1 !== true)
+      throw Error("planning-unsupported")
     const rows = page.data?.rows
+    const counts = page.data?.counts
     ensure(
       matching(page.snapshot, previous?.snapshot ?? page.snapshot) &&
-        page.data.project_id === p.id &&
+        page.data.project_id === projectId &&
         Array.isArray(rows) &&
-        rows.every((row) => validTicket(row.ticket)) &&
-        ["todo", "doing", "testing", "done", "blocked", "cancelled", "total"].every((k) => valid(page.data.counts[k])),
+        rows.length <= 100 &&
+        rows.every((row) => validBoardRow(row, filters)) &&
+        [...boardStages, "blocked", "cancelled", "total"].every((k) => valid(counts[k]) && counts[k] <= counts.total),
     )
     const cursor = page.next_cursor
+    // Bamboo counts cancelled work before removing hidden rows from the page.
+    const loaded = (previous?.data.rows.length ?? 0) + rows.length
+    const visible = counts.total - (filters.include_cancelled ? 0 : counts.cancelled)
+    ensure(valid(page.omitted_count) && loaded + page.omitted_count === visible)
     ensure(
       cursor === null ||
-        (cursor.commit === page.snapshot.commit &&
-          valid(cursor.offset, 1) &&
-          cursor.offset > (previous?.next_cursor?.offset ?? 0) &&
+        (page.truncated === true &&
+          page.omitted_count > 0 &&
+          rows.length > 0 &&
+          cursor.commit === page.snapshot.commit &&
+          cursor.offset === loaded &&
+          typeof cursor.query_hash === "string" &&
           !!cursor.query_hash &&
           (!previous || cursor.query_hash === previous.next_cursor?.query_hash)),
     )
@@ -267,7 +339,10 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
     }
     if (previous) {
       ensure(
-        previous.next_cursor &&
+        previous.project_board_planning_v1 === page.project_board_planning_v1 &&
+          previous.project_run_v1 === page.project_run_v1 &&
+          previous.ticket_owner_actions_v1 === page.ticket_owner_actions_v1 &&
+          previous.bind_execution_session_available === page.bind_execution_session_available &&
           (previous.scoped_actions_v2 === undefined) === (actions === undefined) &&
           Object.keys(previous.data.counts).every((k) => page.data.counts[k] === previous.data.counts[k]),
       )
@@ -277,8 +352,12 @@ export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: s
       page.data.rows = [...previous.data.rows, ...rows]
     }
     ensure(new Set(page.data.rows.map((r) => r.ticket.id)).size === page.data.rows.length)
+    if (cursor) queries.set(page, key)
     return page
   }
+}
+export function projectTickets(api: ProjectClient, p: ProjectManifest, origin: string) {
+  const read = projectBoardReader(api.call, p.id)
   async function inspect(page: Board, t: Ticket) {
     const result = await api.call<Envelope<Inspection[]>>("tickets/inspect", "POST", {
       ids: [t.id],
