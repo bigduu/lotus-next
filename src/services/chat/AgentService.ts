@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from "../../shared/types/providerModelRef";
 import { isRetryRunId, type UpstreamRetrySelection } from "./upstreamRetry";
 import type { PublicRunDiagnostic } from "./runDiagnostic"
 import { uiText } from "@shared/i18n/text"
@@ -75,7 +76,7 @@ export type AgentEventType =
   | "cancelled"
   | "error";
 
-export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
+export type { ReasoningEffort } from "../../shared/types/providerModelRef";
 
 /** Root product mode, independent of per-call provider reasoning effort. */
 export type ThinkingMode = "standard" | "ultra";

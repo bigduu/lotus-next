@@ -1,3 +1,4 @@
+import { sendRequest } from "./BambooSession"
 import type {
   ModelMetrics,
   SessionMetrics,
@@ -159,13 +160,15 @@ export function contextConfirmed(source: Snapshot, current: Snapshot, strategy: 
 export function runtimeService(base: string, alive: () => boolean, supportsStateFirst = false) {
   async function call<T>(path: string, method = "GET", body?: unknown): Promise<T> {
     if (!alive()) throw Error()
-    const response = await fetch(base + "/api/v1/" + path, {
-      method,
-      credentials: "omit",
-      redirect: "error",
-      signal: AbortSignal.timeout(12000),
-      ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }),
-    })
+    const response = await sendRequest(
+      base + "/api/v1/" + path,
+      {
+        method,
+        headers: { "Cache-Control": "no-store", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      },
+      12000,
+    )
     if (!alive()) throw Error()
     if (response.status === 409 || response.status === 412) throw Error("conflict")
     if (!response.ok) throw Error()
@@ -556,20 +559,6 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       )
         throw Error()
     }
-    const conflicts = groups.flat().filter((item) => item.conflict).length
-    return (
-      "预览 · " +
-      p.providers.length +
-      " 个提供商 · " +
-      p.env.length +
-      " 个变量 · " +
-      (p.scenarios.length + p.subagent_models.length) +
-      " 个模型映射 · " +
-      conflicts +
-      " 项冲突" +
-      (p.contains_secrets ? " · 包含密钥" : "") +
-      "。未导入任何配置。"
-    )
   }
   async function exportShare(ids: string[]) {
     const providers = ids.filter((id) => id.startsWith("provider:")).map((id) => id.slice(9))
@@ -581,5 +570,5 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     await preview(share_string, ids)
     return share_string
   }
-  return { load, limit, setting, variable, remove, create, exportShare, preview }
+  return { load, limit, setting, variable, remove, create, exportShare }
 }

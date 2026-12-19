@@ -437,3 +437,128 @@ test("activating adaptive retrieval guards the existing rounds and semantic poli
     changes: { context_management: { strategy: "retrieval_window", retrieval_window: guarded } },
   })
 })
+
+const sharePath = base + "bamboo/config/share/"
+const shareRevisions = { providers: 7, env: 4, credentials: 1 }
+const shareReport = {
+  preview_token: "never-render-token",
+  expected_revisions: shareRevisions,
+  apply_blocked: false,
+  preview: {
+    contains_secrets: true,
+    providers: [
+      {
+        id: "unsafe",
+        provider_type: "openai",
+        has_api_key: false,
+        has_base_url: true,
+        source_origin: "https://new.example",
+        target_origin: "https://old.example",
+        replace_allowed: true,
+        conflict: true,
+        credential_origin_risk: true,
+        retains_existing_api_key: true,
+        api_key: "never-render-key",
+      },
+    ],
+    env: [{ name: "TOKEN", has_value: true, secret: true, conflict: false }],
+    scenarios: [],
+    subagent_models: [],
+  },
+}
+const importNetwork = {
+  [env]: { body: { revision: 3, entries } },
+  [base + "bamboo/settings/provider-instances"]: { body: { instances: [] } },
+  ["POST " + sharePath + "preview"]: { body: shareReport },
+}
+test("config import skips origin conflicts, verifies operation receipt and rechecks runtime before success", async () => {
+  const app = await openTab("config-share", {
+    ...importNetwork,
+    ["POST " + sharePath + "apply"]: (r) => {
+      const payload = JSON.parse(r.body!)
+      expect(payload.choices).toEqual({
+        providers: { unsafe: { action: "skip" } },
+        env: { TOKEN: { action: "replace" } },
+        scenarios: {},
+        subagent_models: {},
+      })
+      expect(payload.expected_revisions).toEqual(shareRevisions)
+      expect(payload.preview_token).toBe("never-render-token")
+      expect(payload.passphrase).toBe("never-render-passphrase")
+      return { body: { state: "committed", operation_id: payload.operation_id, revisions: shareRevisions } }
+    },
+    [base + "bamboo/config/live-health"]: {
+      body: {
+        providers: { revision: 7, status: "healthy" },
+        application: {
+          sections: { providers: { revision: 7 }, env: { revision: 4 }, credentials: { revision: 1 } },
+          consumers: [
+            {
+              id: "provider-runtime",
+              state: "in_sync",
+              applied_dependencies: { providers: 7, credentials: 1 },
+              credential_source: { status: "observed_inputs", revision: 1 },
+            },
+          ],
+        },
+      },
+    },
+  })
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+  await app.type("id:runtime-pass", "never-render-passphrase")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-field-choice-0")
+  expect(app.texts().join().includes("never-render")).toBe(false)
+  expect(app.texts().join().includes("https://new.example")).toBe(true)
+  await app.press("id:confirm")
+  expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(0)
+  await app.press("id:confirm")
+  await app.waitFor("text:已导入并核对设置")
+  expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(1)
+})
+test("blocked shares and malformed imported origins cannot be submitted", async () => {
+  for (const report of [
+    { ...shareReport, apply_blocked: true },
+    {
+      ...shareReport,
+      preview: {
+        ...shareReport.preview,
+        providers: [{ ...shareReport.preview.providers[0], source_origin: "https://new.example/never-render" }],
+      },
+    },
+  ]) {
+    const app = await openTab("config-share", { ...importNetwork, ["POST " + sharePath + "preview"]: { body: report } })
+    await app.waitFor("text:APP_TOKEN")
+    await app.press("id:runtime-preview")
+    await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+    await app.press("id:confirm")
+    await app.waitFor("id:runtime-preview-error")
+    expect(app.shows("id:catalog-field-choice-0")).toBe(false)
+    expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(0)
+  }
+})
+test("uncertain import receipts are queried by operation id without submitting the bundle again", async () => {
+  let id = ""
+  const app = await openTab("config-share", {
+    ...importNetwork,
+    ["POST " + sharePath + "apply"]: (r) => {
+      id = JSON.parse(r.body!).operation_id
+      return { status: 503, body: { error: "never-render" } }
+    },
+  })
+  await app.waitFor("text:APP_TOKEN")
+  await app.press("id:runtime-preview")
+  await app.type("id:runtime-share", "BAMBOO-SHARE:1:never-render")
+  await app.press("id:confirm")
+  await app.waitFor("id:catalog-field-choice-0")
+  await app.press("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:查询进度")
+  await app.waitFor("id:runtime-import-status")
+  await app.press("id:runtime-preview")
+  await app.waitUntil(() => app.requests().filter((r) => r.url === sharePath + "operations/" + id).length === 2)
+  expect(app.requests().filter((r) => r.url.endsWith("/apply")).length).toBe(1)
+  expect(app.texts().join().includes("never-render")).toBe(false)
+})

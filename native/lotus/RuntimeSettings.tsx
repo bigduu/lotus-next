@@ -1,3 +1,4 @@
+import { RuntimeImport } from "./RuntimeImport"
 import { settingsCard, settingsField } from "./settingsStyle"
 import { Clipboard, Notifications, cleanup, computed, platform, signal, untracked, windowSize, Text, View } from "nsh"
 import { Input, Switch } from "nsh/base"
@@ -11,6 +12,8 @@ interface Props {
   base: string
   owner: boolean
   supportsStateFirst?: boolean
+  onWriting?: (v: boolean) => void
+  onSaved?: () => Promise<void>
   onDirty?: (changed: boolean) => void
 }
 
@@ -122,9 +125,8 @@ function Toggle(props: {
   )
 }
 
-type DialogAction = "add" | "replace" | "remove" | "cluster" | "export" | "setting" | "number" | "preview"
+type DialogAction = "add" | "replace" | "remove" | "cluster" | "export" | "setting" | "number"
 const dialogTitle = {
-  preview: "预览分享码",
   setting: "确认修改",
   number: "修改运行参数",
   add: "添加环境变量",
@@ -211,6 +213,7 @@ function Remote(props: Props) {
     let submitted = false
     try {
       if (write) {
+        props.onWriting?.(true)
         await write()
         if (!alive) return
         submitted = true
@@ -239,7 +242,10 @@ function Remote(props: Props) {
         message.set(error)
       }
     } finally {
-      if (alive) busy.set(false)
+      if (alive) {
+        busy.set(false)
+        if (write) props.onWriting?.(false)
+      }
     }
   }
   function range(next: string) {
@@ -274,15 +280,6 @@ function Remote(props: Props) {
     busy.set(true)
     issue.set("")
     try {
-      if (dialog() === "preview") {
-        const summary = await service.preview(value().trim())
-        if (!alive) return
-        value.set("")
-        message.set(summary)
-        failed.set(false)
-        dialog.set(null)
-        return
-      }
       const code = await service.exportShare(picked())
       if (!alive) return
       const receipt = await Clipboard.writeText(code)
@@ -292,19 +289,12 @@ function Remote(props: Props) {
       failed.set(false)
       message.set(receipt === "written" ? "分享码已复制" : "已请求复制分享码")
     } catch {
-      if (alive)
-        issue.set(
-          dialog() === "preview"
-            ? "无法预览，请检查分享码是否有效或经过加密。"
-            : "无法安全导出或复制分享码，请刷新后重试。",
-        )
+      if (alive) issue.set("无法安全导出或复制分享码，请刷新后重试。")
     } finally {
       if (alive) busy.set(false)
     }
   }
   function validation() {
-    if (dialog() === "preview" && !value().trim().startsWith("BAMBOO-SHARE:1:"))
-      return "请输入 BAMBOO-SHARE:1: 开头的分享码"
     const key = name().trim()
     if (dialog() === "number") {
       const minimum = active()?.id === "auto_dream_interval_secs" ? 60 : 1
@@ -330,7 +320,7 @@ function Remote(props: Props) {
   }
   function submit() {
     if (busy() || validation() || !dialog()) return
-    if (dialog() === "export" || dialog() === "preview") {
+    if (dialog() === "export") {
       void shareAction()
       return
     }
@@ -402,7 +392,6 @@ function Remote(props: Props) {
           />
         </If>
         <If when={tab === "config-share"}>
-          <Button id="runtime-preview" label="预览" compact disabled={busy()} onPress={() => edit("preview")} />
           <Button
             id="runtime-copy"
             variant="primary"
@@ -413,6 +402,16 @@ function Remote(props: Props) {
           />
         </If>
       </View>
+      <If when={tab === "config-share"}>
+        <RuntimeImport
+          base={base}
+          disabled={busy()}
+          refresh={() => run()}
+          onWriting={props.onWriting}
+          onDirty={props.onDirty}
+          onSaved={props.onSaved}
+        />
+      </If>
       <View class={compact() ? "gap-2" : "flex-row items-center gap-2"}>
         <Input
           testID="runtime-query"
@@ -555,30 +554,13 @@ function Remote(props: Props) {
       <If when={dialog()}>
         <Modal
           title={dialogTitle[dialog()!]}
-          action={
-            dialog() === "remove" ? "删除" : dialog() === "export" ? "复制" : dialog() === "preview" ? "预览" : "保存"
-          }
+          action={dialog() === "remove" ? "删除" : dialog() === "export" ? "复制" : "保存"}
           danger={dialog() === "remove"}
           disabled={busy() || !!validation()}
           cancel={close}
           confirm={submit}
         >
           <View class="gap-3">
-            <If when={dialog() === "preview"}>
-              <Text class="text-sm text-muted-foreground">
-                将分享码发送至当前 Bamboo 以检查内容和冲突。仅预览，不会写入设置。
-              </Text>
-              <Input
-                testID="runtime-share"
-                readonly={busy()}
-                masked
-                accessibilityLabel="分享码"
-                placeholder="粘贴未加密的分享码"
-                value={value()}
-                onChange={(e) => value.set(e.value)}
-                class={settingsField}
-              />
-            </If>
             <If when={dialog() === "export"}>
               <Text class="text-sm text-foreground">
                 {"将选中的 " + picked().length + " 项配置导出至系统剪贴板。分享码不包含密钥或变量值。"}
@@ -587,7 +569,7 @@ function Remote(props: Props) {
             <If
               when={dialog() === "add" || dialog() === "cluster"}
               else={
-                <If when={dialog() !== "export" && dialog() !== "preview"}>
+                <If when={dialog() !== "export"}>
                   <Text class="text-sm text-foreground">
                     {dialog() === "remove" ? "确定删除 " + name() + "？此操作无法撤销。" : name()}
                   </Text>
@@ -713,6 +695,8 @@ export function RuntimeSettings(props: Props) {
               owner={props.owner}
               supportsStateFirst={props.supportsStateFirst}
               onDirty={props.onDirty}
+              onWriting={props.onWriting}
+              onSaved={props.onSaved}
             />
           )}
         </Each>
