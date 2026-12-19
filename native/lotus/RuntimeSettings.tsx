@@ -1,3 +1,4 @@
+import { MetricsDashboard, MetricRange, MetricSession } from "./MetricsDashboard"
 import { SettingError } from "./ProviderAPI"
 import { advancedCommands } from "./RuntimeAdvanced"
 import { RuntimeAccess } from "./RuntimeAccess"
@@ -7,7 +8,19 @@ import { CatalogDialog } from "./CatalogDialog"
 import type { Values } from "./CatalogActions"
 import { RuntimeImport } from "./RuntimeImport"
 import { settingsCard, settingsField } from "./settingsStyle"
-import { Clipboard, Notifications, cleanup, computed, platform, signal, untracked, windowSize, Text, View } from "nsh"
+import {
+  Clipboard,
+  Notifications,
+  cleanup,
+  computed,
+  lifecycle,
+  platform,
+  signal,
+  untracked,
+  windowSize,
+  Text,
+  View,
+} from "nsh"
 import { Input, Switch } from "nsh/base"
 import { SelectField } from "./SelectField"
 import { Button, Modal } from "./ui"
@@ -157,7 +170,9 @@ function Remote(props: Props) {
   const busy = signal(false),
     message = signal(""),
     failed = signal(false),
-    days = signal("7")
+    days = signal("7"),
+    custom = signal<{ days: number; end: string } | null>(null),
+    inspected = signal("")
   const snapshot = signal<Snapshot>({ rows: [] })
   const currentStrategy = () => snapshot().effectiveStrategy ?? snapshot().context?.strategy ?? "retrieval_window"
   const filter = signal(""),
@@ -184,7 +199,8 @@ function Remote(props: Props) {
         [r.name, r.kind, r.detail].join(" ").toLowerCase().includes(query().trim().toLowerCase()),
     ),
   )
-  const visible = computed(() => matching().slice(0, page() * 32))
+  const showDashboard = () => tab === "metrics" && !filter() && !query().trim()
+  const visible = computed(() => (showDashboard() ? [] : matching().slice(0, page() * 32)))
   const canEdit = () => snapshot().revision !== undefined && !busy()
   cleanup(() => {
     alive = false
@@ -224,7 +240,7 @@ function Remote(props: Props) {
         dialog.set(null)
         props.onDirty?.(false)
       }
-      const next = await service.load(tab, Number(days()))
+      const next = await service.load(tab, custom()?.days ?? Number(days()), custom()?.end)
       if (!alive) return
       snapshot.set(next)
       if (!next.rows.some((r) => r.kind === filter())) filter.set("")
@@ -273,12 +289,20 @@ function Remote(props: Props) {
     if (alive && failed()) snapshot.set({ rows: [] })
     else if (alive && task.notice) message.set(task.notice)
   }
-  function range(next: string) {
-    if (busy() || next === days()) return
+  function range(next: string, date?: { days: number; end: string }) {
+    if (busy() || (next === days() && !date)) return
+    custom.set(date ?? null)
+    inspected.set("")
     days.set(next)
     page.set(1)
     snapshot.set({ rows: [] })
     void run()
+  }
+  if (tab === "metrics") {
+    const timer = setInterval(() => {
+      if (alive && !busy() && !inspected() && lifecycle() === "active") void run()
+    }, 30000)
+    cleanup(() => clearInterval(timer))
   }
   untracked(() => void run())
   function set(id: string, next: string | boolean) {
@@ -503,13 +527,28 @@ function Remote(props: Props) {
             id="runtime-period"
             label="时间范围"
             width={compact() ? undefined : 128}
-            options={["7", "30", "90"].map((value) => ({ value, label: "最近 " + value + " 天" }))}
+            options={[
+              { value: "1", label: "今天 (UTC)" },
+              ...["7", "30", "90"].map((value) => ({ value, label: "最近 " + value + " 天" })),
+              ...(custom() ? [{ value: "custom", label: "自定义日期" }] : []),
+            ]}
             value={days()}
             disabled={busy()}
-            onChange={range}
+            onChange={(v) => range(v)}
           />
         </If>
       </View>
+      <If when={tab === "metrics"}>
+        <MetricRange
+          days={custom()?.days ?? Number(days())}
+          end={custom()?.end}
+          busy={busy()}
+          apply={(v) => range("custom", v)}
+        />
+        <If when={!!inspected()}>
+          <MetricSession id={inspected()} read={service.sessionDetail} close={() => inspected.set("")} />
+        </If>
+      </If>
       <If when={message()}>
         <Text testID="runtime-message" class={failed() ? "text-sm text-destructive" : "text-sm text-muted-foreground"}>
           {message()}
@@ -521,7 +560,15 @@ function Remote(props: Props) {
       <If when={snapshot().stats}>
         <Text class="text-base font-medium text-foreground">{snapshot().stats}</Text>
       </If>
-      <If when={!matching().length && !failed()}>
+      <If when={!!snapshot().metrics && showDashboard()}>
+        <MetricsDashboard
+          data={snapshot().metrics!}
+          rows={snapshot().rows}
+          sweep={service.sweep}
+          inspect={inspected.set}
+        />
+      </If>
+      <If when={!matching().length && !failed() && !(showDashboard() && snapshot().metrics)}>
         <View class="items-center rounded-xl border border-border p-6">
           <Text class="text-sm text-muted-foreground">
             {busy()
@@ -563,6 +610,14 @@ function Remote(props: Props) {
                         )}
                       </Each>
                     </View>
+                  </If>
+                  <If when={tab === "metrics" && row().kind === "会话"}>
+                    <Button
+                      compact
+                      id={"session-detail-" + row().id}
+                      label="详情"
+                      onPress={() => inspected.set(row().id.slice(2))}
+                    />
                   </If>
                   <If when={row().id === "context" && tab === "system"}>
                     <SelectField
@@ -618,7 +673,7 @@ function Remote(props: Props) {
           </View>
         )}
       </Each>
-      <If when={matching().length > visible().length}>
+      <If when={!showDashboard() && matching().length > visible().length}>
         <Button
           id="runtime-more"
           label={"显示更多 (" + visible().length + "/" + matching().length + ")"}

@@ -9,6 +9,8 @@ import type {
   ForwardRequestMetrics,
   MemoryTimelinePoint,
   SessionMetrics,
+  SessionDetail,
+  ThresholdSweep,
   MetricsSummary,
   UnifiedSummary,
   UnifiedTimelinePoint,
@@ -66,7 +68,22 @@ export type Line = {
   pick?: boolean
   numeric?: number | null
 }
+export type MetricData = {
+  start: string
+  end: string
+  updated: number
+  summary: UnifiedSummary | null
+  chat: MetricsSummary | null
+  models: ModelMetrics[] | null
+  sessions: SessionMetrics[] | null
+  trend: UnifiedTimelinePoint[] | null
+  usage: MetricsUsageBreakdownResponse | null
+  endpoints: ForwardEndpointMetrics[] | null
+  memories: MemoryTimelinePoint[] | null
+  requestsAvailable: boolean
+}
 export interface Snapshot {
+  metrics?: MetricData
   rows: Line[]
   revision?: number
   channels?: ReturnType<typeof readChannels>
@@ -364,11 +381,41 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       ],
     }
   }
-  async function metrics(days: number): Promise<Snapshot> {
-    const today = new Date(),
-      end = today.toISOString().slice(0, 10)
-    today.setUTCDate(today.getUTCDate() - days + 1)
-    const date = "?start_date=" + today.toISOString().slice(0, 10) + "&end_date=" + end
+  async function sweep(start: string, end: string) {
+    const report = await optional<ThresholdSweep>(
+      "agent/metrics/compression-threshold-sweep?startDate=" + start + "&endDate=" + end,
+    )
+    return report &&
+      report.range?.startDate === start &&
+      report.range.endDate === end &&
+      report.excluded &&
+      report.assumptions &&
+      Array.isArray(report.groups) &&
+      report.groups.every(
+        (g) =>
+          g &&
+          Array.isArray(g.candidates) &&
+          g.recommendation &&
+          (g.recommendation.kind === "insufficient_sample" || g.recommendation.band),
+      )
+      ? report
+      : null
+  }
+  async function sessionDetail(id: string) {
+    if (!id || id === "." || id === ".." || /[\\/]/.test(id)) return null
+    const result = await optional<SessionDetail>("metrics/sessions/" + encodeURIComponent(id))
+    return result?.session?.session_id === id &&
+      Array.isArray(result.rounds) &&
+      result.rounds.every((r) => r?.session_id === id && Array.isArray(r.tool_calls))
+      ? result
+      : null
+  }
+  async function metrics(days: number, end = new Date().toISOString().slice(0, 10)): Promise<Snapshot> {
+    if (!Number.isInteger(days) || days < 1 || days > 365 || !/^\d{4}-\d\d-\d\d$/.test(end)) throw Error()
+    const first = new Date(end)
+    first.setUTCDate(first.getUTCDate() - days + 1)
+    const start = first.toISOString().slice(0, 10)
+    const date = "?start_date=" + start + "&end_date=" + end
     const [summary, models, sessions, trend, usage, endpoints, requests, memories] = await Promise.all([
       optional<UnifiedSummary>("metrics/v2/summary" + date),
       optional<ModelMetrics[]>("metrics/by-model" + date),
@@ -515,6 +562,20 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       })
     return {
       rows,
+      metrics: {
+        start,
+        end,
+        updated: Date.now(),
+        summary,
+        chat,
+        models,
+        sessions,
+        trend,
+        usage,
+        endpoints,
+        memories,
+        requestsAvailable: Array.isArray(requests),
+      },
       stats,
       warning:
         !combined || !models || !sessions || !trend || !usage || !endpoints || !requests || !memories
@@ -522,7 +583,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
           : "",
     }
   }
-  async function load(tab: string, days: number) {
+  async function load(tab: string, days: number, end?: string) {
     switch (tab) {
       case "env":
         return env()
@@ -533,7 +594,7 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
       case "notifications":
         return notifications()
       case "metrics":
-        return metrics(days)
+        return metrics(days, end)
       case "system":
         return system()
       default:
@@ -648,5 +709,5 @@ export function runtimeService(base: string, alive: () => boolean, supportsState
     await preview(share_string, ids)
     return share_string
   }
-  return { load, limit, setting, variable, remove, exportShare }
+  return { load, sweep, sessionDetail, limit, setting, variable, remove, exportShare }
 }
