@@ -31,8 +31,16 @@ export function SubagentTranscriptPane(props: SubagentTranscriptPaneProps) {
   // A retained answer must not mark its successor as already responding.
   const scope = createMemo(() => props.node ? activityScope(props.node) : null)
   const [answerScope, setAnswerScope] = createSignal<string | null>(null)
-  const messageId = createMemo(() => transcript.streamingMessageId)
-  createEffect(messageId, id => { setAnswerScope(id === null ? null : scope()) })
+  // Actor reads and visible messages can arrive in either order. New
+  // text can catch up to a later snapshot without republishing each token.
+  let lastId: string | undefined
+  let lastLength = 0
+  createEffect(() => transcript.streamingMessage, message => {
+    if (!message) setAnswerScope(null)
+    else if (message.id !== lastId || message.content.length > lastLength) setAnswerScope(scope())
+    lastId = message?.id
+    lastLength = message?.content.length ?? 0
+  })
   const streaming = () => answerScope() !== null && answerScope() === scope()
   const entries = createMemo(() => transcript.messages
     .filter((message) => message.role !== "system")

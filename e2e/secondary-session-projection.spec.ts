@@ -489,3 +489,45 @@ test("activity updates preserve child reading position and release interests whe
   expect(observation.webSocketUrls).toHaveLength(2)
   expect(observation.pageErrors).toEqual([])
 })
+
+test("a live answer can overtake the next activation snapshot", async ({ page }, info) => {
+  test.skip(info.project.name !== "desktop-chromium", "wire ordering is independent of viewport")
+  let socket!: WebSocketRoute
+  const { observation } = await prepare(page, undefined, "history", rootId, ws => { socket = ws })
+  await page.getByRole("button", { name: "查看子代理树", exact: true }).click()
+  const panel = page.locator("#right-workbench")
+  await panel.getByRole("treeitem", { name: /Search branch/ }).click()
+  const status = panel.locator("[data-child-summary]")
+  await expect(status).toHaveText("运行中 · 等待输出")
+  const send = (value: unknown) => socket.send(JSON.stringify(value))
+  const ch = "message." + childId
+  const current = structuredClone(activeSnapshot)
+  const activation_id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+  current.snapshot_id = "as1-" + "b".repeat(64)
+  current.nodes[1].activation = { activation_id, attempt: 2, status: "running" }
+  current.nodes[1].revision.actor_directory_revision = 3
+  let release!: () => void
+  const blocked = new Promise<void>(resolve => { release = resolve })
+  await page.route("**/api/v1/actors/all-surface-session/snapshot?*", async route => {
+    await blocked
+    await route.fulfill({ json: current })
+  })
+  send({ ch: "actor." + childId, seq: 1, event: {
+    type: "actor_changed", actor_id: childId, root_actor_id: rootId, parent_actor_id: rootId,
+    activation_id, attempt: 2, event_id: "ae1-" + "c".repeat(64), class: "lifecycle",
+  } })
+  await expect(status).toHaveText("未确认")
+  send({ ch, seq: 1, event: { type: "snapshot", version: 1, history_committed: false, messages: [] } })
+  send({ ch, seq: 2, event: { type: "started", version: 2, message_id: "next", created_at: at } })
+  const append = (seq: number, offset: number, content: string) => send({ ch, seq,
+    event: { type: "delta", version: seq, message_id: "next", offset, content, created_at: at } })
+  append(3, 0, "Next")
+  await expect(panel.getByText("Next", { exact: true })).toBeVisible()
+  release()
+  await expect.poll(() => observation.clientFrames.filter(value =>
+    frame(value).type === "subscribe" && frame(value).ch === "activity." + childId).length).toBe(2)
+  append(4, 4, " answer")
+  await expect(panel.getByText("Next answer", { exact: true })).toBeVisible()
+  await expect(status).toHaveText("运行中 · 正在回答…")
+  expect(observation.pageErrors).toEqual([])
+})

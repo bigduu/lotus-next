@@ -7,6 +7,7 @@ import {
   subscribeMessages,
   type MessageChannelControl,
   type MessageChannelEvent,
+  type VisibleMessageItem,
 } from "@services/chat/v2Stream"
 import {
   applyMessageChannelControl,
@@ -31,7 +32,7 @@ export interface SubagentTranscript {
   loading: boolean
   error: string | null
   truncated: boolean
-  streamingMessageId: string | null
+  streamingMessage: VisibleMessageItem | null
   retry: () => void
 }
 
@@ -159,10 +160,10 @@ export function createSubagentTranscript(currentSessionId: Accessor<string | nul
     get loading() { return visible().loading },
     get error() { return visible().error },
     get truncated() { return visible().truncated },
-    get streamingMessageId() {
+    get streamingMessage() {
       const { terminal, live } = visible().transcript
       const last = live.at(-1)
-      return terminal === null && last?.content.length ? last.id : null
+      return terminal === null && last?.content.length ? last : null
     },
     retry: () => retryCurrent(),
   }
