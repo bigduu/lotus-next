@@ -13,6 +13,12 @@ const root = {
   category: null,
   project_id: "p",
   kind: "root",
+  parent_session_id: null,
+  running_child_count: 0,
+  root_mode_birth_token: "1b".repeat(32),
+  root_mode_transition_epoch: 0,
+  thinking_mode: "standard",
+  root_orchestration_only: false,
   pinned: false,
   is_running: false,
   activity: "idle",
@@ -140,4 +146,62 @@ test("batch pin validates one exact revision per root and reports partial confli
       .map((r) => r.url),
   ).toEqual([one, two])
   expect(app.count("text:selected other")).toBe(1)
+})
+
+const ultra = { thinking_mode: "ultra", root_orchestration_only: true }
+for (const [operation, reason, overrides] of [
+  ["delete", "Ultra", ultra],
+  ["clear", "Ultra", ultra],
+  ["delete", "same ID recreated", { created_at: "2026-04-21T14:00:00Z" }],
+  ["clear", "same ID recreated", { created_at: "2026-04-21T14:00:00Z" }],
+  ["clear", "project moved", { project_id: "elsewhere" }],
+  ["clear", "missing creation time", { created_at: undefined }],
+  ["delete", "changed parent", { parent_session_id: "other" }],
+  ["delete", "waiting for approval", { has_pending_approval: true }],
+  ["delete", "missing project", { project_id: undefined }],
+  ["delete", "missing lifetime", { root_mode_birth_token: undefined }],
+  ["delete", "missing child status", { running_child_count: undefined }],
+  ["clear", "running children", { running_child_count: 1 }],
+  ["clear", "missing mode", { thinking_mode: undefined }],
+] as const)
+  test("row " + operation + " refuses " + reason, async () => {
+    const app = await run({ [one]: response(overrides) })
+    await app.press("id:more-one")
+    await app.press("id:actions-one-" + operation)
+    await app.waitFor("id:confirm")
+    expect(app.requests().length).toBe(0)
+    await app.press("id:confirm")
+    await app.waitFor("text:会话已变更或不可编辑，请刷新后重试")
+    expect(app.requests().map((r) => [r.method, r.url])).toEqual([["GET", one]])
+    expect(app.shows("id:session-one")).toBe(true)
+  })
+
+test("single delete confirms the matching root once, then verifies absence", async () => {
+  let removed = false
+  const app = await run({
+    [one]: () => (removed ? { status: 404 } : response()),
+    ["DELETE " + one]: (req) => {
+      expect(new Headers(req.headers).get("if-match")).toBe('"7"')
+      removed = true
+      return { status: 200 }
+    },
+  })
+  await app.press("id:more-one")
+  await app.press("id:actions-one-delete")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitUntil(() => !app.shows("id:session-one"))
+  expect(app.requests().map((r) => r.method)).toEqual(["GET", "DELETE", "GET"])
+  expect(app.shows("id:session-two")).toBe(true)
+})
+
+test("batch delete also refuses Ultra and incomplete authority details", async () => {
+  const app = await run({
+    [one]: response(ultra),
+    [two]: response({ id: "two", title: "会话二", root_orchestration_only: undefined }),
+  })
+  await choose(app, "delete")
+  await app.press("id:confirm")
+  await app.waitFor("text:已确认 0 项，跳过 2 项，未确认 0 项")
+  expect(app.requests().map((r) => r.method)).toEqual(["GET", "GET"])
 })

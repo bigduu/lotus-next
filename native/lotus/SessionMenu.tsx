@@ -1,4 +1,4 @@
-import { isLocalTextChatId, loopback } from "./LocalChat"
+import { isLocalTextChatId } from "./LocalChat"
 import { originOf, type Origin } from "./SessionPlacement"
 import { PlacementDialog } from "./PlacementDialog"
 import { QuickTaskDialog } from "./QuickTaskDialog"
@@ -6,47 +6,39 @@ import { uiZhCn } from "../../src/shared/i18n/resources/ui-zh-CN"
 import { Clipboard, Text, View, signal, token } from "nsh"
 import { Input } from "nsh/base"
 import type { SessionItem } from "./BambooChat"
-import { clearMessages, readSession, request, sessionURL } from "./BambooSession"
+import { changeHistory, historyTarget, sameTarget, type BatchItem } from "./SessionBatch"
+import { request, sessionURL } from "./BambooSession"
 import type { Conversation } from "./conversation"
 import { Menu, Modal, hint } from "./ui"
 import { Icon, type Glyph } from "./Icons"
 
 type Operation = "clear" | "delete" | "generate"
 
-async function apply(
-  c: Conversation,
-  base: string,
-  id: string,
-  action: Operation,
-  title: string,
-  localCreated?: string,
-) {
+type Pending = { target: BatchItem | null; kind: Operation; base: string; sid: string; title: string }
+
+async function apply(c: Conversation, task: Pending) {
+  const { base, sid: id, kind: action, target } = task
   if (c.busy() || c.connecting() || c.peerLocked?.() || base !== c.base() || !c.list().some((s) => s.id === id)) return
   const url = sessionURL({ base, session: id })
   c.busy.set(true)
   c.notice.set("")
   try {
     if (action !== "generate") {
-      const current = await readSession({ base, session: id })
-      const allowed = localCreated
-        ? action === "delete" &&
-          loopback(base) &&
-          isLocalTextChatId(id) &&
-          current.localText &&
-          current.canSend &&
-          current.created === localCreated
-        : current.editable
-      if (!allowed || (current.title || "未命名会话") !== title || id === "bamboo-default-supervisor") {
-        throw Error("会话已变更或不可编辑，请刷新后重试")
+      const stillCurrent = () => {
+        if (!target || c.base() !== base || c.connecting() || c.peerLocked?.()) return false
+        const rows = c.list().filter((s) => s.id === id)
+        if (rows.length !== 1 || rows[0].is_running || rows[0].thinking_mode === "ultra") return false
+        const selected = c.selected() === id
+        if (selected && (c.running() || c.info()?.mode === "ultra")) return false
+        const latest = historyTarget(base, rows[0], selected ? c.info()?.birth : undefined)
+        return sameTarget(latest, target)
       }
-    }
-    if (action === "delete") {
-      const response = await request(url, { method: "DELETE" })
-      if (localCreated && response.status !== 200) throw Error("未确认删除本机快速对话")
-      c.forgetSession(id)
-    } else if (action === "clear") {
-      await clearMessages({ base, session: id })
-      c.reloadSession(id, true)
+      const result = target ? await changeHistory(target, action, stillCurrent) : "changed"
+      if (base !== c.base()) return
+      if (result === "changed") throw Error("会话已变更或不可编辑，请刷新后重试")
+      if (result !== "saved" || !stillCurrent()) throw Error("操作未确认，请刷新会话")
+      if (action === "delete") c.forgetSession(id)
+      else c.reloadSession(id, true)
     } else {
       const receipt = await (await request(url + "/regenerate-title?wait=true", { method: "POST" }, 35000)).json()
       c.reloadSession(id)
@@ -56,7 +48,7 @@ async function apply(
     }
     await c.refreshList()
   } catch (error) {
-    c.notice.set(error instanceof Error ? error.message : "操作未确认，请刷新会话")
+    if (base === c.base()) c.notice.set(error instanceof Error ? error.message : "操作未确认，请刷新会话")
   } finally {
     c.busy.set(false)
   }
@@ -77,20 +69,24 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     !!origin() &&
     (c as Conversation & { features?: () => string[] }).features?.().includes("sessions.project_category_list.v1")
   const local = () => props.session.chat_transport === "local-jsonl" || isLocalTextChatId(id())
-  const canDeleteLocal = () =>
-    loopback(c.base()) &&
-    isLocalTextChatId(id()) &&
-    !!props.session.created_at &&
-    Number.isFinite(Date.parse(props.session.created_at))
-  const pending = signal<{ localCreated?: string; kind: Operation; base: string; sid: string; title: string } | null>(
-    null,
-  )
+  const history = () => historyTarget(c.base(), props.session, active() ? c.info()?.birth : undefined)
+  const pending = signal<Pending | null>(null)
   const remove = () => pending()?.kind === "delete"
   const generate = () => pending()?.kind === "generate"
   const locked = () => c.busy() || c.connecting() || !!c.peerLocked?.()
   const ongoing = () => props.session.is_running || (active() && c.running())
   const restricted = () =>
-    ongoing() || props.session.thinking_mode === "ultra" || (active() && c.info()?.mode === "ultra")
+    !history() || ongoing() || props.session.thinking_mode === "ultra" || (active() && c.info()?.mode === "ultra")
+  function canConfirm(task: Pending | null) {
+    return (
+      !!task &&
+      !locked() &&
+      task.base === c.base() &&
+      task.sid === id() &&
+      task.title === title() &&
+      (task.kind === "generate" || (!restricted() && sameTarget(task.target, history())))
+    )
+  }
   const action = (key: string, label: string, icon: Glyph, danger = false) => ({
     id: key,
     label,
@@ -99,7 +95,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
     glyph: <Icon name={icon} color={token(danger ? "destructive" : "muted-foreground")} />,
   })
   function choose(key: string) {
-    if (locked() || (local() && key !== "copy" && !(key === "delete" && canDeleteLocal()))) return
+    if (locked() || (local() && key !== "copy" && !(key === "delete" && history()))) return
     if (key === "category" || key === "section") {
       const selected = origin()
       if (selected && (key === "category" ? supported() : selected.project))
@@ -123,7 +119,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
         base: c.base(),
         sid: id(),
         title: title(),
-        localCreated: local() ? props.session.created_at : undefined,
+        target: history(),
       })
   }
   return (
@@ -199,7 +195,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
                 local()
                   ? [
                       action("copy", "复制会话 ID", "copy"),
-                      ...(canDeleteLocal() ? [action("delete", "删除", "trash", true)] : []),
+                      ...(history() ? [action("delete", "删除", "trash", true)] : []),
                     ]
                   : id() === "bamboo-default-supervisor"
                     ? [action("copy", "复制会话 ID", "copy")]
@@ -256,14 +252,14 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
           title={remove() ? "删除会话" : generate() ? "AI 生成标题" : uiZhCn.conversation_clear_title}
           action={remove() ? "删除" : generate() ? "生成标题" : uiZhCn.conversation_clear_action}
           compact
-          subject={pending()?.kind === "clear" ? title() + " · " + id() : undefined}
+          subject={pending()?.kind === "clear" ? pending()?.title + " · " + pending()?.sid : undefined}
           detail={pending()?.kind === "clear" ? uiZhCn.conversation_clear_limits : undefined}
           danger={!generate()}
-          disabled={locked() || pending()?.title !== title() || (!generate() && restricted())}
+          disabled={!canConfirm(pending())}
           width={remove() ? 384 : 512}
           description={
             remove()
-              ? uiZhCn.delete_session_description.replace("{{title}}", () => title())
+              ? uiZhCn.delete_session_description.replace("{{title}}", () => pending()?.title ?? "")
               : generate()
                 ? "使用已配置的模型为「" + title() + "」生成新标题，可能产生模型费用。"
                 : uiZhCn.conversation_clear_impact
@@ -271,9 +267,9 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
           cancel={() => pending.set(null)}
           confirm={() => {
             const task = pending()
+            if (!task || !canConfirm(task)) return
             pending.set(null)
-            if (task && task.sid === id() && task.title === title() && (task.kind === "generate" || !restricted()))
-              void apply(c, task.base, task.sid, task.kind, task.title, task.localCreated)
+            void apply(c, task)
           }}
         />
       </If>

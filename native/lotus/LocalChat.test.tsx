@@ -15,6 +15,10 @@ const session = {
   id: sid,
   chat_transport: "local-jsonl",
   kind: "root",
+  pinned: false,
+  parent_session_id: null,
+  project_id: null,
+  running_child_count: 0,
   title: "本机文字历史",
   live_model_selection: false,
   thinking_mode: "standard",
@@ -82,16 +86,23 @@ test("remote, non-text, elevated and cross-session local requests are rejected",
   for (const opt of invalid) fails(() => localRequest(ref, "hi", id, { ...options, ...opt }))
 })
 
-async function chat(current: boolean) {
+async function chat(current: boolean, deletion?: "absent" | "exists") {
+  let removed = false
   let message = "",
     attempts = 0
   const network: Exclude<NonNullable<OpenOptions["network"]>, string> = {
-    [api + "sessions?kind=root&limit=60&offset=0"]: { body: { sessions: [session], total: 1 } },
+    [api + "sessions?kind=root&limit=60&offset=0"]: () => ({
+      body: { sessions: removed ? [] : [session], total: removed ? 0 : 1 },
+    }),
     [api + "execute/defaults"]: { body: { ...model, default_session_permission_mode: "auto" } },
     [base + "/v1/bamboo/provider-catalog"]: {
       body: { providers: [{ id: model.provider, enabled: true }], models: [{ reference: model }] },
     },
-    [api + "sessions/" + sid]: { body: { session } },
+    [api + "sessions/" + sid]: () => (removed ? { status: 404 } : { body: { session } }),
+    ["DELETE " + api + "sessions/" + sid]: () => {
+      removed = deletion === "absent"
+      return { status: 200 }
+    },
     [api + "history/" + sid]: () => ({
       body: {
         session_id: sid,
@@ -167,3 +178,21 @@ test("fast and ordinary drafts are separate and a mismatched receipt cannot cons
   const body = JSON.parse(a.requests().find((r) => r.url === api + "chat")!.body!)
   expect(body.permission_mode).toBe("default")
 })
+
+for (const outcome of ["absent", "exists"] as const)
+  test("local JSONL deletion requires confirmed absence without Actor ETag: " + outcome, async () => {
+    const app = await chat(true, outcome)
+    await app.waitFor("text:历史内容")
+    await app.press("id:more-" + sid)
+    await app.press("id:actions-" + sid + "-delete")
+    await app.waitFor("id:confirm")
+    await app.press("id:confirm")
+    if (outcome === "absent") await app.waitUntil(() => !app.shows("text:历史内容") && !app.shows("id:session-" + sid))
+    else {
+      await app.waitFor("text:操作未确认，请刷新会话")
+      expect(app.shows("text:历史内容")).toBe(true)
+    }
+    const actions = app.requests().filter((r) => r.url === api + "sessions/" + sid)
+    expect(actions.slice(-3).map((r) => r.method)).toEqual(["GET", "DELETE", "GET"])
+    expect(new Headers(actions.find((r) => r.method === "DELETE")!.headers).get("if-match")).toBe(null)
+  })

@@ -4,7 +4,16 @@ import { Menu, Modal } from "./ui"
 import { text as tr } from "./preferences"
 import type { Conversation } from "./conversation"
 import { SessionRow } from "./SessionMenu"
-import { member, mutateOne, readGroups, type BatchItem, type Group, type Listed, type BatchKind } from "./SessionBatch"
+import {
+  member,
+  mutateOne,
+  readGroups,
+  sameTarget,
+  type BatchItem,
+  type Group,
+  type Listed,
+  type BatchKind,
+} from "./SessionBatch"
 type Tab = "recent" | "pin" | "project"
 type Entry =
   | { type: "row"; item: Listed }
@@ -47,8 +56,6 @@ function grouped(items: Listed[], groups: Group[], closed: Set<string>, query: s
   return entries
 }
 const actionNames = { pin: "置顶", unpin: "取消置顶", delete: "删除" }
-const equal = (first: BatchItem | null, second: BatchItem | null) =>
-  !!first && !!second && JSON.stringify(first) === JSON.stringify(second)
 export function SessionList(props: { chat: Conversation; close: () => void; query: string }) {
   const c = props.chat as Conversation & { owner?: () => boolean; refreshCurrent?: () => void }
   const mode = signal<Tab>("recent"),
@@ -157,7 +164,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
   }
   const protectedItem = (item: Listed) =>
     !member(c.base(), item) || c.list().filter((s) => s.id === item.id).length !== 1
-  const picked = (item: Listed) => selection()?.targets.some((t) => equal(member(c.base(), item), t)) ?? false
+  const picked = (item: Listed) => selection()?.targets.some((t) => sameTarget(member(c.base(), item), t)) ?? false
   function toggle(item: Listed) {
     const current = selection(),
       entry = member(c.base(), item)
@@ -198,7 +205,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
         progress.set(saved + errors.length + 1 + " / " + current.targets.length)
         const same = () => {
           const list = c.list().filter((s) => s.id === item.session)
-          return active() && list.length === 1 && equal(member(c.base(), list[0]), item)
+          return active() && list.length === 1 && sameTarget(member(c.base(), list[0]), item)
         }
         const status = await mutateOne(item, action, same)
         if (!active()) break

@@ -6,6 +6,13 @@ const one = {
   id: "one",
   title: "会话一",
   kind: "root",
+  parent_session_id: null,
+  running_child_count: 0,
+  root_mode_birth_token: "1b".repeat(32),
+  root_mode_transition_epoch: 0,
+  project_id: null,
+  pinned: false,
+  created_at: "2026-04-19T12:00:00Z",
   activity: "idle",
   is_running: false,
   thinking_mode: "standard",
@@ -23,15 +30,29 @@ const sessions = [
   { ...one, id: "bamboo-default-supervisor", title: "Supervisor" },
 ]
 const endpoint = base + "/api/v1/sessions/one"
-async function start(width = 1180, height = 812, clear: "blocked" | "confirmed" | "stale" = "blocked") {
+async function start(
+  width = 1180,
+  height = 812,
+  clear: "blocked" | "confirmed" | "stale" | "replaced" = "blocked",
+  missingCreated = false,
+) {
   let empty = false
+  // Index rows do not include detail-only Root mode and lifetime fields.
+  const rows = sessions.map((row) => ({
+    ...row,
+    created_at: missingCreated && row.id === "two" ? undefined : row.created_at,
+    root_mode_birth_token: undefined,
+    root_mode_transition_epoch: undefined,
+    thinking_mode: undefined,
+    root_orchestration_only: undefined,
+  }))
   const app = await open("./App.tsx", {
     platform: "macos",
     width,
     height,
     storage: { "lotus.backend": base, ["lotus.session." + base]: "one" },
     network: {
-      [base + "/api/v1/sessions?kind=root&limit=60&offset=0"]: { body: { sessions, total: sessions.length } },
+      [base + "/api/v1/sessions?kind=root&limit=60&offset=0"]: { body: { sessions: rows, total: rows.length } },
       [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
       [base + "/v1/bamboo/provider-catalog"]: {
         body: {
@@ -43,13 +64,14 @@ async function start(width = 1180, height = 812, clear: "blocked" | "confirmed" 
         headers: { etag: '"3"' },
         body: { session: { ...sessions[1], activity: "waiting_user" } },
       },
+      ["DELETE " + endpoint]: { status: 200 },
       ["POST " + endpoint + "/clear"]: () => {
         if (clear === "blocked")
           return {
             status: 409,
             body: { error: { code: "session_clear_authority_conflict" }, retryable: false },
           }
-        empty = clear === "confirmed"
+        empty = clear === "confirmed" || clear === "replaced"
         return { body: { session_id: "one", success: true } }
       },
       [base + "/api/v1/history/one"]: () => ({
@@ -60,7 +82,16 @@ async function start(width = 1180, height = 812, clear: "blocked" | "confirmed" 
             : [{ id: "reply", role: "assistant", content: "当前会话正文", created_at: new Date().toISOString() }],
         },
       }),
-      [endpoint]: () => ({ headers: { etag: '"2"' }, body: { session: { ...one, message_count: empty ? 0 : 1 } } }),
+      [endpoint]: () => ({
+        headers: { etag: '"2"' },
+        body: {
+          session: {
+            ...one,
+            root_mode_birth_token: empty && clear === "replaced" ? "2c".repeat(32) : one.root_mode_birth_token,
+            message_count: empty ? 0 : 1,
+          },
+        },
+      }),
       [endpoint + "/history?projection=messages"]: () => ({
         body: {
           session_id: "one",
@@ -157,7 +188,7 @@ test("a blocked clear keeps messages and never retries or deletes", async () => 
   expect(writes[0].method).toBe("POST")
 })
 
-for (const outcome of ["confirmed", "stale"] as const)
+for (const outcome of ["confirmed", "stale", "replaced"] as const)
   test("clear requires a matching readback before dropping messages: " + outcome, async () => {
     const app = await start(1180, 812, outcome)
     await app.press("id:more-one")
@@ -170,6 +201,33 @@ for (const outcome of ["confirmed", "stale"] as const)
       await app.waitFor("text:" + uiZhCn.conversation_clear_readback_failed)
       expect(app.shows("text:当前会话正文")).toBe(true)
     }
-    expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
-    expect(app.requests().some((r) => r.url.endsWith("/api/v1/history/one"))).toBe(true)
+    const requests = app.requests()
+    const write = requests.findIndex((r) => r.method === "POST")
+    expect(requests.filter((r) => r.method === "POST").length).toBe(1)
+    expect(new Headers(requests[write].headers).get("if-match")).toBe('"2"')
+    expect(requests.slice(write + 1).some((r) => r.url.endsWith("/api/v1/history/one"))).toBe(outcome !== "replaced")
   })
+
+test("a list row without lifetime identity cannot be deleted or cleared", async () => {
+  const app = await start(1180, 812, "blocked", true)
+  await app.press("id:more-two")
+  await app.waitFor("id:actions-two-delete")
+  expect(app.enabled("id:actions-two-delete")).toBe(false)
+  expect(app.enabled("id:actions-two-clear")).toBe(false)
+  expect(app.requests().some((r) => r.url.endsWith("/sessions/two"))).toBe(false)
+})
+
+test("DELETE 200 alone cannot discard the selected transcript or draft", async () => {
+  const app = await start()
+  await app.type("id:message-input", "保留我的草稿")
+  await app.press("id:more-one")
+  await app.press("id:actions-one-delete")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:操作未确认，请刷新会话")
+  expect(app.shows("text:当前会话正文")).toBe(true)
+  expect(app.value("id:message-input")).toBe("保留我的草稿")
+  const actions = app.requests().filter((r) => r.url === endpoint)
+  expect(actions.slice(-3).map((r) => r.method)).toEqual(["GET", "DELETE", "GET"])
+  expect(actions.filter((r) => r.method === "DELETE").length).toBe(1)
+})

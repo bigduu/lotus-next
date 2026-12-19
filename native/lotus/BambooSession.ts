@@ -243,9 +243,11 @@ export async function editSidebar(connection: Connection, edit: SidebarEdit) {
 
 // A rejected clear and an unconfirmed write have different recovery paths.
 // Send once. Only discard the local transcript after reading back the store.
-export async function clearMessages(target: Connection) {
+export async function clearMessages(target: Connection, etag: string, verified: (session: unknown) => boolean) {
   const url = sessionURL(target)
-  const response = await sendRequest(url + "/clear", { method: "POST" }).catch(() => null)
+  const response = await sendRequest(url + "/clear", { method: "POST", headers: { "If-Match": etag } }).catch(
+    () => null,
+  )
   if (!response) throw Error(uiZhCn.conversation_clear_unknown)
   const receipt = await response.json().catch(() => null)
   if (response.status === 409) {
@@ -257,8 +259,12 @@ export async function clearMessages(target: Connection) {
   if (!response.ok || receipt?.success !== true || receipt.session_id !== target.session)
     throw Error(uiZhCn.conversation_clear_unknown)
   try {
-    const { session } = await (await request(url)).json()
-    const history = await (await request(target.base + "/api/v1/history/" + encodeURIComponent(target.session))).json()
+    const headers = { "Cache-Control": "no-cache" }
+    const { session } = await (await request(url, { headers })).json()
+    if (!verified(session)) throw Error(uiZhCn.conversation_clear_readback_failed)
+    const history = await (
+      await request(target.base + "/api/v1/history/" + encodeURIComponent(target.session), { headers })
+    ).json()
     if (
       session?.id === target.session &&
       session.is_running === false &&

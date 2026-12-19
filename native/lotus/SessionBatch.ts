@@ -1,11 +1,11 @@
-import { isLocalTextChatId } from "./LocalChat"
+import { isLocalTextChatId, loopback } from "./LocalChat"
 import type { SessionItem } from "./BambooChat"
-import { request, sessionURL, validRevision } from "./BambooSession"
+import { clearMessages, request, sendRequest, sessionURL, validRevision } from "./BambooSession"
 import { originOf, type Origin } from "./SessionPlacement"
 import { isRecord } from "./messageProjection"
 import { checkOwner } from "./settingsCatalog"
 export type BatchKind = "pin" | "unpin" | "delete"
-export type BatchItem = Origin & { pinned: boolean; title: string }
+export type BatchItem = Origin & { pinned: boolean; title: string; birth?: string }
 export type BatchResult = "saved" | "changed" | "uncertain"
 export type Group = {
   id: string
@@ -18,14 +18,36 @@ export type Listed = SessionItem & {
   category?: string | null
   kind?: string
   parent_session_id?: string | null
+  root_mode_birth_token?: string
 }
 
 export function member(base: string, item: Listed): BatchItem | null {
   if (item.chat_transport === "local-jsonl" || isLocalTextChatId(item.id)) return null
+  return historyTarget(base, item)
+}
+
+export function historyTarget(base: string, item: Listed, birth?: string): BatchItem | null {
   const origin = originOf(base, item)
+  const local = isLocalTextChatId(item.id)
+  if (local !== (item.chat_transport === "local-jsonl") || (local && (!loopback(base) || item.project_id !== null)))
+    return null
+  if (birth && item.root_mode_birth_token !== undefined && item.root_mode_birth_token !== birth) return null
   if (!origin || item.parent_session_id || typeof item.pinned !== "boolean" || typeof item.title !== "string")
     return null
-  return { ...origin, pinned: item.pinned, title: item.title }
+  return { ...origin, pinned: item.pinned, title: item.title, birth: item.root_mode_birth_token ?? birth }
+}
+export function sameTarget(a: BatchItem | null, b: BatchItem | null) {
+  return (
+    !!a &&
+    !!b &&
+    a.base === b.base &&
+    a.session === b.session &&
+    a.created === b.created &&
+    a.project === b.project &&
+    a.title === b.title &&
+    a.pinned === b.pinned &&
+    a.birth === b.birth
+  )
 }
 const valid = (v: unknown): v is string => typeof v === "string" && !!v.trim() && v !== "." && v !== ".."
 export async function readGroups(base: string, active: () => boolean): Promise<Group[]> {
@@ -80,10 +102,75 @@ function same(before: BatchItem, s: unknown) {
   )
 }
 const headers = { "Cache-Control": "no-cache" }
+// The list index omits Root mode and its lifetime token. Only a fresh detail
+// read can authorize a destructive action. Local JSONL has no Actor ETag.
+function idleRoot(item: BatchItem, session: unknown) {
+  if (
+    !isRecord(session) ||
+    !same(item, session) ||
+    session.parent_session_id !== null ||
+    session.pinned !== item.pinned ||
+    session.thinking_mode !== "standard" ||
+    session.root_orchestration_only !== false ||
+    session.is_running !== false ||
+    !(session.activity === "idle" || session.activity === "terminal") ||
+    session.has_pending_question !== false ||
+    (session.has_pending_approval !== undefined && session.has_pending_approval !== false) ||
+    (isRecord(session.plan_mode) && session.plan_mode.status === "awaiting_approval") ||
+    session.running_child_count !== 0
+  )
+    return false
+  if (isLocalTextChatId(item.session))
+    return (
+      loopback(item.base) &&
+      item.project === null &&
+      session.chat_transport === "local-jsonl" &&
+      session.live_model_selection === false &&
+      session.permission_mode === "default" &&
+      session.root_mode_birth_token == null &&
+      session.execution_compatibility == null
+    )
+  return (
+    session.chat_transport !== "local-jsonl" &&
+    typeof session.root_mode_birth_token === "string" &&
+    /^[0-9a-f]{64}$/i.test(session.root_mode_birth_token) &&
+    (item.birth === undefined || item.birth === session.root_mode_birth_token) &&
+    isRecord(session.execution_compatibility) &&
+    session.execution_compatibility.execution_allowed === true
+  )
+}
+
+export async function changeHistory(
+  item: BatchItem,
+  method: "delete" | "clear",
+  active: () => boolean,
+): Promise<BatchResult> {
+  if (!active()) return "changed"
+  const url = sessionURL(item)
+  const before = await request(url, { headers })
+  const { session } = await before.json()
+  const etag = before.headers.get("etag")
+  const local = isLocalTextChatId(item.session)
+  if (!active() || !idleRoot(item, session) || (!local && !validRevision(etag))) return "changed"
+  // Neither endpoint currently fences concurrent changes on the server. Do
+  // not retry an uncertain write or drop a draft until readback confirms it.
+  if (method === "clear") {
+    if (local || !etag) return "changed"
+    const snapshot = { ...item, birth: session.root_mode_birth_token }
+    await clearMessages(item, etag, (fresh) => active() && idleRoot(snapshot, fresh))
+    return active() ? "saved" : "uncertain"
+  }
+  const response = await request(url, { method: "DELETE", headers: !local && etag ? { "If-Match": etag } : undefined })
+  if (response.status !== 200 || !active()) return "uncertain"
+  const check = await sendRequest(url, { headers })
+  return active() && check.status === 404 ? "saved" : "uncertain"
+}
+
 export async function mutateOne(item: BatchItem, method: BatchKind, active: () => boolean): Promise<BatchResult> {
   if (!active()) return "changed"
   const url = sessionURL(item)
   try {
+    if (method === "delete") return await changeHistory(item, method, active)
     const before = await request(url, { headers }),
       etag = before.headers.get("etag")
     const { session } = await before.json()
@@ -95,26 +182,6 @@ export async function mutateOne(item: BatchItem, method: BatchKind, active: () =
       session.execution_compatibility?.execution_allowed !== true
     )
       return "changed"
-    if (method === "delete") {
-      if (
-        session.is_running !== false ||
-        !(session.activity === "idle" || session.activity === "terminal") ||
-        session.has_pending_question !== false ||
-        session.has_pending_approval === true ||
-        session.plan_mode?.status === "awaiting_approval" ||
-        session.running_child_count > 0
-      )
-        return "changed"
-      // DELETE currently has no transactional revision check. Submit once, then verify absence.
-      await request(url, { method: "DELETE", headers: { "If-Match": etag } })
-      if (!active()) return "uncertain"
-      try {
-        await request(url, { headers })
-      } catch (e) {
-        if (e instanceof Error && e.message.endsWith("HTTP 404")) return "saved"
-      }
-      return "uncertain"
-    }
     const pinned = method === "pin"
     if (session.pinned === pinned) return "saved"
     const result = await request(url, {
