@@ -221,6 +221,62 @@ test("a Host-followed change updates settings and a fresh chat without another a
   expect(writes).toEqual([])
 })
 
+test("an open default model input follows Magpie with a saved session and same-name providers", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("bodhi_onboarded_v1", "1")
+    localStorage.setItem("lotus_ui_locale_v1", "en-US")
+  })
+  const observation = await installArtifactRuntime(page, standaloneScenario, [], {
+    bootstrapCapabilities: ["magpie.handoff.v1"],
+  })
+  const previous = { provider: "magpie-previous", model: "sandbox/fixture-alpha" }
+  const next = { provider: "magpie-next", model: "sandbox/fixture-beta" }
+  const other = { provider: "fixture-provider", model: "fixture-model" }
+  let current = previous
+  const visible = () => current === next ? [next, previous, other] : [previous, other]
+  await page.route("**/api/v1/bamboo/settings/provider-instances", (route) => route.fulfill({ json: {
+    default_provider_instance_id: current.provider,
+    instances: visible().map(({ provider, model }) => ({
+      id: provider, type: "openai", label: provider === other.provider ? "OpenAI" : "Magpie", enabled: true,
+      config: { model, runtime_models: [model] },
+    })),
+    defaults: { chat: current }, features: { provider_model_ref: true },
+  } }))
+  await page.route("**/api/v1/bamboo/provider-catalog", (route) => route.fulfill({ json: {
+    providers: [], models: visible().map((reference) => ({
+      reference, display_name: reference.model, provider_display_name: "Magpie",
+      capabilities: { supports_tools: true, supports_vision: false, supports_reasoning: true },
+    })),
+  } }))
+  await page.route("**/api/v1/bamboo/settings/magpie/handoff", (route) => route.fulfill({ json: {
+    available: true, model: current.model, gateway: "http://127.0.0.1:3425",
+    native_protocols: [current === next ? "responses" : "chat"],
+    handoff_digest: (current === next ? "b" : "a").repeat(64),
+    host_incarnation: "fixture-generation", provider_revision: current === next ? 8 : 7,
+    follow_supported: true, following: true, reviewed: true, active_provider_instance_id: current.provider,
+  } }))
+  const settings = await openProviderSettings(page)
+  const setup = settings.getByRole("region", { name: "Set up Magpie" })
+  const input = settings.getByRole("combobox", { name: "Chat (required) model", exact: true })
+  const save = settings.getByRole("button", { name: "Save preferences", exact: true })
+  await expect(setup.getByText("Model: " + previous.model)).toBeVisible()
+  await expect(input).toHaveValue(previous.model)
+  await expect(save).toBeHidden()
+  current = next
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+  await expect(setup.getByText("Model: " + next.model)).toBeVisible()
+  await expect(input).toHaveValue(next.model)
+  await expect(save).toBeHidden()
+  await expect(settings.locator(".provider-defaults").getByRole("alert")).toHaveCount(0)
+  await settings.getByRole("button", { name: "Back to chat", exact: true }).click()
+  await expect(page.getByTestId("model-effort-picker")).toContainText(other.model)
+  await sidebarAction(page, "New Session")
+  await expect(page.getByTestId("model-effort-picker")).toHaveAccessibleName(/sandbox\/fixture-beta/)
+  expect(observation.httpRequests.filter(({ method, url }) => method === "POST" &&
+    /\/bamboo\/(config|settings\/magpie\/handoff\/.+)$/.test(url))).toEqual([])
+  expect(observation.pageErrors).toEqual([])
+})
+
 test("a committed home review refreshes the provider store after the dialog closes", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("bodhi_onboarded_v1", "1")

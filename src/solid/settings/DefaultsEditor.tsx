@@ -61,6 +61,7 @@ interface ModelFieldsProps {
 
 function ModelFields(props: ModelFieldsProps) {
   const text = createUiText()
+  const selectedProvider = () => props.value.provider || (props.canUnset ? UNSET : undefined)
 
   const providerOptions = createMemo(() => {
     const current = props.value.provider
@@ -86,13 +87,15 @@ function ModelFields(props: ModelFieldsProps) {
         <Show when={props.primary}><span aria-hidden="true" class="mb-1 block text-xs text-muted-foreground">{text("provider_9e218722")}</span></Show>
         <Select selectOnly class="w-full"
           label={props.providerLabel}
-          value={props.value.provider || (props.canUnset ? UNSET : undefined)}
+          value={selectedProvider()}
           disabled={props.disabled}
           options={providerOptions()}
           placeholder={text("provider_9e218722")}
           onValueChange={(value) => {
-            if (value === UNSET) props.update(emptyRef())
-            else props.update({ provider: value, model: value === props.value.provider ? props.value.model : "" })
+            // Rebuilding the option list can echo the still-rendered selection
+            // while a new Host default is queued. Only user changes reset a model.
+            if (value === selectedProvider()) return
+            props.update(value === UNSET ? emptyRef() : { provider: value, model: "" })
           }}
         />
       </div>
