@@ -106,6 +106,64 @@ it("labels non-local access without exposing a review or submitting changes", as
   expect(ui.write).not.toHaveBeenCalled()
 })
 
+it.each([
+  { supported: true, chat: true },
+  { supported: true, chat: false },
+  { supported: false, chat: true },
+])("requests following only with informed default consent (supported=$supported, chat=$chat)", async ({ supported, chat }) => {
+  const ui = await mount({ ...fixture, native_protocols: ["chat"], ...(supported ? { follow_supported: true } : {}) })
+  await ui.click("Review Magpie selection")
+  const checkbox = ui.div.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+  expect(checkbox.checked).toBe(false)
+  expect(ui.div.textContent?.includes("follow model changes in Magpie")).toBe(supported)
+  if (chat) checkbox.click()
+  await settle()
+  expect(ui.div.textContent?.includes("Existing chats keep their models")).toBe(supported && chat)
+  expect(ui.write).not.toHaveBeenCalled()
+  await ui.click("Apply Magpie setup")
+  expect(ui.write.mock.calls).toEqual([[path + "/apply", {
+    host_incarnation: witness.host_incarnation, expected_revision: 7, handoff_digest: fixture.handoff_digest,
+    protocol: "chat", allow_translation: false, use_for_chat: chat,
+    ...(supported && chat ? { follow_model: true } : {}),
+  }]])
+})
+
+it.each([false, true])("offers a confirmed stop instead of another apply when following (pending=%s)", async (pending) => {
+  const ui = await mount({
+    ...fixture, follow_supported: true, following: true, follow_pending: pending, reviewed: !pending,
+    active_provider_instance_id: "magpie-managed",
+  })
+  ui.write.mockResolvedValue({ revision: 8, provider_instance_id: "magpie-managed", chat_binding: "restored", may_still_route: true })
+  await ui.click("Review Magpie selection")
+  expect(ui.div.textContent).toContain(pending ? "checking the new Magpie selection" : "New chats follow")
+  expect(ui.button("Apply Magpie setup")).toBeUndefined()
+  await ui.click("Stop following Magpie")
+  expect(ui.write).not.toHaveBeenCalled()
+  await ui.click("Confirm removal")
+  expect(ui.write.mock.calls).toEqual([[path + "/disconnect", {
+    host_incarnation: witness.host_incarnation, expected_revision: 7, provider_instance_id: "magpie-managed",
+  }]])
+})
+
+it("keeps manual review for a model that Bamboo cannot follow automatically", async () => {
+  const ui = await mount({
+    ...fixture, follow_supported: true, following: true, follow_pending: false, reviewed: false,
+    active_provider_instance_id: "prior-provider",
+  })
+  await ui.click("Review Magpie selection")
+  expect(ui.button("Apply Magpie setup")?.disabled).toBe(true)
+  expect(ui.button("Stop following Magpie")).toBeDefined()
+  expect(ui.write).not.toHaveBeenCalled()
+})
+
+it("rejects malformed follow flags instead of granting permission", async () => {
+  const ui = await mount({ ...fixture, follow_supported: "true" })
+  await ui.click("Review Magpie selection")
+  expect(ui.div.querySelector('[role="alert"]')?.textContent).toContain("Could not read")
+  expect(ui.button("Apply Magpie setup")).toBeUndefined()
+  expect(ui.write).not.toHaveBeenCalled()
+})
+
 it("only removes the reviewed managed chat binding after confirmation even when the selection file is invalid", async () => {
   const ui = await mount({ ...witness, available: false, handoff_error: "unsafe internal detail", active_provider_instance_id: "magpie-managed" })
   ui.write.mockResolvedValue({

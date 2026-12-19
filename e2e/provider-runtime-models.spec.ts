@@ -466,7 +466,8 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
     if (route.request().method() === "POST") {
       const body = route.request().postDataJSON() as Record<string, unknown>
       writes.push(body)
-      defaults = Object.fromEntries(Object.entries(body.defaults as Record<string, unknown>).filter(([, value]) => value !== null))
+      const merged = { ...defaults, ...body.defaults as Record<string, unknown> }
+      defaults = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== null))
     }
     await route.fulfill({ json: { model_limits: {} } })
   })
@@ -486,10 +487,8 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
   await page.getByRole("option", { name: "低", exact: true }).click()
   await page.getByRole("button", { name: "保存偏好", exact: true }).click()
   await expect.poll(() => writes.length).toBe(1)
-  expect(writes[0]).toMatchObject({ defaults: {
-    chat, fast: { provider, model: "fixture-fast", reasoning_effort: "low" },
-    work_review: review, subagent_models: worker,
-  } })
+  expect(writes[0].defaults).toEqual({ fast: { provider, model: "fixture-fast", reasoning_effort: "low" } })
+  expect(defaults).toMatchObject({ chat, work_review: review, subagent_models: worker })
   await expect(page.getByText("已保存", { exact: true })).toBeVisible()
   await page.reload()
   await expect(page.locator("#settings-category")).toHaveValue("providers")
@@ -505,10 +504,8 @@ test("Work review purpose survives unrelated edits and can be explicitly unset",
   await page.getByRole("option", { name: "未设置", exact: true }).click()
   await page.getByRole("button", { name: "保存偏好", exact: true }).click()
   await expect.poll(() => writes.length).toBe(2)
-  expect(writes[1]).toMatchObject({ defaults: {
-    chat, fast: { provider, model: "fixture-fast", reasoning_effort: "low" },
-    work_review: null, subagent_models: worker,
-  } })
+  expect(writes[1].defaults).toEqual({ work_review: null })
+  expect(defaults).toMatchObject({ chat, fast: { provider, model: "fixture-fast", reasoning_effort: "low" }, subagent_models: worker })
   await expect(page.getByText("已保存", { exact: true })).toBeVisible()
   expect(defaults.work_review).toBeUndefined()
   expect(observation.pageErrors).toEqual([])

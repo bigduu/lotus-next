@@ -44,6 +44,19 @@ beforeEach(() => {
 })
 
 describe("Solid send admission and Root mode", () => {
+  it.each([undefined, "unknown", "legacy-model"])("never sends a new chat default over saved session model %s", async (stored) => {
+    const old = session("saved-session")
+    old.config.model = stored
+    feedSessions([old])
+    const pane = await mount(old.id)
+    const next = { provider: "next", model: "next-default" }
+    providerStore.setState({ providerSnapshot: { ...providerSnapshot(), defaults: { chat: next } } })
+    submit().mockResolvedValueOnce(ack(old.id))
+    await settleChat(async () => { await pane.chat.send("continue the saved session") })
+    const profile = { model: stored === "legacy-model" ? stored : undefined, model_ref: undefined }
+    expect(submit().mock.calls[0][0]).toMatchObject({ session_id: old.id, ...profile, execution: profile })
+  })
+
   it.each([
     ["root-session", "idempotencyKey"],
     ["local-chat-c24a7d92-f13d-44fb-a9f7-a31ad90ec217", "localMessageId"],
@@ -537,7 +550,7 @@ describe("Solid send admission and Root mode", () => {
       expect(submit().mock.calls[0][0]).toMatchObject({ model: "gpt-5.6-sol", reasoning_effort: expectedWireEffort, model_ref: { provider: "instance-openai", model: "gpt-5.6-sol" } })
     },
   )
-  it("uses the authoritative Chat preference instead of the compatibility provider", async () => {
+  it("uses the authoritative Chat preference for a new session despite a different compatibility provider", async () => {
     appStore.setState({ selectedModel: undefined })
     providerStore.setState({ providerSnapshot: {
       default_provider_instance_id: "compatibility-openai",
@@ -566,18 +579,16 @@ describe("Solid send admission and Root mode", () => {
       },
       features: { provider_model_ref: true },
     } })
-    const existing = session("provider-session")
-    feedSessions([{ ...existing, config: { ...existing.config, model: undefined, reasoningEffort: "max" } }])
     submit().mockResolvedValueOnce(ack("provider-session"))
 
-    const pane = await mount("provider-session")
+    const pane = await mount(null)
     await settleChat(async () => {
-      await pane.chat.send("use provider defaults")
+      await pane.chat.send("use provider defaults", { workspacePath: "/workspace" })
     })
 
     expect(submit()).toHaveBeenCalledWith(
       expect.objectContaining({
-        session_id: "provider-session",
+        session_id: undefined,
         model: "gpt-authoritative",
         model_ref: { provider: "instance-openai", model: "gpt-authoritative" },
       }),

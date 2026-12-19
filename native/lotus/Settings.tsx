@@ -456,6 +456,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                   <If when={provider.includes(current())}>
                     <ProviderSettings
                       magpie={c.capabilities().includes("magpie.handoff.v1")}
+                      magpieReview={c.magpieReview()}
                       tab={current()}
                       base={c.base()}
                       onSaved={c.refreshDefaults}
