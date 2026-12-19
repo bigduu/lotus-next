@@ -130,7 +130,9 @@ export function CatalogAdmin(props: { base: string; busy: boolean; choose: (acti
     if (timer !== undefined) clearTimeout(timer)
     if (value.status === "downloading" && remaining > 0)
       timer = setTimeout(() => {
-        if (live() && !disabled()) void inspect("model", remaining - 1)
+        if (!live()) return
+        if (disabled()) observe(value, remaining - 1)
+        else void inspect("model", remaining - 1)
       }, 1500)
   }
   async function inspect(kind: "model" | "policy", remaining = 120) {

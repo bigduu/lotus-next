@@ -307,14 +307,32 @@ export function SideChat(p: { chat: Conversation }) {
     endpoint = io.url + "/side-chat"
   const source = signal<SideChatSource | null>(null),
     question = p.chat.sideQuestion,
-    quote = signal("")
+    quote = p.chat.sideQuote,
+    previous = p.chat.sideIntent
   const turns = () => source()?.side_chat?.turns ?? []
   const last = () => turns().at(-1)
   const writing = () => last()?.status === "running"
-  let scheduled: ReturnType<typeof setTimeout> | undefined, previous: { signature: string; id: string } | undefined
+  let scheduled: ReturnType<typeof setTimeout> | undefined
+  const reconcile = (value: SideChatSource) => {
+    const sent = previous()
+    if (!sent || !io.alive()) return
+    if (sent.generation !== value.source_generation || (sent.chatId && sent.chatId !== value.side_chat?.id)) {
+      previous.set(undefined)
+      io.error.set("侧聊已切换，请核对草稿后再发送。")
+      return
+    }
+    if (value.side_chat?.turns.some((t) => t.id === sent.id)) {
+      previous.set(undefined)
+      if (sent.question === question().trim() && sent.quote === quote()) {
+        question.set("")
+        quote.set("")
+      }
+    }
+  }
   cleanup(() => clearTimeout(scheduled))
   const read = async () => {
     const value = verifySource(await io.read<SideChatSource>(endpoint))
+    reconcile(value)
     source.set(value)
     clearTimeout(scheduled)
     if (writing()) scheduled = setTimeout(() => void load(), 1500)
@@ -338,20 +356,35 @@ export function SideChat(p: { chat: Conversation }) {
         quote: row ? { message_id: row.id, text: row.content } : undefined,
       }
       const signature = JSON.stringify(payload)
-      if (previous?.signature !== signature) previous = { signature, id: crypto.randomUUID() }
+      const retry = previous()
+      if (retry && retry.signature !== signature && retry.question === text && retry.quote === quote()) {
+        await read()
+        if (previous()) throw Error("上次发送结果尚未确认，请先核对侧聊记录或修改草稿。")
+        return
+      }
+      const intent =
+        retry?.signature === signature
+          ? retry
+          : {
+              signature,
+              id: crypto.randomUUID(),
+              generation: s.source_generation,
+              chatId: payload.expected_chat_id,
+              question: text,
+              quote: quote(),
+            }
+      previous.set(intent)
       const response = await io.read<{ side_chat: SideChatSnapshot }>(
         endpoint + "/turns",
-        jsonBody({ ...payload, id: previous.id }),
+        jsonBody({ ...payload, id: intent.id }),
       )
       requireRecord(
         !!response?.side_chat?.id &&
           (!s.side_chat || response.side_chat.id === s.side_chat.id) &&
-          response.side_chat.turns.at(-1)?.id === previous.id,
+          response.side_chat.turns.some((t) => t.id === intent.id),
       )
       source.set(verifySource({ ...s, side_chat: response.side_chat }))
-      previous = undefined
-      question.set("")
-      quote.set("")
+      reconcile(source()!)
       await read()
     })
   const stop = () =>

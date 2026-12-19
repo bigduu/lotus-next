@@ -32,6 +32,14 @@ type Appearance = "system" | "light" | "dark"
 const backendKey = "lotus.backend"
 const sessionKey = (base: string) => "lotus.session." + base
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+type SideIntent = {
+  generation: string
+  chatId: string | null
+  question: string
+  quote: string
+  signature: string
+  id: string
+}
 type Draft = {
   permission: PermissionMode
   pickedPermission?: boolean
@@ -41,6 +49,8 @@ type Draft = {
   images?: Attachment[]
   skillIds?: string[]
   sideQuestion?: string
+  sideIntent?: SideIntent
+  sideQuote?: string
   prompt?: string
   signature?: string
   id?: string
@@ -83,6 +93,8 @@ export function createConversation(auxiliary = false) {
   const owner = signal(false),
     capabilities = signal<string[]>([])
   const sideQuestion = signal(""),
+    sideQuote = signal(""),
+    sideIntent = signal<SideIntent | undefined>(undefined),
     command = signal<{ id: number; text: string } | null>(null)
   const skillIds = signal<string[]>([]),
     prompt = signal("")
@@ -169,6 +181,8 @@ export function createConversation(auxiliary = false) {
       images: images.items(),
       skillIds: skillIds(),
       sideQuestion: sideQuestion(),
+      sideIntent: sideIntent(),
+      sideQuote: sideQuote(),
       prompt: prompt(),
       pickedModel,
       pickedPermission,
@@ -313,6 +327,8 @@ export function createConversation(auxiliary = false) {
       const saved = drafts.get(draftKey(sid))
       command.set(null)
       sideQuestion.set(saved?.sideQuestion ?? "")
+      sideIntent.set(saved?.sideIntent)
+      sideQuote.set(saved?.sideQuote ?? "")
       images.replace(saved?.images ?? [])
       skillIds.set(saved?.skillIds ?? [])
       prompt.set(saved?.prompt ?? "")
@@ -898,6 +914,8 @@ export function createConversation(auxiliary = false) {
     exportRows,
     reloadSettings,
     sideQuestion,
+    sideIntent,
+    sideQuote,
     command,
     owner,
     capabilities,

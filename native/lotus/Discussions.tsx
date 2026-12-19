@@ -179,6 +179,15 @@ function Rooms(props: { chat: Host }) {
   }
   function fail(e: unknown, write = false) {
     if (!valid()) return
+    if (e instanceof Error && e.message === "missing") {
+      const room = active()
+      if (room) {
+        drafts.delete(draftKey(room))
+        reset()
+        chosen.set("")
+        rows.update((list) => list.filter((r) => r.group_id !== room.group_id))
+      }
+    }
     if (e instanceof Error && e.message === "lost") {
       reset()
       rows.set([])

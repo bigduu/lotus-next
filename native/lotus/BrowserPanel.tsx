@@ -56,6 +56,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
   const prompt = signal(""),
     confirmClose = signal(false),
     frameError = signal("")
+  let nextStateRead = 0
   let version = 0,
     timer: ReturnType<typeof setTimeout> | undefined,
     abort: AbortController | undefined
@@ -97,6 +98,17 @@ export function BrowserPanel(p: { chat: Conversation }) {
         next = 800
         return
       }
+      // Modal dialogs and tab titles can change without a new JPEG.
+      if (Date.now() >= nextStateRead) {
+        const latest = await io.read<BrowserState>(endpoint, { cache: "no-store" })
+        if (!io.alive() || id !== version || io.pending()) return
+        apply(latest)
+        nextStateRead = Date.now() + 1500
+        if (id !== version) {
+          restart()
+          return
+        }
+      }
       const last = frame()?.seq ?? 0
       abort = new AbortController()
       const ctrl = abort
@@ -130,6 +142,7 @@ export function BrowserPanel(p: { chat: Conversation }) {
       }
     } catch {
       if (id === version && io.alive()) {
+        if (state()?.pending_dialog) state.set({ ...state()!, pending_dialog: null })
         frameError.set("无法读取当前页面画面，请检查 Bamboo 浏览器支持并刷新。")
         return
       }
@@ -164,13 +177,27 @@ export function BrowserPanel(p: { chat: Conversation }) {
     const old = state()
     if (!old || io.pending()) return
     void io.run(async () => {
-      const result = await io.read<BrowserState>(
-        endpoint + "/" + path,
-        jsonBody({ ...data, expected_epoch: old.page_epoch }),
-      )
-      apply(result)
-      restart()
-      done?.()
+      try {
+        const result = await io.read<BrowserState>(
+          endpoint + "/" + path,
+          jsonBody({ ...data, expected_epoch: old.page_epoch }),
+        )
+        apply(result)
+        restart()
+        done?.()
+      } catch (error) {
+        if (io.alive() && path === "dialog" && old === state()) {
+          clear()
+          state.set({ ...old, pending_dialog: null })
+          try {
+            apply(await io.read<BrowserState>(endpoint, { cache: "no-store" }))
+            restart()
+          } catch {
+            frameError.set("无法核对网页对话框，请刷新。")
+          }
+        }
+        throw error
+      }
     })
   }
   const go = () => {
@@ -196,7 +223,11 @@ export function BrowserPanel(p: { chat: Conversation }) {
     x: Math.max(0, Math.min((frame()?.width ?? 1) - 1, Math.floor((x * (frame()?.width ?? 1)) / width()))),
     y: Math.max(0, Math.min((frame()?.height ?? 1) - 1, Math.floor((y * (frame()?.height ?? 1)) / height()))),
   })
-  const dialog = () => state()?.pending_dialog
+  const dialog = () => {
+    const s = state(),
+      d = s?.pending_dialog
+    return d && d.page_epoch === s?.page_epoch && d.tab_id === s.active_tab_id ? d : undefined
+  }
   const respond = (accept: boolean) => {
     const d = dialog()
     if (d && d.status === "pending" && d.page_epoch === state()?.page_epoch && d.tab_id === state()?.active_tab_id)
@@ -378,6 +409,13 @@ export function BrowserPanel(p: { chat: Conversation }) {
             confirm={() => respond(true)}
             disabled={io.pending()}
           >
+            <Button
+              compact
+              id="refresh-dialog"
+              label="重新检查网页提示"
+              disabled={io.pending()}
+              onPress={() => void refresh()}
+            />
             <If when={dialog()?.type === "prompt"}>
               <Input
                 class="h-9 rounded-lg border border-input px-2 text-foreground"

@@ -96,6 +96,8 @@ function binding(b: Binding) {
 }
 export function roomError(e: unknown, write = false) {
   switch (e instanceof Error ? e.message : "") {
+    case "missing":
+      return "此讨论组已不可用，请选择其他讨论组。"
     case "lost":
       return "当前连接已无权访问该讨论组，请重新连接。"
     case "conflict":
@@ -147,7 +149,7 @@ export function discussionService(base: string, features: string[], alive: () =>
       path !== "discussions/activity" &&
       path !== "discussions/archived"
     )
-      throw Error("lost")
+      throw Error("missing")
     if (result.status === 409 || result.status === 412) throw Error("conflict")
     if ([400, 422].includes(result.status)) throw Error("rejected")
     if (!result.ok) throw Error("request")
