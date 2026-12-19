@@ -19,16 +19,35 @@ const provider = ["providers", "model-limits", "retry"]
 const foldedKey = "lotus.settings.folded-groups.v1"
 const desktop = () => windowSize().width >= 768
 
-function ConnectionSettings(props: { chat: Conversation; check: () => void; owner: boolean }) {
+function ConnectionSettings(props: {
+  chat: Conversation
+  check: () => void
+  owner: boolean
+  writing: boolean
+  secondary?: Conversation
+}) {
   const c = props.chat
   const remote = signal(!!c.base() && !/^https?:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(c.base()))
   const method = signal<"password" | "device">("password"),
     secret = signal("")
-  const connect = () => {
+  const locked = () => props.writing || c.busy() || c.connecting() || c.peerLocked()
+  const leaving = signal<"connect" | "disconnect" | null>(null)
+  function change(action: "connect" | "disconnect") {
+    if (locked()) return
+    if (c.base() && leaving() !== action) {
+      leaving.set(action)
+      return
+    }
     const input = { remote: remote(), method: method(), secret: secret() }
     secret.set("")
-    void c.connect(c.address(), undefined, input)
+    leaving.set(null)
+    if (c.base()) {
+      props.secondary?.disconnect()
+      c.disconnect()
+    }
+    if (action === "connect") void c.connect(c.address(), undefined, input)
   }
+  const connect = () => change("connect")
   return (
     <View class={card}>
       <View class="gap-3 py-5">
@@ -72,7 +91,7 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
             variant="primary"
             id="connect"
             label={c.connecting() ? "连接中…" : "连接"}
-            disabled={c.busy() || c.connecting()}
+            disabled={locked()}
             onPress={connect}
           />
         </View>
@@ -105,13 +124,27 @@ function ConnectionSettings(props: { chat: Conversation; check: () => void; owne
             class="h-10 min-w-0 flex-1 rounded-[10px] border border-input px-3 text-sm text-foreground"
           />
         </View>
+        <If when={!!leaving()}>
+          <Modal
+            title={leaving() === "connect" ? "重新连接 Bamboo？" : "断开 Bamboo 连接？"}
+            description="这会关闭分屏，清除两栏尚未发送的草稿、图片和当前连接凭据。已发送的会话保留在服务端。"
+            action={leaving() === "connect" ? "断开并重新连接" : "确认断开"}
+            danger
+            disabled={locked()}
+            cancel={() => leaving.set(null)}
+            confirm={() => {
+              const action = leaving()
+              if (action) change(action)
+            }}
+          />
+        </If>
         <If when={Boolean(c.notice())}>
           <Text class="text-sm text-destructive">{c.notice()}</Text>
         </If>
         <If when={Boolean(c.base())}>
           <View class="flex-row items-center gap-2">
             <Text class="flex-1 text-sm text-muted-foreground">{c.base()}</Text>
-            <Button id="disconnect" label="断开" disabled={c.busy() || c.connecting()} onPress={c.disconnect} compact />
+            <Button id="disconnect" label="断开" disabled={locked()} onPress={() => change("disconnect")} compact />
             <If when={!props.owner}>
               <Button id="check-settings-access" label="重新检查权限" onPress={props.check} />
             </If>
@@ -404,7 +437,13 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                   <GeneralSettings chat={c} choose={choose} owner={owner()} />
                 </If>
                 <If when={current() === "system"}>
-                  <ConnectionSettings chat={c} owner={owner()} check={check} />
+                  <ConnectionSettings
+                    writing={writing()}
+                    secondary={props.secondary}
+                    chat={c}
+                    owner={owner()}
+                    check={check}
+                  />
                 </If>
                 <If
                   when={canOpenSettingsTab(current(), owner())}
@@ -440,6 +479,7 @@ export function Settings(props: { chat: Conversation; secondary?: Conversation; 
                           }),
                         )
                       }}
+                      onInvalidate={c.invalidateRouting}
                       onSaved={c.reloadSettings}
                       onWriting={writing.set}
                       supportsStateFirst={c.supportsStateFirst()}

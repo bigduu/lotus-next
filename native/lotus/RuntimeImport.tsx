@@ -148,6 +148,7 @@ export function RuntimeImport(props: {
   disabled: boolean
   onDirty?: (v: boolean) => void
   onWriting?: (v: boolean) => void
+  onInvalidate?: () => void
   onSaved?: () => Promise<void>
   refresh: () => Promise<void>
 }) {
@@ -244,6 +245,7 @@ export function RuntimeImport(props: {
           preview_token: report.preview_token,
           choices,
         }
+        props.onInvalidate?.()
         pending.set(base, id)
         waiting.set(true)
         reset()
@@ -254,6 +256,7 @@ export function RuntimeImport(props: {
             pending.delete(base)
             waiting.set(false)
             message.set(error.message)
+            await props.onSaved?.()
             return
           }
         }
@@ -262,9 +265,10 @@ export function RuntimeImport(props: {
         response = validateOperation(await call("share/operations/" + id), id)
       if (!alive) return
       if (response.state === "not_found" || response.state === "pending") throw Error()
-      pending.delete(base)
-      waiting.set(false)
       if (response.state === "rejected") {
+        pending.delete(base)
+        waiting.set(false)
+        await props.onSaved?.()
         message.set("导入已被拒绝，请核对后重新预览。")
         return
       }
@@ -272,10 +276,14 @@ export function RuntimeImport(props: {
       if (!alive) return
       await props.refresh()
       if (!alive) return
-      if (ready) await props.onSaved?.()
+      if (ready) {
+        await props.onSaved?.()
+        pending.delete(base)
+        waiting.set(false)
+      }
       if (!alive) return
       failure.set(!ready)
-      message.set(ready ? "已导入并核对设置" : "已导入，但运行时状态尚未同步，请刷新模型配置。")
+      message.set(ready ? "已导入并核对设置" : "已导入，但运行时状态尚未同步，请查询进度。")
     } catch {
       if (alive) message.set(pending.has(base) ? "导入结果未确认，请查询进度。" : "已提交导入，请刷新核对结果。")
     } finally {

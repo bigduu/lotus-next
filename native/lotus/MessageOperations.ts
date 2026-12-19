@@ -165,7 +165,9 @@ export function messageOperations(target: Source, current: () => boolean) {
           isRecord(prepared) &&
             prepared.success === true &&
             prepared.session_id === target.session &&
-            prepared.messages_removed === 0,
+            typeof prepared.messages_removed === "number" &&
+            Number.isSafeInteger(prepared.messages_removed) &&
+            prepared.messages_removed >= 0,
         )
       }
     }

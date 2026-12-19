@@ -13,7 +13,7 @@ import { Icon, type Glyph } from "./Icons"
 type Operation = "clear" | "delete" | "generate"
 
 async function apply(c: Conversation, base: string, id: string, action: Operation, title: string) {
-  if (c.busy() || c.connecting() || base !== c.base() || !c.list().some((s) => s.id === id)) return
+  if (c.busy() || c.connecting() || c.peerLocked?.() || base !== c.base() || !c.list().some((s) => s.id === id)) return
   const url = sessionURL({ base, session: id })
   c.busy.set(true)
   c.notice.set("")
@@ -62,7 +62,7 @@ export function SessionRow(props: { session: SessionItem; chat: Conversation; cl
   const pending = signal<{ kind: Operation; base: string; sid: string; title: string } | null>(null)
   const remove = () => pending()?.kind === "delete"
   const generate = () => pending()?.kind === "generate"
-  const locked = () => c.busy() || c.connecting()
+  const locked = () => c.busy() || c.connecting() || !!c.peerLocked?.()
   const ongoing = () => props.session.is_running || (active() && c.running())
   const restricted = () =>
     ongoing() || props.session.thinking_mode === "ultra" || (active() && c.info()?.mode === "ultra")

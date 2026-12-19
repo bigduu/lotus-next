@@ -29,6 +29,24 @@ const status: Record<string, string> = {
   cancelled: "已取消",
   skipped: "已跳过",
 }
+export function reviewProposal(value: WorkflowDraftProposal) {
+  const previous = value.base
+  const next = value.definition
+  const before = new Map(previous?.definition.steps.map((s) => [s.id, s] as const))
+  const after = new Map(next.steps.map((s) => [s.id, s] as const))
+  const removed = [...before.keys()].filter((id) => !after.has(id))
+  const changed = next.steps.filter((s) => before.has(s.id) && JSON.stringify(s) !== JSON.stringify(before.get(s.id)))
+  const added = next.steps.filter((s) => !before.has(s.id))
+  const parts = [
+    added.length ? "新增步骤  " + added.map((s) => s.id).join("、") : "",
+    changed.length ? "修改步骤  " + changed.map((s) => s.id).join("、") : "",
+    removed.length ? "删除步骤  " + removed.join("、") : "",
+    "拟保存的定义\n" + value.description + "\n" + JSON.stringify(next, null, 2),
+    previous ? "当前定义\n" + previous.description + "\n" + JSON.stringify(previous.definition, null, 2) : "",
+  ]
+  return parts.filter(Boolean).join("\n\n")
+}
+
 export function WorkflowPanel(p: { chat: Conversation }) {
   const io = withPanel(p.chat),
     sid = io.ref.session
@@ -54,14 +72,22 @@ export function WorkflowPanel(p: { chat: Conversation }) {
     proposal = signal<WorkflowProposal | null>(null)
   const current = () => catalog().find((entry) => entry.id === selected())
   const saved = signal(""),
-    ask = signal<{ message: string; action: string; commit: () => Promise<void> } | null>(null)
+    ask = signal<{ message: string; action: string; detail?: string; commit: () => Promise<void> } | null>(null)
   let timer: ReturnType<typeof setTimeout> | undefined
   cleanup(() => clearTimeout(timer))
+  const schedule = () => {
+    clearTimeout(timer)
+    if (io.alive() && runs().some((r) => !isWorkflowRunTerminal(r))) timer = setTimeout(poll, 4500)
+  }
+  function poll() {
+    if (!io.alive()) return
+    if (ask() || io.pending()) return schedule()
+    void io.run(readRuns).finally(schedule)
+  }
   const readRuns = async () => {
     const list = await api.list(sid)
     runs.set(list)
-    clearTimeout(timer)
-    if (list.some((r) => !isWorkflowRunTerminal(r))) timer = setTimeout(() => void io.run(readRuns), 4500)
+    schedule()
   }
   const readCatalog = async () => {
     const { entries } = await getWorkflowCatalog(sid)
@@ -85,6 +111,7 @@ export function WorkflowPanel(p: { chat: Conversation }) {
     ask.set({
       message: "将使用当前会话运行 " + entry.name + "  ·  v" + entry.revision + "，可能调用工具或派生子代理。",
       action: "开始运行",
+      detail: "运行参数\n" + draft.argsText,
       commit: async () => {
         const run = await api.start(sid, draft)
         runs.set([run, ...runs().filter((item) => item.run_id !== run.run_id)])
@@ -110,6 +137,7 @@ export function WorkflowPanel(p: { chat: Conversation }) {
     if (!value || value.project_id !== p.chat.info()?.projectId) return
     ask.set({
       action: "保存工作流",
+      detail: reviewProposal(value),
       message:
         "将工作流 " + value.definition.id + " v" + value.definition.revision + " 保存到项目 " + value.project_id + "。",
       commit: async () => {
@@ -256,11 +284,15 @@ export function WorkflowPanel(p: { chat: Conversation }) {
           title={ask()?.action ?? ""}
           action={ask()?.action ?? ""}
           description={ask()?.message}
+          detail={ask()?.detail}
+          width={ask()?.detail ? 624 : 464}
+          disabled={io.pending()}
           cancel={() => ask.set(null)}
           confirm={() => {
             const choice = ask()
+            if (!choice || io.pending() || !io.alive()) return
             ask.set(null)
-            if (choice) void io.run(choice.commit)
+            void io.run(choice.commit).finally(schedule)
           }}
         />
       </If>

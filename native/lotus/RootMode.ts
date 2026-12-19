@@ -8,6 +8,14 @@ const pendingKey = (ref: Connection) => "lotus.mode.v1." + sessionURL(ref)
 const active = new Map<string, Promise<SessionSnapshot>>()
 const valid = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export function operationId(epoch: number) {
+  if (!valid(epoch)) throw Error("推理模式版本无效")
+  return epoch + ":" + crypto.randomUUID()
+}
+export function boundId(id: string, epoch: number) {
+  return valid(epoch) && id.startsWith(epoch + ":") && uuid.test(id.slice(String(epoch).length + 1))
+}
 export function settledEpoch(result: any, op: Operation): number | null {
   if (
     !result ||
@@ -44,6 +52,13 @@ async function settle(ref: Connection, op: Operation, recovering: boolean): Prom
     body,
   }).catch(() => undefined)
   const result = await resp?.json().catch(() => null)
+  // A pre-release client stored bare UUIDs. Only forget such a record
+  // after the host explicitly refuses this exact recovery operation.
+  if (recovering && uuid.test(op.id) && resp?.status === 400 && result?.error?.code === "invalid_root_mode_operation") {
+    const session = await readSession(ref)
+    await Storage.removeItem(pendingKey(ref))
+    return session
+  }
   if (resp?.status === 412 && result?.error?.code === "root_mode_birth_mismatch") {
     await Storage.removeItem(pendingKey(ref))
     throw Error("会话身份已更改，请重新载入会话")
@@ -71,7 +86,7 @@ function exclusive(ref: Connection, change?: { proof: NonNullable<SessionSnapsho
       if (
         !op ||
         typeof op.id !== "string" ||
-        !/^[0-9a-f-]{36}$/i.test(op.id) ||
+        (!boundId(op.id, op.epoch) && !uuid.test(op.id)) ||
         typeof op.birth !== "string" ||
         !/^[0-9a-f]{64}$/i.test(op.birth) ||
         !valid(op.epoch) ||
@@ -83,7 +98,7 @@ function exclusive(ref: Connection, change?: { proof: NonNullable<SessionSnapsho
       return state
     }
     if (!change) return readSession(ref)
-    const op = { ...change.proof, id: crypto.randomUUID(), enabled: change.enabled }
+    const op = { ...change.proof, id: operationId(change.proof.epoch), enabled: change.enabled }
     await Storage.setItem(key, JSON.stringify(op))
     return settle(ref, op, false)
   })().finally(() => active.delete(key))

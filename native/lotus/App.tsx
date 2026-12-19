@@ -21,7 +21,9 @@ function App() {
   const collapsed = signal(false),
     split = signal(false)
   const secondary = createConversation(true)
+  c.mirror(secondary)
   effect(() => {
+    if (!c.base()) split.set(false)
     if (secondary.base() && secondary.base() !== c.base() && !secondary.busy() && !secondary.connecting()) {
       split.set(false)
       secondary.disconnect()
@@ -55,9 +57,14 @@ function App() {
   )
 }
 function SecondPane(p: { primary: Conversation; chat: Conversation; close: () => void }) {
-  const c = p.chat
+  const c = p.chat,
+    width = signal(412)
   return (
-    <View testID="second-pane" class="min-w-0 flex-1 border-l border-border bg-background">
+    <View
+      onLayout={(e) => width.set(e.bounds.size.width)}
+      testID="second-pane"
+      class="relative min-w-0 flex-1 border-l border-border bg-background"
+    >
       <View class="h-14 flex-row items-center gap-3 border-b border-border px-4">
         <View class="min-w-0 flex-1">
           <SelectField
@@ -81,6 +88,13 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
           icon="list"
           disabled={!c.base() || c.list().length >= c.total()}
           onPress={() => void c.refreshList(true)}
+        />
+        <IconButton
+          id="second-inspector"
+          label="打开分屏工作台"
+          disabled={!c.selected() || c.selected() === p.primary.selected()}
+          icon="right"
+          onPress={() => c.inspect()}
         />
         <IconButton id="close-split" label="收起分屏" icon="close" onPress={p.close} />
       </View>
@@ -113,6 +127,11 @@ function SecondPane(p: { primary: Conversation; chat: Conversation; close: () =>
         }
       >
         <Text class="p-4 text-sm text-muted-foreground">{c.connecting() ? "正在连接…" : c.notice()}</Text>
+      </If>
+      <If when={c.panel() === "session" && !!c.selected() && c.selected() !== p.primary.selected()}>
+        <View class="absolute inset-0 bg-background">
+          <SidePanel chat={c} width={width()} />
+        </View>
       </If>
     </View>
   )

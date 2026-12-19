@@ -449,7 +449,7 @@ for (const interrupted of [true, false])
     async () => {
       const app = await run(
         {
-          ["POST " + path + "/messages/truncate"]: { body: { session_id: "one", success: true, messages_removed: 0 } },
+          ["POST " + path + "/messages/truncate"]: { body: { session_id: "one", success: true, messages_removed: 2 } },
           ["POST " + api + "chat"]: { body: { session_id: "one", status: "started", run_id: "confirmed" } },
         },
         interrupted ? { resume_interrupted: true } : { last_run_status: "error" },

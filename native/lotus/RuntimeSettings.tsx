@@ -22,6 +22,7 @@ interface Props {
   owner: boolean
   supportsStateFirst?: boolean
   onWriting?: (v: boolean) => void
+  onInvalidate?: () => void
   onSaved?: () => Promise<void>
   onDirty?: (changed: boolean) => void
 }
@@ -466,6 +467,7 @@ function Remote(props: Props) {
           refresh={() => run()}
           onWriting={props.onWriting}
           onDirty={props.onDirty}
+          onInvalidate={props.onInvalidate}
           onSaved={props.onSaved}
         />
       </If>
@@ -770,6 +772,7 @@ export function RuntimeSettings(props: Props) {
               supportsStateFirst={props.supportsStateFirst}
               onDirty={props.onDirty}
               onWriting={props.onWriting}
+              onInvalidate={props.onInvalidate}
               onSaved={props.onSaved}
             />
           )}

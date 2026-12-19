@@ -85,7 +85,7 @@ export function SessionList(props: { chat: Conversation; close: () => void; quer
   const entries = computed<Entry[]>(() =>
     tab() === "project" ? grouped(items(), groups(), folds(), query()) : items().map((item) => ({ type: "row", item })),
   )
-  const busy = () => c.busy() || c.connecting()
+  const busy = () => c.busy() || c.connecting() || !!c.peerLocked?.()
   let alive = true,
     request = 0
   cleanup(() => {

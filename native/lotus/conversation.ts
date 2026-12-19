@@ -49,7 +49,29 @@ type Draft = {
   ultra: boolean
 }
 
+interface Companion {
+  base(): string
+  busy(): boolean
+  connecting(): boolean
+  selected(): string
+  reloadSession(id: string, cleared?: boolean): void
+  forgetSession(id: string): void
+  refreshCurrent(): void
+  refreshList(): Promise<void>
+  invalidateRouting(): void
+  restoreRouting(): void
+  applyPermissionDefault(mode: PermissionMode): void
+  refreshDefaults(snapshot?: ProviderSnapshot): Promise<void>
+}
 export function createConversation(auxiliary = false) {
+  let companion: Companion | undefined
+  function mirror(other: Companion) {
+    if (!auxiliary) companion = other
+  }
+  function peer() {
+    return companion && base() && companion.base() === base() ? companion : undefined
+  }
+  const peerLocked = () => Boolean(companion?.connecting() || companion?.busy())
   const preferences = createPreferences()
   const base = signal(""),
     address = signal("http://127.0.0.1:9562"),
@@ -57,6 +79,7 @@ export function createConversation(auxiliary = false) {
   const projectId = signal(""),
     workspacePath = signal(""),
     features = signal<string[]>([])
+  const routingStale = signal(false)
   const owner = signal(false),
     capabilities = signal<string[]>([])
   const sideQuestion = signal(""),
@@ -134,6 +157,9 @@ export function createConversation(auxiliary = false) {
     clearStream()
   })
 
+  function hasDraftContent() {
+    return Boolean(draft() || images.loading() || images.items().length || skillIds().length || prompt())
+  }
   function remember() {
     const key = draftKey(),
       old = drafts.get(key)
@@ -306,12 +332,11 @@ export function createConversation(auxiliary = false) {
       pickedModel = saved?.pickedModel ?? false
       pickedPermission = saved?.pickedPermission ?? false
       pickedEffort = saved?.pickedEffort ?? false
-      draftModel.set(saved && (pickedModel || saved.text) ? saved.model : defaultModel)
-      draftPermission.set(
-        saved ? inheritedPermission(saved.permission, saved.text, pickedPermission) : defaultPermission,
-      )
-      draftEffort.set(saved && (pickedEffort || saved.text) ? saved.effort : defaultEffort)
-      draftUltra.set(saved && (pickedEffort || saved.text) ? saved.ultra : defaultUltra)
+      const started = hasDraftContent()
+      draftModel.set(saved && (pickedModel || started) ? saved.model : defaultModel)
+      draftPermission.set(saved ? inheritedPermission(saved.permission, started, pickedPermission) : defaultPermission)
+      draftEffort.set(saved && (pickedEffort || started) ? saved.effort : defaultEffort)
+      draftUltra.set(saved && (pickedEffort || started) ? saved.ultra : defaultUltra)
     })
     if (base() && !auxiliary) void Storage.setItem(sessionKey(base()), sid).catch(() => {})
     if (!sid) return
@@ -374,6 +399,7 @@ export function createConversation(auxiliary = false) {
     if (panel() === "session") void refreshTasks()
   }
   function reloadSession(sid: string, cleared = false) {
+    peer()?.reloadSession(sid, cleared)
     if (!base() || !sid || destroyed) return
     const key = base() + "\0" + sid
     if (sid === selected()) remember()
@@ -382,6 +408,7 @@ export function createConversation(auxiliary = false) {
     if (sid === selected()) enter(sid)
   }
   function forgetSession(sid: string) {
+    peer()?.forgetSession(sid)
     if (!base() || !sid || destroyed) return
     const key = base() + "\0" + sid
     drafts.delete(key)
@@ -416,7 +443,7 @@ export function createConversation(auxiliary = false) {
     enter(sid)
   }
   function disconnect() {
-    if (busy() || connecting()) return
+    if (busy() || connecting() || peerLocked()) return
     if (!auxiliary) signOut(base())
     serviceGeneration++
     ++defaultsRead
@@ -435,12 +462,17 @@ export function createConversation(auxiliary = false) {
       features.set([])
       total.set(0)
       supportsStateFirst.set(false)
-      panel.set("connection")
+      panel.set(auxiliary ? null : "connection")
     })
     if (!auxiliary) void Storage.removeItem(backendKey).catch(() => {})
   }
   async function connect(value: string, firstSession?: string, auth?: SignIn) {
-    if (busy() || connecting()) return
+    if (busy() || connecting() || peerLocked()) return
+    // A credential change always starts from a detached pair of panes.
+    if (auth && base()) {
+      notice.set("请先断开当前连接再重新验证")
+      return
+    }
     let origin: string
     try {
       origin = api.backendOrigin(value, auth?.remote || auxiliary)
@@ -490,6 +522,7 @@ export function createConversation(auxiliary = false) {
         features.set(page.features)
         supportsStateFirst.set(page.supportsStateFirst)
         groups.set(catalog)
+        routingStale.set(false)
         panel.set(null)
         enter(firstSession ?? (last && page.items.some((s) => s.id === last) ? last : ""))
       })
@@ -506,18 +539,20 @@ export function createConversation(auxiliary = false) {
   }
   // Tightening policy takes effect even for an inherited draft. A new, more
   // permissive policy must not silently elevate a message already being written.
-  function inheritedPermission(current: PermissionMode, message: string, manual: boolean) {
+  function inheritedPermission(current: PermissionMode, started: boolean, manual: boolean) {
     const rank = { default: 0, bypass: 1, auto: 2 }
-    return manual || (message && rank[current] < rank[defaultPermission]) ? current : defaultPermission
+    return manual || (started && rank[current] < rank[defaultPermission]) ? current : defaultPermission
   }
   function applyPermissionDefault(mode: PermissionMode) {
+    peer()?.applyPermissionDefault(mode)
     defaultPermission = mode
-    if (!selected()) draftPermission.set(inheritedPermission(draftPermission(), draft(), pickedPermission))
+    if (!selected()) draftPermission.set(inheritedPermission(draftPermission(), hasDraftContent(), pickedPermission))
   }
   // The verified provider snapshot is authoritative. Refreshing display names
   // in the catalog is independent of the saved routing and permission policy.
   async function refreshDefaults(snapshot?: ProviderSnapshot) {
     if (!snapshot) return
+    void peer()?.refreshDefaults(snapshot)
     const origin = base(),
       service = serviceGeneration,
       seq = ++defaultsRead
@@ -525,7 +560,7 @@ export function createConversation(auxiliary = false) {
     defaultModel = provider && model ? { provider, model } : undefined
     defaultEffort = effort
     defaultUltra = snapshot.ultra
-    if (!selected() && !draft() && !busy() && !connecting())
+    if (!selected() && !hasDraftContent() && !busy() && !connecting())
       batch(() => {
         if (!pickedModel) draftModel.set(defaultModel)
         if (!pickedEffort) {
@@ -539,6 +574,16 @@ export function createConversation(auxiliary = false) {
     } catch {
       if (sameService(service) && seq === defaultsRead) notice.set("无法刷新模型目录，请重新连接 Bamboo")
     }
+  }
+  function invalidateRouting() {
+    ++defaultsRead
+    routingStale.set(true)
+    groups.set([])
+    peer()?.invalidateRouting()
+  }
+  function restoreRouting() {
+    routingStale.set(false)
+    peer()?.restoreRouting()
   }
   async function reloadSettings() {
     const origin = base(),
@@ -559,11 +604,16 @@ export function createConversation(auxiliary = false) {
     applyPermissionDefault(defaults?.permission ?? "default")
     if (profile) await refreshDefaults(profile)
     if (!defaults || !profile) throw Error("已更新配置，无法刷新全部默认值，请重新连接")
-    refreshCurrent()
+    if (sameService(revision)) {
+      if (routingStale() && !groups().length) throw Error("无法确认导入后的模型，请重新连接")
+      restoreRouting()
+      refreshCurrent()
+    }
   }
   const canSend = () =>
     Boolean(
       base() &&
+        !routingStale() &&
         (draft().trim() || images.items().length) &&
         !images.loading() &&
         !busy() &&
@@ -572,7 +622,7 @@ export function createConversation(auxiliary = false) {
         (!selected() || (online() && info()?.canSend)),
     )
   async function send() {
-    if (busy() || connecting() || running()) return
+    if (busy() || connecting() || running() || routingStale()) return
     const input = draft().trim()
     if (
       base() &&
@@ -759,6 +809,8 @@ export function createConversation(auxiliary = false) {
         info.set(fresh)
       }
       list.update((items) => items.map((s) => (s.id === sid ? { ...s, ...edit } : s)))
+      if (peer()?.selected() === sid) peer()?.refreshCurrent()
+      else void peer()?.refreshList()
       void refreshList()
       return true
     } catch (e) {
@@ -836,6 +888,11 @@ export function createConversation(auxiliary = false) {
       .catch(() => {})
   return {
     preferences,
+    routingStale,
+    invalidateRouting,
+    restoreRouting,
+    mirror,
+    peerLocked,
     refreshCurrent,
     loadOlder,
     exportRows,

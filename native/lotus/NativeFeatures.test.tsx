@@ -1,5 +1,5 @@
 import { test, open, expect, type OpenOptions } from "nsh/test"
-import { settledEpoch } from "./RootMode"
+import { boundId, operationId, settledEpoch } from "./RootMode"
 
 const base = "http://127.0.0.1:19365",
   api = base + "/api/v1/",
@@ -73,6 +73,14 @@ test("a pasted picture has a preview and is sent exactly once even with no text"
   expect(body.images.length).toBe(1)
   expect(body.images[0].base64.length > 10).toBe(true)
   expect(Object.keys(body.images[0]).sort()).toEqual(["base64", "name", "size", "type"])
+})
+test("mode operation identifiers must include the exact authority epoch", () => {
+  const id = operationId(31)
+  expect(id.startsWith("31:")).toBe(true)
+  expect(boundId(id, 31)).toBe(true)
+  expect(boundId(id, 30)).toBe(false)
+  expect(boundId(id.slice(3), 31)).toBe(false)
+  expect(boundId("031:" + id.slice(3), 31)).toBe(false)
 })
 test("a mode receipt is scoped to its exact operation, epoch and requested mode", () => {
   const op = { id: "a", birth: proof, epoch: 10, enabled: true }

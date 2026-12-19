@@ -453,7 +453,7 @@ export function ProviderForm(props: Props) {
                   value={draft().overrideMode}
                   options={[
                     { value: "keep", label: item?.overridesConfigured ? "保留当前配置" : "不设置" },
-                    { value: "replace", label: "设置 JSON" },
+                    ...(item?.hiddenOrigin ? [] : [{ value: "replace", label: "设置 JSON" }]),
                     ...(item?.overridesConfigured ? [{ value: "clear", label: "清除" }] : []),
                   ]}
                   onChange={(overrideMode) => edit({ overrideMode, overrides: "" })}

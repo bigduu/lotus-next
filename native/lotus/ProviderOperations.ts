@@ -103,7 +103,10 @@ export function providerEdit(
   ensure(!key || (!isMaskedSecret(key) && !/^•+$/.test(key)), "无法使用掩码作为 API Key。")
   ensure(!draft.clear || (!!item?.configured && !draft.enabled && !key), "停用实例后才能移除密钥。")
   ensure(!draft.enabled || key || item?.configured, "启用实例需要 API Key。")
-  ensure(!item?.hiddenOrigin || (!key && !endpoint), "无法安全显示当前地址，请勿更改连接或密钥。")
+  ensure(
+    !item?.hiddenOrigin || (!key && !endpoint && draft.overrideMode !== "replace"),
+    "无法安全显示当前地址，请勿更改连接或密钥。",
+  )
   if (item?.overridesConfigured && draft.overrideMode === "keep" && endpoint !== initial.endpoint)
     ensure(
       endpoint && initial.endpoint && new URL(endpoint).origin === new URL(initial.endpoint).origin,
@@ -184,13 +187,13 @@ export function providerEdit(
       draft.responses.split(/[\s,]+/).filter(Boolean),
       item?.fields.responses_only_models ?? [],
     )
+  // Headers can reference credentials too. Bind either replacement to
+  // the confirmed endpoint even when the user kept the original URL.
+  if (item && (key || draft.overrideMode === "replace")) {
+    config.base_url = endpoint || null
+    original.base_url = item.fields.base_url ?? null
+  }
   if (key || draft.clear) {
-    // Bamboo compares only fields in the patch. Bind a replacement to the
-    // address shown in the confirmation even when the URL itself was not edited.
-    if (key && item) {
-      config.base_url = endpoint || null
-      original.base_url = item.fields.base_url ?? null
-    }
     if (snapshot.credentialActions)
       config.credential_change = key ? { action: "replace", value: key } : { action: "clear" }
     else config.api_key = key || null

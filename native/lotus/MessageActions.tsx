@@ -302,7 +302,11 @@ export function ResumeTurn(props: { chat: InteractiveConversation }) {
           <Modal
             title={label()}
             action="确认继续"
-            description="将从此会话的已有上下文继续运行，可能再次调用工具并产生费用。"
+            description={
+              open()?.kind === "retry"
+                ? "Bamboo 会修复未配对的工具调用，可能移除相关的不完整消息。继续运行可能再次调用工具并产生费用。"
+                : "将从此会话的已有上下文继续运行，可能再次调用工具并产生费用。"
+            }
             cancel={() => open.set(null)}
             confirm={() => void resume()}
           />

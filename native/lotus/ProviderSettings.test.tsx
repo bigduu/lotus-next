@@ -463,6 +463,16 @@ test("request overrides remain write-only, provider experiments require support 
   expect(JSON.stringify(draft).includes("never-render")).toBe(false)
   invalid(() => providerEdit(state, item, { ...draft, key: "new-key", endpoint: "https://second.example" }))
   invalid(() => providerEdit(state, item, { ...draft, overrideMode: "replace", overrides: "not json" }))
+  const replacement = {
+    ...draft,
+    overrideMode: "replace" as const,
+    overrides: JSON.stringify({ common: { headers: { "X-Service": "${TEST_HEADER}" } } }),
+  }
+  const patch = providerEdit(state, item, replacement)
+  if (!("base" in patch)) throw Error("expected a provider patch")
+  expect(patch.config.base_url).toBe("https://first.example")
+  expect(patch.base.config.base_url).toBe("https://first.example")
+  invalid(() => providerEdit(state, { ...item, hiddenOrigin: true }, { ...replacement, endpoint: "" }))
   expect(providerEdit(state, item, { ...draft, liteLLM: true })).toEqual({
     base: { type: "openai", config: { litellm_wire_types: null } },
     config: { litellm_wire_types: true },
