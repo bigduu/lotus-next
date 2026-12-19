@@ -1,11 +1,11 @@
 import { streamSocket, type StreamSocket } from "./Transport"
 import type { Attachment } from "./attachments"
+import { blankActivity, projectActivity } from "./ChatActivity"
 import { createRuntimeEndpointSet } from "../../src/runtime/runtimeConfig"
 import {
   isRecord,
   messageControlFromFrame,
   messageEventFromFrame,
-  parseMessageHistory,
   type MessageChannelEvent,
   type MessageChannelControl,
   type ServerFrame,
@@ -70,10 +70,7 @@ export async function defaults(base: string): Promise<{ model?: PickerModelRef; 
       : undefined
   return { model, permission: mode === "auto" || mode === "bypass" ? mode : "default" }
 }
-export async function history(target: Connection) {
-  const result = await request(sessionURL(target) + "/history?projection=messages")
-  return parseMessageHistory(target.session, await result.json())
-}
+export { readHistory as history } from "./ConversationHistory"
 export async function tasks(target: Connection): Promise<TaskItem[]> {
   const result = await (await request(target.base + "/api/v1/task/" + encodeURIComponent(target.session))).json()
   if (result.session_id !== target.session || !Array.isArray(result.items)) throw new Error("无法确认会话待办")
@@ -169,7 +166,17 @@ interface StreamHandlers {
 }
 
 /** One subscription belongs to one selected session. A reconnect starts with a fresh projection snapshot. */
-export function watchMessages(target: Connection, handlers: StreamHandlers): () => void {
+export function watchMessages(target: Connection, handlers: StreamHandlers) {
+  const agentChannel = "agent." + target.session
+  let activity = blankActivity(),
+    subscribed = false,
+    hello = false
+  function resumeActivity() {
+    if (socket && hello && !disposed && !subscribed) {
+      socket.send(JSON.stringify({ type: "subscribe", ch: agentChannel }))
+      subscribed = true
+    }
+  }
   const channel = "message." + target.session
   const url = createRuntimeEndpointSet(target.base).v2Stream
   let socket: StreamSocket | undefined,
@@ -198,6 +205,8 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
       return
     }
     socket = ws
+    subscribed = false
+    hello = false
     let welcomed = false,
       ready = false
     arm(ws, 8000)
@@ -218,6 +227,20 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
         if (frame.type !== "welcome" || Object.keys(frame).length !== 1) return
         welcomed = true
         ws.send(JSON.stringify({ type: "subscribe", ch: channel }))
+        hello = true
+        resumeActivity()
+        return
+      }
+      if (frame.ch === agentChannel) {
+        const next = projectActivity(target.session, activity, frame)
+        if (next !== activity) {
+          const changed = next.revision !== activity.revision
+          activity = next
+          handlers.event({ type: "activity", activity })
+          if (changed && ready && frame.control?.type !== "terminal") handlers.resync()
+        }
+        if (frame.control?.type === "terminal") subscribed = false
+        if (ready) arm(ws, 45000)
         return
       }
       if (frame.ch !== channel) {
@@ -227,6 +250,7 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
       const event = messageEventFromFrame(frame)
       if (event) {
         if (!ready && event.type !== "snapshot") return
+        if (event.type === "started") resumeActivity()
         handlers.event(event)
         if (!ready) {
           ready = true
@@ -255,19 +279,26 @@ export function watchMessages(target: Connection, handlers: StreamHandlers): () 
       if (socket === ws && !disposed) {
         clearTimeout(watchdog)
         clearInterval(heartbeat)
+        if (activity.children.length || activity.tools.length || activity.reasoning) {
+          activity = blankActivity(activity.revision + 1)
+          handlers.event({ type: "activity", activity })
+        }
         socket = undefined
         reconnect()
       }
     }
   }
   connect()
-  return () => {
-    disposed = true
-    clearTimeout(retry)
-    clearTimeout(watchdog)
-    clearInterval(heartbeat)
-    const old = socket
-    socket = undefined
-    old?.close()
-  }
+  return Object.assign(
+    () => {
+      disposed = true
+      clearTimeout(retry)
+      clearTimeout(watchdog)
+      clearInterval(heartbeat)
+      const old = socket
+      socket = undefined
+      old?.close()
+    },
+    { resumeActivity },
+  )
 }

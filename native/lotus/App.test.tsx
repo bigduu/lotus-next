@@ -53,7 +53,12 @@ async function start(width = 1180, height = 812, clear: "blocked" | "confirmed" 
         return { body: { session_id: "one", success: true } }
       },
       [base + "/api/v1/history/one"]: () => ({
-        body: { session_id: "one", messages: empty ? [] : [{ role: "assistant" }] },
+        body: {
+          session_id: "one",
+          messages: empty
+            ? []
+            : [{ id: "reply", role: "assistant", content: "当前会话正文", created_at: new Date().toISOString() }],
+        },
       }),
       [endpoint]: () => ({ headers: { etag: '"2"' }, body: { session: { ...one, message_count: empty ? 0 : 1 } } }),
       [endpoint + "/history?projection=messages"]: () => ({

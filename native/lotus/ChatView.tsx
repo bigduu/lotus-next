@@ -1,3 +1,4 @@
+import { MessageActions, ResumeTurn } from "./MessageActions"
 import {
   Scroll,
   Text,
@@ -10,10 +11,15 @@ import {
   token,
   untracked,
   type ScrollRef,
+  type ViewRef,
 } from "nsh"
 import { TextView, type TextViewCodeBlock } from "nsh/base"
 import type { TranscriptRow } from "./messageProjection"
 import type { Conversation } from "./conversation"
+import { Attachments, Reasoning, ToolCard } from "./HistoryCards"
+import { Button } from "./ui"
+import type { Connection } from "./BambooSession"
+import { ConversationActions } from "./ConversationActions"
 
 const segmenter =
   typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
@@ -125,24 +131,48 @@ function AssistantText(props: { content: string; live: boolean; id: string }) {
     />
   )
 }
-function Row(props: { row: TranscriptRow; live: boolean }) {
+function Row(props: { chat: InteractiveConversation; row: TranscriptRow; live: boolean; target: Connection }) {
   return (
     <If
       when={props.row.role === "user"}
       else={
-        <View class="pl-3.5">
-          <AssistantText id={props.row.id} content={props.row.content} live={props.live} />
+        <View class="gap-2 pl-3.5">
+          <Each
+            of={props.row.reasoning || props.row.reasoningRef ? [props.row.reasoningRef || "inline"] : []}
+            key={(key) => key}
+          >
+            {() => <Reasoning target={props.target} row={props.row} />}
+          </Each>
+          <If when={!!props.row.content}>
+            <AssistantText id={props.row.id} content={props.row.content} live={props.live} />
+          </If>
+          <If when={!!props.row.images?.length}>
+            <Attachments images={props.row.images!} />
+          </If>
+          <Each of={props.row.tools || []} key={(t) => t.id}>
+            {(tool) => <ToolCard call={tool()} />}
+          </Each>
         </View>
       }
     >
-      <View
-        selectable
-        class="self-end rounded-2xl px-3.5 py-2.5"
-        style={{ maxWidth: "85%", backgroundColor: token("user-message-background") }}
-      >
-        <Text testID={"user-" + props.row.id} class="text-base" style={{ color: token("user-message-foreground") }}>
-          {props.row.content}
-        </Text>
+      <View class="flex-row justify-end">
+        <If when={!!props.row.content}>
+          <MessageActions chat={props.chat} row={props.row} />
+        </If>
+        <View
+          selectable
+          class="self-end gap-2 rounded-2xl px-3.5 py-2.5"
+          style={{ maxWidth: "85%", backgroundColor: token("user-message-background") }}
+        >
+          <If when={!!props.row.images?.length}>
+            <Attachments images={props.row.images!} />
+          </If>
+          <If when={!!props.row.content}>
+            <Text testID={"user-" + props.row.id} class="text-base" style={{ color: token("user-message-foreground") }}>
+              {props.row.content}
+            </Text>
+          </If>
+        </View>
       </View>
     </If>
   )
@@ -154,12 +184,71 @@ function timeLabel(iso?: string) {
   const age = Date.now() - value.getTime()
   return age >= 0 && age < 60000 ? "刚刚" : value.toLocaleString()
 }
-export function Transcript(props: { chat: Conversation }) {
+export type InteractiveConversation = Conversation & {
+  images?: {
+    items: () => { id: string; name: string; base64: string; type: string; size: number }[]
+    replace: (values: never[]) => void
+    loading: () => boolean
+  }
+  prompt?: () => string
+  skillIds?: () => string[]
+  command?: { (): { id: number; text: string } | null; set: (v: null) => void }
+  refreshCurrent?: () => void
+  loadOlder?: () => Promise<void>
+  features?: () => string[]
+}
+function rowKey(row: TranscriptRow) {
+  return JSON.stringify([row.historyIndex ?? "live", row.id])
+}
+function MeasuredRow(props: { row: TranscriptRow; chat: InteractiveConversation; anchors: Map<string, ViewRef> }) {
+  const key = rowKey(props.row),
+    c = props.chat
+  cleanup(() => props.anchors.delete(key))
+  return (
+    <View ref={(ref) => props.anchors.set(key, ref)}>
+      <Row
+        chat={c}
+        row={props.row}
+        target={{ base: c.base(), session: c.selected() }}
+        live={c.lines().terminal === null && c.lines().live.some((m) => m.id === props.row.id)}
+      />
+      <If when={props.row.role === "assistant" && !!props.row.content}>
+        <MessageActions chat={c} row={props.row} />
+      </If>
+    </View>
+  )
+}
+export function Transcript(props: { chat: InteractiveConversation }) {
   const c = props.chat
   let scroll: ScrollRef | undefined,
     follow = true,
     lastOffset = 0,
     scheduled: number | undefined
+  const anchors = new Map<string, ViewRef>()
+  const paging = signal(false)
+  let visit = 0
+  async function older() {
+    if (paging() || !c.loadOlder || !c.lines().window?.before) return
+    const epoch = visit,
+      first = c.rows()[0]
+    paging.set(true)
+    follow = false
+    try {
+      const row = first && anchors.get(rowKey(first))
+      const oldY = (await row?.measure())?.pagePosition.y
+      if (visit !== epoch) return
+      await c.loadOlder()
+      if (visit !== epoch || oldY === undefined) return
+      // Anchor the same historical occurrence, not an estimated average row height.
+      const newY = (await row?.measure())?.pagePosition.y
+      if (visit === epoch && newY !== undefined && newY !== oldY)
+        scroll?.scrollTo({ y: Math.max(0, lastOffset + newY - oldY), animated: false })
+    } catch {
+      if (visit === epoch) c.notice.set("无法读取更早的消息，请刷新后重试")
+    } finally {
+      if (visit === epoch) paging.set(false)
+    }
+  }
   function tail() {
     if (!follow || scheduled !== undefined) return
     scheduled = requestAnimationFrame(() => {
@@ -169,11 +258,15 @@ export function Transcript(props: { chat: Conversation }) {
   }
   effect(() => {
     c.selected()
+    c.base()
+    visit++
+    paging.set(false)
     follow = true
     lastOffset = 0
     tail()
   })
   cleanup(() => {
+    visit++
     if (scheduled !== undefined) cancelAnimationFrame(scheduled)
   })
   return (
@@ -185,14 +278,29 @@ export function Transcript(props: { chat: Conversation }) {
       class="min-h-0 flex-1"
       onScroll={(e) => {
         const nearEnd = e.contentSize.height - e.offset.y - e.size.height <= 64
-        if (nearEnd) follow = true
+        if (nearEnd && !paging()) follow = true
         else if (e.offset.y < lastOffset) follow = false
         lastOffset = e.offset.y
       }}
     >
       <View class="mx-auto w-full max-w-[864px] gap-4 px-4 pt-4 pb-5" onLayout={tail}>
-        <If when={c.truncated()}>
-          <Text class="text-xs text-muted-foreground">当前显示服务返回的最近消息</Text>
+        <If
+          when={!!c.lines().window?.before}
+          else={
+            <If when={c.truncated() && !c.lines().window}>
+              <Text class="text-xs text-muted-foreground">当前显示服务返回的最近消息</Text>
+            </If>
+          }
+        >
+          <View class="items-center">
+            <Button
+              id="load-earlier"
+              label={paging() ? "读取中…" : "加载更早消息"}
+              compact
+              disabled={paging()}
+              onPress={() => void older()}
+            />
+          </View>
         </If>
         <If when={c.loading() && !c.rows().length}>
           <Text class="text-sm text-muted-foreground">正在读取会话…</Text>
@@ -202,14 +310,23 @@ export function Transcript(props: { chat: Conversation }) {
             <Text class="text-xs text-muted-foreground">{timeLabel(c.rows()[0]?.created_at)}</Text>
           </View>
         </If>
-        <Each of={c.rows()} key={(r) => r.id}>
-          {(row) => (
-            <Row row={row()} live={c.lines().terminal === null && c.lines().live.some((m) => m.id === row().id)} />
-          )}
+        <Each of={c.rows()} key={(row) => JSON.stringify([c.base(), c.selected(), rowKey(row)])}>
+          {(row) => <MeasuredRow row={row()} chat={c} anchors={anchors} />}
         </Each>
         <If when={c.running() && !c.lines().live.some((m) => Boolean(m.content))}>
           <Text class="text-sm text-muted-foreground">正在生成…</Text>
         </If>
+        <ResumeTurn chat={c} />
+        <Each
+          of={
+            c.base() && c.selected() && c.info()
+              ? [JSON.stringify([c.base(), c.selected(), (c.info() as { birth?: string })?.birth])]
+              : []
+          }
+          key={(key) => key}
+        >
+          {() => <ConversationActions chat={c} />}
+        </Each>
       </View>
     </Scroll>
   )

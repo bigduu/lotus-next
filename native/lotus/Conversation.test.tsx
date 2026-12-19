@@ -1,0 +1,445 @@
+import { expect, test, open, type OpenOptions } from "nsh/test"
+import { parseConversationHistory } from "./ConversationHistory"
+import {
+  emptyMessageTranscript,
+  applyMessageHistory,
+  prependHistory,
+  applyMessageChannelEvent,
+  messageTranscriptToUi,
+} from "./messageProjection"
+import { projectActivity, blankActivity } from "./ChatActivity"
+import { pendingQuestion } from "./SessionActions"
+import { checkedPreview } from "./MessageOperations"
+const target = { base: "http://127.0.0.1:19321", session: "one" }
+const api = target.base + "/api/v1/",
+  path = api + "sessions/one",
+  history = api + "history/one",
+  pending = api + "respond/one/pending"
+const created_at = "2026-12-18T21:00:00Z"
+const user = { id: "u", role: "user", created_at, content: "请回答" }
+const assistant = { id: "a", role: "assistant", created_at, content: "示例" }
+const call = { id: "c", function: { name: "read", arguments: '{"path":"package.json"}' } }
+const result = { role: "tool", id: "r", tool_call_id: "c", content: "tool output", tool_success: true }
+const hidden = "never-render"
+const ref = "1." + "a".repeat(43)
+function page(messages: unknown[] = [user, assistant]) {
+  return {
+    session_id: "one",
+    messages,
+    total_message_count: messages.length,
+    is_delta: false,
+    history_start_index: 0,
+    next_before_message_id: null,
+    truncated: false,
+  }
+}
+const root = {
+  id: "one",
+  title: "测试",
+  kind: "root",
+  is_running: false,
+  has_pending_question: false,
+  activity: "terminal",
+  thinking_mode: "standard",
+  root_orchestration_only: false,
+  execution_compatibility: { execution_allowed: true },
+  root_mode_birth_token: "original",
+}
+const permission = {
+  has_pending_question: true,
+  interaction_kind: "permission",
+  tool_call_id: "call",
+  question: "Approve?",
+  options: [],
+  allow_custom: false,
+  permission_request: {
+    request_id: "call",
+    session_id: "one",
+    request_generation: "g",
+    policy_revision: 7,
+    tool_name: "read",
+    permission_type: "read",
+    operation_summary: "读取文本",
+    resource: "a.txt",
+    allowed_decisions: ["allow_once", "deny_once", "allow_session"],
+    suggested_matchers: [{ kind: "exact_resource", id: "exact_resource" }],
+  },
+}
+const preview = {
+  session_id: "one",
+  target_message_id: "u",
+  preview_token: "a".repeat(64),
+  messages_removed: 1,
+  later_messages: [{ role: "assistant", message_id: "a", excerpt: "旧回答" }],
+  files: [{ action: "restore_modified", path: "test.txt" }],
+}
+type Network = Exclude<NonNullable<OpenOptions["network"]>, string>
+function run(routes: Network = {}, session = {}) {
+  return open("./ConversationFixture.tsx", {
+    width: 880,
+    height: 830,
+    platform: "macos",
+    network: {
+      [path]: { headers: { etag: '"8"' }, body: { session: { ...root, ...session } } },
+      [api + "bootstrap"]: { body: { server: { version: "2026.12.14" } } },
+      [path + "/loop"]: { body: { session_id: "one", loop: null } },
+      [path + "/guidance"]: { body: { messages: [] } },
+      [history]: { body: page() },
+      ...routes,
+    },
+  })
+}
+function fails(callback: () => unknown) {
+  let failed = false
+  try {
+    callback()
+  } catch {
+    failed = true
+  }
+  expect(failed).toBe(true)
+}
+
+test("project only visible, linked evidence and same-session images", () => {
+  const image = (url: string) => ({ type: "image_url", image_url: { url } })
+  const data = parseConversationHistory(
+    target,
+    page([
+      { ...user, role: "system", content: hidden },
+      { ...assistant, metadata: { hidden_from_ui: true }, content: hidden },
+      {
+        ...user,
+        content_parts: [
+          image("https://example.invalid/" + hidden),
+          image("bamboo-attachment://two/token"),
+          image("bamboo-attachment://one/image"),
+          image("bamboo-attachment://one/../token"),
+        ],
+      },
+      {
+        ...assistant,
+        tool_calls: [call, { ...call, id: "private", function: { name: "browser", arguments: hidden } }],
+      },
+      result,
+      { ...result, tool_call_id: "private", content: hidden },
+      { ...result, tool_call_id: "missing", content: hidden },
+    ]),
+  )
+  expect(data.messages.length).toBe(2)
+  expect(data.messages[0].images).toEqual([path + "/attachments/image"])
+  expect(data.messages[1].tools?.[0].result).toBe("tool output")
+  expect(data.messages[1].tools?.[1].hidden).toBe(true)
+  expect(JSON.stringify(data).includes(hidden)).toBe(false)
+  fails(() => parseConversationHistory(target, { ...page(), session_id: "other" }))
+})
+test("preserve expanded windows, merged live evidence and reject stale cursors", () => {
+  const older = parseConversationHistory(target, page([user]))
+  const newer = parseConversationHistory(target, {
+    ...page([{ ...assistant, reasoning: "thinking" }]),
+    history_start_index: 1,
+    total_message_count: 2,
+    next_before_message_id: "a",
+  })
+  const state = applyMessageHistory(emptyMessageTranscript(), newer, 0)
+  const combined = prependHistory(state, older, "a")
+  expect(combined.window?.before).toBe(null)
+  const tail = applyMessageHistory(combined, newer, 0)
+  const live = applyMessageChannelEvent(tail, {
+    type: "snapshot",
+    version: 1,
+    history_committed: false,
+    messages: [{ ...assistant, content: "示例答案" }],
+  })
+  expect(messageTranscriptToUi(live).map((m) => m.content)).toEqual(["请回答", "示例答案"])
+  expect(messageTranscriptToUi(live)[1].reasoning).toBe("thinking")
+  fails(() => prependHistory(combined, older, "a"))
+  fails(() => prependHistory(state, older, "no"))
+})
+test("stream tools require a linked start, deny private payloads and drop stale runs", () => {
+  let state = blankActivity()
+  function receive(event: Record<string, unknown>) {
+    state = projectActivity("one", state, { ch: "agent.one", seq: 1, event })
+  }
+  receive({ type: "execution_started", session_id: "one", run_id: "current" })
+  receive({ type: "reasoning_token", content: hidden, run_id: "old" })
+  receive({ type: "tool_start", tool_call_id: "abc", tool_name: "read", arguments: { path: "file" } })
+  receive({ type: "tool_complete", tool_call_id: "abc", result: { success: true, result: "Bearer " + hidden } })
+  receive({ type: "tool_complete", tool_call_id: "other", result: { success: true, result: hidden } })
+  expect(state.tools.length).toBe(1)
+  expect(state.tools[0].hidden).toBe(true)
+  expect(JSON.stringify(state).includes(hidden)).toBe(false)
+  expect(projectActivity("one", state, { ch: "agent.one", seq: 2, control: { type: "gap" } }).tools).toEqual([])
+})
+test("reasoning is loaded only on disclosure and Markdown cannot fetch arbitrary images", async () => {
+  const app = await run({
+    [history]: {
+      body: {
+        ...page([
+          user,
+          { ...assistant, tool_calls: [call], content: "![preview](https://example.invalid/image.jpg)" },
+          result,
+        ]),
+        reasoning_refs: { 1: ref },
+      },
+    },
+    [path + "/history/reasoning/" + ref]: { body: { reference: ref, reasoning: "思考示例" } },
+  })
+  await app.waitFor("id:reasoning-a")
+  expect(app.requests().some((r) => r.url.includes("reasoning/"))).toBe(false)
+  await app.press("id:reasoning-a")
+  await app.waitFor("text:思考示例")
+  await app.press("id:tool-c")
+  await app.waitFor("text:tool output")
+  expect(app.requests().every((r) => r.url.startsWith(target.base + "/"))).toBe(true)
+})
+test("clarifications post only the expected question identifier and user selection", async () => {
+  const q = {
+    has_pending_question: true,
+    interaction_kind: "clarification",
+    question: "选择颜色",
+    options: ["蓝色"],
+    allow_custom: true,
+    tool_call_id: "ask",
+  }
+  const app = await run(
+    {
+      [pending]: { body: q },
+      ["POST " + api + "respond/one"]: { body: { success: true, auto_resume_status: "started" } },
+    },
+    { has_pending_question: true },
+  )
+  await app.waitFor("id:answer-0")
+  await app.press("id:answer-0")
+  await app.waitFor("text:refresh 1")
+  const writes = app.requests().filter((r) => r.method === "POST")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ response: "蓝色", expected_tool_call_id: "ask" })
+})
+for (const stale of [false, true])
+  test("permission preflight and explicit exact-resource confirmation, stale=" + stale, async () => {
+    let reads = 0
+    const decision = {
+      request_id: "call",
+      request_generation: "g",
+      expected_policy_revision: 7,
+      decision: "allow_session",
+      matcher_id: "exact_resource",
+    }
+    const app = await run(
+      {
+        [pending]: () => ({
+          body:
+            stale && reads++ > 0
+              ? { ...permission, permission_request: { ...permission.permission_request, policy_revision: 8 } }
+              : permission,
+        }),
+        ["POST " + path + "/permission-decisions"]: {
+          body: {
+            success: true,
+            replayed: false,
+            receipt: { session_id: "one", decision },
+            resume: { success: true, auto_resume_status: "started" },
+            auto_resume_status: "started",
+          },
+        },
+      },
+      { has_pending_question: true },
+    )
+    await app.waitFor("id:permission-allow_session")
+    await app.press("id:permission-allow_session")
+    expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+    await app.press("id:confirm")
+    await app.waitFor("text:refresh 1")
+    const writes = app.requests().filter((r) => r.method === "POST")
+    expect(writes.length).toBe(stale ? 0 : 1)
+    if (!stale) expect(JSON.parse(writes[0].body!)).toEqual(decision)
+  })
+test("permissions never downgrade to clarifications, nor expose credential prompts", () => {
+  fails(() => pendingQuestion("two", permission))
+  fails(() => pendingQuestion("one", { ...permission, interaction_kind: "clarification" }))
+  const out = pendingQuestion("one", {
+    ...permission,
+    permission_request: { ...permission.permission_request, resource: "api_key=" + hidden },
+  })
+  expect(out?.permission?.choices).toEqual(["deny_once"])
+  expect(JSON.stringify(out).includes(hidden)).toBe(false)
+})
+test("running guidance posts one UUID and withdraws only that queued message", async () => {
+  let entries: any[] = []
+  const app = await run(
+    {
+      [path + "/guidance"]: () => ({ body: { messages: entries } }),
+      ["POST " + path + "/guidance"]: (r) => {
+        const item = JSON.parse(r.body!)
+        entries = [item]
+        return { body: { id: item.id, activation_pending: false } }
+      },
+    },
+    { is_running: true },
+  )
+  await app.waitFor("id:guide-text")
+  await app.type("id:guide-text", "说明")
+  await app.press("id:guide-send")
+  await app.waitFor("text:refresh 1")
+  expect(entries.length).toBe(1)
+  expect(entries[0].mode).toBe("after_round")
+  expect(app.count("text:说明")).toBe(1)
+  await app.press("id:withdraw-" + entries[0].id)
+  await app.waitFor("text:refresh 2")
+  expect(
+    app
+      .requests()
+      .filter((r) => r.method === "DELETE")
+      .map((r) => r.url),
+  ).toEqual([path + "/guidance/" + entries[0].id])
+})
+test("loop start requires explicit confirmation and fresh status", async () => {
+  const app = await run({
+    ["POST " + path + "/loop"]: {
+      body: { session_id: "one", loop: { state: "scheduled", next_fire_at: null, last_run_status: null } },
+    },
+  })
+  await app.waitFor("id:loop-edit")
+  await app.press("id:loop-edit")
+  await app.type("id:loop-text", "每日检查")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:refresh 1")
+  const writes = app.requests().filter((r) => r.method === "POST")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ action: "start", prompt: "每日检查", interval_seconds: 300 })
+})
+for (const cancel of [true, false])
+  test("checkpoint is previewed, bound to its token and never falls back to restore, cancel=" + cancel, async () => {
+    const app = await run({
+      ["POST " + path + "/checkpoint/preview"]: { body: preview },
+      ["POST " + path + "/checkpoint/confirm"]: { body: { ...preview, success: true, restore_files: true } },
+    })
+    await app.waitFor("id:message-actions-u")
+    await app.press("id:message-actions-u")
+    await app.press("id:message-menu-u-restore")
+    await app.waitFor("id:modal")
+    expect(app.texts().join().includes("test.txt")).toBe(true)
+    await app.press(cancel ? "id:cancel" : "id:confirm")
+    if (!cancel) await app.waitFor("text:refresh 1")
+    const writes = app.requests().filter((r) => r.method === "POST")
+    expect(writes.length).toBe(cancel ? 1 : 2)
+    if (!cancel)
+      expect(JSON.parse(writes[1].body!)).toEqual({ target_message_id: "u", preview_token: preview.preview_token })
+  })
+test("a mismatched checkpoint or unknown file action is never applicable", () => {
+  fails(() => checkedPreview(target, "u", { ...preview, session_id: "other" }))
+  fails(() => checkedPreview(target, "u", { ...preview, files: [{ path: "x", action: "delete" }] }))
+})
+test("regeneration forks from the question, resumes only its destination and retains the source", async () => {
+  const app = await run({
+    ["POST " + path + "/fork"]: { body: { session: { id: "branch" } } },
+    [api + "sessions/branch"]: { body: { session: { ...root, id: "branch", permission_mode: "default" } } },
+    ["POST " + api + "chat"]: { body: { session_id: "branch", status: "started", run_id: "new" } },
+  })
+  await app.waitFor("id:message-actions-a")
+  await app.press("id:message-actions-a")
+  await app.press("id:message-menu-a-regenerate")
+  await app.press("id:confirm")
+  await app.waitFor("text:selected branch")
+  const writes = app.requests().filter((r) => r.method === "POST")
+  expect(writes.length).toBe(2)
+  expect(JSON.parse(writes[0].body!)).toEqual({ up_to_message_id: "u" })
+  expect(JSON.parse(writes[1].body!)).toEqual({ action: "resume", session_id: "branch", execution: {} })
+})
+test("goal command stages an explicit confirmation, preserves casing and clears the matching draft after acknowledgement", async () => {
+  const app = await run({
+    ["POST " + api + "chat"]: {
+      body: { session_id: "one", status: "started", goal_command: { action: "set_prompt", should_execute: false } },
+    },
+  })
+  await app.waitFor("id:goal-edit")
+  await app.type("id:guide-text", "/goal Audit README")
+  await app.press("id:submit-command")
+  await app.waitFor("id:confirm")
+  expect(app.requests().some((r) => r.method === "POST")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:refresh 1")
+  const writes = app.requests().filter((r) => r.method === "POST")
+  expect(writes.length).toBe(1)
+  const data = JSON.parse(writes[0].body!)
+  expect(data.message).toBe("/goal Audit README")
+  expect(data.message_id).toBe(new Headers(writes[0].headers).get("idempotency-key"))
+})
+test("loop command stages fixed interval in the same loop form", async () => {
+  const app = await run({
+    ["POST " + path + "/loop"]: {
+      body: { session_id: "one", loop: { state: "scheduled", next_fire_at: null, last_run_status: null } },
+    },
+  })
+  await app.waitFor("id:loop-edit")
+  await app.type("id:guide-text", "/loop 90s Check status")
+  await app.press("id:submit-command")
+  await app.waitFor("id:confirm")
+  await app.press("id:confirm")
+  await app.waitFor("text:refresh 1")
+  const writes = app.requests().filter((r) => r.method === "POST")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!)).toEqual({ action: "start", interval_seconds: 90, prompt: "Check status" })
+})
+test("goal configuration carries the visible revision, requires readback and never runs a turn", async () => {
+  let gold: unknown = undefined
+  const app = await run({
+    [history]: () => ({ body: { ...page(), gold_config: gold } }),
+    ["PATCH " + path]: (req) => {
+      gold = JSON.parse(req.body!).gold_config
+      return { body: { session: root } }
+    },
+  })
+  await app.waitFor("id:goal-edit")
+  await app.press("id:goal-edit")
+  await app.type("id:goal-text", "核对所有变更")
+  expect(app.requests().some((r) => r.method === "PATCH")).toBe(false)
+  await app.press("id:confirm")
+  await app.waitFor("text:refresh 1")
+  const writes = app.requests().filter((r) => r.method !== "GET")
+  expect(writes.length).toBe(1)
+  expect(new Headers(writes[0].headers).get("if-match")).toBe('"8"')
+  expect(app.requests().filter((r) => r.url === history).length).toBe(3)
+})
+test("first turn edits create a default-permission draft without a chat submission", async () => {
+  const app = await run({ ["POST " + api + "sessions"]: { body: { session: { id: "new-draft" } } } })
+  await app.waitFor("id:message-actions-u")
+  await app.press("id:message-actions-u")
+  await app.press("id:message-menu-u-edit")
+  await app.press("id:confirm")
+  await app.waitFor("text:selected new-draft")
+  const writes = app.requests().filter((r) => r.method !== "GET")
+  expect(writes.length).toBe(1)
+  expect(JSON.parse(writes[0].body!).permission_mode).toBe("default")
+  expect(app.texts().includes("请回答")).toBe(true)
+})
+test("scoped pagination issues one cursor query and prepends earlier messages", async () => {
+  const older = history + "?limit=100&before_message_id=1.witness"
+  const app = await run({
+    [history]: {
+      body: {
+        ...page([assistant]),
+        history_start_index: 1,
+        total_message_count: 2,
+        next_before_message_id: "1.witness",
+      },
+    },
+    [older]: { body: page([user]) },
+  })
+  await app.waitFor("id:load-earlier")
+  await app.press("id:load-earlier")
+  await app.waitFor("id:user-u")
+  expect(app.count("id:load-earlier")).toBe(0)
+  expect(app.requests().filter((r) => r.url === older).length).toBe(1)
+})
+test("a switched conversation cannot confirm an old checkpoint", async () => {
+  const app = await run({ ["POST " + path + "/checkpoint/preview"]: { body: preview } })
+  await app.waitFor("id:message-actions-u")
+  await app.press("id:message-actions-u")
+  await app.press("id:message-menu-u-restore")
+  await app.waitFor("id:confirm")
+  await app.press("id:cancel")
+  await app.press("id:leave")
+  expect(app.count("id:confirm")).toBe(0)
+  expect(app.requests().filter((r) => r.method === "POST").length).toBe(1)
+})

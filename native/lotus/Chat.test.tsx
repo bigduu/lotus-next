@@ -95,6 +95,7 @@ function routes(): Exclude<NonNullable<OpenOptions["network"]>, string> {
     [base + "/api/v1/execute/defaults"]: { body: { provider: "local", model: "alpha" } },
     [base + "/v1/bamboo/provider-catalog"]: { body: { providers: [], models: [] } },
     [endpoint]: { headers: { etag: '"5"' }, body: { session } },
+    [base + "/api/v1/history/one"]: { status: 404 },
     [endpoint + "/history?projection=messages"]: {
       body: {
         session_id: "one",
