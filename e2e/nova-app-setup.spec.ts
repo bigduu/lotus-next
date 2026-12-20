@@ -84,6 +84,70 @@ for (const [locale, label] of [["zh-CN", "安装 Nova.app（本地 ad-hoc）"], 
   })
 }
 
+for (const [locale, label, guidance, running, confirmed] of [
+  ["zh-CN", "更新 Nova.app", "请先退出 Nova.app", "仍在运行", "已检测到 Nova.app"],
+  ["en-US", "Update Nova.app", "Quit Nova.app before updating", "Nova.app is running", "Nova.app was found"],
+]) {
+  test(`Nova.app shows both versions, retries only by explicit choice and recovers a lost response (${locale})`, async ({ page }, info) => {
+    await page.addInitScript(value => localStorage.setItem("lotus_ui_locale_v1", value), locale)
+    if (info.project.name === "phone-chromium") await page.setViewportSize({ width: 320, height: 740 })
+    const observation = await installArtifactRuntime(page, standaloneScenario)
+    let report = setup(true)
+    report.app = { ...report.app!, version: "0.3.0", connector_compatible: false }
+    report.update = { available: true, reason: null }
+    let reads = 0
+    const posts: { path: string; body: unknown; afterReads: number }[] = []
+    await page.route("**/api/v1/plugins**", async route => {
+      const path = new URL(route.request().url()).pathname
+      if (path.endsWith("/nova/app")) {
+        reads++
+        return route.fulfill({ json: report })
+      }
+      if (path.endsWith("/official/nova/release")) return route.fulfill({ json: { id: "nova", version: plugin.version } })
+      if (path.endsWith("/jiandu/setup")) return route.fulfill({ status: 404, json: { error: "Not Found" } })
+      if (route.request().method() === "GET") return route.fulfill({ json: { plugins: [plugin] } })
+      posts.push({ path, body: route.request().postDataJSON(), afterReads: reads })
+      if (posts.length === 1) return route.fulfill({ status: 409, json: { error: { type: "official_nova_unavailable", reason: "app_running" } } })
+      report = setup(true)
+      report.update = { available: false, reason: "app_not_older" }
+      return route.fulfill({ status: 500, json: { error: "Fixture response lost after replacement" } })
+    })
+    await page.goto(standaloneScenario.entryUrl)
+    await expect(page.locator("#lotus-message-input")).toBeVisible()
+    await openPlugins(page)
+    const card = await manageNova(page)
+    const update = card.getByRole("button", { name: label, exact: true })
+    await expect(update).toBeEnabled()
+    await expect(card).toContainText(guidance)
+    await expect(card).toContainText("v0.3.0 → v0.3.1")
+    await expect(card.getByRole("button", { name: /^(安装|Install) Nova\.app/ })).toHaveCount(0)
+    await update.scrollIntoViewIfNeeded()
+    expect(await update.evaluate(button => button.scrollWidth <= button.clientWidth + 1 &&
+      button.getBoundingClientRect().right <= button.parentElement!.getBoundingClientRect().right + 1)).toBe(true)
+    await info.attach(`nova-update-${locale}-${info.project.name}`, {
+      body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    })
+    expect(posts).toEqual([])
+    const initial = reads
+    await update.click()
+    await expect(page.getByRole("alert")).toContainText(running)
+    await expect(update).toBeEnabled()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].afterReads).toBeGreaterThan(initial)
+    await update.click()
+    await expect(update).toHaveCount(0)
+    await expect(page.getByRole("alert")).toHaveCount(0)
+    await expect(card).toContainText(confirmed)
+    await expect(card.getByRole("heading")).toContainText("v0.3.1")
+    expect(posts).toHaveLength(2)
+    for (const post of posts) {
+      expect(post.path).toBe("/api/v1/plugins/nova/app/update")
+      expect(post.body).toEqual({ artifact_id: "fixture-reviewed-app", app_version: "0.3.0" })
+    }
+    expect(observation.pageErrors).toEqual([])
+  })
+}
+
 test("Nova explicitly installs the selected app, reconciles a lost response, and reconnects only its enabled desktop ID", async ({ page }, testInfo) => {
   const observation = await installArtifactRuntime(page, standaloneScenario)
   let report = setup()
