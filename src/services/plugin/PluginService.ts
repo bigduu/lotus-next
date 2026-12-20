@@ -85,18 +85,20 @@ const normalizePlugin = (record: PluginApiRecord): InstalledPluginView => ({
 /**
  * Extract the backend's finite failure reason from an official desktop rejection.
  *
- * The server answers `409 {"error":{"type":"official_nova_unavailable","reason":"…"}}`.
+ * The server normally answers `409 {"error":{"type":"official_nova_unavailable","reason":"…"}}`.
  * `ApiError.message` only carries the generic HTTP status text for that shape, so
  * the reason has to be read from the preserved raw body. Without it the UI can
  * only say "not confirmed", which hides the one actionable fact — e.g. a release
  * asset whose bytes no longer match the accepted checksum.
  */
 export const desktopActionReason = (app: "nova" | "jiandu", error: unknown): string | null => {
-  if (!isApiError(error) || error.status !== 409 || typeof error.body !== "string") return null;
+  if (!isApiError(error) || typeof error.body !== "string") return null;
   try {
     const body = JSON.parse(error.body) as { error?: { type?: unknown; reason?: unknown } };
     if (body.error?.type !== `official_${app}_unavailable`) return null;
-    const reason = body.error?.reason;
+    const reason = body.error.reason;
+    // The Nova installer returns 400 for an artifact that changed before submission.
+    if (error.status !== 409 && !(app === "nova" && error.status === 400 && reason === "artifact_changed")) return null;
     // Reasons are short, stable identifiers — never render arbitrary server text.
     return typeof reason === "string" && /^[a-z0-9_]{1,64}$/.test(reason) ? reason : null;
   } catch {

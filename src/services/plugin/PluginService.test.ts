@@ -378,6 +378,13 @@ describe("official desktop rejection reasons", () => {
     expect(desktopActionReason("nova", rejected(body))).toBeNull()
   })
 
+  it("preserves the Nova install endpoint's stale artifact response", () => {
+    const error = new ApiError("Bad Request", 400, "Bad Request", JSON.stringify({
+      error: { type: "official_nova_unavailable", reason: "artifact_changed" },
+    }))
+    expect(desktopActionReason("nova", error)).toBe("artifact_changed")
+  })
+
   it("ignores non-HTTP failures that carry no server reason", () => {
     expect(desktopActionReason("nova", new Error("network exploded"))).toBeNull()
     expect(desktopActionReason("nova", undefined)).toBeNull()
