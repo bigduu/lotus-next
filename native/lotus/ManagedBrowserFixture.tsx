@@ -1,4 +1,4 @@
-import { cleanup, mount, View } from "nsh"
+import { cleanup, mount, signal, View } from "nsh"
 import { BrowserPanel } from "./BrowserPanel"
 import { createConversation } from "./conversation"
 import { admitEngine, managedOrigin, revokeEngine } from "./Transport"
@@ -9,7 +9,13 @@ function Fixture() {
   cleanup(revokeEngine)
   chat.base.set(managedOrigin)
   chat.selected.set("one")
-  return <BrowserPanel chat={chat} width={480} controls={<View />} switcher={<View />} />
+  const compact = signal(false)
+  return (
+    <View class="flex-1">
+      <BrowserPanel chat={chat} width={480} controls={<View />} switcher={<View />} />
+      <View testID="resize" style={{ height: compact() ? 80 : 24 }} onPress={() => compact.set(!compact())} />
+    </View>
+  )
 }
 
 mount(Fixture)

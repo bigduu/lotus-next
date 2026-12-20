@@ -112,6 +112,8 @@ function BrowserSurface(p: PanelProps) {
     typing = signal(""),
     bounds = signal({ width: 1, height: 1 }),
     editing = signal(false),
+    resizing = signal(false),
+    managing = signal(false),
     shared = signal(false)
   const prompt = signal<{ id: string; value: string } | undefined>(undefined),
     confirmClose = signal(false),
@@ -341,6 +343,7 @@ function BrowserSurface(p: PanelProps) {
     const old = state()
     if (!old || io.pending()) return
     void io.run(async () => {
+      if (path === "viewport") resizing.set(true)
       try {
         const result = await io.read<BrowserState>(
           endpoint + "/" + path,
@@ -361,6 +364,8 @@ function BrowserSurface(p: PanelProps) {
           }
         }
         throw error
+      } finally {
+        if (path === "viewport") resizing.set(false)
       }
     })
   }
@@ -382,7 +387,9 @@ function BrowserSurface(p: PanelProps) {
     frame()?.height === state()?.viewport?.height &&
     frame()?.epoch === state()?.page_epoch &&
     frame()?.tab === (state()?.active_tab_id ?? "")
-  const canFit = () => ready() && !state()?.native_view_id && bounds().width >= 160 && bounds().height >= 120
+  const canFit = () =>
+    ready() && !typing() && !managing() && !confirmClose() && !state()?.native_view_id &&
+    bounds().width >= 160 && bounds().height >= 120
   // Only the desktop supervisor can authorize tracking the pane on the
   // bundled engine. A remote or older engine still needs an explicit Fit.
   const paneTarget = computed(() => {
@@ -567,6 +574,7 @@ function BrowserSurface(p: PanelProps) {
               page={state()!}
               locale={p.chat.preferences.prefs().locale}
               bridge={browserAccess(io.ref.base)!}
+              onOpenChange={(open) => managing.set(open)}
               read={(signal) => io.read<BrowserState>(endpoint, { cache: "no-store", signal })}
             />
           </If>
@@ -657,7 +665,10 @@ function BrowserSurface(p: PanelProps) {
             variant="inline"
             placeholder={browserText("typeText")}
             value={typing()}
-            onChange={(e) => typing.set(e.value)}
+            disabled={resizing()}
+            onChange={(e) => {
+              if (!resizing()) typing.set(e.value)
+            }}
           />
           <Button
             compact

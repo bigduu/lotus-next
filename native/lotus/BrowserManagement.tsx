@@ -12,6 +12,7 @@ type Options = {
   page: BrowserState
   bridge: BrowserBridge
   locale: AppLocale
+  onOpenChange?: (open: boolean) => void
   read: (signal: AbortSignal) => Promise<BrowserState>
 }
 function status(result: ToolResult | null) {
@@ -52,6 +53,7 @@ export function BrowserManagement(props: Options) {
     request = undefined
     pending.set(false)
     selected.set(null)
+    props.onOpenChange?.(false)
     listing.set(null)
     report.set(null)
   }
@@ -91,6 +93,7 @@ export function BrowserManagement(props: Options) {
   function open() {
     if (!browserTarget(props.session, props.page) || selected()) return
     activeBridge = props.bridge
+    props.onOpenChange?.(true)
     selected.set(props.page)
     void run({ action: "list" })
   }
