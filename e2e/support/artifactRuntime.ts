@@ -317,6 +317,18 @@ const apiResponse = (
   }
 }
 
+// A dynamic entry can be a thin wrapper around a statically shared chunk.
+export const artifactFilesForModule = async (source: string): Promise<string[]> => {
+  const ownership = JSON.parse(await readFile(path.join(DIST_ROOT, "bundle-ownership.json"), "utf8")) as {
+    chunks: Record<string, { modules: string[] }>
+  }
+  const files = Object.entries(ownership.chunks)
+    .filter(([, chunk]) => chunk.modules.includes(source))
+    .map(([file]) => file)
+  if (!files.length) throw new Error(`No production chunk owns ${source}`)
+  return files
+}
+
 export const artifactFileForSource = async (source: string): Promise<string> => {
   const manifest = JSON.parse(await readFile(ASSET_MANIFEST_PATH, "utf8")) as Record<
     string,

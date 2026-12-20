@@ -181,14 +181,17 @@ it("updates the tool labels with the locale without changing raw names", async (
   } finally { await changeLocale("zh-CN", { persist: false }); flush() }
 })
 
-it("shows a real compact file diff with its basename and full path instead of raw result JSON", () => {
+it("shows a real compact file diff with its basename and full path instead of raw result JSON", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} })
   const path = "/tmp/nested/example.ts"
   const view = mount([call("edit", "apply_patch"), result("edit", JSON.stringify({ operation: "edit", file_path: path,
     diff: { unified: "--- a/example.ts\n+++ b/example.ts\n@@ -1 +1 @@\n-before\n+after\n" } }), "apply_patch")], { single: true })
   expect(details(view.host)?.querySelector("span[title]")?.getAttribute("title")).toBe(path)
   expect(details(view.host)?.querySelector("span[title]")?.textContent).toBe("example.ts")
-  expect(details(view.host)?.textContent).toContain("before")
+  await vi.waitFor(() => {
+    flush()
+    expect(details(view.host)?.textContent).toContain("before")
+  })
   expect(details(view.host)?.textContent).toContain("after")
   expect(details(view.host)?.querySelector("pre")).toBeNull()
   expect(view.host.textContent).not.toContain('"unified"')
