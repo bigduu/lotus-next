@@ -186,7 +186,7 @@ test("Solid official plugin actions require reviewed host and freshly verified s
   await page.route("**/api/v1/mcp/servers", (route) => route.fulfill({ json: { servers: [] } }))
   const settings = await openPlugins(page, entryUrl, isMobile)
   const jiandu = settings.getByRole("article", { name: "Jiandu" })
-  const install = jiandu.getByRole("button", { name: "安装 Jiandu 连接器", exact: true })
+  const install = jiandu.getByRole("button", { name: "安装 Jiandu 插件", exact: true })
   await expect(install).toBeDisabled()
   await jiandu.getByRole("button", { name: "信任 Jiandu 官方发布者", exact: true }).click()
   const review = page.getByRole("dialog", { name: "信任 Jiandu 官方发布者", exact: true })
@@ -201,7 +201,7 @@ test("Solid official plugin actions require reviewed host and freshly verified s
   await expect(copy).toBeEnabled()
   validInstallation = false
   await copy.click()
-  await expect(jiandu.getByRole("alert")).toContainText("连接器已无法通过验证，未复制配置")
+  await expect(jiandu.getByRole("alert")).toContainText("插件已无法通过验证，未复制配置")
   expect(await page.evaluate(() => localStorage.getItem("fixture-copied-jiandu"))).toBeNull()
   validInstallation = true
   await settings.getByRole("button", { name: "刷新插件与连接", exact: true }).click()

@@ -64,8 +64,8 @@ export function JianduSetupPanel(props: {
     <p class="text-xs leading-relaxed text-muted-foreground" role="status">{uiText(readiness().status)}</p>
     {props.report?.install.available && props.target === null ? <p class="text-xs text-muted-foreground">{uiText("plugin_release_unknown")}</p> : null}
     {props.report ? <p class="text-xs text-muted-foreground">
-      {uiText("plugin_jiandu_host", { os: props.report.host.os, arch: props.report.host.arch })}
-      {props.report.release && !props.report.install.available && !npmVersion() ? ` · v${props.report.release.version}` : null}
+      {uiText("plugin_host", { os: props.report.host.os, arch: props.report.host.arch })}
+      {props.report.release && !props.report.install.available && !npmVersion() ? ` · ${uiText("plugin_release_version", { version: props.report.release.version })}` : null}
     </p> : null}
     {props.report?.trust.reason === "publisher_not_trusted" && !props.report.trust_action ?
       <p class="text-xs text-muted-foreground">{uiText("plugin_jiandu_trust_unsupported")}</p> : null}

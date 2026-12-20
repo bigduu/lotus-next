@@ -91,7 +91,7 @@ async function fixture(page: Page, expand = true) {
 test("revocation survives reviewed mode changes and restoration refreshes Jiandu setup without installing", async ({ page }, testInfo) => {
   const { policy, posts } = await fixture(page)
   const panel = page.getByRole("region", { name: "发布者信任", exact: true })
-  const install = page.getByRole("button", { name: "安装 Jiandu 连接器", exact: true })
+  const install = page.getByRole("button", { name: "安装 Jiandu 插件", exact: true })
   await expect(install).toBeEnabled()
   await panel.getByRole("button", { name: "撤销 jiandu 发布者信任" }).click()
   const dialog = page.getByRole("dialog", { name: "确认发布者策略更改" })

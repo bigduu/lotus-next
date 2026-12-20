@@ -11,11 +11,22 @@ export function OfficialPluginCards(props: {
   installing: boolean
   disabled: boolean
   onInstallNova: () => void
-  onManageNova: () => void
+  jiandu?: InstalledPluginView
+  onManage: (id: "nova" | "jiandu") => void
   novaSetup: JSX.Element
+  novaVerified: boolean
   jianduSetup: JSX.Element
 }) {
   const uiText = createUiText()
+  const manage = (id: "nova" | "jiandu", plugin: InstalledPluginView) => (
+    <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
+      <span class="text-xs text-muted-foreground">{uiText(plugin.status === "installing"
+        ? "installing_possibly_an_incomplete_installation_ce4290b2" : "installed_a8b6c39d")} · v{plugin.version}</span>
+      <Button size="sm" variant="secondary" onClick={() => props.onManage(id)}>
+        <PackageCheck class="size-4" />{uiText("plugin_manage_installed", { name: id === "nova" ? "Nova" : "Jiandu" })}
+      </Button>
+    </div>
+  )
   return (
     <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-3">
       <article aria-label="Nova" class="flex min-w-0 flex-col rounded-xl border bg-card p-4">
@@ -27,16 +38,17 @@ export function OfficialPluginCards(props: {
           </div>
         </div>
         <p class="my-4 text-sm leading-relaxed text-muted-foreground">{uiText("plugin_nova_description")}</p>
-        <div class="mb-3 flex flex-wrap gap-1.5"><Badge variant="secondary">macOS</Badge><Badge variant="secondary">Windows</Badge>{props.novaVersion ? <Badge variant="outline">npm · v{props.novaVersion}</Badge> : null}</div>
-        {props.novaSetup}
-        <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
-          {props.novaVersion ? <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-            href={`https://www.npmjs.com/package/@bigduu/nova-plugin/v/${props.novaVersion}`} target="_blank" rel="noreferrer">{uiText("plugin_release_details")}<ExternalLink class="size-3" /></a> : <span class="text-xs text-muted-foreground">{uiText(props.novaVersion === null ? "plugin_release_unknown" : "loading_4927a53b")}</span>}
-          <Button size="sm" onClick={props.nova ? props.onManageNova : props.onInstallNova} disabled={props.disabled || (!props.nova && !props.novaVersion) || props.nova?.status === "installing"}>
-            {props.nova ? <PackageCheck class="size-4" /> : <Download class="size-4" />}
-            {props.installing || props.nova?.status === "installing" ? uiText("installing_19658d9f") : props.nova ? uiText("plugin_manage_installed") : uiText("plugin_install_nova")}
-          </Button>
-        </div>
+        {props.nova ? manage("nova", props.nova) : props.novaVerified ? props.novaSetup : <>
+          <div class="mb-3 flex flex-wrap gap-1.5"><Badge variant="secondary">macOS</Badge><Badge variant="secondary">Windows</Badge>{props.novaVersion ? <Badge variant="outline">npm · v{props.novaVersion}</Badge> : null}</div>
+          {props.novaSetup ?? <p class="text-xs leading-relaxed text-muted-foreground">{uiText("plugin_nova_setup_macos")}</p>}
+          <div class="mt-auto flex flex-wrap items-center justify-between gap-3 pt-3">
+            {props.novaVersion ? <a class="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              href={`https://www.npmjs.com/package/@bigduu/nova-plugin/v/${props.novaVersion}`} target="_blank" rel="noreferrer">{uiText("plugin_release_details")}<ExternalLink class="size-3" /></a> : <span class="text-xs text-muted-foreground">{uiText(props.novaVersion === null ? "plugin_release_unknown" : "loading_4927a53b")}</span>}
+            <Button size="sm" onClick={props.onInstallNova} disabled={props.disabled || !props.novaVersion}>
+              <Download class="size-4" />{props.installing ? uiText("installing_19658d9f") : uiText("plugin_install_nova")}
+            </Button>
+          </div>
+        </>}
       </article>
 
       <article aria-label="Jiandu" class="flex min-w-0 flex-col rounded-xl border bg-card p-4">
@@ -48,7 +60,7 @@ export function OfficialPluginCards(props: {
           </div>
         </div>
         <p class="my-4 text-sm leading-relaxed text-muted-foreground">{uiText("plugin_jiandu_description")}</p>
-        <div class="flex flex-1 flex-col">{props.jianduSetup}</div>
+        {props.jiandu ? manage("jiandu", props.jiandu) : <div class="flex flex-1 flex-col">{props.jianduSetup}</div>}
       </article>
     </div>
   )

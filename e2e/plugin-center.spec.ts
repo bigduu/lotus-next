@@ -66,11 +66,11 @@ test("official discovery, retry and installed connection management fit the view
   await novaCard.getByRole("button", { name: "安装 Nova 插件" }).click()
   await expect(page.getByRole("alert")).toContainText("可再次安装")
   await novaCard.getByRole("button", { name: "安装 Nova 插件" }).click()
-  await expect(novaCard.getByRole("button", { name: "管理已安装插件" })).toBeEnabled()
+  await expect(novaCard.getByRole("button", { name: "管理 Nova 插件" })).toBeEnabled()
   const source = { type: "npm", package: "@bigduu/nova-plugin", version: "0.3.2" }
   expect(installs).toEqual([{ source }, { source }])
-  await novaCard.getByRole("button", { name: "管理已安装插件" }).click()
-  const installedCard = page.getByRole("listitem", { name: "Nova Desktop Automation", exact: true })
+  await novaCard.getByRole("button", { name: "管理 Nova 插件" }).click()
+  const installedCard = page.getByRole("listitem", { name: "Nova", exact: true })
   const toggle = installedCard.getByRole("switch")
   await expect(installedCard).toContainText("npm · @bigduu/nova-plugin@0.3.2")
   await expect(toggle).not.toBeChecked()
@@ -78,7 +78,7 @@ test("official discovery, retry and installed connection management fit the view
   await expect(toggle).toBeChecked()
   await expect(installedCard).toContainText("已连接")
   await expect(installedCard).toContainText("尚未验证桌面权限")
-  await expect(installedCard).toContainText("此页面无法检查这些权限")
+  await expect(installedCard).toContainText("无法确认 Nova.app 状态")
   await expect(page.getByRole("button", { name: "高级安装", exact: true })).toBeEnabled()
   expect(await page.evaluate(() => {
     const browser = globalThis as unknown as { document: { documentElement: { scrollWidth: number } }; innerWidth: number }

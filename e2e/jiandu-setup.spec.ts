@@ -45,7 +45,7 @@ const adoptionSetup = (): JianduSetupReport => ({
 for (const [reason, guidance] of [
   ["memory_root_overlaps_plugin", "请将记忆目录移出 Jiandu 插件安装目录后刷新"],
   ["memory_root_unavailable", "无法确认记忆目录安全性"],
-  ["artifact_unavailable", "尚无已接受的连接器版本"],
+  ["artifact_unavailable", "尚无已接受的插件版本"],
 ]) {
   test(`Jiandu preserves ${reason} guidance when publisher adoption is already satisfied`, async ({ page }) => {
     await installArtifactRuntime(page, standaloneScenario)
@@ -63,7 +63,7 @@ for (const [reason, guidance] of [
     await openPlugins(page)
     const card = page.getByRole("article", { name: "Jiandu", exact: true })
     await expect(card).toContainText(guidance)
-    await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeDisabled()
+    await expect(card.getByRole("button", { name: "安装 Jiandu 插件" })).toBeDisabled()
     await expect(card.getByRole("button", { name: "信任 Jiandu 官方发布者" })).toHaveCount(0)
   })
 }
@@ -86,7 +86,7 @@ test("Jiandu reviews publisher adoption, cancels without mutation and enables in
   await page.goto(standaloneScenario.entryUrl)
   await openPlugins(page)
   const card = page.getByRole("article", { name: "Jiandu", exact: true })
-  await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeDisabled()
+  await expect(card.getByRole("button", { name: "安装 Jiandu 插件" })).toBeDisabled()
   await card.getByRole("button", { name: "信任 Jiandu 官方发布者" }).click()
   const dialog = page.getByRole("dialog", { name: "信任 Jiandu 官方发布者" })
   await expect(dialog).toContainText(publisherKey)
@@ -99,7 +99,7 @@ test("Jiandu reviews publisher adoption, cancels without mutation and enables in
   expect(posts).toEqual([])
   await card.getByRole("button", { name: "信任 Jiandu 官方发布者" }).click()
   await page.getByRole("dialog").getByRole("button", { name: "确认信任发布者" }).click()
-  await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeEnabled()
+  await expect(card.getByRole("button", { name: "安装 Jiandu 插件" })).toBeEnabled()
   expect(posts).toEqual([{ path: "/api/v1/plugins/official/jiandu/trust", body: { expected_revision: 4, expected_public_key: publisherKey } }])
   await expect(page.getByRole("alert")).toHaveCount(0)
   await testInfo.attach(`jiandu-install-enabled-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
@@ -126,7 +126,7 @@ test("Jiandu retains a stale publisher review on conflict and does not auto-retr
   report.trust_action!.expected_revision = 5
   await page.getByRole("dialog").getByRole("button", { name: "确认信任发布者" }).click()
   await expect(page.getByRole("alert")).toContainText("信任设置已变更")
-  await expect(page.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "安装 Jiandu 插件" })).toBeDisabled()
   expect(posts).toEqual([{ expected_revision: 4, expected_public_key: publisherKey }])
 })
 
@@ -157,19 +157,22 @@ test("Jiandu reconciles an uncertain installation and copies the fresh same-host
   await expect(card).toContainText("Bamboo 通过 Jiandu")
   await expect(card).toContainText("自动验证插件签名")
   await expect(card).toContainText("npm · v0.9.0")
-  await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeEnabled()
+  await expect(card.getByRole("button", { name: "安装 Jiandu 插件" })).toBeEnabled()
   await testInfo.attach(`jiandu-discover-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
-  await card.getByRole("button", { name: "安装 Jiandu 连接器" }).click()
+  await card.getByRole("button", { name: "安装 Jiandu 插件" }).click()
   await expect(page.getByRole("alert")).toContainText("尚未确认 Jiandu")
-  await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeDisabled()
+  await card.getByRole("button", { name: "管理 Jiandu 插件" }).click()
+  const managed = page.getByRole("listitem", { name: "Jiandu", exact: true })
+  await expect(managed).toBeFocused()
+  await expect(managed.getByRole("button", { name: "安装 Jiandu 插件" })).toBeDisabled()
   setupUnavailable = false
   await page.getByRole("button", { name: "刷新插件与连接", exact: true }).click()
-  await expect(card.getByRole("button", { name: "复制 MCP 配置" })).toBeEnabled()
+  await expect(managed.getByRole("button", { name: "复制 MCP 配置" })).toBeEnabled()
   await expect(page.getByRole("alert")).toHaveCount(0)
-  await expect(card).toContainText("同一台电脑")
+  await expect(managed).toContainText("同一台电脑")
   report = { ...setup(true), external_client: { command: "/new/managed/jiandu", args: ["--data-dir", '/new/active memory/"shared"'] } }
-  await card.getByRole("button", { name: "复制 MCP 配置" }).click()
-  await expect(card).toContainText("已复制配置")
+  await managed.getByRole("button", { name: "复制 MCP 配置" }).click()
+  await expect(managed).toContainText("已复制配置")
   expect(await page.evaluate(() => (globalThis as unknown as { fixtureCopied: string }).fixtureCopied)).toBe(JSON.stringify({ mcpServers: { jiandu: report.external_client } }, null, 2))
   expect(posts).toEqual([{ path: "/api/v1/plugins/official/jiandu/install", body: { version: plugin.version } }])
   await testInfo.attach(`jiandu-config-${testInfo.project.name}`, { body: await page.screenshot({ animations: "disabled" }), contentType: "image/png" })
@@ -200,9 +203,9 @@ for (const state of ["legacy", "unsupported", "untrusted", "unverified", "instal
     await openPlugins(page)
     const card = page.getByRole("article", { name: "Jiandu", exact: true })
     await expect(card).toContainText("Bamboo 通过 Jiandu")
-    const messages: Record<string, string> = { legacy: "请先更新服务", unsupported: "不支持此连接器版本", untrusted: "尚未信任", unverified: "尚未通过验证", installing: "安装尚未完成" }
+    const messages: Record<string, string> = { legacy: "请先更新服务", unsupported: "不支持此插件版本", untrusted: "尚未信任", unverified: "尚未通过验证", installing: "安装尚未完成" }
     await expect(card).toContainText(messages[state])
-    await expect(card.getByRole("button", { name: "安装 Jiandu 连接器" })).toBeDisabled()
+    await expect(card.getByRole("button", { name: "安装 Jiandu 插件" })).toBeDisabled()
     await expect(card.getByRole("button", { name: "复制 MCP 配置" })).toHaveCount(0)
     expect(posts).toEqual([])
   })
